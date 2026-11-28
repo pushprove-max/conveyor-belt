@@ -205,3 +205,18 @@ test('Setup: Copy from a project in a Review changes no rule confirmed before', 
   assert.ok(!rulesArgs(next).includes('teststep=solo') && !rulesArgs(next).includes('teststeponly=off'),
     `Next sends neither the refused teststep=solo nor a change of the confirmed Only the Test step runs tests: ${JSON.stringify(next)}`);
 });
+
+// Bug: with the copied lanes and lending the same as this project's, Keep as shown on Lanes sent nothing and set
+// Cards at once with it (onbSet), so the step was confirmed at this project's cap 2 while Lanes showed the copied 4.
+test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards at once', async () => {
+  const w = boot();
+  const d = snap('buildhost');
+  Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [['issue'], ['test']], laneLend: true });
+  deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  copy(w);
+  await walk(w, 'Limits');
+  const keep = await sent(w, () => act(box(w), 'onboard-keep-lanes').click());
+  assert.deepEqual(args(keep, 'cap'), [['4']], `Keep as shown on Lanes sets Cards at once to the copied 4: ${JSON.stringify(keep)}`);
+  assert.equal(args(keep, 'lanes').length, 0, `and sends no lanes, the same here: ${JSON.stringify(keep)}`);
+});

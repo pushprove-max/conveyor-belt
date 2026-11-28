@@ -339,10 +339,11 @@
   }
   // Confirms rule k at the value shown, the copied one (onbCopy) or its default, or at its default (dflt: its
   // "default:" button): its changes sent, from the setup; none to send (a rule kept as shown) sets it at once, unless
-  // its row shows a draft (onbDrafted).
+  // its row shows a draft (onbDrafted). A rule kept as shown whose lead (onbLead) still has changes, as Lanes with a
+  // copied Cards at once this project does not hold, sends that lead: Lanes sets Cards at once too (onbSet).
   function onbConfirm(k, name, dflt) {
     const copy = dflt ? null : onbCopy(k, ctl()), [, steps] = copy || onbDefault(k, ctl());
-    if (!steps.length) { if (!onbDrafted(k)) { onbSet(k); onbDraw(); } return; }
+    if (!steps.length && (dflt || !onbLead(k, []).length)) { if (!onbDrafted(k)) { onbSet(k); onbDraw(); } return; }
     S.from = ONB; OB.rule = k; OB.plain = !!dflt;
     run(steps, copy ? `${name}: as in ${OB.from}` : `${name}: the default`);
     OB.rule = null; OB.plain = false;
