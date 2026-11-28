@@ -10,7 +10,7 @@
 # open, and when the push reopens the closed issue last filed for a case of that file (`<file>: <case>`), flakyoff()
 # keeps that case off again while it is open.
 # $FLAKY keeps {entries: [{case, source, time} + {card, issue} (a card's; with a note: it passed on main, flakycard()) or {note} (flaky add or off)], filed: [{case,
-# issue} + {time} (a push's)], the issue last filed for each case}. An entry older than FLAKY_KEEP days is dropped at the next write.
+# issue} + {time} (a push's) + {closedAt} (when it closed, flakyclosed())], the issue last filed for each case}. An entry older than FLAKY_KEEP days is dropped at the next write.
 # A case with entries from FLAKY_SOURCES different sources within FLAKY_DAYS days, and no open issue filed for it,
 # gets one issue (flakyfile()). One writer at a time: a lock of its own, held through the filing, so two cards that
 # add the third entry at once file one issue.
@@ -27,9 +27,45 @@ flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, n
   rec=$(jq -c --arg s "$1" --arg now "$now" --slurpfile add <(printf '%s' "$2") --argjson keep "$FLAKY_KEEP" '$add[0] as $add | ($now | fromdate) as $t
     | .entries = [(.entries | arrays | .[] | objects | select(((.time | fromdate?) // 0) > $t - $keep * 86400)),
         ($add[] | . + {source: $s, time: $now})]
-    | .filed = [.filed | arrays | .[] | objects]' <<<"$rec") && flakyput "$rec" \
+    | .filed = [.filed | arrays | .[] | objects]' <<<"$rec") && rec=$(flakyclosed "$rec" "$2") && flakyput "$rec" \
     || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be written; nothing added" >&2; return 1; }
   [ "${3:-}" = nofile ] || while IFS= read -r c; do flakyfile "$c" "$now" || rc=1; done < <(jq -r '.[].case' <<<"$2" | sort -u)
+  exec {lock}>&-; return $rc
+}
+# When the issue last filed for a case closed, kept on its filed item as closedAt for the snapshot, which does not ask
+# GitHub (lib/snapshot.sh): read under flaky()'s lock for each case `<file>: <case>` that an added entry can keep off
+# (not a card's that passed on main; a whole file is kept off only while its issue is open, so no closing time counts
+# for it). Closed with a time: kept; open, or closed with no time: taken off; unread: left as it was.
+# flakyoff() keeps a case off by such an entry only when the entry is newer than the closing, and the entry's time is
+# taken before this read, so the snapshot's off agrees with it, until the issue closes again: flakyreclosed() reads it
+# again then, and so does each card test step (flakyoff(), which keeps what it read).
+flakyclosed() { # <the record> <the added entries, a JSON array>; prints the record
+  local rec=$1 c n s at
+  while IFS=$'\t' read -r c n; do
+    s=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || s=''
+    at=${s#*$'\t'}
+    case ${s%%$'\t'*} in CLOSED) ;; OPEN) at='' ;; *) continue ;; esac
+    rec=$(flakysetat "$rec" "$(jq -cn --arg c "$c" --argjson n "$n" --arg at "$at" '[[$c, $n, $at]]')") || return 1
+  done < <(jq -r --slurpfile add <(printf '%s' "$2") '. as $r | [$add[0][] | select(.card == null or .note == null) | .case | strings | select(test("^.+?: .+$"))] | unique[] as $c
+    | ([$r.filed[] | select(.case == $c) | .issue][-1] // empty) as $n | [$c, $n] | @tsv' <<<"$rec")
+  printf '%s\n' "$rec"
+}
+# Each case's last filed item, while it is still for that issue, given that closing time ("": none kept).
+flakysetat() { # <the record> <a JSON array of [case, issue, closedAt or ""]>; prints the record
+  jq -c --argjson u "$2" 'reduce $u[] as [$c, $n, $at] (.; .filed |= ([to_entries[] | select(.value.case == $c) | .key][-1] as $i
+    | if $i == null or .[$i].issue != $n then . elif $at == "" then .[$i] |= del(.closedAt) else .[$i].closedAt = $at end))' <<<"$1"
+}
+# `conveyor.sh flaky closed <issue>`, after the issue closed (the Board's Put back, .claude/scripts/dashboard_server_control.py):
+# flakyclosed() for each case the issue was last filed for, under flaky()'s lock. Else a closedAt kept from an earlier
+# closing stays after a reopen and this closing, and the snapshot marks off a case that an entry between the two
+# closings no longer keeps off (flakyoff()). An issue filed for no case: nothing written.
+flakyreclosed() { # <issue>
+  local lock rec e rc=0
+  { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the flaky-test record could not be locked; its closing time is not kept" >&2; return 1; }
+  if rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) && e=$(jq -ce --argjson n "$1" '[.filed | arrays | .[] | objects] | group_by(.case)
+      | map(select(.[-1].issue == $n) | {case: .[0].case}) | select(. != [])' <<<"$rec"); then
+    rec=$(flakyclosed "$rec" "$e") && flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; its closing time is not kept" >&2; rc=1; }
+  fi
   exec {lock}>&-; return $rc
 }
 # `conveyor.sh flaky` drops, as it reads the record and before it adds, each case `<file>: <case>` gone from main's
@@ -275,13 +311,17 @@ PASSEDAGAIN='def passedagain($l): if ($l | type) != "object" then [] else
 # case that passed in a run killed part-way, which a change that selects it runs again; an `off` case does not run even
 # then. A whole file is kept off only while its last filed issue is open or its state unread (a closed one ends it, even
 # with a newer entry), and gets a `pass` and an `off` line instead (as cacheoff() keeps a file off), unless a `fail`
-# line names the file.
+# line names the file. What it read of a case's issue is kept as its closedAt (flakysetat(), as flakyclosed() keeps
+# it), so the snapshot's off follows what card test steps do after the issue closes again on GitHub. The record is read
+# again and written under flaky()'s lock, so an entry another writer added meanwhile stays; a record that cannot be
+# locked or written keeps what it had, and the next card test step tries again.
 flakyoff() { # <worktree>
-  local rec c n f k s add=''
+  local rec c n f k s add='' saw='' u lock
   rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || return 0
   while IFS=$'\t' read -r c n f k; do
     if [ "$n" != - ]; then
       s=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || s=''
+      if [ "$k" != - ]; then case ${s%%$'\t'*} in CLOSED) saw+="$c"$'\t'"$n"$'\t'"${s#*$'\t'}"$'\n' ;; OPEN) saw+="$c"$'\t'"$n"$'\t'$'\n' ;; esac; fi
       # A whole file: kept off only while its issue is open, so an entry newer than its closing does not keep it off.
       [ "$k" != - ] || [ "${s%%$'\t'*}" != CLOSED ] || continue
       # Closed: kept off only by an entry newer than its closing (when GitHub says when).
@@ -301,4 +341,9 @@ flakyoff() { # <worktree>
     | (if $x.k == "-" then $x.f else "\($x.f): \($x.k)" end) as $c
     | ([$r.filed[]? | select(.case == $c) | .issue][-1] // "-") as $n | [$c, $n, $x.f, $x.k] | @tsv' <<<"$rec") # "-": no issue filed, or no case: a whole file (a tab IFS would join an empty field)
   [ -z "$add" ] || printf '%s' "$add" >> "$1.rerun"
+  [ -n "$saw" ] && u=$(printf '%s' "$saw" | jq -cRn '[inputs | split("\t") | [.[0], (.[1] | tonumber), (.[2] // "")]]') \
+    && [ "$(flakysetat "$rec" "$u")" != "$rec" ] || return 0
+  { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null || return 0
+  flock -w 60 "$lock" && rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) && rec=$(flakysetat "$rec" "$u") && flakyput "$rec" || :
+  exec {lock}>&-
 }

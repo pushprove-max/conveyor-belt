@@ -1464,7 +1464,9 @@ run (its batch's) loses none; a batch's run counts as the card's that ran it. Fr
 `conveyor.sh flaky add <case> <source> <note>` adds one entry with its source and note: a nightly whole test adds a
 case that failed in the full run and passed alone. `conveyor.sh flaky off <case> <source> <note>` adds the entry the
 same way and files no issue for it (the Board's Keep a case off, which files none); a later entry from a card still
-counts it. A call with no case name or no source adds nothing and exits 2.
+counts it. A call with no case name or no source adds nothing and exits 2. `conveyor.sh flaky closed <issue>` keeps
+the time the issue closed for each case it was filed for, so the snapshot's `off` agrees with card test steps (the
+Board's Put back runs it after it closes the issue).
 A push whose pre-push hook failed naming test files that each pass alone adds one entry for each whole file, its
 source `push <commit>`, and files one held issue for them, or opens again the issue of a file that is flaky again
 ([docs/cards.md](../docs/cards.md#push)).
@@ -1501,10 +1503,14 @@ alone is also a case that passed in a run killed part-way, which a `changed` or 
 again; an `off` case stays off even then (a test file that cannot run in part runs whole); the full test suite and the whole test on main are given no such list and run it. A whole file
 the record names, such as a shell test file with no cases, is kept off the same way only while an issue filed for it
 is open: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
-file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with entries in the last seven days, each with
-its count, the issue filed for it and `off` (true when card test steps keep it off; false when its issue is closed,
-as Put back then has no issue to close); the Board's Health panel draws
-them all as its "Flaky tests" line, and the Tests page says "Kept off as flaky" only for a case with `off` true.
+file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with
+entries in the last seven days, and the cases that card test steps keep off by an older entry. Each has its count (its
+entries in those seven days), the issue filed for it, `closed` (true when that issue is closed) and `off` (true when
+card test steps keep it off, also when you use Keep a case off after its issue is closed). Each card test step keeps
+the closing time it reads, so `off` changes after the issue is closed again on GitHub. The Board's Health panel draws
+the cases with entries in the last seven days as its "Flaky tests" line, and the Tests page says "Kept off as flaky"
+only for a case with `off` true. When
+its issue is closed, Put back is turned off, as there is no open issue to close.
 
 ## Bug cards: the new tests fail without the fix
 

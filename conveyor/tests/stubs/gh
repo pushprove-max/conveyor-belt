@@ -22,8 +22,9 @@ case $2 in
       echo "{\"state\":\"$(cat "$STUB/repo.$k.$3" 2>/dev/null || echo CLOSED)\"}" ;;
     *'--json closed'*) echo "$3" >> "$STUB/closed-viewed"; [ ! -e "$STUB/closed-fail" ] || exit 1
       jq -c --argjson n "$3" '{closed: any(.[]; .number == $n)}' "$STUB/closed-issues.json" 2>/dev/null || echo '{"closed":false}' ;;
-    # closedAt: $STUB/closedAt.<n>, else "" (a closed issue whose closing time GitHub did not give).
-    *'--json state'*) echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
+    # closedAt: $STUB/closedAt.<n>, else "" (a closed issue whose closing time GitHub did not give). $STUB/view-cmd, when
+    # there, is sourced first, so a case can pause the read.
+    *'--json state'*) [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd"; echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
     *) issues | jq --argjson n "$3" '.[] | select(.number == $n)' ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
   # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER) and its parent and sub-issues

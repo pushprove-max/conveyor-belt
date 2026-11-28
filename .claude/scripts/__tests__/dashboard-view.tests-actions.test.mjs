@@ -245,6 +245,19 @@ test('Tests actions: a flaky case the snapshot does not mark off shows no Kept o
   assert.equal(act(open(w, MERGE), 'flaky-back'), null, 'no Put back for a case that is not kept off');
 });
 
+// Bug it guards: a case kept off again (Keep a case off) after Put back closed its flaky issue lost its Kept off line;
+// shown, its Put back would close the closed issue again and leave it off. The line shows, with Put back turned off.
+test('Tests actions: a case kept off with its flaky issue closed shows Kept off with Put back turned off', () => {
+  const w = boot({ tab: 'tests' }), d = snap();
+  d.panels.tests.data.flaky[0].closed = true;
+  deliver(w, d);
+  const facts = Array.from(open(w, MERGE).querySelectorAll('.tests-flaky'), (p) => p.textContent);
+  assert.ok(facts.some((t) => t.startsWith('Kept off as flaky: mergeclean')), `with flaky ${JSON.stringify(d.panels.tests.data.flaky)}, the row of ${MERGE}: ${facts}`);
+  const b = act(open(w, MERGE), 'flaky-back');
+  assert.equal(b.disabled, true, `with flaky ${JSON.stringify(d.panels.tests.data.flaky)}, Put back is not turned off`);
+  assert.match(b.title, /^Its flaky issue #490 is closed/);
+});
+
 // Bug it guards (#1079): a file recorded flaky twice within the flaky days read as flaky for the first time, so a
 // second fix was filed as if new. Its row names the issue of its earlier fix (flakyAgain); a file with none says nothing.
 test('Tests actions: a file flaky again names the issue of its earlier fix', () => {

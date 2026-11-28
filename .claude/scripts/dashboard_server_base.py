@@ -121,7 +121,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or the Tests page's actions: testaction (`conveyor.sh testaction`: judge, explain or run one file, stop one; an
 # explain sends --time <zone> <12-hour | 24-hour>, the browser's time zone and its Time setting, first), tests
 # (its seat), mutate (Mutation check: `conveyor.sh mutate ask <file>...`, one ask for a list of files), testrules (Auto-file: `conveyor.sh testrules on|off|guard|set`), flaky-off (Keep a case off: `conveyor.sh
-# flaky off`, which files no issue), test-close (an issue closed with a comment) and test-issue (`conveyor.sh testissue`: an issue filed about a file with the title and body sent,
+# flaky off`, which files no issue), test-close (an issue closed with a comment, then `conveyor.sh flaky closed`) and test-issue (`conveyor.sh testissue`: an issue filed about a file with the title and body sent,
 # such as an Optimize issue, "Optimize the test file <file>"); testaction judge, explain or run and test-issue also take a list of
 # files (test-issue: a file, title and body each), one action or issue a file, and answer JSON {results: [{file, id} or
 # {file, refused}]}, one a file in the list's order,

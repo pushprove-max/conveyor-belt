@@ -14,6 +14,8 @@ flakyfiled() { [ -s "$STUB/filed" ] && jq -c "select(.labels | map(.name) | inde
 flakyat() { CONVEYOR_NOW=$(($(date +%s) - $1)) loop flaky add "${@:2}"; } # <seconds ago> <case> <source> <note>
 # The test files the cases below name, on main: `flaky` drops an entry whose case is not in its file (t_flakyprune).
 flakymain() { printf 'flaky\n' > "$R/b.test"; printf 'other\n' > "$R/c.test"; printf 'one\n' > "$R/x.test"; git -C "$R" add b.test c.test x.test && git -C "$R" commit -qm tests || fail "main's test files"; }
+# flakyoff() called alone, with the two functions it writes the record by.
+offrun() { ( eval "$(sed -n -e '/^flakyput() {/p' -e '/^flakysetat() {/,/^}/p' -e '/^flakyoff() {/,/^}/p' "$SRC/lib/flaky.sh")"; FLAKY=$1 flakyoff "$2" ); } # <record> <worktree>
 
 # The owner, 2026-11-13: all 20 failed test runs of a day passed on their next run, and nothing said which cases did
 # that. A card whose run passed on re-run (its first run in <worktree>.first) adds one entry for each case that had not
@@ -101,7 +103,7 @@ t_flakyoffissue() {
   echo OPEN > "$STUB/state.100104"; echo CLOSED > "$STUB/state.100105"
   echo 2026-11-01T00:00:00Z > "$STUB/closedAt.100105"; echo OPEN > "$STUB/state.100106"
   printf 'fail\tb.test\tfour\npass\tc.test\nfail\ti.test\n' > "$w.rerun"
-  ( eval "$(sed -n '/^flakyoff() {/,/^}/p' "$SRC/lib/flaky.sh")"; FLAKY=$T/$CASE/flaky.json flakyoff "$w" ) || fail "flakyoff failed"
+  offrun "$T/$CASE/flaky.json" "$w" || fail "flakyoff failed"
   # Bug it catches (issue 469): the `ok` line alone could not be told from a case that passed in a run killed part-way,
   # so a change that selected a kept-off case ran it again. Each kept-off case has an `off` line too, its file listed
   # as passed or not (a change that selects c.test runs it again).
@@ -153,7 +155,7 @@ t_flakyfile() {
   loop flaky add "c.test: other" one "x" > /dev/null || fail "flaky add failed"
   echo "[$(issue 100101 2026-01-01)]" > "$STUB/issues.json" # the open issues the snapshot lists: #100101, open, is one
   b=$(loop snapshot --fresh | jq -c '.flaky')
-  [ "$b" = '[{"case":"b.test: flaky","count":4,"issue":100101,"files":["b.test"],"off":true},{"case":"c.test: other","count":1,"issue":null,"files":["c.test"],"off":true}]' ] || fail "the snapshot's flaky cases: $b"
+  [ "$b" = '[{"case":"b.test: flaky","count":4,"issue":100101,"files":["b.test"],"closed":false,"off":true},{"case":"c.test: other","count":1,"issue":null,"files":["c.test"],"closed":false,"off":true}]' ] || fail "the snapshot's flaky cases: $b"
   echo CLOSED > "$STUB/state.100101"
   loop flaky add "$k" five "fifth" > /dev/null || fail "flaky add failed"
   [ "$(flakyfiled)" = 2 ] || fail "an entry after the issue was closed filed none: $(cat "$STUB/filed")"
@@ -189,6 +191,141 @@ t_flakyoffadd() {
   [ "$(flakyfiled)" = 0 ] || fail "flaky off filed an issue: $(cat "$STUB/filed")"
 }
 
+# Keep a case off (`flaky off`) after Put back closed the case's flaky issue keeps it off again (flakyoff(): an entry
+# newer than the closing), and the snapshot marks it off and closed, as flaky() keeps the closing time (closedAt) on its
+# filed item. A case whose only such entry is older than its closing (early) stays not off; a reopened issue's
+# closedAt is taken off. A case kept off after its closing by an entry older than FLAKY_DAYS (aged, 8 days) is still
+# listed, with count 0, and off. Bugs it catches: the snapshot set off false for every closed issue, so the Tests page
+# dropped "Kept off as flaky" while card test steps still kept the case off; and it dropped a case whose entries were
+# all older than FLAKY_DAYS, which flakyoff() still keeps off until they are FLAKY_KEEP days old.
+t_flakysnapback() {
+  setup "[$(issue 100303 2026-01-01)]"
+  printf 'back early reopened aged\n' > "$R/n.test"; git -C "$R" add n.test && git -C "$R" commit -qm tests || fail "main's test file"
+  local old closed aged agedat rec w=$T/$CASE/wt b; old=$(jq -rn 'now - 10800 | todate') closed=$(jq -rn 'now - 7200 | todate')
+  aged=$(jq -rn 'now - 8 * 86400 | todate') agedat=$(jq -rn 'now - 9 * 86400 | todate')
+  jq -n --arg old "$old" --arg at "$closed" --arg aged "$aged" --arg agedat "$agedat" '{entries: [{case: "n.test: back", source: "nightly", time: $old, note: "flaky"},
+      {case: "n.test: early", source: "nightly", time: $old, note: "flaky"}, {case: "n.test: aged", source: "Board user", time: $aged, note: "kept off"}],
+    filed: [{case: "n.test: back", issue: 100301}, {case: "n.test: early", issue: 100302, closedAt: $at}, {case: "n.test: reopened", issue: 100303, closedAt: $at},
+      {case: "n.test: aged", issue: 100304, closedAt: $agedat}]}' > "$ST/flaky.json"
+  echo CLOSED > "$STUB/state.100301"; echo CLOSED > "$STUB/state.100302"; echo OPEN > "$STUB/state.100303"; echo CLOSED > "$STUB/state.100304"
+  printf '%s\n' "$closed" > "$STUB/closedAt.100301"; printf '%s\n' "$closed" > "$STUB/closedAt.100302"; printf '%s\n' "$agedat" > "$STUB/closedAt.100304"
+  loop flaky off "n.test: back" "Board user" "kept off" > /dev/null && loop flaky off "n.test: reopened" "Board user" "kept off" > /dev/null || fail "flaky off failed"
+  rec=$(cat "$ST/flaky.json")
+  [ "$(jq -c '[.filed[] | [.case, .closedAt]]' "$ST/flaky.json")" = "[[\"n.test: back\",\"$closed\"],[\"n.test: early\",\"$closed\"],[\"n.test: reopened\",null],[\"n.test: aged\",\"$agedat\"]]" ] \
+    || fail "flaky off on n.test: back (#100301 closed at $closed) and n.test: reopened (#100303 open) did not keep the closing time as read: $rec"
+  offrun "$ST/flaky.json" "$w" || fail "flakyoff failed"
+  [ "$(grep '^off' "$w.rerun" | sort | tr '\t\n' ':|')" = "off:n.test:aged|off:n.test:back|off:n.test:reopened|" ] \
+    || fail "with flaky record $rec, flakyoff() did not keep off just aged, back and reopened: $(cat "$w.rerun" 2>&1)"
+  b=$(loop snapshot --fresh | jq -c '[.flaky[] | [.case, .count, .closed, .off]] | sort_by(.[0])')
+  [ "$b" = '[["n.test: aged",0,true,true],["n.test: back",2,true,true],["n.test: early",1,true,false],["n.test: reopened",1,false,true]]' ] \
+    || fail "with flaky record $rec and #100303 alone open, the snapshot does not list and mark closed and off as flakyoff() keeps them: $b"
+}
+
+# Put back, Keep a case off, the issue reopened and Put back again: the Board's Put back runs `flaky closed <issue>`
+# after the close, which keeps the new closing time for the cases that issue was last filed for, and no other's. Bug it
+# catches: the record kept the first closing time, so the snapshot marked the case off and its Put back turned off,
+# while flakyoff() ran it, as its entry is older than the second closing.
+t_flakyreclosed() {
+  setup '[]'
+  printf 'back other\n' > "$R/n.test"; git -C "$R" add n.test && git -C "$R" commit -qm tests || fail "main's test file"
+  local first kept second rec w=$T/$CASE/wt b
+  first=$(jq -rn 'now - 10800 | todate') kept=$(jq -rn 'now - 7200 | todate') second=$(jq -rn 'now - 3600 | todate')
+  jq -n --arg f "$first" --arg k "$kept" '{entries: [{case: "n.test: back", source: "Board user", time: $k, note: "kept off"},
+      {case: "n.test: other", source: "Board user", time: $k, note: "kept off"}],
+    filed: [{case: "n.test: back", issue: 100301, closedAt: $f}, {case: "n.test: other", issue: 100302, closedAt: $f}]}' > "$ST/flaky.json"
+  echo CLOSED > "$STUB/state.100301"; echo CLOSED > "$STUB/state.100302"
+  printf '%s\n' "$second" > "$STUB/closedAt.100301"; printf '%s\n' "$first" > "$STUB/closedAt.100302"
+  loop flaky closed 100301 > /dev/null || fail "flaky closed 100301 failed"
+  rec=$(cat "$ST/flaky.json")
+  [ "$(jq -c '[.filed[] | [.case, .closedAt]]' <<<"$rec")" = "[[\"n.test: back\",\"$second\"],[\"n.test: other\",\"$first\"]]" ] \
+    || fail "flaky closed 100301 (closed again at $second) did not keep that time for n.test: back alone: $rec"
+  offrun "$ST/flaky.json" "$w" || fail "flakyoff failed"
+  [ "$(grep '^off' "$w.rerun" | sort | tr '\t\n' ':|')" = "off:n.test:other|" ] \
+    || fail "with flaky record $rec, flakyoff() did not keep off just other: $(cat "$w.rerun" 2>&1)"
+  b=$(loop snapshot --fresh | jq -c '[.flaky[] | [.case, .closed, .off]] | sort_by(.[0])')
+  [ "$b" = '[["n.test: back",true,false],["n.test: other",true,true]]' ] \
+    || fail "with flaky record $rec and no open issue, the snapshot does not mark off as flakyoff() keeps them: $b"
+}
+
+# `flaky closed` and `flaky off` on one case at once. What must stay true: each keeps what the other wrote, as
+# flakyreclosed() reads and writes the record under flaky()'s lock. The case pauses `flaky closed 100301` in its read of
+# the issue (after it read the record), runs `flaky off` there and then lets the read go on: with the lock held, off
+# waits for it; with none, off writes now and flaky closed then writes the record it read over off's. Bug it catches:
+# Keep a case off given during a Put back was lost, and card test steps ran the case that staff kept off.
+t_flakyrecloselock() {
+  setup '[]'
+  printf 'back\n' > "$R/n.test"; git -C "$R" add n.test && git -C "$R" commit -qm tests || fail "main's test file"
+  local first second h held=0 p o rc
+  first=$(jq -rn 'now - 10800 | todate') second=$(jq -rn 'now - 3600 | todate')
+  jq -n --arg f "$first" '{entries: [], filed: [{case: "n.test: back", issue: 100301, closedAt: $f}]}' > "$ST/flaky.json"
+  echo CLOSED > "$STUB/state.100301"; printf '%s\n' "$second" > "$STUB/closedAt.100301"
+  # at: the first read of #100301 has begun; go: the case lets it on.
+  mkfifo "$STUB/at" "$STUB/go" && exec {h}<>"$STUB/at" || fail "the case could not make its pipes"
+  # stub: the gh stub's read of the issue, paused at the weak point the case tests
+  printf '%s\n' '[ "$3" != 100301 ] || [ -e "$STUB/paused" ] || { : > "$STUB/paused"; echo > "$STUB/at"; read -r _ < "$STUB/go"; }' > "$STUB/view-cmd"
+  loop flaky closed 100301 > "$STUB/closed.out" 2>&1 & p=$!
+  read -r -t 120 -u "$h" _ || fail "flaky closed 100301 did not reach its read of the issue: $(cat "$STUB/closed.out")"
+  flock -n "$ST/flaky.json.lock" true || held=1 # off has not begun: flaky closed alone can hold the lock
+  ( flock() { [ ! /dev/fd/"$1" -ef "$ST/flaky.json.lock" ] || : > "$STUB/atlock"; command flock "$@"; }
+    export -f flock; loop flaky off "n.test: back" "Board user" "kept off again" > "$STUB/off.out" 2>&1 ) & o=$!
+  # No lock held: off ends now, while flaky closed holds the record it read. Held: off is a real process that blocks on
+  # the lock, so no wait can end with it; the case waits until it is at the lock (or ended), then lets flaky closed on.
+  if [ $held = 0 ]; then wait "$o"; rc=$?
+  else wait_until "[ -e \"$STUB/atlock\" ] || ! kill -0 $o 2>/dev/null" || fail "flaky off neither reached the flaky lock nor ended: $(cat "$STUB/off.out")"; fi
+  echo > "$STUB/go"; exec {h}>&-
+  wait "$p" || fail "flaky closed 100301 failed: $(cat "$STUB/closed.out")"
+  [ $held = 0 ] || { wait "$o"; rc=$?; }
+  [ "$rc" = 0 ] || fail "flaky off failed: $(cat "$STUB/off.out")"
+  [ "$(jq -c '[[.entries[] | [.case, .note]], [.filed[] | [.case, .closedAt]]]' "$ST/flaky.json")" = "[[[\"n.test: back\",\"kept off again\"]],[[\"n.test: back\",\"$second\"]]]" ] \
+    || fail "flaky off on n.test: back, run while flaky closed 100301 (closed again at $second) read the issue, did not leave its entry and that closing time: $(cat "$ST/flaky.json")"
+}
+
+# Put back, Keep a case off, then the issue reopened and closed again on GitHub, not from the Tests page: a card test
+# step (flakyoff()) reads the second closing, runs the case and keeps that closing time, so the snapshot's off follows
+# it. What must stay true: an entry another writer adds while flakyoff() reads the issue stays, as flakyoff() reads the
+# record again and writes it under flaky()'s lock. The case pauses flakyoff() in its read of #100301 (after it read the
+# record), runs `flaky off` on another case there, then lets the read go on. Bugs it catches: the snapshot compared the
+# entry with the first closing and said "Kept off as flaky" while card test steps ran the case; and flakyoff() wrote
+# the record it read over the entry flaky off added, so card test steps ran the case staff kept off.
+t_flakyoffsaw() {
+  setup '[]'
+  printf 'back other\n' > "$R/n.test"; git -C "$R" add n.test && git -C "$R" commit -qm tests || fail "main's test file"
+  local first kept second h p w=$T/$CASE/wt b
+  first=$(jq -rn 'now - 10800 | todate') kept=$(jq -rn 'now - 7200 | todate') second=$(jq -rn 'now - 3600 | todate')
+  jq -n --arg f "$first" --arg k "$kept" '{entries: [{case: "n.test: back", source: "Board user", time: $k, note: "kept off"}],
+    filed: [{case: "n.test: back", issue: 100301, closedAt: $f}]}' > "$ST/flaky.json"
+  echo CLOSED > "$STUB/state.100301"; printf '%s\n' "$second" > "$STUB/closedAt.100301"
+  # at: flakyoff()'s read of #100301 has begun; go: the case lets it on.
+  mkfifo "$STUB/at" "$STUB/go" && exec {h}<>"$STUB/at" || fail "the case could not make its pipes"
+  # stub: the gh stub's read of the issue, paused at the weak point the case tests
+  printf '%s\n' '[ "$3" != 100301 ] || [ -e "$STUB/paused" ] || { : > "$STUB/paused"; echo > "$STUB/at"; read -r _ < "$STUB/go"; }' > "$STUB/view-cmd"
+  offrun "$ST/flaky.json" "$w" > "$STUB/off.out" 2>&1 & p=$!
+  read -r -t 120 -u "$h" _ || fail "flakyoff did not reach its read of #100301: $(cat "$STUB/off.out")"
+  loop flaky off "n.test: other" "Board user" "kept off" > "$STUB/flakyoff.out" 2>&1 || fail "flaky off failed: $(cat "$STUB/flakyoff.out")"
+  echo > "$STUB/go"; exec {h}>&-
+  wait "$p" || fail "flakyoff failed: $(cat "$STUB/off.out")"
+  [ "$(jq -c '[[.entries[] | .case], [.filed[] | [.case, .closedAt]]]' "$ST/flaky.json")" = "[[\"n.test: back\",\"n.test: other\"],[[\"n.test: back\",\"$second\"]]]" ] \
+    || fail "flakyoff, with #100301 closed again at $second and flaky off on n.test: other run during its read, did not leave both entries and that closing time: $(cat "$ST/flaky.json")"
+  ! grep -qxF "off"$'\t'"n.test"$'\t'"back" "$w.rerun" 2>/dev/null || fail "flakyoff kept n.test: back off, though its entry ($kept) is older than the second closing ($second): $(cat "$w.rerun")"
+  b=$(loop snapshot --fresh | jq -c '[.flaky[] | [.case, .closed, .off]] | sort_by(.[0])')
+  [ "$b" = '[["n.test: back",true,false],["n.test: other",false,true]]' ] \
+    || fail "with flaky record $(cat "$ST/flaky.json") and no open issue, the snapshot does not mark off as flakyoff() keeps them: $b"
+}
+
+# flaky() reads the closing time of a case's issue (`<file>: <case>`), never a whole file's: a whole file is kept off
+# only while its issue is open. Bug it catches: a push's whole-file entry read its issue in flaky(), under the record
+# lock, and flakypush() read it again.
+t_flakyfilenoread() {
+  setup '[]'
+  printf 'one\n' > "$R/w.test"; git -C "$R" add w.test && git -C "$R" commit -qm tests || fail "main's test file"
+  jq -n '{entries: [], filed: [{case: "w.test", issue: 100401}, {case: "w.test: one", issue: 100402}]}' > "$ST/flaky.json"
+  echo CLOSED > "$STUB/state.100401"; echo CLOSED > "$STUB/state.100402"
+  # stub: the gh stub's read of an issue's state, logged
+  printf '%s\n' 'echo "$3" >> "$STUB/state-viewed"' > "$STUB/view-cmd"
+  loop flaky off "w.test" "Board user" "kept off" > /dev/null && loop flaky off "w.test: one" "Board user" "kept off" > /dev/null || fail "flaky off failed"
+  [ "$(cat "$STUB/state-viewed" 2>&1)" = 100402 ] || fail "flaky off on w.test (#100401) and on w.test: one (#100402) did not read just #100402: $(cat "$STUB/state-viewed" 2>&1)"
+}
+
 # The engine's runner names a flaky case as its own (run.test.sh: rone), so the snapshot's flaky case names the case
 # file that defines it and runs through that runner (cases/r.test.sh) too: the Board's Tests page shows Put back on
 # that file's row. Bug it catches: Put back matched a case by the row's file name alone and never showed a runner's case.
@@ -221,7 +358,7 @@ t_flakysnapkept() {
     filed: [{case: "b.test: filed", issue: 100201}, {case: "b.test: closed", issue: 100202}]}' > "$ST/flaky.json"
   echo OPEN > "$STUB/state.100201"; echo CLOSED > "$STUB/state.100202"; jq -rn 'now - 7200 | todate' > "$STUB/closedAt.100202"
   local rec w=$T/$CASE/wt b; rec=$(cat "$ST/flaky.json")
-  ( eval "$(sed -n '/^flakyoff() {/,/^}/p' "$SRC/lib/flaky.sh")"; FLAKY=$ST/flaky.json flakyoff "$w" ) || fail "flakyoff failed"
+  offrun "$ST/flaky.json" "$w" || fail "flakyoff failed"
   [ "$(grep '^off' "$w.rerun" | sort | tr '\t\n' ':|')" = "off:b.test:filed|off:b.test:rerun|" ] \
     || fail "with flaky record $rec, flakyoff() did not keep off just the filed and rerun cases: $(cat "$w.rerun" 2>&1)"
   b=$(loop snapshot --fresh | jq -c '[.flaky[] | [.case, .off]] | sort_by(.[0])')
