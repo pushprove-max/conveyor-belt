@@ -348,8 +348,64 @@ EOF3
   [ -e "$T/a-held" ] || fail "the second start never held the lock"
   [ -n "$(cat "$T/a-held")" ] || fail "the killed breaker's late mv moved away the lock the second start held"
 }
+# held <case>: a real start b, held inside the lock it took (a date stub) until $T/go exists (or for 10 s). Once
+# $T/reboot exists, a ps stub gives every live process a new start time, as after a reboot in which the OS gave each
+# pid to a new process.
+held() {
+  fixture "$1"
+  local rdate rps; rdate=$(command -v date); rps=$(command -v ps)
+  mkdir -p "$T/slow" && cat > "$T/slow/date" <<EOF && cat > "$T/slow/ps" <<EOF2 \
+    || fail "the stubs were not written"
+#!/usr/bin/env bash
+if [ -n "\${PAUSE:-}" ] && [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ]; then
+  : > "$T/b-held"
+  for _ in \$(seq 200); do [ -e "$T/go" ] && break; sleep 0.05; done # sleep: holds b inside the lock it took
+fi
+exec "$rdate" "\$@"
+EOF
+#!/usr/bin/env bash
+if [ -e "$T/reboot" ] && [ "\$1 \$2" = "-o lstart=" ]; then
+  "$rps" "\$@" > /dev/null && echo 'Sat Nov 28 23:59:59 2026'
+  exit
+fi
+exec "$rps" "\$@"
+EOF2
+  chmod +x "$T/slow/date" "$T/slow/ps" || fail "the stubs were not made runnable"
+  ( as_cc b; echo "$BASHPID" > "$T/b"; PATH=$T/slow:$PATH PAUSE=1 hook startup b > /dev/null ) & bp=$!
+  # A wait, not a direct check: b runs in the background so a can act while b is held.
+  wait_until '[ -e "$T/b-held" ]' || fail "the first start did not reach its weak point"
+}
+# b's pid stays live but, after a reboot, names another process. A start a still takes the lock over and records its
+# pid. Bug it catches: the live pid in the lock b holds passed as b, so no start broke the lock, each waited it out
+# and opened the Board without recording it, and a claim in that process then opened a second tab.
+t_reusedpid() {
+  held reusedpid
+  : > "$T/reboot"
+  ( as_cc a; echo "$BASHPID" > "$T/a"; PATH=$T/slow:$PATH hook startup a > /dev/null ) || fail "the second start failed"
+  local rec; rec=$(cat "$M/$REC" 2>&1)
+  : > "$T/go"
+  wait "$bp" || fail "the first start failed"
+  grep -q "^$(cat "$T/a") " <<<"$rec" \
+    || fail "a start at a lock that names reused pid $(cat "$T/b") did not record its pid: $rec"
+}
+# A start in another time zone leaves a live start's lock alone. What must stay true: only a start whose holder has
+# gone may take the lock over. The other writer is a real start a in TZ=EST5, run while b (TZ=UTC0) is held inside the
+# lock it took. Bug it catches: ps gave b's start time in each caller's own zone, so a saw another id, took b's live
+# lock over and wrote the record while b was still writing it.
+t_tz() {
+  export TZ=UTC0
+  held tz
+  local was rec lock; was=$(cat "$M/$REC.lock/pid" 2>&1)
+  ( as_cc a; echo "$BASHPID" > "$T/a"; TZ=EST5 PATH=$T/slow:$PATH hook startup a > /dev/null ) \
+    || fail "the second start failed"
+  rec=$(cat "$M/$REC" 2>&1) lock=$(cat "$M/$REC.lock/pid" 2>&1)
+  : > "$T/go"
+  wait "$bp" || fail "the first start failed"
+  [ "$lock" = "$was" ] && ! grep -q "^$(cat "$T/a") " <<<"$rec" \
+    || fail "a TZ=EST5 start took over the live lock ($was) of a TZ=UTC0 start: lock $lock, record $rec"
+}
 
-cases=(once again off down fresh live clear proc shell openoff race stale stuck late)
+cases=(once again off down fresh live clear proc shell openoff race stale stuck late reusedpid tz)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
