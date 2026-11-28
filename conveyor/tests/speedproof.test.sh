@@ -9,7 +9,8 @@
 # its file must make it faster than that figure (for a stabilise or merge verdict, no slower), and the files of a
 # split, summed, may take that figure plus a start-up allowance for each file it adds. A change that deletes the file
 # is not timed: a delete's review is asked for the tests that cover its cases. One that merges it into another test
-# file holds that file, with the change, to its CPU seconds without it plus the removed file's figure.
+# file holds that file, with the change, to its CPU seconds without it plus the removed file's run alone on main's code
+# in the same step (else its figure).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -251,17 +252,31 @@ t_optmerge() {
 
 # Bug (O250): optproof() did not run a merge into another test file, so the file merged into could become any amount
 # slower. g.test.sh takes 20 CPU s a line: 20 without the change, 40 with f's case moved into it, over the 30 it may take
-# (its 20 plus f's 10, the median on record). The check fails naming the cost, and the card is blocked.
-t_optmergecost() {
-  optmain 4
+# (its 20 plus f's 10, its run alone on main's code). The check fails naming the cost, and the card is blocked.
+# optmergewt: that merge, with f.test.sh taking <main cpu of f> CPU s in its run alone on main's code (median 10).
+optmergewt() { # <main cpu of f>
+  optmain 4; echo "$1" > "$STUB/maincpu-f.test.sh"
   printf '%s\n' '[ "$CONVEYOR_TEST_FILE" != g.test.sh ] || echo $((20 * $(wc -l < g.test.sh))) > "$STUB/cpu-g.test.sh"' \
     | cat - "$STUB/mainrun-cmd" > "$STUB/mainrun-cmd.new" && mv "$STUB/mainrun-cmd.new" "$STUB/mainrun-cmd" || fail "the runner that times g.test.sh by its lines"
   fx_wt 'rm f.test.sh; echo "echo slow" >> g.test.sh' f.test.sh 'echo slow' g.test.sh 'echo other'
   fx_in 'optproof c7 "$FXWT" "{\"number\": 7, \"title\": \"Optimize the test file f.test.sh\"}" f.test.sh \
     || { r=$?; SPEEDCHECKED=$SPEEDCHECK block c7 7 "$FXWT" "build: $(<"$FXWT.unfixed")"; exit $r; }'
-  [ "$RC" = 1 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the merge costs more than the files apart: g.test.sh take 40 CPU s with the change, over the 30 CPU s they may take: 20 CPU s without it plus 10 CPU s of f.test.sh (its median on record)' ] \
+}
+t_optmergecost() {
+  optmergewt 10
+  [ "$RC" = 1 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the merge costs more than the files apart: g.test.sh take 40 CPU s with the change, over the 30 CPU s they may take: 20 CPU s without it plus 10 CPU s of f.test.sh (its run alone on main'"'"'s code)' ] \
     || fail "a merge that doubles g.test.sh's CPU seconds was not blocked naming the cost (exit $RC): $(st 'select(.step == "blocked")') $(cat "$T/$CASE/run.out")"
   [ "$(speedline)" = 'fail {"file":"f.test.sh","before":30,"after":40,"fix":"merged","into":["g.test.sh"]}' ] || fail "the merge's record: $(st 'select(.step == "bugproof")')"
+}
+
+# Bug it catches: a merge that removes f.test.sh added f's whole-suite median (10) to the limit, though f ran alone on
+# main's code in the same step under the load g.test.sh ran under. Under load f takes 25 there, so g's 40 with the
+# change is within its 20 plus f's 25: the check holds. Held to the median, it was blocked again on every retry.
+t_optmergeload() {
+  optmergewt 25
+  [ "$RC" = 0 ] || fail "a merge within g's 20 plus f's 25 CPU s from its run on main was blocked (exit $RC): $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
+  [ "$(speedline)" = 'ok {"file":"f.test.sh","before":45,"after":40,"fix":"merged","into":["g.test.sh"]}' ] || fail "the merge's record: $(st 'select(.step == "bugproof")')"
+  grep -qF "plus the 25 CPU s of f.test.sh (its run alone on main's code)" "$FXWT.unfixed" || fail "the result does not name the cost of f's run on main: $(cat "$FXWT.unfixed")"
 }
 
 # Bug (O250, review): the merge check read the CPU seconds of the files merged into and dropped their run's exit, and a

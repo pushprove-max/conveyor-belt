@@ -176,9 +176,9 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
 # of its own that the build proposes: ..."). Version 4 holds no file to a CPU budget. Version 5 follows the issue's verdict and holds the file to its
 # recent runs (recentcpu()), not its old median. Version 6 lets a file that must be faster pass below the slowest of its recent runs (slowestrun()),
 # inside their spread (#1140). Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
-# Version 8 holds a file kept whole to its run on main's code in the same step (#1864).
+# Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it.
 # shellcheck disable=SC2034 # read by lib/card.sh and lib/run.sh
-SPEEDCHECK=8
+SPEEDCHECK=9
 # The failures of speedproof()'s run (exit <exit>, read by testfails() from <worktree>.test) of test files other than
 # <file run>...: the run also runs the test files the change selects (a Board test file's links,
 # .conveyor/test-links.json), and a failure of one of them is not the run's own file's (#602). Prints them, each file
@@ -332,13 +332,13 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
 # on, as it is there, and the review is told the cases its runner named (testfails()) and asked to name, for each, the
 # test that still covers it, on a COVERED-BY line (the Tests page's, testspart(), for a delete). The test files a merge
 # modifies (into) run alone there without the change and with it (mergecpu(), lib/testlist.sh): they must pass both
-# times, and with it take at most what they took without it plus the file's figure (recentcpu()), else the check fails
-# naming why. Its bugproof line has speed: {file, before: the figure (a merge's: that limit) or null, after: null (a
-# merge's: into's CPU s with the change), fix: deleted (into: []) or merged, into}. First, the change must take the shape
+# times, and with it take at most what they took without it plus what the file took in its run alone there (else, when that run
+# fails or gives no CPU seconds, its figure, recentcpu()), else the check fails naming why. Its bugproof line has speed: {file,
+# before: the figure (a merge's: that limit) or null, after: null (a merge's: into's CPU s with the change), fix: deleted (into: []) or merged, into}. First, the change must take the shape
 # its issue's verdict asks (optverdict()); one that does not fails, with the reason in <worktree>.unfixed and a bugproof
 # line with result fail. Returns as speedproof() does.
 optproof() { # <card> <worktree> <issue json> <test file>
-  local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim=''
+  local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim='' t
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || { rm -f "$2.unfixed"; return 0; }
   mapfile -t add < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testpaths \
@@ -391,12 +391,12 @@ optproof() { # <card> <worktree> <issue json> <test file>
     # The run is of the file alone: every case its runner names is the file's.
     printf 'fail\t%s\n' "$f" > "$mwt.rerun"; tests "$mwt" test.fileCommand alone; rc=$?
     cs=$(testfails "$mwt.test" "$rc" 2>/dev/null | jq -r '[(.passcases + .okcases)[]?.cases[]?, .files[]?.cases[]?.name | select(. != "")] | unique[]' 2>/dev/null)
-    if [ ${#into[@]} != 0 ]; then # a merge
-      mb=$(mergecpu "$mwt" "${into[@]}") || mb=fail
+    if [ ${#into[@]} != 0 ]; then # a merge: the file's cost is that run's, under the load the files merged into run under, not a whole-suite median
+      [ "$rc" != 0 ] || ! t=$(timed "$mwt" 2>/dev/null | jq -er --arg f "$f" '.[$f].cpu | numbers' 2>/dev/null) || { before=$t; bw="its run alone on main's code"; }; mb=$(mergecpu "$mwt" "${into[@]}") || mb=fail
       ! git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index > /dev/null 2>&1 || ma=$(mergecpu "$mwt" "${into[@]}") || ma=fail
     fi
   fi
-  # They must pass, and cost with the change at most what they cost without it plus the removed file's figure.
+  # They must pass, and cost with the change at most what they cost without it plus the removed file's cost: its run above, else its figure.
   if [ ${#into[@]} = 0 ]; then :
   elif [ "$ma" = fail ] || [ "$mb" = fail ]; then why="the test files $f is merged into, ${into[*]}, fail $([ "$ma" = fail ] && echo with || echo without) the change, run alone on main's code at $sha"
   elif [ -z "$before" ]; then why="the test file $f has no CPU seconds on record to compare the files it is merged into with"
