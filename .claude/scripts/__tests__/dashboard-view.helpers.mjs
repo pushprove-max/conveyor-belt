@@ -930,7 +930,7 @@ export const TA = (() => {
     t.control = model ? { tests: model } : {};
     t.clis = { claude: { models: ['claude-sonnet-5-5', 'claude-opus-5-5'], efforts: ['low', 'medium', 'high'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['high'] } };
     // The engine's runner names the case as its own; the snapshot's files name merge.test.sh, which defines it, too.
-    t.flaky = [{ case: 'conveyor/conveyor.test.sh: mergeclean', count: 2, issue: 490, files: ['conveyor/conveyor.test.sh', MERGE] }];
+    t.flaky = [{ case: 'conveyor/conveyor.test.sh: mergeclean', count: 2, issue: 490, files: ['conveyor/conveyor.test.sh', MERGE], off: true }];
     return d;
   }
   const tp = (w) => panel(w, 'tests'), sp = (w) => panel(w, 'tests-settings');  // the Tests panel; Test settings (#1088)

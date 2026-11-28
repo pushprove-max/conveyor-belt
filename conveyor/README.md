@@ -1486,7 +1486,9 @@ again; an `off` case stays off even then (a test file that cannot run in part ru
 the record names, such as a shell test file with no cases, is kept off the same way only while an issue filed for it
 is open: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
 file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with entries in the last seven days, each with
-its count and the issue filed for it; the Board's Health panel draws them as its "Flaky tests" line.
+its count, the issue filed for it and `off` (true when card test steps keep it off; false when its issue is closed,
+as Put back then has no issue to close); the Board's Health panel draws
+them all as its "Flaky tests" line, and the Tests page says "Kept off as flaky" only for a case with `off` true.
 
 ## Bug cards: the new tests fail without the fix
 

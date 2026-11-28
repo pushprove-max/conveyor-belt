@@ -151,8 +151,9 @@ t_flakyfile() {
   loop flaky add "$k" four "fourth" > /dev/null || fail "flaky add failed"
   [ "$(flakyfiled)" = 1 ] || fail "a fourth entry filed again while the issue was open: $(cat "$STUB/filed")"
   loop flaky add "c.test: other" one "x" > /dev/null || fail "flaky add failed"
+  echo "[$(issue 100101 2026-01-01)]" > "$STUB/issues.json" # the open issues the snapshot lists: #100101, open, is one
   b=$(loop snapshot --fresh | jq -c '.flaky')
-  [ "$b" = '[{"case":"b.test: flaky","count":4,"issue":100101,"files":["b.test"]},{"case":"c.test: other","count":1,"issue":null,"files":["c.test"]}]' ] || fail "the snapshot's flaky cases: $b"
+  [ "$b" = '[{"case":"b.test: flaky","count":4,"issue":100101,"files":["b.test"],"off":true},{"case":"c.test: other","count":1,"issue":null,"files":["c.test"],"off":true}]' ] || fail "the snapshot's flaky cases: $b"
   echo CLOSED > "$STUB/state.100101"
   loop flaky add "$k" five "fifth" > /dev/null || fail "flaky add failed"
   [ "$(flakyfiled)" = 2 ] || fail "an entry after the issue was closed filed none: $(cat "$STUB/filed")"
@@ -198,6 +199,34 @@ t_flakysnapfiles() {
   loop flaky off "run.test.sh: rone" "Board user" "kept off" > /dev/null || fail "flaky off failed"
   b=$(loop snapshot --fresh | jq -c '[.flaky[] | {case, files}]')
   [ "$b" = '[{"case":"run.test.sh: rone","files":["run.test.sh","cases/r.test.sh"]}]' ] || fail "the snapshot's flaky case does not name its case file: $b"
+}
+
+# The snapshot lists every flaky case with entries (the Health panel's "Flaky tests" reads them all) and marks off the
+# ones flakyoff() keeps off card test steps, which the Tests page alone says "Kept off as flaky" for. A case whose only
+# entry is a card's that passed on main (flakycard(): a card's, with a note) runs on card test steps while it has no
+# open issue: with none filed (seen). A case whose issue was closed (by Put back) runs too, when its entries that are
+# not such sightings are older than the closing (closed: a nightly run's, then a sighting). The same sighting with an
+# open issue (filed), and a card's entry with no note (rerun), keep the case off. Bugs it catches: the snapshot marked
+# a sighting kept off (the Tests page said so, though cards ran it); it marked a closed issue's case off by an entry
+# from before the closing; and, when it dropped such cases, Health lost them.
+t_flakysnapkept() {
+  setup "[$(issue 100201 2026-01-01)]"; flakymain
+  local at old; at=$(jq -rn 'now - 3600 | todate') old=$(jq -rn 'now - 10800 | todate')
+  jq -n --arg at "$at" --arg old "$old" '{entries: [
+      {case: "b.test: seen", source: "card c1", time: $at, card: "c1", issue: null, note: "failed in the card, passed on main"},
+      {case: "b.test: filed", source: "card c2", time: $at, card: "c2", issue: null, note: "failed in the card, passed on main"},
+      {case: "b.test: closed", source: "nightly", time: $old, note: "flaky in the nightly run"},
+      {case: "b.test: closed", source: "card c4", time: $at, card: "c4", issue: null, note: "failed in the card, passed on main"},
+      {case: "b.test: rerun", source: "card c3", time: $at, card: "c3", issue: null}],
+    filed: [{case: "b.test: filed", issue: 100201}, {case: "b.test: closed", issue: 100202}]}' > "$ST/flaky.json"
+  echo OPEN > "$STUB/state.100201"; echo CLOSED > "$STUB/state.100202"; jq -rn 'now - 7200 | todate' > "$STUB/closedAt.100202"
+  local rec w=$T/$CASE/wt b; rec=$(cat "$ST/flaky.json")
+  ( eval "$(sed -n '/^flakyoff() {/,/^}/p' "$SRC/lib/flaky.sh")"; FLAKY=$ST/flaky.json flakyoff "$w" ) || fail "flakyoff failed"
+  [ "$(grep '^off' "$w.rerun" | sort | tr '\t\n' ':|')" = "off:b.test:filed|off:b.test:rerun|" ] \
+    || fail "with flaky record $rec, flakyoff() did not keep off just the filed and rerun cases: $(cat "$w.rerun" 2>&1)"
+  b=$(loop snapshot --fresh | jq -c '[.flaky[] | [.case, .off]] | sort_by(.[0])')
+  [ "$b" = '[["b.test: closed",false],["b.test: filed",true],["b.test: rerun",true],["b.test: seen",false]]' ] \
+    || fail "with flaky record $rec and #100201 open, the snapshot does not list all four cases with off as flakyoff() keeps them: $b"
 }
 
 # Three entries from one source are one source: nothing is filed.
