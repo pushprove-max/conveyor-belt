@@ -1080,8 +1080,9 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
   Rules tab; [Merge PR](#merge-pr)),
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
-- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again is held. It is off at first, so the
-  loop can pick that issue. `conveyor.sh control flakyheld on|off` sets it, as does
+- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
+  push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
+  files for a case that failed in runs from many sources is never held. `conveyor.sh control flakyheld on|off` sets it, as does
   `conveyor.sh control rules flakyheld=on|off`.
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
@@ -1116,7 +1117,8 @@ on that lane. A queued card that a card on the belt waits for starts on a free l
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
 at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
-lane is open. On the Rules tab, on a screen 720 px wide or less, the lanes stack, one lane to a row.
+lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
+wide or less, the lanes stack, one lane to a row.
 
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for

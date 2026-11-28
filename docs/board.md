@@ -426,8 +426,8 @@ one control, and the value in force is the selected part.
 2. **Capacity**: **Cards at once**. It counts every card on the belt, in any step, a card that
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
    tests. The On the belt figure gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
-   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). On a screen 720 px wide or
-   less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
+   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes fill a row and go on to a new row
+   when they do not fit. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Weekly pause** is the usage at which no new card starts, with the usage now beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots
@@ -536,7 +536,7 @@ with the project. Each change has Undo.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
-(follow-ups and split slices) has one. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
+(follow-ups and split slices) has one and the review says that the change is part of the change approved there. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
 Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
 without your yes".
 
@@ -1530,8 +1530,8 @@ the list is for.
 The batch sheet files one card that fixes many entries together. It opens in place of the page from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. From the bar, the sheet holds the rows you checked. It
-has the label of the area with most of them. When each row you checked is of No area, it has the area of the file that
-its first entry names, else the map's `other` area. When you check rows of two projects, **File a batch card** is off, and
+has the label of the area with most of them. When each row you checked is of No area, the sheet shows No area. When you file
+the card, it gets the area of the file that its first entry names, else the map's `other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File and queue ·

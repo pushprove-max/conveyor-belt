@@ -655,13 +655,13 @@ review judges each changed comment.
 
 A bug issue names its error in a line of its body that starts with `Bug error:`, followed by the error text. The text
 needs 8 characters or more, and only the first such line counts. The build check of a bug card runs the card's new
-tests on main's code without the fix, and a failing run proves the fix only when the test command could run and, when
+tests on main's code without the fix, and a failing run proves the fix only when the test command could run, a test failed in it, and, when
 the issue has such a line, the run's output holds that text, exact in case. A run whose test command could not run
 (exit 126 or 127), or whose output lacks that text, is no proof: the card goes back to its build session, told "the
-new tests fail without the fix, but not with the bug's own error", and the result says which of the two it was. An
-issue with no such line needs only a failing run whose test command could run and that shows a test failing: a failed
-test file in the logs, or a run stopped by its time limit with a file that was still running. A run that exits non-zero
-with no test failing is no proof.
+new tests fail without the fix, but not with the bug's own error", and the result says which of the two it was. Each
+issue, with or without such a line, needs a failing run that shows a test failing: a failed test file in the logs, or a
+run stopped by its time limit with a file that was still running. A run that exits non-zero with no test failing is
+no proof, also when its output holds the issue's error text.
 
 When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check
@@ -757,8 +757,10 @@ When its change clashes, one session fits it onto main, and it is reviewed and t
 lands. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
-it. A ready card gets no place. A card that already has its place keeps waiting on that card, also when you put it
-earlier in the `order` list later, until its own tests pass: then it goes past a card that is still in its tests.
+it. A ready card gets no place when it has the same place in the `order` list as that card (or neither is in it). A
+card that already has its place keeps waiting on that card, also when you put it earlier in the `order` list later,
+until its own tests pass: then it goes past a card that is still in its tests and has the same place in the `order`
+list (or neither is in it). It does not go past a card that is earlier or later in the `order` list.
 
 With batches on (the pack's `landBatch` over 1), a card whose change does not apply with the change of the card that
 holds its files, and that will not go past that card, does not wait for that card to land. It is stacked: its change is put on main plus the other card's
