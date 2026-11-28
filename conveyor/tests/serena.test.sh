@@ -118,8 +118,14 @@ t_serenatip() {
   local q='ToolSearch call, query "select:mcp__serena__find_symbol,mcp__serena__find_referencing_symbols,mcp__serena__get_symbols_overview"'
   grep -qF "build claude: Serena's tools start deferred" "$T/$CASE/run.out" && grep -F 'build claude:' "$T/$CASE/run.out" | grep -qF "$q" \
     || fail "serenaargs <worktree> build claude did not tell the session how to load Serena's deferred tools: $(cat "$T/$CASE/run.out")"
-  grep -F 'build claude:' "$T/$CASE/run.out" | grep -qF 'find_referencing_symbols to find each caller before you change' \
-    || fail "serenaargs <worktree> build claude did not say which Serena tool finds a function's callers: $(cat "$T/$CASE/run.out")"
+  # Each search with its tool: a function's callers, a file's outline before a whole read, grep for text, and grep
+  # again when Serena finds nothing. A line that drops one leaves the session on its old habit for that search.
+  local s
+  for s in 'find_referencing_symbols to find each caller before you change' 'get_symbols_overview before you read a whole file' \
+    'Use grep for strings, comments, config and file names' 'When Serena finds nothing, check with grep before you decide the code is not there'; do
+    grep -F 'build claude:' "$T/$CASE/run.out" | grep -qF "$s" \
+      || fail "serenaargs <worktree> build claude did not give the session the search rule '$s': $(cat "$T/$CASE/run.out")"
+  done
   grep -F 'review codex:' "$T/$CASE/run.out" | grep -qF 'Use find_symbol' && ! grep -F 'review codex:' "$T/$CASE/run.out" | grep -qF ToolSearch \
     || fail "serenaargs <worktree> review codex should get Serena's line without the ToolSearch call (Codex has none): $(cat "$T/$CASE/run.out")"
 }

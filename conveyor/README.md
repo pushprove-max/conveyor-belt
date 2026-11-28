@@ -61,7 +61,7 @@ its own, and the Board's Rules tab sets them in its Judge row.
   `Visible change approved:` line on its issue, or on a parent issue that it inherits the yes from (follow-ups and split
   slices), and an issue whose `## What customers or staff will see` section names a change is
   not picked without one. Off, no card or issue waits for that line: the build brief and the review do not ask for it,
-  the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
+  the build brief of a follow-up still gives the line of the parent issue that it inherits the yes from, the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
   A visible change landed while it is off was never approved; the Board says so beside the switch.
 - `lint`: the rule Lint check, on by default. On, each card's change goes through the review gate (Lint, below)
   before each review and the landing gate before it lands. The exception is a review of the change that the landing
@@ -1486,7 +1486,9 @@ again; an `off` case stays off even then (a test file that cannot run in part ru
 the record names, such as a shell test file with no cases, is kept off the same way only while an issue filed for it
 is open: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
 file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with entries in the last seven days, each with
-its count and the issue filed for it; the Board's Health panel draws them as its "Flaky tests" line.
+its count, the issue filed for it and `off` (true when card test steps keep it off; false when its issue is closed,
+as Put back then has no issue to close); the Board's Health panel draws
+them all as its "Flaky tests" line, and the Tests page says "Kept off as flaky" only for a case with `off` true.
 
 ## Bug cards: the new tests fail without the fix
 
@@ -1494,7 +1496,10 @@ A card whose issue has the pack's type label (`labels.type`, a bug) is checked a
 the test files its change adds or changes (paths the pack's `tests.patterns` match, [How test files are
 found](../docs/configuration.md#how-test-files-are-found)) run on main's code without the fix, alone, in a worktree of
 the commit the card was built on (`cards/mainrun/<card>.unfixed`), each file alone through the pack's
-`test.fileCommand`. At least one must fail there. When all pass, the card goes back to its build
+`test.fileCommand`. When the change also edits the project's test map (`test.map` in `.conveyor/project.json`), main's
+map gets only the change's entries for the test files it adds, so a runner that refuses a test file its map does not
+list does not fail a new test file there. The rest of main's map stays as it is: a link the change adds can be the fix
+that its test checks. At least one must fail there. When all pass, the card goes back to its build
 session once, told "the new tests pass without the fix, so they do not prove it" (its second `build` line has that
 reason), and the check runs again; when it still does not hold, the card is blocked with that reason, with no review.
 When the change adds or changes no test file, the reason is "no test file found in the change (patterns: <the
@@ -1522,9 +1527,9 @@ checked by the cases that main fails, not by its tests (the **main** verdict, ab
 alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
 no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
 A change to test files and to pages (`.md`, `.txt`, `.rst`) that no test reads is not checked either. A page that no
-test reads is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no file but a
-page names. A page that they link to a test, or that a test or a program names, can be the fix, so a change to that
-page is checked. The result says the change is test-only, and the card's `bugproof`
+test reads is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that
+the change changes names. A page that they link to a test, or that a changed test names, can be the fix, so a change
+to that page is checked. The result says the change is test-only, and the card's `bugproof`
 line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
 not checked either, as a comment changes no behaviour and no test of it can fail without the fix. Only

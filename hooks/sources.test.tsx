@@ -1710,6 +1710,26 @@ test('WORKER ACTIVITY: a card in its Test step shows a bar of its tests done of 
   expect(narrow.startsWith('◐ #3865  ▰') && cols(narrow) <= 30).toBe(true)
 })
 
+// Issue 1792. Bug it catches: a project whose test runner gives file counts but no case counts (track.files, no
+// track.tests) showed only its step in WORKER ACTIVITY, with no bar. With case counts the case bar stays; with file
+// counts whose total is unknown or 0, or with neither, the row shows its step; more files run than selected fill the bar.
+test('WORKER ACTIVITY: a Test-step card with file counts and no case counts shows a bar of its test files run of all', () => {
+  const s = board({ belt: [
+    { ...BELT[1], card: 'c8-3865', issue: 3865, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 3, of: 9, over: null, now: null } }) },
+    { ...BELT[1], card: 'c9-3866', issue: 3866, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 3, of: 9, over: null, now: null }, tests: { done: 45, of: 90, failed: 0 } }) },
+    { ...BELT[1], card: 'c10-3867', issue: 3867, step: 'tests', live: null, track: track('+++>..', 'tests') },
+    { ...BELT[1], card: 'c11-3868', issue: 3868, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 3, of: 0, over: null, now: null } }) },
+    { ...BELT[1], card: 'c12-3869', issue: 3869, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 9, of: 9, over: 4, now: null } }) },
+  ] })
+  const [, files, both, neither, zero, over] = activityModel(s, s.snap!, 62, 0).map(plain)
+  // 3 of 9 is 33%: 3 of the bar's 10 cells filled.
+  expect(files, 'row of a card with files {run: 3, of: 9} and no tests').toMatch(/^◐ #3865  ▰{3}▱{7} 3\/9 files /)
+  expect(both, 'row of a card with files {run: 3, of: 9} and tests {done: 45, of: 90}').toMatch(/^◐ #3866  ▰{5}▱{5} 45\/90 /)
+  expect(neither, 'row of a card with no files and no tests').toMatch(/^◐ #3867  tests /)
+  expect(zero, 'row of a card with files {run: 3, of: 0}').toMatch(/^◐ #3868  tests /)
+  expect(over, 'row of a card with files {run: 9, of: 9, over: 4}').toMatch(/^◐ #3869  ▰{10} 9\/9 files /)
+})
+
 // Issue 1598. Bug it catches: a card that waits for the landing turn showed the engine's live text, "waiting for card
 // c20261124T015216-conveyor-belt-0 to land first: ...", cut off at the pane's edge, so no one could tell which card it
 // waited for. It names that card by its ID in the tables: `fu #1590` for a review follow-up, `#1533` for an issue,

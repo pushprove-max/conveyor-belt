@@ -553,3 +553,31 @@ t_cutsuite() {
   out=$(loop release 1.1.0 2>&1) || fail "the release with release-prep's pass was refused: $out"
   [ ! -e "$STUB/full-at" ] && [ -n "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] || fail "the suite ran again, or no tag was pushed: $out"
 }
+
+# #1852. Bug: relnotes() gave jq every commit subject since the last tag as one argument (--arg), and each issue's JSON
+# as another (--argjson). Linux refuses one argument over 128 KiB ("Argument list too long"), so release-prep of a range
+# with more than that wrote no notes draft and stopped with "nothing run". Here origin's range holds 40 subjects of
+# 3.5 KB, and issue #5's JSON is over 140 KB: release-prep drafts the notes from every subject (the oldest too: git log
+# lists the newest first, so a cut at 128 KiB would drop it) and the issue; with the draft then on origin's head,
+# release-prep runs the suite on that head.
+t_relbignotes() {
+  relsetup true nonotes
+  local i N out og=$T/$CASE/origin
+  jq -c 'map(if .number == 5 then .body = ("\"" * 70000) else . end)' "$STUB/issues.json" > "$STUB/issues.x" && mv "$STUB/issues.x" "$STUB/issues.json" \
+    || fail "the fixture could not be made"
+  for i in $(seq 40); do git -C "$R" commit -q --allow-empty -m "$(printf 'feat: subject %02d %03500d' "$i" 0)" || fail "the fixture could not be made"; done
+  git -C "$R" push -q origin main || fail "the fixture could not be made"
+  [ "$(git -C "$og" log --format=%s v1.0.0..main | wc -c)" -gt 131072 ] && [ "$(jq -c '.[] | select(.number == 5)' "$STUB/issues.json" | wc -c)" -gt 131072 ] \
+    || fail "the fixture's subjects or issue #5 are not over 128 KiB"
+  relmodel $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
+  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && [ "$(cat "$ST/release/1.1.0.md" 2>&1)" = $'# 1.1.0\n\nCards can wait.\n\n## Cards\n\n- You can hold a card.' ] \
+    || fail "release-prep of a range whose subjects and issue are over 128 KiB wrote no notes draft: $out"
+  grep -q '^[0-9a-f]* feat: subject 01 0' "$STUB/notes-prompt" && grep -q '^[0-9a-f]* feat: subject 40 0' "$STUB/notes-prompt" && grep -qx '## #5: Hold a card' "$STUB/notes-prompt" \
+    || fail "the model was not given the oldest and newest subjects and issue #5 of a range over 128 KiB: $(head -c 2000 "$STUB/notes-prompt" 2>&1)"
+  [ ! -e "$STUB/full-at" ] || fail "the suite ran on a head with no notes"
+  # The draft lands on origin's head, as its notes card puts it there.
+  mkdir -p "$R/docs/releases" && cp "$ST/release/1.1.0.md" "$R/docs/releases/" && git -C "$R" add docs && git -C "$R" commit -q -m 'docs: Release notes 1.1.0' \
+    && git -C "$R" push -q origin main && N=$(git -C "$R" rev-parse HEAD) || fail "the fixture could not be made"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed on the head that holds the drafted notes: $out"
+  [ "$(cat "$STUB/full-at" 2>&1)" = "$N" ] || fail "the suite did not run on origin's head $N, which holds the drafted notes: $(cat "$STUB/full-at" 2>&1) $out"
+}

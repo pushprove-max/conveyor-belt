@@ -229,7 +229,11 @@
 #   null when the pool cannot be read.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, most entries first: case, count (those entries), issue (the one last filed for it, else null),
-#   files (the test files the case counts for, lib/testfiles.sh caseowners: a runner's case, its case file too).
+#   files (the test files the case counts for, lib/testfiles.sh caseowners: a runner's case, its case file too), off
+#   (flakyoff() keeps it off card test steps: with an issue filed, while that issue is open or the open issues are not
+#   listed; with none, when it is a case and one entry is not a card's that passed on main). A case whose issue closed is
+#   never marked off: the snapshot does not read when it closed, so it cannot tell the entries flakyoff() counts (newer
+#   than the closing) from older ones, and Put back has no open issue to close.
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
 #   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and allowed (the
@@ -1055,9 +1059,12 @@ snapshot() (
   # The test owners, read once (kept: snappart()): testspart, below, reads these too.
   local defs='{}' refs='{}'
   snappart owners "$SK_OWNERS" "$d/owners" snapowners && { IFS= read -r defs && IFS= read -r refs; } < "$d/owners" || testowners
-  fl=$(jq -ce --slurpfile h "$d/health" --argjson days "$FLAKY_DAYS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") '$h[0] as $h | '"$OWNERS"'($h.time | fromdate) as $t | [.filed | arrays | .[] | objects] as $f
+  fl=$(jq -ce --slurpfile h "$d/health" --slurpfile iss "$d/issues" --argjson days "$FLAKY_DAYS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") '$h[0] as $h | '"$OWNERS"'($h.time | fromdate) as $t | [.filed | arrays | .[] | objects] as $f
     | [.entries | arrays | .[] | objects | select((.case | type) == "string" and ((.time | fromdate?) // 0) > $t - $days * 86400)] | group_by(.case)
-    | map(.[0].case as $c | {case: $c, count: length, issue: ([$f[] | select(.case == $c) | .issue][-1] // null), files: ($c | caseowners)}) | sort_by(-.count, .case)' "$FLAKY" 2>/dev/null) || fl='[]'
+    | map(.[0].case as $c | ([$f[] | select(.case == $c) | .issue][-1] // null) as $n
+      | (($c | test("^.+?: .+$")) and any(.[]; .card == null or .note == null)) as $k
+      | {case: $c, count: length, issue: $n, files: ($c | caseowners),
+         off: (if $n == null then $k else ($iss[0] | type) != "array" or any($iss[0][]; .number == $n) end)}) | sort_by(-.count, .case)' "$FLAKY" 2>/dev/null) || fl='[]'
   # The last pass of the test rules, when its burst guard stopped it (testrulespass()).
   [ -s "$TESTRULES" ] && tr=$(jq -ce 'select(.on == true) | .time as $t | .burst | objects | {time: $t, matched, cap}' "$TESTRULES" 2>/dev/null) || tr=null
   # The models the belt runs or offers with no price, as serve's last look found them (noprice()); and, from the same

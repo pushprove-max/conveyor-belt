@@ -169,8 +169,9 @@ t_tcshutheld() {
   tkcards; local out
   jq -cn --arg c "$TKF" '{id: "h000000001", time: "2026-11-01T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P2] a.sh:1 a slow poll", why: "it heals", effect: "self-heals", from: "review", batched: $c}' >> "$ST/selfheals.jsonl"
   jq -cn --arg c "$TKG" '{card: "c20261101T000000-r-60", issue: 60, step: "split", result: "ok", time: "2026-11-01T00:00:00Z", split: {cards: [$c]}}' >> "$ST/cards.jsonl"
+  echo OPEN > "$STUB/state.60" # #60 is open: it still waits for its part (#1809).
   if out=$(loop shut "$TKG" 2>&1); then fail "shut $TKG, a part of the split of issue 60, was accepted: $out"; fi
-  [[ $out == *"$TKG is a part of the split of issue #60"*"nothing changed" ]] && [ "$(jq -c '[.cards[].file]' "$ST/testactions/cards.json")" = '["f.test.sh","g.test.sh"]' ] \
+  [[ $out == *"$TKG is a part of the split of issue #60, which waits for it"*"nothing changed" ]] && [ "$(jq -c '[.cards[].file]' "$ST/testactions/cards.json")" = '["f.test.sh","g.test.sh"]' ] \
     || fail "shut $TKG did not refuse naming issue #60 and change nothing: $out $(cat "$ST/testactions/cards.json")"
   out=$(loop shut "$TKF" 2>&1) || fail "shut $TKF failed: $out"
   [ "$(jq -c '[.batched, .freed]' "$ST/selfheals.jsonl")" = "$(jq -cn --arg c "$TKF" '[null, [$c]]')" ] \
@@ -191,7 +192,39 @@ t_tcshutsplitting() {
   a=$(jq -r '.cards[0].id' "$(nicards)")
   [ "$RC" = 0 ] && [ "$(jq '.cards | length' "$(nicards)")" = 2 ] && ! grep -q '"step":"split"' "$ST/cards.jsonl" 2>/dev/null \
     || fail "splitcards did not leave two parts and no split line (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$(nicards)")"
+  echo OPEN > "$STUB/state.7" # #7, the issue the parts were split from, is open: it still waits for them (#1809).
   if out=$(loop shut "$a" 2>&1); then fail "shut $a, a part of issue 7 saved before its split line, was accepted: $out"; fi
-  [[ $out == *"$a is a part of the split of issue #7"*"nothing changed" ]] && [ "$(jq '.cards | length' "$(nicards)")" = 2 ] \
+  [[ $out == *"$a is a part of the split of issue #7, which waits for it"*"nothing changed" ]] && [ "$(jq '.cards | length' "$(nicards)")" = 2 ] \
     || fail "shut $a, a part of issue 7 saved before its split line, did not refuse naming #7 and change nothing: $out $(cat "$(nicards)")"
+}
+
+# Bug it catches (#1809): shut refused a split part whose issue was already closed (its other part, which it waits
+# for, retried away and the issue closed by a split again into new issues), saying the issue waited for it: the part
+# stayed held in the queue and on the Board, to build landed work again or wait forever. Issue 7 is split by the real
+# splitcards() into A and B, B waits for A; A is picked, blocked and retried away, and #7 is closed. While GitHub does
+# not give #7's state, shut B still refuses; with #7 closed, shut B takes it off the record and the Board's queue.
+# Also catches a record over the argument limit making shut exit 1 for every card, as one jq argument did.
+t_tcshutorphan() {
+  nisetup splitissues; local a b out
+  fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" '"'"'[{"title":"First part","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"Second part","doneWhen":["b"],"covers":[2],"dependsOn":[1]}]'"'"' 1'
+  a=$(jq -r '.cards[0].id' "$(nicards)"); b=$(jq -r '.cards[1].id' "$(nicards)")
+  jq -cn --arg a "$a" --arg b "$b" '{card: "c1-7", issue: 7, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {mode: "on", hash: "h", size: {doneWhen: 2, files: 4, areas: 1, chars: 900}, verdict: "split", why: "over the thresholds", cards: [$a, $b]}}' >> "$ST/cards.jsonl"
+  [ "$(nipick)" = "$a 0 false" ] || fail "the pick did not take part $a first: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg a "$a" '{card: $a, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "the slice is too big"}' >> "$ST/cards.jsonl"
+  out=$(loop retry "$a" 2>&1) || fail "retry $a failed: $out"
+  : > "$STUB/state.7" # GitHub gives no state for #7
+  if out=$(loop shut "$b" 2>&1); then fail "shut $b, a part of issue 7 whose state GitHub did not give, was accepted: $out"; fi
+  [[ $out == *"$b is a part of the split of issue #7, and whether #7 is still open could not be read"*"nothing changed" ]] \
+    || fail "shut $b with #7's state not given did not refuse naming #7: $out"
+  # A picked card with a long reason makes the record over Linux's limit of one argument (128 KiB), as a project's is.
+  jq -c '.cards += [{id: "pad", card: "c9", reason: ("x" * 140000)}]' "$(nicards)" > "$(nicards).new" && mv -f "$(nicards).new" "$(nicards)"
+  out=$(loop snapshot --fresh | jq -c --arg b "$b" '.queue.cards | arrays | [.[] | select(.id == $b or .card == $b) | .id // .card]')
+  [ "$out" = "[\"$b\"]" ] || fail "before shut $b, the Board's queue does not list it once: $out"
+  echo CLOSED > "$STUB/state.7"
+  out=$(loop shut "$b" 2>&1) || fail "shut $b, a part of the split of the closed issue 7, was refused: $out"
+  [ "$out" = "conveyor: card $b was shut before it was picked; it is taken off the record and never picked" ] && ! jq -e --arg b "$b" 'any(.cards[]; .id == $b)' "$(nicards)" > /dev/null \
+    || fail "shut $b of a part of the closed issue 7 did not take it off the record: $out $(cat "$(nicards)")"
+  out=$(loop snapshot --fresh | jq -c --arg b "$b" '.queue.cards | arrays | [.[] | select(.id == $b or .card == $b)]')
+  [ "$out" = '[]' ] || fail "after shut $b, the Board's queue still lists it: $out"
 }

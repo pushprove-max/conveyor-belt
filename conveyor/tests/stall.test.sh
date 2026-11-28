@@ -372,10 +372,8 @@ t_stallmainrun() {
 # Bugs (found 2026-11-27, t_stallwait under load): the loop ended a card as "no process of this step ran for 2s" 0.94 s
 # after its build's start line, before its session wrote its first live record. stuckcard() counted whole seconds and
 # took "at the limit" as past it, so a second could be missing; and with `turn` it judged from the records the turn
-# kept, which lacked the start line. Card c1's process is this shell, with no live record. Its start line 3 s old in
-# whole seconds (stuck 2 and reviewPause 1) is not stuck, one 4 s old is. With `turn`, records the turn kept that end
-# at an old brief line do not end it while the store holds a start line of this second; when the store holds no
-# newer line, it is stuck, as before.
+# kept, which lacked the start line (t_stallturnfresh). Card c1's process is this shell, with no live record. Its start
+# line 3 s old in whole seconds (stuck 2 and reviewPause 1) is not stuck, one 4 s old is.
 t_stallcount() {
   # shellcheck disable=SC2034 # STUCK and REVIEW_PAUSE are read by stuckcard(), sourced below
   local CARDS=$T/$CASE/cards STUCK=2 REVIEW_PAUSE=1
@@ -393,16 +391,32 @@ t_stallcount() {
       [ "$i" != 6 ] || exit 1
     done
     [ "$rc" != 0 ] || { echo "a start line 3 s old: $out"; exit 2; }
-    when=$((EPOCHSECONDS - 4)); out=$(stuckcard c1) && [ "$out" = "$$ build stuck" ] || { echo "a start line 4 s old: '$out'"; exit 3; }
-    turncards() { recs; } # the records the turn kept: none newer than the brief line
-    when=$EPOCHSECONDS; ! out=$(stuckcard c1 turn) || { echo "the store holds a start line of this second: $out"; exit 4; }
-    when=''; out=$(stuckcard c1 turn) && [ "$out" = "$$ build stuck" ] || { echo "the store holds no newer line: '$out'"; exit 5; } ) > "$T/$CASE/out" 2>&1
+    when=$((EPOCHSECONDS - 4)); out=$(stuckcard c1) && [ "$out" = "$$ build stuck" ] || { echo "a start line 4 s old: '$out'"; exit 3; } ) > "$T/$CASE/out" 2>&1
   case $? in
     0) ;;
     1) fail "the card's process start could not be read, or no look ended within its second: $(cat "$T/$CASE/out")" ;;
     2) fail "a card whose last line is as old as stuck and reviewPause in whole seconds, so maybe a second less, was found stuck: $(cat "$T/$CASE/out")" ;;
-    3) fail "a card with no live record and a last line older than stuck and reviewPause was not found stuck: $(cat "$T/$CASE/out")" ;;
-    4) fail "the loop's look found a card stuck from the records its turn kept, which lack the card's newest line: $(cat "$T/$CASE/out")" ;;
-    *) fail "the loop's look did not find stuck a card that the store's records show stuck too: $(cat "$T/$CASE/out")" ;;
+    *) fail "a card with no live record and a last line older than stuck and reviewPause was not found stuck: $(cat "$T/$CASE/out")" ;;
   esac
+}
+
+# Bug it catches: the loop's turn (turnended(), lib/run.sh) ended a card from the records it kept at the turn's start
+# (stdbkeeps, turncards()), though the card wrote its build's start line after that: only a fresh read of the store
+# may end a card. The real store and the real turn: cards #7 and #8 run (a process each, no live record), each with
+# only old lines when the turn keeps the records; then #7 writes a start line of its build, as its own process does.
+# The turn must leave #7 running and end #8, whose store holds no newer line (so a turn that ends no card fails too).
+t_stallturnfresh() {
+  local c7=c20260101T000000-t-7 c8=c20260101T000000-t-8 p7 p8
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-01)]"
+  sleep 600 & p7=$! # sleep: card #7's process, alive through the turn
+  sleep 600 & p8=$! # sleep: card #8's process, which the turn ends
+  gonecard $c7 7 $p7 "$(p_started $p7)" && gonecard $c8 8 $p8 "$(p_started $p8)" || fail "the cards' lines could not be written"
+  fx_in 'declare -A mine=(['$p7']="'$c7' 7" ['$p8']="'$c8' 8") took=() ranon=() kids=(); now=""
+    stdbkeeps; ( record '$c7' 7 start ok "{\"of\":\"build\"}" ) || exit 3
+    turnended; echo "left: ${mine[*]}"'
+  kill $p7 $p8 2>/dev/null; wait $p7 $p8 2>/dev/null
+  [ "$(st "select(.card == \"$c7\" and .step == \"blocked\") | .card")" = "" ] && grep -qx "left: $c7 7" "$T/$CASE/run.out" \
+    || fail "turnended() with $c7 writing its build's start line after the turn kept the records: the card was ended from the turn's old reading: $(st "select(.card == \"$c7\") | [.step, .reason] | @tsv") $(cat "$T/$CASE/run.out")"
+  [ -n "$(st "select(.card == \"$c8\" and .step == \"blocked\") | .card")" ] \
+    || fail "turnended() with $c8's store holding no line newer than the turn's reading: the stuck card was not ended: $(st "select(.card == \"$c8\") | [.step, .reason] | @tsv") $(cat "$T/$CASE/run.out")"
 }

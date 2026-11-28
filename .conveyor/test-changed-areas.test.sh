@@ -361,6 +361,15 @@ p_caseshared() {
   [ "$got" = "aone atwo bone btwo" ] && ok "a change to a case file's setup, or a case it cannot read, runs the file whole" \
     || no "session, a.test.sh setup and b.test.sh shape changed: ran '$got': $(cat "$T/out")"
 }
+# A case file's `# timeout:` line is its time limit, a shared setting of its cases, not a comment: a new one runs the
+# file whole. Bug: it was read as a comment, so the change ran no case and no run checked the new limit.
+p_casetimeout() {
+  printf '# timeout: 300\nt_aone() {\n  :\n}\nt_atwo() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
+  got=$(mran2)
+  [ "$got" = "aone atwo" ] && ! grep -q 'comment-only change' "$T/out" \
+    && ok "a new # timeout: line in a case file runs the file whole" \
+    || no "session, '# timeout: 300' added to a.test.sh: ran '$got': $(cat "$T/out")"
+}
 
 # The shellcheck of changed lines (issue 525). Bug: a card's unquoted variable (#461's P1) passed tests that only parsed.
 p_scnew() {
@@ -431,7 +440,7 @@ p_cpuload() {
 }
 
 for p in checkout area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy deleted mapadd \
-  mapareas maplinks mapmove mapcore emptyarea casefile caseshared scnew scold enginetime cputime cpuload badline union; do part "$p"; done
+  mapareas maplinks mapmove mapcore emptyarea casefile caseshared casetimeout scnew scold enginetime cputime cpuload badline union; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do
   cat "$T/$p.res"

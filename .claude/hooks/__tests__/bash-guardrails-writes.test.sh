@@ -54,6 +54,9 @@ part 1
 MAIN_TMP=$(mktemp -d)
 git -C "$MAIN_TMP" init -q
 printf '{}\n' > "$MAIN_TMP/package.json"
+# The hook reads code folders from the checkout's tracked top-level folders: these are a host project's (issue #1804, D4).
+for D in src web shared lambdas infra scripts .claude; do mkdir -p "$MAIN_TMP/$D" && : > "$MAIN_TMP/$D/.keep"; done
+git -C "$MAIN_TMP" add -A
 trap 'rm -rf "$MAIN_TMP"' EXIT
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input (json notes each payload)
 
@@ -97,15 +100,15 @@ w "cp onto a hook with a redirect after it is refused" 2 'cp /tmp/x.sh .claude/h
 w "cp onto a hook after another command is refused" 2 'cd /tmp/w && cp a.sh "$ROOT/.claude/hooks/a.sh"'
 w "cp by its path onto a source file is refused" 2 '/bin/cp /tmp/a.ts web/src/a.ts'
 check "the copy refusal names the target and points at Edit" 1 \
-  "$(json 'cp /tmp/x.sh .claude/hooks/git-safety.sh' | "$HOOK" 2>&1 | grep -c 'git-safety.sh from the shell.*Edit')"
+  "$(cd "$MAIN_TMP" && json 'cp /tmp/x.sh .claude/hooks/git-safety.sh' | "$HOOK" 2>&1 | grep -c 'git-safety.sh from the shell.*Edit')"
 # The way to move a tracked file stays open, and the refusal names it.
 w "git mv between two source paths passes" 0 'git mv src/a.ts src/b.ts'
 check "the refusal of a mv names git mv" 1 \
-  "$(json 'mv src/a.ts src/b.ts' | "$HOOK" 2>&1 | grep -c 'to rename or move a tracked file use git mv$')"
+  "$(cd "$MAIN_TMP" && json 'mv src/a.ts src/b.ts' | "$HOOK" 2>&1 | grep -c 'to rename or move a tracked file use git mv$')"
 check "the refusal of a cp names git mv" 1 \
-  "$(json 'cp /tmp/a.ts src/b.ts' | "$HOOK" 2>&1 | grep -c 'to rename or move a tracked file use git mv$')"
+  "$(cd "$MAIN_TMP" && json 'cp /tmp/a.ts src/b.ts' | "$HOOK" 2>&1 | grep -c 'to rename or move a tracked file use git mv$')"
 check "the refusal of a tee does not" 0 \
-  "$(json 'echo x | tee src/b.ts' | "$HOOK" 2>&1 | grep -c 'git mv')"
+  "$(cd "$MAIN_TMP" && json 'echo x | tee src/b.ts' | "$HOOK" 2>&1 | grep -c 'git mv')"
 w "cp between scratch files passes" 0 'cp /tmp/a.txt /tmp/b.txt'
 w "cp of a source file out to scratch passes" 0 'cp src/a.ts /tmp/a.ts'
 w "cp -r of a source folder out to scratch passes" 0 'cp -r .claude/hooks /tmp/hooks-copy'

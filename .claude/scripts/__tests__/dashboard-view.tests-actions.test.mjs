@@ -234,6 +234,17 @@ test('Tests actions: Put back shows a runner-named flaky case on its case file a
     args: ['490', 'Put back from the Board\'s Tests page: the case "mergeclean" runs on card test steps again.'] } }]);
 });
 
+// Bug it guards: a case whose only entries were cards' sightings on main (no open issue) read "Kept off as flaky", with
+// Put back turned off, though card test steps still run it. The snapshot marks it off: false, and its row says nothing.
+test('Tests actions: a flaky case the snapshot does not mark off shows no Kept off line', () => {
+  const w = boot({ tab: 'tests' }), d = snap();
+  d.panels.tests.data.flaky[0].off = false;
+  deliver(w, d);
+  const facts = Array.from(open(w, MERGE).querySelectorAll('.tests-flaky'), (p) => p.textContent);
+  assert.ok(!facts.some((t) => t.startsWith('Kept off')), `with flaky ${JSON.stringify(d.panels.tests.data.flaky)}, the row of ${MERGE}: ${facts}`);
+  assert.equal(act(open(w, MERGE), 'flaky-back'), null, 'no Put back for a case that is not kept off');
+});
+
 // Bug it guards (#1079): a file recorded flaky twice within the flaky days read as flaky for the first time, so a
 // second fix was filed as if new. Its row names the issue of its earlier fix (flakyAgain); a file with none says nothing.
 test('Tests actions: a file flaky again names the issue of its earlier fix', () => {

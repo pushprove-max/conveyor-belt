@@ -54,6 +54,9 @@ part 1
 MAIN_TMP=$(mktemp -d)
 git -C "$MAIN_TMP" init -q
 printf '{}\n' > "$MAIN_TMP/package.json"
+# The hook reads code folders from the checkout's tracked top-level folders: these are a host project's (issue #1804, D4).
+for D in src web shared lambdas infra scripts .claude; do mkdir -p "$MAIN_TMP/$D" && : > "$MAIN_TMP/$D/.keep"; done
+git -C "$MAIN_TMP" add -A
 trap 'rm -rf "$MAIN_TMP"' EXIT
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input (json notes each payload)
 

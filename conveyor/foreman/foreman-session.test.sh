@@ -125,28 +125,57 @@ t_state_stop_cap() {
 # again. A line that waits on an issue no snapshot holds open, or says to remove a path that is gone, refuses the stop
 # once, naming the line and why; one whose wait still holds, a DONE item, and an issue with no snapshot to read, do not.
 # A snapshot whose open list is empty holds no issue open: the last issue to close was missed when it was read as none.
+# Each project's snapshot is read: #6 is open only in beta's, so a hook that read the first snapshot alone named it.
+# Bug: the highest number of the whole group was the limit, so beta's #20 made alpha's #13 (filed after alpha's
+# snapshot of 10:20 ET, whose highest is #10; the line is of 10:21 ET) "no longer open". Each snapshot is its own limit,
+# with its own time: beta's is of 10:00 ET, so with the oldest time as alpha's too, #12 (above alpha's #10, on a line of
+# 10:11 ET, before alpha's snapshot) was let through. gamma is not of the group, so its snapshot holding #8 open is not read.
 t_state_stop_over() {
   local out r gone close
   CASE=state-stop-over
   ready
   mkdir -p "$T/keep"
-  jq -n '{open: {issues: [{issue: 7}]}, landed: [{issue: 10}]}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:20:00Z", open: {issues: [{issue: 7}]}, landed: [{issue: 10}]}' > "$FD/conveyor-snapshot-alpha.json"
+  # beta names #20, so #8 and #9 are within both alpha's and beta's numbers: neither can be a new issue of either.
+  jq -n '{snapshotAt: "2026-11-27T15:00:00Z", open: {issues: [{issue: 6}, {issue: 20}]}}' > "$FD/conveyor-snapshot-beta.json"
+  jq -n '{snapshotAt: "2026-11-27T16:00:00Z", open: {issues: [{issue: 8}]}}' > "$FD/conveyor-snapshot-gamma.json"
   gone="- 2026-11-27 10:03 ET: OWED: remove $T/gone." close='- 2026-11-27 10:04 ET: OWED: close #9 once its fix is out.'
   printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:01 ET: OWED after #8 lands: check the archive.' \
+    '- 2026-11-27 09:59 ET: OWED after #6 lands: check the beta pages.' '- 2026-11-27 10:21 ET: OWED: close #13 once it is fixed.' \
+    '- 2026-11-27 10:11 ET: OWED: close #12 by hand.' \
     "- 2026-11-27 10:02 ET: OWED: remove worktree $T/keep once it lands." "$gone" "$close" '- DONE 2026-11-27 10:05 ET: close #10.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
   grep -qF '"- 2026-11-27 10:01 ET: OWED after #8 lands: check ": #8 is no longer open' <<<"$r" \
-    || fail "state.md line [after #8 lands], #8 in no snapshot, did not refuse the stop with the line and why: $out"
+    || fail "state.md line [after #8 lands], #8 open only in gamma's snapshot (not of the group), did not refuse the stop with the line and why: $out"
+  grep -qF '"- 2026-11-27 10:11 ET: OWED: close #12 by hand.": #12 is no longer open' <<<"$r" \
+    || fail "state.md line [10:11 ET: close #12], before alpha's snapshot of 10:20 ET and under beta's #20, did not refuse the stop: $out"
   grep -qF "\"${gone:0:50}\": $T/gone is gone" <<<"$r" || fail "state.md line [$gone], the path gone, did not refuse the stop with the line and why: $out"
   grep -qF "\"${close:0:50}\": #9 is no longer open" <<<"$r" || fail "state.md line [$close], #9 in no snapshot, did not refuse the stop with the line and why: $out"
-  ! grep -qE "#7|#10|$T/keep" <<<"$r" || fail "state.md lines [after #7 lands] (#7 open), [remove worktree $T/keep] (it is there) or [- DONE ... close #10] were named: $r"
+  ! grep -qE "#6|#7|#10|#13|$T/keep" <<<"$r" || fail "state.md lines [after #6 lands] (#6 open in the beta snapshot only), [after #7 lands] (#7 open), [10:21 ET: close #13] (above alpha's #10, after its snapshot; beta's #20 is no limit for it), [remove worktree $T/keep] (it is there) or [- DONE ... close #10] were named: $r"
   out=$(echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "the second stop was refused again: $out"
-  jq -n '{open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
-  echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
+  # Bug: the snapshot files were the list of projects, so with alpha's not kept yet, beta's #20 was the only limit and
+  # alpha's new #13 was named "no longer open". alpha, of the group, has no snapshot, so no issue is judged.
+  rm -f "$FD/conveyor-snapshot-alpha.json"
+  echo '- 2026-11-27 10:21 ET: OWED: close #13 once it is fixed.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | contains("#7 is no longer open"))' <<<"$out" >/dev/null \
-    || fail "state.md line [after #7 lands], with a snapshot of {open: {issues: []}}, did not refuse the stop: $out"
+  [ -z "$out" ] || fail "state.md line [10:21 ET: close #13], with beta's snapshot (open 6, 20) and none of alpha's, refused the stop: $out"
+  # beta's snapshot, built after every line below, holds none of their issues open, so it lets alpha's snapshot decide.
+  jq -n '{snapshotAt: "2026-11-27T16:00:00Z", open: {issues: [{issue: 6}]}}' > "$FD/conveyor-snapshot-beta.json"
+  # Bug: with a snapshot that names no issue (none open, none landed), the limit was empty, so #13, filed after the
+  # snapshot of 10:05 ET and on a line of 10:06 ET, was named "no longer open". #7, on a line of 10:00 ET, is still judged.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
+  printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:06 ET: OWED: close #13 once it is fixed.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
+  grep -qF '#7 is no longer open' <<<"$r" \
+    || fail "state.md line [10:00 ET: after #7 lands], with a snapshot of 10:05 ET of {open: {issues: []}}, did not refuse the stop: $out"
+  ! grep -qF '#13' <<<"$r" || fail "state.md line [10:06 ET: close #13], with a snapshot of 10:05 ET that names no issue, was named: $r"
+  # Bug: a snapshot that names no number (none open, none landed) has no highest number, and the stop then judged every
+  # issue, so one filed after the snapshot was named "no longer open".
+  echo '- 2026-11-27 10:06 ET: OWED: close #1840 once its fix is out.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  [ -z "$out" ] || fail "state.md line [10:06 ET: close #1840], written after the snapshot of 10:05 ET of {open: {issues: []}}, refused the stop: $out"
   # Bug: an issue filed after the snapshot was built (above every number it names) was named "no longer open". The
   # snapshot (10:05 ET) holds #12 open, so the limit is 12 and the line's #13, written after it, is not judged; its #11
   # is. With no landed card above, a limit read from the landed list alone would let #11 through.
@@ -157,15 +186,58 @@ t_state_stop_over() {
   grep -qF '#11 is no longer open' <<<"$r" || fail "state.md line [close #13 ... after #11 lands], snapshot open [7, 12], did not refuse the stop for #11: $out"
   ! grep -qF '#13 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #13], #13 above every issue the snapshot of 10:05 ET names (7, 12, 5), was named: $r"
   # Bug: #12, the highest open issue, was closed by hand; the next snapshot names nothing above 7, so a line written
-  # before that snapshot about #12 was let through as if #12 were filed after it.
+  # before that snapshot about #12 was let through as if #12 were filed after it. #12 is on an indented continuation,
+  # which has the dated item's time (bug: such a line had no time, so #12 was let through).
   jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}, landed: [{issue: 5}]}' > "$FD/conveyor-snapshot-alpha.json"
-  echo '- 2026-11-27 10:06 ET: OWED after #12 lands: check its readers.' > "$FD/state.md"
+  printf '%s\n' '- 2026-11-27 10:06 ET: OWED: check its readers' '  after #12 lands.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | contains("#12 is no longer open"))' <<<"$out" >/dev/null \
-    || fail "state.md line [10:06 ET: after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop: $out"
-  rm "$FD/conveyor-snapshot-alpha.json"
+  jq -e '.decision == "block" and (.reason | contains("\"  after #12 lands.\": #12 is no longer open"))' <<<"$out" >/dev/null \
+    || fail "state.md item [10:06 ET: ... / (indented) after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop for #12: $out"
+  rm "$FD/conveyor-snapshot-alpha.json" "$FD/conveyor-snapshot-beta.json"
   echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "state.md line [after #7 lands] was judged with no snapshot to read: $out"
+}
+# Each project of the group (alpha, beta) has its own snapshot, so each is a limit of its own, with its own time.
+t_state_stop_over_group() {
+  local out r
+  CASE=state-stop-over-group
+  ready
+  # Bug: every record's snapshot went into one limit, so beta's #20 let alpha's #12, filed after alpha's snapshot (10:05
+  # ET, up to #7), be named "no longer open". #3 is under both records' numbers, so it is still judged. beta's snapshot
+  # (10:10 ET) is newer than the line: a stop that held alpha's issues to the newest time would judge #12.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: [{issue: 7}]}}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 20}]}}' > "$FD/conveyor-snapshot-beta.json"
+  echo '- 2026-11-27 10:06 ET: OWED: close #12 once fixed, and after #3 lands.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
+  grep -qF '#3 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #12 ... after #3 lands], snapshots alpha [7] of 10:05 ET and beta [20] of 10:10 ET, did not refuse the stop for #3: $out"
+  ! grep -qF '#12 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #12], above alpha's snapshot of 10:05 ET (up to #7) though under beta's #20 of 10:10 ET, was named: $r"
+  # Bug: alpha's snapshot (10:10 ET, up to #7) is newer than the line, so #12 was there then and is judged; a stop that
+  # held both snapshots to the oldest time (beta's 10:05 ET) let it through.
+  jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: [{issue: 20}]}}' > "$FD/conveyor-snapshot-beta.json"
+  echo '- 2026-11-27 10:06 ET: OWED: close #12 once fixed.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  jq -e '.decision == "block" and (.reason | contains("#12 is no longer open"))' <<<"$out" >/dev/null \
+    || fail "state.md line [10:06 ET: close #12], snapshots alpha [7] of 10:10 ET and beta [20] of 10:05 ET, did not refuse the stop for #12: $out"
+  # Bug: a snapshot that names no issue has no limit, so alpha's empty one (10:05 ET) let its #12, filed after it, be
+  # named "no longer open" under beta's #20.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  ! grep -qF '#12 is no longer open' <<<"$out" || fail "state.md line [10:06 ET: close #12], snapshots alpha [] and beta [20] of 10:05 ET, was named: $out"
+  # Bug: alpha's snapshot without its list (open null: gh did not list them) was dropped, so beta's alone (10:10 ET,
+  # newer than the line, open [7]) named alpha's #12, which may be open, "no longer open". #3 is under every number too:
+  # no issue is judged while one record's open issues are not known. A file that does not read is not known either.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: null}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}}' > "$FD/conveyor-snapshot-beta.json"
+  echo '- 2026-11-27 10:06 ET: OWED: close #12 once fixed, and after #3 lands.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  [ -z "$out" ] || fail "state.md line [10:06 ET: close #12 ... after #3 lands], snapshots alpha {open: null} of 10:05 ET and beta [7] of 10:10 ET, was judged: $out"
+  # beta is read after alpha, so its parse error comes after alpha's entry: a stop that kept what jq printed judged #12.
+  mv "$FD/conveyor-snapshot-beta.json" "$FD/conveyor-snapshot-alpha.json"
+  echo '{"open": ' > "$FD/conveyor-snapshot-beta.json"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  [ -z "$out" ] || fail "state.md line [10:06 ET: close #12 ... after #3 lands], snapshots alpha [7] of 10:10 ET and beta (not JSON), was judged: $out"
 }
 # Bug: a path to remove is on the build host (askrun runs there over ssh), so one gone only here is not gone; and when
 # the host does not answer, the stop cannot know, so it judges no path. The ssh stub stands in for the host: it has
@@ -178,7 +250,11 @@ t_state_stop_over_host() {
   # With an ssh target the records are on a host, so each stop sends them the owner's profile (auto send) through ask: here it is sent.
   mkdir -p "$T/bin" "$T/ask" && : > "$T/ask/alpha" && : > "$T/ask/beta"
   printf '#!/usr/bin/env bash\ncase $(cat %q) in all) exit 0 ;; down) exit 255 ;; *) exec bash -c "${*: -1}" ;; esac\n' "$T/hostmode" > "$T/bin/ssh" && chmod +x "$T/bin/ssh"
-  line="- 2026-11-27 10:03 ET: OWED: remove worktree $T/onhost."
+  # The path is under /usr, a top folder this machine has and not a temporary one: a fallback that judged the path
+  # here by its top folder (skipping /tmp, /private and /var, where $T is) would refuse the stop with the host down.
+  local p=/usr/conveyor-gone-$$-onhost
+  [ ! -e "$p" ] || fail "$p is there, so the case cannot show a path gone here"
+  line="- 2026-11-27 10:03 ET: OWED: remove worktree $p."
   echo "$line" > "$FD/state.md"
   echo all > "$T/hostmode"
   out=$(echo '{"stop_hook_active": false}' | PATH="$T/bin:$PATH" bash "$SRC/stop.sh" state)
@@ -188,7 +264,7 @@ t_state_stop_over_host() {
   [ -z "$out" ] || fail "state.md line [$line], the build host not answering, refused the stop: $out"
   echo here > "$T/hostmode"
   out=$(echo '{"stop_hook_active": false}' | PATH="$T/bin:$PATH" bash "$SRC/stop.sh" state)
-  jq -e --arg w "\"${line:0:50}\": $T/onhost is gone" '.decision == "block" and (.reason | contains($w))' <<<"$out" >/dev/null \
+  jq -e --arg w "\"${line:0:50}\": $p is gone" '.decision == "block" and (.reason | contains($w))' <<<"$out" >/dev/null \
     || fail "state.md line [$line], the path gone on the build host too, did not refuse the stop with the line and why: $out"
 }
 # lines <bytes> <prefix>: that many bytes of 50-byte lines (49 characters and a newline), each starting with prefix.
@@ -584,7 +660,7 @@ out=$(sess s5 | CONVEYOR_FOREMAN_WATCHERS="echo \$\$ > $T/w5" bash "$SRC/waiter.
 
 # Every case side by side (cases_side, at most 8 at a time), each in a subshell on its own fixture; each one's output
 # is shown once all have ended, and the test passes only when each case ran to its end.
-cases=(state_stop state_stop_done state_stop_done_end state_stop_cap state_stop_over state_stop_over_host reply_stop filing ask_pin ask_self session session_fork)
+cases=(state_stop state_stop_done state_stop_done_end state_stop_cap state_stop_over state_stop_over_group state_stop_over_host reply_stop filing ask_pin ask_self session session_fork)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for one_case in $SEL; do case " ${cases[*]} " in *" $one_case "*) ;; *) echo "unknown case $one_case" >&2; exit 2 ;; esac; done

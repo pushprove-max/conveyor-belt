@@ -54,6 +54,9 @@ part 1
 MAIN_TMP=$(mktemp -d)
 git -C "$MAIN_TMP" init -q
 printf '{}\n' > "$MAIN_TMP/package.json"
+# The hook reads code folders from the checkout's tracked top-level folders: these are a host project's (issue #1804, D4).
+for D in src web shared lambdas infra scripts .claude; do mkdir -p "$MAIN_TMP/$D" && : > "$MAIN_TMP/$D/.keep"; done
+git -C "$MAIN_TMP" add -A
 trap 'rm -rf "$MAIN_TMP"' EXIT
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input (json notes each payload)
 
@@ -95,8 +98,9 @@ check "a Codex payload still gets the heap cap" 2 \
   "$(AGENT_KIND=codex bash -c 'echo "$1" | "$0" >/dev/null 2>&1; echo $?' "$HOOK" "$(json 'node --test x.test.ts')")"
 
 # --- repo-wide text search (.claude/rules/agents.md, Token efficiency) -------
-# Catches: a Try line that names only `src`, so the whole-repo question gets a command that cannot answer it.
-check "rg_try_names_the_roots" "rg -n -e 'foo' src web shared lambdas infra scripts .claude" \
+# Catches: a Try line that names only `src`, so the whole-repo question gets a command that cannot answer it. The
+# roots are the fixture's tracked top-level folders, a host project's shape (issue #1804, D4).
+check "rg_try_names_the_roots" "rg -n -e 'foo' .claude infra lambdas scripts shared src web" \
   "$(cd "$MAIN_TMP" && json 'rg foo | head' | "$HOOK" 2>&1 >/dev/null | sed -n 's/^Try: //p' | head -1)"
 
 # Catches: a refusal a command can correct that ends with no Try line, or one whose Try line the same hook refuses.
@@ -234,7 +238,7 @@ SEARCH_REFUSAL=$(cd "$MAIN_TMP" && json 'rg -n foo . | head' | "$HOOK" 2>&1 >/de
 check "the unbounded refusal names serena find_symbol" 1 \
   "$(grep -q 'serena find_symbol'<<<"$SEARCH_REFUSAL" && echo 1 || echo 0)"
 check "the unbounded refusal names the roots to search instead" 1 \
-  "$(grep -q 'src web shared lambdas infra scripts .claude' <<<"$SEARCH_REFUSAL" && echo 1 || echo 0)"
+  "$(grep -q 'name the roots: rg \.\.\. \.claude infra lambdas scripts shared src web' <<<"$SEARCH_REFUSAL" && echo 1 || echo 0)"
 
 # A SESSION'S OWN TRANSCRIPTS ARE SEARCHABLE. They live under
 # ~/.claude/projects/<project>/, outside every checkout, and both home forms

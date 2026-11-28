@@ -243,6 +243,9 @@ A word wider than the pane breaks between whole characters.
 - **WORKER ACTIVITY**: one line for each card: its mark, its issue and the command that runs now, made short. A path
   in the card's worktree shows as `worktree` (`cd worktree/x && git add -A`), and any other path shows only its last
   part. On the right: the tool (`Bash`) and the time the step started. A card that runs no command shows its step.
+  In its Test step, a card with test counts shows a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`. A card
+  with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. A card with neither
+  shows its command or its step.
   A card that waits for the landing turn names the card that has it by its ID, as the tables do:
   `fu #1590 lands first (landing turn)`, or `#1590 next batch (has the landing turn)`. In a narrow pane, such a row
   leaves out the time when the time would cut that ID or the first letter of the word after it (`lands` or `next`). If

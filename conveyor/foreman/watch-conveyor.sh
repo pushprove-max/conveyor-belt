@@ -22,7 +22,8 @@
 #     stopped) names the stopped process, since when health first read it so, and the command that resumes it, in
 #     place of stuck, and a stopped engine (health's engineStopped), idle or not, is one item that does so for the
 #     engine and names the cards it holds, and the command for each of their own processes stopped too; each only once
-#     two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too when it reads (recheck())
+#     two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads
+#     (recheck(); for a record read before the last, again before the wake: restuck())
 #   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default
 #     10): it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
 #     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
@@ -364,20 +365,7 @@ keepsnap() { # <repo> <snapshot>
   { mkdir -p "$FD" && (umask 077 && printf '%s\n' "$2" > "$FD/conveyor-snapshot-$1.json.$$") && mv -f "$FD/conveyor-snapshot-$1.json.$$" "$FD/conveyor-snapshot-$1.json"; } 2>/dev/null \
     || rm -f "$FD/conveyor-snapshot-$1.json.$$"
 }
-# recheck <repo> <main> <snapshot>: the snapshot, with only the blocked and stuck cards that `conveyor.sh health`, read
-# from the card records, the retried lines and the live records now, still lists so: blocked ones when the records
-# changed after the snapshot was made (recordsNewer; #1114: a card retried since was named blocked again), stuck ones
-# always, as new live output (.live) changes no card record (#1784: a card in its test step was named stuck from an older
-# snapshot). When health does not read, the blocked cards the snapshot's recordsNow (commands/snapshot.sh) holds and,
-# of a snapshot older than the records, the stuck ones with no line since (recordsNow's lines); else it as it is.
-recheck() {
-  local h=''
-  jq -e '(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)' <<<"$3" >/dev/null 2>&1 && { h=$(ask "$1" "$2" health 2>/dev/null) || h=''; } \
-    && jq -c --arg h "$h" '([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
-      | ([$h.stuck | arrays | map(objects | .card)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
-      | if (.health.stuck | type) != "array" then . elif $s then .health.stuck |= map(select(.card | IN($s[]))) elif $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end' <<<"$3" 2>/dev/null && return
-  printf '%s\n' "$3"
-}
+# recheck() and restuck(), which check a snapshot's blocked and stuck cards again, are in lib.sh.
 
 # engstate <pid>: the state of that process now, as ps shows it on the host the snapshot comes from (over the host
 # file's ssh target, as ask runs there), with no spaces; empty when no such process runs (ps exits 1 and says
@@ -761,6 +749,8 @@ poll() { # 0 when a wake was put in pending; 2 when one was due but the session'
     sent+=$soon$'\n'
   done <<<"$RECS"
   downend
+  # A stuck card of a record read before the last is checked again now, as its rows are minutes old (restuck()).
+  [ "$all" -lt 2 ] || cur=$(restuck "$(tail -n 1 <<<"$RECS" | cut -f1)" <<<"$cur")
   holdlandings || return 1
   new=$(awk -F'\t' '!cur { seen[$0]; next } $2 != "" && !(($1 "/" $2) in seen) && $5 != ""' "$SEEN" cur=1 - <<<"$cur")
   # A new wake also names each blocked card an earlier wake holds that no session has got (unreported): the new

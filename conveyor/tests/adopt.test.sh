@@ -347,6 +347,25 @@ t_switchsave() {
   grep -qx 'none of the new code loaded' <<<"$out" || fail "c-5 loaded new2's code though its settings were not saved: $out"
 }
 
+# Bug (#1849): a card in its split step when Conveyor takes a new commit was blocked: switchcode() read card()'s hdr,
+# which card() sets only after the split check, and `set -u` ended the card ("hdr: unbound variable"). Here card c-5
+# of #5 (big, slices.test.sh) runs the engine's own card() on commit old1 with loop.json naming new2 (a copy of this
+# engine with a function newmark() of its own); the split check files the judge's two slices, its file step begins
+# (began()), and the card switches to new2 there and ends closed, its slices filed, not blocked.
+t_switchsplit() {
+  local new out
+  slices on "$SPLIT2" "[$(big 5)]"; export XDG_DATA_HOME=$T/$CASE/data; new=$XDG_DATA_HOME/conveyor/versions/new2/conveyor
+  mkdir -p "$new" && cp -a "$SRC/." "$new/" && echo 'newmark() { :; }' >> "$new/lib/card.sh" || fail "no copy of the engine to switch to"
+  adoptrec c-5 5 picked
+  out=$(serveeng "$SRC" "OWN=1 RAN=old1; jq -n --argjson p \$\$ --arg d '$new' '{pid: \$p, commit: \"new2\", checkout: \$d}' > \"\$SAYS\" || exit 1
+    cd \"\$R\" && card c-5 5; echo \"card exit \$?\"; declare -F newmark >/dev/null || echo 'none of the new code loaded'" 2>&1)
+  grep -qxF "conveyor: card c-5: Conveyor took commit new2; the card goes on with the new code from its file step, and no passed step runs again" <<<"$out" \
+    && grep -qx 'card exit 0' <<<"$out" && ! grep -qx 'none of the new code loaded' <<<"$out" \
+    || fail "c-5 did not switch to new2 in its split step and go on: $out"
+  [ "$(st 'select(.step == "split") | .result')" = split ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] && [ -z "$(st 'select(.step == "blocked")')" ] \
+    || fail "c-5 did not file its slices and end unblocked after the switch: $(st '"\(.step) \(.result)"' | paste -sd,) $out"
+}
+
 # Bug: the loop that a restart starts adopts a card that has landed and not pushed yet; the card's process ends while
 # the last line of the card records is still being written (a long line reaches the file in more than one write),
 # the whole read of the records fails, and the loop writes `blocked` ("its process ended without a result") for the

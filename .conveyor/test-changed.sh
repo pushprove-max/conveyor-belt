@@ -24,6 +24,7 @@
 # Ahead of every rule here, a change to the comment and blank lines alone of a shell, Python, YAML, JS, TS, CSS or HTML
 # file (issue 640: commentonly) selects no test, not even itself when it is a test file (one that passed before stays
 # passed), only a shell file's parse check; the run prints `comment-only change: <file>, no tests selected` for each.
+# A shell file's `# timeout: <seconds>` line is its time limit, not a comment, here and in a case file's shared part.
 # A changed case file whose shared part (its lines outside its t_<case> functions) is the same but for comments and
 # blanks runs only its changed and added cases (issue 513: casesof); else it runs whole.
 # A change to functions alone of an engine shell file (conveyor/lib/paths.sh too) runs the test files that name a
@@ -650,7 +651,7 @@ owned() {
 }
 # A text-only change (issue 512). TEXT, an awk program run with lang=sh (bash), js (the Board's JavaScript) or css, reads
 # a file as its code and its texts: a `C<TAB><code>` line for each line of code, with its comments (but a `#!` line and a
-# `# shellcheck` line), its blank lines and its runs of blanks left out and each text left as a mark; a
+# `# shellcheck` line, and a `# timeout: <seconds>` line, a file's time limit: CODE, below), its blank lines and its runs of blanks left out and each text left as a mark; a
 # `T<TAB><n><TAB><piece>` line for each piece of a text (split where an expansion or a line end is), n the text's place
 # among the file's texts (so two texts that swap places are changed texts, issue 529); and `U` when it cannot read the
 # file to its end. A text is a human message only. In bash: an echo or printf message (a printf format less its directives and
@@ -758,7 +759,7 @@ lang == "sh" {
       sraw = sraw c; p = p c; i++; continue
     }
     if (c == " " || c == "\t") { sp(); inw = 0; i++; continue }
-    if (c == "#" && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) { if (substr($0, i) ~ /^#[ \t]*shellcheck/) s = s substr($0, i); break }
+    if (c == "#" && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) { if (substr($0, i) ~ /^#[ \t]*shellcheck/ || (i == 1 && $0 ~ /^#[ \t]*timeout:[ \t]*[0-9]/)) s = s substr($0, i); break }
     if (c == "\\") { if (d == "") { cont = 1; s = s c; i++; continue }; s = s c d; i += 2; continue }
     if (c == "<" && d == "<") {
       if (substr($0, i + 2, 1) == "<") { s = s "<<<"; inw = 0; i += 3; continue }
@@ -917,7 +918,8 @@ textonly() {
 }
 # CODE, an awk program (lang: sh, py, yml, js, css or html): the lines of a file that are not comment or blank lines, as
 # they are (commentonly). A comment line: in shell, Python and YAML a line that starts with `#` (never the #! first
-# line, nor a shell file's `# shellcheck` directive, which changes what the shellcheck of the run checks); in JS and TS
+# line, nor a shell file's `# shellcheck` directive, which changes what the shellcheck of the run checks, nor its
+# `# timeout: <seconds>` line, the file's time limit that fileeach() (FILELIMIT) and conveyor.test.sh read); in JS and TS
 # a line that starts with `//` (not in CSS, where `//` is no comment and drops the next rule); in JS, TS and CSS a line
 # inside `/* */`, and in HTML inside `<!-- -->`, with nothing else on it. A line of a shell heredoc, of a Python triple-quoted string or of a JS template string
 # is data, and counted as code, though it starts with `#` or `//` or is blank. A block comment that opens after code on
@@ -941,6 +943,7 @@ lang == "sh" && hd != "" { print; x = $0; if (hdt) sub(/^\t+/, "", x); if (x == 
 q != "" { print; x = $0; gsub(/\\./, "", x); if (gsub(q, "", x) % 2) q = ""; next }
 NR == 1 && /^#!/ { print; next }
 lang == "sh" && /^[ \t]*#[ \t]*shellcheck[ \t]/ { print; next }
+lang == "sh" && /^#[ \t]*timeout:[ \t]*[0-9]/ { print; next }
 lang ~ /^(sh|py|yml)$/ && /^[ \t]*(#|$)/ { if (keep) print "\001"; next }
 lang ~ /^(js|css)$/ && blk("/*", "*/") { if (keep) print "\001"; next }
 lang == "html" && blk("<!--", "-->") { if (keep) print "\001"; next }

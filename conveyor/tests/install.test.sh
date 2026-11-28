@@ -241,11 +241,16 @@ t_leanrace() {
 t_leantake() {
   setup '[]'; coderepo; X=$D/conveyor/conveyor.sh; trap 'chmod -R u+w "$T/$CASE"' EXIT
   tune '.plugin = {follow: "main"}'
-  export CLAUDE_CONFIG_DIR=$T/$CASE/cc; mkdir -p "$CLAUDE_CONFIG_DIR" "$XDG_DATA_HOME/conveyor" && echo '{' > "$CLAUDE_CONFIG_DIR/settings.json" \
+  # The yes makes the update write Serena's config too: SERENA_HOME is the case's own, never the $HOME/.serena of the
+  # person who runs the tests (bug: the case left it unset, and the update turned that dashboard off).
+  export CLAUDE_CONFIG_DIR=$T/$CASE/cc SERENA_HOME=$T/$CASE/serena; mkdir -p "$CLAUDE_CONFIG_DIR" "$SERENA_HOME" "$XDG_DATA_HOME/conveyor" \
+    && echo '{' > "$CLAUDE_CONFIG_DIR/settings.json" && echo 'web_dashboard: true' > "$SERENA_HOME/serena_config.yml" \
     && echo '{"answer": "yes", "added": []}' > "$XDG_DATA_HOME/conveyor/lean-settings.json" || fail "the case's files were not made"
   local l="Claude settings not changed: $CLAUDE_CONFIG_DIR/settings.json is not valid JSON"
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$X" take wait 2>&1)
   grep -qxF "$l" <<<"$out" || fail "conveyor.sh take wait, installing a new commit, did not show: $l; it printed: $out"
+  [ "$(cat "$SERENA_HOME/serena_config.yml")" = 'web_dashboard: false' ] \
+    || fail "conveyor.sh take wait, on the answer yes, did not write the case's own Serena config $SERENA_HOME/serena_config.yml (so it wrote another): $(cat "$SERENA_HOME/serena_config.yml"); it printed: $out"
   c=$(jq -r .commit "$R/.git/conveyor-engine.json") && chmod -R u+w "$V/$c" && rm -rf "${V:?}/$c" || fail "the taken install was not removed"
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$X" take wait 2>&1)
   grep -qxF "$l" <<<"$out" || fail "conveyor.sh take wait, installing the project's missing commit again, did not show: $l; it printed: $out"

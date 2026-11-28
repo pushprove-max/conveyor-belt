@@ -47,27 +47,40 @@ block() {
 
 # overlines: of the open lines of state.md (stdin), each whose own words name a wait that is over, as `"<its first 50
 # characters>": <why>`, joined by "; "; nothing when none is. An issue it waits on ("after|once|when|until #<n>
-# lands|landed|closes|is closed", or "close #<n>") that no kept snapshot of this Foreman's records
-# ($FD/conveyor-snapshot-*.json, open.issues) holds open; a snapshot whose open.issues is empty holds none open, and with
-# no snapshot that has the list, no issue is judged; nor is an issue above the highest number a snapshot names (open or
-# landed) on a line that may be newer than the oldest snapshot (its "YYYY-MM-DD HH:MM ET" time is not a full minute
-# before that snapshot's snapshotAt, or one of the two does not read). A path it says to remove ("remove [the] [worktree|clone|folder|file]
+# lands|landed|closes|is closed", or "close #<n>") that no kept snapshot of this Foreman's records (mine: for each of
+# its projects, $FD/conveyor-snapshot-<repo>.json, open.issues) holds open; a snapshot whose open.issues is empty holds
+# none open, and when a project has no snapshot with the list (or one does not read, or mine does not read), no issue is
+# judged, as the issue can be that project's; nor is an issue above the highest number one snapshot names (open
+# or landed; any issue, when it names none) on a line that may be newer than that snapshot (its item's "YYYY-MM-DD HH:MM ET" time is not a full minute
+# before that snapshot's snapshotAt, or one of the two does not read). Each project's snapshot is held to its own numbers:
+# a line names no repository, and issue numbers are per repository, so the issue may be a new one of any project. A path it says to remove ("remove [the] [worktree|clone|folder|file]
 # <path>") that is gone: from this machine, and from the host file's ssh target when it names one (askrun: the build
 # host's folders, /mnt/..., are not on this machine); when that host does not answer in 10 s, no path is judged.
 # Bug (the owner, 2026-11-27): finished items stayed open in state.md until it filled its cap again, as nothing but its
 # size was checked.
 overlines() {
-  local open l n p g c ids top built at host gone='' asked=0 miss=() lost=() why=() res=()
+  local open l n p g c r ids='' lims='' top built at itemat='' host gone='' asked=0 snaps=() miss=() lost=() why=() res=()
   open=$(cat)
-  # ids: "read" for each snapshot that has the list, then the issues it holds open; empty when no snapshot has it.
-  ids=$(jq -r '.open.issues | arrays | "read", (.[].issue? | numbers)' "$FD"/conveyor-snapshot-*.json 2>/dev/null)
-  # top: the highest issue number a snapshot names (open or landed); built: the oldest snapshot's snapshotAt, in epoch
-  # seconds. An issue above top, on a line written after a snapshot was built, may be filed after it, so its absence
-  # there says nothing (bug: #1840, filed 15 min after the snapshot, was named "no longer open"). A line written before
-  # the snapshot names an issue that was there then, so one above top is judged too: an issue closed by hand while
-  # it was the highest open one is in no snapshot built after.
-  top=$(jq -rs '[.[] | (.open.issues | arrays | .[].issue?), (.landed | arrays | .[].issue?) | numbers] | max // empty' "$FD"/conveyor-snapshot-*.json 2>/dev/null)
-  built=$(jq -rs '[.[] | .snapshotAt | strings | fromdate?] | min // empty' "$FD"/conveyor-snapshot-*.json 2>/dev/null)
+  # snaps: the snapshot of each project mine names, not the files on disk: a project of the group with no snapshot yet
+  # can own the issue, and a project that left the group does not (bug: with only beta's snapshot, alpha's new #13 was
+  # named "no longer open"). Empty when one of them has no open list to read (open null: gh did not list them), or does
+  # not read, so no issue is judged: its record may hold any issue open (bug: alpha's open null let beta's 10:10 ET
+  # snapshot judge its #12).
+  while IFS=$'\t' read -r r _; do [ -z "$r" ] || snaps+=("$FD/conveyor-snapshot-$r.json"); done < <(mine 2>/dev/null)
+  for p in "${snaps[@]}"; do jq -e '.open.issues | arrays' "$p" >/dev/null 2>&1 || { snaps=(); break; }; done
+  # ids: "read" for each snapshot, then the issues it holds open; empty when no issue is judged.
+  [ ${#snaps[@]} = 0 ] || ids=$(jq -r '.open.issues | arrays | "read", (.[].issue? | numbers)' "${snaps[@]}" 2>/dev/null)
+  # lims: a line "<top> <built>" for each snapshot: the highest issue number it names (open or landed) and its
+  # snapshotAt in epoch seconds, "-" for one it does not have. Each project of a group has its own snapshot and its own
+  # numbers, so each snapshot is a limit of its own (bug: beta's #20 was the limit for alpha too, so alpha's #12 and #13,
+  # filed after alpha's snapshot ended at #7, were named "no longer open"; and an old beta snapshot let alpha's lines
+  # through). An issue above a snapshot's top, on a line written after that snapshot was built, may be filed after it,
+  # so its absence there says nothing (bug: #1840, filed 15 min after the snapshot, was named "no longer open"). A line
+  # written before the snapshot names an issue that was there then, so one above top is judged too: an issue closed by
+  # hand while it was the highest open one is in no snapshot built after. A snapshot with no top (it names no issue) has
+  # every issue above it.
+  [ ${#snaps[@]} = 0 ] || lims=$(jq -r '[(.open.issues | arrays | .[].issue?), (.landed | arrays | .[].issue?) | numbers] as $n
+    | "\($n | max // "-") \((.snapshotAt | strings | fromdate?) // "-")"' "${snaps[@]}" 2>/dev/null)
   rmpaths() { grep -oiE 'remove (the )?(worktree |clone |folder |file )?(~|/)[^ ,;:()]*' | awk '{print $NF}' | sed -e 's/[.]$//' -e "s#^~#$HOME#"; }
   while IFS= read -r p; do [ -z "$p" ] || [ -e "$p" ] || miss+=("$p"); done < <(rmpaths <<<"$open" | sort -u)
   host=$(host_ssh)
@@ -80,13 +93,24 @@ overlines() {
     elif [ "$asked" = 1 ]; then ! grep -qxF -- "$p" <<<"$gone" || lost+=("$p"); fi
   done
   while IFS= read -r l; do
-    why=() at=''
+    why=()
     if [ -n "$ids" ]; then
-      # at: the line's time, in epoch seconds, kept only when its minute ended by the time the oldest snapshot was built.
-      [[ $l =~ ^-\ ([0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2})\ ET[:\ ] ]] \
-        && at=$(TZ=America/New_York p_date "${BASH_REMATCH[1]}" +%s 2>/dev/null) && [ -n "$built" ] && [ $((at + 60)) -le "$built" ] || at=''
+      # at: the time of the item the line is in, in epoch seconds; empty when it does not read. An indented line
+      # continues the item above it (the split in `state)` below), so it has that item's time (bug: `after #12 lands`
+      # on a continuation of a dated item was let through as written after the snapshot).
+      if [[ $l =~ ^[[:space:]] ]]; then at=$itemat; else
+        at=''
+        [[ $l =~ ^-\ ([0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2})\ ET[:\ ] ]] \
+          && at=$(TZ=America/New_York p_date "${BASH_REMATCH[1]}" +%s 2>/dev/null) || at=''
+        itemat=$at
+      fi
       for n in $(grep -oiE '(after|once|when|until|till) #[0-9]+ (lands|landed|closes|is closed)|close #[0-9]+' <<<"$l" | grep -oE '#[0-9]+' | tr -d '#' | sort -u); do
-        [ -n "$at" ] || [ -z "$top" ] || [ "$n" -le "$top" ] || continue
+        # n is judged only when each snapshot was built after the line's minute ended, or names a number at or above n. A
+        # snapshot that names no issue has no top, so only its time can say (bug: alpha's empty snapshot let its #12,
+        # filed after it, be named "no longer open").
+        while read -r top built; do
+          { [ -n "$at" ] && [ "$built" != - ] && [ $((at + 60)) -le "$built" ]; } || { [ "$top" != - ] && [ "$n" -le "$top" ]; } || continue 2
+        done <<<"$lims"
         grep -qx "$n" <<<"$ids" || why+=("#$n is no longer open")
       done
     fi

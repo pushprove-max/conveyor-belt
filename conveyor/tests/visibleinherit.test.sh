@@ -57,6 +57,21 @@ t_inheritpart() {
     || fail "the review instructions do not say a missing approval line is not a finding"
   recok "$ST/cards.jsonl" "a follow-up that landed on its parent's yes (its landed line with yesFrom)"
 }
+# Bug (#1854): the review of a fix alone that says USER-VISIBLE: no keeps the first review's yes, but not its
+# INHERITED: part (a review that says no is not asked for one), so the gate could not read the inherited yes and
+# #100101, whose admin-only Pay button is part of #7's yes, stopped for a yes of its own. The fix takes out one line
+# of four, so the default review.rereviewWhole reviews the fix alone.
+t_inheritfixonly() {
+  inheritstart
+  echo 'if [ "$(wc -l < "$STUB/sessions")" = 1 ]; then printf "%s\n" two three four >> a.txt; mkdir -p web; echo pay >> web/pay.ts; else sed -i "/four/d" a.txt; fi' > "$STUB/build"
+  printf '%s\n' '[P1] a.txt:4 the line four is not needed: take it out' 'INHERITED: part' 'USER-VISIBLE: yes: admins see the Pay button' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' 'EARLIER: E1 holds' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
+  # loop: the answer is lost between two review passes of card()'s review loop, across a fix round, and read by the gate after them; only that loop runs them all.
+  loop run --only 100101 >/dev/null || fail "run of #100101 exited non-zero"
+  grep -q '^Review the fix of the last review.s findings' "$STUB/asked" || fail "the second review of #100101 was not of the fix alone: $(head -n 1 "$STUB/asked")"
+  [ "$(st 'select(.issue == 100101 and .step == "landed") | [.sha, .yesFrom] | tojson')" = "[\"$(git -C "$R" rev-parse HEAD)\",7]" ] \
+    || fail "after a review of the fix alone with USER-VISIBLE: no, a follow-up whose first review said INHERITED: part did not land on the yes of #7: $(steps 100101)"
+}
 # The follow-up of a follow-up, as it stops and is retried: from #100101 landed, as the case above leaves it (its
 # landed line; its change on main is not its to need). The follow-up of a parent with no yes is the case after it: one
 # after another, the four runs of the two were one case of 16 to 18 s.
@@ -131,4 +146,28 @@ t_inheritno() {
   grep -qxF "$L" "$STUB/asked" || fail "the reviewer was not given the whole approval line, condition and all"
   grep -q 'as its review said: the new Pay button$' "$STUB/asked" || fail "the reviewer was given an older review's sentence: $(grep 'as its review said' "$STUB/asked")"
   loop check || fail "the record check refuses the lines of a retried follow-up that landed on an inherited yes"
+}
+# Bug it catches (issue 1855): with the rule "visible changes need the owner's yes" off, card() read no inherited yes, so the
+# build brief of a review follow-up card with no GitHub issue held only its finding, not its parent's approval line. A host
+# project whose own rules ask the session for that line then stopped the card twice for a yes its parent issue had.
+t_inheritoff() {
+  local P='Visible change approved: Dana, 2026-01-02; condition: only for admins'
+  setup "[$(issue 7 2026-01-01 | jq -c --arg l "$P" '.body += "\n\n" + $l')]"
+  loop control rules followupissues=off visible=off > /dev/null || fail "control rules followupissues=off visible=off was refused"
+  echo 'echo two >> a.txt' > "$STUB/build"
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  mkdir -p "$ST"; landed 7 | jq -c '.card = "c20261101T000000-main-7"' > "$ST/cards.jsonl"
+  # A [cleanup] finding: its card is no bug card, so the build need not add a test file.
+  printf '%s\n' '[P2][cleanup] a.txt:1 the word is wrong. Proof: a.txt line 1 reads "one"' 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'followups c20261101T000000-main-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" > /dev/null'
+  printf '%s\n' 'USER-VISIBLE: yes: admins see the word in red' 'VERDICT: GO' > "$STUB/review.1"
+  # loop: the brief is made inside card() (cardopen()) from the stand-in issue of a card with no GitHub issue, which only a card's run reads
+  loop run > "$STUB/run1.out" || fail "run exited non-zero: $(st 'select(.step | IN("blocked", "landed"))')"
+  [ "$(st 'select(.step == "landed") | .issue' | tail -n 1)" = 0 ] \
+    || fail "the follow-up card of no issue did not land with the rule off: $(st 'select(.step | IN("blocked", "landed")) | [.step, .issue, .reason[0:300]] | @json')"
+  # $STUB/brief is the build session's: a GO review runs no fix session.
+  grep -q '^# The yes of #7$' "$STUB/brief" && grep -qxF "$P" "$STUB/brief" && grep -q '^This follow-up has no approval line of its own: the line above is its approval line' "$STUB/brief" \
+    || fail "with the rule off, the build brief of the follow-up card of no issue (a follow-up of #7, which has \"$P\") lacks #7's approval line: $(grep -n 'yes\|approv' "$STUB/brief" | head -n 20)"
+  # The rule off asks the reviewer nothing about that yes.
+  ! grep -q 'INHERITED' "$STUB/asked" || fail "with the rule off, the reviewer of the follow-up card was asked whether its change is part of #7's yes"
 }

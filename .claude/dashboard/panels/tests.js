@@ -129,7 +129,7 @@
 // with its optimize issues, each with its url, and removed), slower, edits, totals; null from a snapshot without it),
 // testActions ({limit, actions, allowed:
 // the pack's models by CLI, offered after a CLI's own}), control (the control record: its tests, the Tests model),
-// clis (the host's CLIs, {models: null when it lists none, efforts} each), flaky ([{case, count, issue, files}]), testMap
+// clis (the host's CLIs, {models: null when it lists none, efforts} each), flaky ([{case, count, issue, files, off}]), testMap
 // (conveyor/lib/testmap.sh mapboard(): state, as the map page shows it, with made, seconds and notMapped; tool or toolWhy; suiteSec; build,
 // the last build by hand's record; null from a snapshot without it, and the part is not shown), repos, others}.
 // The Test map part (#178): the map's state (made: the source and test files mapped, the commits behind main, when it
@@ -644,9 +644,9 @@
     const a = rowAction(file), n = noteLine(f);
     if (a && !judged(a)) el.append(box(a, f));
     if (n) el.append(n);
-    // A flaky case is kept off until its flaky issue closes: Put back closes it. A case shows on each file it counts for
-    // (the snapshot's files: a runner's case on its case file too).
-    list(S.d.flaky).filter((c) => obj(c) && typeof c.case === 'string' && c.case.includes(': ') && list(c.files).includes(file)).forEach((c) => {
+    // A flaky case the snapshot marks off (card test steps keep it off) shows, with Put back: that closes its flaky issue.
+    // A case shows on each file it counts for (the snapshot's files: a runner's case on its case file too).
+    list(S.d.flaky).filter((c) => obj(c) && c.off === true && typeof c.case === 'string' && c.case.includes(': ') && list(c.files).includes(file)).forEach((c) => {
       const name = c.case.slice(c.case.indexOf(': ') + 2), line = h('p', 'tests-fact tests-flaky', `Kept off as flaky: ${name} `);
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));

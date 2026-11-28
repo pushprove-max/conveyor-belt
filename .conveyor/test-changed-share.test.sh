@@ -77,6 +77,8 @@ rm -f "$R"/dirs/*; mkdir -p "$T/home.log" "$T/home/tmp"
 for f in a.test.sh fine; do
   read -r d < "$R/dirs/$f" || { no "with a TMPDIR under \$HOME, $f noted no TMPDIR: $(cat "$T/home.out")"; continue; }
   case $d in "$T/home"/*) no "with a TMPDIR under \$HOME, $f's TMPDIR was under \$HOME too: '$d'" ;; esac
+  # Under /tmp itself, not only outside $HOME: a fallback to another folder (/var/tmp) is on another file system.
+  case $d in /tmp/*) ;; *) no "with a TMPDIR under \$HOME, $f's TMPDIR was not under /tmp: '$d'" ;; esac
   [ ! -e "$d" ] || no "with a TMPDIR under \$HOME, $f's temp folder $d is left once it ended"
 done
 [ -z "$(ls -A "$T/home/tmp")" ] || no "the step left files in a TMPDIR under \$HOME: $(ls -A "$T/home/tmp")"

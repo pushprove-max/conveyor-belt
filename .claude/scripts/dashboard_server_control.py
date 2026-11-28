@@ -149,8 +149,9 @@ def control_ok(body):
             rest = rest[2:]
         entry = globals()['DOCS_ID'] if v[0] == 'docs' else globals()['HEALS_ID']  # the base part's
         return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
-    if a in ('approve', 'decline'):  # the issue, then a condition (approve) or a reason (decline), if any
-        return 1 <= n <= 2 and ISSUE.fullmatch(v[0]) is not None and (n == 1 or said_ok(v[1]))
+    if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
+        g = globals()  # the base part's names
+        return 1 <= n <= 2 and (g['ISSUE'].fullmatch(v[0]) or g['REDCARD'].fullmatch(v[0])) is not None and (n == 1 or g['said_ok'](v[1]))
     if a == 'unlabel':  # the issue and the labels that hold it back
         return 2 <= n <= 6 and ISSUE.fullmatch(v[0]) is not None and all(LABEL.fullmatch(x) for x in v[1:])
     if a == 'depends':  # the issue, add or remove, then 1 to DEPENDS_MAX issues of its Depends on: line (the host checks each)
@@ -488,6 +489,23 @@ def read_host_file(main):
     return got
 
 
+def card_yes_script(action, card, said, conv, owner, main, today, user):
+    """The approve or decline script of a waiting card with no issue (issue 0), named by its card id.
+
+    It has no issue to edit: its line goes on the body that stands in for its issue (conveyor.sh cardyes), which its
+    next card reads. Approved, it is retried by its card id and resumes from its kept patch; declined, it is shut by
+    its card id, so nothing of it lands."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    n = q(card)
+    gate = (f'{conv} health | jq -e --arg c {n} \'any(.waiting[]; .card == $c)\' >/dev/null'
+            f' || {{ echo "conveyor: card {card} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
+    if action == 'decline':
+        why = f' && {owner} && {conv} cardyes {n} "Visible change declined: $o, "{q(f"{today} (Board user {user}): {said}")} >/dev/null' if said else ''
+        return f'cd {q(main)} || exit 1; {gate}{why} && {conv} shut {n}'
+    rest = f', {today} (Board user {user})' + (f'; condition: {said}' if said else '')
+    return f'cd {q(main)} || exit 1; {gate} && {owner} && {conv} cardyes {n} "Visible change approved: $o"{q(rest)} >/dev/null && {conv} retry {n}'
+
+
 def control_script(action, args, main, today, record=None, user=None):
     """The command the host runs for one checked action. Every value is quoted, though each was checked already.
     approve and decline act only on a card blocked for the owner's yes (the health record's waiting), or on an issue waiting
@@ -495,7 +513,9 @@ def control_script(action, args, main, today, record=None, user=None):
     user who said yes, and the condition they gave, if any), then retries the card, which resumes from its kept patch; decline posts
     the owner's reason on the issue (when they gave one), holds the issue, then retries the card, so it waits under Held with
     its patch kept and is not built until it is released. An issue waiting before its build has no card to retry:
-    approved, it is picked in its turn; declined, it is held. unlabel ("Remove the label and queue it", after the owner
+    approved, it is picked in its turn; declined, it is held. A waiting card with no issue is named by its card id: its
+    line goes on the body that stands in for its issue (conveyor.sh cardyes), then it is retried (approve) or shut
+    (decline) by that id. unlabel ("Remove the label and queue it", after the owner
     confirmed it on the Board) removes the labels that hold the issue back, on GitHub, then releases the issue, so
     the record holds it no more either; the reply is the record. close ("Close" on a blocked card of Needs you, or on a pipeline change
     held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). build files a declined finding of the record's list
@@ -628,12 +648,13 @@ def control_script(action, args, main, today, record=None, user=None):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
         main = record or main
-        n = q(args[0])
+        n, said = q(args[0]), (args[1] if len(args) > 1 else '')
+        if globals()['REDCARD'].fullmatch(args[0]):
+            return card_yes_script(action, args[0], said, conv, owner, main, today, user)
         # w: card (a card waiting for the yes) or before (an issue waiting for it before its build).
         gate = ('w=$(%s health | jq -r --argjson n %s \'if any(.waiting[]; .issue == $n) then "card"'
                 ' elif any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
                 ' || { echo "conveyor: #%s is not waiting for your yes; nothing changed" >&2; exit 2; }' % (conv, n, args[0]))
-        said = args[1] if len(args) > 1 else ''
 
         def then(done):  # a card is retried; an issue waiting before its build has no card: it is said what happened
             return '{ if [ "$w" = before ]; then echo %s; else %s retry %s; fi; }' % (q(done), conv, n)

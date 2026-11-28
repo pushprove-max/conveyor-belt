@@ -71,6 +71,8 @@ git -C "$R2" init -q && git -C "$R2" add -A && git -C "$R2" commit -qm init
   && HOME=$T/home TMPDIR=$T/home/tmp XDG_CONFIG_HOME=$T/config timeout --kill-after=30 "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out2" 2>&1
 h=$(cat "$R2/dir" 2> /dev/null)
 case $h in '' | "$T/home"/*) no "with a TMPDIR under \$HOME, lib/h.test.sh's TMPDIR was not a folder outside \$HOME: '$h'; $(cat "$T/out2")" ;; esac
+# Under /tmp itself, not only outside $HOME: a fallback to another folder (/var/tmp) is on another file system.
+case $h in /tmp/*) ;; *) no "with a TMPDIR under \$HOME, lib/h.test.sh's TMPDIR was not under /tmp: '$h'; $(cat "$T/out2")" ;; esac
 [ -z "$h" ] || [ ! -e "$h" ] || no "with a TMPDIR under \$HOME, lib/h.test.sh's temp folder $h is left once the file ended"
 [ -z "$(ls -A "$T/home/tmp")" ] || no "the run left files in a TMPDIR under \$HOME: $(ls -A "$T/home/tmp")"
 [ "$fails" = 0 ] && echo "ok - each file's temp folder is gone once it passed, failed or was stopped"

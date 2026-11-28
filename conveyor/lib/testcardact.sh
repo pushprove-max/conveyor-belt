@@ -2,19 +2,21 @@
 # What the owner does to a card with no GitHub issue before the loop picks it: `control hold <card id>...`, `control
 # release <card id>...` and `shut <card id>`. The card is an entry of $TACARDS (testcard(), lib/testaction.sh), and the
 # pick (testpick()) reads that record under the lock of it: a card held here is passed over by the pick that comes
-# after, and a card shut here is not there for it to take. Sourced by commands/control.sh and commands/shut.sh, after
-# lib/testaction.sh.
+# after, and a card shut here is not there for it to take. Also the Board's answer to a card with no GitHub issue that
+# waits for the owner's yes (cardyes()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
+# after lib/testaction.sh.
 # One lock, one write, all or nothing: with any card id of the list not fit for the action, nothing changes. hold: an entry
 # not picked yet (card null); release: an entry that is held; shut: an entry not picked yet, which is taken off the
 # record, and its list entries given back to their list (healsfree(), lib/followups.sh). Exit 2 and a line
 # that names the card id, or exit 3 and no line (shut: the card is of another kind, which shut() reads), when one is not
-# fit; 2 too for a shut of a part of a split issue (slices.sh), which its parent still waits for; 1 when the record could
+# fit; 2 too for a shut of a part of a split issue (slices.sh) that is open, which still waits for it, or whose state
+# GitHub did not give (a part of a closed issue is shut); 1 when the record could
 # not be locked or written. The line also says how a blocked main-red fix card is stopped, as control() did for any card id of issue 0.
 tcrefuse() { # <hold | release | shut> <card id>
   echo "conveyor: $2 is not $([ "$1" = hold ] && echo "a card with no GitHub issue that is waiting to be picked" || echo "a held card with no GitHub issue") (a blocked main-red fix card is given back with \`conveyor.sh retry <card id>\` or closed with \`conveyor.sh shut <card id>\`); nothing changed" >&2
 }
 testcardact() { # <hold | release | shut> <card id>...
-  local act=$1 lock rec ids bad x; shift
+  local act=$1 lock rec ids bad x n st; shift
   ids=$(jq -cn '$ARGS.positional' --args "$@")
   if [ ! -s "$TACARDS" ]; then
     [ "$act" != shut ] || return 3
@@ -29,11 +31,25 @@ testcardact() { # <hold | release | shut> <card id>...
     tcrefuse "$act" "$bad"; return 2
   fi
   if [ "$act" = shut ]; then
-    bad=$(stdb ask lines cards | jq -rs --argjson ids "$ids" 'map(select(.step == "split" and any((.split.cards // [])[]; IN($ids[])))) | last | .issue // empty') \
+    # Each card id's split issue, "<card id> <issue>" a line: the last split line that names the card id, else, for a
+    # part that splitcards() (lib/slices.sh) saved before splitcheck() wrote the split line, the entry's own parent.
+    # The record is read from a file: as one argument, a big record is over the system's argument limit (#1809).
+    bad=$(stdb ask lines cards | jq -rs --argjson ids "$ids" --slurpfile rec <(printf '%s' "$rec") 'map(select(.step == "split")) as $s | $ids[] as $c
+      | ([$s[] | select(any((.split.cards // [])[]; . == $c)) | .issue] | last)
+        // first($rec[0][] | select(.id == $c and ((.label // "") | startswith("Split part of #"))) | .parent) // empty | "\($c) \(.)"') \
       || { exec {lock}>&-; echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
-    # A part that splitcards() (lib/slices.sh) saved before splitcheck() wrote the split line: its entry names the issue.
-    [ -n "$bad" ] || bad=$(jq -r --argjson ids "$ids" 'first(.[] | select((.id | IN($ids[])) and ((.label // "") | startswith("Split part of #"))) | .parent // empty) // empty' <<<"$rec")
-    [ -z "$bad" ] || { exec {lock}>&-; echo "conveyor: $1 is a part of the split of issue #$bad, which waits for it; hold it with \`control hold $1\`, or close #$bad by hand first; nothing changed" >&2; return 2; }
+    # A part of a split whose issue is closed (an orphaned part: its issue closed by another route, as a split again
+    # into new issues) has no issue that waits for it, so it is shut. A part of an open issue, or of one whose state
+    # GitHub did not give, is refused.
+    while read -r x n; do
+      [ -n "$n" ] || continue
+      st=$(timeout 20 gh issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
+      [ "$st" != CLOSED ] || continue
+      exec {lock}>&-
+      if [ "$st" = OPEN ]; then echo "conveyor: $x is a part of the split of issue #$n, which waits for it; hold it with \`control hold $x\`, or close #$n by hand first; nothing changed" >&2
+      else echo "conveyor: $x is a part of the split of issue #$n, and whether #$n is still open could not be read from GitHub; try again, or hold it with \`control hold $x\`; nothing changed" >&2; fi
+      return 2
+    done <<<"$bad"
   fi
   jq -c --argjson ids "$ids" --arg a "$act" '{cards: (if $a == "shut" then map(select(((.id | IN($ids[])) and .card == null) | not))
       else map(if .id | IN($ids[]) then (if $a == "hold" then .held = true else del(.held) end) else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
@@ -48,4 +64,48 @@ testcardact() { # <hold | release | shut> <card id>...
       shut) echo "conveyor: card $x was shut before it was picked; it is taken off the record and never picked" ;;
     esac
   done
+}
+# `conveyor.sh cardyes <card id> <line>`: the Board's Approve or Decline of a card with no GitHub issue that waits for
+# the owner's yes to a visible change (control_script(), dashboard_server_control.py). The line, `Visible change
+# approved: ...` or `Visible change declined: ...`, goes on the record that stands in for the card's issue
+# (cardissueof(), lib/card.sh), as the Board adds it to an issue, so the card's next card reads it there: at the end of
+# the body of the entry of TACARDS whose card it is (testcardissue(), lib/testaction.sh), after a blank line; for a
+# main-red fix card, on its entry of MAINRED (yes, which redissue(), lib/redfix.sh, adds to its body); for a land-branch
+# card not given back yet, which has no entry, on the entry it joins now (branchjoin(), lib/lane.sh), which `retry`
+# then picks it again by (branchback()). Under the records' lock, which retry() and shut() give back or close a card
+# under: the card's last closing line must still be its block for the owner's yes, so a card given back, shut or landed
+# since the Board read it changes nothing. Each record's own lock is taken after it, as pick() and retry() take them.
+# One line alone. Exit 2 when the card does not wait for the yes, or the line is not of that form; 1 when a record
+# could not be read, locked or written. Nothing changes then.
+cardyes() { # <card id> <line>
+  [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] && [[ $2 =~ ^Visible\ change\ (approved|declined):\ [^[:cntrl:]]+$ ]] \
+    || { echo "usage: conveyor.sh cardyes <card id> <Visible change approved: ... | Visible change declined: ...>" >&2; return 2; }
+  locked cardyeson "$1" "$2"
+}
+cardyeson() { # <card id> <line>, under the records' lock (cardyes())
+  local l br tip lock='' rec BACKID=''
+  l=$(stdb ask card "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+  jq -se --arg y "$YES" '(map(select(.step == "picked")) | first | .issue == 0)
+    and (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked" and (.reason | strings | startswith($y)))' <<<"$l" >/dev/null \
+    || { echo "conveyor: card $1 is no card with no GitHub issue that waits for your yes to a visible change; nothing changed" >&2; return 2; }
+  if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then
+    { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
+    rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
+      && jq -c --arg c "$1" --arg l "$2" '{reds: map(if .card == $c then .yes = ((.yes // []) + [$l]) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+      || { rm -f "$MAINRED.new"; exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; nothing changed" >&2; return 1; }
+    exec {lock}>&-
+  else
+    if ! jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then
+      br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
+      [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
+      tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+      branchjoin "$1" "$l" "$br" "$tip" || return 1
+    fi
+    { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
+      && jq -c --arg c "$1" --arg l "$2" '{cards: map(if .card == $c then .body = ((.body // "" | sub("\n+\\z"; "")) + "\n\n" + $l + "\n") else . end)}' <<<"$rec" > "$TACARDS.new" \
+      && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; [ -z "$lock" ] || exec {lock}>&-; [ -z "$BACKID" ] || branchdrop "$BACKID"
+        echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
+    exec {lock}>&-
+  fi
+  echo "conveyor: card $1: ${2%%:*} is on its card"
 }

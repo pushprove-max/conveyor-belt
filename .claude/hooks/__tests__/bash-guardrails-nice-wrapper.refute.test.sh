@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 HOOK=$ROOT/.claude/hooks/bash-guardrails.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input
-CMD=$'cat <<\'PY\' | nice -n 5 python3\nopen(\'src/x.ts\', \'w\').write(\'x\')\nPY'
+CMD=$'cat <<\'PY\' | nice -n 5 python3\nopen(\'conveyor/x.ts\', \'w\').write(\'x\')\nPY'
 
 RC=0
 jq -cn --arg cmd "$CMD" --arg cwd "$ROOT" \

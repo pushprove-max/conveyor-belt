@@ -175,24 +175,27 @@ commentsonly() { # <worktree>
   done
 }
 # The pages a change has beside its test files, when it has nothing else: each changed path (deleted ones too) that is
-# not a test file (testpaths()) is a page (.md, .txt or .rst, a document as testsel() reads one), no file but a page
-# names one of them, and the test map and its links give those pages no test (testsel() narrow, on a tree of HEAD with
-# their change alone). Prints them, one a line. Fails when the change has a file of another kind, no page or no test
-# file (pages alone are proved by the tests the issue names: bugnamed()), when a file that is not a page names one of
-# its pages or a test reads one, or when the diff, the pack or the selection cannot be read. No test runs a page that
-# no test reads, so the change has no fix a test can prove. Bug: a fix in a test file, with a skill's page beside it,
-# was blocked twice as "the new tests pass without the fix" (#1819). A page that tests read (one a program loads as its instructions, linked to its tests) can
-# be the fix, so a change of one is checked as before.
+# not a test file (testpaths()) is a page (.md, .txt or .rst, a document as testsel() reads one), no test file the
+# change changes names one of them, and the test map and its links give those pages no test (testsel() narrow, on a
+# tree of HEAD with their change alone). Prints them, one a line. Fails when the change has a file of another kind, no
+# page or no test file (pages alone are proved by the tests the issue names: bugnamed()), when a changed test names
+# one of its pages or the test map or its links give one a test, or when the diff, the pack or the selection cannot be
+# read. The check runs only the changed tests, so a page that none of them names and no link gives them has no fix
+# they can prove. Bug: a fix in a test file, with a skill's page beside it, was blocked as "the new tests pass without
+# the fix" (#1819), again when an unchanged test, a lane list or a lock file named the page's file name. A page that
+# a changed test reads, or one linked to its tests (one a program loads as its instructions), can be the fix, so a
+# change of one is checked as before.
 pagesonly() { # <worktree>
-  local ps=() es=() f ix t out rc
+  local ps=() ts=() es=() f ix t out rc
   mapfile -d '' -t ps < <(git -C "$1" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -vz)
-  [ ${#ps[@]} != 0 ] && [ -n "$(git -C "$1" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -z | tr -d '\000')" ] || return 1
+  mapfile -d '' -t ts < <(git -C "$1" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -z)
+  [ ${#ps[@]} != 0 ] && [ ${#ts[@]} != 0 ] || return 1
   for f in "${ps[@]}"; do [[ ${f,,} =~ \.(md|txt|rst)$ ]] || return 1; done
-  # A file that is not a page and names one of them (its file name, in the staged tree: a test, outside the pack's
-  # tests.patterns too, a program that loads it, or the links file) can read it, so the page can be the fix. git grep
-  # exits 1 when no file names it; 0 (one does) or an error fails the change as test-only.
+  # A changed test that names one of the pages (its file name, in the staged tree) can read it, so the page can be its
+  # fix. git grep exits 1 when none names it (a deleted test is not in the tree), 0 when one does; an error fails the
+  # change as test-only.
   for f in "${ps[@]}"; do es+=(-e "${f##*/}"); done
-  rc=0; git -C "$1" grep --cached -q -F "${es[@]}" -- . ':(exclude,icase)*.md' ':(exclude,icase)*.txt' ':(exclude,icase)*.rst' 2>/dev/null || rc=$?
+  rc=0; git -C "$1" grep --cached -q -F "${es[@]}" -- "${ts[@]/#/:(literal)}" 2>/dev/null || rc=$?
   [ "$rc" = 1 ] || return 1
   # The pages' change alone, as a tree: a temporary index (an absolute path, as git -C reads it from the worktree).
   ix=$(mktemp) && rm -f "$ix" || return 1
@@ -203,11 +206,42 @@ pagesonly() { # <worktree>
   [ -n "$t" ] && out=$(testsel "$1" narrow HEAD "$t") && [[ $out != *$'\n'* ]] || return 1
   printf '%s\n' "${ps[@]}"
 }
+# The project's own test map (the pack's test.map path) on main's code in <main worktree>, when <worktree>'s staged
+# change edits it and adds test files: main's map, with only the change's entries that name a test file it adds (a
+# line of areas whose test is one, or that file in a source's list of a JSON object map), staged. bugproof() puts it
+# there with the change's test files. Bug: a runner that refuses a test file its map does not list failed a new case
+# file there on the map, not on the bug, and that was read as the test failing without the fix. Main's map is kept
+# otherwise: a link the change adds can be the fix its test checks, and a line the change drops can name a file main
+# keeps, which such a runner then refuses.
+mapadd() { # <worktree> <main worktree>
+  local mp ts nw od out
+  packget test.map mp 2>/dev/null && [ -n "$mp" ] && [ "$mp" != off ] \
+    && [ -n "$(git -C "$1" diff --cached --name-only --no-renames --diff-filter=AM HEAD -- ":(literal)$mp" 2>/dev/null)" ] || return 0
+  ts=$(git -C "$1" diff --cached --name-only --no-renames --diff-filter=A -z HEAD -- 2>/dev/null | testpaths -z | jq -Rsc 'split("\u0000") | map(select(. != ""))') || return 1
+  [ "$ts" != '[]' ] || return 0
+  nw=$(git -C "$1" show ":$mp") || return 1
+  od=$(git -C "$1" show "HEAD:$mp" 2>/dev/null) || od=''
+  # A JSON object map ({"<source>": [<test file>, ...]}) gets the added files in its lists; a map of lines gets the
+  # change's new lines whose test is an added file. A name with no / is the test file of that name (mapread()).
+  out=$(jq -nr --argjson ts "$ts" --arg od "$od" --arg nw "$nw" '
+    def added: . as $t | $ts | any(. == $t or (($t | contains("/")) | not) and (split("/")[-1] == $t));
+    def obj: try (fromjson | select(type == "object" and length > 0 and all(.[]; type == "array"))) catch empty;
+    if ($nw | [obj] | length) == 1 and ($od == "" or ($od | [obj] | length) == 1) then
+      reduce ($nw | obj | to_entries[]) as $e (($od | [obj][0]) // {};
+        ($e.value | map(select(type == "string" and added))) as $a | if $a == [] then . else .[$e.key] = ((.[$e.key] // []) + $a | unique) end)
+      | tojson
+    else ($od | split("\n")) as $ol
+      | [$ol[] | select(. != "")] + [$nw | split("\n")[] | select(. as $l | $ol | index([$l]) | not)
+          | select(try (fromjson | type == "object" and (.test | type) == "string" and (.test | added)) catch false)]
+      | join("\n") end') || return 1
+  mkdir -p "$(dirname "$2/$mp")" && printf '%s\n' "$out" > "$2/$mp" && git -C "$2" add -- ":(literal)$mp"
+}
 # The bug-card check (card(): a card whose issue has the pack's type label, labels.type, after its build and before its
 # review). The test files its staged change adds or changes (paths testpaths() takes for test files: the pack's
 # tests.patterns) run on main's code without the
 # fix: in a worktree of the commit the card was built on (its HEAD), $CARDS/mainrun/<card>.unfixed, holding those
-# files alone, staged, on a test slot, each of them alone with test.fileCommand (tests()); with none set, the check
+# files alone, staged (with main's test map given their entries in the change's, mapadd()), on a test slot, each of
+# them alone with test.fileCommand (tests()); with none set, the check
 # does not run and fails with exit 2, its result's first line naming test.fileCommand (NARROW). At least one must
 # fail there: a test that passes without the fix does not prove it. A test file that runs past its own time limit
 # there (its `# timeout:` line, else testTimeout: testlist.sh bugrun()) is stopped and fails, and the result says it timed out. A product file whose change adds or changes tests
@@ -266,7 +300,7 @@ bugproof() { # <card> <worktree> <issue json>
   if out=$(git -C "$2" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -vz | tr -cd '\000' | wc -c) \
     && [ "$((out))" = 0 ] || pg=$(pagesonly "$2"); then
     why='the change is test-only: every file it changes is a test file, so it has no fix to take out'
-    [ -z "$pg" ] || why="the change is test-only but for pages that no test reads (no file but a page names them, and the test map and its links give them no test: ${pg//$'\n'/, }), so it has no fix to take out"
+    [ -z "$pg" ] || why="the change is test-only but for pages that no test reads (no test the change changes names them, and the test map and its links give them no test: ${pg//$'\n'/, }), so it has no fix to take out"
     { echo "${why^}, and its tests were not run on main's code."
       echo 'Judge whether each test it changes still checks what it was written to check.'; } > "$2.unfixed"
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
@@ -308,6 +342,7 @@ bugproof() { # <card> <worktree> <issue json>
     && out=$({ git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt" \
       && { [ ${#ta[@]} = 0 ] || git -C "$2" diff --cached --binary --no-renames HEAD -- "${ta[@]/#/:(literal)}" | git -C "$mwt" apply --index; } \
+      && { [ ${#ta[@]} = 0 ] || mapadd "$2" "$mwt"; } \
       && for k in "${!ins[@]}"; do
            mkdir -p "$(dirname "$mwt/${ins[k]}")" && inlinesplit "$2" "${ins[k]}" "${iks[k]}" > "$mwt/${ins[k]}" \
              && git -C "$mwt" add -- ":(literal)${ins[k]}" || exit 1

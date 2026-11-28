@@ -1491,7 +1491,8 @@ export const shortCommand = (cmd: string, card: string): string => {
 // WORKER ACTIVITY: a line a card, its mark (it turns with `motion`), its ID and its live command made short; on the
 // right the tool and when the step started. A card that streams no command shows its step. A card that waits for the
 // landing turn shows the ID of the card that has it, then the kind of wait (turnWait). A card in its Test step
-// whose track gives test counts shows, in place of the command, a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`.
+// whose track gives test counts shows, in place of the command, a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`;
+// with no test counts but its test files run of all, a bar of those: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`.
 export const activityModel = (s: State, snap: Snap, w: number, frame: number): Line[] => [
   section('WORKER ACTIVITY', '', w),
   ...(snap.belt.length ? [] : [empty('nothing on the belt')]),
@@ -1500,6 +1501,9 @@ export const activityModel = (s: State, snap: Snap, w: number, frame: number): L
     const wait = turnWait(b)
     let what = wait?.text || (m ? shortCommand(m[2], b.card) : b.live?.action ? shortCommand(b.live.action, b.card) : stepOf(b))
     const tests = b.track?.at === 3 ? b.track.tests : null
+    // No case counts: the test files run of all, when the track knows how many (more ran than were selected: full).
+    const files = b.track?.at === 3 && !tests && b.track.files?.of ? b.track.files : null
+    const ran = files ? (files.over ? files.of! : Math.min(files.run, files.of!)) : 0
     const at = b.track?.since ?? b.stepAt
     let right = [m?.[1] ?? '', at === null ? '' : clockOf(at)].filter(Boolean).join(' · ')
     // A card that waits for the landing turn drops the clock when the clock would cut the ID of the card that has the
@@ -1512,7 +1516,8 @@ export const activityModel = (s: State, snap: Snap, w: number, frame: number): L
     if (cuts(w - cols(right) - 2)) right = ''
     if (cuts(w)) own = idOf(b)
     if (wait && cuts(w)) what = `${plain(fitWidth([{ t: wait.id }], w - cols(`${workMark(frame)} ${own}  `) - 3))}${wait.text.slice(wait.id.length)}`
-    const shown: Line = tests ? [...gauge(tests.of ? (100 * tests.done) / tests.of : 0), { t: ` ${tests.done}/${tests.of}${tests.failed ? ` · ${tests.failed} failed` : ''}` }] : [{ t: what }]
+    const shown: Line = tests ? [...gauge(tests.of ? (100 * tests.done) / tests.of : 0), { t: ` ${tests.done}/${tests.of}${tests.failed ? ` · ${tests.failed} failed` : ''}` }]
+      : files ? [...gauge((100 * ran) / files.of!), { t: ` ${ran}/${files.of} files` }] : [{ t: what }]
     const left: Line = [{ t: `${workMark(frame)} `, c: C.work }, { t: `${own}  `, c: C.name, b: true }, ...shown]
     return spread(left, right ? { t: right, d: true } : null, w)
   }),

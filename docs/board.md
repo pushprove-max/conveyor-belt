@@ -496,7 +496,8 @@ with the project. Each change has Undo.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
-(follow-ups and split slices) has one. Off, the tab says "off: visible changes land
+(follow-ups and split slices) has one. A card with no GitHub issue stops until its card has that line. Approve in
+Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
 without your yes".
 
 **Land as** is **Main** or **Pull request**. Until you set it, it shows the pack's `push.landAs`. Main pushes the
