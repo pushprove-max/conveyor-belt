@@ -161,12 +161,13 @@ t_state_stop_over() {
   grep -qF '#11 is no longer open' <<<"$r" || fail "state.md line [close #13 ... after #11 lands], snapshot open [7, 12], did not refuse the stop for #11: $out"
   ! grep -qF '#13 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #13], #13 above every issue the snapshot of 10:05 ET names (7, 12, 5), was named: $r"
   # Bug: #12, the highest open issue, was closed by hand; the next snapshot names nothing above 7, so a line written
-  # before that snapshot about #12 was let through as if #12 were filed after it.
+  # before that snapshot about #12 was let through as if #12 were filed after it. #12 is on an indented continuation,
+  # which has the dated item's time (bug: such a line had no time, so #12 was let through).
   jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}, landed: [{issue: 5}]}' > "$FD/conveyor-snapshot-alpha.json"
-  echo '- 2026-11-27 10:06 ET: OWED after #12 lands: check its readers.' > "$FD/state.md"
+  printf '%s\n' '- 2026-11-27 10:06 ET: OWED: check its readers' '  after #12 lands.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | contains("#12 is no longer open"))' <<<"$out" >/dev/null \
-    || fail "state.md line [10:06 ET: after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop: $out"
+  jq -e '.decision == "block" and (.reason | contains("\"  after #12 lands.\": #12 is no longer open"))' <<<"$out" >/dev/null \
+    || fail "state.md item [10:06 ET: ... / (indented) after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop for #12: $out"
   rm "$FD/conveyor-snapshot-alpha.json"
   echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "state.md line [after #7 lands] was judged with no snapshot to read: $out"

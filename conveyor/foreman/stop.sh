@@ -50,14 +50,14 @@ block() {
 # lands|landed|closes|is closed", or "close #<n>") that no kept snapshot of this Foreman's records
 # ($FD/conveyor-snapshot-*.json, open.issues) holds open; a snapshot whose open.issues is empty holds none open, and with
 # no snapshot that has the list, no issue is judged; nor is an issue above the highest number a snapshot names (open or
-# landed) on a line that may be newer than the oldest snapshot (its "YYYY-MM-DD HH:MM ET" time is not a full minute
+# landed) on a line that may be newer than the oldest snapshot (its item's "YYYY-MM-DD HH:MM ET" time is not a full minute
 # before that snapshot's snapshotAt, or one of the two does not read). A path it says to remove ("remove [the] [worktree|clone|folder|file]
 # <path>") that is gone: from this machine, and from the host file's ssh target when it names one (askrun: the build
 # host's folders, /mnt/..., are not on this machine); when that host does not answer in 10 s, no path is judged.
 # Bug (the owner, 2026-11-27): finished items stayed open in state.md until it filled its cap again, as nothing but its
 # size was checked.
 overlines() {
-  local open l n p g c ids top built at host gone='' asked=0 miss=() lost=() why=() res=()
+  local open l n p g c ids top built at itemat='' host gone='' asked=0 miss=() lost=() why=() res=()
   open=$(cat)
   # ids: "read" for each snapshot that has the list, then the issues it holds open; empty when no snapshot has it.
   ids=$(jq -r '.open.issues | arrays | "read", (.[].issue? | numbers)' "$FD"/conveyor-snapshot-*.json 2>/dev/null)
@@ -80,11 +80,17 @@ overlines() {
     elif [ "$asked" = 1 ]; then ! grep -qxF -- "$p" <<<"$gone" || lost+=("$p"); fi
   done
   while IFS= read -r l; do
-    why=() at=''
+    why=()
     if [ -n "$ids" ]; then
-      # at: the line's time, in epoch seconds, kept only when its minute ended by the time the oldest snapshot was built.
-      [[ $l =~ ^-\ ([0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2})\ ET[:\ ] ]] \
-        && at=$(TZ=America/New_York p_date "${BASH_REMATCH[1]}" +%s 2>/dev/null) && [ -n "$built" ] && [ $((at + 60)) -le "$built" ] || at=''
+      # at: the time of the item the line is in, in epoch seconds, kept only when its minute ended by the time the oldest
+      # snapshot was built. An indented line continues the item above it (the split in `state)` below), so it has that
+      # item's time (bug: `after #12 lands` on a continuation of a dated item was let through as written after the snapshot).
+      if [[ $l =~ ^[[:space:]] ]]; then at=$itemat; else
+        at=''
+        [[ $l =~ ^-\ ([0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2})\ ET[:\ ] ]] \
+          && at=$(TZ=America/New_York p_date "${BASH_REMATCH[1]}" +%s 2>/dev/null) && [ -n "$built" ] && [ $((at + 60)) -le "$built" ] || at=''
+        itemat=$at
+      fi
       for n in $(grep -oiE '(after|once|when|until|till) #[0-9]+ (lands|landed|closes|is closed)|close #[0-9]+' <<<"$l" | grep -oE '#[0-9]+' | tr -d '#' | sort -u); do
         [ -n "$at" ] || [ -z "$top" ] || [ "$n" -le "$top" ] || continue
         grep -qx "$n" <<<"$ids" || why+=("#$n is no longer open")
