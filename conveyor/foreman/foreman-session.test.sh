@@ -178,7 +178,11 @@ t_state_stop_over_host() {
   # With an ssh target the records are on a host, so each stop sends them the owner's profile (auto send) through ask: here it is sent.
   mkdir -p "$T/bin" "$T/ask" && : > "$T/ask/alpha" && : > "$T/ask/beta"
   printf '#!/usr/bin/env bash\ncase $(cat %q) in all) exit 0 ;; down) exit 255 ;; *) exec bash -c "${*: -1}" ;; esac\n' "$T/hostmode" > "$T/bin/ssh" && chmod +x "$T/bin/ssh"
-  line="- 2026-11-27 10:03 ET: OWED: remove worktree $T/onhost."
+  # The path is under /usr, a top folder this machine has and not a temporary one: a fallback that judged the path
+  # here by its top folder (skipping /tmp, /private and /var, where $T is) would refuse the stop with the host down.
+  local p=/usr/conveyor-gone-$$-onhost
+  [ ! -e "$p" ] || fail "$p is there, so the case cannot show a path gone here"
+  line="- 2026-11-27 10:03 ET: OWED: remove worktree $p."
   echo "$line" > "$FD/state.md"
   echo all > "$T/hostmode"
   out=$(echo '{"stop_hook_active": false}' | PATH="$T/bin:$PATH" bash "$SRC/stop.sh" state)
@@ -188,7 +192,7 @@ t_state_stop_over_host() {
   [ -z "$out" ] || fail "state.md line [$line], the build host not answering, refused the stop: $out"
   echo here > "$T/hostmode"
   out=$(echo '{"stop_hook_active": false}' | PATH="$T/bin:$PATH" bash "$SRC/stop.sh" state)
-  jq -e --arg w "\"${line:0:50}\": $T/onhost is gone" '.decision == "block" and (.reason | contains($w))' <<<"$out" >/dev/null \
+  jq -e --arg w "\"${line:0:50}\": $p is gone" '.decision == "block" and (.reason | contains($w))' <<<"$out" >/dev/null \
     || fail "state.md line [$line], the path gone on the build host too, did not refuse the stop with the line and why: $out"
 }
 # lines <bytes> <prefix>: that many bytes of 50-byte lines (49 characters and a newline), each starting with prefix.
