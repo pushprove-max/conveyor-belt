@@ -85,7 +85,14 @@ p_testfile() {
   echo ': code' >> "$R/tool/u.test.sh"; got=$(ran)
   [ "$got" = u ] && ok "a test file changed in a code line runs again though it passed before" || no "test file code changed: ran '$got': $(cat "$T/out")"
 }
+# A shell file's `# timeout:` line is its time limit (fileeach() reads it), not a comment: a test file whose limit
+# changed runs. Bug: the change was comment-only, so it ran no test and no run checked the new limit.
+p_timeout() {
+  awk 'NR == 1 { print "# timeout: 30" } { print }' "$R/tool/u.test.sh" > "$T/e" && cat "$T/e" > "$R/tool/u.test.sh"; got=$(ran)
+  [ "$got" = u ] && ! grep -q 'comment-only change: tool/u.test.sh' "$T/out" \
+    && ok "a test file whose # timeout: line changed runs" || no "'# timeout: 30' added to tool/u.test.sh: ran '$got': $(cat "$T/out")"
+}
 
-for p in spdx blank code template shebang json testfile; do part "$p"; done
+for p in spdx blank code template shebang json testfile timeout; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do cat "$T/$p.res"; grep -q '^ok' "$T/$p.res" || echo "not ok - part $p checked nothing"; done | awk '{ sub(/^ok -/, "ok " NR " -"); sub(/^not ok -/, "not ok " NR " -"); print } /^not ok/ { f = 1 } END { exit f }'
