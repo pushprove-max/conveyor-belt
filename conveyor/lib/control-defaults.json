@@ -29,6 +29,7 @@
     "pushbatch": false,
     "pushbatchwhen": 2,
     "pushbatchtests": "linked",
+    "flakyheld": false,
     "serena": [],
     "never": []
   },

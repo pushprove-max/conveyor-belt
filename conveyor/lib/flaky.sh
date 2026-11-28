@@ -147,11 +147,12 @@ FLAKYAGAIN='def mine($f): (.case | strings) | any(caseowners[]; . == $f);
     | ([.filed | arrays | .[] | objects | select(mine($f) and (.issue | type) == "number")] | last) as $i
     | if ([$e[] | .source] | unique | length) >= 2 and $i != null and (($i.time // "") | tostring) < $e[-1].time then $i.issue else null end;'
 # A push whose pre-push hook failed naming test files, each of which passed when run alone (pushone(), lib/push.sh):
-# one entry of the flaky-test record for each file, its source "push <commit>", and one issue for the files, filed
-# held (`control hold`, as a follow-up that changes a pipeline file is), not one each. A file the issue last filed for
+# one entry of the flaky-test record for each file, its source "push <commit>", and one issue for the files, not one
+# each. A file the issue last filed for
 # it (or for a case of it) still holds is not filed again: that issue, when open, gets a comment; when closed and the
-# file is flaky again (FLAKYAGAIN), it is reopened with a comment that says "flaky again since its fix #<issue>", and
-# held. A file whose issue is closed and that is not flaky again goes in the new issue; one whose issue's state is
+# file is flaky again (FLAKYAGAIN), it is reopened with a comment that says "flaky again since its fix #<issue>". The
+# issue filed or reopened is held (`control hold`) only when the control record's rules.flakyheld is true (a record
+# without it, or one that cannot be read, holds none), so the loop may pick it. A file whose issue is closed and that is not flaky again goes in the new issue; one whose issue's state is
 # unread goes in none (it may be open), and is said. The record's filed list keeps {case: the file, issue, time: when
 # it was filed} for each file of a new issue; a reopened issue keeps its own, so the file stays flaky again. Prints {files, issues: the issues that now hold them}; fails when some could not be
 # filed, commented, reopened or held.
@@ -202,6 +203,7 @@ Done when: each file passes in the pre-push hook and alone." 2>&1 </dev/null); n
   fi
   [ -z "$put" ] || flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; the issues filed are not kept in it" >&2; rc=1; }
   exec {lock}>&-
+  [ "$(ctl 2>/dev/null | jq -r '.rules.flakyheld' 2>/dev/null)" = true ] || hold=()
   for n in "${hold[@]}"; do out=$(locked control hold "$n" 2>&1 >/dev/null) || { echo "conveyor: flaky issue #$n could not be held: ${out:0:300}" >&2; rc=1; }; done
   jq -cn --argjson i "$(printf '%s\n' "${iss[@]}" | jq -cs 'unique')" '{files: $ARGS.positional, issues: $i}' --args "$@"
   return $rc

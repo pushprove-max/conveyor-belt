@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases (#1079): a push whose pre-push hook failed naming test files (lib/pushrun.sh hookalone()): each file runs
 # alone, once; when each passes, the same commit is pushed with no hook, the files go on the flaky-test record and one
-# held issue holds them (lib/flaky.sh flakypush()); a file that fails alone too, or a hook that failed a check that is
+# issue holds them, held only when rules.flakyheld is true (lib/flaky.sh flakypush()); a file that fails alone too, or a hook that failed a check that is
 # no test file, holds the push as before. A file flaky twice within the flaky days reopens the issue of its earlier fix,
 # and the Tests page names it (testspart(), lib/testfiles.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -33,14 +33,22 @@ pfix() {
   printf '%s\n' '#!/usr/bin/env bash' 'echo run >> "$STUB/hookruns"; cat "$STUB/hook-says" >&2; exit 1' > "$R/.git/hooks/pre-push" \
     && chmod +x "$R/.git/hooks/pre-push" || fail "the pre-push hook could not be written"
 }
-# The loop's push of c1 (push(), as `conveyor.sh run` loads the engine), its output in push.out.
-pnow() {
+# The loop's push of c1 (push(), as `conveyor.sh run` loads the engine), or the command given, its output in push.out.
+pnow() { # [<command>...]
+  [ $# != 0 ] || set -- push c1 1
   # shellcheck disable=SC2034 # HERE is read by the lines of conveyor.sh and commands/run.sh run by the eval
   ( HERE=$SRC; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh")"
     eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")"
-    names || exit 1; push c1 1 ) > "$T/$CASE/push.out" 2>&1
+    names || exit 1; "$@" ) > "$T/$CASE/push.out" 2>&1
 }
+# The control record's rules.flakyheld set to <true|false> (seed()'s record has none).
+pheld() {
+  jq -c --argjson b "$1" '.rules.flakyheld = $b' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "rules.flakyheld could not be set"
+}
+# flakypush() alone, as pushone() calls it (lib/push.sh) for c1's commit, the hook's output and lib/a.test.sh: the
+# cases of rules.flakyheld on need no push, only what the function holds.
+fnow() { pnow flakypush "$l1" "$(cat "$STUB/hook-says")" lib/a.test.sh; }
 origin() { git -C "$T/$CASE/origin" rev-parse main; }
 
 # Done when 1. Bug it catches: a hook that failed on a busy machine naming a test file that passes alone held the
@@ -55,10 +63,22 @@ t_pushflaky() {
     || fail "the file is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
   [ "$(wc -l < "$STUB/filed")" = 1 ] && jq -e '.title | contains("lib/a.test.sh") and contains("passed alone")' "$STUB/filed" >/dev/null \
     && jq -e '.body | contains("-- FAIL lib/a.test.sh")' "$STUB/filed" >/dev/null || fail "not one issue naming the file: $(cat "$STUB/filed" 2>&1)"
-  jq -e '.held | index(100101)' "$ST/control.json" >/dev/null || fail "the flaky issue is not held: $(cat "$ST/control.json")"
+  # #1790 D1: the record has no rules.flakyheld (seed()'s), so the issue is not held and the loop may pick it.
+  # Bug it catches: a flaky issue held with the rule off or missing waits for the owner, though nobody asked for that.
+  jq -e '(.rules | has("flakyheld") | not) and (.held | index(100101) | not)' "$ST/control.json" >/dev/null \
+    || fail "push of c1, flakypush lib/a.test.sh with no rules.flakyheld: the flaky issue #100101 is held: $(cat "$ST/control.json")"
   [ "$(st 'select(.step == "pushed") | .flaky' | jq -c .)" = '{"files":["lib/a.test.sh"],"issues":[100101]}' ] && [ -z "$(st 'select(.step == "push")')" ] \
     || fail "the pushed line does not name the flaky file and its issue, or a push failed: $(st 'select(.step | startswith("push"))')"
   loop check || fail "the record check refuses the pushed line"
+}
+
+# #1790 D1. Bug it catches: with rules.flakyheld true, the issue a flaky push files was not held, so the loop could
+# pick it before the owner said yes.
+t_pushflakyheld() {
+  local base l1
+  pfix; pheld true; fnow
+  [ "$(wc -l < "$STUB/filed")" = 1 ] && jq -e '.held | index(100101)' "$ST/control.json" >/dev/null \
+    || fail "flakypush $l1 lib/a.test.sh with rules.flakyheld true: not one issue filed, or #100101 not held: $(cat "$ST/control.json" "$STUB/filed" "$T/$CASE/push.out" 2>&1)"
 }
 
 # Done when 2. Bug it catches: a file that fails alone too was taken for flaky, and a red commit was pushed.
@@ -117,20 +137,32 @@ t_pushflakyat() {
 # The earlier entry and filing name its case as its runner names it (a card's, `lib/run.test.sh: adds`, as
 # flakyfile() files one), and the new one the file. Bug it catches: the second time was filed as a new issue, as if
 # its fix had held; or the earlier fix was missed when the record named the runner, not the case file.
-t_pushflakyagain() {
-  local base l1 got
+# pfix, and lib/a.test.sh flaky once before, in card c9 two days ago, under #77, closed since.
+pagain() {
   pfix; echo CLOSED > "$STUB/state.77"
   jq -n --arg e "$(jq -rn 'now - 2 * 86400 | todate')" \
     '{entries: [{case: "lib/run.test.sh: adds", source: "c9", time: $e, card: "c9", issue: 9}], filed: [{case: "lib/run.test.sh: adds", issue: 77}]}' > "$ST/flaky.json"
-  pnow
+}
+# #1790 D1: with rules.flakyheld false, the reopened #77 is not held, so the loop may pick it.
+t_pushflakyagain() {
+  local base l1 got
+  pagain; pheld false; pnow
   [ "$(origin)" = "$l1" ] || fail "the push was held: $(cat "$T/$CASE/push.out")"
   [ "$(cat "$STUB/reopened" 2>&1)" = 77 ] && grep -qF 'Flaky again since its fix #77' "$STUB/reopen-comments" && [ ! -e "$STUB/filed" ] \
     || fail "#77 was not reopened as flaky again, or a new issue was filed: $(cat "$STUB/reopened" "$STUB/reopen-comments" "$STUB/filed" "$T/$CASE/push.out" 2>&1)"
-  jq -e '.held | index(77)' "$ST/control.json" >/dev/null && [ "$(st 'select(.step == "pushed") | .flaky.issues' | jq -c .)" = '[77]' ] \
-    || fail "#77 is not held, or the pushed line does not name it: $(cat "$ST/control.json") $(st 'select(.step == "pushed")')"
+  jq -e '.held | index(77) | not' "$ST/control.json" >/dev/null && [ "$(st 'select(.step == "pushed") | .flaky.issues' | jq -c .)" = '[77]' ] \
+    || fail "push of c1 reopening #77 with rules.flakyheld false: #77 is held, or the pushed line does not name it: $(cat "$ST/control.json") $(st 'select(.step == "pushed")')"
   # shellcheck source=/dev/null # the snapshot's libraries, by its SNAPLIBS list (commands/snapshot.sh)
   got=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done \
     && testspart 2026-11-09 | jq -c '.files[] | select(.file == "lib/a.test.sh") | .flakyAgain' ) && [ "$got" = 77 ] \
     || fail "the Tests page does not name the file flaky again since #77: $got"
+}
+
+# #1790 D1. Bug it catches: with rules.flakyheld true, the issue a flaky push reopens was not held again.
+t_pushflakyagainheld() {
+  local base l1
+  pagain; pheld true; fnow
+  [ "$(cat "$STUB/reopened" 2>&1)" = 77 ] && jq -e '.held | index(77)' "$ST/control.json" >/dev/null \
+    || fail "flakypush $l1 lib/a.test.sh, flaky again since #77, with rules.flakyheld true: #77 not reopened, or not held: $(cat "$ST/control.json" "$STUB/reopened" "$T/$CASE/push.out" 2>&1)"
 }

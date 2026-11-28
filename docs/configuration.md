@@ -1009,7 +1009,10 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   as](#land-as)),
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
   Rules tab; [Merge PR](#merge-pr)),
-- the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`.
+- the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
+- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again is held. It is off at first, so the
+  loop can pick that issue. `conveyor.sh control flakyheld on|off` sets it, as does
+  `conveyor.sh control rules flakyheld=on|off`.
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or

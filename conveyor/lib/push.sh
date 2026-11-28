@@ -53,7 +53,7 @@ depsreason() { # <the folders, from depsmissing>
 # holds the commit, the end of what git and the hook said, and why it failed (kind: check or transport; a check
 # failure names the check: the word after the last "FAILED" the hook printed, else the pre-push hook). A hook that
 # failed naming test files has them run alone first (hookalone()): when each passes, the same commit is pushed with no
-# hook, the files go on the flaky-test record with one held issue (flakypush(), lib/flaky.sh), and each pushed line
+# hook, the files go on the flaky-test record with one issue, held when rules.flakyheld is on (flakypush(), lib/flaky.sh), and each pushed line
 # names them (flaky: {files, issues}). The worktree goes either way; nothing but this
 # function writes in it, so a stale one (a push killed half way) is cleared before the next.
 # A push the remote refuses because its main holds a commit this one lacks (landed there by hand) is made again in the
