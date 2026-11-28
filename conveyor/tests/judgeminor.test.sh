@@ -299,7 +299,7 @@ t_judgeline() {
   judging "[$(issue 7 2026-01-01)]"; printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   echo 'F1 ACCEPT: the word is wrong. Cost to every card: none' > "$STUB/judge.1"
   judgeone 7 "$STUB/review"; jwrite NO-GO; want=$(jf 7 '.judge.usage | tojson')
-  [ "$(jsteps)" = 'judge review ' ] && [ "$(jf 7 '.judge.usage.input')" -gt 0 ] \
+  [ "$(jsteps)" = 'judge review ' ] && [ "$(jf 7 '.judge.usage.input')" -gt 0 ] && [ "$(st 'select(.step == "judge") | has("unread")')" = false ] \
     && [ "$(st 'select(.step == "judge") | [.result, .of, .model, .effort, .sec, .tokens, .usage, .stats] | tojson')" = "$(jf 7 '.judge | ["ok", "review", .model, .effort, .sec, ({claude: 0, codex: 0} + .tokens), .usage, .stats] | tojson')" ] \
     || fail "the judge has no line of its own before the review line, with the judge's model, seconds and usage: $(st 'select(.step == "judge" or .step == "review") | [.step, .result, .model, .sec, .usage] | tojson')"
   jq -en --argjson s "$(jsum)" --argjson w "$want" '$s == {judge: $w, review: {input: 10, output: 5}}' > /dev/null \
@@ -313,6 +313,10 @@ t_judgelinefail() {
   [ "$(jsteps)" = 'judge review ' ] && [ -n "$(jf 7 '.judge.failed // empty')" ] \
     && [ "$(st 'select(.step == "judge") | [.result, .reason] | tojson')" = "$(jf 7 '["failed", .judge.failed] | tojson')" ] \
     || fail "a failed judge has no judge line with result failed and its reason: $(cat "$ST/cards.jsonl")"
+  # Bug: a judge call that ran (its sec) and gave no usage, as one that timed out, wrote no unread, so the Board's
+  # Metrics row (stepline(), jq/rows.jq; jq/metrics.jq) showed its tokens as a measured zero.
+  [ "$(st 'select(.step == "judge") | [has("sec"), .usage, .unread] | tojson')" = '[true,null,"the judge'"'"'s answer holds no token usage"]' ] \
+    || fail "a judge call that ran and read no usage (judge-cmd: exit 1) has no unread on its judge line: $(st 'select(.step == "judge")' | tr -d '\n')"
 }
 # Bug (#1741): a review with no finding has no judge, and a judge line was written for it.
 t_judgelineno() {

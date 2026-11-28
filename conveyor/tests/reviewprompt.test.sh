@@ -178,13 +178,15 @@ t_proofdeclined() {
 }
 
 # Bug (#1749): the review's record line leaves out how many findings quoted a true line, so the share of proofs the
-# reviewer did not read cannot be measured. A whole card run, as only card() writes the line.
+# reviewer did not read cannot be measured. One review pass as card() runs it (jpasses(), judgeminor.test.sh: cardreview()
+# and cardfix(), which writes the line), with no card run; the judge declines the three findings, so the review is a GO
+# and no fix session runs, and a declined finding's proof line still counts (t_proofdeclined).
 t_prooflines() {
-  setup "[$(issue 7 2026-01-01)]"
+  judging "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P1] a.txt:1 wrong word. Proof: p. At a.txt:1: `one`' '[P1] a.txt:1 other. Proof: p. At a.txt:1: `two`' '[P1] a.txt:1 third. Proof: p' \
-    'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
-  # loop: the review's line is written by card(), after its sessions; no function shows what that line holds
-  loop run >/dev/null || fail "run exited non-zero"
+    'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'F1 DECLINE: claim wrong' 'F2 DECLINE: claim wrong' 'F3 DECLINE: claim wrong' > "$STUB/judge.1"
+  jpasses 1
   [ "$(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)" = '{"match":1,"differs":1,"none":1}' ] \
     || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)"
 }

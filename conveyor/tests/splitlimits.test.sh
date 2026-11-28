@@ -35,16 +35,32 @@ t_splitlimitsset() {
 # have is saved, or one bad argument lets the good one beside it be saved. Each is refused, and the pack is left byte
 # for byte as it was.
 t_splitlimitsrefused() {
-  local before out a rc
+  local out a rc
   setup '[]'
-  before=$(cat "$R/.conveyor/project.json")
+  # A copy, compared by cmp: a command substitution strips trailing newlines, so a refusal that added one would pass.
+  cp "$R/.conveyor/project.json" "$T/$CASE/pack.before" || fail "the pack could not be copied"
   for a in 'files=0' 'files=five' 'files=' 'chars=5 files=0' 'growFiles=5' 'files'; do
     # shellcheck disable=SC2086 # each is the command's words
     out=$(loop split-limits $a 2>&1); rc=$?
     { [ "$rc" = 1 ] && [[ $out == *"nothing changed"* ]]; } || { [ "$rc" = 2 ] && [[ $out == usage:* ]]; } \
       || fail "split-limits $a was not refused with why (exit $rc): $out"
-    [ "$(cat "$R/.conveyor/project.json")" = "$before" ] || fail "split-limits $a changed the pack: $(jq -c '.split' "$R/.conveyor/project.json")"
+    cmp -s "$R/.conveyor/project.json" "$T/$CASE/pack.before" || fail "split-limits $a changed the pack: $(jq -c '.split' "$R/.conveyor/project.json")"
   done
+}
+
+# Bug caught: a valid write of doneWhen, areas or chars (the other cases write only files) is not saved in the pack's
+# split, or default does not take it out again, so the limit in force is not the one asked for.
+t_splitlimitsother() {
+  local out
+  setup '[]'
+  loop split-limits doneWhen=2 areas=4 chars=900 || fail "split-limits doneWhen=2 areas=4 chars=900 failed"
+  out=$(loop split-limits) || fail "split-limits with no argument failed: $out"
+  [ "$(jq -c '.split' "$R/.conveyor/project.json")" = '{"doneWhen":2,"areas":4,"chars":900}' ] && [ "$out" = $'doneWhen 2 pack\nfiles 6 default\nareas 4 pack\nchars 900 pack' ] \
+    || fail "split-limits doneWhen=2 areas=4 chars=900 left the pack's split $(jq -c '.split' "$R/.conveyor/project.json") and the list: $out"
+  loop split-limits doneWhen=default areas=default chars=default || fail "split-limits doneWhen=default areas=default chars=default failed"
+  out=$(loop split-limits) || fail "split-limits with no argument failed: $out"
+  [ "$(jq -c 'has("split")' "$R/.conveyor/project.json")" = false ] && [ "$out" = $'doneWhen 4 default\nfiles 6 default\nareas 3 default\nchars 3000 default' ] \
+    || fail "split-limits doneWhen=default areas=default chars=default left the pack's split $(jq -c '.split' "$R/.conveyor/project.json") and the list: $out"
 }
 
 # The snapshot's packSplit, which the Rules tab's four limit rows under Split large issues show. Bug caught: the
