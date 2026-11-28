@@ -280,6 +280,9 @@ test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, 
   assert.equal(line(w).hidden, false);
   assert.match(line(w).textContent, /1 new rule to review\./);
   assert.equal(act(line(w), 'onboard-open').textContent, 'Review');
+  // A screen reader reads the label, not the text: without its update the Review button is announced as Set up.
+  assert.equal(act(line(w), 'onboard-open').getAttribute('aria-label'), 'Review the new rules',
+    'the Review button of a record lacking the visible rule is named for Review');
   review(w);
   assert.ok(shown(w));
   assert.match(box(w).querySelector('.onboard-title').textContent, /^New rules for /);
