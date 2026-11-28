@@ -125,14 +125,17 @@ t_state_stop_cap() {
 # again. A line that waits on an issue no snapshot holds open, or says to remove a path that is gone, refuses the stop
 # once, naming the line and why; one whose wait still holds, a DONE item, and an issue with no snapshot to read, do not.
 # A snapshot whose open list is empty holds no issue open: the last issue to close was missed when it was read as none.
+# Each project's snapshot is read: #6 is open only in beta's, so a hook that read the first snapshot alone named it.
 t_state_stop_over() {
   local out r gone close
   CASE=state-stop-over
   ready
   mkdir -p "$T/keep"
   jq -n '{open: {issues: [{issue: 7}]}, landed: [{issue: 10}]}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{open: {issues: [{issue: 6}]}}' > "$FD/conveyor-snapshot-beta.json"
   gone="- 2026-11-27 10:03 ET: OWED: remove $T/gone." close='- 2026-11-27 10:04 ET: OWED: close #9 once its fix is out.'
   printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:01 ET: OWED after #8 lands: check the archive.' \
+    '- 2026-11-27 09:59 ET: OWED after #6 lands: check the beta pages.' \
     "- 2026-11-27 10:02 ET: OWED: remove worktree $T/keep once it lands." "$gone" "$close" '- DONE 2026-11-27 10:05 ET: close #10.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
@@ -140,8 +143,9 @@ t_state_stop_over() {
     || fail "state.md line [after #8 lands], #8 in no snapshot, did not refuse the stop with the line and why: $out"
   grep -qF "\"${gone:0:50}\": $T/gone is gone" <<<"$r" || fail "state.md line [$gone], the path gone, did not refuse the stop with the line and why: $out"
   grep -qF "\"${close:0:50}\": #9 is no longer open" <<<"$r" || fail "state.md line [$close], #9 in no snapshot, did not refuse the stop with the line and why: $out"
-  ! grep -qE "#7|#10|$T/keep" <<<"$r" || fail "state.md lines [after #7 lands] (#7 open), [remove worktree $T/keep] (it is there) or [- DONE ... close #10] were named: $r"
+  ! grep -qE "#6|#7|#10|$T/keep" <<<"$r" || fail "state.md lines [after #6 lands] (#6 open in the beta snapshot only), [after #7 lands] (#7 open), [remove worktree $T/keep] (it is there) or [- DONE ... close #10] were named: $r"
   out=$(echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "the second stop was refused again: $out"
+  rm -f "$FD/conveyor-snapshot-beta.json"
   jq -n '{open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
   echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
