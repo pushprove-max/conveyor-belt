@@ -170,7 +170,7 @@ SELFHEALS=${STATE%/*}/selfheals.jsonl
 HEALSDROPPED=${STATE%/*}/healsdropped.jsonl
 # The docs list: every finding the judge sorted as docs drift, its lines as the self-heals list's (effect: docs drift).
 # No entry expires (healsexpire() reads the self-heals list alone): a docs sweep card of its area (healsbatch() docs, lib/heals.sh) holds it, filed from the Board or
-# by release-prep.
+# by the loop (healssweep()).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 DOCSDRIFT=${STATE%/*}/docsdrift.jsonl
 # Each sort of the queued follow-up cards and open finding issues (healssort(), lib/heals.sh), one line a run: {time,

@@ -575,7 +575,7 @@ releaseprep() { # <version>
   [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   last=$(lasttag)
-  ( . "$HERE/lib/testaction.sh" && . "$HERE/lib/heals.sh" && healsdocs ) || echo "conveyor: release-prep: a docs sweep card could not be filed; its entries stay on the docs list" >&2 # before the suite, one docs sweep card for each area of the docs list with entries (healsdocs(), lib/heals.sh), so the docs match what users see
+  d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   # `release` releases the remote's head and reads the status of that commit, so the suite runs only on a head that
   # holds the notes, in the notes style: a status posted on another commit is on one the release does not use.
   if [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then
