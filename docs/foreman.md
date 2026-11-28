@@ -241,6 +241,9 @@ section must hold: where the bad data or behaviour comes from and why it is ther
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
 When the body is in a file (`--body-file`) that the check cannot read, the filing command does not run, and the
 Foreman is told the path of that file: write the file there, or name a file that exists, and run the command again.
+A `gh api` edit of an issue can also take its body from a file, with the field `-F body=@<file>` or
+`--field body=@<file>`. The check reads that file the same way. It does not read a file that another field names, such
+as `title`.
 The check also covers `foreman.sh ask <project> testissue`. An issue for new work that you ordered, with neither the
 section nor the label, is not checked, and nor is an issue that the engine files itself, such as a follow-up.
 

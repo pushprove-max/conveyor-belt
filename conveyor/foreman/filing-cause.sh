@@ -311,6 +311,56 @@ filing_parts() {
         if ((i == 1 || substr(t, i - 1, 1) ~ /[ \t\n;&|(`]/) && k++) print p[i] - 1 } }')
   printf '%s\0' "${s:p}"
 }
+# shell_word <text>: the shell word that starts the text, printed as Bash reads it, with its quotes and backslashes taken
+# out (`body=@"$f"` is `body=@$f`, `'a b.md'` is `a b.md`). It ends at an unquoted blank or a character that ends a word
+# (`;`, `|`, `&`, `<`, `>`, `)`, a backquote: `-<<<'text'` is `-`).
+shell_word() {
+  local s=$1 w='' i=0 c q=''
+  while ((i < ${#s})); do
+    c=${s:i:1}
+    i=$((i + 1))
+    if [ -n "$q" ]; then
+      if [ "$c" = "$q" ]; then q=''
+      elif [ "$q" = '"' ] && [ "$c" = '\' ]; then w+=${s:i:1}; i=$((i + 1))
+      else w+=$c; fi
+      continue
+    fi
+    case $c in
+      "'" | '"') q=$c ;;
+      '\') w+=${s:i:1}; i=$((i + 1)) ;;
+      '$') [[ ${s:i:1} == [\'\"] ]] || w+=$c ;;
+      [[:space:]\;\|\&\<\>\)\`]) break ;;
+      *) w+=$c ;;
+    esac
+  done
+  printf '%s' "$w"
+}
+# body_file <command>: the body file the command names, printed; 1 when it names none. `--body-file` (and the `-F` of
+# `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
+# one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
+# `--raw-field` send `@<file>` as text. The options are found outside quotes (unquoted), so one written in a quoted body
+# (`--body 'Use -F body=@x.md'`) is text; a value is read as one shell word, so `-F body=@"$f"` and `-Fbody=@x.md` name
+# their files. Bash and awk both count bytes (LC_ALL=C): an offset in the unquoted text is the same in the command, as
+# mawk counts bytes in any locale, and Bash counts a character such as `é` as one.
+body_file() {
+  local -x LC_ALL=C
+  local s=$1 q p=0 at f re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
+  q=$(unquoted "$s")
+  while [[ ${q:p} =~ $re ]]; do
+    at=${q:p}
+    at=${at%%"${BASH_REMATCH[0]}"*}
+    p=$((p + ${#at} + ${#BASH_REMATCH[0]}))
+    f=$(shell_word "${s:p}")
+    [ -n "$f" ] || continue
+    if [ "${BASH_REMATCH[3]}" != --body-file ] && [[ $f == *=* ]]; then
+      [[ $f == body=@?* ]] || continue
+      f=${f#body=@}
+    fi
+    printf '%s' "$f"
+    return 0
+  done
+  return 1
+}
 # filing_part <part>: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
 # path of the body file it names when that file cannot be read (else empty).
@@ -329,11 +379,8 @@ filing_part() {
   local j=${o//$'\\\n'/}
   t=${j//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] && ti=1
-  # A quoted path ends at its closing quote. A bare one ends at a space, a quote or a character that closes or ends the word
-  # (`)` of a `$( )`, a backtick, `;`, `|`, `&`, `<`, `>`: `--body-file -<<<'text'` names `-`, not `-<<<`).
-  local bf=$'(--body-file|-F)[[:space:]=]+("([^"]+)"|\'([^\']+)\'|["\']?([^[:space:]"\';|&<>)`]+))'
   FT_UNREAD=''
-  if [[ $o =~ $bf ]] && f=${BASH_REMATCH[3]}${BASH_REMATCH[4]}${BASH_REMATCH[5]}; then
+  if f=$(body_file "$j"); then
     # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads j, with
     # its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
     [ "$f" != - ] || f=$(stdin_file "$j") || f=-

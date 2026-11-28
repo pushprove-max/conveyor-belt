@@ -411,6 +411,31 @@ jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecision == "deny" and
   || fail "an unreadable body file was not refused with its path named; command: gh issue create --title x --body-file $T/none.md; output: $out"
 }
 
+# Bug (#1850): a `gh api` field `-F body=@<file>` was read as a file named `body=@<file>`, so a PATCH of an issue whose
+# body file has a Benefit line was refused as unreadable. The file after the `@` is read; a `title=` field is no body file.
+# The value is one shell word: a quote after the `@` (`body=@"<file>"`) and a field joined to `-F` (`-Fbody=@<file>`)
+# name the file too. An option quoted in an inline body is text: it names no file to refuse as unreadable. A `title=@`
+# field names a missing file here: the PATCH is let through only when that field is not read as the body file.
+t_apifield() {
+case_ apifield
+printf 'Depends on: #1\nBenefit: a row.\n' > "$T/good.md"
+printf 'Depends on: #1\n' > "$T/bad.md"
+local c u
+for c in "-F title=@$T/none.md -F body=@$T/good.md" "--field 'body=@$T/good.md'" "-F body=@\"$T/good.md\"" "-Fbody=@$T/good.md"; do
+  filed "gh api -X PATCH repos/example/alpha/issues/7 $c"
+done
+# Bug (E4): in a UTF-8 locale mawk counts the bytes of `é` and Bash counts one character, so the file name was cut one
+# byte late (its leading `/` lost) and the file was refused as unreadable. Any UTF-8 locale the host has is used.
+u=$(locale -a 2>/dev/null | grep -im1 'utf-\{0,1\}8$') || u=${LC_ALL:-${LANG:-C}}
+for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api -X PATCH repos/example/alpha/issues/7 -F title='Café' -F body=@$T/good.md"; do
+  out=$(LC_ALL=$u hook "$c")
+  [ -z "$out" ] || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
+done
+nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -F title=x -F body=@$T/bad.md"
+nobenefit "gh issue create --title x --body 'Use --field body=@$T/none.md'"
+nobenefit "gh issue create --title x --body 'Use -F $T/none.md'"
+}
+
 # Bug (#1730): an issue that asks for new work (`## What to build`) left its design to the builder (where data is kept, its
 # key, its limits), and the review found fault with those choices. The filing check now asks for a `## Design` section.
 t_design() {
@@ -539,7 +564,7 @@ grep -qxF conveyor/foreman/filing-cause.test.sh "$W/plist" \
   || fail "the project's selector (.conveyor/test-changed.sh) does not select conveyor/foreman/filing-cause.test.sh for a change to no_cause in $f; its list: $(tr '\n' ' ' < "$W/plist")"
 }
 
-cases=(what heading list quote fence bug new benefit design two closer linked)
+cases=(what heading list quote fence bug new benefit apifield design two closer linked)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
