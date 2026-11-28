@@ -41,11 +41,12 @@ bugwt() { # <change> [<file> <content>]...
 # bugwt() on a change that fixes a.txt (adds `two`; runs $FIX in its place when set, `:` for no fix) and, unless
 # <test> is empty, writes <test> into a.test.sh (or the file $TF names), which main holds as `true`; main holds the
 # <file> <content> pairs too. Each run on main notes its folder and staged files in $STUB/mainran and runs that test
-# file. $TUNE, when set, is a jq filter of the pack (tune).
+# file. $TUNE, when set, is a jq filter of the pack (tune); $LINKS, when set, is main's committed test links (linkset).
 bugtest() { # <test> [<file> <content>]...
   local t=$1 tf=${TF:-a.test.sh}; shift
   setup '[]'
   [ -z "${TUNE:-}" ] || tune "$TUNE"
+  [ -z "${LINKS:-}" ] || linkset "$LINKS"
   echo '{ pwd; git diff --cached --name-only; } >> "$STUB/mainran"; '"bash '$tf'" > "$STUB/mainrun-cmd"
   bugwt "${FIX-echo two >> a.txt}${t:+; mkdir -p \"\$(dirname '$tf')\"; printf '%s\n' '$t' > '$tf'}" a.test.sh true "$@"
 }
@@ -346,8 +347,10 @@ t_bugnotest() {
 # file is found, runs alone on main's code without the fix and fails there, and the check holds.
 # #1819. Bug it catches: the fix a.txt (a page) taken as one no test reads, as its linked test a.test.sh is outside
 # the patterns, so the check was skipped; src/test-a.mjs names a.txt, so a.txt can be the fix and the check runs.
+# Main's links are empty here: the fixture's link of a.txt names it too, so a search that read only the links file,
+# and missed the test file, still ran the check.
 t_bugpatterns() {
-  TF=src/test-a.mjs TUNE='.tests.patterns = ["src/test-*.mjs"]' bugtest 'grep -qx two a.txt'
+  TF=src/test-a.mjs TUNE='.tests.patterns = ["src/test-*.mjs"]' LINKS='{}' bugtest 'grep -qx two a.txt'
   [ "$(sed 1d "$STUB/mainran" | tr '\n' ' ')" = 'src/test-a.mjs ' ] && [[ $(head -1 "$STUB/mainran") == */cards/mainrun/* ]] \
     || fail "the run on main was not of the card's src/test-a.mjs alone: $(cat "$STUB/mainran" 2>&1)"
   [ "$RC" = 0 ] && grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" \
