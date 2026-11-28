@@ -244,7 +244,7 @@ test('a panel whose only ctx.more list is inside a row counts its rows, not the 
 // some lines of app.js and not all of them; the panel list, which the helpers run wrapped in a function, has none
 // (null: every change to it lists the file). Bug it catches: with no record, a change to any line of a page script
 // listed every test file that draws the page.
-test('a test file run with CONVEYOR_TEST_LINES passes and writes the lines of each page script its cases ran', () => {
+test('a test file run with CONVEYOR_TEST_LINES succeeds and writes the lines of each page script its cases ran', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-lines-'));
   try {
     const file = path.join(dir, 'one.test.mjs'), helpers = new URL('./dashboard-view.helpers.mjs', import.meta.url).href;
