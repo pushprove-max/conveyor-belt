@@ -34,8 +34,9 @@ lane names its lane and its kind on its picked line.
 
 A review that fails (it ends with no clear verdict, reports no token usage, or its run fails), and a review that
 `conveyor.sh control stop` stops before its usage can be read, keeps its files in the card's folder under `kept/` in
-the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review that fails also
-`<card>.review.session` (a stopped review keeps no session file). A later review of the same card gets
+the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review that reports no token usage
+or whose run fails also `<card>.review.session` (a review that ends with no clear verdict, or is stopped, keeps no
+session file). A later review of the same card gets
 `<card>.review-2.events` and so on. The reason on the card's line ends with the name of the events file: "its events
 are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
@@ -283,8 +284,8 @@ on main, and the reason says which, and why. "Rare case" is no reason to decline
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
-and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round:
-`new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
+and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round,
+unless the card is at the follow-up depth cap: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). Off, it becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
@@ -328,7 +329,7 @@ the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals ba
 card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
 with that card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
-list, and `release-prep` runs it for each area with entries before the suite. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
+list. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
 it lands gives its entries back, and `retry` of it takes them again, or is refused when another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
@@ -761,8 +762,8 @@ failure gets a verdict:
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
   fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
-  the other entries' fix cards fix those cases. Otherwise its failure goes to a fix round: also when a file of its run
-  did not run or start, or ran out of time. A card that
+  the other entries' fix cards fix those cases. Otherwise its failure goes to a fix round, or the card blocks when it
+  has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
   no test run, its own or a batch's: it waits in the same way, with the same live record, until main is at a commit
   the record holds no such entry for. It is then fitted onto main as it is now, and its tests start. A pass it holds
@@ -948,7 +949,8 @@ It uses three rules, in this order:
    condition line (`if`, `elif`, `while`, `until`, `case`, or a line that ends in `&& {` or `|| {`) that more than
    50 cases ran runs only the cases that ran the code it guards (the rule `branch`). When no case ran that code, it
    runs the cases that ran the line. When main changed the function after the map was made, or the map has no line
-   data for it, the change runs the cases that ran the function; when main changed it, the callers rule (2) runs too.
+   data for it, the change runs the cases that ran the function; when main changed it, the callers rule (2)
+   runs too, unless that rule cannot read the function's callers: then the cases that ran the function run alone.
    A function that the change adds counts as the functions of its file that call it (up to 3 calls away), and runs
    the cases that ran them.
 2. The callers: the test files that name a changed function or a function that calls it. When one of these
@@ -1479,7 +1481,7 @@ counts it. A call with no case name or no source adds nothing and exits 2. `conv
 the time the issue closed for each case it was filed for, so the snapshot's `off` agrees with card test steps (the
 Board's Put back runs it after it closes the issue).
 A push whose pre-push hook failed naming test files that each pass alone adds one entry for each whole file, its
-source `push <commit>`, and files one held issue for them, or opens again the issue of a file that is flaky again
+source `push <commit>`, and files one issue for them (held only when the control record's rule `rules.flakyheld` is on), or opens again the issue of a file that is flaky again
 ([docs/cards.md](../docs/cards.md#push)).
 Entries older than 30 days are dropped.
 
