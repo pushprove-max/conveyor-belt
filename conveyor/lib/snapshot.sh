@@ -119,7 +119,7 @@
 #   waits for, while the release limit (rellimit(), lib/pick.sh) keeps it off the belt, in order too); and, from the
 #   control record, order (every issue pick would take, in its order, as next names them with room, and created: its
 #   createdAt, areas: its area: labels, so the Rules tab can say what a Never build label would skip, cardKind: its kind,
-#   so the Rules tab's lanes can show where it would start, cardkind(), lib/cardlanes.sh), holding (issue, title, priority, followup, retried, created: the issues the record holds; the Board
+#   so the Rules tab's lanes can show where it would start, cardkind(), lib/cardlanes.sh), holding (issue, title, priority, followup, retried, created, cardKind: the issues the record holds; the Board
 #   places one released before the snapshot catches up by them, as pick sorts; waitsFor: the open issues it waits on, [] for
 #   none) and skipped (issue, title, rule: those its rules exclude; rule is the area
 #   label never built, "follow-ups", or the priority); and waiting (every open issue with no card that waits on
