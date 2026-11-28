@@ -39,6 +39,11 @@ setup asks you for an admin password in Claude Code's prompt. It runs `conveyor.
 which adds the admin `admin` with that password (or gives it to an `admin` that has no password yet), deletes the file and starts the Board. The password is never on a
 command line.
 
+When a Claude Code session starts in a project with a Conveyor pack, the Board opens in your browser. It opens once
+for each Claude Code session start. A `/clear`, a resume or a compact in that session opens no new tab. A Foreman
+claim in that session opens no new tab either. To stop this, set **Open at start** to Off in Customize (below), or
+set the plugin option `boardAutoOpen` to false in `/plugin`.
+
 The address that opens in the browser is always `https://localhost:<port>/`. When the host file says
 `{"board": {"lan": true}}` and **No login on this device** is off, `conveyor.sh board` names
 `https://<this host>.local:<port>/`. While the setting is on, only `localhost` lets this machine in with no password.
@@ -136,6 +141,9 @@ Customize also sets how the Board writes times and dates, in this browser:
 
 All the Board's times and dates use these settings, the Account page and the Belt 3D clock too. A change shows at once.
 The `/units` pane on the Board's machine also uses the last **Time** you set.
+
+Customize also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
+the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
 
 The status mark in the head tells you how new the data is:
 

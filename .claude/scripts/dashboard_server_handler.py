@@ -580,6 +580,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.users_post(self.path)
         if self.path == '/time':
             return self.set_time()
+        if self.path == '/open-at-start':
+            return self.set_open_at_start()
         if self.path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(self.path[len('/plugin-'):])
         if self.path != '/answer' or not self.own_page():

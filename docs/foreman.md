@@ -99,13 +99,14 @@ stop adds a line with the turn's usage to `keepalive.log` in the Foreman's folde
 keepalive turns go on, up to that limit.
 
 When `/conveyor-belt:foreman` or your words make a session the Foreman, the Board opens in your default browser at
-`https://localhost:<port>/`. It opens once for each claim. A claim by the session that is already the Foreman, a
-resume, `/clear` or a compact opens no new tab. When the Board is not running, the claim says so in one line and
+`https://localhost:<port>/`. It opens at most once for each Claude Code session start. A claim in a Claude Code
+session that opened the Board already, a claim by the session that is already the Foreman, a resume, `/clear` or a
+compact opens no new tab. When the Board is not running, the claim says so in one line and
 names a file for the start's output. `conveyor.sh board` then starts the Board from your checkout, and the Board opens
 when it answers. The session is the Foreman all the same, also when the start fails. When something answers on the
 port but fails the check of the Board's certificate, the claim says that, with curl's exit code, and opens nothing.
 `conveyor.sh board` then replaces a certificate whose key does not name its curve and starts the Board again. The plugin option `boardAutoOpen` (set in `/plugin`) turns this off, as it turns
-off the Board that opens when a session starts.
+off the Board that opens when a session starts. So does **Open at start** set to Off in the Board's Customize.
 
 ## Status and wakes
 

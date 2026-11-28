@@ -34,9 +34,9 @@ def check(case, ok, why=''):
     passed[0] += 1
 
 
-def post(body, host='localhost:%d' % PORT, origin=None):
+def post(body, host='localhost:%d' % PORT, origin=None, path='/time'):
     c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
-    c.request('POST', '/time', body=json.dumps(body).encode(),
+    c.request('POST', path, body=json.dumps(body).encode(),
               headers={'Host': host, 'Origin': origin or 'https://' + host, 'Content-Type': 'application/json'})
     r = c.getresponse()
     r.read()
@@ -71,6 +71,27 @@ check('first_not_true', post({'time': '24-hour', 'first': False}) == 400 and kep
 os.remove(KEPT)
 check('first_kept_when_none', post({'time': '24-hour', 'first': True}) == 200 and kept() == {'time': '24-hour'}
       and sorted(os.listdir(OUT)) == ['time.json'], 'POST /time {time: 24-hour, first: true} with no time.json: %s' % os.listdir(OUT))
+# POST /open-at-start (issue 1787): Customize's Open at start, kept in open.json beside time.json, where board_open reads
+# it. Bugs it catches: the choice never written there (the Board still opened with Off set), and a body board_open
+# would misread (a string "false", a number, another key) written to the file.
+OPEN = os.path.join(OUT, 'open.json')
+
+
+def opened():
+    with open(OPEN) as f:
+        return json.load(f)
+
+
+for v in (False, True):
+    check('open_%s' % v, post({'openAtStart': v}, path='/open-at-start') == 200 and opened() == {'openAtStart': v},
+          'POST /open-at-start {openAtStart: %s}: %s' % (v, os.path.exists(OPEN) and opened()))
+check('open_readable', stat.S_IMODE(os.stat(OPEN).st_mode) == 0o644, oct(os.stat(OPEN).st_mode))
+for bad in ({'openAtStart': 'false'}, {'openAtStart': 0}, {'openAtStart': None}, {'openAtStart': False, 'x': 1}, {}):
+    check('open_refused', post(bad, path='/open-at-start') == 400 and opened() == {'openAtStart': True},
+          'POST /open-at-start %s: %s' % (json.dumps(bad), opened()))
+check('open_not_logged_in', post({'openAtStart': False}, host='192.0.2.1:%d' % PORT, path='/open-at-start') == 401
+      and opened() == {'openAtStart': True}, 'POST /open-at-start from another host: %s' % opened())
+check('open_no_temp_left', sorted(os.listdir(OUT)) == ['open.json', 'time.json'], os.listdir(OUT))
 srv.shutdown()
 print('PASS: dashboard-server-time (%d checks)' % passed[0])
 EOF

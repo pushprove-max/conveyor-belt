@@ -62,10 +62,13 @@ start() {
   rm -f "$T/opened"
   local t0=${EPOCHREALTIME/./}
   local opt=(); [ "${3:--}" = - ] || opt=("CLAUDE_PLUGIN_OPTION_boardAutoOpen=$3")
-  # printf, not jq: the source and the mktemp path hold no character JSON escapes.
+  # printf, not jq: the source and the mktemp path hold no character JSON escapes. CLAUDE_CONFIG_DIR is an empty folder:
+  # a run under a real Claude Code process would else have board_open open once for it and skip each later case
+  # (the once-per-process record: conveyor/foreman/board-open.test.sh). HOME is empty too: no Board job is installed
+  # there, so Open at start set to Off on this machine's own Board cannot stop a case's open.
   printf '{"hook_event_name":"SessionStart","source":"%s","cwd":"%s"}' "$1" "$2" | said_tee \
     | (cd "$2" && env -u CLAUDE_PLUGIN_OPTION_boardAutoOpen "${opt[@]}" PATH="$T/bin:$PATH" CLAUDE_PROJECT_DIR="$2" \
-        CLAUDE_PLUGIN_ROOT="$SRC" XDG_DATA_HOME="$T/data" XDG_CONFIG_HOME="$T/config" CONVEYOR_DASHBOARD_PORT="${4:-$PORT}" \
+        CLAUDE_PLUGIN_ROOT="$SRC" CLAUDE_CONFIG_DIR="$T/cc" HOME="$T/home" XDG_DATA_HOME="$T/data" XDG_CONFIG_HOME="$T/config" CONVEYOR_DASHBOARD_PORT="${4:-$PORT}" \
         bash -c "$CMD" 2>&1)
   echo "rc=$?"
   echo $(( (${EPOCHREALTIME/./} - t0) / 1000 )) > "$T/took"

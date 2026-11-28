@@ -270,8 +270,9 @@ export function bootFiles(w, failing = []) {
 // `session`, when given, is the page's sessionStorage (one a test shares between two pages, or one that throws).
 // `loader`: the page loads its files as a browser does, panels/index.js and boot.js (bootFiles; list and extra are
 // not used); one in `failing` fails to load. `serverTime` is the Time the server keeps ({time}: its time.json, which
-// a POST to time writes), null before any browser sent one.
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null } = {}) {
+// a POST to time writes), null before any browser sent one. `serverOpen` is the Open at start choice it keeps
+// ({openAtStart}: its open.json, which a POST to open-at-start writes), null for none.
+export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
@@ -304,6 +305,7 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
   w.historyAsks = 0;
   w.historyIfNoneMatch = [];
   w.timeJson = serverTime;
+  w.openJson = serverOpen;
   w.fetch = (url, opt) => {
     if (/^alive\.js\?\d+$/.test(url)) return Promise.resolve(w.aliveReply || { ok: true, status: 200, redirected: false, url: 'https://dash.test/alive.js' });
     if (url === 'history') {
@@ -351,7 +353,12 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       const b = w.benchBody ? w.benchBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.benchError || 'no benchmarks') });
     }
-    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'plugin-dismiss', 'plugin-preview', 'plugin-file'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time and plugin-dismiss, plugin-preview and plugin-file addresses: ${url}`);
+    // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
+    if (url === 'open.json') {
+      assert.equal(opt, undefined, 'open.json is read with a plain GET');
+      return Promise.resolve(w.openJson ? { ok: true, status: 200, json: () => Promise.resolve(w.openJson) } : { ok: false, status: 404 });
+    }
+    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start and plugin-dismiss, plugin-preview and plugin-file addresses: ${url}`);
     assert.equal(opt.method, 'POST');
     assert.equal(opt.headers['Content-Type'], 'application/json');
     w.posts.push({ url, body: JSON.parse(opt.body) });
@@ -362,6 +369,7 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       if (b.first && w.timeJson) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('a Time is kept already') });
       w.timeJson = { time: b.time };
     }
+    if (url === 'open-at-start') w.openJson = JSON.parse(opt.body);
     // w.replies: the server's answer by address, where a test needs one other than w.reply.
     return Promise.resolve((w.replies && w.replies[url]) || w.reply || { ok: true, status: 200, text: () => Promise.resolve('sent to main') });
   };

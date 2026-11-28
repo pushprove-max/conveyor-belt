@@ -3,18 +3,92 @@
 # Sourced, never run. board_open <the project's main checkout>: opens the Board in the browser, once, starting it
 # first when nothing serves its port. Sourced by the SessionStart hook board-open.sh (a fresh start) and by
 # `foreman.sh claim` (a session made the Foreman), so both open it by the same check, start and opener. The /plugin
-# config option boardAutoOpen (on by default), as CLAUDE_PLUGIN_OPTION_boardAutoOpen; "false" turns it off. The caller
-# decides when to call it: each call can open one tab.
+# config option boardAutoOpen (on by default), as CLAUDE_PLUGIN_OPTION_boardAutoOpen; "false" turns it off. The Board's
+# Open at start choice in Customize (open.json in the folder of the Board installed on this machine, board_dir_, which
+# its server's POST /open-at-start writes) set to Off turns it off too, in every project; a missing or unreadable file,
+# or no Board job here, is On. It opens at most once per Claude Code process
+# (board_once_): a /clear, resume or compact in that process, and any claim in it, opens no second tab.
 # The URL is always https://localhost:<port>/ (the port read as dashboard.sh reads it): "No login on this device" lets
 # this machine in there with no password, and no other name is opened. Nothing opens unless the port answers with the
 # Board's login page, under the Board's own certificate. When nothing listens there, `conveyor.sh board` starts the
 # Board from the checkout (CONVEYOR_BOARD_START_CMD, when set, runs in its place), its output goes to a file, one line
 # says so and names the file, and the tab opens once the Board answers. The check, the start and the opener (open on
 # macOS, xdg-open elsewhere) run in the background, holding the caller half a second at most.
+# board_cc_pid_: the Claude Code process this runs under, found as foreman lib.sh cc_pid finds it: the nearest
+# ancestor with a sessions/<pid>.json (Claude Code's file for a running session); prints nothing when there is none.
+board_cc_pid_() {
+  local p cc=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  for p in $(LC_ALL=C ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$PPID" '{ pp[$1] = $2 }
+    END { while (p + 0 > 1 && !(p in seen)) { seen[p]; print p; p = pp[p] } }'); do
+    [ ! -f "$cc/sessions/$p.json" ] || { printf '%s' "$p"; return 0; }
+  done
+  return 1
+}
+# board_dir_: the folder of the Board installed on this machine (`dashboard.sh --install`: the Mac's launchd plist, else
+# the systemd user unit), where its server keeps open.json beside time.json. One Board serves every project here, so
+# this is never the calling project's state folder. Named from the job's script and the overrides the job keeps, never
+# this session's: the job's CONVEYOR_DASHBOARD_DIR, else dashboard/ in the state folder of the job's CONVEYOR_MAIN, else
+# of the git common dir of the job's scripts folder. Prints nothing when it cannot be named. A copy of FEED_DIR in
+# hooks/units.tsx, which reads time.json from the same folder: keep the two in step.
+board_dir_() (
+  local j s h m d k v keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
+  unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
+  if [ "$(uname -s)" = Darwin ]; then
+    j=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist
+    s=$(plutil -extract ProgramArguments.1 raw -o - "$j" 2>/dev/null) || exit 0
+    for k in $keys; do v=$(plutil -extract "EnvironmentVariables.$k" raw -o - "$j" 2>/dev/null) && export "$k=$v"; done
+  else
+    j=$HOME/.config/systemd/user/dashboard.service
+    s=$(sed -n 's/^ExecStart="[^"]*" "\(.*\)" --loop$/\1/p' "$j" 2>/dev/null)
+    for k in $keys; do v=$(sed -n "s/^Environment=\"$k=\(.*\)\"\$/\1/p" "$j" 2>/dev/null) && [ -n "$v" ] && export "$k=$v"; done
+  fi
+  [ -z "${CONVEYOR_DASHBOARD_DIR:-}" ] || { printf '%s\n' "$CONVEYOR_DASHBOARD_DIR"; exit 0; }
+  case $s in /*/scripts/dashboard.sh) h=$(dirname "$s") ;; *) exit 0 ;; esac
+  m=${CONVEYOR_MAIN:-}
+  if [ -z "$m" ]; then
+    m=$(git -C "$h" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+    case $m in */.git) m=$(dirname "$m") ;; *) exit 0 ;; esac
+  fi
+  d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 0
+  printf '%s/dashboard\n' "$d"
+)
+# board_once_ <main checkout>: whether this call may open the Board. The record is conveyor/state/board-opened in the
+# main checkout, one line "<pid> <ISO time>" per open, the 20 newest kept; this is its one reader and writer. A line
+# that names the current Claude Code process, while that process runs, means it opened already: no (1). Else the
+# line is written, before the opener runs, and the answer is yes. No Claude Code process found (a call from a
+# shell): yes, and nothing is written. The read and the replace are under one lock (the folder board-opened.lock,
+# holding its taker's pid), so two Claude Code starts at once cannot each copy the old record and drop the other's
+# line. A lock whose taker has gone is taken over; one still held after 3 s leaves the record alone, and the Board opens.
+board_once_() {
+  local pid f=$1/conveyor/state/board-opened i held
+  pid=$(board_cc_pid_) && [ -n "$pid" ] || return 0
+  mkdir -p "${f%/*}" 2>/dev/null || return 0
+  for i in {1..60}; do
+    mkdir "$f.lock" 2>/dev/null && { echo "$BASHPID" > "$f.lock/pid"; break; }
+    held=$(cat "$f.lock/pid" 2>/dev/null)
+    [ -z "$held" ] || kill -0 "$held" 2>/dev/null || rm -rf "$f.lock"
+    [ "$i" != 60 ] || return 0
+    sleep 0.05 # sleep: another start holds the lock for the few milliseconds of its read and replace
+  done
+  if awk -v p="$pid" '$1 == p { f = 1 } END { exit !f }' "$f" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
+    rm -rf "$f.lock"
+    return 1
+  fi
+  { tail -n 19 "$f" 2>/dev/null; printf '%s %s\n' "$pid" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$f.$$" \
+    && mv "$f.$$" "$f" || rm -f "$f.$$"
+  rm -rf "$f.lock"
+  return 0
+}
 board_open() {
   [ "${CLAUDE_PLUGIN_OPTION_boardAutoOpen:-true}" != false ] || return 0
-  local port=${CONVEYOR_DASHBOARD_PORT:-8790} auth opener=xdg-open url verdict log here
+  local port=${CONVEYOR_DASHBOARD_PORT:-8790} auth opener=xdg-open url verdict log here main dir
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  # The main checkout of the one given (a worktree's is its git common dir's), else the one given.
+  main=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  case $main in */.git) main=${main%/.git} ;; *) main=$(cd "${1:-.}" 2>/dev/null && pwd -P) || main=${1:-.} ;; esac
+  dir=$(board_dir_)
+  [ -z "$dir" ] || ! jq -e '.openAtStart == false' "$dir/open.json" >/dev/null 2>&1 || return 0
+  board_once_ "$main" || return 0
   auth=${CONVEYOR_DASHBOARD_AUTH:-$(dirname "${CONVEYOR_RULING_LOG:-$HOME/.claude/rulings/conveyor.jsonl}")/dashboard-auth.json}
   url=https://localhost:$port/
   [ "$(uname -s)" != Darwin ] || opener=open

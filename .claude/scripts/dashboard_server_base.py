@@ -8,6 +8,7 @@ import re  # already in the namespace run_part() gives; named here so ruff finds
 # whose ledger holds the decision.
 MAX_ANSWER_BODY = 4096
 MAX_TIME_BODY = 64     # POST /time: {"time": "24-hour"}
+MAX_OPEN_BODY = 64     # POST /open-at-start: {"openAtStart": false}
 MAX_DISMISS_BODY = 16384  # POST /plugin-dismiss and /plugin-preview: {file, line}, one note of plugin-bugs.md
 MAX_FILE_BODY = 65536  # POST /plugin-file: {file, line, title, body}, the note and the issue the owner edited
 GH_LIMIT = 90          # POST /plugin-file: its one conveyor.sh gh-write, whose gh call gh_write stops at 60 s (lib/issues.sh)

@@ -37,8 +37,8 @@ def note_hold(path, line):
 
 
 class Pages:
-    """Handler's methods that serve the page's files and the login, and take POST /time, the plugin notes and POST
-    /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
+    """Handler's methods that serve the page's files and the login, and take POST /time, POST /open-at-start, the
+    plugin notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
     super() here is SimpleHTTPRequestHandler's, as it was in Handler."""
 
     def log_message(self, *args):  # request lines would flood dashboard.log
@@ -314,7 +314,8 @@ class Pages:
         409, so a Time set since, maybe in another browser, stands. The file is linked into place, which fails when
         one is there, so no Time sent between the check and the write is overwritten.
         Same checks and order as /answer. It is written whole to time.json in the served folder, where the /units
-        pane on this machine reads it (hooks/units.tsx readTime): the one file this server writes there."""
+        pane on this machine reads it (hooks/units.tsx readTime). It and open.json (set_open_at_start) are the only
+        files this server writes there."""
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -350,6 +351,40 @@ class Pages:
                 pass
             return self.reply(500, 'the Time could not be kept: %s' % e.strerror)
         print('dashboard: Time set to %s by %s from %s' % (body['time'], user, self.client_address[0]), file=sys.stderr, flush=True)
+        self.reply(200, 'kept')
+
+    def set_open_at_start(self):
+        """POST /open-at-start {openAtStart: true|false}: the Board's Open at start choice in Customize. It is written
+        whole to open.json in the served folder, beside time.json, where board_open (.claude/hooks/lib/board-open.sh)
+        reads it before it opens the Board at a session's start, and the page reads it back when it loads. Same checks
+        and order as /time; any other body is refused (400)."""
+        # The base part's names, run in this namespace: globals() names them where a linter reads this file alone.
+        os, json, sys, threading, limit = (globals()[n] for n in ('os', 'json', 'sys', 'threading', 'MAX_OPEN_BODY'))
+        if not self.own_page():
+            return self.send_error(403)
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'log in to set Open at start')
+        body = self.json_body(limit)
+        if body is None:
+            return None
+        # isinstance, not a test of the value: 0 and 1 equal False and True, and board_open reads only a JSON false.
+        if set(body) != {'openAtStart'} or not isinstance(body['openAtStart'], bool):
+            return self.send_error(400)
+        on = body['openAtStart']
+        tmp = os.path.join(self.directory, f'.open.json.{threading.get_ident()}')
+        try:
+            with open(tmp, 'w') as f:
+                json.dump({'openAtStart': on}, f)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, os.path.join(self.directory, 'open.json'))
+        except OSError as e:
+            try:
+                os.remove(tmp)  # each thread names its own: one left behind would never be replaced
+            except OSError:
+                pass
+            return self.reply(500, f'Open at start could not be kept: {e.strerror}')
+        print(f"dashboard: Open at start set to {'on' if on else 'off'} by {user} from {self.client_address[0]}", file=sys.stderr, flush=True)
         self.reply(200, 'kept')
 
     def plugin_note(self, act):
