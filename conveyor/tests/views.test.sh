@@ -102,7 +102,8 @@ t_snapshot() { snapshotstart
   [ "$(q '.open.issues | [length, (map(.issue) == (map(.issue) | sort)), (.[] | select(.issue == 22 or .issue == 20) | [.issue, .priority, .labels, .created])]')" \
     = '[19,true,[20,"P1",["P1"],"2026-02-02"],[22,"P0",["backlog","P0"],"2026-01-01"]]' ] || fail "the snapshot does not list every open issue: $(q .open.issues)"
   # The whole queue: next is its first ten, each with its createdAt; the control record holds 22 and 23 and skips nothing.
-  [ "$(q '.queue | [((.order[:10] | map(del(.created, .areas, .since))) == (.next | map(del(.parent))) and (.order | all(.areas == [])) and (.order[:3] | map(.created)) == ["2026-03-01","2026-02-02","2026-02-01"]), (.order | map(.issue)), (.holding | map(.issue)), .skipped]')" = '[true,[24,20,21,30,31,32,33,34,35,36,37,38,39],[22,23],[]]' ] || fail "the whole queue: $(q .queue)"
+  # Each of order says its kind for the Rules tab's lanes (cardKind, #1839): all of these are plain issues.
+  [ "$(q '.queue | [((.order[:10] | map(del(.created, .areas, .since, .cardKind))) == (.next | map(del(.parent))) and (.order | all(.areas == [] and .cardKind == "issue")) and (.order[:3] | map(.created)) == ["2026-03-01","2026-02-02","2026-02-01"]), (.order | map(.issue)), (.holding | map(.issue)), .skipped]')" = '[true,[24,20,21,30,31,32,33,34,35,36,37,38,39],[22,23],[]]' ] || fail "the whole queue: $(q .queue)"
   [ "$(q '.landed | map("\(.card) \(.issue) \(.title) \(.step) \(.time[14:16]) \(.usd | numbers + 0) \(.reviews) \(.followups | tojson) \(.sha == "'"$ahead"'") \(.pushed)") | join(", ")')" \
     = '"c10 10 T10 landed 10 9 3 [100101,100102] true false, c9 9 T9 landed 06 3 1 [] false true, c13 13 T13 closed 05 3 1 [] false null"' ] || fail "landed: $(q .landed)"
   [ "$(q '.health | [.builderCap, .models, (.waiting | map(.issue)), (.blocked | map(.issue)), (.unpushed | map(.issue)), .loop, .gh, (.diskFreeKb > 0)]')" \
@@ -167,7 +168,8 @@ t_snapshotcards() { snapshotstart
 # to Opus, and every earlier Fable session read at Opus rates). Card 4's lines name no model, card 6's build names
 # one with no price: those 3 steps are unpriced, each says why, and the totals are the priced steps' with the 3 left
 # out counted; a card with an unpriced step has no dollars of its own, never the sum of the rest. A model in force
-# with no price prices nothing differently. A failed gh leaves the queue null.
+# with no price prices nothing differently. A failed gh leaves the queue null, all but red (the main-red fix cards,
+# read from the main-red record and not from gh: [] with none).
 t_snapshotprice() { snapshotstart
   cp "$S/cards.jsonl" "$STUB/cards.priced"
   jq -c 'if .card == "c4" then del(.model) elif .card == "c6" and .step == "build" then .model = "m" else . end' "$STUB/cards.priced" > "$S/cards.jsonl"
@@ -175,7 +177,7 @@ t_snapshotprice() { snapshotstart
   out=$(loop snapshot --fresh 2>/dev/null) || fail "snapshot without gh exited non-zero"
   [ "$(q .awaitingDeploy)" = null ] && [ "$(q .open)" = null ] || fail "awaitingDeploy or open when the issues were not listed: $(q '[.awaitingDeploy, .open]')"
   [ "$(q '[.queue, .cost.today, .cost.todayLeftOut, .cost.week, .cost.weekLeftOut, .cost.perLanded, .cost.perLandedLeftOut, .cost.unpricedSteps, .belt[2].usd, .belt[3].usd, (.needsYou.waiting | length), (.cost.cards | map(select(.week == null) | .issue) | sort)]')" \
-    = '[{"next":null,"order":null,"holding":null,"skipped":null,"waiting":null,"cards":null},26,3,32,3,5.25,0,3,2,null,1,[4,6]]' ] \
+    = '[{"next":null,"order":null,"holding":null,"skipped":null,"waiting":null,"cards":null,"red":[]},26,3,32,3,5.25,0,3,2,null,1,[4,6]]' ] \
     || fail "unpriced steps or a failed issue list: $(q '[.cost, .belt[3]]')"
   [ "$(q '.cost.unpriced | map("\(.card) \(.step) \(.why)") | sort | join(", ")')" = '"c4 build no model recorded, c4 review no model recorded, c6 build no price for its model: m"' ] \
     || fail "the unpriced steps do not say why: $(q .cost.unpriced)"
