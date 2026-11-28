@@ -1082,8 +1082,9 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
 - `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
-  files for a case that failed in runs from many sources is never held. `conveyor.sh control flakyheld on|off` sets it, as does
-  `conveyor.sh control rules flakyheld=on|off`.
+  files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
+  (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
+  it, as does `conveyor.sh control rules flakyheld=on|off`.
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or

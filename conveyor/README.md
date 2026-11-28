@@ -276,8 +276,8 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up, unless the review is its last: that review ends the loop as
-`max-reviews`. One scope rule holds at every level, P0 to P3: a finding is accepted
+follow-up depth cap, as it files no follow-up, unless another reason ends the loop at that review: `max-reviews` at
+its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed

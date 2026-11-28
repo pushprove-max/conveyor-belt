@@ -366,7 +366,9 @@ Rules tab. The default is already selected, also when the rule has another value
 selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
 **keep as shown** button.
 **Copy from a project**, at the top of the box, lists the other projects on the Board. Pick one, and each step shows
-that project's values in place of the defaults. You can change each value. Nothing is saved until you click **Next**
+that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
+Test step runs tests** is already On in this project, and the box does not ask that rule, **Test step** shows this
+project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Pick settings**
@@ -1533,8 +1535,9 @@ the list is for.
 The batch sheet files one card that fixes many entries together. It opens in place of the page from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. From the bar, the sheet holds the rows you checked. It
-has the label of the area with most of them. When each row you checked is of No area, the sheet shows No area. When you file
-the card, it gets the area of the file that its first entry names, else the map's `other` area. When you check rows of two projects, **File a batch card** is off, and
+has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
+the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
+`other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File and queue ·
