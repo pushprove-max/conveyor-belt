@@ -428,7 +428,7 @@ has no step. The loop ends at the first of these:
   sessions for it.
 - `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3. None of them is P0 or P1,
   and none comes back after its fix. The card gets no fix session for them: it goes to its tests and lands, and each
-  `harm` finding becomes a follow-up card. A finding of another kind goes to its list (Harm or self-heals, below). A
+  `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
   follow-up at the follow-up depth cap, as it files no follow-up.
@@ -438,7 +438,8 @@ reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
 A review finding never blocks a card. When the loop ends, the card goes on to its tests and its landing gate, and
-lands. Each `harm` finding that is still open, at any level from P0 to P3, becomes a follow-up card. A finding of
+lands. Each `harm` finding that is still open, at any level from P0 to P3, becomes a follow-up card, except as a
+follow-up card files them (below). A finding of
 another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
 
 If the last review is a `NO-GO` that holds a `harm` P1 finding and no P0, the card first gets one fix session, once,
@@ -521,7 +522,8 @@ with no kind is `harm`, so nothing is lost. An `already guarded` finding is `har
 whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
-  instead, unless it names one of the pack's `pipelineFiles` (Declined findings and follow-ups, below).
+  instead, unless it names one of the pack's `pipelineFiles` and the card is below the follow-up depth cap (Declined
+  findings and follow-ups, below). At the cap, each finding goes to the self-heals list.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
@@ -626,13 +628,13 @@ starts a new line, code shows in a code font, and a file and line in it opens th
 `harm` findings still open after the last review become follow-up issues, as below, and these become cards of their
 own. This includes the first review: when it is a `NO-GO` whose findings are all P2 or P3, the loop ends there
 (`new-p2`, above), and the card gets no fix session for them. A card whose issue is at the follow-up depth cap gets a
-fix round for them instead, as it files no follow-up. A finding that the
+fix round for them instead, as it files no follow-up, also for a finding that names one of the pack's `pipelineFiles`. A finding that the
 judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's
 body says how deep it is, as the line `Follow-up depth: N`: 1 for a follow-up of a first card, 2 for a follow-up of
 a follow-up. Follow-ups go two levels deep. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
 for a `harm` P0 or P1. Its `harm` P2 and P3 findings go on the self-heals list, under the area of its issue, and the
-reason says that its issue is a follow-up. A P2 or P3 that names one of the pack's `pipelineFiles` is the exception: it
-gets a follow-up, filed held. If a finding cannot be written to the list, the card does not land. If the depth of the
+reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names one of the pack's `pipelineFiles` is
+the exception: it gets a follow-up, filed held unless the standing kind `review-followup` lets it through, as below. If a finding cannot be written to the list, the card does not land. If the depth of the
 issue cannot be read, the card counts as at the cap. A card whose issue is at depth 2 files no
 follow-ups: its leftover findings go on the self-heals list, and the reason names the cap. A follow-up that changes one of the pack's `pipelineFiles` is filed held.
 It builds only once you release it. When the standing kind `review-followup` is on, a follow-up whose finding names
@@ -655,7 +657,9 @@ tests on main's code without the fix, and a failing run proves the fix only when
 the issue has such a line, the run's output holds that text, exact in case. A run whose test command could not run
 (exit 126 or 127), or whose output lacks that text, is no proof: the card goes back to its build session, told "the
 new tests fail without the fix, but not with the bug's own error", and the result says which of the two it was. An
-issue with no such line needs only a failing run whose test command could run.
+issue with no such line needs only a failing run whose test command could run and that shows a test failing: a failed
+test file in the logs, or a run stopped by its time limit with a file that was still running. A run that exits non-zero
+with no test failing is no proof.
 
 When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check
@@ -750,8 +754,9 @@ each passed alone can fail together. That failure shows on main, as main red, an
 When its change clashes, one session fits it onto main, and it is reviewed and tested again before it
 lands. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
-step, the cards that wait on its files get their places in turn, and each waits on the card before it. A card that
-already has its place keeps waiting on that card, also when you put it earlier in the `order` list later.
+step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
+it. A ready card gets no place. A card that already has its place keeps waiting on that card, also when you put it
+earlier in the `order` list later, until its own tests pass: then it goes past a card that is still in its tests.
 
 With batches on (the pack's `landBatch` over 1), a card whose change does not apply with the change of the card that
 holds its files, and that will not go past that card, does not wait for that card to land. It is stacked: its change is put on main plus the other card's
@@ -772,7 +777,7 @@ batch land in one move of main, each with its own commit.
 When the run fails, the batch is split into two halves. Each half is tested on main with the cards that passed before
 it. The split goes on until it finds the card that breaks the run. That card goes back to its fix with the output of
 that run, and the other cards land. When the run of that card gives no result, the card does not go to a fix: its Test
-step runs again, and the step says why the run gave no result. A run that fails ends the turn, so the queue does not wait for the fix.
+step runs again, and the step says why the run gave no result. The third such run in a row blocks the card. A run that fails ends the turn, so the queue does not wait for the fix.
 
 ## Push
 

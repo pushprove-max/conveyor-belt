@@ -48,7 +48,7 @@
 - `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It ends the card's processes, keeps
   its work as `retry` keeps it, and closes the card with the reason "shut by the owner". It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
-  to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
+  to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
@@ -144,7 +144,8 @@ Tests:
   `full-test anyway <run id> [--by <who>]` pushes over a red run.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
-  pre-push hook. With `pushbatchtests` set to `all`, every test file of the commit runs in place of the linked ones,
+  pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
+  the commit runs in place of the linked ones,
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says

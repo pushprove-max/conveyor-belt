@@ -536,7 +536,7 @@ with the project. Each change has Undo.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
-(follow-ups and split slices) has one. A card with no GitHub issue stops until its card has that line. Approve in
+(follow-ups and split slices) has one. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
 Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
 without your yes".
 
@@ -636,7 +636,9 @@ are cards with no GitHub issue under the umbrella issue. Off, they are issues. F
 for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 
 Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
-flaky-test issue that Conveyor files or opens again. On, Conveyor holds that issue until you release it. From a shell,
+flaky-test issue that Conveyor files or opens again. On, Conveyor holds the flaky-test issue that it files or opens again
+after a push, when the pre-push hook failed on test files that pass alone, until you release it. A flaky-test issue
+that Conveyor files for a case that failed in several places is not held. From a shell,
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
@@ -758,8 +760,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Push after a
 combined test run** is On, the test files linked to the landings since the last push run first, as before each push.
-When Push after a combined test run has `pushbatchtests` set to `all`, every test file of the commit runs, except the
-runners of the whole suite.
+When Push after a combined test run is On and has `pushbatchtests` set to `all`, every test file of the commit runs in
+place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
@@ -1528,7 +1530,8 @@ the list is for.
 The batch sheet files one card that fixes many entries together. It opens in place of the page from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. From the bar, the sheet holds the rows you checked. It
-has the label of the area with most of them. When you check rows of two projects, **File a batch card** is off, and
+has the label of the area with most of them. When each row you checked is of No area, it has the area of the file that
+its first entry names, else the map's `other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File and queue ·

@@ -2059,7 +2059,7 @@ whole test on main is the net. Green, main gets one commit per card, each with i
 move, and one push carries them; each card's landed line is its own, with `batch` naming the batch's cards. Red, the
 batch is split, halves then single cards, until the card that breaks it is found: the others land, and that card goes
 to its fix with that run's output, as when its own tests fail. When the run of that card gives no result, it goes to
-no fix: its Test step runs again, and its test line says why the run gave no result. Each run is of the pack's lint commands on the change of
+no fix: its Test step runs again, and its test line says why the run gave no result; the third such run in a row blocks the card. Each run is of the pack's lint commands on the change of
 the cards in it, then the product checks, then the tests; a lint finding, a lint execution error and a check that fails
 are red runs. A missing lint tool lets the run go on. The card that the split finds for its lint gets no test failure
 and no test fix: it leaves the batch, and it is not ready. The others land. The card is then fitted onto main as they

@@ -266,8 +266,10 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole. Such a file takes one of the 5 places first. Each one that the 5
-leave out runs past them, and the card's test step says how many of them ran past the 5.
+to a changed file. It runs each such file whole. With a test file in the change, such a file takes none of the 5
+places: it runs past them. With no test file in the change, such a file takes one of the 5 places, after the files
+that `test.command` lists when the pack sets `test.changed`. Each one that the 5 leave out runs past them, and the
+card's test step says how many of them ran past the 5.
 
 When the pack sets `test.changed` and `test.command` lists only some of the linked files, the card runs each file that
 `test.command` lists, also past the 5. When it lists fewer than 5, the other places go in the order below.
