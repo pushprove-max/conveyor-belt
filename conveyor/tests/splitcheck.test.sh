@@ -17,7 +17,7 @@ pagesays_splitcheck() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2
 # speedproof.sh speedproof() called as card() calls it, on card c7 of #7, whose change runs <change> in its worktree on main, where
 # f.test.sh (`echo slow`) has a median of 10 CPU s on record (whole-suite runs of 9, 10 and 11) and the pack still
 # holds the old test.fileBudget of 8, which no file is held to. Each run under cards/mainrun/ times each file its list names `fail` at the CPU seconds
-# $STUB/cpu-<file> holds, and names the case one of it as passed; a line that names a case as well (a run with no case
+# $STUB/cpu-<file> holds (f.test.sh on main's code, with no change staged: 10, as its median), and names the case one of it as passed; a line that names a case as well (a run with no case
 # selected) is timed at $STUB/cpu-probe, with no line when that is empty, and names no case unless $STUB/probe-whole
 # exists (PROBEWHOLE set: a runner with no case filter, which runs the file whole). With $STUB/fail-<file> (OWNFAIL
 # set: f.test.sh), that file fails its case two; with $STUB/other-fail (OTHERFAIL set), a run that names no one file
@@ -42,7 +42,7 @@ splitrun() { # <change> <cpu f.test.sh> <cpu f1.test.sh> <cpu f2.test.sh> <cpu p
   for c in 9 10 11; do
     jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"f.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
   done
-  echo "$2" > "$STUB/cpu-f.test.sh"; echo "$3" > "$STUB/cpu-f1.test.sh"; echo "$4" > "$STUB/cpu-f2.test.sh"; echo "$5" > "$STUB/cpu-probe"
+  echo "$2" > "$STUB/cpu-f.test.sh"; echo "$3" > "$STUB/cpu-f1.test.sh"; echo "$4" > "$STUB/cpu-f2.test.sh"; echo "$5" > "$STUB/cpu-probe"; echo 10 > "$STUB/maincpu-f.test.sh"
   [ -z "${PROBEWHOLE:-}" ] || : > "$STUB/probe-whole"
   [ -z "${OWNFAIL:-}" ] || : > "$STUB/fail-f.test.sh"
   [ -z "${OTHERFAIL:-}" ] || : > "$STUB/other-fail"
@@ -72,7 +72,8 @@ while IFS=$'\t' read -r k f c; do
   else
     printf '== %s\nok one\n-- ok %s\n' "$f" "$f"; [ ! -e "$STUB/other-fail" ] || printf '== %s\n-- ok %s\n' "$f" "$f" >> "$CONVEYOR_TEST_LOG/r"
   fi
-  printf 'TESTRUN sec\t%s\t1\t%s\n' "$f" "$(cat "$STUB/cpu-$f")" >> "$CONVEYOR_TEST_LOG/r"; echo "$f" >> "$STUB/timed"
+  x=$(cat "$STUB/cpu-$f"); ! git diff --cached --quiet HEAD || [ ! -e "$STUB/maincpu-$f" ] || x=$(cat "$STUB/maincpu-$f")
+  printf 'TESTRUN sec\t%s\t1\t%s\n' "$f" "$x" >> "$CONVEYOR_TEST_LOG/r"; echo "$f" >> "$STUB/timed"
 done < "$CONVEYOR_TEST_RERUN"
 exit $rc
 EOF
@@ -133,8 +134,8 @@ t_splitprobewhole() {
 }
 
 SPEEDUP='echo fast > f.test.sh'
-# What the review is shown when f.test.sh, run alone with the change, passes faster than its median.
-SPEEDOK='This issue speeds up the test file f.test.sh (its verdict: speed up), so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, it passed in 4 CPU s, lower than its median on record, 10 CPU s.'
+# What the review is shown when f.test.sh, run alone with the change, passes faster than on main's code.
+SPEEDOK='This issue speeds up the test file f.test.sh (its verdict: speed up), so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, it passed in 4 CPU s, lower than its cost on main'"'"'s code in the same step, 10 CPU s.'
 # #602, #740. Bug it catches: the speed check runs the change's selection (the suite command) and not f.test.sh alone
 # (test.fileCommand, one file a run), so g.test.sh, another file the change selects, runs, fails, and blocks the
 # faster f.test.sh. Run alone, f.test.sh passes and is faster: the check passes.
@@ -146,11 +147,11 @@ t_speedother() {
 # #602, #748. Bug it catches: when test.fileCommand runs g.test.sh beside f.test.sh and g.test.sh fails (so the run of
 # f.test.sh fails too), a failure the main-red record holds (its case snapcase, its fix card not picked yet) is said
 # to be the change's, or is run again on the commit the card was built on: the reason says it is main's, from the
-# record, and the check makes one run.
+# record, and the check makes no run again: one on main's code for the cost to compare with (#1864), one with the change.
 t_speedothermain() {
   OTHERFAIL=main splitrun "$SPEEDUP" 4 '' '' ''
   local n; n=$(wc -l < "$STUB/runs")
-  [ "$RC" != 0 ] && [ "$n" = 1 ] && [ "$WHY" = 'the file f.test.sh fails with the change (exit 1); another test file the change selects fails too: g.test.sh fails (main'"'"'s failure, not the change'"'"'s: the main-red record holds it), case `snapcase`: FAIL [snapcase]: the snapshot differs' ] \
+  [ "$RC" != 0 ] && [ "$n" = 2 ] && [ "$WHY" = 'the file f.test.sh fails with the change (exit 1); another test file the change selects fails too: g.test.sh fails (main'"'"'s failure, not the change'"'"'s: the main-red record holds it), case `snapcase`: FAIL [snapcase]: the snapshot differs' ] \
     || fail "a failure the main-red record holds was not said to be main's from the record: exit $RC, $n runs: $(cat "$STUB/runs"), $WHY"
   # Bug (#1436): the guide said the file of a speed-up runs alone, and never said that a test command which also runs other
   # files has their failure named "another test file the change selects" (g.test.sh above), apart from f.test.sh's own.
@@ -239,9 +240,10 @@ t_speedotherfile() {
 
 # #602, #740. Bug it catches: with g.test.sh failing on the commit the card was built on too and no entry in the
 # main-red record (as snapexec.test.sh failed on #585's base), a check that lets g.test.sh fail runs it again on that
-# commit (speedproof.sh speedothers()). With f.test.sh run alone, nothing fails: the check makes one run, with the change.
+# commit (speedproof.sh speedothers()). With f.test.sh run alone, nothing fails: the check makes two runs, on main's code
+# for the cost to compare with (#1864) and with the change, and no run again.
 t_speedotherbase() {
   OTHERFAIL=base splitrun "$SPEEDUP" 4 '' '' ''
   local n; n=$(wc -l < "$STUB/runs")
-  [ "$RC" = 0 ] && [ "$n" = 1 ] || fail "the speed check ran the tests again on the base commit: exit $RC, $n runs: $(cat "$STUB/runs"), $WHY"
+  [ "$RC" = 0 ] && [ "$n" = 2 ] || fail "the speed check ran the tests again on the base commit: exit $RC, $n runs: $(cat "$STUB/runs"), $WHY"
 }

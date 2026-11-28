@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the speed-up check (speedproof.sh speedproof()) and the Optimize check (speedproof.sh optproof()) of a card filed from the Tests
-# page. The file is held to the median of the recent runs its issue lists, else to its median on record (speedproof.sh recentcpu());
+# page. A file kept whole is held to its run alone on main's code in the same step (#1864); a split, and a file whose
+# run on main gives no CPU seconds, to the median of the recent runs its issue lists, else to its median on record (speedproof.sh recentcpu());
 # when the issue's verdict is merge, a change that keeps the file and removes other test files is held instead to what
 # the file and the test files the change changes or removes took, run alone without the change (a change with no verdict is not). A change that keeps
 # its file must make it faster than that figure (for a stabilise or merge verdict, no slower), and the files of a
@@ -24,13 +25,15 @@ median10() {
   done
 }
 # speedproof.sh speedproof() called as card() calls it, on card c7 of #7, a bug filed from the Tests page to speed up f.test.sh
-# (`echo slow` on main, its median on record 10 CPU s: median10), whose change rewrites f.test.sh. The file's run
-# with the change (under cards/mainrun/) notes its folder, the file as it runs and its list in $STUB/mainran, times
-# the file at <cpu> CPU s and exits <exit>. When the check fails, the card is blocked as card() blocks it
-# (lib/card.sh: SPEEDCHECKED set). The check's exit is in $RC.
-speedwt() { # <cpu> [exit]
+# (`echo slow` on main, its median on record 10 CPU s: median10), whose change rewrites f.test.sh. Each run of the file
+# (under cards/mainrun/) notes its folder, the file as it runs and its list in $STUB/mainran, and exits <exit>. Its run
+# with the change (the worktree has a staged change) times it at <cpu> CPU s; its run on main's code, just before, at
+# <main cpu> CPU s (none: no time). When the check fails, the card is blocked as card() blocks it (lib/card.sh:
+# SPEEDCHECKED set). The check's exit is in $RC.
+speedwt() { # <cpu> [exit] [main cpu: 10]
   setup '[]'; median10
-  echo '{ pwd; cat f.test.sh; cat "$CONVEYOR_TEST_RERUN"; } >> "$STUB/mainran"; printf "TESTRUN sec\tf.test.sh\t1\t%s\n" '"$1"' > "$CONVEYOR_TEST_LOG/r"; exit '"${2:-0}" > "$STUB/mainrun-cmd"
+  echo '{ pwd; cat f.test.sh; cat "$CONVEYOR_TEST_RERUN"; } >> "$STUB/mainran"; c='"$1"'; git diff --cached --quiet HEAD && c='"${3:-10}"'
+    [ "$c" = none ] || printf "TESTRUN sec\tf.test.sh\t1\t%s\n" "$c" > "$CONVEYOR_TEST_LOG/r"; exit '"${2:-0}" > "$STUB/mainrun-cmd"
   fx_wt 'echo fast > f.test.sh' f.test.sh 'echo slow'
   fx_in 'speedproof c7 "$FXWT" "{\"number\": 7, \"title\": \"Speed up the test file f.test.sh\"}" f.test.sh \
     || { r=$?; SPEEDCHECKED=$SPEEDCHECK block c7 7 "$FXWT" "build: $(<"$FXWT.unfixed")"; exit $r; }'
@@ -39,23 +42,25 @@ speedline() { st 'select(.step == "bugproof") | "\(.result) \(.speed | tojson)"'
 SPEEDV=$(sed -n 's/^SPEEDCHECK=//p' "$SRC/lib/speedproof.sh") # the version of the speed check, as speedproof.sh sets it
 
 # D1. Bug it catches: a speed-up card, whose tests pass on main by design, is blocked for not failing there, or goes on
-# with no proof that the file is faster. Its file runs alone with the change and is faster than its median on record:
+# with no proof that the file is faster. Its file runs alone on main's code, then with the change, and is faster than on main:
 # the check holds, the result shows the numbers, and both numbers are on its record.
 t_speedfaster() {
   speedwt 4
   [ "$RC" = 0 ] || fail "a faster speed-up change failed the check: $(cat "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
   [ "$(speedline)" = 'ok {"file":"f.test.sh","before":10,"after":4,"fix":"sped up","into":[]}' ] || fail "the record does not hold both CPU numbers: $(st 'select(.step == "bugproof")')"
-  [[ $(head -1 "$STUB/mainran") == */cards/mainrun/* ]] && [ "$(sed -n 2p "$STUB/mainran")" = fast ] && grep -qx $'fail\tf.test.sh' "$STUB/mainran" \
-    || fail "the file did not run alone with the change: $(cat "$STUB/mainran" 2>&1)"
-  grep -q 'passed in 4 CPU s, lower than its median on record, 10 CPU s' "$FXWT.unfixed" || fail "the result does not show the numbers: $(cat "$FXWT.unfixed")"
+  # #1864: the file runs alone on main's code first, then with the change, in the same worktree.
+  [[ $(head -1 "$STUB/mainran") == */cards/mainrun/* ]] && [ "$(sed -n 2p "$STUB/mainran")" = 'echo slow' ] && [ "$(sed -n 5p "$STUB/mainran")" = fast ] \
+    && [ "$(grep -cx $'fail\tf.test.sh' "$STUB/mainran")" = 2 ] \
+    || fail "the file did not run alone on main's code and then with the change: $(cat "$STUB/mainran" 2>&1)"
+  grep -q "passed in 4 CPU s, lower than its cost on main's code in the same step, 10 CPU s" "$FXWT.unfixed" || fail "the result does not show the numbers: $(cat "$FXWT.unfixed")"
   recok "$ST/cards.jsonl" "speedproof()"
 }
 
-# D2. Bug it catches: a speed-up card whose file is as slow as its median lands as a speed-up. The check fails with the
-# "not faster" reason naming both numbers, and no budget (#349).
+# D2. Bug it catches: a speed-up card whose file is as slow as on main lands as a speed-up. The check fails with a
+# reason naming both numbers, and no budget (#349).
 t_speedslow() {
   speedwt 10
-  [ "$RC" != 0 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file is not faster than its median on record (10 CPU s), as the verdict speed up asks: 10 CPU s now' ] \
+  [ "$RC" != 0 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file costs 10 CPU s with the change against 10 CPU s on main in the same step, and the verdict speed up asks for less' ] \
     || fail "a speed-up change that is not faster did not fail the check (exit $RC): $(st 'select(.step == "blocked")')"
   [ "$(speedline)" = 'fail {"file":"f.test.sh","before":10,"after":10,"fix":"sped up","into":[]}' ] || fail "the record does not hold both CPU numbers: $(st 'select(.step == "bugproof")')"
   # #180: with no version on its line, a later change to the check could not tell this block from others.
@@ -71,7 +76,7 @@ t_speedfails() {
 
 # #831 D2. A whole card, for what only it shows: card() picks speedproof.sh speedproof() for a Speed up card, blocks on its failure,
 # and gives its result to the review (SPEEDREVIEW). Bug it catches: a Speed up card held to the bug check, reviewed
-# when not faster, or reviewed with no word of the speed. Its first build leaves f.test.sh as slow as its median (10
+# when not faster, or reviewed with no word of the speed. Its first build leaves f.test.sh as slow as on main (10
 # CPU s): blocked, no review. Its retry's build makes it fast (4 CPU s): the review sees both numbers, and it lands.
 t_speedcard() {
   setup "[$(issue 7 2026-01-01 bug | jq -c '.title = "Speed up the test file f.test.sh"')]"; nopush; median10
@@ -80,10 +85,10 @@ t_speedcard() {
   echo '[ "$(wc -l < "$STUB/sessions")" = 1 ] && echo same > f.test.sh || echo fast > f.test.sh' > "$STUB/build"
   echo 'printf "TESTRUN sec\tf.test.sh\t1\t%s\n" "$(grep -q fast f.test.sh && echo 4 || echo 10)" > "$CONVEYOR_TEST_LOG/r"' > "$STUB/mainrun-cmd"
   loop run >/dev/null || fail "run exited non-zero"
-  [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file is not faster than its median on record (10 CPU s), as the verdict speed up asks: 10 CPU s now' ] && [ ! -e "$STUB/asked" ] \
+  [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file costs 10 CPU s with the change against 10 CPU s on main in the same step, and the verdict speed up asks for less' ] && [ ! -e "$STUB/asked" ] \
     || fail "a Speed up card that is not faster was not blocked before review: $(st 'select(.step | IN("review", "blocked"))')"
   loop retry 7 >/dev/null && loop run >/dev/null || fail "the retry exited non-zero"
-  grep -qx '# The speed-up check' "$STUB/asked" && grep -q 'passed in 4 CPU s, lower than its median on record, 10 CPU s' "$STUB/asked" \
+  grep -qx '# The speed-up check' "$STUB/asked" && grep -q "passed in 4 CPU s, lower than its cost on main's code in the same step, 10 CPU s" "$STUB/asked" \
     || fail "the review was not shown the speed comparison: $(cat "$STUB/asked" 2>&1)"
   [ -n "$(st 'select(.step == "landed") | .sha')" ] || fail "the faster retry did not land: $(st 'select(.step | IN("blocked", "landed"))')"
 }
@@ -91,16 +96,18 @@ t_speedcard() {
 # The case folder of an Optimize issue filed from the Tests page for f.test.sh (on main, `echo slow`, with g.test.sh,
 # `echo other`), its median on record 10 CPU s (median10). Each run under cards/mainrun/ runs the files of its list:
 # it notes each, with what it holds there, in $STUB/mainran, names the cases one and two of each as passed, and times
-# each at the CPU seconds $STUB/cpu-<file> holds. The run of f on main for the build's brief (speedproof.sh speedbrief(), under
+# each at the CPU seconds $STUB/cpu-<file> holds; on main's code, with no change staged, at those $STUB/maincpu-<file>
+# holds when it is there (f.test.sh: 10, as its median). The run of f on main for the build's brief (speedproof.sh speedbrief(), under
 # cards/mainrun/<card>.cases) is not noted: ownbudget.test.sh holds that brief to its lines.
 optmain() { # <cpu of f> [<cpu of f1> <cpu of f2>]
   setup '[]'; median10
-  echo "$1" > "$STUB/cpu-f.test.sh"; echo "${2:-}" > "$STUB/cpu-f1.test.sh"; echo "${3:-}" > "$STUB/cpu-f2.test.sh"
+  echo "$1" > "$STUB/cpu-f.test.sh"; echo "${2:-}" > "$STUB/cpu-f1.test.sh"; echo "${3:-}" > "$STUB/cpu-f2.test.sh"; echo 10 > "$STUB/maincpu-f.test.sh"
   # Run once for each file, as test.fileCommand runs it: the file is CONVEYOR_TEST_FILE.
   cat > "$STUB/mainrun-cmd" <<'EOF'
-f=$CONVEYOR_TEST_FILE
+f=$CONVEYOR_TEST_FILE c=$(cat "$STUB/cpu-$CONVEYOR_TEST_FILE")
+! git diff --cached --quiet HEAD || [ ! -e "$STUB/maincpu-$f" ] || c=$(cat "$STUB/maincpu-$f")
 [[ $PWD == *.cases ]] || echo "$f: $(cat "$f" 2>/dev/null)" >> "$STUB/mainran"; printf '== %s\nok one\nok two\n' "$f"
-printf '== %s\n-- ok %s\nTESTRUN sec\t%s\t1\t%s\n' "$f" "$f" "$f" "$(cat "$STUB/cpu-$f")" >> "$CONVEYOR_TEST_LOG/r"
+printf '== %s\n-- ok %s\nTESTRUN sec\t%s\t1\t%s\n' "$f" "$f" "$f" "$c" >> "$CONVEYOR_TEST_LOG/r"
 EOF
 }
 # speedproof.sh optproof() called as card() calls it, on card c7 of the Optimize issue for f.test.sh, whose change runs <change> in
@@ -116,30 +123,30 @@ optwt() { # <change> <cpu of f> [<cpu of f1> <cpu of f2>]
 }
 
 # D1. Bug it catches: an Optimize card, whose tests pass on main by design, is blocked for not failing there, or a
-# change that keeps the file lands with no proof that it is faster. It runs alone with the change and is faster than
-# its median: the check holds, its record holds both numbers, and the result shows them.
+# change that keeps the file lands with no proof that it is faster. It runs alone on main's code, then with the change, and is
+# faster than on main: the check holds, its record holds both numbers, and the result shows them.
 t_optkeep() {
   optwt 'echo fast > f.test.sh' 4
   [ "$RC" = 0 ] || fail "a faster Optimize change failed the check: $(cat "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
   [ "$(speedline)" = 'ok {"file":"f.test.sh","before":10,"after":4,"fix":"sped up","into":[]}' ] || fail "the record does not hold both CPU numbers: $(st 'select(.step == "bugproof")')"
-  [ "$(cat "$STUB/mainran")" = 'f.test.sh: fast' ] || fail "the file did not run alone with the change: $(cat "$STUB/mainran" 2>&1)"
-  grep -q 'passed in 4 CPU s, lower than its median on record, 10 CPU s' "$FXWT.unfixed" || fail "the result does not show the numbers: $(cat "$FXWT.unfixed")"
+  [ "$(cat "$STUB/mainran")" = $'f.test.sh: echo slow\nf.test.sh: fast' ] || fail "the file did not run alone on main's code and then with the change: $(cat "$STUB/mainran" 2>&1)"
+  grep -q "passed in 4 CPU s, lower than its cost on main's code in the same step, 10 CPU s" "$FXWT.unfixed" || fail "the result does not show the numbers: $(cat "$FXWT.unfixed")"
   # Bug it catches (#614): the review was told a kept file must cost less than its figure, save for stabilise, so it
   # flagged a merge the engine passes at the file's figure plus the merged file's (t_optmergeinto). The whole rule is
   # matched, so a second, unconditional "less than that figure" limit for a kept file also fails it. The review's
   # prompt (OPTREVIEW, which card() gives the review of an Optimize card) is text with no behaviour to run, so it is read.
-  tr '\n' ' ' < "$T/$CASE/optreview" | grep -qF 'A file kept must cost less than that figure, or than the slowest of the recent runs the issue lists; for stabilise, no more than it; and, when another test file is merged into it, no more, with the test files the change keeps, than they and each test file merged into it took run alone without the change. The files of a split' \
+  tr '\n' ' ' < "$T/$CASE/optreview" | grep -qF "A file kept must cost less than main's run (else than that figure, or than the slowest of the recent runs the issue lists); for stabilise, no more than the multiple of main's run that the result names (else no more than that figure); and, when another test file is merged into it, no more, with the test files the change keeps, than they and each test file merged into it took run alone without the change. The files of a split" \
     || fail "the review is not told one limit for a kept file, with the limit of a merge into it"
   # The match above is of a substring: a second limit elsewhere in the prompt (#1435) is caught by a count of the rule.
   [ "$(tr '\n' ' ' < "$T/$CASE/optreview" | grep -oF 'A file kept must cost' | wc -l)" = 1 ] \
     || fail "the review is told a limit for a kept file more than once: $(cat "$T/$CASE/optreview")"
 }
 
-# D1. Bug it catches: an Optimize card that keeps its file as slow as its median lands. The check fails, and the
+# D1. Bug it catches: an Optimize card that keeps its file as slow as on main lands. The check fails, and the
 # card's blocked line carries the speed check's version.
 t_optslow() {
   optwt 'echo fast > f.test.sh' 10
-  [ "$RC" != 0 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file is not faster than its median on record (10 CPU s), as the verdict speed up asks: 10 CPU s now' ] \
+  [ "$RC" != 0 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file costs 10 CPU s with the change against 10 CPU s on main in the same step, and the verdict speed up asks for less' ] \
     || fail "an Optimize change that is not faster did not fail the check (exit $RC): $(st 'select(.step == "blocked")')"
   [ "$(st 'select(.step == "blocked") | .speedcheck')" = "$SPEEDV" ] || fail "the blocked line does not carry the speed check's version $SPEEDV: $(st 'select(.step == "blocked")')"
 }

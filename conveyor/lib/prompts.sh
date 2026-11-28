@@ -699,8 +699,9 @@ files its issue'"'"'s Done-when names instead, and is not checked when it names 
 # shellcheck disable=SC2034 # used in lib/card.sh
 SPEEDREVIEW='# The speed-up check
 This issue speeds up one test file and keeps what it tests, so no test must fail on main'"'"'s code without the change.
-After the build, the file was run alone with the change, on a test slot. It must pass, and its CPU seconds must be lower
-than the median of its recent runs (its median on record when the issue lists none), or than the slowest of those runs. Judge whether the file still tests all that it tested before. Its result:'
+After the build, the file was run alone on main'"'"'s code and then with the change, on a test slot, in the same step. It
+must pass, and its CPU seconds with the change must be lower than on main'"'"'s code. When main'"'"'s run gave none, they must
+be lower than the median of its recent runs (its median on record when the issue lists none), or than the slowest of those runs. Judge whether the file still tests all that it tested before. Its result:'
 # What the review of an Optimize card (speedproof.sh optproof(), card()) is told before the check's result.
 # shellcheck disable=SC2034 # used in lib/card.sh
 OPTREVIEW='# The Optimize check
@@ -708,9 +709,12 @@ This issue optimizes one test file: the change does what the judge'"'"'s verdict
 stabilise it, split it, merge it into another test file, delete it, or rewrite its proxy parts as the direct checks its
 DIRECT lines name), and keeps what it tests, so no test must fail on
 main'"'"'s code without the change. A file the change keeps, and the
-test files a split adds, were run alone with the change, on a test slot: they must pass. The figure they are held to is
-the median of the recent runs the issue lists (the file'"'"'s median on record when it lists none). A file kept must cost
-less than that figure, or than the slowest of the recent runs the issue lists; for stabilise, no more than it; and, when another test file is merged into it, no more,
+test files a split adds, were run alone with the change, on a test slot: they must pass. A file kept was first run
+alone on main'"'"'s code in the same step, and is held to that run'"'"'s CPU seconds. The figure a split is held to, and a
+file kept when main'"'"'s run gave no CPU seconds, is the median of the recent runs the issue lists (the file'"'"'s median on
+record when it lists none). A file kept must cost less than main'"'"'s run (else than that figure, or than the slowest of
+the recent runs the issue lists); for stabilise, no more than the multiple of main'"'"'s run that the result names (else no
+more than that figure); and, when another test file is merged into it, no more,
 with the test files the change keeps, than they and each test file merged into it took run alone without the change. The files of a split, their CPU seconds summed, must take at most that figure plus a start-up allowance for each file the split adds. Judge whether the tests still test all
 that the file tested before. Its result:'
 # What the review of a Fix failures card (speedproof.sh steadyproof(), card()) is told before the check's result.

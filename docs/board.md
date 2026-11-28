@@ -1095,7 +1095,8 @@ do not all fit in one issue, the button opens no preview, and the line under it 
 starts at" counts more runs and the text then does not fit, the open preview closes, and the line says why. Conveyor checks the card as an Optimize card. The change must keep the
 file and each case that a DIRECT line names and the file had before the change, and add or remove no other test
 file. The check skips a name that is not a case of the file. When it drops one of those cases, the card is blocked, and the reason
-names the case. The file must also pass alone with the change, in fewer CPU seconds than its last runs.
+names the case. The file must also pass alone with the change, in fewer CPU seconds than on main's code in the same
+step (than its last runs, when the run on main's code gives no CPU seconds).
 
 Conveyor also finds proxy checks with no model and no test run: it reads each test file of the default branch. A line
 that starts another test file or the suite runner is a proxy check. The suite runner is the pack's `test.command` or
@@ -1256,11 +1257,13 @@ running with its time bar, and then its result (the verdict, or passed or failed
 For each Mutation check, the bar shows the state of the check of that file. One action takes at most 20 files.
 
 An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
-not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps must
-pass in fewer CPU seconds than the median of the last runs that the issue lists, else the card is blocked with a reason
-that names the verdict and both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). For the
-verdict stabilise, the file may cost as much as those runs, and the build's reply must name the cause of each flaky
-case and how the change removes it. For the verdict merge, a file that takes in another test file runs with the
+not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
+alone on main's code and then with the change, in the same step, so the two runs have the same load. With the change, it
+must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and
+both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). When the run on main's code fails
+or gives no CPU seconds, the file must pass in fewer CPU seconds than the median of the last runs that the issue lists,
+and the reason says so. For the verdict stabilise, the file may cost up to 1.10 times its cost on main's code (else as
+much as those runs), and the build's reply must name the cause of each flaky case and how the change removes it. For the verdict merge, a file that takes in another test file runs with the
 change, together with each other test file that the change modifies. These files may cost as much as they cost without
 the change, run with the test files that the change removes. When the file goes into another test file, that file must pass with the change
 and may cost as much as it did without the change plus the median of the last runs of the file it takes in, else the

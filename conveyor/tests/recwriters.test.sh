@@ -194,7 +194,7 @@ t_reclist() {
 
 # The writers no card above reaches, each called as the engine calls it, on one card whose change speeds up f.test.sh:
 # its test line, whose list is its own changed test file (testrec()), the speed-up check's bugproof line with its speed
-# (speedproof.sh speedproof(): 10 CPU s on record, 4 now), a push its pre-push hook refuses (push(): kind check, naming the check) and
+# (speedproof.sh speedproof(): 10 CPU s on main's code, 4 now), a push its pre-push hook refuses (push(): kind check, naming the check) and
 # the closed line of a card main already fixes (closed()).
 t_recother() {
   local wt=$T/$CASE/cards/c7 c
@@ -203,7 +203,8 @@ t_recother() {
   for c in 9 10 11; do
     jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"f.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
   done
-  echo 'printf "TESTRUN sec\tf.test.sh\t1\t4\n" > "$CONVEYOR_TEST_LOG/r"' > "$STUB/mainrun-cmd"
+  # The file costs 10 CPU s on main's code (speedproof()'s run of it there, #1864) and 4 with the change.
+  echo 'printf "TESTRUN sec\tf.test.sh\t1\t%s\n" "$(grep -q fast f.test.sh && echo 4 || echo 10)" > "$CONVEYOR_TEST_LOG/r"' > "$STUB/mainrun-cmd"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "push-checks: FAILED fast-checks" >&2; exit 1' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push"
   git -C "$R" worktree add -q --detach "$wt" && echo fast > "$wt/f.test.sh" && git -C "$wt" add -A || fail "the card's change could not be staged"
   wt=$wt engine_once 'cd "$CONVEYOR_MAIN" && tests "$wt" || exit 1

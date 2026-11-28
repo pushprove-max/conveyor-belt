@@ -1588,15 +1588,18 @@ test file", as the Board's Tests page files it (`conveyor.sh testissue`). The fi
 the title's next word. Such a change keeps what the file tests, so its tests pass on main's code, and no test must fail
 there. The file runs alone, with the change, on a test slot, through the pack's `test.fileCommand`. When that command
 also runs other test files, a failure of one of them is named as another test file the change selects, apart from the
-file's own failure. The file must pass, and its CPU
-seconds must be lower than the median of its recent runs: the runs on the issue's "Last runs, newest first" line, as
+file's own failure. Before the change is applied, the file runs alone in the same way on main's code, in the same
+step, so both runs have the same load. The file must pass, and its CPU seconds with the change must be lower than on
+main's code. When they are not, the card is blocked with "the file costs <after> CPU s with the change against
+<before> CPU s on main in the same step", with no review. When the run on main's code fails or gives no CPU seconds,
+the file is held to the median of its recent runs: the runs on the issue's "Last runs, newest first" line, as
 the Tests page writes it. The Tests page writes `none` on that line when the file has no runs, and `— CPU s` for a
 run with a clock time only. When the issue has no such line, or the line gives no CPU seconds, the check uses the
 file's median on record. This is the median the Tests page shows. One run of a file can take much more or less time
 than the last, so a run that is lower than the slowest of the runs on the "Last runs" line passes too. The card's `bugproof` line (result `ok` or `fail`) names the file and both numbers: `speed: {file, before,
 after}`. When the file is not faster, and not lower than the slowest of those runs, the card
 is blocked with "the file is not faster than <the median of its recent runs, or its median on record> (<before> CPU
-s), as the verdict speed up asks: <after> CPU s now", with no review. When the file
+s), as the verdict speed up asks: <after> CPU s now (<why the run on main's code gave no figure>)", with no review. When the file
 fails, has no CPU seconds on record, or its run gives none, the card is blocked too, with the reason. The review is
 shown the result.
 
@@ -1607,12 +1610,12 @@ issue: the line "The judge's verdict (...): <verdict>." that the Tests page writ
 issue with no verdict can take any of the changes below, each checked as the list after them says. The change must do
 what the verdict asks, else the card is blocked with a reason that names the verdict:
 
-- speed up: the change keeps the file and adds or removes no other test file, and the file must cost less than its recent runs (or less than the slowest of them).
-- keep: the change keeps the file and adds or removes no other test file, and the file must cost less than its recent runs (or less than the slowest of them).
+- speed up: the change keeps the file and adds or removes no other test file, and the file must cost less than on main's code in the same step.
+- keep: the change keeps the file and adds or removes no other test file, and the file must cost less than on main's code in the same step.
 - stabilise: the change keeps the file and adds or removes no other test file. The build's reply ends with one line
   `STABILISED: <case> | <its cause> | <how the change removes it>` for each case that the issue names on a `CAUSE:`
   line, or at least one line when the issue names none. A case with no line blocks the card before the run. The file
-  must cost no more than its recent runs. The review gets the lines and checks each one against the code. When a fix's
+  must cost at most 1.10 times its cost on main's code in the same step. The review gets the lines and checks each one against the code. When a fix's
   reply gives a line for a case again, that line replaces the build's line for the case.
 - split: the change changes or removes the file and adds test files.
 - merge: the change removes the file and changes another test file, or changes the file and removes another test
@@ -1622,8 +1625,10 @@ what the verdict asks, else the card is blocked with a reason that names the ver
 
 Then the check depends on what the change does:
 
-- The change keeps the file and adds no test file: the check is the speed-up check above (for stabilise, the file may
-  cost as much as its figure; for a merge, the limit is the one given for merge above).
+- The change keeps the file and adds no test file: the check is the speed-up check above, with main's cost of the file
+  in the same step (for stabilise, and for a merge that removes no test file, the file may cost up to 1.10 times its
+  cost on main's code, or as much as its recent runs when that run gives no CPU seconds; for a merge that removes test
+  files, the limit is the one given for merge above).
 - The change adds test files (a split): the new files run alone, with the change, on a test slot, and so does the rest
   of the old file when the change keeps it. When the command also runs other test files, a failure of one of them is
   named as another test file the change selects. They must pass. Their CPU
