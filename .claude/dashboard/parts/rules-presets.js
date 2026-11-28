@@ -586,8 +586,9 @@
     }
     if (f && f.p) {
       return [button('Change preset', 'btn-undo', `preset-change-${repo}`, `Preview a preset for ${repo}`, () => {
-        if (repo !== S.d.repo) P.also.add(repo);
-        draw();
+        // Another project's row puts that project on screen (the head's picker, which draws every panel again), so the
+        // preview and its Apply are that project's alone; Also apply to is left as the owner set it.
+        if (repo !== S.d.repo) S.ctx.pickRepo(repo); else draw();
         const pv = document.getElementById('panel-rules-preview');
         if (pv && pv.scrollIntoView) pv.scrollIntoView({ block: 'start' });
       })];

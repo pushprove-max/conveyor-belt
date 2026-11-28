@@ -230,3 +230,20 @@ test('Presets: Delete of your preset asks first; Presets on this machine shows e
   assert.deepEqual(await sent(w, () => act(ed, 'preset-delete').click()), [], 'the first click only asks');
   assert.deepEqual(await sent(w, () => act(ed, 'preset-delete').click()), [{ action: 'preset', args: ['delete', 'night-shift'], repo: 'sample' }]);
 });
+
+// Bug this guards (review): Change preset on another project's row only added that project to Also apply to and left
+// the preview on the project on screen, so Apply wrote that project and then the project on screen too, though the
+// row named the other one alone. The row's press puts its project on screen: the preview and Apply are its own.
+test("Presets: Change preset on another project's row previews and applies to that project alone", async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data();
+  d.panels.rules.data.others['other-app'].control.cap = 4; // as Night shift: the row offers Change preset
+  deliver(w, d);
+  act(panel(w, 'rules-preset-projects'), 'preset-change-other-app').click();
+  await settle();
+  act(panel(w, 'rules-presets'), 'preset-preview-solo').click();
+  assert.match(act(pv(w), 'preset-apply').textContent, /to other-app$/, 'the preview after the press on the other-app row targets other-app');
+  w.reply = wrote;
+  assert.deepEqual((await sent(w, () => act(pv(w), 'preset-apply').click())).map((b) => b.repo), ['other-app'],
+    'Apply after Change preset on the other-app row (sample on screen before) writes other-app alone, not sample');
+});
