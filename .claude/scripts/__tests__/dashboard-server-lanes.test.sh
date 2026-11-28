@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The Rules tab's lanes send POST /control action lanes: the lanes as one JSON array (at most 8 lanes, each a list of
+# The Rules tab's lanes send POST /control action lanes: the lanes as one JSON array (at most 100 lanes, each a list of
 # kinds with none twice), or lend on|off, each run as `conveyor.sh control lanes ...` on the host, which checks again
 # (t_lanesctl, conveyor/tests/cardlanes.test.sh).
 # Bug each case catches: a list the Board sends that the server refuses, or a shape that reaches the host's shell
@@ -27,9 +27,11 @@ def check(case, ok, why=''):
 
 
 ok = lambda args: ds.control_ok({'action': 'lanes', 'args': args, 'repo': 'project'})
-for args in (['[]'], ['[[],["test","red"]]'], ['[["issue"],["followup"],["test","red"],["release","hand","heal"]]'], ['lend', 'on'], ['lend', 'off']):
+# 9 and 100 lanes: a lane for each card at once up to the cap's most (8 were the most before, and card 9 had no lane).
+for args in (['[]'], ['[[],["test","red"]]'], ['[["issue"],["followup"],["test","red"],["release","hand","heal"]]'], ['lend', 'on'], ['lend', 'off'],
+             ['[[],[],[],[],[],[],[],[],["test"]]'], ['[' + ','.join(['[]'] * 100) + ']']):
     check('takes %s' % ' '.join(args), ok(args), args)
-for args in ([], ['lend'], ['lend', 'yes'], ['[["test","test"]]'], ['[["nope"]]'], ['[[],[],[],[],[],[],[],[],[]]'], ['{"a":1}'],
+for args in ([], ['lend'], ['lend', 'yes'], ['[["test","test"]]'], ['[["nope"]]'], ['[' + ','.join(['[]'] * 101) + ']'], ['{"a":1}'],
              ['[[1]]'], ['[[]]; id'], ['[[]]', '[[]]'], ['not json']):
     check('refuses %s' % ' '.join(map(str, args)), not ok(args), args)
 cmd = ds.control_script('lanes', ['[[],["test","red"]]'], '/m', '2026-11-20', '/r', 'u')

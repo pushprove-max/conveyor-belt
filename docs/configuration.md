@@ -1045,7 +1045,8 @@ lands keeps its lane too, although it does not count against the cards at once: 
 on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
 at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
-keeps at most 8 lanes, and a lane after the 8th is open. With one card at once, the one lane is open.
+keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
+lane is open. On the Rules tab, on a screen 720 px wide or less, the lanes stack, one lane to a row.
 
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for

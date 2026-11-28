@@ -15,7 +15,7 @@
   const KINDS = [['issue', 'GitHub issues'], ['followup', 'Review follow-ups'], ['test', 'Test fixes'], ['red', 'Main-red fixes'],
     ['release', 'Release fixes'], ['hand', 'Hand branches'], ['heal', 'Self-heals']];
   const IDS = KINDS.map(([k]) => k), NAME = Object.fromEntries(KINDS);
-  const SHOWN = 8;    // the most lanes shown and kept (LANESMAX): a lane past them is open
+  const SHOWN = 100;  // the most lanes shown and kept (LANESMAX, the cap's most): a lane past them is open
   const QUEUED = 25;  // the most queued cards the preview lists
   // The three starting shapes, for n cards at once. A lane a kind is the mockup's four lanes, cut to n or with open
   // lanes added.

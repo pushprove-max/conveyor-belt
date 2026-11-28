@@ -35,3 +35,13 @@ test('Rules: the produce tiles go two across in a small produce panel, by the pa
   assert.ok(Number(q[1]) >= 400, `a 400px panel is within it: ${q[1]}px`);
   assert.match(q[2], /\.rules-stats \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
 });
+
+// Bug it guards: on a phone the lanes stayed side by side, each 82vw wide, so a row wider than the screen cut each
+// kind's chip and put its × off screen. At 720px or less they stack, one lane a row (no layout: see above).
+test('Rules: the lanes stack one a row on a screen 720px wide or less, and a kind\'s buttons stay in its chip', () => {
+  const q = /@media \(max-width: 720px\) \{\n((?:  [^\n]*\n)*?)\}/.exec(css.slice(css.indexOf('/* On a phone the lanes stack')));
+  assert.ok(q, 'a 720px media rule for the lanes');
+  assert.match(rule('.lanes-grid', q[1]), /grid-template-columns: 1fr;/);
+  assert.match(rule('.lanes-body .lanes-tok', q[1]), /max-width: 100%/);
+  assert.match(rule('.lanes-body .lanes-btn', q[1]), /flex: none/);
+});

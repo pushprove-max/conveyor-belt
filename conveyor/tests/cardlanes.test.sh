@@ -61,7 +61,7 @@ t_laneplan() {
   lplan "$rec" '[1,3]' '["issue"]' '.take'; [ "$r" = '[]' ] || fail "$rec, Card 2 alone free, only an issue queued: it started $r"
   lplan '{"cap":3,"lanes":[[],["test"]],"laneLend":true}' '[1,3]' '["issue"]' '.of.issue'; [ "$r" = 2 ] || fail "lend on, Card 2 alone free, only an issue queued: the issue went to $r"
   lplan '{"cap":3,"lanes":[[],["test"]],"laneLend":true}' '[]' '["issue"]' '.of.issue'; [ "$r" = 1 ] || fail "lend on, every lane free: the issue went to $r, not the open Card 1"
-  # No lanes: every lane open, nothing read of the queue; one card at once, or a lane past LANESMAX, is open too.
+  # No lanes: every lane open, nothing read of the queue; one card at once, or a lane past the record's list, is open too.
   lplan '{"cap":3}' '[1]' null '[.narrow, .of.issue]'; [ "$r" = '[false,2]' ] || fail "no lanes, Card 1 held: $r"
   lplan '{"cap":1,"lanes":[["test"]]}' '[]' null '[.narrow, .of.issue]'; [ "$r" = '[false,1]' ] || fail "one card at once with lanes: $r, not the one lane open"
   # Every lane held (a card that lands keeps its lane, off the cap's count): with kinds on a lane nothing starts; with
@@ -79,7 +79,7 @@ t_lanesctl() {
   local out
   loop control lanes '[[],["test","red"],["issue"]]' > /dev/null || fail "control lanes refused a good list"
   [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"],["issue"]]' ] || fail "lanes not written as given: $(jq -c .lanes "$ST/control.json")"
-  for bad in '[["test","test"]]' '[["nope"]]' '[[],[],[],[],[],[],[],[],[]]' '{"a":1}' '[[]] [[]]' '[[1]]'; do
+  for bad in '[["test","test"]]' '[["nope"]]' "$(jq -nc '[range(101) | []]')" '{"a":1}' '[[]] [[]]' '[[1]]'; do
     out=$(loop control lanes "$bad" 2>&1); [ $? = 2 ] && grep -q 'nothing changed' <<<"$out" || fail "control lanes $bad was not refused: $out"
   done
   [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"],["issue"]]' ] || fail "a refused list changed the lanes: $(jq -c .lanes "$ST/control.json")"
@@ -103,6 +103,17 @@ t_lanespick() {
   # Nothing of its kinds left: Card 2 stays free, and the plain #5 waits for its lane.
   [ -z "$(lanepick '[1]')" ] && [ "$(st 'select(.step == "picked") | .issue' | wc -l)" = 2 ] || fail "Card 2 started a card no kind of it names: $(st 'select(.step == "picked") | .issue')"
   recok "$ST/cards.jsonl" "the pick with lanes"
+}
+
+# Bug: the record kept at most 8 lanes, so with 9 cards at once `control lanes` refused a 9th lane and the pick took
+# Card 9 as open: with Cards 1 to 8 held, it started the plain #5 there, not the flaky-test #6 its kind names.
+t_lanesnine() {
+  kindsqueue
+  loop control cap 9 > /dev/null || fail "control cap 9 failed"
+  loop control lanes '[[],[],[],[],[],[],[],[],["test"]]' > /dev/null 2> "$T/$CASE/ctlerr" || fail "control lanes refused 9 lanes at a cap of 9: $(cat "$T/$CASE/ctlerr")"
+  [ "$(jq -c '.lanes[8]' "$ST/control.json")" = '["test"]' ] || fail "Card 9's kinds were not written: $(jq -c .lanes "$ST/control.json")"
+  lanepick '[1,2,3,4,5,6,7,8]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'issue, lane, cardKind')" = '{"issue":6,"lane":9,"cardKind":"test"}' ] || fail "Card 9 (test) started $(pickline 'issue, lane, cardKind'), not #6 on lane 9"
 }
 
 # With laneLend off, a lane none of whose kinds is queued stays free; with it on, it starts the next card of any kind.

@@ -846,7 +846,14 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .lanes-one > .lanes-lane { min-height: 0; width: 180px; grid-template-rows: auto auto; padding: var(--sp-2); gap: var(--sp-2); }
 /* The belt's lane chip: the card at once in its kind's colour. */
 .chip.lane-chip { background: var(--kb); color: var(--kc); }
-@media (max-width: 720px) { .lanes-grid { grid-template-columns: repeat(var(--n, 2), minmax(150px, 82vw)); } }
+/* On a phone the lanes stack, one a row the panel's width; a kind's name wraps in its chip, and its ↑ ↓ × stay at the
+   right of the chip's row, in the lane. */
+@media (max-width: 720px) {
+  .lanes-grid { grid-template-columns: 1fr; }
+  .lanes-body .lanes-tok { max-width: 100%; }
+  .lanes-body .lanes-tok > span:not(.lanes-rank) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .lanes-body .lanes-btn { flex: none; }
+}
 /* The pins keep to the panel's width: a long title ends in an ellipsis on its one line, with its menu beside it.
    min-width 0 and the minmax column stop the title's own width from setting the list's; .rules-pins > raises the
    nowrap over .rules-item's wrap, which comes later in this file. */

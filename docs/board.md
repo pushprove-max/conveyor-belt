@@ -396,7 +396,9 @@ one control, and the value in force is the selected part.
    installed`. You can still clear a box that is checked.
 2. **Capacity**: **Cards at once**. It counts every card on the belt, in any step, a card that
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
-   tests. The On the belt figure gives the same count.
+   tests. The On the belt figure gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
+   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). On a screen 720 px wide or
+   less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Weekly pause** is the usage at which no new card starts, with the usage now beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots

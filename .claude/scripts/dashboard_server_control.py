@@ -29,12 +29,12 @@ LANE_KINDS = ('issue', 'followup', 'test', 'red', 'release', 'hand', 'heal')  # 
 
 
 def lanes_ok(x):
-    """Whether x is the JSON text of control lanes: at most 8 lanes (LANESMAX), each a list of kinds with none twice."""
+    """Whether x is the JSON text of control lanes: at most 100 lanes (LANESMAX, conveyor/lib/control.sh), each a list of kinds with none twice."""
     try:
         lanes = globals()['json'].loads(x)  # the server's import: this part runs in its namespace
     except ValueError:
         return False
-    return (isinstance(lanes, list) and len(lanes) <= 8
+    return (isinstance(lanes, list) and len(lanes) <= 100
             and all(isinstance(lane, list) and all(isinstance(k, str) and k in LANE_KINDS for k in lane) and len(set(lane)) == len(lane) for lane in lanes))
 
 

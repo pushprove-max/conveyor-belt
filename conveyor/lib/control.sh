@@ -76,10 +76,12 @@ ctlread() { # sets CTL_V to the control record, as ctl prints it
 # A card id in the control record's order (`control order`, testpick(), lib/testaction.sh): c<date>T<time>-<project>-<issue>.
 CARDIDRE='^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$'
 # The kinds of card a lane may name (lanes, `control lanes`: lib/cardlanes.sh, cardkind()), and the most lanes the
-# record keeps: a lane past them is open.
+# record keeps: a lane for each card at once, up to the cap's most (its range check in ctlcheck(), `. <= 100`, states
+# the same number); a lane past them is open.
 LANEKINDS='["issue","followup","test","red","release","hand","heal"]'
-LANESMAX=8
+LANESMAX=100
 ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit non-zero
+  # The cap's most (`.cap ... . <= 100`) is LANESMAX's number: a lane for each card at once.
   jq -ce --argjson d "$CTL0" --arg cid "$CARDIDRE" --argjson lk "$LANEKINDS" --argjson lm "$LANESMAX" '($d * .) | .rules = ($d.rules * .rules) | select((.mode | IN("run", "pause", "stop")) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
       and (.lanes == null or (.lanes | type == "array" and length <= $lm and all(type == "array" and all(IN($lk[])) and length == (unique | length))))
       and (.laneLend == null or (.laneLend | type == "boolean"))
