@@ -361,6 +361,19 @@ t_snapkeptpicked() {
     || fail "with loop.json (running 1, cards [c9]) and c9 picked since, c9 is not counted once: $(jq -c .recordsNow <<<"$out")"
   exec {lk}>&-; loop snapshot --fresh > /dev/null || fail "the snapshot after the read exited non-zero"
 }
+# Bug caught (#1839): a card picked since the kept snapshot showed no lane on the Board's belt until a full build: its
+# row in started dropped the lane and kind its picked line names.
+t_snapkeptlane() {
+  local out lk
+  snapkept_setup
+  snapkept_quiet 20
+  snapkept_line c9 3 picked ok 06 '{"title": "three", "lane": 2, "cardKind": "test"}' >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot) || fail "the reader exited non-zero"
+  jq -e '.recordsNow.started | map([.card, .lane, .cardKind]) == [["c9", 2, "test"]]' <<<"$out" > /dev/null \
+    || fail "c9, picked on Card 2 as a test fix since the kept snapshot: $(jq -c .recordsNow.started <<<"$out")"
+  exec {lk}>&-; loop snapshot --fresh > /dev/null || fail "the snapshot after the read exited non-zero"
+}
 
 # Bug caught: the kept snapshot was built after c9's picked line, so c9 is on its belt and not in started; a later
 # line of c9 makes the records newer, and running stayed loop.json's 0, so the status read "0 on the belt now" while

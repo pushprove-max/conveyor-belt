@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Rules tab's lanes, under Cards at once (parts/rules-lanes.js): the control record's lanes and laneLend, sent as
+// `control lanes <json>` and `control lanes lend on|off`, and the queue now through them. Shared setup:
+// dashboard-view.helpers.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { boot, deliver, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
+
+// The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
+// #21 pinned, a review follow-up #20, #22, and a ready Tests page card; more(part), when given, changes it further.
+function data(cap, lanes, lend, more) {
+  const d = full(), r = d.panels.rules.data;
+  r.control = { ...r.control, cap };
+  if (lanes !== undefined) r.control.lanes = lanes;
+  if (lend !== undefined) r.control.laneLend = lend;
+  r.queue = r.queue.map((x) => ({ ...x, cardKind: x.issue === 20 ? 'followup' : 'issue' }));
+  r.cards = [{ card: 'c20261101T000000-sample-0', title: 'Split the test file f.test.sh', kind: 'Tests page', cardKind: 'test', held: false, rule: null, waitsFor: [], pins: ['c20261101T000000-sample-0'] }];
+  if (more) more(r);
+  return d;
+}
+// The page shown with that part, and the host answering each change with the record as it was: the page then shows
+// that record again, so each action of a case starts from the same lanes.
+function shownWith(cap, lanes, lend, more) {
+  const w = boot({ tab: 'rules' }), d = data(cap, lanes, lend, more), rec = JSON.stringify(d.panels.rules.data.control);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(rec) };
+  deliver(w, d);
+  return w;
+}
+const row = (w) => ruled(w).querySelector('[data-rule="lanes"]');
+const lane = (w, n) => act(row(w), `lane-${n}`);
+const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+// A change sends every lane of the cards at once, Card 1 first.
+const lanesSent = (lanes) => [{ action: 'lanes', args: [JSON.stringify(lanes)], repo: 'sample' }];
+// Each lane's kinds as shown, in order, with their numbers: ["1 Test fixes", ...] a lane.
+const shown = (w) => Array.from(row(w).querySelectorAll('.lanes-lane'), (l) => Array.from(l.querySelectorAll('.lanes-body .lanes-tok'),
+  (t) => `${t.querySelector('.lanes-rank').textContent} ${t.children[1].textContent}`));
+// The queue now: each card's kind, what it is, and where it would start.
+const queue = (w) => Array.from(row(w).querySelectorAll('.lanes-q'), (q) => [q.querySelector('.lanes-kind').textContent, q.querySelector('.lanes-what').textContent, q.querySelector('.chip').textContent]);
+const alerts = (w) => Array.from(row(w).querySelectorAll('.lanes-alerts .chip'), (c) => c.textContent);
+// A drop of <data> (what a drag carries) on el.
+function drop(w, el, data) {
+  const e = new w.Event('drop', { bubbles: true, cancelable: true });
+  e.dataTransfer = { getData: () => data };
+  el.dispatchEvent(e);
+}
+
+// Bug this guards: with one card at once the tab offered lanes that cannot apply: the one lane runs every kind.
+test('Rules lanes: at 1 card at once, the one open lane and its line, and no kinds to pick', () => {
+  const w = shownWith(1, [['test']]);
+  assert.equal(row(w).closest('[data-set]').dataset.set, 'capacity', 'the row is in the Capacity set');
+  assert.match(row(w).textContent, /Card 1.*Any kind: the only lane.*With one card at once there is one lane, and it runs every kind\. The tray and the lanes show from 2 cards at once\./, 'the line of the mockup');
+  assert.equal(row(w).querySelector('[data-act^="lanes-kind-"]'), null, 'no tray of kinds');
+});
+
+// Bugs this guards: a lane's kinds showed out of their order or with no number; a tap on a kind, then on a lane (or Enter
+// on each), gave the lane nothing, or gave it the kind first; Escape kept the kind picked.
+test('Rules lanes: the lanes in order with their numbers, and a kind picked then a lane goes last on it', async () => {
+  const w = shownWith(3, [[], ['test', 'red']]);
+  assert.deepEqual(shown(w), [[], ['1 Test fixes', '2 Main-red fixes'], []], 'each lane its kinds in order, numbered from 1');
+  assert.match(lane(w, 1).textContent, /Card 1open.*Any kind/);
+  assert.equal(row(w).querySelectorAll('[data-act^="lanes-kind-"]').length, 7, 'a token a kind in the tray');
+  act(row(w), 'lanes-kind-release').click();
+  assert.equal(act(row(w), 'lanes-kind-release').getAttribute('aria-pressed'), 'true', 'the kind picked is pressed');
+  assert.equal(lane(w, 2).getAttribute('role'), 'button', 'a lane takes the kind picked');
+  assert.deepEqual(await sent(w, () => lane(w, 2).click()), lanesSent([[], ['test', 'red', 'release'], []]), 'the kind goes last on the lane');
+  act(row(w), 'lanes-kind-issue').click();
+  assert.deepEqual(await sent(w, () => key(w, lane(w, 3), 'Enter')), lanesSent([[], ['test', 'red'], ['issue']]), 'Enter on a lane gives it the kind');
+  act(row(w), 'lanes-kind-issue').click();
+  key(w, row(w), 'Escape');
+  assert.equal(act(row(w), 'lanes-kind-issue').getAttribute('aria-pressed'), 'false', 'Escape drops the kind picked');
+  assert.deepEqual(await sent(w, () => lane(w, 3).click()), [], 'a lane tapped with no kind picked sends nothing');
+});
+
+// Bugs this guards: the order of a lane's kinds could not be changed, × took off another kind, and a drag from the
+// tray or from a lane put the kind in the wrong place.
+test('Rules lanes: up, down, × and drops change a lane\'s kinds and their order', async () => {
+  const w = shownWith(3, [[], ['test', 'red'], []]);
+  const tok = (k) => row(w).querySelector(`.lanes-lane:nth-child(2) .lanes-tok[data-kind="${k}"]`);
+  assert.equal(act(row(w), 'lane-2-test-up').disabled, true, 'the first kind has no up');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-down').click()), lanesSent([[], ['red', 'test'], []]), 'down moves the kind after the next');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-red-up').click()), lanesSent([[], ['red', 'test'], []]), 'up moves the kind before the one above');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-off').click()), lanesSent([[], ['red'], []]), '× takes only that kind off');
+  assert.deepEqual(await sent(w, () => drop(w, lane(w, 2), 'heal')), lanesSent([[], ['test', 'red', 'heal'], []]), 'a kind dropped on a lane from the tray goes last');
+  assert.deepEqual(await sent(w, () => drop(w, tok('red'), 'release')), lanesSent([[], ['test', 'release', 'red'], []]), 'a kind dropped on a token goes before it');
+  assert.deepEqual(await sent(w, () => drop(w, tok('test'), '1:red')), lanesSent([[], ['red', 'test'], []]), 'a token dragged above another in its lane goes before it');
+  assert.deepEqual(await sent(w, () => drop(w, lane(w, 3), '1:test')), lanesSent([[], ['red'], ['test']]), 'a token dragged to another lane leaves its own');
+  // jsdom gives a key on a button no click, so the button's own action sends nothing here: only the lane's could.
+  act(row(w), 'lanes-kind-release').click();
+  assert.deepEqual(await sent(w, () => key(w, act(row(w), 'lane-2-test-down'), 'Enter')), [], 'Enter on a token\'s down button, Release fixes picked, gives the lane no Release fixes');
+});
+
+// Bug this guards: lowering Cards at once dropped Card 3's kinds, and its Undo put back only the cap: Card 3 came
+// back open.
+test('Rules lanes: Undo of a lower cap puts back the lanes it dropped', async () => {
+  const w = shownWith(3, [[], [], ['test', 'red']]);
+  assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
+    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: [JSON.stringify([[], [], ['test', 'red']])], repo: 'sample' }], 'Undo sends the cap, then the lanes as they were');
+});
+
+// Bug this guards: the three starting shapes sent other lanes than the mockup's, and the lend choice sent nothing.
+test('Rules lanes: the starting shapes and the lend choice', async () => {
+  const w = shownWith(3, [[], [], ['test', 'red']]);
+  assert.equal(act(row(w), 'lanes-shape-keep').getAttribute('aria-pressed'), 'true', 'the lanes in force are One kept for test fixes');
+  assert.equal(act(row(w), 'lanes-lend-off').getAttribute('aria-pressed'), 'true', 'Stays free for them is the default');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-split').click()), lanesSent([['issue'], ['followup'], ['test', 'red']]), 'A lane a kind, cut to 3 lanes');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], [], []]), 'All open');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-lend-on').click()), [{ action: 'lanes', args: ['lend', 'on'], repo: 'sample' }]);
+});
+
+// Bugs this guards: the preview said a card starts on a lane that does not run its kind, or kept the queue's order
+// over a lane's order of kinds; a kind no lane runs had no warning, and "Every kind has a lane" showed beside one.
+test('Rules lanes: the queue now says where each card would start, and which kinds no lane runs', () => {
+  let w = shownWith(2, [[], ['test']]);
+  assert.deepEqual(queue(w), [['GitHub issues', '#21 Later', 'starts on Card 1'], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 2'],
+    ['Review follow-ups', '#20 Next up', 'waits for its lane'], ['GitHub issues', '#22 Last', 'waits for its lane']], 'in pick order: the pinned #21, the card, then the rest');
+  assert.deepEqual(alerts(w), ['Every kind has a lane']);
+  assert.match(lane(w, 2).querySelector('.lanes-now').textContent, /would start now.*Split the test file/);
+  w = shownWith(2, [['issue'], ['followup', 'test']]);
+  assert.deepEqual(queue(w).map((q) => q[2]), ['starts on Card 1', 'waits for its lane', 'starts on Card 2', 'waits for its lane'],
+    'Card 2 starts the follow-up, first in its order, not the test card first in the queue');
+  assert.deepEqual(alerts(w), ['Main-red fixes', 'Release fixes', 'Hand branches', 'Self-heals'].map((k) => `No lane runs ${k}: they stay in the queue`));
+  w = shownWith(2, [['issue'], ['release']], true);
+  assert.deepEqual(queue(w).map((q) => q[2]), ['starts on Card 1', 'starts on Card 2', 'waits for its lane', 'waits for its lane'], 'with lend, Card 2 lends itself: no release fix is queued');
+  // Bugs this guards: the line said a card takes the first free lane that runs its kind, and then left out a lane's
+  // order of kinds (Card 2 above starts the follow-up, not the test card first in the queue). With Card 1 open and
+  // Card 2 for test fixes both free and the test card first (no pins), it starts on Card 2, the lane that names its kind.
+  w = shownWith(2, [[], ['test']], undefined, (r) => { r.control.order = []; });
+  assert.deepEqual(queue(w)[0], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 2'], 'the test card goes to the lane that names its kind');
+  assert.equal(row(w).querySelector('.lanes-queue .rules-what').textContent,
+    'in pick order. A lane with kinds starts the first of its kinds, in its order, that has a card in the queue. A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.');
+});
+
+// Bugs this guards: the preview gave a card a lane a card on the belt holds, left out the main-red fix the pick starts
+// first, and listed an issue and a card the release limit keeps off the belt, none of which the pick does.
+test('Rules lanes: the queue now leaves out held lanes and what the release limit holds, and shows the main-red fix', () => {
+  const w = shownWith(3, [[], ['red'], ['test']], undefined, (r) => {
+    r.lanesHeld = [1];
+    r.red = [{ title: 'Main is red: x.test.sh: t_x' }];
+    r.queue = r.queue.map((x) => (x.issue === 21 ? { ...x, release: '1.2.0' } : x));
+    r.cards.push({ card: 'c20261101T000001-sample-0', title: 'Split the test file g.test.sh', kind: 'Tests page', cardKind: 'test', held: false, rule: null, waitsFor: [], pins: ['c20261101T000001-sample-0'], release: '1.2.0' });
+  });
+  assert.deepEqual(queue(w), [['Main-red fixes', 'Main is red: x.test.sh: t_x', 'starts on Card 2'], ['Test fixes', 'Split the test file f.test.sh', 'starts on Card 3'],
+    ['Review follow-ups', '#20 Next up', 'waits for its lane'], ['GitHub issues', '#22 Last', 'waits for its lane']], 'Card 1 held: the open lane starts nothing');
+  assert.match(lane(w, 1).querySelector('.lanes-now').textContent, /it runs a card now/);
+});
+
+// Bug this guards: the preview read only the first 25 queued cards, so a lane's first kind queued after them lost its
+// place to a later kind of the lane: the pick reads the whole queue.
+test('Rules lanes: a lane starts the first of its kinds queued anywhere in the queue, past the 25 the preview lists', () => {
+  const w = shownWith(2, [['test', 'issue'], ['release']], undefined, (r) => {
+    r.queue = Array.from({ length: 25 }, (_, i) => ({ ...r.queue[2], issue: 100 + i, title: `Plain ${i}`, cardKind: 'issue' }))
+      .concat([{ ...r.queue[2], issue: 126, title: 'Flaky test: a.test.sh fails at random', cardKind: 'test' }]);
+    r.cards = [];
+  });
+  assert.equal(queue(w).length, 25, 'the preview lists 25');
+  assert.match(lane(w, 1).querySelector('.lanes-now').textContent, /#126/, 'Card 1 would start the flaky-test issue #126, its first kind');
+});

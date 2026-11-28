@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits;
+    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -292,12 +292,12 @@
     // with no cap until the rule is set, and a cap just cleared here, both step from a number.
     const capSet = num(c.cap);
     const capNow = capSet !== null ? capSet : ((d.control || {}).cap == null && num(d.cap) !== null ? num(d.cap) : CAP0);
+    const back = capSet !== null ? String(capSet) : 'off', capTo = (to) => capSend(c, back, to); // its Undo puts back the lanes it drops too
     el.append(row('cap', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count',
-      stepper('cards at once', String(capNow), () => send('cap', [String(capNow - 1)], null, ['cap', [capSet !== null ? String(capSet) : 'off']]),
-        () => send('cap', [String(capNow + 1)], null, ['cap', [capSet !== null ? String(capSet) : 'off']]),
-        capNow > 1, capNow < 100),
+      stepper('cards at once', String(capNow), () => capTo(String(capNow - 1)), () => capTo(String(capNow + 1)), capNow > 1, capNow < 100),
       h('span', 'board-from', capSet !== null ? 'set here' : 'the default'),
-      capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => send('cap', ['off'], null, ['cap', [String(capSet)]])) : null));
+      capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => capTo('off')) : null));
+    rulesLanes(el, c, capNow); // the lanes (parts/rules-lanes.js)
   }
   function rulesAtOnce(el, c) {
     const h = S.ctx.h, at = num(c.suiteAtOnce), slots = S.cores && typeof S.cores.slots === 'number' ? S.cores.slots : null;
@@ -794,7 +794,7 @@
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits } = shared);
+      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
     return { rules, index };
   });
 })();

@@ -107,7 +107,7 @@
   // rule) or a group of rows (NOISSUE) each.
   const SETS = [
     ['models', 'Models', 'Three seats for each card.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
-    ['capacity', 'Capacity', 'Build slots and machine limits.', ['cap', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'cores']],
+    ['capacity', 'Capacity', 'Build slots and machine limits.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'cores']],
     ['picking', 'Picking', 'Choose which issues enter the belt.', ['build', 'never', 'start', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'cardusd', 'issueusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],
@@ -645,6 +645,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
   Object.assign(shared, suite);
+  Object.assign(shared, window.DASH_APP.use('rules-lanes', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));

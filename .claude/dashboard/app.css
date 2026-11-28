@@ -23,6 +23,10 @@
   --k-wait: #2a4fcf; --k-wait-bg: #e5ebfd; --k-again: #0e6537; --k-again-bg: #e0f3e8; --k-text: #804400; --k-text-bg: #fcefd6;
   --k-extra: #5b3cc4; --k-extra-bg: #ece6fd; --k-docs: #3d4555; --k-docs-bg: #e8ebf0; --k-cleanup: #4a5262; --k-cleanup-bg: #eceef3;
   --k-guarded: #0b5f6b; --k-guarded-bg: #ddf3f6; --p1-tag: #9a3412; --p1-tag-bg: #fdebdf;
+  /* The kinds of card a lane runs (the Rules tab's lanes, the belt's lane chip), each a text colour on its own background. */
+  --lk-issue: #2a4fcf; --lk-issue-bg: #e5ebfd; --lk-followup: #5b3cc4; --lk-followup-bg: #ece6fd; --lk-test: #0b5f6b; --lk-test-bg: #ddf3f6;
+  --lk-red: #a8201a; --lk-red-bg: #fde6e4; --lk-release: #804400; --lk-release-bg: #fcefd6; --lk-hand: #3d4555; --lk-hand-bg: #e8ebf0;
+  --lk-heal: #0e6537; --lk-heal-bg: #e0f3e8;
   /* The charts' series, in this order, never cycled; each mark has a legend or a label beside it. */
   --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100; --series-5: #e87ba4; --series-6: #7a5cd6; --series-7: #5d6b82;
   /* Belt 3D's floor is in the Board's dark colours in both themes. */
@@ -46,6 +50,9 @@
     --k-wait: #93abff; --k-wait-bg: #1a2547; --k-again: #74dfa3; --k-again-bg: #12301f; --k-text: #f3c46c; --k-text-bg: #33270d;
     --k-extra: #d2c2ff; --k-extra-bg: #2a2147; --k-docs: #c3cad8; --k-docs-bg: #232a38; --k-cleanup: #aab2c2; --k-cleanup-bg: #1e2430;
     --k-guarded: #7fd4e0; --k-guarded-bg: #10303a; --p1-tag: #ffb08a; --p1-tag-bg: #3a1f12;
+    --lk-issue: #93abff; --lk-issue-bg: #1a2547; --lk-followup: #d2c2ff; --lk-followup-bg: #2a2147; --lk-test: #7fd4e0; --lk-test-bg: #10303a;
+    --lk-red: #ff9d95; --lk-red-bg: #3a1614; --lk-release: #f3c46c; --lk-release-bg: #33270d; --lk-hand: #c3cad8; --lk-hand-bg: #232a38;
+    --lk-heal: #74dfa3; --lk-heal-bg: #12301f;
   }
 }
 :root[data-theme="dark"] {
@@ -58,6 +65,9 @@
   --k-wait: #93abff; --k-wait-bg: #1a2547; --k-again: #74dfa3; --k-again-bg: #12301f; --k-text: #f3c46c; --k-text-bg: #33270d;
   --k-extra: #d2c2ff; --k-extra-bg: #2a2147; --k-docs: #c3cad8; --k-docs-bg: #232a38; --k-cleanup: #aab2c2; --k-cleanup-bg: #1e2430;
   --k-guarded: #7fd4e0; --k-guarded-bg: #10303a; --p1-tag: #ffb08a; --p1-tag-bg: #3a1f12;
+  --lk-issue: #93abff; --lk-issue-bg: #1a2547; --lk-followup: #d2c2ff; --lk-followup-bg: #2a2147; --lk-test: #7fd4e0; --lk-test-bg: #10303a;
+  --lk-red: #ff9d95; --lk-red-bg: #3a1614; --lk-release: #f3c46c; --lk-release-bg: #33270d; --lk-hand: #c3cad8; --lk-hand-bg: #232a38;
+  --lk-heal: #74dfa3; --lk-heal-bg: #12301f;
 }
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] { color-scheme: light; }
@@ -799,6 +809,44 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .rules-seg > .rules-tog:focus-visible { outline-offset: -2px; } /* .rules-seg hides what overflows it */
 .rules-seg > .rules-tog[aria-pressed="true"]:focus-visible { outline-color: var(--on-accent); } /* --focus is the pressed fill's color */
 .rules-seg > .rules-tog.board-danger:focus-visible { outline-color: var(--bad); } /* an armed part's fill is --bad-bg, not --accent */
+/* The lanes (parts/rules-lanes.js): a lane a card at once, the tray of kinds over them, the queue now under them. */
+.lk-issue { --kc: var(--lk-issue); --kb: var(--lk-issue-bg); } .lk-followup { --kc: var(--lk-followup); --kb: var(--lk-followup-bg); }
+.lk-test { --kc: var(--lk-test); --kb: var(--lk-test-bg); } .lk-red { --kc: var(--lk-red); --kb: var(--lk-red-bg); }
+.lk-release { --kc: var(--lk-release); --kb: var(--lk-release-bg); } .lk-hand { --kc: var(--lk-hand); --kb: var(--lk-hand-bg); }
+.lk-heal { --kc: var(--lk-heal); --kb: var(--lk-heal-bg); }
+.lanes { display: grid; gap: var(--sp-2); min-width: 0; }
+.lanes-tray { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.lanes-tok { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--sp-2); border-radius: 999px; font-size: var(--fs-sm); font-weight: 650;
+  background: var(--kb); color: var(--kc); border: 1px solid transparent; cursor: grab; user-select: none; }
+.lanes-tok::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--kc); flex: none; }
+.lanes-tok[aria-pressed="true"] { border-color: var(--kc); box-shadow: 0 0 0 3px var(--kb); }
+.lanes-rank { font-variant-numeric: tabular-nums; font-weight: 800; }
+.lanes-btn { border: 0; background: transparent; color: inherit; padding: 0 2px; font-weight: 800; line-height: 1; cursor: pointer; }
+.lanes-btn:disabled { opacity: .4; cursor: default; }
+.lanes-grid { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(150px, 1fr)); gap: var(--sp-3); overflow-x: auto; padding-bottom: var(--sp-1); }
+.lanes-lane { display: grid; grid-template-rows: auto 1fr auto; min-height: 180px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.lanes-lane.lanes-target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--surface-2); cursor: pointer; }
+.lanes-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  background: repeating-linear-gradient(-45deg, var(--surface-2) 0 10px, var(--bg) 10px 20px); }
+.lanes-name { font-weight: 800; font-variant-numeric: tabular-nums; }
+.lanes-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3); }
+.lanes-open { width: 100%; flex: 1; display: grid; place-items: center; text-align: center; border: 2px dashed var(--border); border-radius: var(--radius-sm);
+  padding: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); }
+.lanes-now { display: grid; gap: 2px; padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--surface-2); font-size: var(--fs-xs); min-height: 48px; align-content: center; }
+.lanes-card, .lanes-q { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); }
+.lanes-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lanes-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--kc); }
+.lanes-kind { color: var(--muted); white-space: nowrap; }
+.lanes-queue { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--surface-2); }
+.lanes-alerts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.lanes-flow { display: grid; gap: 6px; margin: 0; padding-left: 2.4ch; }
+.lanes-q { padding: 4px var(--sp-2); border-radius: var(--radius-sm); background: var(--surface-2); }
+.lanes-q > .chip { margin-left: auto; }
+.lanes-one { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
+.lanes-one > .lanes-lane { min-height: 0; width: 180px; grid-template-rows: auto auto; padding: var(--sp-2); gap: var(--sp-2); }
+/* The belt's lane chip: the card at once in its kind's colour. */
+.chip.lane-chip { background: var(--kb); color: var(--kc); }
+@media (max-width: 720px) { .lanes-grid { grid-template-columns: repeat(var(--n, 2), minmax(150px, 82vw)); } }
 /* The pins keep to the panel's width: a long title ends in an ellipsis on its one line, with its menu beside it.
    min-width 0 and the minmax column stop the title's own width from setting the list's; .rules-pins > raises the
    nowrap over .rules-item's wrap, which comes later in this file. */

@@ -684,16 +684,16 @@ turnask() {
 # Its status is 1 when the turn ends here and the next one begins: a card was started, or the pick found the loop's
 # code stale (the next turn says so and stops picking). It is 0 when nothing was picked.
 turnpick() {
-  # A queued card a card on the belt waits on (urgent) goes first, past the cap; the rest only below the cap. Each pick
-  # holds the records' lock for LOCKLIMIT seconds at most (lockedfor): one stopped there fails as any failed pick.
-  picked=''; [ "$asking" != 1 ] || [ -z "$urgent" ] || { picked=$(ONLY=$urgent lockedfor pick fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
+  # A queued card a card on the belt waits on (urgent) goes first, past the cap; the rest only below the cap. Each pick holds the records' lock for LOCKLIMIT seconds at most (lockedfor): one stopped there fails as any failed pick. Below the cap each pick, and the same-file check, is given the lanes the loop's cards hold (lh: lanestaken(), lib/cardlanes.sh; - when the records cannot be read): there the urgent card starts on a free lane that runs its kind, and with none only when the pick below starts nothing (else no card would end its wait). The urgent pick's lanes read the kinds of the queue the pick below reads, the run's --only too (LANEMODE, LANEONLY: lanequeue()).
+  local lh='' lo=${ONLY:-}; [ "$asking" != 1 ] || [ "$building" -ge "$cap" ] || lh=$(lanestaken "$(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done)") || lh=-; picked=''
+  [ "$asking" != 1 ] || [ -z "$urgent" ] || [ "$lh" = - ] || { picked=$(LANESHELD=$lh LANEMODE=$([ "$left" != 0 ] || echo retried) LANEONLY=$lo ONLY=$urgent lockedfor pick fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   # With the cap reached, a main-red fix card takes the one slot beyond it: red's commit's, else a Tests page card of redtc (pick.sh redtests()); no queued issue does.
   [ -n "$picked" ] || [ "$asking" != 1 ] || [ -z "$red${redtc:-}" ] \
     || { picked=$(BEYOND='main is red' REDONLY=$red REDFILES=${redtc:-} lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
-  # Below the cap, the issue it would take is first read beside the cards on the belt (overlap(), outside the lock).
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || { overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl"; issues=$OVL; }
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] \
-    || picked=$([ "$asking" = 1 ] && RELSEEN=${OVLREL--} lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || exit 1; picked=''; }
+  # Below the cap, the issue it would take is first read beside the cards on the belt (overlap(), outside the lock); the pick takes nothing when the release limit (OVLREL) or the lanes of $ctl (LANESEEN) it judged under changed since.
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || { LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl"; issues=$OVL; }
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || exit 1; picked=''; }
+  [ -n "$picked" ] || [ -z "$urgent" ] || [ -z "$lh" ] || [ "$lh" = - ] || { picked=$(ONLY=$urgent lockedfor pick fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   [ "$picked" != stale ] || return 1 # the next turn says so and stops picking
   [ "$picked" != wait ] || { waits=1; picked=''; }
   [ -n "$picked" ] || return 0

@@ -199,3 +199,16 @@ test('a Belt part without the first card leaves the focus on the control of the 
   assert.ok(row(w, 'widgetshop:c4-5').querySelector('.live-action') === action, 'the second card keeps its control');
   assert.equal(w.document.activeElement, action, `the focus stays on it, not on ${w.document.activeElement.tagName}`);
 });
+
+// Bug it catches: the belt did not say which card at once (lane) a card runs on, nor its kind; a card with no lane on
+// its picked line (picked past the cap, or before lanes) showed one.
+test('a card on the belt shows its lane, Card n, in its kind\'s colour, and a card with no lane shows none', () => {
+  const w = boot(), data = full();
+  Object.assign(data.panels.belt.data.cards[0], { lane: 3, cardKind: 'test' });
+  deliver(w, data);
+  const chip = row(w, 'sample:c3-63').querySelector('.lane-chip');
+  assert.equal(chip && chip.textContent, 'Card 3', 'the card names its lane');
+  assert.ok(chip.classList.contains('lk-test'), `the chip has its kind's colour: ${chip.className}`);
+  assert.equal(chip.getAttribute('aria-label'), 'Card 3: Test fixes', 'the kind is named, not only shown by colour');
+  assert.equal(row(w, 'widgetshop:c4-5').querySelector('.lane-chip'), null, 'a card with no lane shows none');
+});

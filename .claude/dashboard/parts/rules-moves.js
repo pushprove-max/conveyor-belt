@@ -81,6 +81,7 @@
     rules: (a) => a.map((x) => { const [k, o] = x.split('='); return isArea(k) ? `${o === 'off' ? 'never build' : 'build'} ${k}`
       : k === 'serena' ? serenaWords(o) : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${o}`; }).join(', '),
     cap: (a) => (a[0] === 'off' ? 'at once: the default' : `at once ${a[0]}`),
+    lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
     atonce: (a) => `parallel suite: ${a[0]} test file${a[0] === '1' ? '' : 's'} at once`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
@@ -126,6 +127,8 @@
   const GUESS = {
     rules: (r, action, a) => rulesGuess(r, a),
     cap: limitGuess,
+    // The lanes (parts/rules-lanes.js): `lanes <json>` or `lanes lend on|off`.
+    lanes: (r, action, a) => { if (a[0] === 'lend') r.laneLend = a[1] === 'on'; else r.lanes = JSON.parse(a[0]); return [r, 'lanes']; },
     guard: limitGuess,
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },

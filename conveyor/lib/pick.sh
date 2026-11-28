@@ -256,8 +256,20 @@ rellimit() { # <the open issues json, as the pick was given them>
   [ -n "${DRYPICK:-}" ] || [ "$(cat "$RELLIMITF" 2>/dev/null)" = "$why" ] || { echo "conveyor: $why" >&2; printf '%s\n' "$why" > "$RELLIMITF"; }
   [ -z "$set" ] || printf '%s\n' "$set"
 }
+# pick()'s read of the release limit: sets RELONLY (pick()'s) from rellimit(); 3 when it is not the limit the same-file
+# check judged the queue under (RELSEEN, pick() below), saying so.
+pickrel() { # <the open issues json, as the pick was given them>
+  RELONLY=$(rellimit "$1") || return 1
+  [ "${RELSEEN--}" = - ] || [ "$RELSEEN" = "$RELONLY" ] \
+    || { echo "conveyor: the release limit changed after the same-file check; nothing is picked, and the next turn checks again" >&2; return 3; }
+}
+# The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
+# below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
+# picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
+. "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
-  local issues=${3:-} n card l again c u m f RELONLY
+  local issues=${3:-} n card l again c u m f RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k
+  local -A ik=()
   m=''
   check && c=$(ctl) || return 1
   [ -z "$issues" ] || adopt "$issues" || return 1
@@ -267,10 +279,28 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
   # No list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   [ -n "$issues" ] || { echo wait; return 0; }
+  # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
+  # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
+  # starts its kind (LANETAKE), and the issues' kinds are kept by number (ik). LANEOF is the lane each kind starts on.
+  # Lanes that are not those the same-file check judged the queue under (LANESEEN: lanekey(), given by turnpick()) start nothing.
+  if [ -z "${BEYOND:-}" ] && [ -n "${LANESHELD:-}" ]; then
+    [ "${LANESEEN--}" = - ] || [ "$LANESEEN" = "$(lanekey "$c")" ] \
+      || { echo "conveyor: the lanes changed after the same-file check; nothing is picked, and the next turn checks again" >&2; echo wait; return 0; }
+    l=$(lanejq "$c" "$LANESHELD" null) && LANEOF=$(jq -c .of <<<"$l") && k=$(jq -r .narrow <<<"$l") || return 1
+    if [ "$k" = true ]; then
+      LANEON=1
+      pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
+      l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
+      UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
+      LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
+      while read -r l k; do [ -z "$l" ] || ik[$l]=$k; done <<<"$UPKINDS"
+    fi
+  fi
   # The fix card of a red main commit (redpick(), lib/mainred.sh) goes ahead of the queue, as its P0 issue did; it counts
   # toward max-cards (not in `pick retried`), and a run limited by --only takes none. One that cannot be picked leaves
   # the queue to go on.
-  if [ -z "${1:-}" ] && [ -z "$ONLY" ] && [ -s "${MAINRED:-}" ] && { [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]; } && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi
+  if [ -z "${1:-}" ] && [ -z "$ONLY" ] && [ -s "${MAINRED:-}" ] && { [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]; } && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
+    && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi
   # A pick for the slot beyond the project's cap (BEYOND, set by run(): redfix(), redtests()) takes a main-red fix card or nothing:
   # REDONLY's, or a Tests page card about a file of REDFILES (testpick()).
   if [ -n "${BEYOND:-}" ]; then
@@ -279,10 +309,8 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   # The release limit (rellimit(), above): while it is on, the cards with no GitHub issue and the issues below are only that release's.
   # The same-file check judged the queue under the limit it read (RELSEEN, its OVLREL, given by turnpick(): unset when
   # it judged nothing): a limit that changed since (a stop, a run that began or ended, a fix filed) gives other issues,
-  # which it never judged. Nothing is picked; the next turn checks again.
-  RELONLY=$(rellimit "$issues") || return 1
-  [ "${RELSEEN--}" = - ] || [ "$RELSEEN" = "$RELONLY" ] \
-    || { echo "conveyor: the release limit changed after the same-file check; nothing is picked, and the next turn checks again" >&2; echo wait; return 0; }
+  # which it never judged. Nothing is picked; the next turn checks again. The lanes may have read it already (above).
+  [ -n "$LANEON" ] || pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
   # Then a card with no GitHub issue (testpick(), lib/testaction.sh), asked for at once, ahead of the queue, the same way.
   # A run limited by --only takes only the review follow-ups and split parts of the issues it names (testpick() reads ONLY).
   # It holds back a card as an issue is held: one that depends on an open issue, or has a label the owner set to never build.
@@ -290,21 +318,26 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   # issues and ordered cards go by their place in it, so testpick() is given that issue (m) and takes only a card placed
   # before it; with none, the issue starts before these cards, which the loop would otherwise start one per turn ahead
   # of it. testpick() finds the issue's place in the order it reads itself: adopt() above may have taken pins out of the
-  # order since $c was read, and a place from $c would then let a card jump the issue.
+  # order since $c was read, and a place from $c would then let a card jump the issue. With the lanes, that issue is the
+  # first one a free lane starts: one no free lane starts holds back no card.
   if [ -z "${1:-}" ] && [ -s "${TACARDS:-}" ]; then
     if jq -e '.order != []' <<<"$c" >/dev/null; then
       u=$(upnext "$issues" "" | jq -r '.[] | "\(.number) \(.again)"') || return 1
       m=${u%%$'\n'*}; m=${m%% *}
+      [ -z "$LANEON" ] || m=$(while read -r m _; do [ -n "$m" ] && [[ $LANETAKE == *" ${ik[$m]:-issue} "* ]] && { echo "$m"; break; }; done <<<"$u")
     fi
     if n=$(testpick "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
   fi
   [ -n "${u+x}" ] || u=$(upnext "$issues" "${1:-}" | jq -r '.[] | "\(.number) \(.again)"') || return 1
   # The first issue whose fields for its picked line read as JSON: one that does not is named in the log and skipped,
-  # and the next one is taken on this same pick, so it holds back no other ready issue.
+  # and the next one is taken on this same pick, so it holds back no other ready issue. With the lanes, an issue no free
+  # lane starts is passed over, and the line names the issue's kind and its lane (LANEOF).
   n=''
   while read -r m; do
     [ -n "$m" ] || continue
-    f=$(jq -c --argjson n "${m% *}" 'map(select(.number == $n))[0] | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring)}' <<<"$issues" 2>/dev/null) \
+    [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]] || continue
+    f=$(jq -c --argjson n "${m% *}" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" "$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
+      | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring)} + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
       && { n=$m; break; }
     echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2
   done <<<"$u"
@@ -374,7 +407,7 @@ Answer with exactly one line and nothing else, one of:
 DEPENDS #<the number of the card'"'"'s issue>: <the file both change>
 NONE'
 overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL to the open issues, with the lines it added, and OVLREL
-  local all n belt ans d f r
+  local all n belt ans d f r ln
   OVL=$1 OVLREL=-
   [ -n "$1" ] && all=$(turncards 2>/dev/null) && [ -n "$all" ] || return 0
   # The release limit, as the pick reads it (rellimit()), given to upnext() as RELONLY: it then gives the issue the
@@ -384,7 +417,12 @@ overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL 
   OVLREL=$r
   belt=$(jq -cs '[group_by(.card)[] | select(.[0].issue != 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not)) | .[0].issue] | unique' <<<"$all" 2>/dev/null) || return 0
   [ "$belt" != '[]' ] || return 0
-  while n=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r '.[0].number // empty') && [ -n "$n" ]; do
+  # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
+  # issue the pick takes is the first one a free lane starts (lanefirst()), so that one is judged: under the lanes of
+  # <the control record>, which the pick after this check compares with its own (LANESEEN, lanekey()).
+  ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
+  while if [ "$ln" = true ]; then n=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst); else
+      n=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r '.[0].number // empty'); fi && [ -n "$n" ]; do
     [ -z "${OVL_SEEN[$n]+1}" ] && [ -z "${OVL_SEEN[$n $belt]+1}" ] || return 0
     OVL_SEEN[$n $belt]=1
     ans=$(overlapcall "$n" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of #$n failed ($ans); it is picked without it" >&2; return 0; }

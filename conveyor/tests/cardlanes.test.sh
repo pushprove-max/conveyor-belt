@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: the lanes of the cap (lib/cardlanes.sh): what kinds of card each card at once may start, and the pick
+# that follows them.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# <command> [<arg>...] in a shell with the engine's functions, sourced as the loop's turn sources them
+# (commands/run.sh): a case of one function calls it, not the whole program. Its stderr goes to $T/$CASE/err.
+lanefn() {
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
+    && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && "$@" ) 2> "$T/$CASE/err"
+}
+# The control record with <jq filter> applied (the lanes a case sets).
+ctlset() { jq -c "$1" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"; }
+# The loop's pick below the cap, as turnpick() (lib/run.sh) calls it: with the lanes its cards hold, <held>.
+lanepick() { LANESHELD=$1 lanefn pick '' '' "$(cat "$STUB/issues.json")"; }
+# The newest picked line's <fields>, as one compact JSON object.
+pickline() { st 'select(.step == "picked")' | jq -sc "last | {$1}"; }
+# Issues of each kind an issue can be: #5 a plain one (the oldest), #6 a flaky-test issue, #7 a release fix.
+kindsqueue() {
+  setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"') \
+    <(issue 7 2026-03-01 | jq -c '.body = "Fix it.\n\nRelease fix: 1.2.0"'))"
+  : > "$ST/cards.jsonl"
+}
+
+# Bug: a card of two kinds was counted as either. Each kind is told by what its issue, its entry or its picked line
+# says, and one of two kinds counts as the first from the bottom of the list: heal, hand, release, red, test, followup.
+# A review follow-up is a card with no GitHub issue: a GitHub issue with the follow-up label (followups() files some),
+# and a split part with no GitHub issue (splitcards() gives it the label), are issues.
+t_laneskinds() {
+  eval "$(grep '^LANE' "$SRC/lib/control.sh")"; . "$SRC/lib/cardlanes.sh"
+  local got want='["issue","test","followup","red","release","hand","hand","heal","heal","hand","release","test","issue","issue"]'
+  got=$(jq -nc --arg fu conveyor-followup "$CARDKIND"'[{title: "x", labels: [{name: "bug"}]}, {title: "Flaky test: a fails at random"},
+    {label: "Review follow-up of #4", labels: ["conveyor-followup"]}, {mainRed: "abc"}, {body: "Do it.\n  Release fix: 1.2.0\n"}, {branch: "b"}, {label: "Branch: b"},
+    {label: "Self-heals batch: area:engine"}, {body: "Conveyor'"'"'s self-heals list holds the findings below, of x."},
+    {label: "Branch: b", body: "Release fix: 1.0"}, {body: "Release fix: 1.0", labels: ["conveyor-followup"], file: "a.test.sh"},
+    {file: "a.test.sh", labels: ["conveyor-followup"]}, {number: 3, labels: [{name: "conveyor-followup"}]},
+    {label: "Split part of #4", labels: ["conveyor-followup"]}] | map(cardkind($fu))')
+  [ "$got" = "$want" ] || fail "the kinds were $got, not $want"
+}
+
+# Bug: a free lane took a card its kinds do not name, or one of a later kind in its order while one of its first was
+# queued. laneplan() is called with the record, the lanes held and the kinds queued, as the pick calls it.
+t_laneplan() {
+  eval "$(grep '^LANE' "$SRC/lib/control.sh")"; export CAP0=6; . "$SRC/lib/cardlanes.sh" # CAP0: the seed's cap, read by lanejq()
+  local r rec
+  lplan() { r=$(lanejq "$1" "$2" "$3" | jq -c "$4") || fail "laneplan failed for $1 $2 $3"; }
+  rec='{"cap":3,"lanes":[[],["test","red"]]}'
+  # A kind a lane names starts there, not on the open lane 1; the lane's first kind queued goes before its second.
+  lplan "$rec" '[]' '["issue","red","test"]' '[.of.test, .of.red, .of.issue, .take]'
+  [ "$r" = '[2,1,1,["issue","followup","test","red","release","hand","heal"]]' ] || fail "$rec with test and red queued: $r, not test on Card 2 and the rest on the open Card 1"
+  [ "$(jq -c '.of.red' <<<"$(lanejq "$rec" '[1,3]' '["red","test"]')")" = null ] || fail "$rec, Card 2 alone free, test and red queued: red was started, not test first"
+  [ "$(jq -c '.of.red' <<<"$(lanejq "$rec" '[1,3]' '["red","issue"]')")" = 2 ] || fail "$rec, Card 2 alone free, red queued and no test: red did not start on Card 2"
+  # Its kinds not queued: it stays free, or with laneLend it lends itself, after an open lane.
+  lplan "$rec" '[1,3]' '["issue"]' '.take'; [ "$r" = '[]' ] || fail "$rec, Card 2 alone free, only an issue queued: it started $r"
+  lplan '{"cap":3,"lanes":[[],["test"]],"laneLend":true}' '[1,3]' '["issue"]' '.of.issue'; [ "$r" = 2 ] || fail "lend on, Card 2 alone free, only an issue queued: the issue went to $r"
+  lplan '{"cap":3,"lanes":[[],["test"]],"laneLend":true}' '[]' '["issue"]' '.of.issue'; [ "$r" = 1 ] || fail "lend on, every lane free: the issue went to $r, not the open Card 1"
+  # No lanes: every lane open, nothing read of the queue; one card at once, or a lane past LANESMAX, is open too.
+  lplan '{"cap":3}' '[1]' null '[.narrow, .of.issue]'; [ "$r" = '[false,2]' ] || fail "no lanes, Card 1 held: $r"
+  lplan '{"cap":1,"lanes":[["test"]]}' '[]' null '[.narrow, .of.issue]'; [ "$r" = '[false,1]' ] || fail "one card at once with lanes: $r, not the one lane open"
+  # Every lane held (a card that lands keeps its lane, off the cap's count): with kinds on a lane nothing starts; with
+  # every lane open the pick is today's.
+  lplan '{"cap":2,"lanes":[["issue"],["test"]]}' '[1,2]' null '.narrow'; [ "$r" = true ] || fail "lanes set, both held: narrow $r, so a card would start on no lane"
+  lplan '{"cap":2}' '[1,2]' null '.narrow'; [ "$r" = false ] || fail "no lanes, both held: narrow $r"
+  lplan '{"cap":10,"lanes":[["test"],["test"],["test"],["test"],["test"],["test"],["test"],["test"]]}' '[]' '["issue"]' '.of.issue'
+  [ "$r" = 9 ] || fail "10 cards at once, the 8 lanes test only: the issue went to $r, not the open Card 9"
+}
+
+# The command the Board sends: lanes are written in the order given, a bad list changes nothing, lend turns on and
+# off, and a lower cap drops the lanes past it.
+t_lanesctl() {
+  setup '[]'
+  local out
+  loop control lanes '[[],["test","red"],["issue"]]' > /dev/null || fail "control lanes refused a good list"
+  [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"],["issue"]]' ] || fail "lanes not written as given: $(jq -c .lanes "$ST/control.json")"
+  for bad in '[["test","test"]]' '[["nope"]]' '[[],[],[],[],[],[],[],[],[]]' '{"a":1}' '[[]] [[]]' '[[1]]'; do
+    out=$(loop control lanes "$bad" 2>&1); [ $? = 2 ] && grep -q 'nothing changed' <<<"$out" || fail "control lanes $bad was not refused: $out"
+  done
+  [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"],["issue"]]' ] || fail "a refused list changed the lanes: $(jq -c .lanes "$ST/control.json")"
+  loop control lanes lend on > /dev/null && [ "$(jq -c .laneLend "$ST/control.json")" = true ] || fail "control lanes lend on did not set laneLend"
+  loop control lanes lend off > /dev/null && [ "$(jq -c .laneLend "$ST/control.json")" = false ] || fail "control lanes lend off did not clear laneLend"
+  loop control cap 2 > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"]]' ] || fail "cap 2 kept the lanes past it: $(jq -c .lanes "$ST/control.json")"
+  loop control cap 4 > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"]]' ] || fail "cap 4 changed the lanes: $(jq -c .lanes "$ST/control.json")"
+}
+
+# Bug: every place on the belt took the next card of any kind. With Card 1 held, the free Card 2 runs test fixes, then
+# release fixes: the flaky-test issue #6 starts on it before the older #5 and the release fix #7. With the order
+# turned round, #7 starts there. Each picked line names its lane and kind, and passes the record check.
+t_lanespick() {
+  kindsqueue
+  ctlset '.cap = 2 | .lanes = [[], ["test", "release"]]'
+  lanepick '[1]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'issue, lane, cardKind')" = '{"issue":6,"lane":2,"cardKind":"test"}' ] || fail "Card 2 (test, release) started $(pickline 'issue, lane, cardKind'), not #6 on lane 2"
+  ctlset '.lanes = [[], ["release", "test"]]'
+  lanepick '[1]' > /dev/null || fail "the second pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'issue, lane, cardKind')" = '{"issue":7,"lane":2,"cardKind":"release"}' ] || fail "Card 2 (release, test) started $(pickline 'issue, lane, cardKind'), not #7"
+  # Nothing of its kinds left: Card 2 stays free, and the plain #5 waits for its lane.
+  [ -z "$(lanepick '[1]')" ] && [ "$(st 'select(.step == "picked") | .issue' | wc -l)" = 2 ] || fail "Card 2 started a card no kind of it names: $(st 'select(.step == "picked") | .issue')"
+  recok "$ST/cards.jsonl" "the pick with lanes"
+}
+
+# With laneLend off, a lane none of whose kinds is queued stays free; with it on, it starts the next card of any kind.
+t_laneslend() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  ctlset '.cap = 2 | .lanes = [[], ["test"]]'
+  [ -z "$(lanepick '[1]')" ] || fail "Card 2 (test fixes) started #5 with laneLend off"
+  ctlset '.laneLend = true'
+  lanepick '[1]' > /dev/null && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":2}' ] || fail "laneLend on: Card 2 did not lend itself to #5: $(pickline 'issue, lane') $(cat "$T/$CASE/err")"
+}
+
+# No lanes key: the pick is today's, the first issue in pick order on the first free lane; a pick outside the loop's
+# lanes (no LANESHELD: past the cap, a run by hand) names no lane.
+t_lanesopen() {
+  kindsqueue
+  lanepick '[1,2]' > /dev/null && [ "$(pickline 'issue, lane, cardKind')" = '{"issue":5,"lane":3,"cardKind":"issue"}' ] || fail "no lanes, Cards 1 and 2 held: $(pickline 'issue, lane, cardKind') $(cat "$T/$CASE/err")"
+  lanefn pick '' '' "$(cat "$STUB/issues.json")" > /dev/null && [ "$(pickline 'issue, lane, cardKind')" = '{"issue":6,"lane":null,"cardKind":null}' ] \
+    || fail "a pick with no lanes given named a lane: $(pickline 'issue, lane, cardKind') $(cat "$T/$CASE/err")"
+}
+
+# A card with no GitHub issue starts only on a lane of its kind: the Tests page card (test) waits while Card 1 (GitHub
+# issues) is the free one, and #5 starts there; with Card 2 (test fixes) free, the card starts on it.
+t_lanescards() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", card: null}]}' > "$ST/testactions/cards.json"
+  ctlset '.cap = 2 | .lanes = [["issue"], ["test"]]'
+  lanepick '[2]' > /dev/null && [ "$(pickline 'issue, lane, cardKind')" = '{"issue":5,"lane":1,"cardKind":"issue"}' ] || fail "Card 1 (issues) free: $(pickline 'issue, lane, cardKind') $(cat "$T/$CASE/err")"
+  lanepick '[1]' > /dev/null && [ "$(pickline 'issue, lane, cardKind, testFile')" = '{"issue":0,"lane":2,"cardKind":"test","testFile":"f.test.sh"}' ] \
+    || fail "Card 2 (test fixes) free: $(pickline 'issue, lane, cardKind, testFile') $(cat "$T/$CASE/err")"
+}
+
+# Bug it catches: the Board could not show where a card runs, or work out where a queued card would start: the
+# snapshot gave no lane and kind of a card on the belt, and no kind of a queued issue or card with no GitHub issue.
+t_lanessnap() {
+  kindsqueue
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", id: "c20261101T000050-p-0", card: null},
+    {title: "Land branch b", body: "Land it.", label: "Branch: b", time: "2026-11-01T00:00:01Z", id: "c20261101T000100-p-0", card: null},
+    {title: "Land branch b", body: "Land it again.", label: "Branch: b", time: "2026-11-01T00:00:02Z", id: "c20261101T000101-p-0", card: null}]}' > "$ST/testactions/cards.json"
+  ctlset '.cap = 2 | .lanes = [[], ["test"]]'
+  lanepick '[1]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  # The picked line names the entry it was picked from, which the snapshot reads below.
+  [ "$(pickline 'entry')" = '{"entry":"c20261101T000050-p-0"}' ] || fail "the Tests page card's picked line: $(pickline 'entry, title')"
+  local out
+  # A main-red fix no lane started (Card 1, open, held): the pick starts it ahead of the queue once a lane is free, so
+  # the snapshot lists it (queue.red) for the Rules tab's lanes. One whose card is on the belt is not listed; one whose
+  # card was given back (retried: no line of it is left) is. Bug it catches: that one emptied the whole list.
+  jq -cn --arg c "$(st 'select(.step == "picked") | .card' | tail -n 1)" '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]},
+    {sha: "2222222222222222222222222222222222222222", cases: [{case: "y.test.sh: t_y", file: "y.test.sh"}], card: $c},
+    {sha: "3333333333333333333333333333333333333333", cases: [{case: "z.test.sh: t_z", file: "z.test.sh"}], card: "c20261101T000000-p-0"}]}' > "$ST/mainred.json"
+  out=$(loop snapshot --fresh) || fail "no snapshot"
+  [ "$(jq -c '.queue.red' <<<"$out")" = '[{"title":"Main is red: x.test.sh: t_x","sha":"1111111111111111111111111111111111111111"},{"title":"Main is red: z.test.sh: t_z","sha":"3333333333333333333333333333333333333333"}]' ] || fail "the snapshot's main-red fixes queued: $(jq -c '.queue.red' <<<"$out")"
+  [ "$(jq -c '[.belt[] | [.lane, .cardKind]], [.queue.order[] | [.issue, .cardKind]], [.queue.cards[] | [.title, .cardKind]]' <<<"$out" | jq -sc .)" \
+    = '[[[2,"test"]],[[5,"issue"],[6,"test"],[7,"release"]],[["Land branch b","hand"],["Land branch b","hand"]]]' ] \
+    || fail "the snapshot's lanes and kinds: belt $(jq -c '.belt' <<<"$out") queue $(jq -c '.queue.order, .queue.cards' <<<"$out")"
+  # Bug it catches: a card with no GitHub issue picked after the kept snapshot joined its belt and stayed in its
+  # waiting cards (queue.cards) or main-red fixes (queue.red), so the Rules tab gave it a second lane. The first
+  # land-branch entry starts now under a new id, and the fix of x with a case more in its title (one failed on its
+  # commit after the build); the kept snapshot is read (its lock held: no build replaces it) with them. Bug it catches:
+  # by title, the fix of x stayed queued, and the second land-branch entry (the same title, not started) left.
+  local t lk now; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+  jq -cn --arg t "$now" '{card: "c20261101T000200-p-0", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Land branch b", noIssue: "Branch: b", entry: "c20261101T000100-p-0", lane: 1},
+    {card: "c20261101T000300-p-0", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Main is red: x.test.sh: t_x, x.test.sh: t_w", mainRed: "1111111111111111111111111111111111111111"}' >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot) || fail "the reader exited non-zero"
+  exec {lk}>&-
+  [ "$(jq -c '[(.recordsNow.started | length), [.queue.cards[].card], [.queue.red[].sha]]' <<<"$out")" = '[2,["c20261101T000101-p-0"],["3333333333333333333333333333333333333333"]]' ] \
+    || fail "the kept snapshot with the land-branch card and the fix of x started since: started $(jq -c '.recordsNow.started' <<<"$out") queue $(jq -c '.queue.cards, .queue.red' <<<"$out")"
+  loop snapshot --fresh > /dev/null || fail "the snapshot after the read exited non-zero"
+}
+
+# The main-red fix card goes ahead of the queue only on a lane that runs main-red fixes.
+t_lanesred() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
+  ctlset '.cap = 2 | .lanes = [["issue"], ["red"]]'
+  lanepick '[2]' > /dev/null && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":1}' ] || fail "Card 1 (issues) free with main red: $(pickline 'issue, lane, mainRed') $(cat "$T/$CASE/err")"
+  lanepick '[1]' > /dev/null && [ "$(pickline 'lane, cardKind, red: (.mainRed != null)')" = '{"lane":2,"cardKind":"red","red":true}' ] \
+    || fail "Card 2 (main-red fixes) free: $(pickline 'issue, lane, cardKind, mainRed') $(cat "$T/$CASE/err")"
+}
+
+# A card picked on <lane> of <issue>, as the loop's pick writes its line, in the card records or <file>.
+heldline() { # <card> <issue> <lane> [<file>]
+  jq -cn --arg c "$1" --argjson n "$2" --argjson l "$3" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "on the belt", lane: $l}' >> "${4:-$ST/cards.jsonl}"
+}
+# The loop's pick turn (turnpick(), lib/run.sh, with run()'s variables as t_locklimit sets them; cardrun() only says
+# what it starts) below the cap 2: cA, of #9, holds Card 1 and waits on #5 (urgent: the urgent pick takes only a
+# retried issue, and #5's earlier card was retried). The lanes are <lanes>, else Card 1 GitHub issues and Card 2 test
+# fixes. The same-file check's model is LANECMD, else a command that keeps the prompt and answers NONE. With LANDING
+# set, cC, of #8, holds Card 2 and lands: offcap() leaves it out of the cap's count (building), not out of mine.
+laneturn() { # <urgent> [<lanes>]
+  local a b='' m lanes=${2:-'[["issue"], ["test"]]'}
+  ctlset ".cap = 2 | .lanes = $lanes"; heldline cA 9 1; heldline c20261101T000000-p-5 5 1 "$ST/retried.jsonl"
+  sleep 60 & a=$! # sleep: a live process stands in for cA (lanestaken() asks kill -0); it is killed, not waited on
+  m="['$a']='cA 9'"
+  if [ -n "${LANDING:-}" ]; then
+    heldline cC 8 2; mkdir -p "$T/$CASE/cards" && echo land > "$T/$CASE/cards/cC.nocap"
+    sleep 60 & b=$! # sleep: a live process stands in for cC, as for cA
+    m+=" ['$b']='cC 8'"
+  fi
+  fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-"cat > \"$T/$CASE/asked\"; echo NONE"}; cardrun() { echo "started: $2"; }
+    asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    declare -A mine=('"$m"'); turnpick; wait'
+  kill "$a" $b 2>/dev/null
+}
+# Bugs it catches: the turn gave the lanes its cards hold to its pick below the cap and to nothing else. The urgent
+# pick started the plain #5 while only the test lane was free, and the same-file check judged #5, the oldest, not the
+# flaky-test #6 the free lane starts, which the pick then started unjudged. With lend on, the urgent pick saw only
+# the urgent #5 queued, so Card 2 lent itself to #5 while #6, a test fix, was queued. The turn starts #6 on Card 2,
+# judged.
+t_lanesturn() {
+  kindsqueue; ctlset '.laneLend = true'; laneturn '[5]'
+  [ "$(cat "$T/$CASE/run.out")" = 'started: 6' ] && [ "$(pickline 'issue, lane')" = '{"issue":6,"lane":2}' ] \
+    || fail "Card 1 (issues) held by cA waiting on #5, Card 2 (test fixes) free: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane')"
+  grep -q '^#6 Flaky test' "$T/$CASE/asked" && ! grep -q '^#5 ' "$T/$CASE/asked" || fail "the same-file check did not judge #6 alone: $(cat "$T/$CASE/asked" 2>&1)"
+}
+# Bug it catches: an urgent card no free lane runs never started while the free lanes had nothing to start, and the
+# card that waits on it waited for ever. With only #5 queued, the turn starts #5 past the lanes, on none.
+t_lanesurgent() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  laneturn '[5]'
+  [ "$(cat "$T/$CASE/run.out")" = 'started: 5' ] && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":null}' ] \
+    || fail "cA waits on #5, no other card queued, Card 2 (test fixes) free: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane')"
+}
+# Bug it catches: a card gave up its lane when it began to land, so the turn gave the lane to a second card, and a
+# landing that failed (main moved) sent the first back to work (caphold(), lib/cardland.sh) on it too: two cards named
+# Card 2. cA holds Card 1 (test fixes, none queued) and cC lands on Card 2 (GitHub issues): the queued #5 waits.
+t_lanesheld() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  LANDING=1 laneturn '' '[["test"], ["issue"]]'
+  ! grep -q '^started:' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue' | tr '\n' ' ')" = '9 8 ' ] \
+    || fail "cC lands on Card 2 (issues), cA on Card 1 (test fixes), #5 queued: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane')"
+}
+# Bug it catches: the lanes changed while the same-file check's model judged the issue the free lane starts, and the
+# pick after it read the new order and started an issue the check never judged. The model turns Card 2's order round
+# (test fixes, then GitHub issues, to GitHub issues first) before it answers: the check judged the flaky-test #6, and
+# the plain #5 would start unjudged. Nothing starts this turn.
+t_laneschanged() {
+  kindsqueue
+  LANECMD="cat > /dev/null; jq -c '.lanes = [[\"issue\"], [\"issue\", \"test\"]]' \"$ST/control.json\" > \"$ST/control.new\" && mv \"$ST/control.new\" \"$ST/control.json\"; echo NONE" \
+    laneturn '' '[["issue"], ["test", "issue"]]'
+  [ "$(jq -c '.lanes[1]' "$ST/control.json")" = '["issue","test"]' ] || fail "the model's command did not change the lanes: $(jq -c .lanes "$ST/control.json")"
+  ! grep -q '^started:' "$T/$CASE/run.out" && [ "$(st 'select(.step == "picked") | .issue')" = 9 ] && grep -q 'the lanes changed after the same-file check' "$T/$CASE/run.out" \
+    || fail "the lanes turned round during the check of #6: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane')"
+}
+# Bug it catches: the same-file check, outside the records' lock, gave back a blocked Tests page card due for its retry
+# (retry() rewrites the card records) as it read the kinds queued for a free lane: a line another card added between
+# the copy and the rewrite was lost. The check leaves the records as they were; the pick, under the lock, gives it back.
+t_lanesprobe() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  local before c=c20261101T000100-p-0
+  ctlset '.cap = 2 | .lanes = [[], ["test"]]'; heldline cA 9 1; heldline "$c" 0 2
+  jq -c --arg c "$c" 'if .card == $c then .testFile = "f.test.sh" else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv "$ST/cards.new" "$ST/cards.jsonl" || fail "the picked line could not be written"
+  jq -cn --arg c "$c" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "tests: failed"}' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$c" '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", card: $c}]}' > "$ST/testactions/cards.json"
+  before=$(cat "$ST/cards.jsonl")
+  LANESHELD='[1]' lanefn overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
+  [ "$(cat "$ST/cards.jsonl")" = "$before" ] || fail "the same-file check (Card 2 for test fixes free, $c blocked) changed the card records: $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/err")"
+  LANESHELD='[1]' lanefn lockedfor pick pick '' '' "$(cat "$STUB/issues.json")" > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  ! grep -q "\"card\":\"$c\"" "$ST/cards.jsonl" && [ "$(pickline 'lane, testFile')" = '{"lane":2,"testFile":"f.test.sh"}' ] \
+    || fail "the pick under the lock did not give $c back and start it on Card 2: $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/err")"
+}
+# Bug it catches: the same-file check, which gives back no card, read the queue with no test fix in it, while the pick
+# under the lock gave back a Tests page card due for its retry and so read one. Card 2 (test fixes, then GitHub issues)
+# then went to the test card, Card 3 started the release fix #7, and the check had judged the plain #5. The check now
+# reads the card due for its retry as given back: Card 2 starts it, and the check judges #7, the issue the pick starts.
+t_lanesretry() {
+  setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 7 2026-03-01 | jq -c '.body = "Fix it.\n\nRelease fix: 1.2.0"'))"; : > "$ST/cards.jsonl"
+  local c=c20261101T000100-p-0
+  ctlset '.cap = 3 | .lanes = [["issue"], ["test", "issue"], ["release"]]'; heldline cA 9 1; heldline "$c" 0 2
+  jq -cn --arg c "$c" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "tests: failed"}' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$c" '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", id: $c, card: $c}]}' > "$ST/testactions/cards.json"
+  CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
+  grep -q '^#7 ' "$T/$CASE/asked" && ! grep -q '^#5 ' "$T/$CASE/asked" \
+    || fail "Card 1 held, $c due for its retry: the same-file check did not judge #7 alone: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
+}
+# Bugs it catches: a run limited by --only read the kinds queued from the whole queue, the main-red fix and the Tests
+# page cards it cannot start too. With both lanes for test fixes, then main-red fixes, and lend on, the flaky-test #6
+# outside --only 5 and a main-red fix kept both lanes for them, and #5 never started. The urgent pick of such a run
+# reads the queue of --only too (LANEONLY), not the whole queue.
+t_lanesonly() {
+  setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"'))"; : > "$ST/cards.jsonl"
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
+  ctlset '.cap = 2 | .laneLend = true | .lanes = [["test", "red"], ["test", "red"]]'
+  # ONLY is set after the engine's files are sourced (in the helpers lanefn calls): they set it '' (lib/paths.sh).
+  local q
+  onlyqueue() { ONLY='[5]' LANEMODE='' LANEONLY='[5]' lanequeue "$@"; }
+  onlypick() { ONLY='[5]' LANESHELD='[]' pick "$@"; }
+  q=$(lanefn onlyqueue "$(cat "$ST/control.json")" '[]' "$(cat "$STUB/issues.json")" '')
+  [ "$(head -n 1 <<<"$q" | jq -c '.of.issue')" = 1 ] || fail "the urgent pick of --only 5 (LANEONLY [5]): the plan and the issues, $q: $(cat "$T/$CASE/err")"
+  lanefn onlypick '' '' "$(cat "$STUB/issues.json")" > /dev/null && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":1}' ] \
+    || fail "--only 5 with #6 and a main-red fix outside it: $(pickline 'issue, lane') $(cat "$T/$CASE/err")"
+}

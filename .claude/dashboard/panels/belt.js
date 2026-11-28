@@ -2,7 +2,8 @@
 // On the belt: each card being built and where it is. Its part: {cards, cap, building (the loop's count now
 // while a snapshot is behind the card records, else null), behind ([{repo, at}]: ctx.behind)}; a card is {repo, card,
 // issue, title, url, parent, step, review, of, stepAt, landed, model, tokens, usd, reading, atEnd, live ({turns, lastOutputAt,
-// action} | null), reviews, track, start, pickedAt, priorSec, earlier, totalSec, fromRecords}, as `conveyor.sh snapshot` gives its
+// action} | null), reviews, track, start, pickedAt, priorSec, earlier, totalSec, fromRecords, lane (the card at once it
+// started on, 1 for Card 1, else null), cardKind (its kind: lib/cardlanes.sh)}, as `conveyor.sh snapshot` gives its
 // belt (fromRecords: a card started since the kept snapshot, from the card records, with no track or cost yet). track is the six steps Build, Review, Fix,
 // Test, Land, Push, each done, now, skipped, failed or todo with its measured seconds, the step in progress (at, label,
 // since), reason (why Push failed), files and tests (a running test run's {run, of} and {done, of, failed}) and detail (every recorded step, shown on demand).
@@ -12,6 +13,9 @@
 // same element from one refresh to the next, so only what changed is redrawn.
 (function () {
   const BEAT_MS = 4000;  // the step in progress beats once in this long, with motion on
+  // The kinds of card a lane runs, by the id its picked line names (cardKind), as the Rules tab's lanes name them
+  // (parts/rules-lanes.js).
+  const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // A count of tokens: 950, 412k, 1.3M.
@@ -153,9 +157,16 @@
         // Each part of the row is drawn again only when what it shows changed (its key, kept on the node).
         const redo = (node, key) => { const k = JSON.stringify(key); if (node.key === k && !again) return false; node.key = k; return true; };
         const what = doing(c, ctx);
-        if (redo(head, [c.repo, c.card, c.issue, c.name, c.url, c.title, c.parent, c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier, what, Boolean(c.track && c.track.reason)])) {
+        if (redo(head, [c.repo, c.card, c.issue, c.name, c.url, c.title, c.parent, c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier, what, Boolean(c.track && c.track.reason), c.lane, c.cardKind])) {
           head.replaceChildren(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));
           if (typeof c.parent === 'number' && c.parent > 0) head.append(h('span', 'parent', `↳ #${c.parent}`));
+          // The lane it started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named
+          // on hover and to a screen reader: never the colour alone.
+          if (Number.isInteger(c.lane) && c.lane >= 1) {
+            const k = Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue', lc = ctx.chip(`Card ${c.lane}`, 'quiet');
+            lc.classList.add('lane-chip', `lk-${k}`); lc.title = LANE_KINDS[k]; lc.setAttribute('aria-label', `Card ${c.lane}: ${LANE_KINDS[k]}`);
+            head.append(lc);
+          }
           const [said, why] = [].concat(what), pill = ctx.chip(said, c.track && c.track.reason ? 'bad' : 'info');
           if (why) ctx.tip(pill, why);
           head.append(times(c, ctx), pill);

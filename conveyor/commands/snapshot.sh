@@ -191,8 +191,12 @@ snapprint() {
   now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0))
   printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$rn"
   # A card started since joins the belt (recordsNow's started) and its issue leaves the queue's lists, so it is not
-  # shown in Queue and on the belt at once. Its issue leaves the held issues (open.held), and the count of the split it
-  # was held in goes to the belt's (open.split, the Board's held total), as a build lists no issue on the belt as held.
+  # shown in Queue and on the belt at once. One with no GitHub issue leaves the waiting cards (queue.cards: the entry
+  # its picked line names, or its id among an entry's pins) and the main-red fix cards (queue.red: the commit its
+  # picked line names), so the Rules tab's lanes do not give it a second lane. Neither goes by title: a fix's title
+  # grows with the cases that fail on its commit before the pick, and two entries can share one. Its issue leaves the held issues
+  # (open.held), and the count of the split it was held in goes to the belt's (open.split, the Board's held total), as
+  # a build lists no issue on the belt as held.
   # A card of its issue in Needs you (needsYou waiting and blocked, but for the push item, which names a landing not
   # pushed) leaves it when the records now hold it neither blocked nor waiting (recordsNow): retry took its lines out.
   # One the records still hold stays: a land-branch card can start beside a blocked card of its issue (pickbranch(),
@@ -217,8 +221,11 @@ snapprint() {
         then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + {fromRecords: true}]
         else . end'
   [[ $r != *'"started":[{'* ]] || jf+=' | [$r.started[].issue | numbers | select(. > 0)] as $n
-      | .belt = (.belt // []) + $r.started
+      | .belt = (.belt // []) + ($r.started | map(del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
+      | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
+      | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))
+      | (.queue | objects | .red | arrays) |= map(select(.sha | IN($zs[]) | not))
       | (.open | objects | select(.held | type == "array")) |= ([.held[] | select(.issue | IN($n[]))] as $g
           | .held -= $g
           | ($g | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you
@@ -248,7 +255,9 @@ snapprint() {
 # for one loop.json's cards still name, in either list: running counts it until the loop's next turn; started,
 # each card picked since that the kept belt does not hold, with no closing line since and still in the records, as a
 # belt card {card, issue, name, title, step (from its last step line, as rows.jq names it, roughly), stepAt, landed
-# false, fromRecords true: it is in no full build yet, so it has no track, model or cost}; lines, each card with a line
+# false, fromRecords true: it is in no full build yet, so it has no track, model or cost; lane and cardKind: those its
+# picked line names, else null (lib/cardlanes.sh), so the Board's belt shows its lane at once; mainRed and entry: the
+# main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; lines, each card with a line
 # since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck()). Nothing is
 # printed when the pack names no owner. A line since is one stamped at <snapshotAt> or later, or a card's line past
 # that card's count in <counts> (KEPTREAD, snapkeep): a line stamped before the build began that waited for the
@@ -297,7 +306,9 @@ recordsnow() { # <snapshotAt> [<counts>]
          started: (([$s.belt | arrays | .[] | objects | .card | strings] | INDEX(.)) as $onbelt
            | [$new | group_by(.card)[] | select(any(.step == "picked") and $have[.[0].card] != null and $onbelt[.[0].card] == null and $ended[.[0].card] == null)
              | (map(select(.step | IN("brief", "build", "fix", "rebase", "review", "test"))) | last) as $l
-             | {card: .[0].card, issue: (map(select(.step == "picked")) | last | .issue), name: $names[.[0].card], title: $titles[.[0].card],
+             | (map(select(.step == "picked")) | last) as $p
+             | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], title: $titles[.[0].card], lane: ($p.lane // null), cardKind: ($p.cardKind // null),
+                mainRed: ($p.mainRed // null), entry: ($p.entry // null),
                 step: (if $l == null then "brief" elif $l.step == "brief" then "build" elif $l.step | IN("build", "fix", "rebase") then "review"
                   elif $l.step == "test" then (if $l.result == "fail" then "fix" else "landing" end)
                   elif $l.result == "GO" then "tests" elif $l.result == "NO-GO" then "fix" else "review" end),

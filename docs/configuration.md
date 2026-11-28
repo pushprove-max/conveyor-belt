@@ -994,6 +994,8 @@ the models of each seat (a seat is the builder, the reviewer or the judge), the 
 accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Every value is a setting:
 
 - the number of cards at once (`conveyor.sh control cap`, or Cards at once on the Rules tab),
+- the lanes: the kinds of card that each card at once can start, and in which order (`conveyor.sh control lanes`, or
+  Lanes on the Rules tab; [Lanes](#lanes)),
 - the usage at which no new card starts,
 - the builder, reviewer and judge, each a CLI, a model and an effort, and the ones an issue has of its own ([Settings
   for one card](#settings-for-one-card)),
@@ -1012,6 +1014,40 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or
 pushed, does not count.
+
+### Lanes
+
+When the cards at once are more than one, each card at once is a lane. The lanes are Card 1, Card 2 and so on. A lane
+can name the kinds of card that it can start. A lane that names no kind is open, and it starts every kind. With no
+lanes set, every lane is open.
+
+The kinds are GitHub issues (`issue`), review follow-ups (`followup`: follow-up cards with no GitHub issue; a follow-up
+that is a GitHub issue is a GitHub issue), test fixes (`test`: Tests page cards and
+flaky-test issues), main-red fixes (`red`), release fixes (`release`: a card with a `Release fix: <version>` line), hand
+branches (`hand`: land-branch cards) and self-heals batches (`heal`). A card of two kinds counts as the last kind of
+this list that it is.
+
+The kinds of a lane have an order, and the first kind starts first. A free lane starts the first card in the queue of
+its first kind. When the queue has no card of that kind, the lane starts a card of its second kind, and so on. Cards of
+one kind start in the order of the queue. An open lane starts the next card in the queue. When a card can start on two
+free lanes, it starts on a lane that names its kind before an open lane.
+
+While the queue has no card of its kinds, a lane with kinds stays free for them. Thus a test fix starts at once when it
+comes. With `conveyor.sh control lanes lend on` (Lends itself to any card, on the Rules tab), such a lane starts the
+next card of any kind. Then a test fix can wait until that card ends. `conveyor.sh control lanes lend off` sets the
+default again.
+
+A card keeps its lane until it ends. A change of the lanes applies to the next card that a lane starts. A card that
+lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
+on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs
+its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
+at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
+keeps at most 8 lanes, and a lane after the 8th is open. With one card at once, the one lane is open.
+
+`conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
+their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for
+test fixes and main-red fixes, test fixes first. The Rules tab shows the queue as it goes through the lanes, and each
+card on the belt shows its lane ("Card 2") in the colour of its kind.
 
 Setup writes the control record of a new project. In it, new issues start held, and each issue that is open at setup
 is held. Thus Conveyor builds no issue until you release it. Without this, the first loop would queue and build the

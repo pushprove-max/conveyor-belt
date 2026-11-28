@@ -25,6 +25,19 @@ def setup_at_ok(x):
             and all(c in digits for c in x[:4] + x[5:7] + x[8:10]) and all(c in digits + ':' for c in x[11:19]))
 
 
+LANE_KINDS = ('issue', 'followup', 'test', 'red', 'release', 'hand', 'heal')  # LANEKINDS, conveyor/lib/control.sh
+
+
+def lanes_ok(x):
+    """Whether x is the JSON text of control lanes: at most 8 lanes (LANESMAX), each a list of kinds with none twice."""
+    try:
+        lanes = globals()['json'].loads(x)  # the server's import: this part runs in its namespace
+    except ValueError:
+        return False
+    return (isinstance(lanes, list) and len(lanes) <= 8
+            and all(isinstance(lane, list) and all(isinstance(k, str) and k in LANE_KINDS for k in lane) and len(set(lane)) == len(lane) for lane in lanes))
+
+
 def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
@@ -39,6 +52,8 @@ def control_ok(body):
         return n == 0
     if a == 'cap':
         return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
+    if a == 'lanes':  # what kinds each card at once may run (control lanes <json array>), or a lane's lend (control lanes lend on|off)
+        return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0]))
     if a == 'guard':
         return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'atonce':  # the test files a parallel release suite runs at once

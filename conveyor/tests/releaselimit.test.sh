@@ -240,9 +240,13 @@ t_rellimitstop() {
 # Bug (#1711): while release 1.1.0 waited on its fix #21, the pick left #5 alone, but the snapshot listed #5 as queued
 # with no reason, so the Board, /units and `foreman status` did not say why it was not built. The snapshot gives #5
 # release "1.1.0" in order and next (#21, the release's own fix, none), and `foreman status` says it waits for the
-# release. Once `release-run stop` ends the wait, no issue has release, and the status no longer says so.
+# release. Once `release-run stop` ends the wait, no issue has release, and the status no longer says so. A card with no
+# GitHub issue that is not the release's gets release too (queue.cards): the Rules tab's lanes leave it out of the queue
+# while the pick does (#1839).
 t_rellimitsnap() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 21 OPEN))"
+  mkdir -p "$ST/testactions" && jq -n '{cards: [{file: null, label: "Card", labels: [], parent: null, title: "ordinary card", body: "Do it.", time: "2026-11-19T11:00:00Z",
+    id: "c20261119T110300-p-0", card: null, held: false}]}' > "$ST/testactions/cards.json" || fail "the card fixture could not be written"
   rlrun .
   local snap=$T/$CASE/snap.json got out state
   mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "the host file could not be written"
@@ -250,6 +254,8 @@ t_rellimitsnap() {
     if [ "$state" = stopped ]; then out=$(loop release-run stop 2>&1) || fail "release-run stop failed: $out"; fi
     loop snapshot --fresh > "$snap" || fail "the snapshot failed with release 1.1.0 $state"
     got=$(jq -c '[.queue.order, .queue.next] | map(map([.issue, .release]) | sort)' "$snap")
+    [ "$(jq -c '.queue.cards | map([.title, .release])' "$snap")" = "$([ "$state" = waiting ] && echo '[["ordinary card","1.1.0"]]' || echo '[["ordinary card",null]]')" ] \
+      || fail "release 1.1.0 $state: the card with no GitHub issue that is not the release's: $(jq -c '.queue.cards' "$snap")"
     out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1)
     if [ "$state" = waiting ]; then
       [ "$got" = '[[[5,"1.1.0"],[21,null]],[[5,"1.1.0"],[21,null]]]' ] || fail "release 1.1.0 waits on fix #21: the snapshot's queue (order, next) does not say #5 alone waits for it: $got"

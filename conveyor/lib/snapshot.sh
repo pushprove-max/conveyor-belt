@@ -66,8 +66,9 @@
 #   yet", never $0; atEnd is true when, in that time, the running Claude session's answers all report usage 0 (a route
 #   that streams none): "cost shown when the step ends". live is {turns, lastOutputAt, action, at} of the running step (at: when its live record began; for a
 #   card waiting for main to change, mainred.sh mainwait(), when that wait began), or null. beyond: why it took a slot beyond the
-#   project's cap ("main is red": a main-red fix, redfix() or pick.sh redtests()), null once it has landed or when it took none. reviews and
-#   track are as below.
+#   project's cap ("main is red": a main-red fix, redfix() or pick.sh redtests()), null once it has landed or when it took none. lane: the
+#   lane (card at once) its picked line names, 1 for Card 1 (lib/cardlanes.sh), null once it has landed or when it took none;
+#   cardKind: its kind as that line names it (cardkind()), else null. reviews and track are as below.
 # reviews (of a belt card and of a landed one): its finished reviews in order: round, verdict (GO, NO-GO, or none),
 #   counts (the findings by level; null for a review recorded before they were counted), sec, fixed (a fix round
 #   followed it), and judge, what the judge (judged()) made of it: {ran: true, accepted, declined, outside (how many findings of
@@ -117,7 +118,8 @@
 #   the open issues it waits on, in order too, so it keeps its dependency tag; release: the version of the release it
 #   waits for, while the release limit (rellimit(), lib/pick.sh) keeps it off the belt, in order too); and, from the
 #   control record, order (every issue pick would take, in its order, as next names them with room, and created: its
-#   createdAt, areas: its area: labels, so the Rules tab can say what a Never build label would skip), holding (issue, title, priority, followup, retried, created: the issues the record holds; the Board
+#   createdAt, areas: its area: labels, so the Rules tab can say what a Never build label would skip, cardKind: its kind,
+#   so the Rules tab's lanes can show where it would start, cardkind(), lib/cardlanes.sh), holding (issue, title, priority, followup, retried, created: the issues the record holds; the Board
 #   places one released before the snapshot catches up by them, as pick sorts; waitsFor: the open issues it waits on, [] for
 #   none) and skipped (issue, title, rule: those its rules exclude; rule is the area
 #   label never built, "follow-ups", or the priority); and waiting (every open issue with no card that waits on
@@ -133,9 +135,12 @@
 #   Each issue of the queue, and each card of belt and needsYou.blocked, that is a GitHub sub-issue of a parent
 #   (openissues()) also has umbrella: that parent's number.
 #   cards: every card with no GitHub issue that waits to be picked (TCQUEUE), in record order (pick takes a card pinned by `control order` first, testpick()): {card: its
-#   id, title, kind: the name the Board shows it by, priority, created: when it was filed, held, waitsFor: issue numbers,
-#   "owner/repo#N" and card ids, rule: the area label never built or "follow-ups" that skips it, else null}. null when
-#   their record is missing or cannot be read. Given with or without the open issues.
+#   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
+#   "owner/repo#N" and card ids, rule: the area label never built or "follow-ups" that skips it, else null; release: as
+#   on an issue, while the release limit keeps the card off the belt}. null when their record is missing or cannot be
+#   read. Given with or without the open issues.
+#   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
+#   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
 # open: every open issue and where it is (issues: each with its labels), below at open; umbrellas: each open parent
 #   (an issue with GitHub sub-issues) as one entry {issue, title, parts, done, all, inFlight, closed}; null when gh cannot list the issues.
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
@@ -829,7 +834,7 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $shuts; $fu; $rules; $prio):
     | (if $iss == null then null else [$iss[].number] end) as $open | (([($iss // [])[].far // {}] + [$cf // {}]) | add) as $far
     | def ended($d): ((first($e[] | . as $x | select($d | IN($x.id, $x.card, ($x.was // [])[]))) | .card) // $d) as $k | $ended[$k] != null;
     [$e[] | select(.card == null or $have[.card] == null) | (.labels // [$prio[-1]]) as $l
-      | {card: .id, title: (.title // "")[0:200], kind: (.label // (if .file != null then "Tests page" else "Card" end)),
+      | {card: .id, title: (.title // "")[0:200], kind: (.label // (if .file != null then "Tests page" else "Card" end)), cardKind: cardkind($fu),
          priority: level($l; $prio), created: .time, held: (.held == true), file: ((.file | strings) // null),
          pins: ([.id, .card, (.was // [])[] | strings] + [.parent | numbers | . as $p | ., (($iss // [])[]
            | (select(any((.parts // [])[]; .number == $p)) | .number), (select(.number == $p) | .umbrella | numbers))] | unique),
@@ -965,12 +970,12 @@ snapshot() (
     # out until the release is out or stopped. Off, or a limit or release record that does not read: no issue gets it.
     rw=null
     if rl=$(DRYPICK=1 rellimit "$issues" 2>/dev/null) && [ -n "$rl" ]; then
-      rw=$(jq -ce --slurpfile r "$CARDS/release/run.json" '{issues, version: ($r[0].version | strings)}' <<<"$rl" 2>/dev/null) || rw=null
+      rw=$(jq -ce --slurpfile r "$CARDS/release/run.json" '{issues, cards: (.cards // []), version: ($r[0].version | strings)}' <<<"$rl" 2>/dev/null) || rw=null
     fi
     # shellcheck disable=SC2016 # jq text, not shell
     relwait='def relwait: if $rw != null and (.issue | IN($rw.issues[]) | not) then .release = $rw.version else . end;'
-    queue=$(jq -c --arg area "$AREA" --argjson rw "$rw" "$relwait"'map({issue: .number, title: (.title // "")[0:200], priority: .p, followup: (.later | not), retried: .again, created: .createdAt,
-          areas: ([.labels[].name | select(startswith($area))] | sort), hold, rule, waits, before, forced})
+    queue=$(jq -c --arg area "$AREA" --argjson rw "$rw" --arg fu "$FOLLOWUP" "$CARDKIND$relwait"'map({issue: .number, title: (.title // "")[0:200], priority: .p, followup: (.later | not), retried: .again, created: .createdAt,
+          areas: ([.labels[].name | select(startswith($area))] | sort), cardKind: cardkind($fu), hold, rule, waits, before, forced})
         | {order: map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not)) | (if .forced then .waitsFor = .waits else del(.forced) end) | del(.hold, .rule, .waits, .before) | relwait),
            holding: map(select(.hold) | .waitsFor = .waits | del(.hold, .rule, .waits, .areas, .before, .forced)),
            skipped: map(select(.rule != null) | {issue, title, rule}),
@@ -1092,7 +1097,7 @@ snapshot() (
   ft=$({ tail -n 1 "$FULLTEST" 2>/dev/null || :; } | jq -cs --arg ft "$ft" --slurpfile r <(printf '%s' "$fr") '$r[0] as $r | {command: ($ft != ""),
       why: (if $ft == "" then "the pack names no full test suite (test.full)" else null end), running: $r, last: (map(objects) | last)}' 2>/dev/null) || ft=null
   # The whole-suite runs and main as the Release panel shows it (suites(), releasemain()).
-  su=$(suites) || su='[]'; rl=$(releasemain) || rl=null; dr=$(driftof "$d")
+  su=$(suites) || su='[]'; rl=$(releasemain) || rl=null; dr=$(driftof "$d"); rq=$(redqueued)
   packget foreman.waitWake ww 2>/dev/null && [[ $ww =~ ^[1-9][0-9]*$ ]] || ww=10
   packget push.landAs pla 2>/dev/null || pla=''
   packget push.prMerge ppm 2>/dev/null || ppm=''
@@ -1116,12 +1121,12 @@ snapshot() (
          tid: (try ([$e[] | select(.id | type == "string") | {key: .id, value: {card: (.card // null), all: ([.id, .card] + (.was // []) | map(strings))}}] | from_entries) catch {}),
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
-    --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
+    --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
-    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$INSIDE$TCQUEUE"'
+    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$INSIDE$CARDKIND$TCQUEUE"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;
     # The totals: the dollars of the steps that are priced, and how many are left out for having no price.
@@ -1494,11 +1499,13 @@ snapshot() (
          done: ({tokens: .x.tokens, usd} + gap + {reading: (.steps | any(.step != "test")), step: (.x.log | last | if .step == "start" then .of else null end)}),
          # The step that runs now after a stall (stalled, in the live record) has no line yet: its stall is counted here.
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
-         beyond: (if $landed then null else .x.beyond end)} + umbrella + times],
+         beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind} + umbrella + times],
        queue: {next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella) end),
-         cards: tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $shuts; $fu; $control.rules // {}; $prio)},
+         cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $shuts; $fu; $control.rules // {}; $prio)
+           | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end),
+         red: $rq},
        open: $openpart,
        control: $control,
        modelSettings: $settings,

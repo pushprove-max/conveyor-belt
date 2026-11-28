@@ -252,13 +252,13 @@ tcfree() { # <the record's cards json>
 # that id is or was, and no issue (#N) that is open and has not landed (waitsof(), as upnext() reads it), and that has none of
 # its labels set to never build (rules.never). A review follow-up's body names its parent card so, so it waits for its parent to land. Any size: no split
 # check reads it (card()). It is picked as its own id the first time, under a new id after that. Its picked line has
-# the action's title and its test file (testFile), which the Board shows it by. Beyond the cap (BEYOND, REDFILES: pick.sh redtests()), only a card about a file of REDFILES, its line saying why (beyond). Prints "<card> 0 false", `wait` when
-# the machine holds it back, nothing when no card waits. A card whose lines left the card records (`retry <card id>`,
+# the action's title and its test file (testFile), which the Board shows it by, and its entry's id (entry: the snapshot's queue.cards drops the entry a card started since the build took, commands/snapshot.sh). Beyond the cap (BEYOND, REDFILES: pick.sh redtests()), only a card about a file of REDFILES, its line saying why (beyond). Prints "<card> 0 false", `wait` when
+# the machine holds it back, nothing when no card waits. With the lanes (pick(), lib/cardlanes.sh) only a card of a kind a free lane starts (LANETAKE), its line naming its kind and lane (LANEOF); asked to look only (TCPROBE), the kind of each ready card, picking none. A card whose lines left the card records (`retry <card id>`,
 # lib/issues.sh, or a stop of the loop, lib/run.sh) is given back: its entry is picked again, the card it was added
 # to was, so the new card starts from its kept work (resumeplan(), lib/card.sh). First, a card blocked the first time
 # is given back so, with no one asked (TCRETRY on its blocked line); blocked again, it stays blocked, for the owner in
 # Needs you. Not one stopped for the owner's yes: that waits on the owner, not on a second try. With the records of
-# issue 0 unread, nothing is retried, and only a card not picked yet is picked. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked.
+# issue 0 unread, nothing is retried, nor when asked to look only (TCPROBE) outside the records' lock (LOCKHELD unset: overlap(), lib/pick.sh), as retry() rewrites the card records and a line another card adds meanwhile would be lost: that look reads each card due for its retry as given back, as the pick under the lock gives it back, so the same-file check judges the queue that pick reads; and only a card not picked yet is picked. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked.
 TCRETRY='retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner'
 # A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
 # landed, or it ended closed because main already did what it asks (closed(), lib/followups.sh: ALREADY-DONE), as umbrellas() reads
@@ -270,7 +270,7 @@ TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut
 # upnext() grows it (jq/upnext.jq), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
 # is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards.
 testpick() { # <the open issues json> [the first ready issue]
-  local lock rec i l card have h=1 old fuoff never open cards c far parts ord
+  local lock rec i k l card have h=1 old fuoff never open cards c far parts ord rl
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
@@ -289,29 +289,29 @@ testpick() { # <the open issues json> [the first ready issue]
     || { exec {lock}>&-; echo "conveyor: the issues of other repositories the Tests page's cards depend on could not be read; its cards wait" >&2; return 1; }
   cards=$(recs) || { exec {lock}>&-; return 1; }
   if [ "$h" = 1 ] && [ -z "${ONLY:-}" ]; then
-    while read -r old; do
-      RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2
-    done < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" 'input | fromjson as $r
+    mapfile -t rl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries) as $end
       | $r[] | select(.card != null and (.was // []) == []) | $end[.card] | select(. != null and .step == "blocked" and ((.reason // "") | startswith($yes) or startswith($lintyes) | not)) | .card')
-    have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0
+    if [ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2; done
+      [ ${#rl[@]} = 0 ] || have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0
+    elif [ ${#rl[@]} != 0 ]; then have=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${rl[@]}" <<<"$have") || h=0; fi
   fi
   # The cards of an issue that a `Depends on:` line names (a review follow-up's parent card): their lines are read too.
   while read -r old; do
     [ -z "$old" ] || have+=$'\n'$(stdb ask card "$old" 2>/dev/null)
   done < <(jq -r '.[] | (.body // "") | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[1-9][0-9]*(?![A-Za-z0-9_])")' <<<"$rec" | sort -u)
-  while read -r i; do
-    room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
+  while read -r i k; do
+    [ -z "${TCPROBE:-}" ] || { echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
     card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
     if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; then card=$(tcfree "$rec"); fi
     jq -c --argjson i "$i" --arg c "$card" '{cards: (.[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-      && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" '.[$i] | {title} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + if $b == "" then {} else {beyond: $b} end' <<<"$rec")") && append "$l" \
+      && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" '.[$i] | {title} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$l" \
       || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
     exec {lock}>&-; echo "$card 0 false"; return 0
   # The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB.
   done < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" --argjson only "${ONLY:-null}" --argjson rf "${REDFILES:-null}" --argjson rel "${RELONLY:-null}" --argjson fuoff "${fuoff:-false}" --argjson never "${never:-[]}" --argjson open "${open:-[]}" --argjson parts "$parts" \
     --slurpfile cards <(printf '%s' "$cards") --arg fu "$FOLLOWUP" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson ord "${ord:-[]}" --argjson first "${2:-null}" \
-    "$DEPS"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
+    "$DEPS$CARDKIND"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
     | ($l | map(.card | strings) | INDEX(.)) as $have | ($l | map(select('"$TADONE"') | .card) | INDEX(.)) as $landed
     | landed($cards) as $idone | ($cards | map(select(.followups))) as $fc
     | def withparts: . as $o | . + [$o[] | $parts[tostring] // [] | .[]] | unique;
@@ -323,7 +323,7 @@ testpick() { # <the open issues json> [the first ready issue]
       and ((.value.labels // []) | any(IN($never[])) | not)
       and (.value | [ups($fc; needs)[] | select(IN($open[]) and (IN($idone[]) | not))] == [])
       and (.value | [farneeds[] as $x | select(.far[$x].open != false) | $x] == [])
-      and all(.value.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])"); cardlanded(.)))] | map(.place = (.value as $e | [($e.id, $e.card, ($e.was // [])[] | strings), ($e.parent | numbers | . as $p | ., ($parts | to_entries[] | select(.value | index([$p])) | .key | tonumber)) | . as $x | $ord | index($x) | numbers] | min)) | (if $first == null then null else $ord | index($first) end) as $below | map(select($below == null or (.place != null and .place < $below))) | sort_by([.place == null, .place]) | .[].key')
+      and all(.value.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])"); cardlanded(.)))] | map(.place = (.value as $e | [($e.id, $e.card, ($e.was // [])[] | strings), ($e.parent | numbers | . as $p | ., ($parts | to_entries[] | select(.value | index([$p])) | .key | tonumber)) | . as $x | $ord | index($x) | numbers] | min)) | (if $first == null then null else $ord | index($first) end) as $below | map(select($below == null or (.place != null and .place < $below))) | sort_by([.place == null, .place]) | .[] | "\(.key) \(.value | cardkind($fu))"')
   exec {lock}>&-
 }
 # The cards given back of a card with no GitHub issue (its entry's was, testpick()), oldest first, one a line, whose

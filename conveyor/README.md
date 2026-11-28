@@ -26,6 +26,12 @@ under the cap, so waiting cards use up its space. Two picks go past a full cap: 
 each project that builds, reviews, tests or lands, and leaves out the waiting cards. `conveyor.sh foreman status`,
 `/units` and the Board give the count of cards against the cap.
 
+`conveyor.sh control lanes '<lanes>'` sets the kinds of card that each card at once can start (Lanes on the Rules tab;
+docs/configuration.md, Lanes): a JSON array with Card 1 first, each lane an array of kinds in their order, `[]` for an
+open lane. `conveyor.sh control lanes lend on|off` sets what a lane with kinds does while the queue has none of its
+kinds: it starts the next card of any kind (on), or it stays free for them (off, the default). A card that starts on a
+lane names its lane and its kind on its picked line.
+
 A review that fails (it ends with no clear verdict, reports no token usage, or its run fails), and a review that
 `conveyor.sh control stop` stops before its usage can be read, keeps its files in the card's folder under `kept/` in
 the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review also

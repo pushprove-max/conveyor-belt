@@ -75,8 +75,14 @@ ctlread() { # sets CTL_V to the control record, as ctl prints it
 }
 # A card id in the control record's order (`control order`, testpick(), lib/testaction.sh): c<date>T<time>-<project>-<issue>.
 CARDIDRE='^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$'
+# The kinds of card a lane may name (lanes, `control lanes`: lib/cardlanes.sh, cardkind()), and the most lanes the
+# record keeps: a lane past them is open.
+LANEKINDS='["issue","followup","test","red","release","hand","heal"]'
+LANESMAX=8
 ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit non-zero
-  jq -ce --argjson d "$CTL0" --arg cid "$CARDIDRE" '($d * .) | .rules = ($d.rules * .rules) | select((.mode | IN("run", "pause", "stop")) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
+  jq -ce --argjson d "$CTL0" --arg cid "$CARDIDRE" --argjson lk "$LANEKINDS" --argjson lm "$LANESMAX" '($d * .) | .rules = ($d.rules * .rules) | select((.mode | IN("run", "pause", "stop")) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
+      and (.lanes == null or (.lanes | type == "array" and length <= $lm and all(type == "array" and all(IN($lk[])) and length == (unique | length))))
+      and (.laneLend == null or (.laneLend | type == "boolean"))
       and (.guard == null or (.guard | type == "number" and . >= 1 and . <= 100))
       and (.held | type == "array" and all(type == "number"))
       and (.order | type == "array" and all(type == "number" or (type == "string" and test($cid))))
@@ -1259,7 +1265,7 @@ control() { # [action [arguments]]
   local c a=${1:-} f=. new x ag es bx sz top=0 p='' open=''
   c=$(ctl) || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [<issue | card id>...] | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | dep-guard <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [<issue | card id>...] | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | dep-guard <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1267,7 +1273,17 @@ control() { # [action [arguments]]
   case $a in
     '') [ $# = 0 ] || { bad; return; } ;;
     pause | resume | stop) [ $# = 0 ] || { bad; return; }; f='.mode = {pause: "pause", resume: "run", stop: "stop"}[$a] | if $a == "resume" then .signin = null else . end' ;;
-    cap) [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }; f='.cap = ($v[0] | if . == "off" then null else tonumber end)' ;;
+    # A lower cap drops the lanes past it, their kinds with them (cap off: past the seed's, CAP0); a higher one adds
+    # open lanes, as a lane the record does not list is open.
+    cap) [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }
+      f='.cap = ($v[0] | if . == "off" then null else tonumber end) | if .lanes then .lanes = .lanes[:(.cap // $c0)] else . end' ;;
+    # lanes: what kinds of card each card at once may start, Card 1 first, each lane's kinds in priority order ([]: open;
+    # lib/cardlanes.sh); `lanes lend on|off`: whether a lane none of whose kinds is queued starts any card meanwhile.
+    lanes) if [ "${1:-}" = lend ]; then [ $# = 2 ] && [[ $2 =~ ^(on|off)$ ]] || { bad; return; }; f='.laneLend = ($v[1] == "on")'
+      else [ $# = 1 ] || { bad; return; }
+        jq -se --argjson k "$LANEKINDS" --argjson m "$LANESMAX" 'length == 1 and (.[0] | type == "array" and length <= $m and all(type == "array" and all(type == "string" and IN($k[])) and length == (unique | length)))' <<<"$1" >/dev/null 2>&1 \
+          || { echo "conveyor: control lanes: \"$1\" is not a JSON array of at most $LANESMAX lanes, each an array of kinds with none twice, of $(jq -r 'join(", ")' <<<"$LANEKINDS"); nothing changed" >&2; return 2; }
+        f='.lanes = ($v[0] | fromjson)'; fi ;;
     guard) [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }; f='.guard = ($v[0] | if . == "off" then null else tonumber end)' ;;
     # atonce: the most test files a parallel release suite runs at once (suiteAtOnce; relatonce() caps it at the test slots).
     atonce) [ $# = 1 ] || { bad; return; }
@@ -1507,7 +1523,7 @@ control() { # [action [arguments]]
          else .start = "queue" | .startHeld[(.startHeld | length) - 1].to = $n end | if $v[1] == "filed" then .filing = null else . end' ;;
     *) bad; return ;;
   esac
-  new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
+  new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" --argjson c0 "$CAP0" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
   # The span a Queue of the hooks closed, and the issues opened since the mark it or `filing off` clears.
   [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" '(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s
     | ([$o[].number | select((. > $s.from and . <= $s.to) or ($c.filing != null and . > $c.filing))] - .startSeen) as $h

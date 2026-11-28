@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# The Rules tab's lanes send POST /control action lanes: the lanes as one JSON array (at most 8 lanes, each a list of
+# kinds with none twice), or lend on|off, each run as `conveyor.sh control lanes ...` on the host, which checks again
+# (t_lanesctl, conveyor/tests/cardlanes.test.sh).
+# Bug each case catches: a list the Board sends that the server refuses, or a shape that reaches the host's shell
+# unchecked or unquoted.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+PY=$XDG_DATA_HOME/conveyor/board-venv/bin/python3
+"$PY" -c 'import pyotp, segno, cryptography' || { echo "FAIL: the Board's virtualenv $PY lacks its packages: run conveyor.sh setup" >&2; exit 1; }
+"$PY" -I - "$HERE/.." <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import dashboard_server as ds
+
+passed = 0
+
+
+def check(case, ok, why=''):
+    global passed
+    if not ok:
+        print('FAIL [%s]: %s' % (case, why), file=sys.stderr)
+        sys.exit(1)
+    passed += 1
+
+
+ok = lambda args: ds.control_ok({'action': 'lanes', 'args': args, 'repo': 'project'})
+for args in (['[]'], ['[[],["test","red"]]'], ['[["issue"],["followup"],["test","red"],["release","hand","heal"]]'], ['lend', 'on'], ['lend', 'off']):
+    check('takes %s' % ' '.join(args), ok(args), args)
+for args in ([], ['lend'], ['lend', 'yes'], ['[["test","test"]]'], ['[["nope"]]'], ['[[],[],[],[],[],[],[],[],[]]'], ['{"a":1}'],
+             ['[[1]]'], ['[[]]; id'], ['[[]]', '[[]]'], ['not json']):
+    check('refuses %s' % ' '.join(map(str, args)), not ok(args), args)
+cmd = ds.control_script('lanes', ['[[],["test","red"]]'], '/m', '2026-11-20', '/r', 'u')
+check('runs control lanes, quoted', cmd.endswith(""" control lanes '[[],["test","red"]]'"""), cmd)
+print('dashboard-server-lanes: %d passed' % passed)
+EOF
