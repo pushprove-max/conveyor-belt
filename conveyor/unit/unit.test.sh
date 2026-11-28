@@ -17,11 +17,13 @@ unit() {
   echo $(((${EPOCHREALTIME/[.,]/} - s) / 1000)) > "$T/ms"
 }
 mkdir "$T/none"
+# The number of cases portable.unit.sh defines, so a case added there is expected to run, not read as a failure.
+cases=$(grep -c '^u_[A-Za-z0-9_]*() {' "$HERE/portable.unit.sh")
 
 # Bug: no unit layer: a check of one function's logic paid for a scratch repository and a card run. A change to
 # portable.sh runs its unit cases, all pass, and the whole run takes under a second.
 unit conveyor/lib/portable.sh
-grep -q '^unit: 2 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ "$(cat "$T/ms")" -lt 1000 ] \
+grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ "$(cat "$T/ms")" -lt 1000 ] \
   && echo "ok - a change to portable.sh runs its unit cases in $(cat "$T/ms") ms" \
   || no "unit.sh conveyor/lib/portable.sh: exit $(cat "$T/rc"), $(cat "$T/ms") ms: $(cat "$T/out")"
 
@@ -32,7 +34,7 @@ unit conveyor/lib/pack.sh
 
 # Bug: a change to a unit file alone runs none of its cases, so a broken case lands untested.
 unit conveyor/unit/portable.unit.sh
-grep -q '^unit: 2 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
   && echo "ok - a change to portable.unit.sh runs its unit cases" \
   || no "unit.sh conveyor/unit/portable.unit.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
 
