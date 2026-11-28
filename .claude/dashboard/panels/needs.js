@@ -189,11 +189,17 @@ window.DASH_APP.panel({
     // The reader's own reason (it names files and internal parts) on tap only.
     const why = { waiting: d.cards ? '' : d.cardsError, decisions: d.decisionsError };
 
+    // A card with no issue and no name from the snapshot (a Tests page card, a land-branch card) is named by its card
+    // id, as its actions name it; issueLink() alone would show "branch".
+    const cardLink = (c) => {
+      const unnamed = !(c.issue > 0) && !(typeof c.name === 'string' && c.name) && typeof c.card === 'string' && c.card;
+      return ctx.issueLink(unnamed ? { ...c, name: `card ${c.card}` } : c);
+    };
     const cardRow = (kind) => (c) => {
       const li = h('li', 'row');
       const head = h('div', 'row-main');
       const again = kind === 'blocked' && !c.push && isRetried(c);
-      head.append(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'), kind === 'waiting' ? ctx.chip('Waiting for your yes', 'warn')
+      head.append(cardLink(c), h('span', 'title', c.title || 'untitled'), kind === 'waiting' ? ctx.chip('Waiting for your yes', 'warn')
         : again ? ctx.chip('Retried, waiting for its turn', 'quiet') : kind === 'blocked' && hasNote(c) ? foremanChip() : ctx.chip('Blocked', 'bad'));
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));

@@ -101,3 +101,19 @@ for (const kind of ['waiting', 'blocked']) {
     assert.equal(w.document.activeElement, link(), 'the focus is on the new row\'s issue link');
   });
 }
+
+// Bug: a card with no issue (issue 0) and no name from the snapshot, such as a Tests page card, showed "branch" in its
+// row, so the owner saw its card id only after starting an action. Its row names it by its card id; a main-red fix
+// card keeps the name the snapshot gives it.
+test('Needs you: a waiting or blocked card with no issue and no name is named by its card id', () => {
+  const w = boot({ list: ['needs'] });
+  const d = full(), { waiting, blocked } = d.panels.needs.data.cards;
+  Object.assign(waiting[0], { issue: 0, url: null });
+  Object.assign(blocked[0], { issue: 0, url: null });
+  blocked.push({ ...blocked[0], card: 'c2-14', name: 'Main is red (0123456789ab)' });
+  deliver(w, d);
+  const label = (key) => panel(w, 'needs').querySelector(`li[data-key^="${key}"] .row-main .issue`).textContent;
+  assert.equal(label('waiting:c1-12'), 'card c1-12', 'the waiting Tests page card');
+  assert.equal(label('blocked:c2-13'), 'card c2-13', 'the blocked card with no issue');
+  assert.equal(label('blocked:c2-14'), 'Main is red (0123456789ab)', 'the main-red fix card keeps its name');
+});
