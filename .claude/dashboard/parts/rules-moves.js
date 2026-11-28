@@ -66,7 +66,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', pushbatch: 'Push after a combined test run', split: 'Split large issues', pick: 'Pick settings', healsdays: 'Self-heals expiry days', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Pick settings', healsdays: 'Self-heals expiry days', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
   // The five switches of Cards with no GitHub issue (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -167,13 +167,13 @@
       if (key === 'healsdays') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen
       if (key === 'cardusd' || key === 'issueusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
-      if (key === 'pushbatchtests') { r.rules[key] = o; return; } // linked or all
+      if (key === 'pushbatchtests' || key === 'teststep') { r.rules[key] = o; return; } // linked or all; on or solo
       if (key === 'serena') { r.rules[key] = o === 'off' ? [] : o.split(',').sort(); return; } // the roles, sorted as the record keeps them
       if (!isArea(key)) { r.rules[key] = o === 'on'; return; }
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'split', 'pick', 'healsdays', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -289,10 +289,31 @@
     box.append(btn('−', 'Lower', onDown, canDown, `${label}-down`), h('span', 'board-value', value), btn('+', 'Raise', onUp, canUp, `${label}-up`));
     return box;
   }
+  // The keys of control-defaults.json each row (by its rule) sets, a key of the record's rules as rules.<key>. The
+  // setup asks a row only when the record has one of its keys (an older engine's record lacks a newer rule). A row
+  // that sets no such key (Lanes, whose keys a record has only once set; the pack's Done without asking and Split
+  // limits; the machine's Reserved cores) names none. row() puts them on the row it draws, as its data-keys. Each key of
+  // control-defaults.json is on a row the Rules tab draws or in the setup's NOT_ASKED (rules-setup.js), which its test
+  // checks.
+  const R = (...ks) => ks.map((k) => `rules.${k}`);
+  const ROWKEYS = {
+    build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'],
+    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
+    teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
+    judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
+    'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'dep-guard': ['depGuard'],
+    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), cardusd: R('cardusd'), issueusd: R('issueusd'),
+    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
+    pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
+    testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
+    releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'), held: ['held'],
+    order: ['order'],
+  };
   // One rule: its name and what it does, then its control.
   function row(key, name, what, ...kids) {
     const h = S.ctx.h, el = h('div', 'rules-row'), head = h('div', 'rules-key'), ctlBox = h('div', 'rules-ctl');
     el.dataset.rule = key;
+    if (ROWKEYS[key] && ROWKEYS[key].length) el.dataset.keys = ROWKEYS[key].join(' ');
     head.append(h('span', 'board-label', name), h('span', 'rules-what', what));
     ctlBox.append(...kids.filter(Boolean));
     if (S.refused && S.refused.row === key) {

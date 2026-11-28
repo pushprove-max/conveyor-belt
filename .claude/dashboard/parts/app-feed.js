@@ -126,7 +126,7 @@
     return state;
   }
 
-  // ---- Customize: show or hide the panels of the tab in view, density, theme, time, date, restore ----
+  // ---- Customize: show or hide the panels of the tab in view, density, theme, time, date, open at start, restore ----
   function choice(name, values, current, pick) {
     const set = h('fieldset', 'choice');
     set.append(h('legend', null, name));
@@ -140,10 +140,25 @@
     });
     return set;
   }
+  // Open at start: whether a Claude Code session's start opens the Board in the browser (board_open). It is kept on the
+  // server, in open.json beside time.json (POST /open-at-start), so every browser shows the same choice; it is read
+  // once, at the page's first draw of Customize as it loads. On until then, and when the server keeps none.
+  let openAtStart = true, openRead = false;
+  function readOpenAtStart() {
+    openRead = true;
+    window.fetch('open.json').then((r) => (r && r.ok ? r.json() : null)).then((o) => {
+      if (o && typeof o.openAtStart === 'boolean' && o.openAtStart !== openAtStart) { openAtStart = o.openAtStart; drawCustomize(); }
+    }).catch(() => {});
+  }
+  function pickOpenAtStart(v) {
+    openAtStart = v === 'on';
+    post('open-at-start', { openAtStart }).catch(() => {});
+  }
   // Each panel of the tab in view: whether it shows (fixed for one that always shows). Its width is on its head (frame()).
   function drawCustomize() {
     const box = byId('customize-body'), open = byId('customize-open');
     if (!box) return;
+    if (!openRead) readOpenAtStart();
     const held = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement.id || doc.activeElement.value : null;
     const set = h('fieldset', 'choice'), l = lay();
     set.append(h('legend', null, `Panels of ${TABS.find((x) => x[0] === app.tab)[1]}`));
@@ -166,7 +181,8 @@
       choice('Density', DENSITIES, app.prefs.density, (v) => change(() => { app.prefs.density = v; })),
       choice('Theme', THEMES, app.prefs.theme, (v) => change(() => { app.prefs.theme = v; })),
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
-      choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })), row);
+      choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
+      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart), row);
     if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); if (again) again.focus({ preventScroll: true }); }
     const n = l.hidden.length;
     open.querySelector('.label').textContent = n ? `Customize (${n} hidden)` : 'Customize';

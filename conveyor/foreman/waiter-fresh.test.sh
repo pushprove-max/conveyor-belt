@@ -144,13 +144,15 @@ CONVEYOR_FOREMAN_ASK='[ "$CONVEYOR_CMD" = health ] || exit 3; echo "{\"blocked\"
 
 # Bug caught (issue 1856): the alerts watcher put "Question waiting on the owner over 1 h" while a picker stayed open
 # over an hour, and the stop at the end of the turn relayed it after the owner had answered it in that picker. A wake of
-# d1, answered since, is removed and counted; in a wake of d1 and d2, d2 is still open and stays alone.
+# d1, answered since, is removed and counted; in a wake of d1 and d2, d2 is still open and stays alone. d1's answer
+# (10:30) comes after both wakes were put (09:59, 10:00), so a filter that drops only questions answered before their
+# wake keeps both of d1's lines and fails this case.
 Q='Alert: Question waiting on the owner over 1 h: beta: '
 t_freshquestion() {
 fixture freshquestion beta
 mkdir -p "$T/beta/.git" "$T/beta/.claude/metrics"
 jq -cn '{id: "d1", question: "Approve", askedAt: "2026-01-01T00:00:00Z", answeredAt: null, answer: null, proposedDefault: "yes", source: "s"},
-  {id: "d1", question: "Approve", askedAt: "2026-01-01T00:00:00Z", answeredAt: "2026-01-01T02:00:00Z", answer: "yes", proposedDefault: "yes", source: "s"},
+  {id: "d1", question: "Approve", askedAt: "2026-01-01T00:00:00Z", answeredAt: "2026-11-19T10:30:00Z", answer: "yes", proposedDefault: "yes", source: "s"},
   {id: "d2", question: "Merge", askedAt: "2026-01-01T00:00:00Z", answeredAt: null, answer: null, proposedDefault: "yes", source: "s"}' \
   > "$T/beta/.claude/metrics/decisions.jsonl"
 printf '%s\n' "${Q}Approve. Action: the owner answers the question" > "$FD/pending/20261119T095900Z-1-a.wake"

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+// The setup box asks every project rule the Rules tab draws, read from the Rules tab's own rows, and each key of the
+// engine's control-defaults.json is set by a Rules tab row or named as not asked (#1789).
+// Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { clone, boot, deliver, next, full, settle, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
+const box = (w) => w.document.getElementById('onboard');
+const steps = (w) => Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
+const step = (w) => box(w).querySelector('[aria-current="step"]').textContent;
+const asked = (w) => Array.from(box(w).querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule);
+const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+// A project whose record is control-defaults.json, every rule in it, and whose snapshot has each pack setting the
+// Rules tab draws (Done without asking, the Split limits, Test before a push, an account): no row is drawn off for an
+// older engine. Serena is not installed, so its row is drawn with every box off, as on a current engine without it.
+function snap(onboarded) {
+  const d = full();
+  d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded };
+  const lim = (n) => ({ n, from: 'default' });
+  Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', standing: ['asked-fix'], pushCheck: true,
+    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'], serena: { installed: false } });
+  return d;
+}
+const drawnRows = (w) => Array.from(rulesP(w).querySelectorAll('.rules-row'));
+// Every rule the box asks, step by step: each step's rows, then Next (its defaults sent and answered); the last
+// step's rows are left shown, Finish not pressed.
+async function walk(w) {
+  const all = [];
+  for (let i = 0; i < steps(w).length; i += 1) {
+    all.push(...asked(w));
+    if (i < steps(w).length - 1) await sent(w, () => act(box(w), 'onboard-next').click());
+  }
+  return all;
+}
+
+// Bug: the box asked only its own hand list of rules, and each rule row added to the Rules tab later went unasked
+// (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
+// the Rules tab draws but Reserved cores (the machine's), Held issues and Pinned issues (the queue's state), in at most
+// 7 steps; Finish records each rule asked. Also: Serena, not installed, has every box drawn off, and the box dropped
+// it as a rule of an older engine, though the record has the rule.
+test('Setup: a record with every rule is asked each row the Rules tab draws, but cores, held and order', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  const drawn = drawnRows(w).map((r) => r.dataset.rule);
+  assert.ok(['cores', 'held', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena'].every((k) => drawn.includes(k)), `the Rules tab draws each kind of row: ${drawn}`);
+  assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
+  const all = await walk(w);
+  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'held', 'order'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores, held and order');
+  // Finish: the last step's defaults, then onboarded.
+  const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
+  assert.equal(fin.action, 'onboarded');
+  assert.deepEqual([...fin.args].sort(), all.filter((k) => k !== 'judge-always').sort(), 'Finish records each rule asked (Always accept is the Judge\'s)');
+});
+
+// The Rules tab's rows part with one more row, rules-setup.js as it is: a rule row added to the Rules tab later.
+const NEW = "el.append(row('newrule', 'New rule', 'a rule drawn after the setup was written', seg('New rule', choice('On', 'newrule-on', 'New rule: on', true, () => send('rules', ['newrule=on'])))));";
+const NEWROW = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`) };
+
+// Bug: a rule row added to the Rules tab went unasked until someone added it to the setup's own list too. The box
+// asks it in a last step, Other rules, and Finish records it.
+test('Setup: a new rule row on the Rules tab is asked in Other rules, with no change to rules-setup.js', async () => {
+  const w = boot({ patch: NEWROW });
+  deliver(w, snap(null));
+  const named = steps(w);
+  assert.equal(named.at(-1), `${named.length}. Other rules`, `the last step is Other rules: ${named}`);
+  assert.ok(named.length <= 7, `at most 7 steps: ${named}`);
+  await walk(w);
+  assert.deepEqual(asked(w), ['newrule'], 'Other rules asks the new row');
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-newrule').click()), [], 'kept as shown, it sends nothing');
+  const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
+  assert.ok(fin.action === 'onboarded' && fin.args.includes('newrule'), `Finish records the new rule: ${JSON.stringify(fin)}`);
+});
+
+// Bug: a record onboarded before a rule row was added was never asked it (onbTodo read the setup's own list). A record
+// that confirmed every other row the Rules tab draws is asked the new rule alone.
+test('Setup: a record onboarded before a new rule row is asked that row alone', () => {
+  const w = boot({ tab: 'rules', patch: NEWROW });
+  const before = snap(null);
+  delete before.panels.rules.data.control.onboarded;  // an engine with no setup record: no box, the rows read
+  deliver(w, before);
+  const done = drawnRows(w).map((r) => r.dataset.rule).filter((k) => k !== 'newrule');
+  next(w, snap({ at: '2026-11-01T00:00:00Z', rules: done }));
+  assert.equal(box(w).hidden, false, 'the box opens for the rule added');
+  assert.deepEqual(steps(w), ['1. Other rules']);
+  assert.deepEqual(asked(w), ['newrule']);
+});
+
+// Bug: a rule the engine added to control-defaults.json with no Rules tab row and no setup step was never asked, and
+// nothing said so. Each key of control-defaults.json (rules.<key> for one of its rules) is set by a row the Rules tab
+// draws (its data-keys) or named in the setup's NOT_ASKED with a reason; each key a row names is one of the file's.
+test('Setup: each key of control-defaults.json is set by a Rules tab row or in NOT_ASKED with a reason', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  const { NOT_ASKED } = w.DASH_APP.use('rules-setup', {});
+  const keys = Object.keys(DEFAULTS).filter((k) => k !== 'rules').concat(Object.keys(DEFAULTS.rules).map((k) => `rules.${k}`));
+  const rows = drawnRows(w).map((r) => [r.dataset.rule, (r.dataset.keys || '').split(' ').filter(Boolean)]);
+  const byRow = new Set(rows.flatMap(([, ks]) => ks));
+  for (const k of keys) {
+    assert.ok(byRow.has(k) || (typeof NOT_ASKED[k] === 'string' && NOT_ASKED[k].length > 0),
+      `control-defaults.json key ${k} is neither set by a row the Rules tab draws nor in NOT_ASKED with a reason`);
+  }
+  for (const [row, ks] of rows) ks.forEach((k) => assert.ok(keys.includes(k), `Rules tab row ${row} names ${k}, not a key of control-defaults.json`));
+});
+
+const rowOf = (w, k) => box(w).querySelector(`.onboard-body .rules-row[data-rule="${k}"]`);
+const toLimits = async (w) => { while (!step(w).includes('Limits')) await sent(w, () => act(box(w), 'onboard-next').click()); };
+
+// Bugs: Setup drew the Lanes row for the default's Cards at once (6) while the record ran 8, so a kind given to Card 1
+// sent six lanes and dropped Card 8's kinds. A kind dropped on a lane was saved, but the box heard no drop, so Lanes
+// stayed unset. A second click on a kind picked in the tray set Lanes and kept the pick, where the Rules tab drops it.
+// Next then sent the default of Cards at once (cap off), which cut the lanes just set to six.
+test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut them', async () => {
+  const d = snap(null);
+  Object.assign(d.panels.rules.data.control, { cap: 8, lanes: [[], [], [], [], [], [], [], ['test']] });
+  const w = boot();
+  deliver(w, d);
+  await toLimits(w);
+  const kind = () => act(box(w), 'lanes-kind-issue');
+  kind().click(); kind().click();
+  assert.equal(kind().getAttribute('aria-pressed'), 'false', 'a second click on lanes-kind-issue drops the pick');
+  assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'a second click on lanes-kind-issue does not set Lanes');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [], 'two clicks on lanes-kind-issue send nothing');
+  const drop = new w.Event('drop', { bubbles: true, cancelable: true });
+  drop.dataTransfer = { getData: () => 'issue' };
+  const posts = await sent(w, () => act(box(w), 'lane-1').dispatchEvent(drop));
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', [JSON.stringify([['issue'], [], [], [], [], [], [], ['test']])]]],
+    'the drop of GitHub issues on Card 1 sends all eight lanes, Card 8\'s Test fixes kept');
+  assert.equal(rowOf(w, 'lanes').dataset.set, 'true', 'the saved drop sets Lanes');
+  assert.equal(rowOf(w, 'cap').dataset.set, 'true', 'the saved drop sets Cards at once, at the 8 the lanes were drawn for');
+  const nexts = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.deepEqual(nexts.filter((p) => p.action === 'cap'), [], `Next after the lanes drop sends no cap change: ${JSON.stringify(nexts)}`);
+});
+
+// Bugs: Keep as shown on a row with a change not saved (an ssh box for the Release suite, a model added in Pick
+// settings) set the rule with the saved value, and Next did the same; Keep as shown on Lanes left Cards at once unset,
+// so Next sent cap off and cut the lanes kept.
+test('Setup: Keep as shown and Next wait while a row shows a change not saved', async () => {
+  const d = snap(null), r = d.panels.rules.data;
+  r.control.rules.pick = 'shadow';
+  r.packPick = { lists: {}, efforts: { claude: ['low', 'medium', 'high'] } };
+  Object.assign(r.control, { cap: 8, lanes: [[], [], [], [], [], [], [], ['test']] });
+  const w = boot();
+  deliver(w, d);
+  const note = () => box(w).querySelector('.rules-note').textContent;
+  const add = act(rowOf(w, 'pick'), 'pick-add-builder');
+  add.value = add.options[1].value; add.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-pick').click()), [], 'onboard-keep-pick with a model added sends nothing');
+  assert.equal(rowOf(w, 'pick').dataset.set, 'false', 'onboard-keep-pick with a model added does not set Pick settings');
+  assert.match(note(), /Pick settings: save or cancel the change on screen first/);
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with a model added sends nothing');
+  assert.equal(step(w), '1. What to build', 'onboard-next with a model added stays on the step');
+  act(box(w), 'pick-cancel').click();
+  await toLimits(w);
+  // A real click: the box's redraw on a click took the radio out before its change fired, and the pick was lost.
+  const radio = (k) => act(box(w), `suite-${k}`).click();
+  radio('ssh');
+  const target = act(box(w), 'suite-ssh-target');
+  target.value = 'ci@build.example.com'; target.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with an ssh box typed sends nothing');
+  assert.equal(rowOf(w, 'suite').dataset.set, 'false', 'onboard-keep-suite with an ssh box typed does not set Release suite runs on');
+  assert.match(note(), /Release suite runs on: save or cancel the change on screen first/);
+  act(box(w), 'onboard-keep-lanes').click();
+  assert.equal(rowOf(w, 'cap').dataset.set, 'true', 'onboard-keep-lanes sets Cards at once, at the 8 the lanes were drawn for');
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with an ssh box typed sends nothing');
+  radio('local');
+  const nexts = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(nexts.length && !nexts.some((p) => p.action === 'cap' || p.action === 'suite-machine'), `onboard-next once the ssh box is cancelled sends the step's defaults, no cap change: ${JSON.stringify(nexts)}`);
+});
+
+// Bugs: a click on a Serena box's name redrew the box before the box's change fired, so the click sent nothing. An
+// edit to the target of an ssh box already saved marked no draft (only a redraw did), so Keep as shown and Next set
+// Release suite runs on with the old target saved and the new one lost.
+test('Setup: a Serena box click sends, and an edit to a saved ssh box waits to be saved', async () => {
+  const d = snap(null);
+  d.panels.rules.data.serena = { installed: true, version: '1.0', path: '/usr/local/bin/serena' };
+  d.panels.rules.data.control.suiteMachine = { kind: 'ssh', target: 'ci@old.example.com' };
+  const w = boot();
+  deliver(w, d);
+  while (!step(w).includes('Models')) await sent(w, () => act(box(w), 'onboard-next').click());
+  const posts = await sent(w, () => act(box(w), 'serena-build').closest('label').querySelector('span').click());
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['rules', ['serena=build']]], 'a click on the name of serena-build sends serena=build');
+  assert.equal(rowOf(w, 'serena').dataset.set, 'true', 'the saved serena-build click sets Serena');
+  await toLimits(w);
+  const target = act(box(w), 'suite-ssh-target');
+  target.value = 'ci@new.example.com'; target.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with the saved ssh target edited sends nothing');
+  assert.equal(rowOf(w, 'suite').dataset.set, 'false', 'onboard-keep-suite with the saved ssh target edited does not set Release suite runs on');
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with the saved ssh target edited sends nothing');
+  assert.equal(step(w), '4. Limits', 'onboard-next with the saved ssh target edited stays on the step');
+});
+
+// Bug: the setup draws every Rules tab row to read them and to show a step, and the Release suite row started its
+// devbox check from each draw: opening Overview for a project with a rule left to confirm could lease a Namespace
+// devbox before the step with that row was shown. The check starts once, on the step that shows the row.
+test('Setup: the Release suite machine check starts only on the step that shows its row', async () => {
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
+  d.panels.rules.data.control.suiteMachine = { kind: 'devbox' };
+  const w = boot({ query: '?tab=overview' });
+  deliver(w, d);
+  const checks = (posts) => posts.filter((b) => b.action === 'suite-machine-check').length;
+  const seen = [[step(w), checks(await sent(w, () => {}))]];
+  while (!step(w).includes('Limits')) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
+  assert.deepEqual(seen, seen.map(([s]) => [s, s.includes('Limits') ? 1 : 0]), 'one suite-machine-check, sent as the Limits step shows');
+});

@@ -108,6 +108,18 @@ test('Rules lanes: the starting shapes and the lend choice', async () => {
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-lend-on').click()), [{ action: 'lanes', args: ['lend', 'on'], repo: 'sample' }]);
 });
 
+// Bug this guards: the tab drew at most 8 lanes, so at 9 cards at once Card 9 and its kinds were not shown, and a
+// change sent 8 lanes, which dropped Card 9's kinds.
+test('Rules lanes: at 9 cards at once, 9 lanes, Card 9 with its kinds, and a change sends all 9', async () => {
+  const nine = [[], [], [], [], [], [], [], [], ['test']];
+  const w = shownWith(9, nine);
+  assert.equal(row(w).querySelectorAll('.lanes-lane').length, 9, 'a lane for each card at once');
+  assert.match(lane(w, 9).textContent, /^Card 9/, 'the 9th lane is Card 9');
+  assert.deepEqual(shown(w)[8], ['1 Test fixes'], 'Card 9 shows its kind');
+  act(row(w), 'lanes-kind-issue').click();
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], ...nine.slice(1)]), 'the change keeps Card 9');
+});
+
 // Bugs this guards: the preview said a card starts on a lane that does not run its kind, or kept the queue's order
 // over a lane's order of kinds; a kind no lane runs had no warning, and "Every kind has a lane" showed beside one.
 test('Rules lanes: the queue now says where each card would start, and which kinds no lane runs', () => {

@@ -34,7 +34,7 @@ t_control() {
   # with nobody asked: push is off). Each seat names a
   # model this pack does not list, so it runs on the seed: the first model the pack allows it, at medium.
   rm "$C"; [ "$(ctl | jq -c '[.mode, .cap, .guard, .held, .order, .model, .reviewer, .judge, .judgeOn, .judgeAlways, .rules, .depGuard, .start]')" \
-    = '["run",6,98,[],[],{"model":"claude-opus-5-5","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-5","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","serena":[],"never":[]},true,"queue"]' ] \
+    = '["run",6,98,[],[],{"model":"claude-opus-5-5","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-5","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"serena":[],"never":[]},true,"queue"]' ] \
     && [ ! -e "$C" ] || fail "no record does not read as the plugin project's settings: $(ctl)"
   h=$(loop health)
   [ "$(jq -c '[.models, .efforts, .builderCap]' <<<"$h")" = '[{"claude":"m","codex":"x"},{"claude":"medium","codex":"medium"},6]' ] || fail "no record does not have the seed's seats and the defaults' cap: $h"
@@ -59,7 +59,7 @@ t_control() {
   [ "$(ctl cap 9 | jq .cap)" = 9 ] && [ "$(ctl cap 100 | jq .cap)" = 100 ] && [ "$(ctl | jq .cap)" = 100 ] \
     && [ "$(ctl cap 1 | jq .cap)" = 1 ] && [ "$(ctl guard 50 | jq .guard)" = 50 ] && [ "$(ctl hold 8 6 | jq -c .held)" = '[6,8]' ] && [ "$(ctl release 6 | jq -c .held)" = '[8]' ] \
     && [ "$(ctl order 9 5 9 | jq -c .order)" = '[9,5]' ] && [ "$(ctl order 9 5 8 | jq -c .order)" = '[9,5,8]' ] && [ "$(ctl unpin 5 6 | jq -c .order)" = '[9,8]' ] \
-    && [ "$(ctl order 9 5 | jq -c .order)" = '[9,5]' ] &&[ "$(ctl rules P1=off area:billing=off followups=off | jq -c .rules)" = '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","serena":[],"never":["area:billing"]}' ] \
+    && [ "$(ctl order 9 5 | jq -c .order)" = '[9,5]' ] &&[ "$(ctl rules P1=off area:billing=off followups=off | jq -c .rules)" = '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"serena":[],"never":["area:billing"]}' ] \
     && [ "$(ctl rules area:billing=on followups=on | jq -c '[.rules.never, .rules.followups]')" = '[[],true]' ] \
     && [ "$(ctl rules pushbatchwhen=02:30 pushbatchtests=all | jq -c '[.rules.pushbatchwhen, .rules.pushbatchtests]')" = '["02:30","all"]' ] \
     && [ "$(ctl rules pushbatchwhen=5 | jq -c .rules.pushbatchwhen)" = 5 ] \
@@ -67,6 +67,8 @@ t_control() {
     && [ "$(ctl rules push=on | jq -c '[.rules.push, .rules.never]')" = '[true,[]]' ] && [ "$(ctl | jq .rules.push)" = true ] && [ "$(ctl rules push=off | jq .rules.push)" = false ] \
     && [ "$(ctl rules foremanissues=off followupissues=off releaseissues=off splitissues=off | jq -c '[.rules.foremanissues, .rules.followupissues, .rules.releaseissues, .rules.splitissues, .rules.never]')" = '[false,false,false,false,[]]' ] \
     && [ "$(ctl rules foremanissues=on splitissues=on | jq -c '[.rules.foremanissues, .rules.followupissues, .rules.releaseissues, .rules.splitissues]')" = '[true,false,false,true]' ] \
+    && [ "$(ctl flakyheld on | jq -c '[.rules.flakyheld, .rules.never]')" = '[true,[]]' ] && [ "$(ctl flakyheld off | jq .rules.flakyheld)" = false ] \
+    && [ "$(ctl rules flakyheld=on | jq .rules.flakyheld)" = true ] && [ "$(ctl rules flakyheld=off | jq .rules.flakyheld)" = false ] \
     && [ "$(ctl rules lint=off | jq -c '[.rules.lint, .rules.never]')" = '[false,[]]' ] && [ "$(ctl rules lint=on | jq .rules.lint)" = true ] \
     && [ "$(ctl rules visible=off | jq -c '[.rules.visible, .rules.never]')" = '[false,[]]' ] && [ "$(ctl | jq .rules.visible)" = false ] && [ "$(ctl rules visible=on | jq .rules.visible)" = true ] \
     && [ "$(ctl rules split=on | jq -c '[.rules.split, .rules.never]')" = '["on",[]]' ] && [ "$(ctl | jq -r .rules.split)" = on ] && [ "$(ctl rules split=off | jq -r .rules.split)" = off ] && [ "$(ctl rules split=shadow | jq -r .rules.split)" = shadow ] \
@@ -349,10 +351,14 @@ t_controlonboarded() {
   local out; out=$(loop control onboarded build cap build 2>&1)
   [ "$(jq -c '.onboarded.rules' <<<"$out")" = '["build","cap"]' ] && jq -e '.onboarded.at | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T")' <<<"$out" >/dev/null \
     && [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap"]' ] || fail "control onboarded did not write when and the rules: $out"
-  for bad in 'onboarded' 'onboarded Build' 'onboarded -x' 'onboarded a=b'; do
+  for bad in 'onboarded' 'onboarded Build' 'onboarded -x' 'onboarded a=b' "onboarded $(seq -f r%g -s ' ' 101)"; do
     # shellcheck disable=SC2086
     out=$(loop control $bad 2>&1); [ $? = 2 ] && [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap"]' ] || fail "control $bad was not refused with nothing changed: $out"
   done
+  # Bug (#1789): the setup asks every Rules tab row, over 40, and a save of more than 40 rules was refused.
+  # shellcheck disable=SC2046
+  out=$(loop control onboarded $(seq -f r%g 60) 2>&1)
+  [ "$(jq -c '.onboarded.rules | length' "$ST/control.json")" = 60 ] || fail "control onboarded with 60 rules was not written: $out"
   jq -c '.onboarded = {at: "x", rules: "build"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   ! loop control >/dev/null 2>&1 || fail "an onboarded entry whose rules are not a list was read"
 }

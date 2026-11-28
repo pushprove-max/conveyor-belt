@@ -17,16 +17,16 @@ const isSet = (w, k) => box(w).querySelector(`[data-rule="${k}"]`).dataset.set;
 const pressed = (w, a) => act(box(w), a).getAttribute('aria-pressed');
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 const pick = (w, a, value) => { const s = act(box(w), a); s.value = value; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
-// A project whose engine knows onboarding (its record has the key), with push, visible, the whole suite, Land as
-// and Test before a push known too: 16 rules. The pack lands as one pull request. part: the Rules part's own fields
-// over the fixture's.
+// A project whose engine knows onboarding (its record has the key), with push, visible, the accounts, Land as and
+// Test before a push known too: 16 rules (ALL), Lanes the one with no default. The pack lands as one pull request.
+// part: the Rules part's own fields over the fixture's.
 function snap(onboarded = null, over = {}, part = {}) {
   const d = full(), c = d.panels.rules.data.control;
-  d.panels.rules.data.control = { ...c, rules: { ...c.rules, push: false, visible: false }, landAs: null, onboarded, ...over };
+  d.panels.rules.data.control = { ...c, rules: { ...c.rules, push: false, visible: false }, landAs: null, account: null, reviewAccount: null, pushCheck: null, onboarded, ...over };
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', packLandAs: 'pr', pushCheck: true }, part);
   return d;
 }
-const ALL = ['build', 'never', 'land-as', 'push', 'push-check', 'dep-guard', 'start', 'builder', 'reviewer', 'judge', 'account', 'review-account', 'cap', 'guard', 'visible'];
+const ALL = ['build', 'never', 'land-as', 'push', 'push-check', 'dep-guard', 'start', 'builder', 'reviewer', 'judge', 'account', 'review-account', 'cap', 'lanes', 'guard', 'visible'];
 
 // What a page keeps for the next visit: localStorage, sessionStorage and cookies.
 const kept = (w) => JSON.stringify([w.localStorage, w.sessionStorage].map((st) => Array.from({ length: st.length }, (_, i) => [st.key(i), st.getItem(st.key(i))]).sort())
@@ -49,7 +49,7 @@ test('Setup: a project with no onboarded opens the modal; Later closes it for th
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. Your yes']);
   assert.equal(step(w), '1. What to build');
   assert.deepEqual(asked(w), ['build', 'never']);
-  assert.equal(count(w), '0 of 15 rules set');
+  assert.equal(count(w), '0 of 16 rules set');
   assert.ok(w.document.activeElement && dlg.contains(w.document.activeElement), 'the focus is in the modal');
   assert.equal(line(w).hidden, false);
   assert.match(line(w).textContent, /Conveyor is not set up for this repository yet/);
@@ -77,7 +77,7 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   // Bug: clicking the selected P0 turned it off, though a click on the selected choice keeps the default.
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), [{ action: 'rules', args: ['P0=on', 'P1=on', 'P2=on', 'P3=on', 'followups=on'], repo: 'sample' }],
     'the selected P0 keeps the Build default');
-  assert.equal(count(w), '1 of 15 rules set');
+  assert.equal(count(w), '1 of 16 rules set');
   assert.equal(pressed(w, 'rule-P0'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), P0_OFF, 'once set, P0 off is the command the Rules tab sends');
   // Add with an empty field sends nothing: Never build is not set.
@@ -109,6 +109,11 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   assert.equal(pressed(w, 'start-queue'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'start-queue').click()), [{ action: 'start', args: ['queue'], repo: 'sample' }]);
   assert.equal(isSet(w, 'start'), 'true');
+  // Bug guarded (issue 1799): the pick-list fix must not stop the redraw of a toggle click. A click on the toggle
+  // already selected sends nothing, so only the body's click redraw puts a new button in its place.
+  const queue = act(box(w), 'start-queue');
+  assert.deepEqual(await sent(w, () => queue.click()), [], 'a second click on start-queue sends nothing');
+  assert.notEqual(act(box(w), 'start-queue'), queue, 'a click on the toggle start-queue draws the box again');
   // By keyboard: the focus stays in the modal while the change is out, and comes back to the control after it.
   const dlg = box(w).querySelector('[role="dialog"]');
   act(box(w), 'push-on').focus();
@@ -122,7 +127,7 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   act(line(w), 'onboard-open').click();
   assert.equal(act(box(w), 'onboard-default-dep-guard').textContent, 'default: On');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-dep-guard').click()), [{ action: 'dep-guard', args: ['on'], repo: 'sample' }]);
-  assert.equal(count(w), '7 of 15 rules set');
+  assert.equal(count(w), '7 of 16 rules set');
 });
 
 // Bug (issue 402): Next stayed disabled until every rule of the step was set, so a user who took the defaults of Build
@@ -139,7 +144,7 @@ test('Setup: Next with Build and Never build unset writes both defaults and show
     { action: 'rules', args: ['area:infra=on'], repo: 'sample' }],
     'the defaults of both, as their default: buttons send them');
   assert.equal(step(w), '2. Landing');
-  assert.equal(count(w), '2 of 15 rules set');
+  assert.equal(count(w), '2 of 16 rules set');
 });
 
 // Bug (issue 402): Finish stayed disabled with a rule of the last step unset. It writes that rule's default, then
@@ -202,6 +207,8 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
         assert.deepEqual(await sent(w, () => up.click()), [{ action: 'cap', args: ['7'], repo: 'sample' }]);
         continue;
       }
+      // Lanes has no default here: kept as shown, it sends nothing.
+      if (k === 'lanes') { assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-lanes').click()), []); continue; }
       const posts = await sent(w, () => act(box(w), `onboard-default-${k}`).click());
       if (k === 'judge') {
         assert.deepEqual(posts.map((p) => [p.action, p.args]), [['judge', ['on']], ['judge', ['default']], ['judge', ['always']]],
@@ -211,7 +218,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
     if (i < 4) { assert.equal(nextB(w).textContent, 'Next'); nextB(w).click(); }
   }
   assert.equal(step(w), '5. Your yes');
-  assert.equal(count(w), '15 of 15 rules set');
+  assert.equal(count(w), '16 of 16 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
   const on = { at: '2026-11-09T17:00:00.000Z', rules: ALL };
   w.reply = record({ rules: { ...CONTROL.rules, push: false, visible: false }, onboarded: on });
@@ -271,6 +278,19 @@ test('Setup: a record whose onboarded.rules lacks one rule opens with only that 
   assert.deepEqual(await sent(w, () => act(box(w), 'visible-on').click()), [{ action: 'rules', args: ['visible=on'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => nextB(w).click()), [{ action: 'onboarded', args: ALL.filter((k) => k !== 'visible').concat(['visible']), repo: 'sample' }],
     'the rules confirmed before are kept');
+});
+
+// Bug guarded (#1790): the setup box never asked Flaky-test issues start held, so a project's setup left it unset;
+// or its default sent the rule on. A record with rules.flakyheld, all else confirmed, asks it in Your yes, at Off.
+test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, its default Off', async () => {
+  const w = boot();
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
+  d.panels.rules.data.control.rules.flakyheld = false;
+  deliver(w, d);
+  assert.ok(shown(w), 'the rule not yet confirmed opens the setup');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
+  assert.deepEqual(asked(w), ['flakyheld']);
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
 });
 
 // Bug guarded: a project on an engine with no onboarding was asked to set up, and its Finish had nowhere to go.
@@ -352,4 +372,17 @@ test('Setup: a switch to an onboarded project shuts the box of the one before', 
   pickProject(w, 'widgetshop');
   assert.ok(!shown(w), 'the box of sample is shut once widgetshop shows');
   assert.equal(line(w).hidden, true);
+});
+
+// Bug (issue 1799): a mouse click on a pick list redrew the box, which put a new <select> in place of the one clicked,
+// and the list that had opened on it closed at once. A click on a <select> (or its <option>) keeps that element.
+test('Setup: a click on a pick list keeps it in place', () => {
+  const w = boot();
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'builder' && k !== 'judge') }));
+  const cli = act(box(w), 'builder-cli');
+  assert.equal(cli.tagName, 'SELECT');
+  cli.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(act(box(w), 'builder-cli'), cli, 'a click on the <select> builder-cli leaves that same element');
+  cli.querySelector('option').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(act(box(w), 'builder-cli'), cli, 'a click on an <option> of builder-cli leaves the <select> in place');
 });

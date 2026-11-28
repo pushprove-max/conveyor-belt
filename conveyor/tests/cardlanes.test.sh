@@ -61,7 +61,7 @@ t_laneplan() {
   lplan "$rec" '[1,3]' '["issue"]' '.take'; [ "$r" = '[]' ] || fail "$rec, Card 2 alone free, only an issue queued: it started $r"
   lplan '{"cap":3,"lanes":[[],["test"]],"laneLend":true}' '[1,3]' '["issue"]' '.of.issue'; [ "$r" = 2 ] || fail "lend on, Card 2 alone free, only an issue queued: the issue went to $r"
   lplan '{"cap":3,"lanes":[[],["test"]],"laneLend":true}' '[]' '["issue"]' '.of.issue'; [ "$r" = 1 ] || fail "lend on, every lane free: the issue went to $r, not the open Card 1"
-  # No lanes: every lane open, nothing read of the queue; one card at once, or a lane past LANESMAX, is open too.
+  # No lanes: every lane open, nothing read of the queue; one card at once, or a lane past the record's list, is open too.
   lplan '{"cap":3}' '[1]' null '[.narrow, .of.issue]'; [ "$r" = '[false,2]' ] || fail "no lanes, Card 1 held: $r"
   lplan '{"cap":1,"lanes":[["test"]]}' '[]' null '[.narrow, .of.issue]'; [ "$r" = '[false,1]' ] || fail "one card at once with lanes: $r, not the one lane open"
   # Every lane held (a card that lands keeps its lane, off the cap's count): with kinds on a lane nothing starts; with
@@ -79,7 +79,7 @@ t_lanesctl() {
   local out
   loop control lanes '[[],["test","red"],["issue"]]' > /dev/null || fail "control lanes refused a good list"
   [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"],["issue"]]' ] || fail "lanes not written as given: $(jq -c .lanes "$ST/control.json")"
-  for bad in '[["test","test"]]' '[["nope"]]' '[[],[],[],[],[],[],[],[],[]]' '{"a":1}' '[[]] [[]]' '[[1]]'; do
+  for bad in '[["test","test"]]' '[["nope"]]' "$(jq -nc '[range(101) | []]')" '{"a":1}' '[[]] [[]]' '[[1]]'; do
     out=$(loop control lanes "$bad" 2>&1); [ $? = 2 ] && grep -q 'nothing changed' <<<"$out" || fail "control lanes $bad was not refused: $out"
   done
   [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"],["issue"]]' ] || fail "a refused list changed the lanes: $(jq -c .lanes "$ST/control.json")"
@@ -103,6 +103,17 @@ t_lanespick() {
   # Nothing of its kinds left: Card 2 stays free, and the plain #5 waits for its lane.
   [ -z "$(lanepick '[1]')" ] && [ "$(st 'select(.step == "picked") | .issue' | wc -l)" = 2 ] || fail "Card 2 started a card no kind of it names: $(st 'select(.step == "picked") | .issue')"
   recok "$ST/cards.jsonl" "the pick with lanes"
+}
+
+# Bug: the record kept at most 8 lanes, so with 9 cards at once `control lanes` refused a 9th lane and the pick took
+# Card 9 as open: with Cards 1 to 8 held, it started the plain #5 there, not the flaky-test #6 its kind names.
+t_lanesnine() {
+  kindsqueue
+  loop control cap 9 > /dev/null || fail "control cap 9 failed"
+  loop control lanes '[[],[],[],[],[],[],[],[],["test"]]' > /dev/null 2> "$T/$CASE/ctlerr" || fail "control lanes refused 9 lanes at a cap of 9: $(cat "$T/$CASE/ctlerr")"
+  [ "$(jq -c '.lanes[8]' "$ST/control.json")" = '["test"]' ] || fail "Card 9's kinds were not written: $(jq -c .lanes "$ST/control.json")"
+  lanepick '[1,2,3,4,5,6,7,8]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'issue, lane, cardKind')" = '{"issue":6,"lane":9,"cardKind":"test"}' ] || fail "Card 9 (test) started $(pickline 'issue, lane, cardKind'), not #6 on lane 9"
 }
 
 # With laneLend off, a lane none of whose kinds is queued stays free; with it on, it starts the next card of any kind.
@@ -192,7 +203,8 @@ heldline() { # <card> <issue> <lane> [<file>]
 # what it starts) below the cap 2: cA, of #9, holds Card 1 and waits on #5 (urgent: the urgent pick takes only a
 # retried issue, and #5's earlier card was retried). The lanes are <lanes>, else Card 1 GitHub issues and Card 2 test
 # fixes. The same-file check's model is LANECMD, else a command that keeps the prompt and answers NONE. With LANDING
-# set, cC, of #8, holds Card 2 and lands: offcap() leaves it out of the cap's count (building), not out of mine.
+# set, cC, of #8, holds Card 2 and lands: offcap() leaves it out of the cap's count (building), not out of mine. With
+# TURNONLY set, the run is limited by --only to it (ONLY, set after the engine's files are sourced: lib/paths.sh sets it '').
 laneturn() { # <urgent> [<lanes>]
   local a b='' m lanes=${2:-'[["issue"], ["test"]]'}
   ctlset ".cap = 2 | .lanes = $lanes"; heldline cA 9 1; heldline c20261101T000000-p-5 5 1 "$ST/retried.jsonl"
@@ -204,7 +216,7 @@ laneturn() { # <urgent> [<lanes>]
     m+=" ['$b']='cC 8'"
   fi
   fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-"cat > \"$T/$CASE/asked\"; echo NONE"}; cardrun() { echo "started: $2"; }
-    asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    ONLY='"${TURNONLY:-}"' asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=('"$m"'); turnpick; wait'
   kill "$a" $b 2>/dev/null
 }
@@ -279,20 +291,31 @@ t_lanesretry() {
   grep -q '^#7 ' "$T/$CASE/asked" && ! grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "Card 1 held, $c due for its retry: the same-file check did not judge #7 alone: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
 }
-# Bugs it catches: a run limited by --only read the kinds queued from the whole queue, the main-red fix and the Tests
-# page cards it cannot start too. With both lanes for test fixes, then main-red fixes, and lend on, the flaky-test #6
-# outside --only 5 and a main-red fix kept both lanes for them, and #5 never started. The urgent pick of such a run
-# reads the queue of --only too (LANEONLY), not the whole queue.
-t_lanesonly() {
+# --only 5's queue: #5 a plain issue, #6 a flaky-test issue outside it, a main-red fix and a Tests page card of #6.
+onlyfixture() {
   setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"'))"; : > "$ST/cards.jsonl"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
-  ctlset '.cap = 2 | .laneLend = true | .lanes = [["test", "red"], ["test", "red"]]'
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "a.test.sh", title: "Split the test file a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", parent: 6}]}' > "$ST/testactions/cards.json"
+}
+# Bugs it catches: a run limited by --only read the kinds queued from the whole queue, the main-red fix and the Tests
+# page cards it cannot start too. With both lanes for test fixes, then main-red fixes, and lend on, the flaky-test #6
+# outside --only 5, a main-red fix, or a Tests page card of #6 (the look at the Tests page cards in lanequeue() read
+# with ONLY cleared) kept both lanes for them, and #5 never started.
+t_lanesonly() {
+  onlyfixture; ctlset '.cap = 2 | .laneLend = true | .lanes = [["test", "red"], ["test", "red"]]'
   # ONLY is set after the engine's files are sourced (in the helpers lanefn calls): they set it '' (lib/paths.sh).
-  local q
-  onlyqueue() { ONLY='[5]' LANEMODE='' LANEONLY='[5]' lanequeue "$@"; }
   onlypick() { ONLY='[5]' LANESHELD='[]' pick "$@"; }
-  q=$(lanefn onlyqueue "$(cat "$ST/control.json")" '[]' "$(cat "$STUB/issues.json")" '')
-  [ "$(head -n 1 <<<"$q" | jq -c '.of.issue')" = 1 ] || fail "the urgent pick of --only 5 (LANEONLY [5]): the plan and the issues, $q: $(cat "$T/$CASE/err")"
   lanefn onlypick '' '' "$(cat "$STUB/issues.json")" > /dev/null && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":1}' ] \
-    || fail "--only 5 with #6 and a main-red fix outside it: $(pickline 'issue, lane') $(cat "$T/$CASE/err")"
+    || fail "--only 5 with #6, a main-red fix and a Tests page card of #6 outside it: $(pickline 'issue, lane') $(cat "$T/$CASE/err")"
+}
+# Bug it catches: the loop's turn (turnpick()) did not give its urgent pick the run's --only (LANEONLY), so that pick
+# read the kinds queued from the whole queue: Card 2 (test fixes, then main-red fixes, lend on) kept itself for #6 and
+# the main-red fix outside --only 5, and the urgent #5 was left to the pick below the cap, after the same-file check
+# (that pick reads --only, so it starts #5 on Card 2 too: the case checks that the check never ran). The turn's urgent
+# pick starts #5 on Card 2.
+t_lanesonlyturn() {
+  onlyfixture; ctlset '.laneLend = true'
+  TURNONLY='[5]' laneturn '[5]' '[["issue"], ["test", "red"]]'
+  [ "$(cat "$T/$CASE/run.out")" = 'started: 5' ] && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":2}' ] && [ ! -e "$T/$CASE/asked" ] \
+    || fail "--only 5, cA on Card 1 waiting on #5, Card 2 (test fixes, main-red fixes) free: the urgent pick did not start #5 on Card 2: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane'), the same-file check asked: $([ -e "$T/$CASE/asked" ] && echo yes || echo no)"
 }

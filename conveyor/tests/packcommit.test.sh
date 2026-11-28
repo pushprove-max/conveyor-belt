@@ -78,6 +78,22 @@ t_packcommitcustom() {
   ! grep -q 'status --porcelain' "$SRC/../commands/setup.md" "$SRC/foreman/foreman.sh" "$SRC/foreman/procedures.md" || fail "setup.md or the Foreman's rules gate the pack's question on a git status of fixed paths: $(grep -n 'status --porcelain' "$SRC/../commands/setup.md" "$SRC/foreman/foreman.sh" "$SRC/foreman/procedures.md" | cut -c1-200)"
 }
 
+# Bugs: yes committed the pack, whose test command names .conveyor/reporters/node-test.mjs (setup's progresswire()),
+# without that file, so a card's worktree had no reporter and every card's test command failed to load it; a reporter
+# taken off the disk (docs/configuration.md, Test progress) was left in the commit, so each new worktree still had it.
+t_packcommitreporters() {
+  packsetup; local out
+  mkdir -p "$R/.conveyor/reporters" && cp "$SRC/tools/reporters/node-test.mjs" "$R/.conveyor/reporters/" || fail "the fixture was not made"
+  out=$(loop setup pack-commit) && grep -q '.conveyor/reporters/node-test.mjs' <<<"$out" || fail "the ask did not name the reporter: $out"
+  out=$(loop setup pack-commit yes) || fail "yes failed: $out"
+  [ "$(git -C "$R" diff-tree --no-commit-id --name-only -r main | paste -sd' ')" = '.conveyor/project.json .conveyor/reporters/node-test.mjs' ] \
+    && others || fail "main's commit is not the pack and its reporter: $(git -C "$R" log -1 --stat main): $out"
+  rm "$R/.conveyor/reporters/node-test.mjs" || fail "the reporter was not removed"
+  out=$(loop setup pack-commit yes) || fail "yes failed with the reporter removed: $out"
+  ! git -C "$R" cat-file -e main:.conveyor/reporters/node-test.mjs 2>/dev/null \
+    || fail "pack-commit yes, after the reporter was taken off the disk, left it in main's commit: $(git -C "$R" log -1 --stat main): $out"
+}
+
 # Bug (E2 of #1157): a size entry whose exempt file is on no disk and in no commit (the docs allow it) went to git add,
 # which failed with "pathspec did not match", so the pack was never committed.
 t_packcommitnoexempt() {

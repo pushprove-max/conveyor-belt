@@ -1,0 +1,310 @@
+# SPDX-License-Identifier: Apache-2.0
+# Rules presets: a named set of rule values applied to a project's control record in one write (`conveyor.sh preset`,
+# commands/preset.sh). The one reader and writer of the two preset files and of the record's preset field.
+# - The built-in presets: PRESETS0, a file of the engine. Read-only; a release updates it.
+# - Your presets: PRESETS, presets.json beside the host file (HOST, lib/paths.sh), so every project on the machine reads
+#   the same list. Its shape: {"conveyorPreset": 1, "presets": [{id, name, what, from, version, set}], "gone": [ids]}.
+#   id is made from the name at the first save and never changed, nor given again after a delete (gone); each save
+#   is a new version. from is the id of the preset it was copied
+#   from, or null. A missing file, or one that is not that shape, lists the built-ins only, with a line that says so.
+# - set: the rules a preset sets, in the control record's own shape ({cap, guard, start, ..., rules: {...}}): only the
+#   keys PRESETTOP and PRESETRULES name. A key this version does not know is listed as skipped, never dropped silently.
+#   A preset never holds a project's or a machine's own settings (held, order, never, the accounts, suiteMachine...).
+# - The record's preset: {id, version, at, set, was}: the preset applied last, its version then, when, the set of that
+#   version that the apply took, the changes it left as they are taken out (what the record is compared with, and what
+#   Put back puts back), and in was the value before of each rule
+#   the apply changed (the set's shape), with the preset in force before it (was.preset), for Undo.
+# A preset is a copy source, never a live link: no save, edit, delete or release changes a project's rules.
+PRESETS0=$HERE/lib/presets.json
+PRESETS=${HOST%/*}/presets.json
+PRESETTOP='["cap","guard","suiteAtOnce","suiteMode","pushCheck","model","reviewer","judge","tests","judgeOn","judgeRare","judgeAlways","start","depGuard","landAs","prMerge"]'
+PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues"]'
+# pflat: a set as a list of {key, path, value}, one a rule; pset: such a list as a set again; pknown: whether this
+# version knows the rule; pseat: whether it is a seat (a CLI, a model, an effort).
+PRESETJQ='def pflat: [(del(.rules) | to_entries[] | {key, path: [.key], value}), ((.rules // {}) | to_entries[] | {key, path: ["rules", .key], value})];
+  def pset: reduce .[] as $e ({}; setpath($e.path; $e.value));
+  def pknown($t; $r): .path as $p | if $p[0] == "rules" then ($r | index([$p[1]])) != null else ($t | index([$p[0]])) != null end;
+  def pseat: .path | length == 1 and (.[0] | IN("model", "reviewer", "judge", "tests"));
+  '
+PRESETID='^[a-z0-9][a-z0-9-]{0,63}$'
+
+# The checked part of a set, and the rules left out with why: {set, skipped: [{key, why}]}. Each value is checked
+# with the checks of the control record (ctlcheck(), lib/control.sh) and a seat as `control model` checks it (a CLI
+# Conveyor runs, a model name, an effort that CLI takes). Exit 1 when <set> is not a set.
+presetcheck() { # <set json>
+  local s v x bad=()
+  s=$(jq -c --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" --argjson d "$CTL0" --argjson ef "$EFFORTS" --arg cl "$CLINAMES" --arg sb "$SOLOBAD" "$PRESETJQ"'
+    select(type == "object" and ((.rules // {}) | type) == "object") | pflat
+    | map(. as $e | . + {why: (if pknown($t; $r) | not then
+          (if ($e.path | length) == 1 and ($d | has($e.key)) or ($e.path[0] == "rules" and ($d.rules | has($e.path[1]))) then "a preset never holds it: it belongs to one project or one machine"
+           else "this version of Conveyor has no such rule" end)
+        elif pseat then (.value | if . == null then null
+          elif type != "object" or ((keys - ["effort"]) != ["cli", "model"]) or (.cli | type != "string" or (IN($cl | split(" ")[]) | not)) then "not a seat: it names a CLI Conveyor runs, a model and an effort"
+          elif (.model | type != "string" or (test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") | not)) then "not a model name"
+          elif .cli == "antigravity" and $e.key != "model" then "antigravity runs only the builder seat"
+          elif .effort != null and .cli == "opencode" and $e.key == "model" then "an OpenCode builder takes no effort: name the model alone"
+          elif .effort != null and (($ef[.cli] // []) | index([$e.value.effort]) | not) then "\(.cli) takes no effort \(.effort)"
+          else null end)
+        elif .key == "start" then (if .value | IN("queue", "held") then null else "not queue or held" end)
+        elif .key == "guard" and (.value != null and (.value | type != "number" or . != floor)) then "not a value this rule takes: \(.value | tojson)"
+        elif .key == "suiteAtOnce" and (.value | type != "number" or . != floor or . > 999) then "not a value this rule takes: \(.value | tojson)"
+        elif .key == "judgeAlways" and (.value | type != "array" or length != (unique | length) or any(.[]; type != "string" or (test("^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$") | not))) then "not a list of finding kinds, each 1 to 40 letters, digits, - or _, none twice"
+        elif .key == "judgeRare" and (.value | type != "array" or length != (unique | length)) then "not a list of P0 to P3, none twice"
+        else null end)}
+      # A seat as control model writes it: an effort not named is null, never the default of the seed (a record that leaves it out reads that).
+      | if .why == null and pseat and .value != null then .value = {cli: .value.cli, model: .value.model, effort: (.value.effort // null)} else . end)
+    | if any(.[]; .path == ["rules", "teststep"] and .value == "solo" and .why == null) then map(if .path == ["rules", "teststeponly"] and .value == true then .why = $sb else . end) else . end' <<<"$1" 2>/dev/null) && [ -n "$s" ] || return 1
+  # The rest at once on the defaults (start apart: the record holds its spans with it), then one by one when that fails.
+  v=$(jq -c "$PRESETJQ"'map(select(.why == null and .key != "start" and (pseat | not))) | pset' <<<"$s")
+  if ! jq -c --argjson d "$CTL0" '$d * . | .rules = ($d.rules * (.rules // {}))' <<<"$v" | ctlcheck >/dev/null; then
+    while IFS= read -r x; do
+      jq -c --argjson d "$CTL0" --argjson e "$x" '$d | setpath($e.path; $e.value)' -n | ctlcheck >/dev/null || bad+=("$(jq -r '.key' <<<"$x")")
+    done < <(jq -c "$PRESETJQ"'.[] | select(.why == null and .key != "start" and (pseat | not)) | {key, path, value}' <<<"$s")
+  fi
+  jq -c --args "$PRESETJQ"'map(if .why == null and (.key | IN($ARGS.positional[])) then .why = "not a value this rule takes: \(.value | tojson)" else . end)
+    | {set: (map(select(.why == null)) | pset), skipped: map(select(.why != null) | {key, why})}' "${bad[@]}" <<<"$s"
+}
+
+# Your presets, checked: {presets, unread, skipped: [{id, key, why}]}. unread is the line that says the file was not
+# read (missing, or not a presets file); a preset that is not whole is skipped as one, a rule this version does not
+# take is skipped and the preset kept without it.
+presetsmine() {
+  local f p x out='[]' sk='[]' c
+  if [ ! -e "$PRESETS" ]; then
+    jq -cn --arg u "$PRESETS cannot be read: there is no such file yet, so only the built-in presets are listed" '{presets: [], unread: $u, skipped: []}'; return 0
+  fi
+  f=$(jq -ce 'select(.conveyorPreset == 1 and (.presets | type) == "array") | .presets' "$PRESETS" 2>/dev/null) \
+    || { jq -cn --arg u "$PRESETS cannot be read: it is not a presets file, so only the built-in presets are listed" '{presets: [], unread: $u, skipped: []}'; return 0; }
+  while IFS= read -r p; do
+    if ! jq -e --arg re "$PRESETID" 'type == "object" and (.id | type == "string" and test($re)) and (.name | type == "string" and length > 0)
+        and (.version | type == "number" and . >= 1 and . == floor) and (.set | type == "object")' <<<"$p" >/dev/null 2>&1; then
+      sk=$(jq -c --argjson p "$p" '. + [{id: ($p.id? // null | strings // null), key: null, why: "not a whole preset: it needs an id, a name, a version and a set"}]' <<<"$sk"); continue
+    fi
+    c=$(presetcheck "$(jq -c .set <<<"$p")") || continue
+    out=$(jq -c --argjson p "$p" --argjson c "$c" '. + [$p + {set: $c.set, builtin: false, what: ($p.what // "" | strings // ""), from: ($p.from // null | strings // null)}]' <<<"$out")
+    sk=$(jq -c --argjson p "$p" --argjson c "$c" '. + ($c.skipped | map({id: $p.id} + .))' <<<"$sk")
+  done < <(jq -c '.[]' <<<"$f")
+  jq -cn --argjson p "$out" --argjson s "$sk" '{presets: $p, unread: null, skipped: $s}'
+}
+
+# Every preset, the built-ins first: {file, unread, presets: [... builtin], skipped, here}. here: this project's
+# preset in force ({id, version, at, name (null: no preset of that id now), version now, changed: the rules of the
+# set it applied, the record's preset.set, that this record no longer has at that value: a save of a newer version
+# changes none of them}), or null.
+presetlist() {
+  local m b c
+  b=$(jq -c '.presets | map(. + {builtin: true})' "$PRESETS0" 2>/dev/null) || { echo "conveyor: the built-in presets, $PRESETS0, cannot be read" >&2; return 1; }
+  m=$(presetsmine) || return 1
+  c=$(ctl 2>/dev/null) || c=null
+  jq -c --argjson b "$b" --argjson m "$m" --arg f "$PRESETS" "$PRESETJQ"'(($b + $m.presets)) as $all | (.preset // null) as $h
+    | {file: $f, unread: $m.unread, presets: $all, skipped: $m.skipped,
+       here: (if $h == null then null else ($all | map(select(.id == $h.id)) | first) as $p | . as $c
+         | {id: $h.id, version: $h.version, at: $h.at, name: ($p.name // null), now: ($p.version // null),
+            changed: (if $p == null then [] else [$h.set | objects | pflat[] | select(. as $e | ($c | getpath($e.path)) != $e.value) | .key] end)} end)}' <<<"$c"
+}
+
+# One preset by id, as the list has it; exit 1, saying so, when there is none.
+presetget() { # <id>
+  local p
+  p=$(presetlist | jq -ce --arg i "$1" '.presets | map(select(.id == $i)) | first | objects') \
+    || { echo "conveyor: there is no preset $1 (conveyor.sh preset list names them); nothing changed" >&2; return 1; }
+  printf '%s\n' "$p"
+}
+
+# What applying <preset> to the record <c> would change: {id, name, version, changes: [{key, path, now, after, kept}],
+# same: [keys], notin: the rules a preset can set that this one does not}. kept: why a change is left as it is (a
+# seat whose CLI this machine has not installed; or the change the record's checks refuse with the record's own
+# rules: teststep solo onto teststeponly on, or teststeponly on onto teststep solo, SOLOBAD), which Apply leaves as
+# it is and applies the others.
+presetdiff() { # <control record> <preset>
+  local cl=() x
+  for x in $CLINAMES; do command -v "${CLIBIN[$x]:-$x}" >/dev/null || cl+=("$x"); done
+  jq -c --argjson p "$2" --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" --arg sb "$SOLOBAD" --args "$PRESETJQ$PRESETSOLO"'. as $c | ($p.set | pflat) as $f
+    | {id: $p.id, name: $p.name, version: $p.version,
+       changes: ([$f[] | . as $e | ($c | getpath($e.path)) as $now | select($now != $e.value)
+         | {key, path, now: $now, after: .value, kept: (if pseat and .value != null and (.value.cli | IN($ARGS.positional[])) then "kept: the CLI is not installed" else null end)}]
+         | solokept($c; .; "kept: refused, \($sb)")),
+       same: [$f[] | . as $e | select(($c | getpath($e.path)) == $e.value) | .key],
+       notin: (($t | length) + ($r | length) - ($f | length))}' "${cl[@]}" <<<"$1"
+}
+# solokept($c; changes; why): <changes> ([{path, after, kept}]) with each one that would make the record $c hold
+# teststep solo and teststeponly on together kept, with <why>; the others as they are.
+PRESETSOLO='def solokept($c; $x; $why): def aft($k): ($x | map(select(.kept == null and .path == ["rules", $k]))) as $m | if $m == [] then $c.rules[$k] else $m[0].after end;
+    if aft("teststep") == "solo" and aft("teststeponly") == true
+    then $x | map(if .kept == null and ((.path == ["rules", "teststep"] and .after == "solo") or (.path == ["rules", "teststeponly"] and .after == true)) then .kept = $why else . end)
+    else $x end;
+  '
+
+# The record <c> with <entries> ([{path, after}]) written into it, each start through its span (as `control start`
+# keeps startHeld, lib/control.sh: <top> is the newest issue's number), and its preset field set to <preset field>.
+presetput() { # <control record> <entries> <top> <preset field>
+  jq -c --argjson x "$2" --argjson n "$3" --argjson pf "$4" 'reduce $x[] as $e (.;
+      if $e.path == ["start"] then (if .start == $e.after then . elif $e.after == "held" then .start = "held" | .startHeld += [{from: $n, to: null}]
+        else .start = "queue" | .startHeld[(.startHeld | length) - 1].to = $n end)
+      else setpath($e.path; $e.after) end) | .preset = $pf' <<<"$1"
+}
+# The newest issue's number, when <entries> change start (a span opens or ends there); 0 when they do not.
+presettop() { # <control record> <entries>
+  jq -en --argjson c "$1" --argjson x "$2" 'any($x[]; .path == ["start"] and .after != $c.start)' >/dev/null || { echo 0; return; }
+  timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers' \
+    || { echo "conveyor: cannot read the newest issue number, which New issues start in needs; nothing changed" >&2; return 1; }
+}
+# The new record, checked as control checks one (ctlcheck(), solobad()), written once (ctlput()); then the loop wakes.
+presetwrite() { # <the record as read> <the new record> <what>
+  [ -n "$2" ] && ctlcheck <<<"$2" >/dev/null || { echo "conveyor: preset $3: the control record it would make is refused by the record's checks; nothing changed" >&2; return 2; }
+  ! solobad "$2" || { echo "conveyor: preset $3: $SOLOBAD; nothing changed" >&2; return 2; }
+  ctlput "$1" "$2" "preset $3" || return 1
+  wakeloop
+  printf '%s\n' "$2"
+}
+
+# Under the lock: apply <id>, the rules named after --skip left as they are, and each change the diff keeps (a seat
+# whose CLI is not installed, a rule the record's checks refuse with the record's own rules). With --version, only
+# while the preset is at that version: the preview was of it, and a save since (another Board, a shell) is not what
+# the owner saw.
+presetapply() { # <id> [--version <n>] [--skip <rule>]...
+  local p v='' sk=()
+  p=$(presetget "$1") || return 1; shift
+  while [ $# -gt 0 ]; do
+    case $1 in --skip) [ $# -ge 2 ] || break; sk+=("$2") ;; --version) [ $# -ge 2 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || break; v=$2 ;; *) break ;; esac; shift 2
+  done
+  [ $# = 0 ] || { echo "usage: conveyor.sh preset apply <id> [--version <n>] [--skip <rule>]..." >&2; return 2; }
+  [ -z "$v" ] || [ "$(jq -r .version <<<"$p")" = "$v" ] \
+    || { echo "conveyor: preset $(jq -r '"\(.id) is at version \(.version)"' <<<"$p") now, not the version $v that was previewed: preview it again; nothing changed" >&2; return 2; }
+  presetapply_ "$p" apply "${sk[@]}"
+}
+# Under the lock: put back each rule named (none named: every rule) of the set the preset in force applied (the
+# record's preset.set), not of a newer version: that is an apply of the new version, which the owner chooses.
+presetputback() { # [<rule>]...
+  local c p sk=()
+  c=$(ctl) || return 1
+  p=$(jq -ce '.preset | objects | select((.set | type) == "object") | {id, version, set}' <<<"$c") \
+    || { echo "conveyor: no preset in force to put back; nothing changed" >&2; return 1; }
+  mapfile -t sk < <(jq -r --args "$PRESETJQ"'.set | pflat[] | .key | select(IN($ARGS.positional[]) | not)' "$@" <<<"$p")
+  [ $# -gt 0 ] || sk=()
+  presetapply_ "$p" putback "${sk[@]}"
+}
+# Under the lock: the changes of <preset> ({id, version, set}) to the record but the <rules> named, written once, its
+# preset field {id, version, at, set, was} set. An apply's set is the preset's but each change it left as it is
+# (skipped, a seat whose CLI is not installed, refused): the project did not take it, so it shows as no rule changed
+# since and Put back never writes it. A putback's set stays the one in force: a rule it did not name is still that set's.
+presetapply_() { # <preset> <apply|putback> [<rule to skip>]...
+  local p=$1 w=$2 c d x top new pf; shift 2
+  c=$(ctl) || return 1
+  d=$(presetdiff "$c" "$p") || return 1
+  # A rule skipped can leave a change the record refuses with another (teststep solo applied, teststeponly on kept): it is kept too.
+  x=$(jq -c --argjson c "$c" --args "$PRESETSOLO"'[.changes[] | select(.kept == null) | .kept = (if .key | IN($ARGS.positional[]) then "skipped" else null end)]
+    | [solokept($c; .; "refused")[] | select(.kept == null) | {key, path, after}]' "$@" <<<"$d") || return 1
+  top=$(presettop "$c" "$x") || return 1
+  pf=$(jq -c --argjson p "$p" --argjson x "$x" --argjson d "$d" --arg w "$w" --arg at "$(clock)" "$PRESETJQ"'
+    (if $w == "apply" then ([$d.changes[].path] - [$x[].path]) as $left | [$p.set | pflat[] | select(.path as $q | $left | index([$q]) | not)] | pset else $p.set end) as $set
+    | {id: $p.id, version: $p.version, at: $at, set: $set,
+    was: (. as $c | reduce $x[] as $e ({preset: ($c.preset | if . == null then null else del(.was) end)}; setpath($e.path; $c | getpath($e.path))))}' <<<"$c")
+  new=$(presetput "$c" "$x" "$top" "$pf") || return 1
+  presetwrite "$c" "$new" "$w $(jq -r .id <<<"$p")"
+}
+# Under the lock: Undo of the last apply: each rule it changed back to its value before, and the preset in force before.
+# With --at, only while the last apply is the one made at that time (the record's preset.at): the Board's Undo of its
+# own apply never undoes one made since, from a shell or another Board.
+presetundo() { # [--at <time>]
+  local c x top new pf
+  [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --at ]; } || { echo "usage: conveyor.sh preset undo [--at <time>]" >&2; return 2; }
+  c=$(ctl) || return 1
+  [ $# = 0 ] || jq -e --arg a "$2" '.preset.at == $a' <<<"$c" >/dev/null \
+    || { echo "conveyor: the last preset apply is not the one made at $2: $(jq -r '.preset | if . == null then "no preset is in force" else "the apply in force is \(.id) at \(.at)" end' <<<"$c"); nothing changed" >&2; return 2; }
+  x=$(jq -ce "$PRESETJQ"'.preset.was | objects | del(.preset) | pflat | map({key, path, after: .value})' <<<"$c") \
+    || { echo "conveyor: no preset apply to undo; nothing changed" >&2; return 1; }
+  pf=$(jq -c '.preset.was.preset' <<<"$c")
+  top=$(presettop "$c" "$x") || return 1
+  new=$(presetput "$c" "$x" "$top" "$pf") || return 1
+  presetwrite "$c" "$new" undo
+}
+
+# The rules of the record <c> that a preset can hold, as a set: each seat only when `control model` (or reviewer,
+# judge, tests) set it, naming its CLI; one that names none is the seed's default, which no other machine need share.
+presetrules() { # <control record>
+  jq -c --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" '. as $c | ([$t[] | select(IN("model", "reviewer", "judge", "tests") and ($c[.].cli? | type) != "string" | not) | {key: ., value: $c[.]}] | from_entries)
+    + {rules: ([$r[] | select(. as $k | $c.rules | has($k)) | {key: ., value: $c.rules[.]}] | from_entries)}' <<<"$1"
+}
+# Your presets' file as it stands, whole ({conveyorPreset, presets}); {..., presets: []} when there is none. Exit 1,
+# saying so, when it is there and not a presets file: nothing is written over it.
+presetsfile() {
+  [ -e "$PRESETS" ] || { echo '{"conveyorPreset": 1, "presets": []}'; return 0; }
+  jq -ce 'select(.conveyorPreset == 1 and (.presets | type) == "array")' "$PRESETS" 2>/dev/null \
+    || { echo "conveyor: $PRESETS cannot be read: it is not a presets file. Move it away or mend it; nothing saved" >&2; return 1; }
+}
+# <presets file> put in place whole: written beside it and moved, so a reader finds the old file or the new one.
+presetsputfile() { # <presets file json>
+  jq . <<<"$1" > "$PRESETS.new" && mv -f "$PRESETS.new" "$PRESETS" || { rm -f "$PRESETS.new"; echo "conveyor: cannot write $PRESETS; nothing saved" >&2; return 1; }
+}
+# <command> run holding the lock of your presets' file, so two saves at once do not lose one.
+presetslocked() { mkdir -p "${PRESETS%/*}" || return 1; ( flock -w 60 9 || exit 1; "$@" ) 9>>"$PRESETS.lock"; }
+
+# Saves a preset of yours: a new one, its id made from <name>, or with --id a new version of yours of that id. The set
+# is --set's, else this project's rules now (presetrules()). A value that the checks refuse saves nothing. It changes
+# no project.
+presetsave() { # <name> [--id <id>] [--what <text>] [--from <id>] [--set <set json>]
+  local nm=${1:-} id='' what='' wh='' from='' fr='' set='' c
+  [ $# = 0 ] || shift
+  while [ $# -ge 2 ]; do case $1 in --id) id=$2 ;; --what) what=$2 wh=1 ;; --from) from=$2 fr=1 ;; --set) set=$2 ;; *) break ;; esac; shift 2; done
+  [ $# = 0 ] && [[ $nm =~ ^[^[:cntrl:]]{1,80}$ ]] && [ "${#what}" -le 400 ] && [[ $what != *[[:cntrl:]]* ]] \
+    || { echo "usage: conveyor.sh preset save <name, 1 to 80 characters> [--id <id>] [--what <text>] [--from <id>] [--set <set json>]" >&2; return 2; }
+  [ -n "$set" ] || { c=$(ctl) && set=$(presetrules "$c"); } || return 1
+  c=$(presetcheck "$set") || { echo "conveyor: preset save: --set is not a set of rules (a JSON object); nothing saved" >&2; return 2; }
+  jq -e '.skipped == []' <<<"$c" >/dev/null || { echo "conveyor: preset save: $(jq -r '.skipped | map("\(.key): \(.why)") | join("; ")' <<<"$c"); nothing saved" >&2; return 2; }
+  presetslocked presetsave_ "$nm" "$id" "$what" "$wh" "$from" "$fr" "$(jq -c .set <<<"$c")"
+}
+presetsave_() { # <name> <id> <what> <what given> <from> <from given> <set>
+  local f b p
+  f=$(presetsfile) || return 1
+  b=$(jq -c '[.presets[].id]' "$PRESETS0") || return 1
+  if [ -n "$2" ]; then
+    ! jq -e --arg i "$2" 'index([$i])' <<<"$b" >/dev/null || { echo "conveyor: $2 is a built-in preset, which cannot be edited: duplicate it (preset save <name> --from $2); nothing saved" >&2; return 2; }
+    jq -e --arg i "$2" 'any(.presets[]; .id == $i)' <<<"$f" >/dev/null || { echo "conveyor: there is no preset of yours $2; nothing saved" >&2; return 1; }
+  fi
+  p=$(jq -c --argjson b "$b" --arg n "$1" --arg i "$2" --arg w "$3" --arg wg "$4" --arg fr "$5" --arg fg "$6" --argjson s "$7" '
+    ($n | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | .[:50] | rtrimstr("-") | if . == "" then "preset" else . end) as $slug
+    | ($b + [.presets[].id] + (.gone // [])) as $taken
+    | (if $i != "" then first(.presets[] | select(.id == $i)) else null end) as $o
+    | (if $o then $o.id else first($slug, (range(2; 1000) | "\($slug)-\(.)") | select(. as $x | $taken | index([$x]) | not)) end) as $id
+    | {id: $id, name: $n, what: (if $wg != "" then $w else ($o.what // "") end),
+       from: (if $fg != "" then (if $fr == "" then null else $fr end) else ($o.from // null) end), version: (($o.version // 0) + 1), set: $s}' <<<"$f") || return 1
+  presetsputfile "$(jq -c --argjson p "$p" '.presets = (if any(.presets[]; .id == $p.id) then .presets | map(if .id == $p.id then $p else . end) else .presets + [$p] end)' <<<"$f")" || return 1
+  printf '%s\n' "$p"
+}
+# Removes a preset of yours. The projects that used it keep their rules; their preset names one that no longer is.
+# Its id is kept in the file's gone list, so no later save makes a preset of that id: a project that used it would
+# else show the new one in force with no apply.
+presetdelete() { # <id>
+  ! jq -e --arg i "$1" 'any(.presets[]; .id == $i)' "$PRESETS0" >/dev/null || { echo "conveyor: $1 is a built-in preset, which cannot be deleted; nothing changed" >&2; return 2; }
+  presetslocked presetdelete_ "$1"
+}
+presetdelete_() { # <id>
+  local f
+  f=$(presetsfile) || return 1
+  jq -e --arg i "$1" 'any(.presets[]; .id == $i)' <<<"$f" >/dev/null || { echo "conveyor: there is no preset of yours $1; nothing changed" >&2; return 1; }
+  presetsputfile "$(jq -c --arg i "$1" '.presets |= map(select(.id != $i)) | .gone = ((.gone // []) + [$i] | unique)' <<<"$f")"
+}
+# One file of one preset, to keep or share: {"conveyorPreset": 1, id, name, what, from, version, set}; with no id, this
+# project's rules now (presetrules()), saved nowhere. It holds no account, no path and no issue number.
+presetexport() { # [<id>]
+  local p c
+  if [ $# = 0 ]; then c=$(ctl) || return 1; p=$(jq -cn --argjson s "$(presetrules "$c")" '{id: "these-rules", name: "These rules", what: "", from: null, version: 1, set: $s}')
+  else p=$(presetget "$1") || return 1; fi
+  jq '{conveyorPreset: 1, id, name, what: (.what // ""), from, version, set}' <<<"$p"
+}
+# Reads a preset's file (an export), checks each value and prints {preset, skipped}: a rule this version does not take
+# is listed with why, the others kept. It applies nothing; with --save it is saved as a new preset of yours. Its from
+# is the file's from, else the file's own id: the preset it is a copy of.
+presetimport() { # <file> [--save]
+  local p c
+  [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --save ]; } || { echo "usage: conveyor.sh preset import <file> [--save]" >&2; return 2; }
+  p=$(jq -ce 'select(type == "object" and .conveyorPreset == 1 and (.name | type == "string" and length > 0) and (.set | type == "object"))' "$1" 2>/dev/null) \
+    || { echo "conveyor: $1 is not a preset's file (conveyorPreset 1, a name and a set); nothing imported" >&2; return 2; }
+  c=$(presetcheck "$(jq -c .set <<<"$p")") || return 2
+  if [ $# = 2 ]; then
+    presetsave "$(jq -r '.name[:80]' <<<"$p")" --what "$(jq -r '.what // "" | strings // "" | .[:400]' <<<"$p")" \
+      --from "$(jq -r '.from // .id // "" | strings // ""' <<<"$p")" --set "$(jq -c .set <<<"$c")" > /dev/null || return
+  fi
+  jq -c --argjson p "$p" '{preset: {name: $p.name, what: ($p.what // "" | strings // ""), from: ($p.from // $p.id // null | strings // null), version: ($p.version // 1), set}, skipped}' <<<"$c"
+}

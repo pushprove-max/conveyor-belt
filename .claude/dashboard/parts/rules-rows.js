@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
+    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -224,9 +224,9 @@
       return el;
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    rulesBuild(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
+    rulesBuild(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
-    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); rulesHeld(el, all); rulesPins(el, c, d); rulesIndexed(el);
+    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); rulesHeld(el, all); rulesPins(el, c, d); presetMarks(el); rulesIndexed(el);
     return el;
   }
   // The rows of the Rules panel (rules), a function each, in the panel's order: each appends its rows to el. d: the
@@ -482,11 +482,10 @@
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }
   function rulesTestIssues(el, r) {
-    // The five switches of Done without asking's group Cards with no GitHub issue (#1330, #1346, #1347): On starts the
-    // card of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true)
-    // files a GitHub issue for it. Tests page actions (`conveyor.sh testissue`, rules.testissues) keep the setting of
-    // before the move, so a project that set it keeps its choice. An engine whose record has no such rule is sent
-    // neither choice for it.
+    // The switches of Done without asking's group Cards with no GitHub issue (#1330, #1346, #1347): On starts the card
+    // of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true) files a
+    // GitHub issue for it. The last (held), Flaky-test issues start held, is On for rules.flakyheld true. An engine whose
+    // record has no such rule is sent neither choice for it.
     [['testissues', 'tests', 'Tests page actions', 'an action on the Tests page starts its card at once, with no GitHub issue',
       'an action on the Tests page files a GitHub issue, and the belt builds that issue as a card'],
     ['foremanissues', 'foreman', 'Foreman orders', 'a change you order the Foreman to make starts its card with no GitHub issue, held until you say yes',
@@ -496,10 +495,11 @@
     ['releaseissues', 'release', 'Release fix cards', 'the fix card for a red test file of a release suite starts with no GitHub issue; the suite starts again once each fix card has landed',
       'a release fix card is filed as a GitHub issue'],
     ['splitissues', 'split', 'Split parts', 'the parts of a split issue start as cards with no GitHub issue, under their umbrella issue',
-      'a split files its parts as GitHub issues']].forEach(([rule, short, name, what, offWhat]) => {
-      const on = r[rule] === false, known = typeof r[rule] === 'boolean';
-      const tOn = choice('On', `noissue-${short}-on`, `${name} with no GitHub issue: on`, on, () => { if (!on) send('rules', [`${rule}=off`], null, ['rules', [`${rule}=on`]]); });
-      const tOff = choice('Off', `noissue-${short}-off`, `${name} with no GitHub issue: off`, !on, () => { if (on) send('rules', [`${rule}=on`], null, ['rules', [`${rule}=off`]]); });
+      'a split files its parts as GitHub issues'],
+    ['flakyheld', 'flaky', 'Flaky-test issues start held', 'a flaky-test issue that Conveyor files or opens again is held until you release it', 'the loop can pick a flaky-test issue that Conveyor files or opens again', true]].forEach(([rule, short, name, what, offWhat, held]) => {
+      const on = r[rule] === !!held, known = typeof r[rule] === 'boolean', [y, n] = held ? ['on', 'off'] : ['off', 'on'], label = held ? name : `${name} with no GitHub issue`;
+      const tOn = choice('On', `noissue-${short}-on`, `${label}: on`, on, () => { if (!on) send('rules', [`${rule}=${y}`], null, ['rules', [`${rule}=${n}`]]); });
+      const tOff = choice('Off', `noissue-${short}-off`, `${label}: off`, !on, () => { if (on) send('rules', [`${rule}=${n}`], null, ['rules', [`${rule}=${y}`]]); });
       tOn.disabled = tOff.disabled = !known;
       el.append(row(rule, name, what, seg(name, tOn, tOff), known ? offLine(on, offWhat) : newer(known)));
     });
@@ -542,8 +542,8 @@
     return models;
   }
   // The three seats of Pick settings side by side, with the one Save and Cancel under them. lists: the pack's pick
-  // lists as shown. Unsaved changes stay in S.pickDraft over a redraw. Save sends only the seats that changed (`pick
-  // models`; clear when none is listed, so the pick may give the seat any allowed model at any effort).
+  // lists as shown. Unsaved changes stay in S.pickDraft over a redraw, and mark the box data-draft (the setup keeps no
+  // row as shown with one: onbConfirm). Save sends only the seats that changed (`pick models`; clear when none is listed).
   function pickSeats(lists, ms, effs) {
     const h = S.ctx.h, box = h('div', 'rules-pick-box'), seats = h('div', 'rules-pick-seats'), foot = h('div', 'rules-pick-foot');
     const picks = ROLES.map((k) => pickSeat(k, lists, ms, effs, () => sync()));
@@ -556,7 +556,7 @@
     });
     const cancel = button('Cancel', 'btn-quiet', 'pick-cancel', 'Put the models the pick may give each seat back as saved',
       () => { picks.forEach((P) => S.pickDraft.delete(P.dk)); draw(); });
-    function sync() { const on = picks.some((P) => P.changed()); save.disabled = cancel.disabled = !on; flag.hidden = !on; }
+    function sync() { const on = picks.some((P) => P.changed()); save.disabled = cancel.disabled = !on; flag.hidden = !on; box.dataset.draft = String(on); }
     sync();
     seats.append(...picks.map((P) => P.el));
     foot.append(save, cancel, flag);
@@ -755,7 +755,7 @@
     find.addEventListener('input', () => { S.ruleFind = find.value; index(el); relength(); });
     const nav = h('nav', 'rules-index');
     nav.setAttribute('aria-label', 'Rule groups');
-    nav.append(...SETS.map(([k, name]) => button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules`, () => {
+    nav.append(...presetIndexItem(), ...SETS.map(([k, name]) => button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules`, () => {
       S.ruleSet = k; S.ruleFind = ''; find.value = ''; index(el); relength();
     })));
     const pick = h('div', 'rules-pick');
@@ -794,7 +794,7 @@
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
+      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
     return { rules, index };
   });
 })();

@@ -39,6 +39,11 @@ setup asks you for an admin password in Claude Code's prompt. It runs `conveyor.
 which adds the admin `admin` with that password (or gives it to an `admin` that has no password yet), deletes the file and starts the Board. The password is never on a
 command line.
 
+When a Claude Code session starts in a project with a Conveyor pack, the Board opens in your browser. It opens once
+for each Claude Code session start. A `/clear`, a resume or a compact in that session opens no new tab. A Foreman
+claim in that session opens no new tab either. To stop this, set **Open at start** to Off in Customize (below), or
+set the plugin option `boardAutoOpen` to false in `/plugin`.
+
 The address that opens in the browser is always `https://localhost:<port>/`. When the host file says
 `{"board": {"lan": true}}` and **No login on this device** is off, `conveyor.sh board` names
 `https://<this host>.local:<port>/`. While the setting is on, only `localhost` lets this machine in with no password.
@@ -136,6 +141,9 @@ Customize also sets how the Board writes times and dates, in this browser:
 
 All the Board's times and dates use these settings, the Account page and the Belt 3D clock too. A change shows at once.
 The `/units` pane on the Board's machine also uses the last **Time** you set.
+
+Customize also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
+the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
 
 The status mark in the head tells you how new the data is:
 
@@ -333,22 +341,35 @@ lists every project's rows, so it stays as it is.
 
 ## Set up a new repository
 
-The first time the Board opens for a repository, a box asks you to set each project rule. Its title is
-**Set up Conveyor for <owner/repo>**. It has five steps, and a bar at the top names each step:
+The first time the Board opens for a repository, a box asks you to set each project rule. It asks every project rule
+that the Rules tab shows for the project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names
+each step:
 
-1. **What to build**: Build issues, Never build and Split large issues.
-2. **Landing**: Land as, Push on landing, Test before a push, Dependency guard, New issues start in and Whole
-   suite in a card.
-3. **Models**: Builder, Reviewer, Judge, Account and Review account.
-4. **Limits**: Cards at once and Weekly pause.
-5. **Your yes**: Approve visible changes.
+1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings and Self-heals
+   expiry.
+2. **Landing**: Land as, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
+   Dependency guard and New issues start in.
+3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
+4. **Limits**: Cards at once, Lanes, Weekly pause, Test files at once, Release suite mode, Release suite runs on,
+   Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
+   dollar limits.
+5. **Your yes**: Approve visible changes, the rules of Done without asking, the switches of Cards with no GitHub
+   issue and Flaky-test issues start held.
+6. **Other rules**: a rule of the Rules tab that no step above names. This step shows only when there is such a rule.
 
-Each rule shows its name, what it does and the controls of the Rules tab. The default is already selected, also when
-the rule has another value now. To keep the default, click the selected choice or the **default: <value>** button.
+A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
+Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
+selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
+**keep as shown** button.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
-A rule is set only when the build machine saves your choice. **Next** sets each rule of the step that is not set yet
-to its default, then shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+A rule is set when the build machine saves your choice, or when you click **keep as shown**. **Next** sets each rule
+of the step that is not set yet to its default, or keeps its value when it has no default, then shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+Lanes shows the lanes for the Cards at once in force now. When you set Lanes, Cards at once is set too, at its value
+now, so that **Next** does not cut the lanes you set.
+When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
+**Pick settings**, **keep as shown** and **Next** do not set it. The box tells you to save or cancel that change
+first.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
@@ -358,7 +379,8 @@ at the top says **Conveyor is not set up for this repository yet**. Its **Set up
 **Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
 rule that you did not set, the box opens again with only the steps that hold the new rules.
 
-The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. The test
+The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for
+Held issues and Pinned issues either: they show the queue now. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
@@ -388,7 +410,9 @@ one control, and the value in force is the selected part.
    installed`. You can still clear a box that is checked.
 2. **Capacity**: **Cards at once**. It counts every card on the belt, in any step, a card that
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
-   tests. The On the belt figure gives the same count.
+   tests. The On the belt figure gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
+   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). On a screen 720 px wide or
+   less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Weekly pause** is the usage at which no new card starts, with the usage now beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots
@@ -434,8 +458,8 @@ one control, and the value in force is the selected part.
 4. **Landing and push**: **Push on landing**, **Land as**, **Merge PR**, **Test before a push**, **Push after a
    combined test run**, **Lint check** and **Approve visible changes**.
 5. **Done without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
-   **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**,
-   On or Off.
+   **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**
+   and the other switches for cards with no issue, then **Flaky-test issues start held**, each On or Off.
 6. **Issue order**: **Held issues** shows the count. Click it to go to the held list. **Pinned issues** shows one
    row for each pinned issue, with its number and title, and then one row for each pinned card ID. Conveyor picks
    the issues first, from top to bottom, then the cards with no GitHub issue. The Queue on the Board also shows each
@@ -594,6 +618,10 @@ issue, and the suite starts again once each fix card has landed and its change i
 are cards with no GitHub issue under the umbrella issue. Off, they are issues. From a shell, the switches are
 `conveyor.sh control rules foremanissues=off`, `followupissues=off`, `releaseissues=off` and `splitissues=off`. As
 for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
+
+Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
+flaky-test issue that Conveyor files or opens again. On, Conveyor holds that issue until you release it. From a shell,
+`conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
 ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed today**, its row keeps its title, its

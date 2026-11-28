@@ -141,9 +141,11 @@
       const t = typed();
       if (good(t)) { DRAFT = null; send('suite-machine', argsOf({ kind: 'ssh', target: t.target, dir: t.dir })); }
     });
-    // A target or folder being typed is not the saved box: Check stays off until Use this box saves it.
+    // A target or folder being typed is not the saved box: Check stays off until Use this box saves it, and the row is
+    // marked a draft at once (the setup's Keep as shown and Next wait on it, onbDrafted), with no redraw.
     const edit = (k) => (t) => {
       DRAFT = Object.assign({ repo: S.d.repo }, typed(), { [k]: t }); save.disabled = !good(DRAFT);
+      box.dataset.draft = 'true';
       const go = box.querySelector('[data-act="suite-check"]');
       if (go) go.disabled = true;
     };
@@ -196,6 +198,20 @@
     const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : on ? h('span', 'board-from', "on: a card's sessions still run their own tests") : null;
     el.append(row('testskip', name, "a card's Test step runs no tests; lint, review and land still run",
       seg(name, tOn, tOff), note));
+  }
+  // Test step: the record's rules.teststep (`control rules teststep=on|solo`). On (the default), as before; Off with 1
+  // card (solo), a card has no Test step while Cards at once (the record's cap) is 1. Above 1 the step runs again, and
+  // the row says why. With Only the Test step runs tests on, the host refuses solo, and the row shows the refusal. A
+  // record without it is drawn disabled.
+  const OVERLAP = 'Cards at once is above 1, so two cards can overlap. The Test step runs for each card until Cards at once is 1 again.';
+  function rulesTestStep(el, c, r) {
+    const h = S.ctx.h, solo = r.teststep === 'solo', known = r.teststep === 'on' || solo, name = 'Test step';
+    const tOn = choice('On', 'teststep-on', `${name}: on`, known && !solo, () => { if (solo) send('rules', ['teststep=on'], null, ['rules', ['teststep=solo']]); });
+    const tSolo = choice('Off with 1 card', 'teststep-solo', `${name}: off with 1 card`, solo, () => { if (!solo) send('rules', ['teststep=solo'], null, ['rules', ['teststep=on']]); });
+    tOn.disabled = tSolo.disabled = !known;
+    const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : solo && c.cap !== 1 ? h('p', 'rules-would', OVERLAP) : null;
+    el.append(row('teststep', name, "the step that runs a card's test files before it lands",
+      seg(name, tOn, tSolo), note));
   }
   // Serena (Models): the record's rules.serena (`control rules serena=<role,...|off>`), the card sessions that start
   // with Serena, one checkbox a role; under them the snapshot's serena, what the build machine found. With serena not
@@ -286,14 +302,17 @@
       send('suite-machine', [k]);
     };
     KINDS.forEach(([k, name, what]) => group.append(kindRadio(k, name, what(slots), shown, pick)));
+    // An ssh box picked and not saved is a draft: the setup does not keep the row as shown while it is (onbConfirm).
+    group.dataset.draft = String(drafting());
     el.append(row('suite', 'Release suite runs on', 'the machine a release\'s full suite runs on', group, fields(c, shown, now, slots)));
     again(c);
   }
   // A devbox saved is checked when it is shown (its login is what the row needs), and again while the login is missing.
-  // Also asked by the Rules panel for a refresh that draws nothing, so the login retry does not wait on a redraw.
+  // Also asked by the Rules panel for a refresh that draws nothing, so the login retry does not wait on a redraw. Not for
+  // the setup's probe draw (S.probe, rules-setup.js): that draw shows nothing, and a check can lease a devbox.
   function again(c, quiet) {
     const l = last(c);
-    if (kindOf(c) === 'devbox' && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) Promise.resolve().then(() => check(c, quiet));
+    if (kindOf(c) === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) Promise.resolve().then(() => check(c, quiet));
   }
   // What the chosen machine shows under the choices: its texts or fields, the buttons and the last check's lines.
   function fields(c, shown, now, slots) {
@@ -313,6 +332,6 @@
   }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, num, send, button, post, row, draw, choice, seg } = shared);
-    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
+    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
   });
 })();

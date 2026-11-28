@@ -70,6 +70,39 @@ t_cardyesland() {
     || fail "cardyes $CYCARD '$l' on a landed card was not refused with exit 2, or changed the record: $out $(cat "$ST/testactions/cards.json")"
 }
 
+# D1. What must stay true: cardyes writes the line only on a card that still waits for the yes, so it holds the
+# records' lock from its wait check through its write (locked cardyeson). The other writer is retry, which gives the
+# card back under that lock. cylock pauses the real cardyes at one end of that span (check: just after the jq of its
+# wait check; write: just before it moves the new cards record into place), starts the real retry there, and asserts
+# that retry finds the records' lock busy: its flock on the records first tries the lock without waiting, and marks
+# whether it found it free. Bug it catches: a wait check outside the lock (check), or a lock let go before the write
+# (write), lets retry give the card back in the pause, and the line is written on a card that waits no more. Why real
+# runs: only the real cardyes and retry, each through its own command, show whose lock the other waits at; the retry
+# is polled until it marks the lock busy or free, or ends.
+cylock() { # <check | write>
+  cyblocked; local at=$1 l='Visible change approved: Dana, 2026-11-28 (Board user max)' h yp rp rc
+  # held: cardyes says it is at the pause (opened both ways here, so its write never waits); go: the case lets it on.
+  : > "$STUB/pause"; mkfifo "$STUB/go" "$STUB/held" && exec {h}<>"$STUB/held" || fail "the case could not make its pipes"
+  ( cypause() { rm "$STUB/pause" 2>/dev/null && { echo > "$STUB/held"; read -r _ < "$STUB/go"; }; return 0; }
+    jq() { local rc=0; command jq "$@" || rc=$?; [ "$at" != check ] || [[ $* != *'startswith($y)'* ]] || cypause; return "$rc"; }
+    mv() { [ "$at" != write ] || [ "$*" != "-f $TACARDS.new $TACARDS" ] || cypause; command mv "$@"; }
+    export at STUB; export -f cypause jq mv; loop cardyes "$CYCARD" "$l" > "$STUB/yes.out" 2>&1 ) & yp=$!
+  read -r -t 120 -u "$h" _ || fail "cardyes $CYCARD '$l' did not reach its $at pause: $(cat "$STUB/yes.out")"
+  ( flock() { if [ "$1" = 9 ] && [ /dev/fd/9 -ef "$ST/cards.jsonl" ] && [ ! -e "$STUB/busy" ] && [ ! -e "$STUB/free" ]; then
+        if command flock -n 9; then : > "$STUB/free"; return 0; fi; : > "$STUB/busy"; fi; command flock "$@"; }
+    export -f flock; loop retry "$CYCARD" > "$STUB/retry.out" 2>&1 ) & rp=$!
+  wait_until "[ -e \"$STUB/busy\" ] || [ -e \"$STUB/free\" ] || ! kill -0 $rp 2>/dev/null" || fail "retry $CYCARD neither reached the records' lock nor ended"
+  echo > "$STUB/go"; exec {h}>&-
+  wait "$yp"; rc=$?
+  wait "$rp" || fail "retry $CYCARD was refused: $(cat "$STUB/retry.out")"
+  [ -e "$STUB/busy" ] && [ ! -e "$STUB/free" ] \
+    || fail "retry $CYCARD, run while cardyes $CYCARD '$l' was at its $at pause, did not wait at the records' lock (found it free: $([ -e "$STUB/free" ] && echo yes || echo no))"
+  [ "$rc" = 0 ] && grep -qxF "$l" <<<"$(jq -r --arg c "$CYCARD" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json")" \
+    || fail "cardyes $CYCARD '$l', with retry $CYCARD waiting at the lock, ended $rc ($(cat "$STUB/yes.out")) and left: $(cat "$ST/testactions/cards.json")"
+}
+t_cardyeslockcheck() { cylock check; }
+t_cardyeslockwrite() { cylock write; }
+
 # E1. Bug it catches: a land-branch card of a branch that names no issue, held for the yes at its first landing, has
 # no entry of the record of the cards with no GitHub issue yet, so cardyes refused it and the Board could not answer.
 # The entry it joins now carries the line; the retry by its card id keeps it (branchback()), and the next card lands.

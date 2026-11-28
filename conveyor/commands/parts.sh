@@ -12,10 +12,14 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/slices.sh" || exit 1
+. "$HERE/foreman/filing-cause.sh" || exit 1
 # Files each part, in the order given, as a GitHub issue whatever rules.foremanissues says (a card with no issue cannot
 # be named in a `Depends on: #N` line nor made a sub-issue), with the labels, hold and Cause check of a Foreman order
 # (cardnew(), lib/testaction.sh), and the Design check of the Foreman's filing hook (a part with a `## What to build`
-# section needs a `## Design` section, filing-cause.sh no_design; a heading in a fenced block is no heading). Each part
+# section needs a `## Design` section, filing-cause.sh no_design). Fenced blocks are taken out as that hook takes
+# them out (its unfenced): a heading in a fenced block, a list item's block too, is no heading. A heading is a whole
+# line, so a `## Design` after a quote in a prose line is none (the hook's has_heading also reads one after a quote,
+# for a body in a shell quote, which a part's body is not). Each part
 # after the first gets the line `Depends on: #<the part before it>`, so they land in order. Each is attached to
 # <parent> before its hold: the hold wakes the loop, and a parent with no sub-issue yet is an issue it can pick
 # (upnext.jq). Every part is checked before the first is filed. Prints each issue's link as it is filed; when one
@@ -27,7 +31,7 @@ newparts() { # <parent> <title> <body> [<title> <body>]...
   for ((i = 1; i < $#; i += 2)); do
     t=${!i} j=$((i + 1)); body=${!j}
     [[ -n ${t//[[:space:]]/} && $t != *$'\n'* && -n ${body//[[:space:]]/} ]] || { echo "usage: conveyor.sh parts <parent> --new <title> <body> <title> <body>... (part $(((i + 1) / 2)): a title of one line and a body)" >&2; return 2; }
-    h=$(awk '/^ {0,3}(```|~~~)/ { f = !f; next } !f' <<<"$body")
+    h=$(unfenced 0 "" "$body")
     grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { echo "conveyor: part $(((i + 1) / 2)) has no \"## Cause\" section, which its fix issue needs (it has the pack's type label, as a Foreman order's has): add it and run the command again; nothing filed" >&2; return 2; }
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
       || { echo "conveyor: part $(((i + 1) / 2)) has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }

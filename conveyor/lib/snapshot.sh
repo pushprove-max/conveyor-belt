@@ -164,6 +164,8 @@
 #   counts, default: the schema's default, which Use default sets}; null when the pack cannot be read.
 # packLandAs: the pack's push.landAs (main or pr), the rule Land as while the control record's landAs is null; null
 #   when the pack cannot be read.
+# presets: the Rules presets of the machine, as `conveyor.sh preset list` gives them (presetlist(), lib/preset.sh):
+#   {file, unread, presets, skipped, here}; null when they cannot be read.
 # packPrMerge: the pack's push.prMerge (button, release or idle), the rule Merge PR while the control record's prMerge
 #   is null; null when the pack cannot be read.
 # standing: the pack's auto.standing, the standing kinds of routine yes that are on (lib/standing.sh), for the Rules
@@ -1108,6 +1110,8 @@ snapshot() (
   packget foreman.waitWake ww 2>/dev/null && [[ $ww =~ ^[1-9][0-9]*$ ]] || ww=10
   packget push.landAs pla 2>/dev/null || pla=''
   packget push.prMerge ppm 2>/dev/null || ppm=''
+  # The Rules presets of the machine and this project's preset in force (presetlist(), lib/preset.sh), for the Rules tab.
+  pst=null; ! declare -F presetlist > /dev/null || pst=$(presetlist 2>/dev/null) || pst=null
   packget pick pef 2>/dev/null && [ -n "$pef" ] || pef='{}'
   sw='' sf='' sa='' sc='' psp=null; packget split.doneWhen sw split.files sf split.areas sa split.chars sc 2>/dev/null \
     && psp=$(jq -ce --slurpfile s "$SCHEMA" '(.split // {}) as $p | $s[0].properties.split.properties as $d | $ARGS.positional as $v
@@ -1129,7 +1133,7 @@ snapshot() (
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
     --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
-    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" \
+    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
@@ -1520,7 +1524,7 @@ snapshot() (
        limits: $ga,
        inFlight: [$c[] | select(.result == "" and .x.accounts != null) | {card, issue, step: .x.at} + .x.accounts],
        areaPrefix: $area,
-       packLandAs: (if $pla == "" then null else $pla end),
+       packLandAs: (if $pla == "" then null else $pla end), presets: $pst,
        packPrMerge: (if $ppm == "" then null else $ppm end),
        packPick: (try {lists: ($pef | fromjson), efforts: $efforts} catch null),
        packSplit: $psp,

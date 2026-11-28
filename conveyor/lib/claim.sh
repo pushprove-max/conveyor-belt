@@ -511,7 +511,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       # the old failure, before the fit onto main below. As in its test step (cardland.sh mainredhold()), it waits on.
       # Nor with the rule Skip the Test step on (testskip(), lib/testrun.sh): the card runs no test, so it waits on as
       # with batches off, and its gates and checks run at its turn.
-      if [ -z "$parsecheck" ] && [ -e "$3.ready" ] && [ "$rt" = false ] && ! testskip && packget landBatch b && [ "$b" -gt 1 ] \
+      if [ -z "$parsecheck" ] && [ -e "$3.ready" ] && [ "$rt" = false ] && ! testskip "$1" && packget landBatch b && [ "$b" -gt 1 ] \
         && ! redhere "$1" >/dev/null && ! redhere "$1" "$3" >/dev/null; then
         # Its wait so far may have lent its slot under the cap to a held card (capowed(), lib/cardland.sh). The seconds
         # of that wait for room, and of the checks and tests below, are not noted as its wait on cards: a new lap starts.

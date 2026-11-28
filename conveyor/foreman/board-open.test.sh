@@ -127,7 +127,114 @@ t_live() {
   grep -q '^# Live summary' "$T/live.out" || fail "the claim did not print the live summary: $(head -c 400 "$T/live.out")"
 }
 
-cases=(once again off down fresh live)
+# as_cc <session id>: this case's shell stands for the Claude Code process: its sessions/<pid>.json names that
+# session, as Claude Code writes it. Call it directly, not in $( ): $BASHPID must be the case's own shell, read before
+# the redirect, which jq's own process expands.
+as_cc() {
+  local p=$BASHPID
+  mkdir -p "$HOME/.claude/sessions" && jq -cn --argjson p "$p" --arg s "$1" '{pid: $p, sessionId: $s, kind: "interactive"}' \
+    > "$HOME/.claude/sessions/$p.json"
+}
+# hook <source> <session id>: the SessionStart hook board-open.sh, as Claude Code runs it in the project.
+hook() {
+  jq -cn --arg src "$1" --arg s "$2" --arg m "$M" '{hook_event_name: "SessionStart", session_id: $s, source: $src, cwd: $m}' \
+    | CLAUDE_PROJECT_DIR=$M bash "$SRC/../../.claude/hooks/board-open.sh"
+}
+REC=conveyor/state/board-opened
+# Bug (#1787): a /clear gives the session a new id in the same Claude Code process, so a claim after it compared the
+# new id with the old mark and opened another tab after every /clear. The Board opens at most once per Claude Code
+# process: a fresh start opens it; a /clear start, the Foreman's start after it and a claim by the new id open nothing.
+t_clear() {
+  fixture clear
+  as_cc s1
+  out=$(hook startup s1) || fail "the fresh start failed: $out"
+  # A wait, not a direct check: the hook returns before its background check of the port runs the opener.
+  wait_until '[ -s "$OPENED" ]' || fail "the fresh start did not open the Board"
+  grep -qE "^$BASHPID [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\$" "$M/$REC" || fail "the open was not recorded for pid $BASHPID: $(cat "$M/$REC" 2>&1)"
+  as_cc s2
+  out=$(hook clear s2) || fail "the /clear start failed: $out"
+  jq -cn '{session_id: "s2", source: "clear", transcript_path: ""}' | bash "$SRC/foreman.sh" start > /dev/null || fail "foreman.sh start after /clear failed"
+  out=$(bash "$SRC/foreman.sh" claim s2) || fail "the claim after /clear failed: $out"
+  settle
+  [ "$(opened)" = "https://localhost:$PORT/" ] || fail "a /clear, start or claim in the same process opened another tab: $(opened)"
+  [ "$(wc -l < "$M/$REC")" = 1 ] || fail "a skipped open was recorded: $(cat "$M/$REC")"
+}
+# Another Claude Code process (another pid) opens the Board once again, and the record keeps the 20 newest lines.
+t_proc() {
+  fixture proc
+  mkdir -p "$M/conveyor/state" && for i in $(seq 1 25); do echo "99999$i 2026-01-01T00:00:00Z"; done > "$M/$REC"
+  as_cc s1
+  hook startup s1 > /dev/null || fail "the first process's start failed"
+  # Waits, not direct checks: each hook returns before its background check of the port runs the opener.
+  wait_until '[ -s "$OPENED" ]' || fail "the first process's start did not open the Board"
+  ( as_cc s9; hook startup s9 > /dev/null; echo "$BASHPID" > "$T/other" ) || fail "the second process's start failed"
+  wait_until '[ "$(wc -l < "$OPENED")" = 2 ]' || fail "a start in another Claude Code process did not open the Board again: $(opened)"
+  [ "$(wc -l < "$M/$REC")" = 20 ] || fail "the record does not keep the 20 newest lines: $(wc -l < "$M/$REC")"
+  [ "$(tail -n 1 "$M/$REC" | cut -d' ' -f1)" = "$(cat "$T/other")" ] || fail "the newest line is not the second process's: $(tail -n 2 "$M/$REC")"
+}
+# No Claude Code process found (a call from a shell): the Board opens as before and no line is written.
+t_shell() {
+  fixture shell
+  out=$(hook startup s1) || fail "the start failed: $out"
+  # A wait, not a direct check: the hook returns before its background check of the port runs the opener.
+  wait_until '[ -s "$OPENED" ]' || fail "a start with no Claude Code process did not open the Board"
+  [ ! -e "$M/$REC" ] || fail "a start with no Claude Code process wrote the record: $(cat "$M/$REC")"
+}
+# Customize's Open at start set to Off (open.json in the Board's folder, which the Board's server writes): a fresh
+# start opens nothing and says nothing. Bug it catches: the choice saved on the server but never read by board_open.
+# Bug it catches too: board_open read open.json from the calling project's state folder, so Off set on the Board that
+# another project (beta) installed still opened that Board from a session in alpha. One Board serves the machine: its
+# job (written here as `dashboard.sh --install` writes it, both the systemd unit and the launchd plist) names the folder.
+t_openoff() {
+  fixture openoff
+  local beta=$T/beta dir=$T/beta/conveyor/state/dashboard
+  local script=$SRC/../../.claude/scripts/dashboard.sh
+  mkdir -p "$beta" "$dir" "$HOME/.config/systemd/user" "$HOME/Library/LaunchAgents" \
+    && echo '{"openAtStart":false}' > "$dir/open.json" || fail "open.json was not written"
+  printf 'ExecStart="%s" "%s" --loop\nEnvironment="CONVEYOR_MAIN=%s"\n' "$BASH" "$script" "$beta" \
+    > "$HOME/.config/systemd/user/dashboard.service"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProgramArguments</key><array><string>%s</string><string>%s</string><string>--loop</string></array><key>EnvironmentVariables</key><dict><key>CONVEYOR_MAIN</key><string>%s</string></dict></dict></plist>\n' \
+    "$BASH" "$script" "$beta" > "$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist"
+  as_cc s1
+  out=$(hook startup s1) || fail "the start failed: $out"
+  settle
+  [ -z "$(opened)" ] || fail "Open at start Off still opened the Board: $(opened)"
+  [ -z "$out" ] || fail "Open at start Off still said something: $out"
+}
+# Two Claude Code starts at once keep both lines of the record. What must stay true: a start's copy of the record and
+# its replace are one step, so another start's line written between them is kept. The other writer is a second real
+# hook start. The first start is paused at the weak point, in the date call between its copy and its replace (a date
+# stub), until the second start's own date call comes, or for a second when it is held back by the lock. Bug it
+# catches: both copied the old record, the last replace dropped the other's pid, and a claim in that process then
+# opened a second tab.
+t_race() {
+  fixture race
+  local real; real=$(command -v date)
+  mkdir -p "$T/slow" && cat > "$T/slow/date" <<EOF || fail "the date stub was not written"
+#!/usr/bin/env bash
+if [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ]; then
+  if [ -n "\${PAUSE:-}" ]; then
+    : > "$T/a-paused"
+    for _ in \$(seq 20); do [ -e "$T/b-dated" ] && break; sleep 0.05; done # sleep: holds the first start at the weak point
+  else
+    : > "$T/b-dated"
+  fi
+fi
+exec "$real" "\$@"
+EOF
+  chmod +x "$T/slow/date"
+  ( as_cc a; echo "$BASHPID" > "$T/a"; PATH=$T/slow:$PATH PAUSE=1 hook startup a > /dev/null ) & local ap=$!
+  # A wait, not a direct check: the first start runs in the background so the second can run while it is paused.
+  wait_until '[ -e "$T/a-paused" ]' || fail "the first start did not reach its write of the record"
+  ( as_cc b; echo "$BASHPID" > "$T/b"; PATH=$T/slow:$PATH hook startup b > /dev/null ) || fail "the second start failed"
+  wait "$ap" || fail "the first start failed"
+  local p
+  for p in "$(cat "$T/a")" "$(cat "$T/b")"; do
+    grep -q "^$p " "$M/$REC" || fail "two starts at once dropped pid $p from the record: $(cat "$M/$REC")"
+  done
+}
+
+cases=(once again off down fresh live clear proc shell openoff race)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

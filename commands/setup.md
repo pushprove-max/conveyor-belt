@@ -12,6 +12,14 @@ following the plugin's releases. When they hold `--survey`, ask the user "Run a 
 before step 1, and add `--survey yes` or `--survey no`, as answered, to each run of step 1's setup command. Add none of these to
 `setup pack-commit` in step 3: it takes no other argument.
 
+Ask the user "Wire a test reporter into the command a card runs its test files with (the pack's test.fileCommand), so
+each card shows how many of its test cases have run?" (yes / no) before step 1, and add `--test-progress yes` or
+`--test-progress no`, as answered, to each run of step 1's setup command. With yes, show setup's lines for it: each
+reporter it wrote in `.conveyor/reporters/`, the old and new `test.fileCommand`, and, for a runner that a script
+starts, the option to add and the script it goes in. Setup never changes that script, `test.command` or
+`test.report`. Step 3 commits the reporters with the pack. `docs/configuration.md`, Test progress, tells how to
+take a reporter out.
+
 When `.conveyor/project.json` is not there, or has no `lint` field, ask the user "Which command lints the project, and
 which files does it read?" (a command and its git pathspecs / none) before step 1. With a command, add
 `--lint <command>` and `--lint-files <pathspec>`, once per pathspec, each quoted for the shell, to each run of step 1's
@@ -103,8 +111,8 @@ First install the requirements, then sign in, before step 1:
      answers, but not `--survey`: the run that ended 0 saved that answer, and `--survey yes` again files a second survey issue. Tell the user that the script installs nothing yet: the project must finish it and commit it.
    - Any other failure: show its message, then go on to step 2, where doctor names what is missing and its fix.
 2. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" doctor` and show its output.
-3. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup pack-commit`. It checks the pack and the exempt files of its
-   size entries itself, and prints `ok:` when they are committed and no change is waiting. When it exits 1 (the
+3. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup pack-commit`. It checks the pack, the exempt files of its
+   size entries and the test reporters in `.conveyor/reporters/` itself, and prints `ok:` when they are committed and no change is waiting. When it exits 1 (the
    default branch is not checked out, or the pack has a conflict), show its message and ask nothing more about the
    pack. When it prints an `ask:` line, ask the user that question with AskUserQuestion ("Commit the Conveyor pack
    (.conveyor/project.json) on <default branch> now?", yes / no), with the change it printed shown in the question.

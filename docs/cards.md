@@ -803,12 +803,14 @@ A push that fails is one of two kinds:
 When the pre-push hook fails and its output names test files as failed, Conveyor first runs each of those files
 alone, once, on the same commit, with `test.fileCommand`, as a card's Test step runs a file. When each file passes
 alone, Conveyor pushes the same commit again without the hook. The files go on the flaky-test record, and one
-`flaky-test` issue for all of them is filed held. The Foreman's wake and the card's Push step on the Board say
+`flaky-test` issue for all of them is filed. The rule `rules.flakyheld` in the control record decides if Conveyor holds
+that issue. The rule is off at first, so the loop can pick the issue. When it is on, the issue is held
+(`conveyor.sh control flakyheld on|off`). The Foreman's wake and the card's Push step on the Board say
 "flaky: passed alone". When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
 blocked when the hook prints `FAILED <name>` for a check that is not one of those files, or names no test file.
 
 A file whose flaky issue is still open gets a comment on that issue, not a new issue. A file recorded flaky from two
 different sources within seven days, after an issue was filed for it, is flaky again. A card, a push and a full test run
 of one commit are each one source, however many cases of the file failed in it. When that issue is closed, Conveyor opens it
-again, holds it and adds the comment "Flaky again since its fix #N". It does not file a new issue. The Tests page
+again and adds the comment "Flaky again since its fix #N". It holds the issue only when `rules.flakyheld` is on. It does not file a new issue. The Tests page
 shows "Flaky again since its fix #N" on the file's row.

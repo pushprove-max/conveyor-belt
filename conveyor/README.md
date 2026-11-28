@@ -87,6 +87,12 @@ its own, and the Board's Rules tab sets them in its Judge row.
   its own test runs, its card rules and its command guard as they are, and only `teststeponly` changes them. The
   check of a Tests page card on its test file still runs, and so does the run of a main-red fix card's cases on main
   when its session made no change.
+- `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), a card has no
+  Test step while Cards at once is one, as with `testskip` on, and its test line's reason is `the rule Test step is
+  Off with 1 card and Cards at once is 1: no test ran`. When Cards at once is more than one, or off, the Test step
+  runs again. A card also keeps its Test step while another card is open on the belt, once another card landed after
+  it started, and when it started with `teststeponly` on. A main-red fix card keeps its Test step always. `teststep=solo` with `teststeponly` on is refused, in either order: no
+  test would run before a card lands.
 - `pushbatch`: the rule Push after a combined test run, off by default. On, the loop pushes no landing until the run
   is due (`pushbatchwhen`). Then it pushes all the landings since the last push together, after their tests pass on
   main (the run before a push, which then runs even with `push.check` off). A file that fails holds them all, and the
@@ -570,6 +576,16 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/failat.sh`: where a test failed, read from the stack traces in its output.
 - `lib/loadfactor.sh`: the load factor that a run's time limits grow by.
 - `lib/fileeach.sh`: the run of a card's test files, each alone, side by side on the test slots.
+
+While a card's tests run, the card shows how many test cases have run. A test command gives the count when it
+prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in
+`cases/ok/` or `cases/failed/` of its test log folder (`CONVEYOR_TEST_LOG`). The reporters in `tools/reporters/` do
+this for node:test (`node-test.mjs`), pytest (`conveyor_pytest.py`), Vitest (`vitest.mjs`) and Jest (`jest.cjs`).
+Each prints the count once for each test file (node:test and Jest when the file ends), names each mark by the sha1 of
+`<test file><TAB><case full name>`, writes no mark for a skipped or todo case, and does nothing when
+`CONVEYOR_TEST_LOG` is not set. `conveyor.sh setup` copies the reporter of each runner it finds to
+`.conveyor/reporters/` and adds it to the pack's `test.fileCommand`, the command that a card runs its test files with.
+`docs/configuration.md`, Test progress, gives the setting for each runner and tells how to take a reporter out.
 
 Each run of a card's changed tests writes one `test` line to the card records, `pass` or `fail`, holding:
 

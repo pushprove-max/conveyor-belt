@@ -8,6 +8,7 @@ import re  # already in the namespace run_part() gives; named here so ruff finds
 # whose ledger holds the decision.
 MAX_ANSWER_BODY = 4096
 MAX_TIME_BODY = 64     # POST /time: {"time": "24-hour"}
+MAX_OPEN_BODY = 64     # POST /open-at-start: {"openAtStart": false}
 MAX_DISMISS_BODY = 16384  # POST /plugin-dismiss and /plugin-preview: {file, line}, one note of plugin-bugs.md
 MAX_FILE_BODY = 65536  # POST /plugin-file: {file, line, title, body}, the note and the issue the owner edited
 GH_LIMIT = 90          # POST /plugin-file: its one conveyor.sh gh-write, whose gh call gh_write stops at 60 s (lib/issues.sh)
@@ -153,11 +154,14 @@ SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars)=(default|[1-9][0-9]{0,8}
 # An area rule is the pack's area prefix and a name: any label here; conveyor.sh checks the prefix.
 # The rules Split large issues (split) and Pick settings (pick) take off, shadow or on. The run of Push after a combined
 # test run starts after 1 to 100 landings or at a UTC time HH:MM (pushbatchwhen), on the linked or all test files (pushbatchtests).
-# The rule Serena (serena) names the card sessions that start with Serena, or is off.
-RULE = re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|([01][0-9]|2[0-3]):[0-5][0-9])|pushbatchtests=(linked|all)'
+# The rule Serena (serena) names the card sessions that start with Serena, or is off. The rule Test step (teststep) is
+# on, or solo: no Test step while Cards at once is 1.
+RULE = re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|([01][0-9]|2[0-3]):[0-5][0-9])|pushbatchtests=(linked|all)|teststep=(on|solo)'
                   r'|serena=(off|(build|fix|testfix|review|judge)(,(build|fix|testfix|review|judge)){0,4})'
                   r'|(P[0-3]|followups|(?!P[0-9]+=)[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})=(on|off)')
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}')
+PRESET_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a Rules preset's id, as conveyor/lib/preset.sh makes it
+PRESET_RULE = re.compile(r'[A-Za-z][A-Za-z0-9]{0,39}')  # a rule a preset sets, as its preview names it (preset apply --skip)
 RUN_ID = re.compile(r'[0-9a-f]{12}')  # a full test run's id, as conveyor.sh's full-test anyway takes it
 VERSION = re.compile(r'(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})')  # a release's, as conveyor.sh's release-run takes it
 # An engine a SWE-bench run builds with, and the number of its tasks, as conveyor.sh's bench swe takes them.

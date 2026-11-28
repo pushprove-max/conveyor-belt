@@ -404,10 +404,10 @@ cleared_() {
 }
 
 # claim <session id> (/conveyor-belt:foreman): this session becomes the Foreman; its watchers start at its next stop.
-# A session that was not the Foreman before also gets the Board opened in the browser (board_open, as a fresh start
-# opens it; boardAutoOpen false turns it off), once: a claim by the Foreman's own session opens no second tab, and a
-# resume, /clear or compact never comes here. When the Board is not running, one line says so and the Board is started
-# from this checkout (conveyor.sh board), then opened; the claim stands.
+# A session that was not the Foreman before asks board_open to open the Board, which opens it at most once per Claude
+# Code process (a claim after a /clear, or in a process whose start opened it, opens no tab), and never with boardAutoOpen
+# false or Open at start Off. The Foreman's own session does not ask. When the Board is not running, one line says so
+# and the Board is started from this checkout (conveyor.sh board), then opened; the claim stands.
 claim_cmd() {
   local pre b was; was=$(marked)
   claim "$2" || { echo "foreman: this session could not be made the Foreman ($MARK)"; return 1; }

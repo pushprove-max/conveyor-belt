@@ -76,7 +76,7 @@
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
 // The setup (onboard: ONBOARD, drawOnboard), over whichever tab is shown (DASH_APP.overlay): while the project's control
-// record has onboarded null, or a list without a rule of ONBOARD its engine has, a line above the panels with Set up,
+// record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and a modal in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
 // the default); Next sets each rule of its step not set yet to its default; Later (or Escape) shuts it for this visit;
@@ -102,12 +102,12 @@
     ['review-retry', 'Review retry', 'the review blocks no card on a finding: the card lands, and the finding becomes a follow-up. A card that the records still show blocked by its review is tried again one time for each issue, with no turn of the Foreman, unless its reason names a reserved word or an item of your profile'],
   ];
   // A group of rows inside a group of the index (rulesIndexed()): its key, its name, then its rows (by their rule).
-  const NOISSUE = ['noissue', 'Cards with no GitHub issue', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'];
+  const NOISSUE = ['noissue', 'Cards with no GitHub issue', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld'];
   // The Rules panel's six groups, in the index's order: key, name, what it holds, and what it shows: a row (by its
   // rule) or a group of rows (NOISSUE) each.
   const SETS = [
     ['models', 'Models', 'Three seats for each card.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
-    ['capacity', 'Capacity', 'Build slots and machine limits.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'cores']],
+    ['capacity', 'Capacity', 'Build slots and machine limits.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores']],
     ['picking', 'Picking', 'Choose which issues enter the belt.', ['build', 'never', 'start', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'cardusd', 'issueusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],
@@ -133,9 +133,9 @@
     open: new Set(), armed: null, unarm: null, asking: null, withLabels: false, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null };
+    ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null, probe: false };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
-  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view.
+  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
   // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
@@ -189,17 +189,22 @@
     return String(rule || 'a rule');
   }
 
-  // ---- the last change made here: what, when, the project, and the steps that undo it (null: none) ----
+  // ---- the last change made here, one a project: what, when, the project, and the steps that undo it (null: none) ----
+  // Kept by project, so a change to one (a preset applied to several, each its own write) keeps the last change of
+  // each other one, with its Undo.
   const isStep = (u) => Array.isArray(u) && u.length === 2 && typeof u[0] === 'string' && Array.isArray(u[1]) && u[1].every((x) => typeof x === 'string');
   const isUndo = (u) => Array.isArray(u) && u.length > 0 && u.every(isStep);
-  function lastRead() {
-    try {
-      const v = JSON.parse(window.localStorage.getItem(LAST_KEY));
-      return v && typeof v.what === 'string' && typeof v.at === 'string' && typeof v.repo === 'string' ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
-    } catch (e) { return null; }
+  function lastAll() {
+    try { const v = JSON.parse(window.localStorage.getItem(LAST_KEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+  }
+  function lastRead(repo = S.d.repo) {
+    const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
+    return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
   }
   function lastWrite(what, undo, repo) {
-    try { window.localStorage.setItem(LAST_KEY, JSON.stringify({ what, at: new Date(Date.now()).toISOString(), repo, undo })); } catch (e) { /* it then shows for no later visit */ }
+    const all = lastAll();
+    all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo };
+    try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ }
   }
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
   // that is not one setting (release, order, unpin...) or a role the record names by its model alone.
@@ -207,7 +212,7 @@
     if (!c) return null;
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     if (action === 'rules') {
-      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'cardusd' || k === 'issueusd') return `${k}=${r[k] || 'off'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
+      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'cardusd' || k === 'issueusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
     }
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']];
@@ -268,8 +273,8 @@
   // Actions to the page's host, one after another and one batch at a time (as the Board's): while they are out the
   // controls are off. The first one refused stops the rest. what: the change in words, for the head. Every one names
   // the project on screen when they were asked for; an answer that comes after another project was picked is not shown.
-  // A step is [action, args], or [action, args, saved]: saved() is called once the host saved that step, whatever the
-  // later steps' answers and whichever project is on screen then. undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
+  // A step is [action, args], or [action, args, saved]: saved(res) is called with the host's answer (post()) once the
+  // host saved that step, whatever the later steps' answers and whichever project is on screen then. undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
   // last change here. to: the project they are for when it is not the one on screen: an Undo pressed after another
   // project was picked goes to the project the change was made in, never to the one picked since.
   function run(steps, what, done, undo, to) {
@@ -311,7 +316,7 @@
         moves(res.ok ? { at: res.at, rec: res.rec } : { error: `${MOVES[action]}: ${S.ctx.refusal(res.said)}` });
         if (!res.ok) { back(res.said, res.at); tell(`Not done: ${S.ctx.refusal(res.said)}${steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : ''}`); return false; }
         put({ guessed: false });
-        if (saved) saved();
+        if (saved) saved(res);
         // A model price saved shows at once (pricesSection), its Undo's too. It stands until a snapshot begun at or
         // after the answer (savedShown): the pack is not an input of the snapshot, so one kept from before the change
         // is served for a while after it. It is kept for its project (by repo), whichever project is on screen when
@@ -356,7 +361,7 @@
     const free = (ok) => { S.busy = false; OB.out = null; draw(); return ok; };
     return next().then((ok) => {
       if (ok) {
-        if (rule && repo === OB.repo) OB.set.add(rule);
+        if (rule && repo === OB.repo) onbSet(rule);
         lastWrite(what, undo || null, repo);
         if (done && repo === S.d.repo) done();
         tell('Done. What the rules produce updates in about a minute.', undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo), repo) : null);
@@ -519,7 +524,7 @@
     // that asks again, a draft or a refusal does not set it.
     // The Always accept row is part of the Judge's rule (onbDefault sets the kinds with it): a change there sets the
     // Judge, so Next does not send the Judge's defaults over the kinds just added.
-    ['click', 'input', 'change', 'keydown'].forEach((t) => {
+    ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => {
       dlg.addEventListener(t, (e) => {
         S.from = ONB;
         const row = e.target.closest && e.target.closest('.rules-row'), k = row ? row.dataset.rule : null;
@@ -533,16 +538,19 @@
     // A click on the choice shown selected of a rule not yet set, its default, sends the default: the Rules tab's
     // control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
     // default too, rather than turning that choice off: once the rule is set, a click toggles it as on the Rules tab.
-    // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out.
+    // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out. Nor is a kind picked in the Lanes tray a choice: pressed, it waits for a lane, and a click drops the pick.
     const body = dlg.querySelector('.onboard-body');
     body.addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('.rules-tog[aria-pressed="true"]:not([data-act^="judge-rare-"])'), row = b && b.closest('.rules-row');
+      const b = e.target.closest && e.target.closest('.rules-tog[aria-pressed="true"]:not([data-act^="judge-rare-"]):not([data-act^="lanes-kind-"])'), row = b && b.closest('.rules-row');
       if (!row || b.disabled || OB.set.has(row.dataset.rule)) return;
       e.stopPropagation();
       onbConfirm(row.dataset.rule, row.querySelector('.board-label').textContent);
     }, true);
-    // A control that sends nothing (a first click that asks again) is drawn again.
-    body.addEventListener('click', () => { if (OB.open) onbDraw(); });
+    // A control that sends nothing (a first click that asks again) is drawn again; not a pick list, an input or a label
+    // (a list closes when it is replaced; a radio's or a box's change fires after the click, and not once it is replaced).
+    body.addEventListener('click', (e) => {
+      if (!(e.target.closest && e.target.closest('select, input, label')) && OB.open) onbDraw();
+    });
     // Escape is Later; Tab stays in the box.
     dlg.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); onbClose(true); return; }
@@ -562,8 +570,17 @@
   const lock = (root) => { if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
   // The tab's panels, in their default order, each drawn from the one Rules part: [id, title, width, its sections].
   // Each has its own line (.rules-note: say) under its sections.
+  // A panel's heading actions and title, set from what its draw gave (the presets' panels: parts/rules-presets.js).
+  const headOf = (id, acts, title) => { const p = S.at.get(id); if (p) { p.ctx.headActs(...(acts || [])); if (title !== undefined) p.ctx.title(title); } };
   const PANELS = [
-    [PART, 'Rules', 'full', (all) => [head(), index(rules(all))]],
+    [PART, 'Rules', 'full', (all) => { headOf(PART, book() ? [button('Export these rules', 'btn-quiet', 'preset-export-rules', 'Export these rules as a preset file', exportRules)] : []);
+      return [head(), presetBar(), index(rules(all))]; }],
+    [`${PART}-presets`, 'Presets', 'small', () => { const [el, acts] = presetsSection(); headOf(`${PART}-presets`, acts); return [el]; },
+      (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null)],
+    [`${PART}-preview`, 'Preview', 'wide', () => { const [el, title] = previewSection(); headOf(`${PART}-preview`, [], title || null); return [el]; }],
+    [`${PART}-preset-edit`, 'Edit preset', 'full', () => { const [el, acts, title] = editSection(); headOf(`${PART}-preset-edit`, acts, title || null); return [el]; }],
+    [`${PART}-preset-projects`, 'Presets on this machine', 'full', () => [projectsSection()[0]],
+      (d) => { const n = d && Array.isArray(d.repos) && d.repos.length ? d.repos.length : 1; return `${n} ${n === 1 ? 'project' : 'projects'}`; }],
     [`${PART}-produce`, 'What these rules produce', 'small', (all) => [produce(all)]],
     [`${PART}-prices`, 'Model prices', 'full', () => [pricesSection()]],
     [HELD_P, HELD, 'full', (all) => [heldSection(all)]],
@@ -646,13 +663,16 @@
   const suite = window.DASH_APP.use('rules-suite', shared);
   Object.assign(shared, suite);
   Object.assign(shared, window.DASH_APP.use('rules-lanes', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, heldSection, STATES, ISORTS, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard } = shared;
+    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard,
+    presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
+  const book = () => !!(S.d && S.d.presets && typeof S.d.presets === 'object');
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
@@ -735,10 +755,11 @@
     draw();
   }
 
-  PANELS.forEach(([id, title, size]) => window.DASH_APP.panel({
+  PANELS.forEach(([id, title, size, , count]) => window.DASH_APP.panel({
     id,
     title,
     size,
+    count,
     tab: 'rules',  // a tab of its own
     part: PART,
     // The Rules panel takes the grid's whole width: in a column beside another panel its label columns left a rule's

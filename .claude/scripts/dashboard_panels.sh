@@ -127,7 +127,8 @@
 #           without it), packLandAs (the pack's push.landAs, Land as while the record's landAs is null; null from a snapshot
 #           without it), packPick (the models Pick settings may give each seat, each with its effort range, and the
 #           efforts each program takes; null from a snapshot without it), packSplit (the four limits of Split large
-#           issues in force, each {n, from}; null from a snapshot without it), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
+#           issues in force, each {n, from}; null from a snapshot without it), presets (the machine's Rules presets and
+#           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
 #           the held, skipped or yes-gated issues that wait too (keptWaits), each with waitsFor; each null,
 #           with issuesError, when GitHub did not list the issues), cards (the snapshot's queue.cards, the waiting cards
 #           with no GitHub issue; null when their record was not read), red (the snapshot's queue.red: the main-red fix
@@ -301,7 +302,7 @@ PANELS_JQ='
   # computes no queue of its own.
   def rulesOf($r): $r.snap as $s
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
-       modelSettings: ($s.modelSettings // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), limit: limitOf($s),
+       modelSettings: ($s.modelSettings // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), presets: ($s.presets // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
        skipped: ($s.queue.skipped | if . == null then null else few($r) end),

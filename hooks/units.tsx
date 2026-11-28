@@ -87,7 +87,7 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
 // that the engine beside the Board's files (`conveyor.sh state-dir`) gives for the Board's primary checkout: the job's
 // CONVEYOR_MAIN, else the git common dir of the Board's scripts folder. Not this session's checkout: a Board run from
 // the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
-// Keep in step with dashboard.sh's PP_MAIN, OUT and install.
+// Keep in step with dashboard.sh's PP_MAIN, OUT and install, and with board_dir_ in .claude/hooks/lib/board-open.sh.
 const FEED_DIR = String.raw`
 unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
 keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'

@@ -40,6 +40,8 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
 # maptool()), naming the tool and what the run may cost (mapcost()); yes runs the whole suite under coverage and
 # writes the map (mapbuild()), no writes test.map off. With no such tool, setup says so: a card's tests are found by
 # name.
+# --test-progress yes|no (yes when not given; /conveyor-belt:setup asks it): yes wires Conveyor's test reporter for
+# each runner the pack's test.fileCommand runs into it, or says where it goes (progresswire()).
 # The question "Which command lints the project?" (docs/setup.md): asked by /conveyor-belt:setup while the pack has no
 # lint field, answered by --lint <command> with --lint-files <pathspec> (one for each). The command is probed as doctor
 # probes it (setuplint()) and written in the pack's lint.commands only when the probe says ok or findings.
@@ -84,9 +86,9 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
 LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--pin] [--foreman]'
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   local ask='--survey <yes or no: run a first test-speed survey now?>'
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
@@ -101,6 +103,7 @@ setup() { # as SETUP_USAGE
       --file-command) tla=${2-}; [[ $tla == yes || $tla == no ]] || { set -- x; break; } ;;
       --test-machine) tmc=${2-}; [[ $tmc == yes || $tmc == no ]] || { set -- x; break; } ;;
       --test-map) tma=${2-}; [[ $tma == yes || $tma == no ]] || { set -- x; break; } ;;
+      --test-progress) tpg=${2-}; [[ $tpg == yes || $tpg == no ]] || { set -- x; break; } ;;
       --fast-lane) fl=${2-}; [[ $fl == yes || $fl == no ]] || { set -- x; break; } ;;
       --research-lane) rl=${2-}; [[ $rl == yes || $rl == no ]] || { set -- x; break; } ;;
       --link) lk=${2-}; [[ $lk == yes || $lk == no ]] || { set -- x; break; } ;;
@@ -289,6 +292,8 @@ setup() { # as SETUP_USAGE
       + if .format then "and Conveyor reads each test file'"'"'s clock seconds from its report (\(.format), \(if .env or .args then "which Conveyor asks it for at each run" else .path // "its output" end))"
         else "whose output gives no test times Conveyor can read; its option \(.option) would" end' <<<"$x"
   fi
+  # After test.fileCommand is written (above): the reporters go into the command a card runs its test files with.
+  progresswire "$p" "$tpg" || return 1
   mpsinstalled || { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
     || { echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2; return 1; }
   # A virtualenv with no pip is what python3 -m venv leaves when ensurepip fails (no python3-venv): it is made again.
@@ -388,8 +393,10 @@ desktopbundle() {
 # `conveyor.sh setup pack-commit [yes | no]`: the pack (.conveyor/project.json) committed on the default branch, in the
 # main checkout, when it is not committed or differs from its commit; /conveyor-belt:setup and the Foreman ask the owner
 # first, so the owner never types a git command. With no answer it commits nothing: it prints `ask: <the question>` and
-# the change, or `ok: the pack is committed` when there is nothing to commit. yes commits only the pack and the exempt
-# files of its size entries that are on disk or in the commit (lint.commands[].size.exempt; setupsize() writes one); other changes in the checkout,
+# the change, or `ok: the pack is committed` when there is nothing to commit. yes commits only the pack, the exempt
+# files of its size entries that are on disk or in the commit (lint.commands[].size.exempt; setupsize() writes one)
+# and the files in .conveyor/reporters/ (progresswire() writes them), those git tracks there and that are gone from
+# the disk taken out; other changes in the checkout,
 # staged or not, are left as they are. The commit is "Add the Conveyor pack" when the default branch has no
 # pack yet, else "Update the Conveyor pack"; it is pushed to the pack's remote when the control record's rule "Push
 # when a card lands" (rules.push) is on; no commits nothing and says the pack stays on this machine. With the default
@@ -409,6 +416,10 @@ packcommit() {
     [ -n "$x" ] || continue
     if [ -e "$MAIN/$x" ] || git -C "$MAIN" cat-file -e "HEAD:$x" 2>/dev/null; then fs+=("$x"); fi
   done < <(jq -r '.lint.commands[]? | .size.exempt // empty' "$MAIN/$f" 2>/dev/null)
+  # So do the test reporters setup copied (progresswire()): a card's test command that names one runs it from its
+  # worktree. One taken off the disk that git still tracks goes too, so its commit takes it out.
+  while IFS= read -r x; do [ -z "$x" ] || fs+=("$x"); done < <({ git -C "$MAIN" ls-files -- .conveyor/reporters
+    for x in "$MAIN"/.conveyor/reporters/*; do [ ! -f "$x" ] || printf '%s\n' "${x#"$MAIN"/}"; done; } | LC_ALL=C sort -u)
   st=$(git -C "$MAIN" status --porcelain -- "${fs[@]}") || return 1
   [ -n "$st" ] || { echo "ok: the pack is committed"; return 0; }
   # Before the pack is read (names): a pack with conflict marks in it fails its check.
@@ -422,7 +433,7 @@ packcommit() {
       echo "ask: Commit the Conveyor pack ($f) on $BRANCH now?"
       if git -C "$MAIN" cat-file -e "HEAD:$f" 2>/dev/null; then git -C "$MAIN" --no-pager diff HEAD -- "$f"
       else git -C "$MAIN" --no-pager diff --no-index -- /dev/null "$f"; fi
-      [ ${#fs[@]} = 1 ] || echo "and the exempt files of its size entries: ${fs[*]:1}"
+      [ ${#fs[@]} = 1 ] || echo "and the files that go with it (the exempt files of its size entries, the test reporters): ${fs[*]:1}"
       return 0 ;;
     no)
       echo "conveyor: the pack is not committed: cards read the pack from $BRANCH, so it stays on this machine until it is committed"
@@ -653,6 +664,99 @@ timingscripts() {
     [ -f "$p" ] && ! grep -qE 'TESTRUN sec|testtime\.sh' "$p" || continue
     echo "$w"
   done
+}
+# A command, or a part of one, without the spaces and the `NAME=value` words at its start (an environment prefix,
+# such as progresswire() writes), so the runner and the package.json script it runs are read as without them.
+cmdbare() { # <command>
+  local s=${1#"${1%%[![:space:]]*}"} e='^[A-Za-z_][A-Za-z0-9_]*=("([^"\\]|\\.)*"|[^[:space:]"\\])*[[:space:]]+'
+  while [[ $s =~ $e ]]; do s=${s:${#BASH_REMATCH[0]}}; done
+  printf '%s' "$s"
+}
+# Case progress (docs/configuration.md, Test progress), on --test-progress yes (the default; no wires nothing): each
+# runner the pack's test.fileCommand runs that Conveyor has a reporter for (tools/reporters/) is given it, so a card's
+# test step reads `TESTRUN cases=` lines and a mark for each ended case (testprogress(), testdone(): lib/session.sh).
+# test.fileCommand is the command a card runs its test files with (tests(), lib/testrun.sh; a card never runs
+# test.command for its tests); with none set, a card runs them with Conveyor's own runner, which this does not change.
+# The runner is read from the command, from the package.json script each part of it runs (npm, yarn, pnpm or bun) and
+# from each shell script of the project the command or such a script names (a word ending in .sh that is a file).
+# Each reporter needed is copied to .conveyor/reporters/ (again when the copy differs), which pack-commit commits with
+# the pack: a card's worktree has only what is committed. node:test and pytest are wired by an environment prefix
+# before a command of one part, which a runner a script starts inherits; its path is from $PWD, the checkout, so a
+# script that changes folder still finds it. The node prefix adds the spec reporter, node's own output, only when
+# NODE_OPTIONS names no reporter at the run (the pack's test.report.env may name spec already); a command or script
+# that gives node --test-reporter itself is not wired, as node stops when its reporters and destinations do not pair.
+# vitest and jest are wired by their options at the command's end, only when the command runs the runner itself and
+# has one part. Where it cannot wire one, it prints the setting and where it goes: it never changes the project's
+# scripts, nor the pack's test.report. A reporter the command (or, for vitest and jest, the script) names already is
+# left as it is.
+progresswire() { # <commit> yes|no
+  local p=$1 cmd bare w f r rx at nm i n x rw me="the pack's test.fileCommand" ws=() wh=() tx=() pre='' post='' any=''
+  [ "$2" != no ] || return 0
+  packget test.fileCommand cmd || return 1
+  [ -n "$cmd" ] || { echo "conveyor: the pack sets no test.fileCommand, so a card runs each of its test files with Conveyor's own runner, which setup gives no test reporter: cards show file or step progress only"; return 0; }
+  bare=$(cmdbare "$cmd")
+  while IFS= read -r x; do
+    x=$(cmdbare "$x")
+    [[ $x =~ ^(npm|yarn|pnpm|bun)[[:space:]]+(run[[:space:]]+)?([A-Za-z0-9:_-]+)([[:space:]]|$) ]] || continue
+    n=${BASH_REMATCH[3]}; x=$(jq -r --arg n "$n" '.scripts[$n] | strings' "$MAIN/package.json" 2>/dev/null) && [ -n "$x" ] || continue
+    wh+=("the package.json script $n"); tx+=("$x")
+  done <<<"${bare//[;&|]/$'\n'}"
+  for x in "$bare" "${tx[@]}"; do
+    read -ra ws <<<"$x"
+    for w in "${ws[@]}"; do
+      w=${w//[\"\']/}; w=${w%%[;&|)]*}; [[ $w == *.sh ]] || continue
+      f=$w; [[ $f == /* ]] || f=$MAIN/$f; [ -f "$f" ] || continue
+      wh+=("$w"); tx+=("$(<"$f")")
+    done
+  done
+  for r in node pytest vitest jest; do
+    case $r in
+      node) f=node-test.mjs rx='node([[:space:]]+-[^[:space:]]+)*[[:space:]]+--test' ;;
+      pytest) f=conveyor_pytest.py rx='(pytest|py\.test)' ;;
+      vitest) f=vitest.mjs rx=vitest ;;
+      jest) f=jest.cjs rx=jest ;;
+    esac
+    rx="(^|[;&|[:space:](])$rx([[:space:]]|$)"; at=''
+    if [[ $bare =~ $rx ]]; then at=$me
+    else for w in "${!tx[@]}"; do [[ ${tx[w]} =~ $rx ]] && { at=${wh[w]}; break; }; done; fi
+    [ -n "$at" ] || continue
+    any=1; reportercopy "$f" "$r" || return 1
+    nm=.conveyor/reporters/$f; [ "$r" != pytest ] || nm='-p conveyor_pytest'
+    [[ $cmd != *"$nm"* ]] || continue
+    case $r in
+      node) w='NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"' ;;
+      pytest) w='PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p conveyor_pytest" PYTHONPATH="$PWD/.conveyor/reporters${PYTHONPATH:+:$PYTHONPATH}"' ;;
+      vitest) w="--reporter=default --reporter=./.conveyor/reporters/$f" ;;
+      jest) w="--reporters=default --reporters=./.conveyor/reporters/$f" ;;
+    esac
+    # node takes reporters from NODE_OPTIONS and its command line together, and stops when they do not pair with
+    # destinations: a command or script that names its own is told the options to add there.
+    rw=''; [ "$r" != node ] || [[ $cmd != *--test-reporter* ]] || rw=$me
+    for i in "${!tx[@]}"; do [ "$r" != node ] || [ -n "$rw" ] || [[ ${tx[i]} != *--test-reporter* ]] || rw=${wh[i]}; done
+    if [ -n "$rw" ]; then
+      echo "conveyor: $rw gives node its own --test-reporter, so setup does not change the test command: add --test-reporter=./.conveyor/reporters/$f --test-reporter-destination=stdout to the node --test command there, with a --test-reporter-destination after each of its own --test-reporter options, so cards show case progress"
+    elif [[ $bare != *[\;\&\|]* ]] && { [ "$at" = "$me" ] || [[ $r == node || $r == pytest ]]; }; then
+      if [[ $r == node || $r == pytest ]]; then pre+="$w "; else post+=" $w"; fi
+    elif [[ $r == node || $r == pytest ]]; then
+      echo "conveyor: $me has several parts, so setup does not change it: put $w before the part that runs $r, so cards show case progress"
+    else
+      for i in "${!tx[@]}"; do [ "${wh[i]}" != "$at" ] || [[ ${tx[i]} != *"$nm"* ]] || continue 2; done
+      echo "conveyor: $at runs $r, which setup does not change: add $w to its $r command there, so cards show case progress"
+    fi
+  done
+  [ -n "$any" ] || { echo "conveyor: $me runs no runner Conveyor has a reporter for (node:test, pytest, vitest, jest): cards show file or step progress only"; return 0; }
+  [ -n "$pre$post" ] || return 0
+  jq --arg c "$pre$cmd$post" '.test.fileCommand = $c' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written with the test reporters" >&2; return 1; }
+  echo "conveyor: changed $me, so cards show case progress: it was $cmd; it is now $pre$cmd$post"
+}
+# reportercopy <file> <runner>: Conveyor's reporter tools/reporters/<file> copied to the project's .conveyor/reporters/,
+# when it is not there or differs.
+reportercopy() {
+  local s=$HERE/tools/reporters/$1 d=$MAIN/.conveyor/reporters/$1
+  cmp -s "$s" "$d" && return 0
+  mkdir -p "${d%/*}" && cp "$s" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; echo "conveyor: $d could not be written" >&2; return 1; }
+  echo "conveyor: wrote .conveyor/reporters/$1, Conveyor's $2 reporter that gives cards their case progress (pack-commit commits it with the pack)"
 }
 # Record test times: what the Tests page's action does when the last card test runs recorded no test times, as JSON,
 # for the first of these that applies, or null with none:
@@ -1133,6 +1237,21 @@ doctordeps() {
     return 1
   else [ -z "$t" ] || rm -rf "$t"; echo "not checked: the dependencies of a card's worktree: a test worktree of $MAIN could not be made"; fi
 }
+# doctor's line on merge commits, with the rule Land as pr only (landas(), lib/push.sh): Merge merges the pull request
+# with a merge commit (landpr(), prmerge()), which GitHub refuses on a repository that allows only squash or rebase
+# merges. The repository's allow_merge_commit, asked once. Returns 1 when it is false; when GitHub gives no answer
+# (no gh, signed out, offline, or no admin right to read the setting), it says not checked and returns 0.
+doctormerge() {
+  local a
+  [ "$(landas 2>/dev/null)" = pr ] || return 0
+  a=$(cd "$MAIN" && timeout 20 gh api 'repos/{owner}/{repo}' --jq .allow_merge_commit 2>/dev/null) || a=''
+  case $a in
+    true) echo "ok: the repository allows merge commits, which Land as pr needs to merge its pull request" ;;
+    false) echo "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: run gh repo edit --enable-merge-commit in $MAIN, or turn on Allow merge commits in the repository's Settings on GitHub"
+      return 1 ;;
+    *) echo "not checked: whether the repository allows merge commits, which Land as pr needs: GitHub did not give the setting" ;;
+  esac
+}
 # doctor's line on one Conveyor per machine: the machine's loop (`machine`), and no loop of a project beside it that it
 # did not start (a per-project service left from before, or a `serve` started by hand). Each loop alive names its pid.
 # Returns 1 when a second loop runs. Needs jq.
@@ -1481,5 +1600,6 @@ doctor() {
     else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
   fi
   ! command -v jq >/dev/null || doctordeps || bad=1
+  doctormerge || bad=1
   return $bad
 }

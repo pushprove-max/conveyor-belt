@@ -8,7 +8,8 @@ names it in If-None-Match is a 304, so the page polls data.js and alive.js at th
 stylesheet go gzip-compressed to a browser that accepts it, and a connection is kept (HTTP/1.1) for the next file. Everything is served over HTTPS
 behind a login (the owner's ruling): the only public routes are PUBLIC below.
 The page keeps its layout in the browser. A logged-in caller can do these things and nothing else: send the Board's
-Time setting through `POST /time` (time.json, the one file written in the served folder, for the /units pane); answer one open decision through `POST /answer`, restart the collector through
+Time setting through `POST /time` (time.json in the served folder, for the /units pane) and its Open at start choice
+through `POST /open-at-start` (open.json beside it, for board_open); these are the only files written there; answer one open decision through `POST /answer`, restart the collector through
 `POST /restart`, and steer the Conveyor loop from the Board through `POST /control`: one action of
 `conveyor.sh control`, or the yes, the no or the retry of a card, run on the host conveyor/host.json names (here on one
 machine: conveyor_host()), on the

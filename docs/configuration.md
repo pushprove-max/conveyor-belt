@@ -307,6 +307,18 @@ still run tests with the rule on: the check of a Tests page card on its test fil
 card's cases on main when its session made no change. The Rules tab's row in Capacity sets the rule, as do
 `conveyor.sh control rules testskip=on` and `testskip=off`.
 
+The rule **Test step** is On in a new project. Its other choice is **Off with 1 card** (`teststep=solo`). With it, a
+card has no Test step while Cards at once is one. With one card on the belt, no other card lands between the card's
+build and its landing, so the Test step would repeat the session's own test runs. When Cards at once is more than one,
+or off, the Test step runs again, and the row on the Rules tab says why. A card also keeps its Test step when another
+card is still on the belt, when another card landed after it started, or when it started while **Only the Test step
+runs tests** was on. A main-red fix card keeps its Test step always. The rule is refused while **Only the Test
+step runs tests** is on, and that rule is refused while this one is Off with 1 card: no test would run before a card
+lands. The card's test line has the result `skipped`, and its reason is `the rule Test step is Off with 1 card and
+Cards at once is 1: no test ran`. With no Test step, the run before a push has no pass to reuse, so it runs each
+linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
+`teststep=on`.
+
 When a run fails, the card runs again only the files that did not pass. After a fix session that changed the card's
 change, every file of its list runs again. A test file with a failed case in the run before the fix can also run
 again, though the fix did not change it. This occurs when the card's change links the file to a changed file.
@@ -374,6 +386,52 @@ factor.
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
 test run keeps the factor of that run.
+
+## Test progress
+
+A card in its Test step shows how many test cases have run, for example "142 of 205 tests". For this count, the test
+command must print `TESTRUN cases=N` and mark each case when it ends (`conveyor/README.md`, The test step). Conveyor
+has a reporter that does this for four test runners: node:test, pytest, Vitest and Jest.
+
+`conveyor.sh setup` looks for these runners in the pack's `test.fileCommand`, the command that a card runs its test
+files with. It also looks in the `package.json` script that each part of that command runs, and in each shell script
+that the command or such a script names. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
+in your project and adds the reporter to `test.fileCommand`:
+
+- node:test: `NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"`
+  goes before the command. It adds node's spec output only when `NODE_OPTIONS` names no reporter already.
+- pytest: `PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p conveyor_pytest" PYTHONPATH="$PWD/.conveyor/reporters${PYTHONPATH:+:$PYTHONPATH}"`
+  goes before the command.
+- Vitest: `--reporter=default --reporter=./.conveyor/reporters/vitest.mjs` goes at the end of the command.
+- Jest: `--reporters=default --reporters=./.conveyor/reporters/jest.cjs` goes at the end of the command.
+
+When the pack has no `test.fileCommand`, a card runs each test file with Conveyor's own runner. Setup then changes
+nothing, and says that cards show their test files ("3 of 6 test files") or the step only. To get case progress, set
+`test.fileCommand` (setup asks for it as `--file-command`) and run setup again. Setup never changes `test.command`,
+`test.report`, or the scripts of your project.
+
+The settings for node:test and pytest also reach a runner that a script starts. When the command or a script gives
+node its own `--test-reporter`, setup does not change the command, because node stops when its reporters and their
+destinations do not pair. It prints the options to add to that node command. Setup adds the Vitest or Jest options only
+when `test.fileCommand` runs the runner itself. When a script runs Vitest or Jest, setup does not change the script.
+It prints the options and the script, and you add the options there. When `test.fileCommand` has more than one part
+(with `;`, `&&` or `|`), setup does not change it: it prints the setting and the runner that it is for. When setup
+finds none of the four runners, it changes nothing, and cards show their test files or the step only.
+
+Setup prints one line for each change: each reporter that it wrote, and the old and the new `test.fileCommand`. When
+setup runs again, it does not add a reporter that `test.fileCommand` already names. It writes a reporter again only
+when the copy in your project is different. `conveyor.sh setup pack-commit` commits the reporters with the pack,
+because a card's worktree has only the files that are committed.
+
+A reporter does nothing outside a test run of Conveyor, so a test run that you start yourself does not change.
+A skipped or todo case gets no mark. node:test and Jest give the count of a test file when that
+file ends, and mark each case when it ends. So while a file runs, the number of done cases can be more than the count.
+
+To stop setup from adding a reporter, run `conveyor.sh setup --test-progress no` (`/conveyor-belt:setup` asks this
+question). To take out a reporter that setup added, remove its setting from `test.fileCommand` in
+`.conveyor/project.json`, delete its file in `.conveyor/reporters/`, and then run `conveyor.sh setup pack-commit`,
+which also removes the file from the commit. Run setup with `--test-progress no` after that, or setup adds the reporter
+again.
 
 ## Self-heals expiry
 
@@ -1009,7 +1067,10 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   as](#land-as)),
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
   Rules tab; [Merge PR](#merge-pr)),
-- the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`.
+- the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
+- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again is held. It is off at first, so the
+  loop can pick that issue. `conveyor.sh control flakyheld on|off` sets it, as does
+  `conveyor.sh control rules flakyheld=on|off`.
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or
@@ -1042,7 +1103,8 @@ lands keeps its lane too, although it does not count against the cards at once: 
 on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
 at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
-keeps at most 8 lanes, and a lane after the 8th is open. With one card at once, the one lane is open.
+keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
+lane is open. On the Rules tab, on a screen 720 px wide or less, the lanes stack, one lane to a row.
 
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for
@@ -1122,6 +1184,57 @@ usage limit (billed per token)`. Each such project has its own row. When Conveyo
 row of the Board's own project also gives that project's cost today on that machine, from the session logs.
 [Setup](setup.md#setup) finds the routes this machine can use and writes `claudeProxy` and `codexProxy` for you.
 
+### Rules presets
+
+A Rules preset is a named set of rule values. You apply it to a project in one step, and one Undo puts every rule
+back. A preset holds only the rules that it sets. A rule that is not in the preset stays as the project has it.
+
+One list of presets serves every project on the machine. The built-in presets come with Conveyor, and a release
+updates them. You cannot edit a built-in preset: Duplicate makes your copy. Your presets are in `presets.json` in the
+folder of the host file (`$XDG_CONFIG_HOME/conveyor/`, else `$HOME/.config/conveyor/`). When that file is missing or
+cannot be read, the list has the built-in presets only, with a line that says so. A rule in the file that this version
+of Conveyor does not know is listed as skipped.
+
+The built-in presets are Solo, Factory default, Full belt, Careful, Low spend, Overnight, Pull request flow and Hotfix.
+Solo sets Cards at once to one, the rule Test step to `Off with 1 card`, Only the Test step runs tests to Off, Test
+before a push to On and Push after a combined test run to Off. No built-in preset sets a model.
+
+A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
+before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the
+priorities and follow-ups, where new issues start, the dependency guard, Split large issues, Pick settings, the dollar
+limits, Self-heals expiry, push, Land as, Merge PR, lint, visible changes and the five rules of Cards with no GitHub
+issue. A preset never holds the held, released, forced or pinned issues, Never build, the accounts, where the release
+suite runs, or the host file's settings.
+
+An apply writes the preset's values to the control record in one write, with the checks of `conveyor.sh control`. The
+record then keeps the preset's name, its version and the values it applied. A seat whose CLI the machine has not
+installed stays as it is. A rule that the checks refuse with the project's other rules, for example Test step Off with
+1 card while Only the Test step runs tests is On, stays as it is too, and the preview says why. The others apply. Cards
+on the belt keep the step that they are in: the new rules hold from each card's next step. A preset is a copy, not a
+link: an edit, a delete or a release changes no project. A project whose preset has a newer version shows "version N
+is ready", and a project that changed a rule since shows how many. Put back sets those rules to the values of the
+version that was applied. A new version changes a project only when you apply it. After a delete, no new preset gets
+the id of the deleted one.
+
+On the Board, the preset bar on the Rules tab shows the preset in force. The Presets panel lists every preset, and the
+Preview panel shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
+preset editor saves your presets, and Presets on this machine shows each project's preset. The same commands work in a
+shell:
+
+- `conveyor.sh preset list`, `preset show <id>` and `preset diff <id>`,
+- `conveyor.sh preset apply <id> [--version <n>] [--skip <rule>]...` and `preset undo [--at <time>]`: with
+  `--version`, the apply is refused when the preset has a newer version than the one that you previewed. With `--at`,
+  the undo is refused when the last apply is not the one made at that time. A rule that you skip, or that the apply
+  keeps, does not count as a rule changed since,
+- `conveyor.sh preset putback [<rule>...]`: the rules named, or every rule, back to the values of the preset in
+  force,
+- `conveyor.sh preset save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set>]`: with no `--set`, the
+  project's rules now; with `--id`, a new version of your preset,
+- `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
+  "set"}`, with no account, path or issue number in it; with no id, the project's rules now,
+- `conveyor.sh preset import <file> [--save]`: checks each value and lists each rule it skips; it applies nothing,
+- `conveyor.sh preset delete <id>`.
+
 ## Land as
 
 Land as sets where the push sends the cards that landed. Either way, each card lands on your local default branch, in
@@ -1165,6 +1278,10 @@ Merge PR sets who merges the pull request of Land as `pr`.
 With every rule, **Merge** shows on the Control tab while a pull request is open. Conveyor merges with a merge
 commit. Then your local default branch moves to the remote's default branch, Conveyor closes the issues of the cards
 in the pull request, and the next push opens a new pull request.
+
+Land as `pr` needs merge commits allowed on the repository: GitHub refuses the merge on a repository that allows only
+squash or rebase merges. `conveyor.sh doctor` shows a `missing:` line when merge commits are off. To turn them on, run
+`gh repo edit --enable-merge-commit`.
 
 When GitHub refuses a merge (a failed check, a conflict), the pull request stays open. The Board shows GitHub's reason
 beside **Merge**, and the Foreman gets the same reason.
