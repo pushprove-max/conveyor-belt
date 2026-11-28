@@ -134,12 +134,16 @@
   // What a preset would change in a record: [{key, now, after, kept}], and the rules already the same. kept: why Apply
   // leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose CLI is not installed,
   // or the change that would leave teststep solo with teststeponly on, given the rules <skips> leaves as they are.
+  // Whether a rule's value now is the preset's, by content: a stored seat reads back {model, effort, cli} while the
+  // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
+  const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
+  const alike = (a, b) => same(keyed(a), keyed(b));
   const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   function diff(rec, p, skips = new Set()) {
     const has = installed(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
       const now = at(rec, k);
-      if (same(now, v)) { sameKeys.push(k); return; }
+      if (alike(now, v)) { sameKeys.push(k); return; }
       const kept = SEATS.includes(k) && v && has && !has.has(v.cli) ? 'kept: the CLI is not installed' : null;
       changes.push({ key: k, now, after: v, kept });
     });
@@ -156,7 +160,7 @@
     const f = rec && rec.preset && typeof rec.preset === 'object' ? rec.preset : null;
     if (!f) return null;
     const p = byId(f.id), set = f.set && typeof f.set === 'object' ? f.set : {};
-    return { p, field: f, set, changed: p ? flat(set).filter(([k, v]) => !same(at(rec, k), v)).map(([k]) => k) : [], ready: p && p.version > f.version ? p.version : null };
+    return { p, field: f, set, changed: p ? flat(set).filter(([k, v]) => !alike(at(rec, k), v)).map(([k]) => k) : [], ready: p && p.version > f.version ? p.version : null };
   }
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
 

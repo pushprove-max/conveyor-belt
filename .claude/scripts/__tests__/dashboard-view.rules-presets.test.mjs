@@ -114,6 +114,22 @@ test('Presets: a rule changed since the preset is marked on its row, and Put bac
     'Put back of the applied values, never an apply of the newer version');
 });
 
+// Bug this guards (review): a seat the preset set read back from the record as {model, effort, cli} (ctlread merges
+// the defaults first), while the preset holds {cli, model, effort}; the JSON text differs, so the bar said the builder
+// changed since, its row offered Put back, and Preview listed the equal seat as a change.
+test('Presets: a seat equal to the preset in another key order is no change', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const seat = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
+  const p = { ...SOLO, set: { cap: 2, model: seat } };
+  const d = data({ preset: { id: 'solo', version: 1, at: iso(T0), set: p.set, was: null }, solo: p });
+  d.panels.rules.data.control.model = { model: 'gpt-6.1-sol', effort: 'high', cli: 'codex' };
+  deliver(w, d);
+  const bar = rulesP(w).querySelector('.pre-bar');
+  assert.match(bar.textContent, /as the preset/, `bar for record seat ${JSON.stringify(d.panels.rules.data.control.model)} and preset seat ${JSON.stringify(seat)}`);
+  assert.equal(ruled(w).querySelector('[data-act^="preset-putback-"]'), null, 'no Put back for an equal seat');
+  assert.deepEqual(Array.from(pv(w).querySelectorAll('.rules-stat .rules-big'), (x) => x.textContent).slice(0, 2), ['0', '2'], 'Preview: no change, cap and the builder already the same');
+});
+
 // Bug this guards (review): the editor could not set a value the Rules tab sets: Cards at once 3 (fixed choices in
 // place of the stepper) or a combined run at a UTC time of day.
 test('Presets: the editor steps Cards at once and takes a combined run at a UTC time', async () => {
