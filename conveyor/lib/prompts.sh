@@ -1,67 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# One field of the project pack in main's checkout (lib/pack.sh: checked against the schema first). Read when it is
-# used, so a pack a card changed counts from the next use; a pack that fails the check fails that use.
-# The file and the schema are read at every use; only a check that passed is kept, keyed on the exact text of both
-# (PACK_OK), so the same text is not checked again and any other text, an older copy put back among them, is. A use
-# in a subshell keeps nothing, so packget sets a variable of the shell that calls it rather than printing the value.
-# A bash variable cannot hold a NUL byte, so a file with one is refused (JSON never holds one) rather than read short.
-PACK=$MAIN/.conveyor/project.json
-. "$HERE/lib/pack.sh" || exit 1
+. "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea())
-PACK_OK=()
-packok() { # sets PACK_T and SCHEMA_T to the pack's and the schema's text, and checks it when it is not the kept one
-  local a b
-  [ -f "$PACK" ] || { echo "conveyor pack: $PACK: no such file" >&2; return 1; }
-  PACK_T='' SCHEMA_T=''
-  { IFS= read -r -d '' PACK_T; a=$?; } <"$PACK" && { IFS= read -r -d '' SCHEMA_T; b=$?; } <"$SCHEMA" || return 1
-  [ "$a$b" = 11 ] || { echo "conveyor pack: $PACK, or the schema $SCHEMA: not readable JSON: it holds a NUL byte" >&2; return 1; }
-  [ "${#PACK_OK[@]}" = 2 ] && [ "$PACK_T" = "${PACK_OK[0]}" ] && [ "$SCHEMA_T" = "${PACK_OK[1]}" ] && return 0
-  NAMED=''
-  a=$(packcheck "$PACK" "$PACK_T" "$SCHEMA_T" 2>&1) || { printf '%s\n' "$a" >&2; packnewer "$a" >&2; return 1; }
-  packall || return 1
-  PACK_OK=("$PACK_T" "$SCHEMA_T")
-}
-# The line an engine adds to its check's lines <lines> when they name a pack field its schema does not name: the pack
-# may be for newer Conveyor than this one (a service left on an older engine). It names the fields, this engine's
-# commit and the commit the project runs (the pack's plugin.commit, or the commit taken: ENGINE), read as plain JSON
-# (the pack does not pass this engine's check), which the machine's service should run. Nothing for other lines, nor
-# when the project runs this very commit, or names none: the field is then a mistake in the pack.
-packnewer() { # <lines>
-  local f p
-  f=$(sed -n 's/^conveyor pack: .*: \(\.[^:]*\): not a field of the schema$/\1/p' <<<"$1" | paste -sd, - | sed 's/,/, /g')
-  [ -n "$f" ] || return 0
-  p=$(jq -r '.plugin.commit | strings' "$PACK" 2>/dev/null); [ -n "$p" ] || p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
-  [ -n "$p" ] && [ "$p" != "$OWN" ] || return 0
-  echo "conveyor pack: $PACK: this Conveyor ($([ -n "$OWN" ] && echo "commit $OWN" || echo "the code of $HERE")) does not know $f: the pack is for newer Conveyor, commit $p; run conveyor.sh install-service in $MAIN to start the machine's Conveyor on the project's commit"
-}
-# Every field the schema names, read from the checked text in one jq run (PACK_V: field to value, as packget gives it),
-# so a use of the same text, in this shell or a subshell started after, starts no program for it. A field the schema
-# does not name (under additionalProperties), whose read fails (a field under one of another type: checks as an array)
-# or whose value holds a NUL (\u0000 in the pack) is read by its own run, as before, failing as it did.
-declare -gA PACK_V=()
-packall() {
-  local x_ i_
-  PACK_V=()
-  mapfile -d '' -t x_ < <(jq -js '.[0] as $v | .[1] as $s | def fields: (.properties // {}) | to_entries[]
-      | .key as $k | select($k | contains(".") | not) | $k, (.value | fields | "\($k).\(.)");
-    ($s | fields as $f | try ([('"$GET"')] | first // "") catch empty | select(explode | all(. != 0)) | $f + "\u0000" + . + "\u0000"),
-    "end\u0000"' <<<"$PACK_T"$'\n'"$SCHEMA_T") \
-    && [ $((${#x_[@]} % 2)) = 1 ] && [ "${x_[-1]}" = end ] || return 1
-  for ((i_ = 0; i_ < ${#x_[@]} - 1; i_ += 2)); do PACK_V[${x_[i_]}]=${x_[i_ + 1]}; done
-}
-# Several fields are read in one jq run (each value ended by a NUL), so a step that needs many starts one program; one
-# whose fields are all in PACK_V starts none.
-packget() { # <field> <variable> [<field> <variable>]...: sets each variable to its field's value (both texts on jq's input, not as arguments)
-  local f_=() v_=() x_=() i_
-  while [ $# -ge 2 ]; do f_+=("$1"); v_+=("$2"); shift 2; done
-  packok || return 1
-  for i_ in "${f_[@]}"; do [[ -v PACK_V[$i_] ]] || break; x_+=("${PACK_V[$i_]}"); done
-  [ "${#x_[@]}" = "${#f_[@]}" ] || { x_=(); mapfile -d '' -t x_ < <(jq -js '.[0] as $v | .[1] as $s | $ARGS.positional[] as $f | ([('"$GET"')] | first // "") + "\u0000"' \
-      --args "${f_[@]}" <<<"$PACK_T"$'\n'"$SCHEMA_T") && [ "${#x_[@]}" = "${#f_[@]}" ]; } || return 1
-  for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
-}
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
-# (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), and what is
+# (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
+# lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
 # made of them, of the product paths, of the test files' globs (tests.patterns) and of review.proof: PRODUCT, TESTRX,
 # TESTGLOBS, YES, LINTYES, REVIEW and REVIEWOFF. Read at the start of every
 # command that uses them and again at every turn of the loop, so a pack a card changed counts from the next turn; a
@@ -88,7 +30,7 @@ names() {
   [ ! -f "$MAIN/package.json" ] || IFS= read -r -d '' pj < "$MAIN/package.json" || :
   [ "$pj" = "$NAMED_PJ" ] || NAMED=''
   [ -z "$NAMED" ] || return 0
-  packget remote REMOTE defaultBranch BRANCH owner.name OWNER labels.built BUILT labels.followup FOLLOWUP labels.type TYPE \
+  packget remote REMOTE defaultBranch BRANCH owner.name OWNER owners PACKOWNERS labels.built BUILT labels.followup FOLLOWUP labels.type TYPE \
       labels.areaPrefix AREA labels.priorities PRIOS labels.nonProductAreas NONPRODUCT labels.areaPaths AREAPATHS productPaths p review.proof r tests.patterns t \
     && mapfile -d '' -t x < <(jq -nj --argjson t "$t" "$GLOBRX"'input as $p | input as $pk | $p
       | (map(rx) | "^(" + join("|") + ")"), join(", "), ($t | globsrx), ($t | join(", ")), ($pk.tests.patterns | if type == "array" then "1" else "" end)
@@ -122,12 +64,14 @@ names() {
 # that runs it; a word with a $ in it, as the test file of `bash "$t"`, and a script's other words, such as the test
 # files a selector names, are no runner), up to three files or scripts deep; and each
 # of test.wholeCommands, the pack's runners of the whole suite. Such a file is the runner, not a test: given no list,
-# it runs every test.
+# it runs every test. A test file (tests.patterns, as testpaths() reads them) that a runner shell script starts
+# is a test, not a runner (#1872: a word list in a runner script named a test file, and no
+# card's test run could run that file).
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/testmap.sh
 RUNNERFIX='the test runner, not a test'
 # runnerfiles()'s words, in one awk pass (#1650: a bash loop over each word took about 5 s of every snapshot): each word
 # a line, once. Reads the commands from ENVIRON (RF_W1 to RF_W4), main's checkout (RF_MAIN), whether it has a package.json
-# (RF_PJ), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";".
+# (RF_PJ), the test files' expression (RF_TX, TESTRX: testpaths()), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";".
 RUNNERAWK='
 function qadd(m, t) { nq++; qm[nq] = m; qt[nq] = t }
 # A shell script <w> names, read once, whose commands start files too: a .sh file, or one whose first line names sh or bash.
@@ -158,6 +102,9 @@ function words(m, c,   ns, sg, k, s, ws, n, i, j, w, r, nr) {
     for (j = 1; j <= n; j++) {
       w = ws[j]; gsub("[\"\047]", "", w); if (w ~ /^-.*=/) sub(/^[^=]*=/, "", w); sub(/^\.\//, "", w)
       if (w == "" || w ~ "^[-/]" || w ~ /[$*?]/) continue
+      # A test file that a runner shell script starts is a test: neither listed nor read. The words of a package
+      # script stay runners, as scripts/run-tests.mjs in "test": "node scripts/run-tests.mjs" (#350).
+      if (m == "F" && ENVIRON["RF_TX"] != "" && w ~ ENVIRON["RF_TX"] && w !~ /\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$/) continue
       if (!(w in said)) { said[w] = 1; print w }
       script(w)
     }
@@ -187,9 +134,11 @@ runnerfiles() {
   # The schema's default, [], names none: no jq for it.
   [ "${e:-[]}" = '[]' ] || while IFS= read -r w; do [ -z "$w" ] || cs+=("${w#./}"); done < <(jq -r '.[]? | strings' <<<"$e" 2>/dev/null)
   [ ! -f "$pj" ] || p=1
+  # names() sets TESTRX before it runs this; run alone, this reads it there.
+  [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
   mapfile -t -O "${#cs[@]}" cs < <(if [ -n "$p" ]; then jq -r '.scripts | objects | to_entries[]
       | select((.value | type) == "string" and (.key | test("^[^\t\n]+$"))) | "\(.key)\t\(.value | gsub("\n"; ";"))"' "$pj" 2>/dev/null; fi \
-    | LC_ALL=C RF_MAIN=$MAIN RF_PJ=$p RF_W1=$c RF_W2=$a RF_W3=$mc RF_W4=$b awk "$RUNNERAWK")
+    | LC_ALL=C RF_MAIN=$MAIN RF_PJ=$p RF_TX=${TESTRX:-} RF_W1=$c RF_W2=$a RF_W3=$mc RF_W4=$b awk "$RUNNERAWK")
   [ ${#cs[@]} != 0 ] || return 0
   # Each tracked file a word names, once, in git's order (by bytes, as LC_ALL=C sort's); a word that names a folder
   # lists the files under it, which are no file a word names. By the shell, not sort and grep: names() runs this in
@@ -691,8 +640,9 @@ files its issue'"'"'s Done-when names instead, and is not checked when it names 
 # shellcheck disable=SC2034 # used in lib/card.sh
 SPEEDREVIEW='# The speed-up check
 This issue speeds up one test file and keeps what it tests, so no test must fail on main'"'"'s code without the change.
-After the build, the file was run alone with the change, on a test slot. It must pass, and its CPU seconds must be lower
-than the median of its recent runs (its median on record when the issue lists none), or than the slowest of those runs. Judge whether the file still tests all that it tested before. Its result:'
+After the build, the file was run alone on main'"'"'s code and then with the change, on a test slot, in the same step. It
+must pass, and its CPU seconds with the change must be lower than on main'"'"'s code. When main'"'"'s run gave none, they must
+be lower than the median of its recent runs (its median on record when the issue lists none), or than the slowest of those runs. Judge whether the file still tests all that it tested before. Its result:'
 # What the review of an Optimize card (speedproof.sh optproof(), card()) is told before the check's result.
 # shellcheck disable=SC2034 # used in lib/card.sh
 OPTREVIEW='# The Optimize check
@@ -700,9 +650,12 @@ This issue optimizes one test file: the change does what the judge'"'"'s verdict
 stabilise it, split it, merge it into another test file, delete it, or rewrite its proxy parts as the direct checks its
 DIRECT lines name), and keeps what it tests, so no test must fail on
 main'"'"'s code without the change. A file the change keeps, and the
-test files a split adds, were run alone with the change, on a test slot: they must pass. The figure they are held to is
-the median of the recent runs the issue lists (the file'"'"'s median on record when it lists none). A file kept must cost
-less than that figure, or than the slowest of the recent runs the issue lists; for stabilise, no more than it; and, when another test file is merged into it, no more,
+test files a split adds, were run alone with the change, on a test slot: they must pass. A file kept was first run
+alone on main'"'"'s code in the same step, and is held to that run'"'"'s CPU seconds. The figure a split is held to, and a
+file kept when main'"'"'s run gave no CPU seconds, is the median of the recent runs the issue lists (the file'"'"'s median on
+record when it lists none). A file kept must cost less than main'"'"'s run (else than that figure, or than the slowest of
+the recent runs the issue lists); for stabilise, no more than the multiple of main'"'"'s run that the result names (else no
+more than that figure); and, when another test file is merged into it, no more,
 with the test files the change keeps, than they and each test file merged into it took run alone without the change. The files of a split, their CPU seconds summed, must take at most that figure plus a start-up allowance for each file the split adds. Judge whether the tests still test all
 that the file tested before. Its result:'
 # What the review of a Fix failures card (speedproof.sh steadyproof(), card()) is told before the check's result.

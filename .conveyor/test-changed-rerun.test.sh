@@ -304,9 +304,9 @@ p_unlisted() {
 
 # Issue 527. Bug: a change to one engine function ran its whole area, and one to one function of dashboard.sh all of
 # dashboard.test.sh (55 CPU s). D2: a change to a function the coverage map holds runs only the cases it lists for it;
-# D4: of dashboard.sh, only the parts of dashboard.test.sh it lists. D3: a function the map does not hold, or lists no
-# case for, one changed since the trace, or a line outside the functions, runs by the area rule, as before. The map
-# check says how old the map is.
+# D4: of dashboard.sh, only the parts of dashboard.test.sh it lists. D3: an added function the map does not hold runs
+# the tests callersof gives, a function changed since the trace runs the cases the map lists for it as traced, and a
+# line outside the functions runs by the area rule. The map check says how old the map is.
 p_cover() {
   local d=.claude/scripts/__tests__/dashboard.test.sh
   (cd "$R" && bash .conveyor/test-changed.sh --check) | grep -q '^coverage map: none' && ok "the map check says there is no coverage map" || no "no coverage map: $(cd "$R" && bash .conveyor/test-changed.sh --check)"

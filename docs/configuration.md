@@ -18,6 +18,8 @@ Some pack settings that this site names:
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots.
+- `owners`: the GitHub logins whose issues count as yours ([Who opened an issue](#who-opened-an-issue)). It is empty
+  by default.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
   that changes one is filed held.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
@@ -38,11 +40,12 @@ Some pack settings that this site names:
 - `plugin`: the engine the project runs. When the project follows the plugin's releases or `main` and takes a new
   commit, the loop restarts on that commit unless it can read which files the commit changes and none of them is
   engine code. Engine code is each file that the loop or its cards run or read from the engine: the files under
-  `conveyor/` with the card rules in `conveyor/rules/`, `shim.sh`, the guard hooks in `.claude/hooks/`, and the
-  scripts in `.claude/scripts/` that the loop runs (`decision.sh` and the `dashboard_limit*.py` files). The engine's
+  `conveyor/` with the card rules in `conveyor/rules/`, `shim.sh`, the guard hooks in `.claude/hooks/`, the
+  `bin/ast-grep` and `bin/cb-ast` wrappers, and the scripts in `.claude/scripts/` that the loop runs (`decision.sh` and the `dashboard_limit*.py` files). The engine's
   tests, the files in `conveyor/state/` and `conveyor/README.md` are not engine code. After a commit that changes no
   engine code, the loop goes on picking cards with no restart, and its log says "Conveyor commit <sha> changes no
-  engine code; the loop goes on without a restart". A loop that you start with `serve` from a checkout of the plugin
+  engine code; the loop goes on without a restart". While a release run is in progress, the loop does not restart:
+  it goes on with its current code and restarts on the new commit when the run ends. A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
@@ -138,8 +141,8 @@ A test file in another language is still a test file. The record lists it with n
 Your test runner is never a test file, also when a glob matches it. The test runner is a file that `test.command`,
 `test.full`, `test.main` or `test.fileCommand` names, or a file that a `package.json` script of those commands names, for example
 `scripts/run-tests.mjs` in `"test": "node scripts/run-tests.mjs"`. When a shell script of those commands starts a file
-by its path, as in `node scripts/run-tests.mjs`, that file is a runner too. A test file that the script starts from a
-list or a variable, as in `bash "$t"`, stays a test file. Each file in `test.wholeCommands` is a runner too. Given no list, the runner runs every test. So a card's
+by its path, as in `node scripts/run-tests.mjs`, that file is a runner too. A file that matches `tests.patterns` and
+that the script starts, by its path or from a list or a variable, as in `bash "$t"`, stays a test file. Each file in `test.wholeCommands` is a runner too. Given no list, the runner runs every test. So a card's
 list of tests never holds a runner: when the test map, the links or a list of failed tests names one, the card leaves
 it off, and the card's test log names it. A card
 that changes the runner runs the test files that name the runner, and the tests that the test map and
@@ -265,13 +268,19 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole, and the 5 do not count it. The card's test step says how many of
-them ran past the 5.
+to a changed file. It runs each such file whole. With a test file in the change, such a file takes none of the 5
+places: it runs past them. With no test file in the change, such a file takes one of the 5 places, after the files
+that `test.command` lists when the pack sets `test.changed`. Each one that the 5 leave out runs past them, and the
+card's test step says how many of them ran past the 5.
+
+When the pack sets `test.changed` and `test.command` lists only some of the linked files, the card runs each file that
+`test.command` lists, also past the 5. When it lists fewer than 5, the other places go in the order below.
 
 A change to a document (`.md`, `.txt`, `.rst`) adds only the test files that `.conveyor/test-links.json` links to it
 or that the test map says cover it. A document is never on the list, even when it is in a test folder. When the pack
 sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list. Then the
-files that failed most recently in a test step run, then the others in the order of the test map. The card's test step
+files that failed most recently in a test step run, then the others in the order of the test map. The 5 places go in
+this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
 test. The card's test line says so.
 
@@ -469,10 +478,10 @@ has three settings: Off, Shadow and On. On is the default for a new project. A p
 own setting. `conveyor.sh control rules split=shadow` sets Shadow, `split=off` sets Off and `split=on` sets On.
 
 Conveyor checks an issue one time, when it picks the issue and before the card builds it. It checks the issue again
-only after you edit its title or body, and when two cards of the issue have blocked. It does not check follow-ups, the
+only after you edit its title or body, and when two or more cards of the issue have blocked. It does not check follow-ups, the
 slices of a split issue, or fix cards that have no issue.
 
-The check for an issue with two blocked cards ignores the limits below and always asks the judge. The judge also gets
+The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.
 Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
 blocked card waits only for your yes, or when review-land gave the issue back. In Shadow, the card's `split` line
@@ -483,7 +492,7 @@ of a blocked card. For any other answer, Conveyor builds the issue as one card. 
 First, code measures the issue: the items of its Done when section (a section headed Acceptance criteria or
 Definition of done counts the same), the file paths and the area labels that it names, and its length. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. When the issue is under
-all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two blocked cards.
+all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
@@ -735,6 +744,8 @@ The replay takes the newest review lines, in the card records and the retried li
 declined findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
 gets the same findings, the issue, the change of the card, and the findings declined on the cards of the issue that
 the recorded judge read before it waited for its CLI. A decline made or replaced during that wait is not in the list.
+An older review line that does not record when its judge read the list uses the time of the review less the judge's
+seconds. For such a line, the list can hold a decline made during that wait.
 Each finding has its `proof line` mark, which the engine reads again from the finding and
 the change, as it does in a review. When a fix round came before the review and the review line keeps the findings
 that the fix round was told to fix, the replay judge also gets them, each with its `E<n>` ID and, when the judge gave
@@ -1062,15 +1073,18 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   any of P0 to P3, or May decline as a rare case on the Rules tab). A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
-- where new issues start,
+- where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
+  issue](#who-opened-an-issue)),
 - Land as: `main` or `pr` (`conveyor.sh control land-as main|pr`, or Land as on the Rules tab; [Land
   as](#land-as)),
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
   Rules tab; [Merge PR](#merge-pr)),
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
-- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again is held. It is off at first, so the
-  loop can pick that issue. `conveyor.sh control flakyheld on|off` sets it, as does
-  `conveyor.sh control rules flakyheld=on|off`.
+- `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
+  push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
+  files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
+  (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
+  it, as does `conveyor.sh control rules flakyheld=on|off`.
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or
@@ -1104,7 +1118,8 @@ on that lane. A queued card that a card on the belt waits for starts on a free l
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
 at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
-lane is open. On the Rules tab, on a screen 720 px wide or less, the lanes stack, one lane to a row.
+lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
+wide or less, the lanes stack, one lane to a row.
 
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for
@@ -1116,13 +1131,6 @@ is held. Thus Conveyor builds no issue until you release it. Without this, the f
 whole backlog of the project. Release an issue with `conveyor.sh control release <issue>` or on the Board. To let new
 issues go into the Queue by themselves, run `conveyor.sh control start queue`, or set where new issues start on the
 Rules tab. A second setup keeps the record as it is.
-
-When new issues start in the Queue, Conveyor queues only the issues that the repository's owner, a member of its
-organization or a collaborator opened. It holds each other open issue, whatever the setting, and the Board shows it in
-Held with "Opened by someone outside the project: release it to build it". The reason: on a public repository, anyone
-with a GitHub account can open an issue, and a card builds from the text of its issue with tools that change files.
-Thus text from outside the project gets to a build only after you read it and release the issue. Release it with
-`conveyor.sh control release <issue>` or on the Board, and Conveyor builds it as it builds other issues.
 
 Each other value of a new project starts on Conveyor's default values (`conveyor/README.md`, Control). A record keeps each value it sets.
 With the default push rule, Conveyor lands each card and pushes when you press "Push landed" on the Board, or on its
@@ -1183,6 +1191,36 @@ starts on the CLI's own login. When no role runs on the subscription, the Usage 
 usage limit (billed per token)`. Each such project has its own row. When Conveyor runs on the Board's machine, the
 row of the Board's own project also gives that project's cost today on that machine, from the session logs.
 [Setup](setup.md#setup) finds the routes this machine can use and writes `claudeProxy` and `codexProxy` for you.
+
+### Who opened an issue
+
+Conveyor puts each open issue in one of three groups, by who opened it:
+
+- `you`: the repository's owner, or a GitHub login in the pack's `owners` list (empty by default). The issues that
+  the Foreman and Conveyor file are yours too, because they use your account.
+- `collaborator`: a person you invited to the repository, or a member of its organization.
+- `outside`: anyone else, and each issue when Conveyor cannot tell who opened it. A person who had a pull request
+  merged but has no access is `outside` too. The snapshot marks that person with `pastContributor`.
+
+Each group has its own start rule:
+
+- Your new issues start where `start` says: `conveyor.sh control start queue` or `conveyor.sh control start held`.
+- A collaborator's new issues start where `startCollaborator` says: `conveyor.sh control start collaborator queue` or
+  `conveyor.sh control start collaborator held`. It is `held` by default. Any other word changes nothing. `start`
+  does not hold a collaborator's issue. When you set `startCollaborator` to `held`, a collaborator's issues that are
+  open then keep their place.
+- An outside issue always starts held, whatever the two rules say. The Board shows it in Held with "Opened by someone
+  outside the project: release it to build it".
+
+The reason: on a public repository, anyone with a GitHub account can open an issue, and a card builds from the text
+of its issue with tools that change files. Thus text from outside the project gets to a build only after you read it
+and release the issue. A collaborator's new issue gets to a build with no release only when `startCollaborator` is
+`queue` at the time Conveyor first sees it. Release an issue with `conveyor.sh control release <issue>` or on the Board, and Conveyor builds it as it
+builds other issues. A held issue that you release stays released when a rule changes.
+
+The snapshot gives `by: {login, role, pastContributor}` for each open issue, each queued and held issue, and each card
+of an open issue. `role` is the group. A follow-up or a split part of an issue that is not yours has a line in its
+body with the login of the person who opened that issue. The snapshot shows that login as `from`.
 
 ### Rules presets
 
@@ -1262,7 +1300,8 @@ Merge PR sets who merges the pull request of Land as `pr`.
 - `button` (the default): only you merge it. Use **Merge** on the Board's Control tab, or `conveyor.sh pr merge`.
 - `release`: the release merges it. `release-prep` runs the whole suite on `conveyor/landing` while its pull request
   is open, and on the default branch on GitHub when none is open. `release` checks
-  that head first: the checkout must be at the head of `conveyor/landing` while the pull request is open, and at the
+  that head first: the checkout must be on the local default branch, at the head of `conveyor/landing`, while the pull
+  request is open, and at the
   head of the default branch on GitHub when none is open. When all checks pass and the pull request is open, it merges
   the pull request, then makes the release on top of the merge. With no open pull request, it merges nothing and makes
   the release on the default branch. A release
@@ -1304,7 +1343,10 @@ the same family. Left at default, the judge runs on another CLI than the reviewe
 
 The rule **Serena** is off in a new project. It names the card sessions that start with Serena, a code search tool:
 build, fix, test fix, review and judge. Such a session can find a function, and the code that calls it, without
-reading whole files. Its prompt tells it to use Serena's `find_symbol` and `find_referencing_symbols` first. It can
+reading whole files. Its prompt tells a Claude session to load Serena's search tools with one ToolSearch call before
+its first search of code. It then names a tool for each search: `find_symbol` to find a symbol by name,
+`find_referencing_symbols` to find each caller of a function, and `get_symbols_overview` before it reads a whole file.
+It sends a search for strings, comments, settings or file names to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
 project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex build or fix session gets no

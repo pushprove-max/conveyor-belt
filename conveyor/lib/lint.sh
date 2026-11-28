@@ -4,7 +4,7 @@
 # and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist),
 # commands/doctor.sh (lintdoctor), commands/setup.sh (lintprobe), commands/retry.sh (lintrule) and lib/card.sh (the review and landing gates,
 # lintgate; lintwait, the gate for a waiting card, is called by settle() in lib/claim.sh, in a card's shell, and
-# lintbatch and lintleave, the gate for a batch, by batch() and rebatch()). It uses packget (lib/prompts.sh) and the
+# lintbatch and lintleave, the gate for a batch, by batch() and rebatch()). It uses packget (lib/packread.sh) and the
 # test slots (lib/slots.sh), sourced before it; lintratchet also uses depdirs (lib/push.sh) and CARDS (lib/paths.sh); lintgate
 # the card's steps (block, session, checked, record, giveway, cardpatch), which a card's shell has.
 #

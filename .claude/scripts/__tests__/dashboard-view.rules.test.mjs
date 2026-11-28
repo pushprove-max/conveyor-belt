@@ -10,15 +10,17 @@ import { T0, clone, boot, state, deliver, next, settle, P, CONTROL, MODELS, CLIS
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
 const guide = (name) => readFileSync(new URL(`../../../${name.includes('/') ? name : `docs/${name}`}`, import.meta.url), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ');
 const test = cases(import.meta.url);
+// The held list grouped by Area (its default is Opened by): the cases below find each issue in its area's group.
+const byArea = (w) => { const s = act(heldP(w), 'held-by'); s.value = 'area'; s.dispatchEvent(new w.Event('change')); };
 
 test('Rules: one row a rule on the left, what the snapshot says they produce on the right', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores',
-    'build', 'never', 'start', 'dep-guard', 'split', 'pick', 'healsdays', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible',
+    'build', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible',
     'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'held', 'order']);
-  assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'New issues start in: Queue, the default');
-  assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /New issues start in/);
+  assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'Your issues start in: Queue, the default');
+  assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /Your issues start in/);
   for (const r of ruled(w).querySelectorAll('.rules-row')) assert.ok(r.querySelector('.rules-what').textContent, `${r.dataset.rule} says what it does`);
   const tog = (k) => act(rulesP(w), `rule-${k}`).getAttribute('aria-pressed');
   assert.deepEqual(['P0', 'P1', 'P2', 'followups'].map(tog), ['true', 'true', 'true', 'true']);
@@ -106,6 +108,8 @@ test('Rules: a new snapshot keeps where "What these rules produce" was scrolled 
 test('Rules: with 183 held issues the rules list none, and the held section is one line a group, largest first and closed', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, heldMany());
+  assert.equal(act(heldP(w), 'held-by').value, 'opened', 'Opened by is the default');
+  byArea(w);
   assert.equal(ruled(w).querySelectorAll('[data-issue], .issue').length, 0, 'no issue among the rules');
   assert.match(ruled(w).querySelector('[data-rule="held"]').textContent, /View 183 held issues/);
   assert.equal(ruled(w).querySelector('[data-act="held-link"]').getAttribute('href'), '#rules-held');
@@ -136,7 +140,7 @@ test('Rules: with 183 held issues the rules list none, and the held section is o
   assert.ok(Array.from(groupEl(w, 'web').querySelectorAll('.rules-held-row')).some((r) => r.textContent.includes('ux-change')), 'and its holding label');
   // Group by priority, or by holding label.
   const by = act(heldP(w), 'held-by');
-  assert.deepEqual(Array.from(by.options, (o) => o.textContent), ['Area', 'Priority', 'Label']);
+  assert.deepEqual(Array.from(by.options, (o) => o.textContent), ['Opened by', 'Area', 'Priority', 'Label']);
   by.value = 'priority'; by.dispatchEvent(new w.Event('change'));
   assert.deepEqual(groupsOf(w).map((g) => [g[0], g[1]]), [['P2', 120], ['P1', 63]], 'every third issue of an area is P1');
   const by2 = act(heldP(w), 'held-by');
@@ -159,6 +163,7 @@ test('Rules: a split umbrella is not listed as held by you', () => {
 test('Rules: the search narrows the groups to their matches, by number or title, and opens them', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, heldMany());
+  byArea(w);
   const search = act(heldP(w), 'held-search');
   search.value = 'console thing 1'; search.dispatchEvent(new w.Event('input'));
   assert.deepEqual(groupsOf(w).map((g) => [g[0], g[1]]), [['console', 2]], 'console thing 1 and 10');
@@ -180,6 +185,7 @@ test('Rules: the search narrows the groups to their matches, by number or title,
 test('Rules: Queue releases an issue the record holds; on one a label holds it says so first, then removes the label', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
+  byArea(w);
   assert.deepEqual(groupsOf(w), [['infra', 1, ''], ['web', 1, '1 ux-change']]);
   groupEl(w, 'infra').querySelector('[data-act="group"]').click();
   groupEl(w, 'infra').querySelector('[data-issue="76"] [data-act="queue"]').click();
@@ -207,6 +213,7 @@ test('Rules: Queue releases an issue the record holds; on one a label holds it s
 test('Rules: Queue all asks once, naming the count and the labelled ones, and leaves those out unless asked', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, heldMany());
+  byArea(w);
   act(groupEl(w, 'web'), 'queue-all').click();
   await settle();
   assert.deepEqual(w.posts, [], 'it asks first');
@@ -365,7 +372,7 @@ test('Rules: each rule sends its one change through POST control; the host\'s re
   act(rulesP(w), 'rule-P0').click();
   await settle();
   assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not done: conveyor: the record is locked/);
-  // New issues start in. The choice in force sends nothing; the host's record shows at once.
+  // Your issues start in. The choice in force sends nothing; the host's record shows at once.
   w.posts.splice(0);
   act(rulesP(w), 'start-queue').click();
   await settle();

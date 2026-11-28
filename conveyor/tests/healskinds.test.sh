@@ -3,8 +3,8 @@
 # timeout: 300
 # Engine cases: the judge's kinds beyond harm and self-heals (issue 1563). A cleanup or an already-guarded finding goes
 # to the self-heals list with its kind; an already-guarded one whose reason names no check found at a file:line of the
-# code is harm; a docs drift finding goes to the docs list, which nothing expires and which release-prep files as one
-# docs sweep card per area (healsdocs(), lib/heals.sh). At the last review, only a harm finding blocks the card
+# code is harm; a docs drift finding goes to the docs list, which nothing expires and which the loop files as one
+# docs sweep card per area (healssweep(), lib/heals.sh), never release-prep. At the last review, only a harm finding blocks the card
 # (afterreview(), lib/card.sh). judging(), judgeone(), jf() and jr() are judge.test.sh's; hissue(), fubody() and heals()
 # heals.test.sh's; relsetup() release.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -124,6 +124,42 @@ t_insidecleanup() { kinside cleanup 'the name changes nothing the code does' sel
 t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the outcome' selfheals; }
 t_insidedocs() { kinside 'docs drift' 'the guide says less than the code does' docsdrift; }
 
+# Bug (issue 1876): a docs sweep card's review that finds docs drift on the lines the sweep itself wrote put that
+# finding on the docs list, so the next sweep card was filed from it, and the next, with no end. The finding inside
+# the sweep's diff must get the card's fix round and stay off the docs list, also when the judge rules it OUTSIDE as
+# older than the card (it is on a line the card changed); drift the same review finds outside the diff still goes to
+# the docs list, also one whose proof cites a changed line. Its first review, all P3, must not end the loop as new-p2
+# (which lands the card and files a follow-up), and at the round limit cardfix() blocks the card rather than land it
+# and file the drift as a follow-up.
+t_sweepowndrift() {
+  local own='[P3] a.txt:2 the new line names the wrong setting. Proof: a.txt:2' old='[P3] a.txt:2 the rewritten line keeps an old flag name. Proof: a.txt:2'
+  local far='[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' cites='[P3] b.txt:1 the guide contradicts the new line. Proof: a.txt:2' is
+  is=$(hissue 8 'Docs sweep: 1 finding of area:engine' "Conveyor's docs list holds the findings below, of area:engine. Change no code." area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  printf '%s\n' "$own" "$old" "$far" "$cites" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: docs drift: the line says less than the code does. Cost to every card: none' \
+    'F2 OUTSIDE: docs drift: the flag name was wrong before this card' 'F3 OUTSIDE: docs drift: the guide was stale before this card' \
+    'F4 OUTSIDE: docs drift: the unchanged guide line was stale before this card' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && grep -qxF "E1 $own" "$T/$CASE/cards/c8.fix" && grep -qxF "E2 $old" "$T/$CASE/cards/c8.fix" && ! grep -qF 'b.txt:1' "$T/$CASE/cards/c8.fix" \
+    || fail "the sweep card's review (F1 '$own' accepted and F2 '$old' ruled OUTSIDE, both docs drift inside its diff; F3 '$far' and F4 '$cites' outside it) did not give NO-GO with F1 and F2 alone in its fix round: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" 2>&1)"
+  # F4 is on an unchanged line and only its proof cites a changed one: it is not the sweep's own line (bug: any cited changed line made it one).
+  [ "$(kdocs '.finding' | jq -Rcs 'split("\n") | map(select(. != ""))')" = "$(jq -cn --arg f "$far" --arg c "$cites" '[$f, $c]')" ] \
+    || fail "the docs list does not hold the sweep card's outside-diff drift '$far' and '$cites' alone (its own-line drift '$own' and '$old' must not file the next sweep): $(cat "$ST/docsdrift.jsonl" 2>&1)"
+  [ "$(jf 8 '[.judge.accepted[] | [.finding, .effect]] | tojson')" = "$(jq -cn --arg f "$own" --arg o "$old" '[[$f, "harm"], [$o, "harm"]]')" ] \
+    || fail "the sweep card's own-line drift ('$own' accepted, '$old' ruled OUTSIDE) is not accepted as harm: $(jf 8 .judge)"
+  [ "$(kgate 1 0 | cut -f1,2)" = "$(printf 'fix\t')" ] \
+    || fail "the sweep card's first review, all P3 with own-line drift '$own', did not give a fix round (new-p2 would land it and file a follow-up): $(kgate 1 0)"
+  # At the round limit, cardfix() itself (its block() real, its fix session stubbed to show it was not started) must
+  # block the card and return from there (go keeps its value; a card that goes on to land has go '').
+  fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=3 rounds=0 \
+      rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
+    cardfix; printf "%s\t%s\n" "$after" "$go"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'own\tunset')" ] && [ ! -e "$T/$CASE/fixsession" ] && [ ! -s "$STUB/filed" ] \
+    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this docs sweep card changed: $own" ]] \
+    || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$own') did not block the card with that drift as its reason, or it started a fix or filed an issue: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c8")' 2>&1)"
+}
+
 # Bugs (issue 1576): an accepted finding with no kind (an unsure judge's, which is harm), or one whose list entry
 # cannot be written, beside a self-heals one, lets the review give GO, or leaves the self-heals one on its list while
 # the fix round fixes it too; a list entry that cannot be written fails the whole judge (healsput() handed jq its file
@@ -192,32 +228,77 @@ t_kindsfiling() {
     || fail "healsitems() does not read issue 41, filed as docs/cards.md says ('$s'), as one finding: rc $RC, $(cat "$T/$CASE/run.out")"
 }
 
-# Bugs (issue 1563): release-prep files no docs sweep card, so a release goes out with docs that do not match what
-# users see; it files one with an area's entries mixed with another's (area:engine's entry is ready too, so a sweep
-# with no area filter holds both), files one for entries a docs sweep card holds already, or files one after the
-# suite; a docs entry 90 days old is dropped rather than filed. A whole release-prep, as only it shows the sweep run
-# before its suite.
+# Bugs (issue 1870): release-prep filed one docs sweep card for each area of the docs list at every run, so each run
+# put new work on main in the release window and the suite never tested the commit to deploy. It must file none and
+# leave the docs list as it is, and say how many open entries each area holds (the entry a card holds is not open).
+# A whole release-prep, as only it shows what it files before its suite.
 t_kindsrelease() {
-  local b='- [P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9' e='- [P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3'
-  relsetup 'cp "$ST/testactions/cards.json" "$STUB/cards-at-suite" 2>/dev/null || :'
+  relsetup :
+  # With no GitHub issue, a sweep card it filed would be in the Tests page's record, where the case looks.
   loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
   jq -cn '{id: "d00000000000a", time: "2026-08-01T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9", why: "the page omits it", effect: "docs drift", from: "review"},
     {id: "d00000000000b", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3", why: "stale", effect: "docs drift", from: "review"},
     {id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41}' > "$ST/docsdrift.jsonl"
+  cp "$ST/docsdrift.jsonl" "$STUB/docs-before"
   # The snapshot gives the Board the docs list's open entries by area (selfheals.docs), not the one a card holds.
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '.selfheals.docs | [(.entries | map(.id)), .areas]' <<<"$out")" = '[["d00000000000b","d00000000000a"],[{"area":"area:board","count":1},{"area":"area:engine","count":1}]]' ] \
     || fail "the snapshot does not give the docs list's open entries and their areas: $(jq -c '.selfheals' <<<"$out")"
   out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep 1.1.0 failed: $out"
+  [ "$(jq -c '[.cards[]? | select(.title | startswith("Docs sweep"))]' "$ST/testactions/cards.json" 2>/dev/null || echo '[]')" = '[]' ] \
+    || fail "release-prep 1.1.0 filed a docs sweep card: $(cat "$ST/testactions/cards.json" 2>&1) $out"
+  cmp -s "$ST/docsdrift.jsonl" "$STUB/docs-before" || fail "release-prep 1.1.0 changed the docs list: $(cat "$ST/docsdrift.jsonl")"
+  grep -qxF 'conveyor: release-prep: open entries of the docs list, by area: area:board 1, area:engine 1' <<<"$out" \
+    || fail "release-prep 1.1.0 did not print the docs list's open entries by area: $out"
+}
+
+# Bugs (issue 1870): the docs list was drained only by release-prep, so its drift landed all at once at release time.
+# The loop's turn (turnask(), called whole, as t_healsexpireturn calls it) must file one docs sweep card for each area
+# with an open entry, each with its own area's entry alone and no bug label; must file no second card of an area
+# while that area's card is open (here queued, not picked), so the same text is not swept twice at once; and once that
+# card has landed, must file the next one for the area's new entry, so the open check is not "never again".
+kturn() { fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    turnask >/dev/null 2>&1'; }
+kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
+t_kindssweep() {
+  local b='- [P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9' e='- [P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3' c
+  judging '[]'
+  loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
+  jq -cn '{id: "d00000000000a", time: "2026-08-01T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9", why: "the page omits it", effect: "docs drift", from: "review"},
+    {id: "d00000000000b", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
+  kturn
   [ "$(jq -c '[.cards[] | [.title, (.labels // [] | index("bug")), .label]]' "$ST/testactions/cards.json" 2>&1)" \
     = '[["Docs sweep: 1 finding of area:board",null,"Docs sweep: area:board"],["Docs sweep: 1 finding of area:engine",null,"Docs sweep: area:engine"]]' ] \
     && jq -r '.cards[0].body' "$ST/testactions/cards.json" | grep -qxF -- "$b" && ! jq -r '.cards[0].body' "$ST/testactions/cards.json" | grep -qF 'docs/cards.md' \
     && jq -r '.cards[1].body' "$ST/testactions/cards.json" | grep -qxF -- "$e" && ! jq -r '.cards[1].body' "$ST/testactions/cards.json" | grep -qF 'docs/board.md' \
-    || fail "release-prep did not file one docs sweep card for each area, with no bug label, each with its own area's open entry alone: $(cat "$ST/testactions/cards.json" 2>&1) $out"
-  [ "$(jq -c '[.cards[].title]' "$STUB/cards-at-suite" 2>&1)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] \
-    || fail "the docs sweep cards were not filed before the suite ran: $(cat "$STUB/cards-at-suite" 2>&1)"
-  [ "$(kdocs '[.id, .batched] | tojson' | jq -cs .)" = "$(jq -c '[.cards[].id] as $c | [["d00000000000a", $c[0]], ["d00000000000b", $c[1]], ["d00000000000c", 41]]' "$ST/testactions/cards.json")" ] \
-    || fail "the docs list does not mark each filed entry with its docs sweep card, or lost one: $(cat "$ST/docsdrift.jsonl")"
+    || fail "a turn did not file one docs sweep card for each area, with no bug label, each with its own area's open entry alone (rc $RC): $(cat "$ST/testactions/cards.json" "$T/$CASE/run.out" 2>&1)"
+  [ "$(kdocs '[.id, .batched] | tojson' | jq -cs .)" = "$(jq -c '[.cards[].id] as $c | [["d00000000000a", $c[0]], ["d00000000000b", $c[1]]]' "$ST/testactions/cards.json")" ] \
+    || fail "the docs list does not mark each entry with its docs sweep card: $(cat "$ST/docsdrift.jsonl")"
+  jq -cn '{id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  kturn
+  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = null ] \
+    || fail "a turn filed a second docs sweep card of area:board while its first one is queued: $(kswept) $(cat "$ST/docsdrift.jsonl")"
+  c=$(jq -r '.cards[0].id' "$ST/testactions/cards.json")
+  jq --arg c "$c" '.cards[0].card = $c' "$ST/testactions/cards.json" > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/testactions/cards.json"
+  landed 0 | jq -c --arg c "$c" '.card = $c' >> "$ST/cards.jsonl"
+  kturn
+  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine","Docs sweep: 1 finding of area:board"]' ] \
+    && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = "$(jq -r '.cards[2].id' "$ST/testactions/cards.json")" ] \
+    || fail "a turn after area:board's docs sweep card $c landed did not file one for the area's new entry: $(kswept) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
+}
+# Bug (issue 1870): the same for a docs sweep card that is a GitHub issue (#41): a turn filed a second issue of the
+# area while #41 was open, or, once GitHub says #41 is closed, filed none for the area's new entry.
+t_kindssweepissue() {
+  judging '[]'
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41},
+    {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
+  kturn
+  [ ! -s "$STUB/filed" ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = null ] && grep -qx 41 "$STUB/closed-viewed" \
+    || fail "a turn filed a docs sweep issue of area:board while its sweep #41 is open: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" 2>&1)"
+  echo '[{"number": 41}]' > "$STUB/closed-issues.json"
+  kturn
+  [ "$(jq -r .title "$STUB/filed")" = 'Docs sweep: 1 finding of area:board' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = 100101 ] \
+    || fail "a turn after the sweep #41 closed did not file #100101 for area:board's new entry: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Bugs (issue 1563): a docs sweep card shut before it lands keeps its entries, so the Board and every later docs

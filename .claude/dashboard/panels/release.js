@@ -341,14 +341,15 @@
     return out;
   }
 
-  // A run under way: its progress (counts()). While its failed cases run again alone (the record's rerun), the round that
-  // runs now, its case, its own progress and when it last moved, then the first run's result, not as the progress.
+  // A run under way: its progress (counts()). While its failed cases run again (the record's rerun), the failed cases
+  // whose rerun has ended of them all (#1875), what runs now, its own progress and when it last moved, then the first
+  // run's result, not as the progress.
   function rerunLines(h, ctx, run) {
     const r = run.rerun && typeof run.rerun === 'object' && num(run.rerun.round) ? run.rerun : null;
     if (!r) return counts(h, run, true);
     const p = h('p', 'row-meta');
     p.dataset.figure = 'rerun';
-    p.append(`Running the failed cases again: round ${r.round}${num(r.of) ? ` of ${r.of}` : ''}${r.case ? `, ${r.case}` : ''}`);
+    p.append(`Running the failed cases again: ${num(r.judged) ? r.judged : 0} of ${num(r.total) ? r.total : '?'} cases done${r.case ? `, now ${r.case}` : ''}`);
     if (typeof r.at === 'string') p.append(' · last moved ', ctx.since(r.at, ' ago'));
     const first = h('p', 'row-meta', 'First run:');
     first.dataset.figure = 'first-run';
@@ -358,11 +359,11 @@
   // The failed cases of release-prep's red suite that passed every run alone (the record's alone, verdict flaky): they
   // block nothing, and a suite whose every failed case is one of them passed.
   function flakyList(h, x) {
-    const names = list(x.alone).filter((c) => c && c.verdict === 'flaky').map((c) => String(c.case));
-    if (!names.length) return null;
+    const cases = list(x.alone).filter((c) => c && c.verdict === 'flaky');
+    if (!cases.length) return null;
     const ul = h('ul', 'release-cases');
     ul.dataset.list = 'flaky';
-    names.forEach((c) => ul.append(h('li', null, `${c}: judged flaky, passed alone`)));
+    cases.forEach((c) => ul.append(h('li', null, `${String(c.case)}: judged flaky, ${c.together === true ? 'passed when run again with the other failed cases' : 'passed alone'}`)));
     return ul;
   }
 

@@ -10,11 +10,12 @@
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # alsetup <cases>: runsetup with a suite of the cases named, each failing in the whole run: flips (flaky) passes in a run
-# alone, breaks fails there too. A run alone (CONVEYOR_TEST_RERUN set) runs only the case its list names to fail, and
-# notes it in $STUB/alone; given a second argument, the first run alone prints a failed alone.test of one file and
+# alone, breaks fails there too. A run again (CONVEYOR_TEST_RERUN set) runs only the cases its list names to fail,
+# notes each in $STUB/alone and the run, its cases on one line, in $STUB/lanes, and prints `ok <case>` for each that
+# passes; given a second argument, the first run alone prints a failed alone.test of one file and
 # leaves one case passed and one failed in the worktree's case results, then writes the Release panel's state and counts,
 # as the snapshot gives them then (a whole snapshot: what the panel reads while the release process runs), in
-# $STUB/counts, and its rerun's pass, of, case, done, failed, files, whether its at is not before its since and whether
+# $STUB/counts, and its rerun's pass, judged, total, case, done, failed, files, whether its at is not before its since and whether
 # its at is the live record's progress, later than the progress read before the case results were made, in $STUB/rerun.
 # It polls, as only the real watch moves that progress, until the watch has seen the cases (a progress that stays the
 # one the watch set at its start is a time that never advances); the whole run prints "the whole run". release-prep
@@ -36,13 +37,13 @@ alsetup() { # <flips | breaks | "flips breaks"> [snap]
       # The watch can stamp again while the snapshot is made: its at is the progress read before it or the one after.
       a0=\$(jq -r .progress $w.live); s=\$(bash $SRC/conveyor.sh snapshot --fresh | jq -c '.suites[] | select(.kind == "release")'); a=\$(jq -r .progress $w.live)
       jq -c '[.state, .failed, .cases]' <<<"\$s" > "\$STUB/counts"
-      jq -c --arg b "\$b" --arg a0 "\$a0" --arg a "\$a" '.rerun | [.round, .of, .case, .done, .failed, .files, .at >= .since, ((.at == \$a0 or .at == \$a) and .at > \$b)]' <<<"\$s" > "\$STUB/rerun"; fi
+      jq -c --arg b "\$b" --arg a0 "\$a0" --arg a "\$a" '.rerun | [.round, .judged, .total, .case, .done, .failed, .files, .at >= .since, ((.at == \$a0 or .at == \$a) and .at > \$b)]' <<<"\$s" > "\$STUB/rerun"; fi
 EOS
 )
-  runsetup "$(printf '%s\n' '[ -n "${CONVEYOR_TEST_RERUN:-}" ] || echo "the whole run"' "for c in $1; do" \
+  runsetup "$(printf '%s\n' 'if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then awk -F "\t" '\''$1 == "fail" { print $NF }'\'' "$CONVEYOR_TEST_RERUN" | sort | paste -sd " " - >> "$STUB/lanes"; else echo "the whole run"; fi' "for c in $1; do" \
     '  if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then awk -F "\t" -v c="$c" '\''$1 == "fail" && $NF == c { f = 1 } END { exit !f }'\'' "$CONVEYOR_TEST_RERUN" || continue; echo "$c" >> "$STUB/alone"' \
     "$snap" '  fi' \
-    '  if [ "$c" = breaks ] || [ -z "${CONVEYOR_TEST_RERUN:-}" ]; then echo "FAIL [$c]: off"; bad=1; fi' \
+    '  if [ "$c" = breaks ] || [ -z "${CONVEYOR_TEST_RERUN:-}" ]; then echo "FAIL [$c]: off"; bad=1; else echo "ok $c"; fi' \
     'done; [ -z "${bad:-}" ]')"
   loop release-prep 1.1.0 > "$T/$CASE.out" 2>&1; rc=$?
 }
@@ -80,7 +81,7 @@ t_relalonefail() {
   jq -e 'has("counts") | not' "$RUN" > /dev/null || fail "the ended record kept the counts of the runs alone: $(cat "$RUN")"
   # Bug (#1240): while the failed cases ran again, the record and the Board's release row kept the suite's counts with
   # no sign of the rerun: which pass, how far it was, when it last moved. The run alone printed a failed alone.test.
-  [ "$(cat "$STUB/rerun" 2>&1)" = '[1,3,"breaks",2,1,{"done":1,"of":1,"failed":["alone.test"]},true,true]' ] \
+  [ "$(cat "$STUB/rerun" 2>&1)" = '[1,0,1,"breaks",2,1,{"done":1,"of":1,"failed":["alone.test"]},true,true]' ] \
     || fail "the snapshot's release entry did not show the rerun's pass and progress while breaks ran alone: $(cat "$STUB/rerun" 2>&1)"
   jq -e '.rerun == null' "$RUN" > /dev/null || fail "the ended record still names a rerun under way: $(cat "$RUN")"
 }
@@ -89,9 +90,17 @@ t_relalonemixed() {
   local O RUN rc
   alsetup 'flips breaks'
   [ $rc = 1 ] || fail "release-prep passed with a case that fails alone: $(cat "$T/$CASE.out")"
-  jq -e '.state == "failed" and ([.alone[] | [.case, .verdict]] == [["breaks", "failed"], ["flips", "flaky"]])' "$RUN" > /dev/null \
-    || fail "the record does not judge flips flaky and breaks the one that blocks: $(cat "$RUN")"
+  jq -e '.state == "failed" and ([.alone[] | [.case, .verdict, (.runs | join(",")), .together]] == [["breaks", "failed", "failed,failed,failed", false], ["flips", "flaky", "passed", true]])' "$RUN" > /dev/null \
+    || fail "the record does not judge flips flaky from the run together and breaks the one that blocks from its runs alone: $(cat "$RUN")"
   [ "$(jq -c '[.entries[].case]' "$ST/flaky.json" 2>&1)" = '["flips"]' ] || fail "only flips should be on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
+  # Bug (#1875): each failed case ran alone three times, one whole run of the command a run (26 cases took hours). The
+  # lane runs after the suite, each its cases: both together once, then breaks, which fails there too, alone three
+  # times; flips, which passed together, never alone.
+  [ "$(paste -sd, "$STUB/lanes" 2>&1)" = 'breaks flips,breaks,breaks,breaks' ] \
+    || fail "the reruns were not one run of flips and breaks together, then breaks alone three times (one line a run): $(cat "$STUB/lanes" 2>&1)"
+  # Bug (#1875 review): the output said flips passed alone, though it passed only in the run together.
+  grep -qE '^conveyor: release-prep: flips: flaky( \(.*\))?: passed when run again with the other failed cases' "$T/$CASE.out" \
+    || fail "release-prep's line for flips does not say it passed in the run together: $(grep flips "$T/$CASE.out")"
 }
 # Bug (#1247): a run alone was named in the release record while the pass before's logs were still in the worktree (the
 # run clears them only as it starts), and the last one was still named as release-prep put the suite's logs back, so
@@ -109,18 +118,39 @@ t_relalonepass() {
   [ "$got" = 'null /,1 /,null p1/p1,2 /,null p2/p2,3 /,null p3/p3' ] \
     || fail "fulljudge on a release's failed case x named a pass beside another pass's logs, or left one named (round logs.test/testlog, each write): $got"
 }
+# Bug (#1875 review): a run together cut off part-way (a lost ssh connection: hosttests() fails with the log so far)
+# names only the failures it reached, and the cases it never reported were kept as passed: flaky with no run that
+# passed. fullagain() runs with the run stubbed to fail and its log read as only breaks failed: flips, never reported,
+# must run alone too; with an `ok flips` in the log, only breaks.
+t_relagaincut() {
+  local got
+  got=$( eval "$(sed -n '/^fullagain() {/,/^}/p' "$SRC/lib/fulltest.sh")"
+    fullalone() { echo failed; }
+    u='[{"file":"bash t","case":"flips"},{"file":"bash t","case":"breaks"}]'
+    testfails() { echo '{"files":[{"file":"bash t","cases":[{"name":"breaks","line":"FAIL [breaks]: off"}]}],"passed":[],"okcases":[],"passcases":[]}'; }
+    fullagain "$T/$CASE/wt" '{"files":[]}' "$u"
+    testfails() { echo '{"files":[{"file":"bash t","cases":[{"name":"breaks","line":"FAIL [breaks]: off"}]}],"passed":[],"okcases":[{"file":"bash t","cases":["flips"]}],"passcases":[]}'; }
+    fullagain "$T/$CASE/wt" '{"files":[]}' "$u" )
+  [ "$got" = $'[{"file":"bash t","case":"flips"},{"file":"bash t","case":"breaks"}]\n[{"file":"bash t","case":"breaks"}]' ] \
+    || fail "fullagain on units flips and breaks, its failed run's log naming only breaks failed, then also flips ok, did not keep flips unreported then drop it once passed (cut off, then whole): $got"
+}
 # Bug it catches (O140): release-prep saves the red suite's counts in its record before it runs each failed case alone
 # (the Release panel's progress); given to jq as one argument, counts over Linux's 128 KiB limit were not saved. Three
-# failed cases with names of 45,001 bytes make counts of over 135 KB in 9 passes alone, not thousands (each case's
-# unit holds the whole name twice, as case and name, with its line cut to 200 characters, so it stays under the
-# limit); each run alone notes the saved counts' failed and name lengths in $STUB/counts.
+# failed cases with names of 45,001 bytes make counts of over 135 KB in one pass (the three run again
+# together and pass there, #1875), not thousands (each case's unit holds the whole name twice, as case and name, with
+# its line cut to 200 characters, so it stays under the limit); each run again notes the saved counts' failed and name
+# lengths in $STUB/counts, and the cases its list names to run (first letter and length) in $STUB/fails: the three
+# units, over 128 KiB together, must reach the one run whole.
 t_relalonebig() {
   local O RUN rc
   runsetup "if [ -n \"\${CONVEYOR_TEST_RERUN:-}\" ]; then jq -c '[.counts.failed, (.counts.cases | map(length))]' '$T/$CASE/cards/release/run.json' >> \"\$STUB/counts\"
+      awk -F '\t' '\$1 == \"fail\" { printf \"%s%s%d\", s, substr(\$NF, 1, 1), length(\$NF); s = \" \" } END { print \"\" }' \"\$CONVEYOR_TEST_RERUN\" >> \"\$STUB/fails\"
     else for c in a b c; do printf 'FAIL [%s%045000d]: off\n' \"\$c\" 0; done; false; fi"
   loop release-prep 1.1.0 > "$T/$CASE.out" 2>&1; rc=$?
-  [ "$(sort -u "$STUB/counts" 2>&1)" = '[3,[45001,45001,45001]]' ] && [ "$(wc -l < "$STUB/counts")" = 9 ] \
+  [ "$(sort -u "$STUB/counts" 2>&1)" = '[3,[45001,45001,45001]]' ] && [ "$(wc -l < "$STUB/counts")" = 1 ] \
     || fail "the record did not keep the suite's counts of 3 failed cases (over 128 KiB) while they ran alone: $(head -c 2000 "$STUB/counts" 2>&1)"
+  [ "$(cat "$STUB/fails" 2>&1)" = 'a45001 b45001 c45001' ] \
+    || fail "the one run again did not name the three failed cases a, b and c whole to run: $(head -c 2000 "$STUB/fails" 2>&1)"
   [ $rc = 0 ] || fail "release-prep failed on three cases that pass alone: $(head -c 2000 "$T/$CASE.out")"
 }
 # Bug (#1248): the test command's exit removes wt.live, and with none the snapshot took the rerun's start as its last
@@ -133,7 +163,7 @@ t_relalonelogs() {
   setup '[]'
   mkdir -p "$k/wt.testlog/cases/ok" && : > "$k/wt.testlog/cases/ok/a" && printf '%s\n' 'TESTRUN files=1' '-- ok a.test' > "$k/wt.test" \
     && jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2020-01-01T00:00:00Z", ended: null,
-      state: "running", sha: $s, counts: {state: "running", failed: 0, cases: ["x"]}, rerun: {round: 1, of: 3, case: "x", since: "2020-01-01T00:00:00Z"}}' > "$k/run.json" \
+      state: "running", sha: $s, counts: {state: "running", failed: 0, cases: ["x"]}, rerun: {round: 1, case: "x", since: "2020-01-01T00:00:00Z", judged: 0, total: 1}}' > "$k/run.json" \
     && exec {h}>>"$k/lock" && flock -n "$h" || fail "the fixture could not be made"
   at=$(loop snapshot --fresh | jq -r '.suites[] | select(.kind == "release") | .rerun.at')
   exec {h}>&-
@@ -149,7 +179,7 @@ t_relalonerace() {
   setup '[]'
   mkdir -p "$k/wt.testlog/cases/ok" && : > "$k/wt.testlog/cases/ok/a" && printf '%s\n' 'TESTRUN files=1' '-- ok a.test' > "$k/wt.test" \
     && jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2020-01-01T00:00:00Z", ended: null,
-      state: "running", sha: $s, counts: {state: "running", failed: 0, cases: ["x"]}, rerun: {round: 1, of: 3, case: "x", since: "2020-01-01T00:00:00Z"}}' > "$k/run.json" \
+      state: "running", sha: $s, counts: {state: "running", failed: 0, cases: ["x"]}, rerun: {round: 1, case: "x", since: "2020-01-01T00:00:00Z", judged: 0, total: 1}}' > "$k/run.json" \
     && exec {h}>>"$k/lock" && flock -n "$h" || fail "the fixture could not be made"
   rr=$( RACEK=$k; export RACEK
     find() { [[ $* != *release/wt.testlog* ]] || [ -e "$RACEK/moved" ] || { : > "$RACEK/moved"; jq -c '.rerun.round = 2' "$RACEK/run.json" > "$RACEK/run.new" && mv "$RACEK/run.new" "$RACEK/run.json"; }
@@ -157,6 +187,6 @@ t_relalonerace() {
     export -f find; loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release") | .rerun' )
   exec {h}>&-
   [ -e "$k/moved" ] || fail "the exported find did not run on the logs, so the case proves nothing"
-  [ "$rr" = '{"round":1,"of":3,"case":"x","since":"2020-01-01T00:00:00Z"}' ] \
+  [ "$rr" = '{"round":1,"case":"x","since":"2020-01-01T00:00:00Z","judged":0,"total":1}' ] \
     || fail "the snapshot showed pass 1 with progress read after the record moved to pass 2: rerun is $rr"
 }

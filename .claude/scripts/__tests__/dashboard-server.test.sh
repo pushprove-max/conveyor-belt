@@ -669,6 +669,9 @@ case \$1 in
     [ ! -e "$F/shut-unlocked" ] || exit 1
     echo "conveyor: issue #\$2 was closed while card c1 was blocked; the card is closed" ;;
   machine) echo "conveyor: the machine's Conveyor: \$2" ;;
+  # flaky: the GitHub writes made before it ran, so a case can check that flaky closed comes after the close.
+  # And the folder it ran in, where its gh reads find the repository.
+  flaky) cat "$F/gh-writes" > "$F/flaky-saw" 2>/dev/null || :; pwd > "$F/flaky-pwd" ;;
   # suite-machine check --json: the lines of the check; exit 1 with them when a need is missing, as the engine does.
   suite-machine) printf '{"kind":"ssh","name":"box.example.com","ok":false,"needs":[{"need":"jq","ok":false,"detail":"not installed"}],"cpus":4,"slots":3}\n'; exit 1 ;;
   # A test action's id (of its file, the last argument), or an issue's address; a file named gone is not main's.
@@ -702,7 +705,7 @@ ctl() {
 # Every action names the record it is for: here the host file's one record, sample, on its main.
 act() { jq -cn --arg a "$1" '{action: $a, args: $ARGS.positional, repo: "sample"}' --args -- "${@:2}"; }
 yes_act() { act "$@"; }
-fresh_control() { rm -f "$F/testissue-mark" "$F/conveyor-calls" "$F/unlabeled-calls" "$F/gh-calls" "$F/gh-writes" "$F/gh-pwd" "$F/gh-body" "$F/ssh-calls" "$F/conveyor-refuse" "$F/waiting" "$F/waiting-card" "$F/before" "$F/ssh-down" "$F/shut-none" "$F/shut-fails" "$F/shut-unlocked"; }
+fresh_control() { rm -f "$F/testissue-mark" "$F/conveyor-calls" "$F/unlabeled-calls" "$F/gh-calls" "$F/gh-writes" "$F/gh-pwd" "$F/gh-body" "$F/ssh-calls" "$F/conveyor-refuse" "$F/waiting" "$F/waiting-card" "$F/before" "$F/ssh-down" "$F/shut-none" "$F/shut-fails" "$F/shut-unlocked" "$F/flaky-saw" "$F/flaky-pwd"; }
 calls() { cat "$F/conveyor-calls" 2>/dev/null; }
 
 # control_part <part> <port> -- a part on the control host, max logged in on control-test ($A/ct).
@@ -982,7 +985,8 @@ pass=$((pass + 2))
 # filed has the pack's type and last priority. Bug: an action that reaches no command, or a shape the engine does not
 # take (a stop with no id, a path that reads as an option, a rule value of two words, the measure budget, which no test
 # file has now (#349), a title of two lines) sent on; Keep a
-# case off run as `flaky add`, which files an issue when its entry is the case's third source, though the action is "now".
+# case off run as `flaky add`, which files an issue when its entry is the case's third source, though the action is "now";
+# Keep a case off run outside the record's checkout, where gh finds no repository, so flaky off kept no closing time.
 fresh_control
 [ "$(ctl "$(act testaction judge conveyor/tests/merge.test.sh)")" = 200 ] && [ "$(ctl "$(act testaction stop 0123456789ab)")" = 200 ] \
   && [ "$(ctl "$(act tests codex gpt-6.1-sol high)")" = 200 ] && [ "$(ctl "$(act testrules set 'over budget' limit 1.5)")" = 200 ] \
@@ -991,17 +995,21 @@ fresh_control
 CONVEYOR_MAIN=$HM testaction stop 0123456789ab
 CONVEYOR_MAIN=$HM control tests codex gpt-6.1-sol high
 CONVEYOR_MAIN=$HM testrules set over budget limit 1.5
-CONVEYOR_MAIN=$HM flaky off conveyor/tests/merge.test.sh: two cards Board user max fails one run in ten" ] || fail "test_actions_reach_conveyor: $(cat "$M/ctl.out") ran '$(calls)'"
+CONVEYOR_MAIN=$HM flaky off conveyor/tests/merge.test.sh: two cards Board user max fails one run in ten" ] \
+  && [ "$(cat "$F/flaky-pwd" 2>&1)" = "$HM" ] || fail "test_actions_reach_conveyor: $(cat "$M/ctl.out") ran '$(calls)'; flaky off ran in '$(cat "$F/flaky-pwd" 2>&1)', not $HM"
 # File an issue reaches the engine's testissue with its file (bug: filed with no file, so its row never had the issue
-# for Close its issue as done); the close goes through gh-write.
+# for Close its issue as done); the close goes through gh-write, then flaky closed, which sees the close made (bug: Put
+# back of a reopened flaky issue left the closing time of its earlier closing, so the Tests page kept the case marked
+# off; run before the close, flaky closed reads the issue still open).
 fresh_control
 [ "$(ctl "$(act test-issue conveyor/tests/merge.test.sh 'Speed up conveyor/tests/merge.test.sh' "$(printf 'Measured: 12 CPU s.\n\nVerdict: split')")")" = 200 ] \
   && [ "$(ctl "$(act test-close 480 'Done: before 12 CPU s, after 6 CPU s.')")" = 200 ] \
   && [ "$(calls)" = "CONVEYOR_MAIN=$HM testissue conveyor/tests/merge.test.sh Speed up conveyor/tests/merge.test.sh Measured: 12 CPU s.
 
-Verdict: split" ] && [ "$(cat "$F/gh-writes")" = "issue close 480 --comment Done: before 12 CPU s, after 6 CPU s." ] \
-  && [ "$(cat "$F/testissue-mark")" = : ] \
-  || fail "test_issue_and_close_reach_conveyor: $(cat "$M/ctl.out") ran '$(calls)' wrote '$(cat "$F/gh-writes" 2>&1)' with the mark '$(cat "$F/testissue-mark" 2>&1)'"
+Verdict: split
+CONVEYOR_MAIN=$HM flaky closed 480" ] && [ "$(cat "$F/gh-writes")" = "issue close 480 --comment Done: before 12 CPU s, after 6 CPU s." ] \
+  && [ "$(cat "$F/testissue-mark")" = : ] && [ "$(cat "$F/flaky-saw" 2>&1)" = "issue close 480 --comment Done: before 12 CPU s, after 6 CPU s." ] \
+  || fail "test_issue_and_close_reach_conveyor: test-close 480 answered $(cat "$M/ctl.out") ran '$(calls)' wrote '$(cat "$F/gh-writes" 2>&1)' with the mark '$(cat "$F/testissue-mark" 2>&1)'; flaky closed saw the writes '$(cat "$F/flaky-saw" 2>&1)'"
 fresh_control
 for a in 'testaction judge' 'testaction stop 12' 'testaction judge -x.test.sh' 'testaction delete a.test.sh' 'testaction explain --time ../zone 12-hour a.test.sh' 'testaction explain --time :/etc/zone 12-hour a.test.sh' 'testaction explain --time UTC 13-hour a.test.sh' 'testaction judge --time UTC 12-hour a.test.sh' 'testrules guard perDay off' 'testrules set r limit' 'testrules add r budget 1 3 3' 'testrules set r measure budget' 'tests codex' 'test-close x done' 'flaky-off a.test.sh why'; do
   # shellcheck disable=SC2086 # each word an argument

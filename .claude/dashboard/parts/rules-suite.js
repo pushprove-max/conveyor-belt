@@ -322,7 +322,8 @@
     if (shown === 'devbox') off = devbox(box, c);
     if (shown === 'ssh') ssh(box, c);
     const go = button('Check the box', 'btn-quiet', 'suite-check', 'Check the release suite machine', () => check(c));
-    go.disabled = OUT || off || shown !== now || shown === 'local' || drafting();
+    // Off in the setup's preview of a machine not saved (S.probe, rules-setup.js): the check reads the saved machine.
+    go.disabled = OUT || off || shown !== now || shown === 'local' || drafting() || !!S.probe;
     const back = shown === 'devbox' ? button('Use this machine', 'btn-quiet', 'suite-use-local', 'Run the release suite on this machine', () => send('suite-machine', ['local'])) : null;
     if (shown !== 'local') box.append(go);
     if (back) box.append(back);

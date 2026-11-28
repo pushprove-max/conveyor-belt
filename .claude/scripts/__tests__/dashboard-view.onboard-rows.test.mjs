@@ -38,17 +38,17 @@ async function walk(w) {
 
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules tab later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
-// the Rules tab draws but Reserved cores (the machine's), Held issues and Pinned issues (the queue's state), in at most
-// 7 steps; Finish records each rule asked. Also: Serena, not installed, has every box drawn off, and the box dropped
-// it as a rule of an older engine, though the record has the rule.
-test('Setup: a record with every rule is asked each row the Rules tab draws, but cores, held and order', async () => {
+// the Rules tab draws but Reserved cores (the machine's), Held issues and Pinned issues (the queue's state) and Outside
+// issues (a row that sets nothing), in at most 7 steps; Finish records each rule asked. Also: Serena, not installed,
+// has every box drawn off, and the box dropped it as a rule of an older engine, though the record has the rule.
+test('Setup: a record with every rule is asked each row the Rules tab draws, but cores, held, order and start-outside', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
   assert.ok(['cores', 'held', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena'].every((k) => drawn.includes(k)), `the Rules tab draws each kind of row: ${drawn}`);
   assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
   const all = await walk(w);
-  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'held', 'order'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores, held and order');
+  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'held', 'order', 'start-outside'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores, held, order and start-outside');
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
   assert.equal(fin.action, 'onboarded');
@@ -83,7 +83,9 @@ test('Setup: a record onboarded before a new rule row is asked that row alone', 
   deliver(w, before);
   const done = drawnRows(w).map((r) => r.dataset.rule).filter((k) => k !== 'newrule');
   next(w, snap({ at: '2026-11-01T00:00:00Z', rules: done }));
-  assert.equal(box(w).hidden, false, 'the box opens for the rule added');
+  assert.equal(box(w).hidden, true, 'a project set up before gets no box by itself');
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  assert.equal(box(w).hidden, false, 'Review opens the box for the rule added');
   assert.deepEqual(steps(w), ['1. Other rules']);
   assert.deepEqual(asked(w), ['newrule']);
 });
@@ -200,6 +202,7 @@ test('Setup: the Release suite machine check starts only on the step that shows 
   d.panels.rules.data.control.suiteMachine = { kind: 'devbox' };
   const w = boot({ query: '?tab=overview' });
   deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   const checks = (posts) => posts.filter((b) => b.action === 'suite-machine-check').length;
   const seen = [[step(w), checks(await sent(w, () => {}))]];
   while (!step(w).includes('Limits')) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }

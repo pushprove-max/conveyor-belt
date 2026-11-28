@@ -5,7 +5,7 @@
 # lib/testrun.sh, and the files the test map links to its change run here): the test files the test map and the
 # links give each landing since the last push (testsel() narrow, of the landing's own change: the union, in order),
 # each run alone, once: a commit whose run passed ($PUSHED.tested; PUSHTESTED names another such file) is not run again,
-# nor a file whose pass in the test results cache holds with the commit's inputs (cachehits(), lib/testlist.sh).
+# nor a file whose pass in the test results cache holds with the commit's inputs (cachehits(), lib/testcache.sh).
 # With the rule Push after a combined test run on and its pushbatchtests all, every test file of the commit in their
 # place (testtracked(), less the pack's runners); that pass is kept as "<commit> all", so a pass of the linked files
 # does not clear a push that the owner then asked all the files for. Never a test runner or the whole

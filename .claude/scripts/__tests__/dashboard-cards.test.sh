@@ -158,7 +158,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "control": {"mode": "pause", "cap": null, "guard": 90, "held": [30], "order": [], "rules": {"P0": true, "P1": true, "P2": true, "followups": true, "never": ["area:infra"], "healsdays": 30}, "model": null, "reviewer": null, "judgeOn": true, "suiteMachine": {"kind": "ssh", "target": "dev@192.0.2.7", "dir": "~/suite"}},
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
-  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z",
+  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z",
   "health": {"state": "paused", "reason": "the loop says why", "unchecked": 2, "guard": {"at": 90, "reading": 42, "readAt": "'"$(ago 60)"'", "missing": false}, "cycles": [[40, 41]],
     "engineStopped": {"pid": 1234, "since": "2026-11-05T00:00:00Z", "pids": [1234, 1235]},
     "pressure": {"state": "Busy", "cpu": 45.5, "memory": 1.5, "wakeMs": 0.2, "freeMB": null, "why": "CPU pressure 45.5% is at or above 40%"},
@@ -334,9 +334,9 @@ q '.panels.board.data.today == {landed: 1, usd: 41.5, estimate: false}' "the Boa
 q '.panels.board.data.blocked[0] | .track.records[0].failures.files[0].cases[0].name == "adds up" and (.reviews | map(.verdict)) == ["NO-GO"]' \
   "the Board's blocked card carries its track and reviews, to lead with why it failed"
 # The Rules panel is the same record's rules and what they produce, with the snapshot's forecast as it is.
-q '.panels.rules.data | .repo == "sample" and .repoUrl == "https://github.com/example/sample-project" and .control.rules.never == ["area:infra"] and .cap == 3 and .guard.at == 90 and .building == 1 and .issuesError == null
+q '.panels.rules.data | .repo == "sample" and .repoUrl == "https://github.com/example/sample-project" and .host == "devbox" and .others.widgetshop.host == "devbox" and .control.rules.never == ["area:infra"] and .cap == 3 and .guard.at == 90 and .building == 1 and .issuesError == null
   and [(.held | map([.issue, .url])), (.queue | map(.issue)), (.skipped | map([.issue, .rule]))] == [[[30, "'"$PU"'/30"]], [20], [[31, "area:infra"]]]
-  and .forecast == {cards: 1, usd: 0.95, perCard: {usd: 0.95, pct: 0.5}, guard: 90, reading: 42, pausesAt: null}' "the Rules part: the record's GitHub address (the setup's owner/repo title), its rules, its queue, held and skipped, the cards on the belt and the forecast"
+  and .forecast == {cards: 1, usd: 0.95, perCard: {usd: 0.95, pct: 0.5}, guard: 90, reading: 42, pausesAt: null}' "the Rules part: the record's GitHub address (the setup's owner/repo title), its build machine (each other record's too: the setup's Copy from a project), its rules, its queue, held and skipped, the cards on the belt and the forecast"
 # The landed cards not pushed and the full test suite (Push landed, Run full test suite: actions on the Control tab's
 # Board, not rules), as the snapshot has them; none from a snapshot without them.
 q '.panels.board.data | (.unpushed | map([.issue, .card, .url])) == [[7, "c5-7", "'"$PU"'/7"]] and .fullTest.command == true and .fullTest.last.state == "failed"
@@ -359,6 +359,8 @@ q '.panels.rules.data.packPick == {lists: {builder: {"claude-x": {min: "medium",
   "the Rules part gives the pack's pick lists, and a Board card the seats of its pick"
 # Split large issues: without the limits in force the Rules tab's four limit rows cannot show them.
 q '.panels.rules.data.packSplit == {files: {n: 5, from: "pack"}}' "the Rules part gives the pack's split limits"
+# Rules presets (#1818): without the snapshot's presets the Rules tab's preset bar, Presets and Preview have no list.
+q '.panels.rules.data.presets == {file: "presets.json", unread: null, presets: [{id: "solo", name: "Solo"}], skipped: [], here: null}' "the Rules part gives the snapshot's presets"
 # The Rules tab has the loop's state (its tab's count), the models, the limit reading, the waits and every held
 # issue with its labels and reasons, as the Board has them; the pack's push.check false is kept false, not dropped as
 # null (a `//` would drop it, and the Test before a push row would show On).
@@ -605,6 +607,21 @@ q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetsho
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.shutDeps = [{issue: 43, title: "Use the new tool", dependency: 44, card: "c0-44", since: "2026-11-12T08:00:00Z", reason: "#43 waits for #44, but the owner shut its card c0-44"}]' <<<"$C")" "$C_URL" 0
 run
 q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 43]]' "a project's Needs you counts its waits on a dependency whose card was shut (needsYou.shutDeps: #43 waits on #44, card c0-44 shut)"
+# Bug: a held issue a collaborator or someone outside the project opened was in no list Needs you reads, so it waited
+# unseen for the owner's yes. Only the record's own hold counts: not the owner's issue (#52), not one only a label
+# holds (#53), and not a split's hold (#54). An issue a label also holds (#51) names the label (holds): the release
+# alone does not queue it, and the walk-through must not say it did.
+OH='[{issue: 50, title: "From a teammate", priority: "P2", reasons: [{kind: "you"}], by: {login: "pat", role: "collaborator", pastContributor: false}},
+  {issue: 51, title: "From a stranger", priority: "P1", reasons: [{kind: "you", outside: true}, {kind: "label", label: "awaiting-deploy"}], by: {login: "sam", role: "outside", pastContributor: true}, from: "sam"},
+  {issue: 52, title: "Mine", priority: "P3", reasons: [{kind: "you"}], by: {login: "owner", role: "you", pastContributor: false}},
+  {issue: 53, title: "Labelled", priority: "P3", reasons: [{kind: "label", label: "backlog"}], by: {login: "kim", role: "outside", pastContributor: false}},
+  {issue: 54, title: "Split", priority: "P3", reasons: [{kind: "you", split: true}], by: {login: "lee", role: "collaborator", pastContributor: false}}]'
+answer "$P" "$P_URL" 1794000000 "$(jq -c ".open = {count: 5, held: $OH}" <<<"$C")" "$C_URL" 0
+run
+q '.panels.needs.data.cards.opened | map([.repo, .issue, .by.role, .by.login, .from, .url]) == [["widgetshop", 50, "collaborator", "pat", null, "'"$CU"'/50"], ["widgetshop", 51, "outside", "sam", "sam", "'"$CU"'/51"]]' \
+  "Needs you lists the held issues of collaborators (#50) and of people outside (#51), and not the owner's, a label's or a split's (open.held: $OH)"
+q '.panels.needs.data.cards.opened | map([.issue, .holds]) == [[50, []], [51, ["awaiting-deploy"]]]' \
+  "Needs you names the label that also holds #51 (open.held: $OH)"
 ) & PIECES+=($!)
 ( setup machine-2; cards_fixture
 # The Foremen, read from this machine's state folders. A group of the host file's foreman.groups is one Foreman, in

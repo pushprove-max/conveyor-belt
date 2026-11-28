@@ -52,21 +52,41 @@ board_dir_() (
   d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 0
   printf '%s/dashboard\n' "$d"
 )
+# board_id_ <pid>: the process as "<pid> <start time>" (ps's lstart), so a pid the OS gives to a new process (after a
+# reboot, or once pids wrap) does not name the old one. Read in UTC, as ps gives lstart in the caller's TZ: starts in
+# other time zones must give one process the same id. board_live_ <id>: whether that same process still runs.
+board_id_() { local s; s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null) && read -r s <<<"$s"; printf '%s %s' "$1" "$s"; }
+board_live_() { [ -n "${1%% *}" ] && [ "$(board_id_ "${1%% *}")" = "$1" ]; }
+# board_break_ <lock> <dead id read from it>: removes the lock if it is still the abandoned one. Two starts can read
+# the same dead id, and the first may take the lock over before the second acts, so only one start may break a lock
+# at a time: the one that holds flock on <lock>.break, a file beside the lock that is never removed (a removed file
+# would let a second breaker lock a new one). A start that finds it held leaves the lock to its holder. The holder
+# reads the id again, so a lock taken since names another id and is left alone, and keeps flock through the rename
+# and the removal. Its mv and rm hold the lock file open too, so a breaker killed while its mv runs still holds off
+# the next breaker until that mv ends: a late mv can never move a lock taken after it. The lock is renamed before it
+# is removed, so a breaker that dies in the removal leaves no half lock.
+board_break_() {
+  {
+    flock -n 9 || return 0
+    [ "$(cat "$1/pid" 2>/dev/null)" = "$2" ] && ! board_live_ "$2" || return 0
+    mv "$1" "$1.gone.$BASHPID" && rm -rf "$1.gone.$BASHPID"
+  } 9>>"$1.break" 2>/dev/null
+}
 # board_once_ <main checkout>: whether this call may open the Board. The record is conveyor/state/board-opened in the
 # main checkout, one line "<pid> <ISO time>" per open, the 20 newest kept; this is its one reader and writer. A line
 # that names the current Claude Code process, while that process runs, means it opened already: no (1). Else the
 # line is written, before the opener runs, and the answer is yes. No Claude Code process found (a call from a
 # shell): yes, and nothing is written. The read and the replace are under one lock (the folder board-opened.lock,
-# holding its taker's pid), so two Claude Code starts at once cannot each copy the old record and drop the other's
+# holding its taker's id, board_id_), so two Claude Code starts at once cannot each copy the old record and drop the other's
 # line. A lock whose taker has gone is taken over; one still held after 3 s leaves the record alone, and the Board opens.
 board_once_() {
   local pid f=$1/conveyor/state/board-opened i held
   pid=$(board_cc_pid_) && [ -n "$pid" ] || return 0
   mkdir -p "${f%/*}" 2>/dev/null || return 0
   for i in {1..60}; do
-    mkdir "$f.lock" 2>/dev/null && { echo "$BASHPID" > "$f.lock/pid"; break; }
+    mkdir "$f.lock" 2>/dev/null && { board_id_ "$BASHPID" > "$f.lock/pid"; break; }
     held=$(cat "$f.lock/pid" 2>/dev/null)
-    [ -z "$held" ] || kill -0 "$held" 2>/dev/null || rm -rf "$f.lock"
+    [ -z "$held" ] || board_live_ "$held" || board_break_ "$f.lock" "$held"
     [ "$i" != 60 ] || return 0
     sleep 0.05 # sleep: another start holds the lock for the few milliseconds of its read and replace
   done

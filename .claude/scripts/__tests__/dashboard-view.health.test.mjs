@@ -21,7 +21,8 @@ const PUSH_OUT = ['exit 1 (124 is the 900s timeout): push-checks: ok typecheck-b
 function failing() {
   const data = full(), hd = data.panels.health.data;
   Object.assign(hd.records[0], { pushFailingSince: iso(T0 - 480000), pushError: { reason: PUSH_OUT, kind: 'check', check: 'typecheck-web' },
-    flaky: [{ case: 'b.test: flaky', count: 3, issue: 16, url: 'https://github.com/example/sample/issues/16' }] });
+    // A case listed only as kept off by an entry older than 7 days (count 0) is the Tests page's, not this row's.
+    flaky: [{ case: 'b.test: flaky', count: 3, issue: 16, url: 'https://github.com/example/sample/issues/16' }, { case: 'b.test: old', count: 0, issue: null, off: true }] });
   hd.limits[0].readAt = iso(T0 - 3600000);
   hd.update = { checkedAt: iso(T0), head: 'bbbbbbbbbbbb', error: 'main has 1 commit(s) that origin/main does not; it is left as it is', moved: null };
   return data;
@@ -94,7 +95,9 @@ test('Health: a failing push is one plain line with its output under "Show outpu
   assert.match(line, /^Failing Push failing for 8 min: typecheck-web failed Next: /);
   assert.ok(!line.includes('error TS2322'), `the row's own line carries none of the output: ${line}`);
   const flaky = dd(w, 'Flaky tests');
-  assert.match(flaky.textContent, /^1 case1 case failed and then passed in the last 7 days/);
+  // Bug it catches: the row counted a case kept off by an older entry as one of the last 7 days, and listed it with "0 times".
+  assert.match(flaky.textContent, /^1 case1 case failed and then passed in the last 7 days/, `with b.test: old at count 0: ${flaky.textContent}`);
+  assert.ok(!flaky.textContent.includes('b.test: old'), `the row lists b.test: old at count 0: ${flaky.textContent}`);
   assert.ok(flaky.querySelector(':scope > details.output .issue'), 'each case and its issue under Show output');
   // The row's words, less its closed "Raw error" that holds the error as the host gave it.
   const usage = Array.from(dd(w, 'Account default on this machine').children).filter((n) => !n.matches('details.output')).map((n) => n.textContent).join('');

@@ -29,7 +29,7 @@ healslocks() {
 # `conveyor.sh heals batch <area | ->` (the Board's Self-heals panel, "File a batch card"): one audit card for the
 # entries of the self-heals list in <area> (an area label; - for the entries with none) that no batch card holds yet
 # and whose card has ended (below), with them as its scope. With docs (`conveyor.sh heals docs <area | ->`, the
-# Board's "File a docs sweep card", and release-prep: healsdocs()), one docs sweep card for the entries of the docs
+# Board's "File a docs sweep card", and the loop: healssweep()), one docs sweep card for the entries of the docs
 # list in <area>. With the control record's rules.followupissues false it is a card with no GitHub issue (tcput(),
 # lib/testaction.sh, under the cards lock, taken before the list's), as a review follow-up is; else an issue. Either way
 # it has the pack's last priority and the area's label, and no follow-up depth: it is a first card, whose own review
@@ -258,15 +258,50 @@ healsholdnow() { # <n>...
   done
   exit "$rc"
 }
-# release-prep (commands/release-prep.sh), before the suite: one docs sweep card (healsbatch() docs) for each area of
-# the docs list with an open entry, so the docs match what users see in the release. An area whose entries all wait
-# for their card (exit 2) files none. Prints what it filed; fails when a card could not be filed, the others filed.
-healsdocs() {
-  local a rc=0
+# The loop's docs sweeps (turnask(), lib/run.sh, at each turn while it runs, at most once a minute: HEALSSWEPT, this
+# process's): for each area of the docs list with an open entry and no docs sweep card of that area open
+# (healssweepopen()), one docs sweep card (healsbatch() docs), so docs drift is fixed between releases, never all at
+# once by release-prep. An area whose entries all wait for their card (exit 2) files none. Prints what it filed; a card
+# that could not be filed is said on stderr, and a later turn tries again.
+HEALSSWEPT=-1000000
+declare -gA HEALSENDED=() # the docs sweep cards seen ended (closed, or landed or closed in the card records), not asked again
+healssweep() {
+  [ -s "$DOCSDRIFT" ] && [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || return 0
+  HEALSSWEPT=$SECONDS
+  local a out
   while IFS= read -r a; do
-    healsbatch "${a:--}" docs 2>&1; case $? in 0|2) ;; *) rc=1 ;; esac
+    ! healssweepopen "$a" || continue
+    out=$(healsbatch "${a:--}" docs 2>&1); case $? in
+      0) printf '%s\n' "$out" ;; 2) ;;
+      *) echo "conveyor: no docs sweep card of ${a:-no area} was filed: ${out:0:400}" >&2 ;; esac
   done < <(jq -r 'objects | select(.batched == null) | .area // ""' "$DOCSDRIFT" 2>/dev/null | sort -u)
-  return $rc
+  return 0
+}
+# 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
+# issue GitHub does not say is closed, or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
+# whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
+# no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
+# lib/followups.sh), so it holds none.
+healssweepopen() { # <area>
+  local b st c
+  while IFS= read -r b; do
+    [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
+    if [[ $b =~ ^[0-9]+$ ]]; then
+      st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
+      [ "$st" = true ] || return 0
+    elif [ -e "$TACARDS" ]; then
+      c=$(jq -r --arg b "$b" 'first(.cards[]? | select(.id == $b)) | .card // "queued"' "$TACARDS" 2>/dev/null) || return 0
+      [ "$c" != queued ] || return 0
+      [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
+    fi
+    HEALSENDED[$b]=1
+  done < <(jq -r --arg a "$1" 'objects | select(.batched != null and (.area // "") == $a) | .batched | tostring' "$DOCSDRIFT" 2>/dev/null | sort -u)
+  return 1
+}
+# release-prep (commands/release-prep.sh): the docs list's open entries by area, one line ("area:board 2, no area 1"),
+# empty when it has none. It files nothing: the loop files the docs sweep cards (healssweep()).
+healsdocsopen() {
+  jq -rs '[.[] | objects | select(.batched == null) | .area // "no area"] | group_by(.) | map("\(.[0]) \(length)") | join(", ")' "$DOCSDRIFT" 2>/dev/null || :
 }
 
 # What the sort's judge is told (healssort()), then the findings, numbered.
@@ -325,7 +360,8 @@ healsitems() { # <the open issues json>
 # expired off the self-heals list too (HEALSDROPPED): the issue's body still holds them, and they are not sorted again.
 healslisted() { cat "$SELFHEALS" "$HEALSDROPPED" "$DOCSDRIFT" 2>/dev/null | jq -c 'objects | select(.from == "sort") | {issue, finding}' 2>/dev/null || :; }
 # The open issues held now, as a JSON list: the control record's held with the holds adopted() adds to it for these
-# issues (a span of startHeld, the filing mark, an author outside the project), as pick reads them. Fails when the
+# issues (a span of startHeld, the filing mark, an author outside the project, a collaborator while startCollaborator
+# is held), as pick reads them. Fails when the
 # control record cannot be read: then no issue may be sorted.
 healsheld() { # <the open issues json>
   local c; c=$(ctl 2>/dev/null) && adopted "$c" "$1" 2>/dev/null | jq -ce '.held // [] | arrays' 2>/dev/null

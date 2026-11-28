@@ -66,6 +66,27 @@ t_teststeponlystart() {
   out=$(engine_once 'testskip c1 && echo skip || echo run') && [ "$out" = skip ] || fail "a card started under Solo did not skip its Test step (testskip c1 gave $out)"
 }
 
+# Bug it catches (the review's case): at Cards at once 1, Test step was turned to Off with 1 card while a lone card's
+# Test step ran; the run passed, but the test line read the rule again after it, recorded skipped (no test ran) and
+# left out the Make it run check, so the card landed though its test step never ran its file f.test.sh. The test line
+# is the pass, and the check blocks the card.
+t_teststepmidrun() {
+  local out
+  setup "[$(issue 7 2026-01-01 bug | jq -c '.title = "Make the test file f.test.sh run"')]"
+  echo 'echo never' > "$R/f.test.sh" && git -C "$R" add f.test.sh && git -C "$R" commit -qm 'a test' && git -C "$R" push -q origin main || fail "main's file"
+  echo "$GO" > "$STUB/review.1"
+  loop control cap 1 > /dev/null || fail "control cap 1 was refused"
+  # The Test step's run turns the rule to solo as it runs (the stub test command of setup, with that command added).
+  printf 'echo x >> "$STUB/tests"; CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q bash %q control rules teststep=solo > /dev/null\n' "$R" "$T/$CASE/cards" "$SRC/conveyor.sh" > "$STUB/test-cmd"
+  # loop: the rule is read before the Test step's run and again after it; only a whole card has a run between the two reads
+  out=$(loop run 1 2>&1) || fail "the loop failed: $out"
+  [ -s "$STUB/tests" ] && [ "$(loop control | jq -r .rules.teststep)" = solo ] || fail "the Test step did not run the tests that turn the rule to solo: $(loop control | jq -c .rules)"
+  [ "$(st 'select(.issue == 7 and .step == "test" and .before != "review") | .result')" = pass ] \
+    || fail "with teststep turned to solo during a run that passed, the test line is not the pass: $(st 'select(.issue == 7 and .step == "test")')"
+  [ "$(st 'select(.step == "blocked") | .reason')" = "test: the card's test step did not run the test file f.test.sh: the test command still does not run it, or it ran none of its cases" ] \
+    || fail "with teststep turned to solo during the run, the Make it run check was left out: $(st 'select(.step | IN("blocked", "landed"))')"
+}
+
 # Bug it catches: the skip held while Cards at once is above 1, where a second card can land between a card's build and
 # its landing; or it read the cap or the rule the card started on, so a cap raised since let two cards overlap
 # untested, or Test step turned back On held only for cards started after; or a main-red fix card lost the Test step that proves it fixes main; or the default record was not on.

@@ -75,28 +75,38 @@ t_cardyesland() {
 # card back under that lock. cylock pauses the real cardyes at one end of that span (check: just after the jq of its
 # wait check; write: just before it moves the new cards record into place), starts the real retry there, and asserts
 # that retry finds the records' lock busy: its flock on the records first tries the lock without waiting, and marks
-# whether it found it free. Bug it catches: a wait check outside the lock (check), or a lock let go before the write
-# (write), lets retry give the card back in the pause, and the line is written on a card that waits no more. Why real
-# runs: only the real cardyes and retry, each through its own command, show whose lock the other waits at; the retry
-# is polled until it marks the lock busy or free, or ends.
+# whether it found it free. Once retry has the lock, it marks whether the line was on the card's body then: it must
+# be, as retry can take the lock only once cardyes's one hold has ended. In check mode, each take of the records' lock
+# by cardyes after its wait check waits until retry has taken it: a cardyes that let the lock go between its check and
+# its write (two locked calls, each probe still busy) gives retry that gap at once, and retry gets the lock before the
+# line is written. Bug it catches: a wait check outside the lock (check), a lock let go before the write (write), or
+# a lock let go and taken again between the two (check), lets retry give the card back in the gap, and the line is
+# written on a card that waits no more. Why real runs: only the real cardyes and retry, each through its own command,
+# show whose lock the other waits at; the retry is polled until it marks the lock busy or free, or ends.
 cylock() { # <check | write>
   cyblocked; local at=$1 l='Visible change approved: Dana, 2026-11-28 (Board user max)' h yp rp rc
   # held: cardyes says it is at the pause (opened both ways here, so its write never waits); go: the case lets it on.
   : > "$STUB/pause"; mkfifo "$STUB/go" "$STUB/held" && exec {h}<>"$STUB/held" || fail "the case could not make its pipes"
+  # checked: cardyes is past its wait check; got: retry has the records' lock; after: the line was written by then.
   ( cypause() { rm "$STUB/pause" 2>/dev/null && { echo > "$STUB/held"; read -r _ < "$STUB/go"; }; return 0; }
-    jq() { local rc=0; command jq "$@" || rc=$?; [ "$at" != check ] || [[ $* != *'startswith($y)'* ]] || cypause; return "$rc"; }
+    jq() { local rc=0; command jq "$@" || rc=$?; [ "$at" != check ] || [[ $* != *'startswith($y)'* ]] || { cypause; : > "$STUB/checked"; }; return "$rc"; }
     mv() { [ "$at" != write ] || [ "$*" != "-f $TACARDS.new $TACARDS" ] || cypause; command mv "$@"; }
-    export at STUB; export -f cypause jq mv; loop cardyes "$CYCARD" "$l" > "$STUB/yes.out" 2>&1 ) & yp=$!
+    flock() { if [ "$*" = 9 ] && [ -e "$STUB/checked" ] && [ /dev/fd/9 -ef "$ST/cards.jsonl" ]; then
+        wait_until "[ -e \"$STUB/got\" ]" || return 1; fi; command flock "$@"; }
+    export at STUB; export -f cypause jq mv flock wait_until wait_run; loop cardyes "$CYCARD" "$l" > "$STUB/yes.out" 2>&1 ) & yp=$!
   read -r -t 120 -u "$h" _ || fail "cardyes $CYCARD '$l' did not reach its $at pause: $(cat "$STUB/yes.out")"
-  ( flock() { if [ "$1" = 9 ] && [ /dev/fd/9 -ef "$ST/cards.jsonl" ] && [ ! -e "$STUB/busy" ] && [ ! -e "$STUB/free" ]; then
-        if command flock -n 9; then : > "$STUB/free"; return 0; fi; : > "$STUB/busy"; fi; command flock "$@"; }
-    export -f flock; loop retry "$CYCARD" > "$STUB/retry.out" 2>&1 ) & rp=$!
+  ( flock() { if [ "$1" = 9 ] && [ /dev/fd/9 -ef "$ST/cards.jsonl" ] && [ ! -e "$STUB/got" ]; then
+        if command flock -n 9; then : > "$STUB/free"; else : > "$STUB/busy"; command flock "$@" || return; fi
+        ! command jq -e --arg c "$CYCARD" --arg l "$l" 'any(.cards[]; .card == $c and (.body | contains($l)))' "$ST/testactions/cards.json" > /dev/null \
+          || : > "$STUB/after"; : > "$STUB/got"; return 0; fi; command flock "$@"; }
+    export CYCARD l; export -f flock; loop retry "$CYCARD" > "$STUB/retry.out" 2>&1 ) & rp=$!
   wait_until "[ -e \"$STUB/busy\" ] || [ -e \"$STUB/free\" ] || ! kill -0 $rp 2>/dev/null" || fail "retry $CYCARD neither reached the records' lock nor ended"
   echo > "$STUB/go"; exec {h}>&-
   wait "$yp"; rc=$?
   wait "$rp" || fail "retry $CYCARD was refused: $(cat "$STUB/retry.out")"
   [ -e "$STUB/busy" ] && [ ! -e "$STUB/free" ] \
     || fail "retry $CYCARD, run while cardyes $CYCARD '$l' was at its $at pause, did not wait at the records' lock (found it free: $([ -e "$STUB/free" ] && echo yes || echo no))"
+  [ -e "$STUB/after" ] || fail "retry $CYCARD, run while cardyes $CYCARD '$l' was at its $at pause, took the records' lock before cardyes had written the line"
   [ "$rc" = 0 ] && grep -qxF "$l" <<<"$(jq -r --arg c "$CYCARD" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json")" \
     || fail "cardyes $CYCARD '$l', with retry $CYCARD waiting at the lock, ended $rc ($(cat "$STUB/yes.out")) and left: $(cat "$ST/testactions/cards.json")"
 }

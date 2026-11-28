@@ -295,6 +295,33 @@ t_followtakelight() {
     && [ "$(engine .commit)" = "$H" ] && [ "$(cat "$STUB/newloop.args" 2>&1)" = "$V/$H/conveyor/conveyor.sh serve" ] \
     || fail "a take of a commit of conveyor/jq/ did not restart the loop on it: $out $(cat "$STUB/newloop.args" 2>&1)"
 }
+# Bug (issue 1868): a loop that took a commit of engine code while a release run was under way restarted on it, and
+# the run's suite ended with the loop; the record said running for a pid that was gone. The loop (run, from its first
+# turn) takes $H with the release lock held, as a run holds it from release-prep to the end of its release: it goes
+# on, says so, and does not restart. The turn's wait (turnwait) then lets the lock go, as the run's end does
+# (flock -u: the loop's jobs share the descriptor), and the next turn restarts on $H. The real loop (run): only run()
+# joins the restart's look (turnopen), the stale mark (turncount) and the exec (turnrestart) into one restart.
+# Bug (#1868 follow-up): with a free slot the turn asked GitHub (asked), then its pick found the code stale (fresh), so
+# the turn ended before its wait: the loop asked again at once, turn after turn, for the whole release. The stub of
+# asked ends the loop and marks it (spun) when a second ask comes with no wait between them.
+t_followtakerelease() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT; newloop
+  tune '.plugin = {follow: "main"}'; mainat "$B"
+  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "the loop's commit was not installed"
+  pushed 'echo "# x" >> conveyor/jq/check.jq'; H=$NEW
+  out=$(serveeng "$V/$B/conveyor" 'mainat "$H"; takeby "$B" >/dev/null
+    mkdir -p "$CARDS/release" && exec {lk}>>"$CARDS/release/lock" && flock -n "$lk" || exit 9
+    loop=$BASHPID; eval "real$(declare -f asked)"
+    asked() { [ ! -e "$STUB/asked" ] || { : > "$STUB/spun"; kill -TERM "$loop"; }; : > "$STUB/asked"; realasked; }
+    turnwait() { rm -f "$STUB/asked"; [ -e "$STUB/newloop.args" ] && echo "restarted under the release run"; flock -u "$lk"; echo "the release run ended"; }
+    nojobs; BASH=$STUB/newloop; run "" serve' 2>&1)
+  [ ! -e "$STUB/spun" ] || fail "a loop that took $H while the release lock was held asked GitHub again with no wait between the turns: $out"
+  grep -qxF "conveyor: the loop's code is stale, but a release run is under way: the loop goes on on its code, and restarts on the new code once the run ends" <<<"$out" \
+    && grep -qx 'the release run ended' <<<"$out" && ! grep -q '^restarted under the release run' <<<"$out" \
+    || fail "a loop that took $H while the release lock was held restarted on it, or did not say why it went on: $out"
+  [ "$(cat "$STUB/newloop.args" 2>&1)" = "$V/$H/conveyor/conveyor.sh serve" ] \
+    || fail "once the release run ended, the loop did not restart on $H: $out $(cat "$STUB/newloop.args" 2>&1)"
+}
 # Bug (issue 1401): a commit of a card rules page (conveyor/rules/*.md), a guard hook (.claude/hooks/) or a script the
 # loop runs from .claude/scripts/ (decision.sh, dashboard_limit*.py) alone counted as no engine code: a loop on an
 # install took it with no restart, and the cards it started from then on kept the old install's rules, guards and

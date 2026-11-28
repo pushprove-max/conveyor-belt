@@ -60,3 +60,13 @@ t_speedretry() {
   for n in 13 14 17 18; do sr_gone "$n" || fail "card c$n, which version 2 blocked, was not retried once the version rose to 3: $(cat "$T/$CASE/run.out")"; done
   [ "$(jq -r .card "$ST/speedretried.jsonl" | sort | tr '\n' ' ')" = 'c11 c12 c13 c14 c17 c18 ' ] || fail "the record of retried cards: $(cat "$ST/speedretried.jsonl")"
 }
+
+# Bug it catches: version 8 held a merge that removes its file to that file's median on record, which a loaded run can
+# exceed on every retry; the check now holds it to the file's run alone on main's code. A card version 8 blocked that
+# way must be retried by the check as it ships (SPEEDCHECK as lib/speedproof.sh sets it), not stay blocked.
+t_speedretrymerge() {
+  setup '[]'
+  sr_blocked 21 8 "build: the merge costs more than the files apart: g.test.sh take 40 CPU s with the change, over the 30 CPU s they may take: 20 CPU s without it plus 10 CPU s of f.test.sh (its CPU seconds on record)"
+  sr_start "$(sed -n 's/^SPEEDCHECK=//p' "$SRC/lib/speedproof.sh")"
+  sr_gone 21 || fail "card c21, which version 8 blocked on a merge's cost, was not retried by the current check: $(cat "$T/$CASE/run.out")"
+}

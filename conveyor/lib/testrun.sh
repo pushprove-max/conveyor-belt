@@ -2,12 +2,13 @@
 # The test map (which tests cover which source files), which a card's list of tests reads: lib/testmap.sh.
 . "${BASH_SOURCE[0]%/*}/testmap.sh" || return 1
 # The parts of how the engine tests a card that are kept in files of their own: lib/testlist.sh (what a run runs and
-# keeps), lib/mainred.sh (a failure that is main's or the machine's), lib/bugproof.sh (the bug-card check),
+# keeps), lib/testcache.sh (the test results cache), lib/mainred.sh (a failure that is main's or the machine's), lib/bugproof.sh (the bug-card check),
 # lib/speedproof.sh (the checks of the Tests page's fix cards), lib/donewhen.sh (the checks, the commit trailers,
 # the Done-when check and the review's findings), lib/failat.sh (where a test failed, read from its output's stack
-# traces), lib/loadfactor.sh (the load factor a run's time limits grow by) and lib/fileeach.sh (the run of a card's
-# test files side by side).
+# traces), lib/loadfactor.sh (the load factor a run's time limits grow by), lib/fileeach.sh (the run of a card's
+# test files side by side) and lib/cardlist.sh (the list of the tests a card's run is given: listcmd()).
 . "${BASH_SOURCE[0]%/*}/testlist.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/testcache.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/mainred.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/bugproof.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/speedproof.sh" || return 1
@@ -15,6 +16,7 @@
 . "${BASH_SOURCE[0]%/*}/failat.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/fileeach.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/cardlist.sh" || return 1
 # Only the lines the jq of testfails() acts on reach it, so a log of millions of lines of noise (a loop, a stuck retry)
 # costs it no more than the same output without them: a `== ` line, a result line (`FAIL [`, `ok`, `not ok`, `✔`,
 # `✖`), the `---` of a TAP block (only straight after a result line, as tapyaml reads it) and its `...`, a stack frame
@@ -187,7 +189,7 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 # why, why each file ran, {file: [reasons]}, from its log lines `TESTRUN why<TAB><file><TAB><reason>`, when it gives
 # any (a first run and a run again alike); wholeSuite (true), when a log says the runner ran every case file of the
 # engine (`TESTRUN whole-suite`); ran, the files the logs name as begun (`== <file>`), sorted: the files it ran (why
-# also names files it kept off, such as those the test cache skipped: testlist.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
+# also names files it kept off, such as those the test cache skipped: testcache.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
 # from its log lines `TESTRUN case<TAB><file><TAB><case>` (mainred.sh brokeby()); refused, "refused full run: <why>", when
 # tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the command was given (listcmd():
 # {mode: "changed", files} or {mode: "whole", why}), when the pack sets test.list; and coverage, the changed lines no
@@ -257,8 +259,8 @@ testrec() { # <worktree> <exit> <seconds>
 # that failed adds the cases that passed in it. A card's run that passed leaves what it passed in <worktree>.passed
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
 # and its run again is told the same. Any run but the full
-# test suite and a run alone is told to keep off the files that passed before with the same inputs (testlist.sh cacheoff()), its
-# log saying so; each run's files that passed whole go to that cache (testlist.sh cachekeep()).
+# test suite and a run alone is told to keep off the files that passed before with the same inputs (testcache.sh cacheoff()), its
+# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()).
 # With alone, the command is told what to run by <worktree>.rerun as the caller wrote it (fulltest()'s run of one
 # failed case alone: every other file listed as passed).
 # A full run (the owner, 2026-11-14; README.md, When a full test run is allowed): a card's run whose list cannot be
@@ -314,24 +316,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     p=$(git -C "$1" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)
     b=$(git -C "$1" rev-parse -q --verify HEAD 2>/dev/null); for x in 1 2 3; do t=$(git -C "$1" write-tree 2>/dev/null) && break; [ $x = 3 ] || sleep 0.5; done # sleep: a tree that could not be read (write-tree failed under load, #788) is read again, twice at most; with none no list is kept (rerunlist())
   fi
-  if [ "${3:-}" != alone ]; then
-    rerunsince "$1" "$p" "$b" "$t"; r=$?
-    # A card's run that would run its whole selection, and is none of a first run, a merge in doubt or the full test
-    # suite (the owner, 2026-11-14): refused. It runs what the list did not keep as passed, and says why on its line.
-    # With no HEAD or tree now, it keeps no list (testlist.sh rerunlist()): the whole selection runs.
-    if [ $r = 1 ] && [ -n "$p" ] && [ -z "$mw" ] && { { [ -n "$ob" ] && [ "$ob" = "$b" ]; } || testedbefore "$1"; }; then
-      TEST_REFUSED="refused full run: $RERUN_WHY"
-      if [ -s "$1.rerun" ] && [ -n "$b" ] && [ -n "$t" ] && { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$p" "$b" "$t"; grep -E $'^(pass|ok|fail)\t' "$1.rerun"; } > "$1.rerun.new" \
-        && mv -f "$1.rerun.new" "$1.rerun"; then r=0; fi
-    fi
-    # Those times are in <worktree>.oldtimes, apart from this run's own (<worktree>.times).
-    if [ $r = 0 ]; then [ -z "$o" ] || printf '%s\n' "$o" > "$1.oldtimes"; else rm -f "$1.rerun"; fi
-    # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
-    [ -n "${2:-}" ] || flakyoff "$1"
-    # It keeps off the files that passed before with the same inputs (testlist.sh cacheoff()), its log saying so (cw): not the full
-    # test suite, which runs whole.
-    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
-  fi
+  if [ "${3:-}" != alone ]; then testkeep "$@"; fi
   # A card's list holds no suite runner, wherever it got it (#382): testlist.sh runnersoff() takes each off its list, and the
   # run's output names it (RUNOFF, with those listcmd() took off). The release's runs (test.full, test.main) keep theirs.
   # A run alone left with no `fail` line has no file to run: it runs nothing, and fails.
@@ -344,13 +329,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # Its ask (slot_ask), held until it ends, so no mutation check of any project runs beside it; a mutation check's own
   # run (MUT_RUN, lib/mutate.sh mutone()) makes none.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
-  if [ -z "$SLOT_HOME" ]; then
-    at=$(date -u +%FT%TZ)
-    until slot_try || slot_wait; do
-      jq -cn --arg at "$at" --arg a "$(slot_waiting)" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
-        action: $a}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
-    done
-  fi
+  if [ -z "$SLOT_HOME" ]; then testslot "$1"; fi
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi
@@ -362,29 +341,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   kp=$(awk -F'\t' '$1 == "pass" {print $2}' "$1.rerun" 2>/dev/null)
   runfiles "$1"
   testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"
-  if [ ! -s "$1.wide" ] && [ $rc != 0 ] && [ -n "$p" ] && f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t" \
-    && { [ -z "$off" ] || printf '%s\n' "$off" >> "$1.rerun"; } \
-    && { [ -z "$TEST_FAST" ] || jq -r '.files[].file | "fail\t\(.)"' <<<"$f" >> "$1.rerun"; }; then
-    # A run that stopped at its first failure (TEST_FAST: listcmd()) ran none of a failed file's cases after its
-    # failed one: the run again runs each failed file (a `fail` line naming no case), all its cases but those an `ok`
-    # line names as passed when the command can leave out one case (the whole file when it cannot), so a pass of the
-    # failed case on re-run is never taken for the cases after it, which never ran.
-    # Its output's end (the last 60 lines, as a failed test line's tail, card()) goes with them: the run again
-    # overwrites <worktree>.test, and a pass on re-run is the only record of the flaky failure (FAILURE, testfiles.sh).
-    jq -c --argjson rc "$rc" --rawfile t <(tail -n 60 "$1.test" 2>/dev/null | tr -d '\000') \
-      '{exit: $rc, failures: del(.passed, .okcases, .passcases, .host)} + ($t | sub("\n+$"; "") | if . == "" then {} else {tail: .} end)' <<<"$f" > "$1.first"
-    # The files the first run timed, which the run again does not run, after those of the runs before it (testlist.sh slowtests()), and its `TESTRUN case` lines (.oldfiles, below).
-    mapfile -t l < <(testlogs "$1"); { cat "$1.reported"; [ ${#l[@]} = 0 ] || grep -h -e '^TESTRUN sec' -e $'^TESTRUN case\t' "${l[@]}"; } >> "$1.times" 2>/dev/null
-    # The first run's coverage report, which the run again may write over: kept (testlist.sh covkeep()) for uncovered(), in the same file.
-    covkeep "$1"
-    rm -rf "$1.testlog"; if mkdir "$1.testlog" 2>"$1.test"; then
-      # The first run's seconds go in the run again's live record (watch(): before), so the views still count them (#433).
-      checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"
-      # shellcheck disable=SC2034 # TEST_BEFORE is read by watch() in lib/session.sh
-      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"
-    else rc=1; fi
-    [ $rc = 0 ] || { f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
-  fi
+  testagain "$1"
   TEST_RUN=$((SECONDS - w))
   # A card's run that passed with a file whose filter ran no case (nocases()) gave no result: its exit is 1 and
   # <worktree>.noresult says why (voidrun()). Its list stays, and nothing of it is a pass on re-run (flakyrun(): f).
@@ -423,6 +380,60 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # that the run before the push runs them all. One that ran only the changed cases of its own says how many (OWNCASES).
   [ -z "$CAPNOTE" ] || printf 'conveyor: %s\n' "$CAPNOTE" >> "$1.test"
   return $rc
+}
+# The parts of tests() kept apart from it, each called by tests() alone: each reads and sets tests()'s own variables.
+# testkeep(), given tests()'s arguments: what a run that is not alone keeps of the list before it.
+testkeep() { # <worktree> [the pack's field of the command] [pretest]
+    rerunsince "$1" "$p" "$b" "$t"; r=$?
+    # A card's run that would run its whole selection, and is none of a first run, a merge in doubt or the full test
+    # suite (the owner, 2026-11-14): refused. It runs what the list did not keep as passed, and says why on its line.
+    # With no HEAD or tree now, it keeps no list (testlist.sh rerunlist()): the whole selection runs.
+    if [ $r = 1 ] && [ -n "$p" ] && [ -z "$mw" ] && { { [ -n "$ob" ] && [ "$ob" = "$b" ]; } || testedbefore "$1"; }; then
+      TEST_REFUSED="refused full run: $RERUN_WHY"
+      if [ -s "$1.rerun" ] && [ -n "$b" ] && [ -n "$t" ] && { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$p" "$b" "$t"; grep -E $'^(pass|ok|fail)\t' "$1.rerun"; } > "$1.rerun.new" \
+        && mv -f "$1.rerun.new" "$1.rerun"; then r=0; fi
+    fi
+    # Those times are in <worktree>.oldtimes, apart from this run's own (<worktree>.times).
+    if [ $r = 0 ]; then [ -z "$o" ] || printf '%s\n' "$o" > "$1.oldtimes"; else rm -f "$1.rerun"; fi
+    # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
+    [ -n "${2:-}" ] || flakyoff "$1"
+    # It keeps off the files that passed before with the same inputs (testlist.sh cacheoff()), its log saying so (cw): not the full
+    # test suite, which runs whole.
+    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
+}
+# testslot(): the wait for a test slot, the live record saying so.
+testslot() { # <worktree>
+    at=$(date -u +%FT%TZ)
+    until slot_try || slot_wait; do
+      jq -cn --arg at "$at" --arg a "$(slot_waiting)" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
+        action: $a}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
+    done
+}
+# testagain(): the run again of a first run that failed.
+testagain() { # <worktree>
+  if [ ! -s "$1.wide" ] && [ $rc != 0 ] && [ -n "$p" ] && f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t" \
+    && { [ -z "$off" ] || printf '%s\n' "$off" >> "$1.rerun"; } \
+    && { [ -z "$TEST_FAST" ] || jq -r '.files[].file | "fail\t\(.)"' <<<"$f" >> "$1.rerun"; }; then
+    # A run that stopped at its first failure (TEST_FAST: listcmd()) ran none of a failed file's cases after its
+    # failed one: the run again runs each failed file (a `fail` line naming no case), all its cases but those an `ok`
+    # line names as passed when the command can leave out one case (the whole file when it cannot), so a pass of the
+    # failed case on re-run is never taken for the cases after it, which never ran.
+    # Its output's end (the last 60 lines, as a failed test line's tail, card()) goes with them: the run again
+    # overwrites <worktree>.test, and a pass on re-run is the only record of the flaky failure (FAILURE, testfiles.sh).
+    jq -c --argjson rc "$rc" --rawfile t <(tail -n 60 "$1.test" 2>/dev/null | tr -d '\000') \
+      '{exit: $rc, failures: del(.passed, .okcases, .passcases, .host)} + ($t | sub("\n+$"; "") | if . == "" then {} else {tail: .} end)' <<<"$f" > "$1.first"
+    # The files the first run timed, which the run again does not run, after those of the runs before it (testlist.sh slowtests()), and its `TESTRUN case` lines (.oldfiles, below).
+    mapfile -t l < <(testlogs "$1"); { cat "$1.reported"; [ ${#l[@]} = 0 ] || grep -h -e '^TESTRUN sec' -e $'^TESTRUN case\t' "${l[@]}"; } >> "$1.times" 2>/dev/null
+    # The first run's coverage report, which the run again may write over: kept (testlist.sh covkeep()) for uncovered(), in the same file.
+    covkeep "$1"
+    rm -rf "$1.testlog"; if mkdir "$1.testlog" 2>"$1.test"; then
+      # The first run's seconds go in the run again's live record (watch(): before), so the views still count them (#433).
+      checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"
+      # shellcheck disable=SC2034 # TEST_BEFORE is read by watch() in lib/session.sh
+      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"
+    else rc=1; fi
+    [ $rc = 0 ] || { f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
+  fi
 }
 # The rule Stop a card's tests at the first failure (rules.failfast of the control record the card started on, CARDCTL,
 # else the one in force): on unless it is false. Only a card's run reads it (listcmd()): a release's runs every case.
@@ -474,142 +485,6 @@ soloalone() { # <card>
 TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO='the rule Test step is Off with 1 card and Cards at once is 1: no test ran'
 # shellcheck disable=SC2034 # used in lib/cardland.sh and lib/bugproof.sh
 TESTSKIPPED=$TESTSKIPON
-# The command of a card's run (tests()) given the list of the tests its change touches (README.md, The list of tests a
-# card's run is given), in LISTCMD: test.fileCommand, which runs each file of the list alone (filecmd() files, the
-# files in TEST_FILES). A card never runs the whole suite: the list is the test files its own change adds or changes
-# (by: "own"), of each only the cases its change adds or changes where testlist.sh owncases() can name them (TEST_CASES; the
-# list's cases, [{file, case}], and its why, OWNCASES, say so); with none, testsel()'s narrow one, the test files the
-# test map and the links give the changed files, up to CARDLINKED of them and each the changed-tests command selects when it narrows the list (testcap(); the output says so, LINKED, and
-# the list, {mode: "changed", files, by, left, why}, says how many were left out); notTests, [{file, why}], names each
-# test runner the change touches, RUNNERFIX, which is on no list: #350; noCase, [<file>], names each
-# file the changed-tests command says a run would start with no case, which is not listed: testlist.sh nocaseask(), #1829;
-# sharedRead, [<file>], names each file of the change that most tests read, for which no test file was listed by its last pass: readersin()). <worktree>.testlist says which: {mode:
-# "changed", files: <count>, by: "own", "map" or "name", age: the commits the made test map is behind (only with
-# one)}. A list of none runs nothing (LISTNONE set; the list, {mode: "changed", files: 0, by, why}, says so). With no
-# test.fileCommand set, Conveyor's own runner runs each file (testlist.sh ownrunner()); when it has none for one of them, nothing
-# runs, <worktree>.stop says why (NORUNNER) and it fails. TEST_GIVEN is how many files it got (watch() stops a run that
-# reports more: tests()). <report args> (reportask() files) go after the command, before each file's path. TEST_FAST is
-# `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
-listcmd() { # <worktree> [report args]
-  # shellcheck disable=SC2034 # ALSOADD is read by testlist.sh alsoin()
-  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSON=0 ALSOCASES='' READSHARED=''
-  LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
-  # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
-  # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
-  # testlist.sh runnersout() off those the map and the links give; RUNOFF names those, which tests() names in its output.
-  names > /dev/null 2>&1 || :
-  # The test files the card's own change adds or changes (the pack's test patterns: testpaths(), so no runner and no
-  # document; no shared helper, which testsel() does not run as a test either) are the card's tests (#384); with
-  # none, the CARDLINKED test files the test map and the links give the change (testsel() narrow), those that failed
-  # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too when the command leaves out a linked file (SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
-  # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()). The run before the push runs the files the map
-  # links to every landing (pushtests(), lib/pushrun.sh).
-  mapfile -t fs < <(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \
-    | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))')
-  CAPLEFT=0; CAPNOTE=''
-  if [ ${#fs[@]} != 0 ]; then by='{"by":"own","age":null}'
-    # Of each, only the cases the change adds or changes run (testlist.sh owncases(), #414): TEST_CASES, `<file><TAB><case>`
-    # lines, which testonce() gives the command (CONVEYOR_TEST_CASES), and its output says how many (OWNCASES); a
-    # file whose cases cannot be named so runs whole.
-    for f in "${fs[@]}"; do
-      if c=$(owncases "$1" "$f"); then nf=$((nf + 1)); TEST_CASES+=$(awk -v f="$f" '{print f "\t" $0}' <<<"$c")$'\n'
-      else nw=$((nw + 1)); fi
-    done
-    # The test files the test map gives the change's other files run too, as for a change with no test file
-    # (testsel() narrow, selfirst(), testcap(): at most CARDLINKED, more when the changed-tests command selects more),
-    # each whole but where the command selects its cases (the owner, 2026-11-27): bug, a card that added a test file
-    # ran none of the cases the coverage map gives a function it changed (#1827: redproofkept.test.sh for
-    # bugproof.sh). The links' files are not among them: each runs below, with no cap. MAPOWN and MAPLEFT in the note
-    # say how many ran and how many the cap left out.
-    own=("${fs[@]}")
-    s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
-      narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
-    # NOCASEOFF: the files a run would start with no case (testlist.sh nocaseask(), #1829), none of which is listed.
-    # Those the map gives leave the list after selfirst() (nocaseout): it reads a list the command left a file out of
-    # as one the command narrowed, and then runs each file the command selects.
-    nocaseask "$1" "$s"
-    fs=(); [[ $s != *$'\n'* ]] || mapfile -t fs < <(printf '%s\n' "${s#*$'\n'}" | grep -vxF -f <(printf '%s\n' "${own[@]}"; NOCASEOFF='' changelinks "$1"))
-    runnersout
-    if [ ${#fs[@]} != 0 ]; then
-      selfirst "$1" "$CARDLINKED"; nocaseout fs; mall=${#fs[@]}
-      mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT
-    fi
-    fs=("${own[@]}" "${ms[@]}"); CAPLEFT=0; CAPNOTE=''
-    # Each file the change touches, each of the card's test files (whole or only its changed cases) and each other
-    # file, brings the test files .conveyor/test-links.json links to it, those still there, each run whole
-    # (testlist.sh changelinks()): they call its helpers (#1000), or a change that needed this file changed broke them
-    # before (a Foreman title case and the start's size cases; bug: a link from foreman.sh itself was never read). One
-    # already on the list with only its changed cases runs whole too, as a case it did not change can call them; a link
-    # of a file to itself is no reason.
-    mapfile -t lk < <(changelinks "$1")
-    for f in "${lk[@]}"; do
-      [ -n "$f" ] && [ -f "$1/$f" ] || continue
-      if grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")"; then
-        TEST_CASES=$(awk -F'\t' -v f="$f" '$1 != f' <<<"$TEST_CASES"); TEST_CASES=${TEST_CASES:+$TEST_CASES$'\n'}
-      else fs+=("$f"); fi
-    done
-    readersin "$1" # each file whose last pass read a file the change touches, whole (testlist.sh, #1619), before the note's counts
-    if [ ${#lk[@]} != 0 ] || [ ${#READADD[@]} != 0 ] || [ -n "$READWHOLE" ]; then
-      runnersout; nf=$(cut -f1 <<<"$TEST_CASES" | grep . | sort -u | grep -c .) || :; nw=$((${#fs[@]} - nf))
-    fi
-    if [ $nf != 0 ]; then
-      c=$(grep -c . <<<"$TEST_CASES"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
-      CAPNOTE=${CAPNOTE/'<m>'/$nf}; CAPNOTE=${CAPNOTE/'<s>'/$([ $nf = 1 ] || echo s)}
-      [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
-    fi
-    if [ ${#ms[@]} != 0 ]; then
-      c=${MAPOWN/'<k>'/${#ms[@]}}; c=${c/'<s>'/$([ ${#ms[@]} = 1 ] || echo s)}
-      # shellcheck disable=SC2153 # MAPLEFT is lib/prompts.sh's text, not a misspelling of CAPLEFT
-      [ "$mleft" = 0 ] || { f=${MAPLEFT/'<left>'/$mleft}; f=${f/'<all>'/$mall}; c+=${f/'<max>'/$mmax}; }
-      if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi
-      CAPLEFT=$mleft
-    fi
-  else
-    s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
-      narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
-    nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
-    by=${s%%$'\n'*}; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
-    lk=("${fs[@]}"); nocaseout lk; selfirst "$1" "$CARDLINKED"; nocaseout fs; CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}")
-    # Past the cap, each linked file .conveyor/test-links.json links to a changed file (testlist.sh linkskept(), KEPTLINKS).
-    linkskept "$1"; CAPLEFT=$((CAPLEFT - KEPTLINKS))
-    # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619): a linked one (READLINKS) is not left out: bug, the list said 5 of 10 were left out with 6 on it.
-    readersin "$1"; CAPLEFT=$((CAPLEFT - READLINKS))
-    # The note's <n> counts only the linked files the cap chose, most recent failure first (those the changed-tests command selects, SELN, before them: SELLINKED); the linked files past it that ran for their links (KEPTLINKS: LINKKEPT) or for the last passes (READLINKS) get their own sentences (READLINKED): bug, the note said all of them ran in order of most recent failure.
-    [ ${#lk[@]} = 0 ] || [ ${#fs[@]} = 0 ] || { CAPNOTE=${LINKED//'<n>'/$((${#lk[@]} - CAPLEFT - READLINKS - KEPTLINKS))}; CAPNOTE=${CAPNOTE//'<all>'/${#lk[@]}}
-      [ "$SELN" = 0 ] || CAPNOTE+=${SELLINKED//'<k>'/$((SELALL || SELN < CARDLINKED ? SELN : CARDLINKED))}; [ "$KEPTLINKS" = 0 ] || CAPNOTE+=${LINKKEPT//'<k>'/$KEPTLINKS}
-      [ "$READLINKS" = 0 ] || CAPNOTE+=${READLINKED//'<k>'/$READLINKS}; }
-  fi
-  # Not one a run would start with no case (NOCASEOFF, testlist.sh nocaseask()).
-  [ -z "${MAINFROM:-}" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
-    [ -z "$NOCASEOFF" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
-    grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || fs+=("$f")
-  done < <(mainlinks "$1" "$MAINFROM")
-  # Each test file the changed-tests command names for the change beyond the list (testlist.sh alsoin(), #1829), with
-  # the cases it names of it (TEST_CASES); the note says how many (ALSONAMED).
-  alsoin "$1"
-  if [ "$ALSON" != 0 ]; then
-    TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/$ALSON}; c=${c/'<s>'/$([ "$ALSON" = 1 ] || echo s)}
-    case $CAPNOTE in '') CAPNOTE="the card ran $c" ;; *.) CAPNOTE+=" It also ran $c." ;; *) CAPNOTE+=", and $c" ;; esac
-  fi
-  # The files of the change that most tests read (READSHARED, testlist.sh readersin()): no test file was listed only
-  # because its last pass read one, and the note says the release's whole run covers that change (SHAREDREAD).
-  if [ -n "$READSHARED" ]; then
-    c=${SHAREDREAD/'<files>'/$(paste -sd, - <<<"$READSHARED" | sed 's/,/, /g')}
-    case $CAPNOTE in '') CAPNOTE=$c ;; *.) CAPNOTE+=" $c" ;; *) CAPNOTE+=". $c" ;; esac
-  fi
-  # A test runner the change touches (TESTRUNNERS) is on no list: notTests says why.
-  [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
-  jq -cn --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end
-    + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} else {} end
-    + ([$cs | split("\n")[] | select(. != "") | split("\t") | {file: .[0], case: .[1]}] | if . == [] then {} else {cases: ., why: $c} end)
-    + ([$rn | split("\n")[] | select(. != "") | {file: ., why: $rf}] | if . == [] then {} else {notTests: .} end)
-    + ([$nc | split("\n")[] | select(. != "")] | if . == [] then {} else {noCase: .} end)
-    + ([$sr | split("\n")[] | select(. != "")] | if . == [] then {} else {sharedRead: .} + (if $n == 0 then {} else {why: $c} end) end)' > "$1.testlist" || return 1
-  [ ${#fs[@]} != 0 ] || { LISTNONE=1; return 0; }
-  packget test.fileCommand fc || return 1
-  [ -n "$fc" ] || fc=$(ownrunner "$1" "${fs[@]}") || { narrowstop "$fc" > "$1.stop"; return 1; }
-  TEST_FAST=; ! failfast || jq -e --arg c "${1##*/}" 'any(.reds[]?; .card == $c)' "$MAINRED" > /dev/null 2>&1 || TEST_FAST=fast; LISTCMD=$(filecmd "$fc${2:+ $2}" files "$TEST_FAST"); TEST_FILES=$(printf '%s\n' "${fs[@]}"); TEST_GIVEN=${#fs[@]}
-}
 # Of the test files <file>... linked to a card's change (testsel() narrow: listcmd(); and those of the bug-card check,
 # bugproof.sh bugproof()), the ones a card runs, in CAPFILES: all of them up to the
 # pack's test.cardFiles (CAPMAX when set: listcmd()'s CARDLINKED); of more, that many: first those that failed most recently in a test step on record (the card
@@ -746,7 +621,7 @@ NOTPASSED='def notpassed: [.failures.files[] | .file as $f | if .cases == [] the
 # line (a file that passed before and failed since keeps its `pass` line beside the `fail` lines of its cases): a run
 # again after a failure runs only the files that did not pass. A list with a `changed` or `main` line (rerunsince(): a fix or main
 # changed code since those passes) keeps none: every file it is given runs, as any of them may test that code, but one
-# kept off whole (a `pass` and an `off<TAB><file>` line: its inputs are the same as at a kept pass, testlist.sh cacheoff(),
+# kept off whole (a `pass` and an `off<TAB><file>` line: its inputs are the same as at a kept pass, testcache.sh cacheoff(),
 # or flaky.sh keeps it off) that no `fail` line names (bug: a file whose inputs main did not change ran again); tests() gives it
 # the files of the card's list but those the list keeps something of (a `pass`, `ok` or `off` line) and that the pack's test.changed
 # command selects nothing of (testlist.sh runfiles()).

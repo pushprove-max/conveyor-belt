@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the check of an Optimize card (speedproof.sh optproof(), speedproof()) follows the judge's verdict in its issue and
-# holds the file to the median of the recent runs the issue lists, not to its old median on record (#591).
+# holds the file to its run on main's code in the same step (#1864); with no CPU seconds from that run, to the median of
+# the recent runs the issue lists, not to its old median on record (#591).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -23,7 +24,8 @@ ovissue() { # <verdict>
 # <change> in its worktree on main, where f.test.sh (`echo slow`) has a median of 4 CPU s on record (whole-suite runs of
 # 3, 4 and 5) and g.test.sh one of 2. The build's reply is <reply>. Each run under cards/mainrun/ names the case relstop of each file its list
 # names as passed and times it at <cpu> CPU s (at N for a file, as it is in that run, with a line `# cpu N`; the run fails at a file with a line `# fail`),
-# noting the file in $STUB/mainran. Main also has each <file> <content>
+# noting the file in $STUB/mainran. A run on main's code, with no change staged, times only a file with a `# cpu N`
+# line: with none, speedproof()'s run of f.test.sh on main gives no CPU seconds, and the file is held to its recent runs. Main also has each <file> <content>
 # pair given. The issue's body ends with the lines of $OVLINES, if set. The check's exit is in $RC and the first line
 # of what the review is shown in $WHY.
 ovrun() { # <verdict> <change> <cpu> <reply> [<file> <content>]...
@@ -38,7 +40,9 @@ ovrun() { # <verdict> <change> <cpu> <reply> [<file> <content>]...
 while IFS=$'\t' read -r k f; do
   [ "$k" = fail ] || continue; echo "$f" >> "$STUB/mainran"
   c=$(sed -n 's/^# cpu //p' "$f" 2>/dev/null | tail -n 1)
-  printf '== %s\nok relstop\n-- ok %s\n' "$f" "$f"; printf 'TESTRUN sec\t%s\t1\t%s\n' "$f" "${c:-$(cat "$STUB/cpu")}" >> "$CONVEYOR_TEST_LOG/r"
+  printf '== %s\nok relstop\n-- ok %s\n' "$f" "$f"
+  # On main's code (nothing staged) a file with no `# cpu N` line gives no CPU seconds.
+  [ -z "$c" ] && git diff --cached --quiet HEAD || printf 'TESTRUN sec\t%s\t1\t%s\n' "$f" "${c:-$(cat "$STUB/cpu")}" >> "$CONVEYOR_TEST_LOG/r"
   ! grep -qx '# fail' "$f" 2>/dev/null || exit 1
 done < "$CONVEYOR_TEST_RERUN"
 EOF
@@ -78,7 +82,7 @@ t_optspread() {
 # 74 to 126). It is still blocked, with the reason of the median.
 t_optspreadslow() {
   OVRUNS=$NOISY ovrun indirect 'echo direct > f.test.sh' 130 'Done.'
-  [ "$RC" != 0 ] && [ "$WHY" = 'the file is not faster than the median of its recent runs (84.5 CPU s), as the verdict indirect asks: 130 CPU s now' ] \
+  [ "$RC" != 0 ] && [ "$WHY" = 'the file is not faster than the median of its recent runs (84.5 CPU s), as the verdict indirect asks: 130 CPU s now (its run on main'"'"'s code in the same step gave no CPU seconds)' ] \
     || fail "an indirect card slower than every recent run was not blocked as not faster: exit $RC, $WHY"
 }
 
@@ -96,6 +100,9 @@ t_optstable() {
   grep -qxF 'The test file f.test.sh used 22 CPU s in its recent runs (the median of those this issue lists).' "$T/$CASE/run.out" \
     && grep -qF 'The verdict of this issue is stabilise. The change keeps the file, adds or removes no other test file,' "$T/$CASE/run.out" && grep -qF 'STABILISED: <case> | <its cause' "$T/$CASE/run.out" \
     || fail "the build's brief does not give the recent figure, keep the other test files (#613) or ask for the STABILISED lines: $(cat "$T/$CASE/run.out")"
+  # #1864: a brief that holds the build to the recent figure sends it after a target main itself does not meet.
+  grep -qF "must not make it cost more than 1.10 times what it costs on main's code, run alone in the same step of the check" "$T/$CASE/run.out" \
+    || fail "the stabilise brief does not compare the file with main's cost in the same step: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the check again after a fix round (cardreview()) read the fix's reply, which replaces the build's
@@ -145,8 +152,59 @@ t_optnocause() {
 # no test file. At 23 CPU s against a median of 22 it is blocked, and the reason names the verdict and that figure.
 t_optdearer() {
   ovrun stabilise 'echo steady > f.test.sh' 23 "$FIXED"
-  [ "$RC" != 0 ] && [ "$WHY" = 'the file is dearer than the median of its recent runs (22 CPU s), which the verdict stabilise does not allow: 23 CPU s now' ] \
+  [ "$RC" != 0 ] && [ "$WHY" = 'the file is dearer than the median of its recent runs (22 CPU s), which the verdict stabilise does not allow: 23 CPU s now (its run on main'"'"'s code in the same step gave no CPU seconds)' ] \
     || fail "a stabilise card dearer than its recent runs was not blocked naming the verdict and the figure: exit $RC, $WHY"
+}
+
+# Recent runs whose median (32 CPU s) and slowest run (36) are whole-suite figures, far below a run of the file alone.
+SUITERUNS32='32.0 CPU s (whole suite, passed), 28.0 CPU s (whole suite, passed), 36.0 CPU s (whole suite, passed)'
+# #1864 Bug it catches: a stabilise card that made its file cheaper than main (60 CPU s against main's 70, both run
+# alone in the same step) was blocked against the 32 CPU s median of whole-suite runs, which main itself does not meet.
+t_optmainstable() {
+  OVRUNS=$SUITERUNS32 ovrun stabilise 'printf "%s\n" steady "# cpu 60" > f.test.sh' 1 "$FIXED" f.test.sh '# cpu 70'
+  [ "$RC" = 0 ] || fail "a stabilise card cheaper than main in the same step was blocked: $WHY"
+  [ "$(st 'select(.step == "bugproof") | "\(.result) \(.speed.before) \(.speed.after)"')" = 'ok 70 60' ] || fail "the bugproof line does not hold main's cost: $(st 'select(.step == "bugproof")')"
+  [ "$(grep -c '^f.test.sh$' "$STUB/mainran")" = 2 ] || fail "the file did not run once on main and once with the change: $(cat "$STUB/mainran")"
+}
+
+# #1864 Bug it catches: as t_optmainstable, for a keep card, whose rule is stricter (less than its figure): 60 CPU s
+# against main's 70 in the same step passes, though it is over every recent run.
+t_optmainkeep() {
+  OVRUNS=$SUITERUNS32 ovrun keep 'printf "%s\n" lean "# cpu 60" > f.test.sh' 1 'Done.' f.test.sh '# cpu 70'
+  [ "$RC" = 0 ] || fail "a keep card cheaper than main in the same step was blocked: $WHY"
+  grep -qF "it passed in 60 CPU s, lower than its cost on main's code in the same step, 70 CPU s." "$FXWT.unfixed" || fail "the review is not shown main's cost: $(cat "$FXWT.unfixed")"
+}
+
+# #1864 Bug it catches: the run on main lets a keep card through that is dearer than main (55 CPU s against 50), or
+# blocks it with a reason that does not name both numbers.
+t_optmaindearer() {
+  ovrun keep 'printf "%s\n" lean "# cpu 55" > f.test.sh' 1 'Done.' f.test.sh '# cpu 50'
+  [ "$RC" != 0 ] && [ "$WHY" = 'the file costs 55 CPU s with the change against 50 CPU s on main in the same step, and the verdict keep asks for less' ] \
+    || fail "a keep card dearer than main in the same step was not blocked naming both numbers: exit $RC, $WHY"
+}
+
+# #1864 Bug it catches: a stabilise card held to main's run with no room for the spread of two runs: 54 CPU s against
+# main's 50 is within MAINSLACK (1.10) times it and passes; 56 would not.
+t_optmainslack() {
+  ovrun stabilise 'printf "%s\n" steady "# cpu 54" > f.test.sh' 1 "$FIXED" f.test.sh '# cpu 50'
+  [ "$RC" = 0 ] || fail "a stabilise card within 1.10 times main's cost was blocked: $WHY"
+  grep -qF "it passed in 54 CPU s, at most 1.10 times its cost on main's code in the same step, 50 CPU s." "$FXWT.unfixed" || fail "the review is not shown the limit: $(cat "$FXWT.unfixed")"
+}
+
+# #1864 Bug it catches: the room of t_optmainslack has no end: a stabilise card at 56 CPU s against main's 50, over
+# 1.10 times it, is blocked, and the reason names both numbers and the limit.
+t_optmainslackover() {
+  ovrun stabilise 'printf "%s\n" steady "# cpu 56" > f.test.sh' 1 "$FIXED" f.test.sh '# cpu 50'
+  [ "$RC" != 0 ] && [ "$WHY" = "the file costs 56 CPU s with the change against 50 CPU s on main in the same step, over the 1.10 times main's cost that the verdict stabilise allows" ] \
+    || fail "a stabilise card over 1.10 times main's cost was not blocked naming both numbers: exit $RC, $WHY"
+}
+
+# #1864 Bug it catches: a run on main that fails gives a figure the card is held to, or blocks the card. The check
+# falls back to the recent runs (median 22, slowest 24): 25 CPU s is over both, and the reason says main's run failed.
+t_optmainfail() {
+  ovrun keep 'printf "%s\n" lean "# cpu 25" > f.test.sh' 1 'Done.' f.test.sh "$(printf '%s\n' '# cpu 30' '# fail')"
+  [ "$RC" != 0 ] && [ "$WHY" = "the file is not faster than the median of its recent runs (22 CPU s), as the verdict keep asks: 25 CPU s now (its run on main's code in the same step failed)" ] \
+    || fail "a keep card whose run on main failed was not held to its recent runs, naming that failure: exit $RC, $WHY"
 }
 
 # Bug it catches (#615): conveyor/README.md says the median on record is used only when the issue has no "Last runs"
@@ -226,6 +284,9 @@ t_optkeepmerge() {
     ISSUE=$(ovissue "$v") fx_in 'speedbrief c7 "$FXWT" f.test.sh "$ISSUE"'
     n=$(grep -cF "The verdict of this issue is $v. The change keeps the file, adds or removes no other test file," "$T/$CASE/run.out")
     [ "$n" = 1 ] || fail "the $v brief does not tell the build to keep the other test files: $(cat "$T/$CASE/run.out")"
+    # #1864: the brief compares the file with main's cost in the same step, not with the recent figure.
+    grep -qF "and must make it cost less than it costs on main's code, run alone in the same step of the check" "$T/$CASE/run.out" \
+      || fail "the $v brief does not compare the file with main's cost in the same step: $(cat "$T/$CASE/run.out")"
   done
 }
 

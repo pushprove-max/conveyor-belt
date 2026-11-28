@@ -14,7 +14,7 @@
 # An issue of three Done-when items that names src/app.sh, with the labels given; the pack's split thresholds ask the
 # judge from three Done-when items (split.doneWhen 3), so this issue goes to the judge and a two-item one does not.
 # Its items follow a "Done when:" line, which the split check reads and a card's own Done-when check (a heading) does
-# not: the stub build ends with no D<n> lines. The owner opened it, so the queue does not hold it (INSIDE).
+# not: the stub build ends with no D<n> lines. The owner opened it, so the queue does not hold it (OPENEDBY).
 big() { # <number> [<label>...]
   local n=$1; shift
   jq -cn --argjson n "$n" '{number: $n, title: "big \($n)", body: "Change src/app.sh.\n\nDone when:\n- first\n- second\n- third",

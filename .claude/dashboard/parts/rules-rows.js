@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
+    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -372,11 +372,8 @@
     el.append(row('account', 'Account', 'cards started after a change', accountCtl('Account', 'account', c.account, "the build machine's own login")));
     el.append(row('review-account', 'Review account', 'Used only by Claude reviewers.', accountCtl('Review account', 'review-account', c.reviewAccount, 'the Account')));
 
-    // New issues start in: Queue or Held. A follow-up is queued, unless the filing mark holds it (lib/control.sh adopted()).
-    const start = c.start === 'held' ? 'held' : 'queue';
-    el.append(row('start', 'New issues start in', 'Follow-ups enter the queue. A follow-up filed while a Foreman command files issues is held.',
-      seg('New issues start in', choice('Queue', 'start-queue', 'New issues start in the Queue', start === 'queue', () => { if (start !== 'queue') send('start', ['queue'], null, ['start', ['held']]); }),
-      choice('Held', 'start-held', 'New issues start in Held', start === 'held', () => { if (start !== 'held') send('start', ['held'], null, ['start', ['queue']]); }))));
+    // Your issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
+    rulesStart(el, c);
   }
   // Dependency guard, Push on landing and Approve visible changes: the words under each name say what
   // it does, whichever choice is set; what Off means shows beside the switch only while Off is set. An engine that
@@ -794,7 +791,7 @@
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
-    return { rules, index };
+      relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
+    return { rules, index, pickModels }; // pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
   });
 })();

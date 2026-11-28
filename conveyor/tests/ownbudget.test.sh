@@ -10,7 +10,8 @@
 
 # One card of #7, an Optimize issue for f.test.sh (on main, `echo slow`), whose median on record is 10 CPU s (whole-suite
 # runs of 9, 10 and 11); the pack still holds the old test.fileBudget of 8. Each run under cards/mainrun/ names the
-# cases one and two of each file of its list as passed and times each at 9 CPU s; the run for the build's brief
+# cases one and two of each file of its list as passed and times each at 9 CPU s once the build made it fast, else at
+# 10 (f.test.sh on main's code, the speed check's run there to compare with, #1864); the run for the build's brief
 # (<card>.cases) logs them under its runner, run.test.sh, as a runner of case files does (the engine's
 # conveyor/conveyor.test.sh). Its build speeds f.test.sh up and ends its reply with an OWN-BUDGET line for 9 CPU s; one
 # GO review. The build's brief is kept in $STUB/brief. With an argument, the build is that reply's text alone: it
@@ -29,7 +30,8 @@ ownstart() {
   cat > "$STUB/mainrun-cmd" <<'EOF'
 while IFS=$'\t' read -r k f; do
   [ "$k" = fail ] || continue; l=$f; [[ $PWD != *.cases ]] || l=run.test.sh; printf '== %s\nok one\nok two\n' "$l"
-  printf '== %s\n-- ok %s\nTESTRUN sec\t%s\t1\t9\n' "$l" "$l" "$f" >> "$CONVEYOR_TEST_LOG/r"
+  t=9; grep -q fast "$f" 2>/dev/null || t=10
+  printf '== %s\n-- ok %s\nTESTRUN sec\t%s\t1\t%s\n' "$l" "$l" "$f" "$t" >> "$CONVEYOR_TEST_LOG/r"
 done < "$CONVEYOR_TEST_RERUN"
 EOF
   loop run >/dev/null || fail "run exited non-zero"

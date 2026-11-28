@@ -170,10 +170,13 @@
     const push = guarded('push-landed', 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', () => send('full-test', ['push']));
     const nothing = un === null ? 'the Board does not know which landed cards wait for a push' : !un.length ? 'nothing that landed waits for a push' : null;
     push.disabled = !!(off || nothing);
-    // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the project's pre-push hook
-    // only), with no full test run. It needs no suite in the pack, so only a run under way or nothing to push stops it.
+    // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files linked to the
+    // landings first, when Test before a push or Push after a combined test run is on, or every test file but the
+    // suite runners when pushbatchtests is all (pushtests(), lib/pushrun.sh), then the project's pre-push hook), with
+    // no full test run. It needs no suite in the pack, so only a run under way
+    // or nothing to push stops it.
     const nowOff = f && f.command !== true ? null : off;
-    const pushNow = guarded('push-now', 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, through the project\'s pre-push checks only, with no full test run', () => send('push-now', []));
+    const pushNow = guarded('push-now', 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Push after a combined test run is on, the test files linked to the landings run first. When Push after a combined test run has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', () => send('push-now', []));
     pushNow.disabled = !!(nowOff || nothing);
     const whyNot = [...new Set([off, nothing, nowOff].filter(Boolean))];
     landed.append(h('span', 'board-label', 'Landed, not pushed'), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),

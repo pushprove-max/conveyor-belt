@@ -354,6 +354,9 @@ test('a new copy waits while a panel\'s own two-click button is armed, whatever 
 test('a new copy waits while a question waits for its confirm, until it is cancelled', () => {
   const w = boot({ tab: 'rules', list: ['rules'] });
   deliver(w, heldMany());
+  // The held list grouped by Area (its default is Opened by), for the group web's Queue all.
+  const by = w.document.querySelector('#panel-rules-held [data-act="held-by"]');
+  by.value = 'area'; by.dispatchEvent(new w.Event('change'));
   act(groupEl(w, 'web'), 'queue-all').click();
   newCopy(w);
   later(w);

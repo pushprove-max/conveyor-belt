@@ -5,14 +5,14 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, held, rules, CAP0, onbMake,
-    lock, say;
+    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
 
   // ---- the setup of a repository not yet onboarded ----
   // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names, each in its step here by its rule; a
   // row no step names (a rule added to the Rules tab later) is asked in a last step, Other rules. At most 7 steps.
   const ONBOARD = [
     ['What to build', ['build', 'never', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays']],
-    ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start']],
+    ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start', 'start-collaborator']],
     ['Models', ['builder', 'reviewer', 'judge', 'account', 'review-account', 'serena']],
     ['Limits', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststep', 'teststeponly', 'testskip', 'cardusd', 'issueusd']],
     ['Your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
@@ -36,7 +36,8 @@
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
-    startSeen: 'state: the issues New issues start in has had its say on',
+    startSeen: 'state: the issues Your issues start in and Collaborators\' issues start in have had their say on',
+    'start-outside': 'a row that sets nothing: an outside issue always starts held',
     testsFrom: 'state: the start of the test history, set on the Tests page',
     tests: 'the Tests seat, set on the Tests page',
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
@@ -121,6 +122,7 @@
     if (k === 'land-as') { const v = landNow(null); return [v === 'pr' ? 'Pull request' : 'Main', [['land-as', [v]]], at({ landAs: null })]; }
     if (k === 'push-check') { const v = pushCheckOn(null); return [v ? 'On' : 'Off', [['push-check', [v ? 'on' : 'off']]], at({ pushCheck: null })]; }
     if (k === 'start') return ['Queue', [['start', ['queue']]], at({ start: 'queue' })];
+    if (k === 'start-collaborator') return ['Held', [['start', ['collaborator', 'held']]], at({ startCollaborator: 'held' })];
     if (k === 'builder') return [role('builder'), [['model', ['default']]], at({ model: null })];
     if (k === 'reviewer') return [role('reviewer'), [['reviewer', ['default']]], at({ reviewer: null })];
     // The judge's default is on, on its default model, and always accepting no kind.
@@ -130,6 +132,200 @@
     if (k === 'cap') return [(S.d.control || {}).cap == null && num(S.d.cap) !== null ? String(S.d.cap) : String(CAP0), [['cap', ['off']]], at({ cap: null })];
     if (k === 'guard') return [`${GUARD0}%`, [['guard', [String(GUARD0)]]], at({ guard: GUARD0 })];
     return [null, [], at({})];
+  }
+  // ---- Copy from a project: another project's values in place of the defaults ----
+  // The rules whose value belongs to the build machine (its accounts, the suite machine it reaches): copied only from
+  // a project on the same build machine (the part's host).
+  const HOSTBOUND = ['account', 'review-account', 'suite'];
+  // The other projects of the part (not the one shown), each [repo, its part], that have a control record.
+  function onbSources() {
+    const part = (S.raw && S.raw[0]) || S.d, o = part.others && typeof part.others === 'object' ? part.others : {};
+    const all = [[part.repo, part]].concat(Object.keys(o).map((r) => [r, o[r]]));
+    return all.filter(([r, p], i) => typeof r === 'string' && r !== S.d.repo && all.findIndex(([x]) => x === r) === i
+      && !!p && typeof p === 'object' && !!p.control && typeof p.control === 'object');
+  }
+  const onbFrom = () => (OB.from === null ? null : onbSources().find(([r]) => r === OB.from) || null);
+  const sameHost = (p) => typeof p.host === 'string' && p.host === S.d.host;
+  const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  // Changes of the rules action, at most 10 a change, as the server takes them.
+  const tens = (args) => { const out = []; for (let i = 0; i < args.length; i += 10) out.push(['rules', args.slice(i, i + 10)]); return out; };
+  // The record c of the project whose part is p, with the values in force where it names none: Land as, Merge PR and
+  // Test before a push from p's pack; lending of Lanes off when a record with lanes names none (`control lanes` writes
+  // the lanes alone); and its Never build labels under this project's area prefix (the label's name after p's prefix),
+  // so the engine here takes them. A key the record lacks (an older engine) stays out.
+  function onbInForce(c, p) {
+    const o = Object.assign({}, c, { rules: Object.assign({}, c.rules && typeof c.rules === 'object' ? c.rules : {}) });
+    if (own(c, 'lanes') && typeof c.laneLend !== 'boolean') o.laneLend = false;
+    if (own(c, 'landAs') && c.landAs !== 'main' && c.landAs !== 'pr') o.landAs = p.packLandAs === 'pr' ? 'pr' : 'main';
+    if (own(c, 'prMerge') && !own(PRMERGE, c.prMerge)) o.prMerge = own(PRMERGE, p.packPrMerge) ? p.packPrMerge : 'button';
+    if (own(c, 'pushCheck') && typeof c.pushCheck !== 'boolean') o.pushCheck = p.pushCheck !== false;
+    const sp = p.areaPrefix, dp = S.d.areaPrefix;
+    if (Array.isArray(o.rules.never) && typeof sp === 'string' && typeof dp === 'string' && sp !== dp) {
+      o.rules.never = o.rules.never.filter((a) => typeof a === 'string' && a.startsWith(sp)).map((a) => dp + a.slice(sp.length));
+    }
+    return o;
+  }
+  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, and the Judge's with its always-accepted kinds.
+  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
+  const valOf = (o, x) => (x.startsWith('rules.') ? o.rules[x.slice(6)] : o[x]);
+  // The changes that set rule k to its value in the record src (the record in force is c), as the Rules tab sends
+  // them; null when a value is not one the rule's row sends (the rule then keeps its default).
+  function onbCopySteps(k, src, c) {
+    if (k === 'lanes') {
+      if (src.lanes !== null && !Array.isArray(src.lanes)) return null;
+      return [['lanes', [JSON.stringify(list(src.lanes))]], ['lanes', ['lend', src.laneLend ? 'on' : 'off']]];
+    }
+    const top = { cap: 'cap', guard: 'guard', atonce: 'atonce', 'suite-mode': 'suite-mode', suite: 'suite-machine', builder: 'model',
+      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard' };
+    // undoOf gives the change that puts a record's value back: here, src's value. A seat that names no CLI (the
+    // engine's seed, as control-defaults.json has it) is the default.
+    const seat = (action) => undoOf(src, action, ['seat']) || [action, ['default']];
+    if (k === 'builder' || k === 'reviewer') return [seat(top[k])];
+    if (own(top, k)) { const u = undoOf(src, top[k], []); return u ? [u] : null; }
+    if (k === 'start-collaborator') return src.startCollaborator === 'queue' || src.startCollaborator === 'held' ? [undoOf(src, 'start', ['collaborator'])] : null;
+    if (k === 'land-as') return [['land-as', [src.landAs]]];
+    if (k === 'pr-merge') return [['pr-merge', [src.prMerge]]];
+    if (k === 'judge') {
+      const rare = list(src.judgeRare).filter((x) => ['P0', 'P1', 'P2', 'P3'].includes(x));
+      if (typeof src.judgeOn !== 'boolean') return null;
+      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), ['judge', ['rare'].concat(rare.length ? rare : ['none'])], undoOf(src, 'judge', ['always'])];
+    }
+    if (k === 'never') {
+      const to = list(src.rules.never).filter((a) => typeof a === 'string'), now = list(c.rules && c.rules.never);
+      return tens(to.filter((a) => !now.includes(a)).map((a) => `${a}=off`).concat(now.filter((a) => !to.includes(a)).map((a) => `${a}=on`)));
+    }
+    return onbCopyRules(k, src);
+  }
+  // onbCopySteps of a rule whose keys are all of the record's rules (rules.<key>); null for another.
+  function onbCopyRules(k, src) {
+    const ks = ROWKEYS[k] || [], args = [], alone = [];
+    if (!ks.length || !ks.every((x) => x.startsWith('rules.'))) return null;
+    for (const x of ks) {
+      const y = x.slice(6), v = src.rules[y];
+      if (y === 'serena') { if (!Array.isArray(v)) return null; args.push(`serena=${v.filter((s) => typeof s === 'string').join(',') || 'off'}`); }
+      else if (typeof v === 'boolean') args.push(`${y}=${v ? 'on' : 'off'}`);
+      // Self-heals expiry and the dollar limits go alone, as the server takes them; a dollar limit may be off (null).
+      else if (y === 'healsdays') { if (!Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v}`]]); }
+      else if (y === 'cardusd' || y === 'issueusd') { if (v !== null && !Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v || 'off'}`]]); }
+      else if (typeof v === 'string' || Number.isInteger(v)) args.push(`${y}=${v}`);
+      else return null;
+    }
+    return tens(args).concat(alone);
+  }
+  // Rule k as in the project picked under Copy from a project: [null, the changes that set it, the record c with the
+  // rule at that value, the snapshot d with it], in onbDefault's shape. null (the rule keeps its default) when no
+  // project is picked, when that project's record or snapshot lacks the rule (an older engine), or when it belongs to
+  // the build machine (HOSTBOUND) and that project is on another one. A value this project holds already sends nothing:
+  // the rule is set with no change (a change this user may not send, as Release suite runs on for a member, is not asked).
+  // The keys are read in force (onbInForce): a record with lanes and no lending has Lanes. A copied Off with 1 card is
+  // null while Only the Test step runs tests is on here and the box does not ask it: the engine refuses the two.
+  function onbCopy(k, c, d = S.d) {
+    const from = onbFrom();
+    if (!from || (HOSTBOUND.includes(k) && !sameHost(from[1]))) return null;
+    const p = from[1], snap = onbCopySnap(k, p, c, d);
+    if (snap !== undefined) return snap;
+    const src = onbInForce(p.control, p), ks = keysOf(k);
+    if (!ks.length || !ks.every((x) => hasKey(src, x))) return null;
+    const steps = onbCopySteps(k, src, c);
+    if (!steps) return null;
+    const r = Object.assign({}, c.rules && typeof c.rules === 'object' ? c.rules : {}), rec = Object.assign({}, c, { rules: r });
+    ks.forEach((x) => { if (x.startsWith('rules.')) r[x.slice(6)] = src.rules[x.slice(6)]; else rec[x] = src[x]; });
+    const now = onbInForce(c, S.d), out = [null, ks.every((x) => same(valOf(rec, x), valOf(now, x))) ? [] : steps, rec, d];
+    // A copied solo is not offered while Only the Test step runs tests is on here and the box does not ask it: the
+    // engine refuses solo with it on (solobad in lib/control.sh), and a rule confirmed before is not changed.
+    const asked = OB.keys.includes('teststeponly') && !OB.set.has('teststeponly');
+    if (k === 'teststep' && r.teststep === 'solo' && valOf(now, 'rules.teststeponly') === true && !asked) return null;
+    return k === 'pick' ? onbCopyPick(out, p, d) : out;
+  }
+  // onbCopy of Pick settings: its switch (out, as onbCopy has it), and each seat's list of models (packPick.lists,
+  // pickShown()) as in the project p, with only the models this project's pack allows that seat, each bound kept when
+  // that model's program here takes it: `pick models` refuses another. A seat whose list is the same here sends
+  // nothing. A snapshot with no lists (an older engine) copies the switch alone.
+  function onbCopyPick(out, p, d) {
+    const pp = p.packPick && typeof p.packPick === 'object' ? p.packPick : {}, from = pp.lists && typeof pp.lists === 'object' ? pp.lists : null;
+    const shown = pickShown(d), mine = pickShown(), here = S.d.packPick && typeof S.d.packPick === 'object' ? S.d.packPick : {};
+    if (!from || !shown || !mine) return out;
+    const ms = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings : {};
+    const effs = here.efforts && typeof here.efforts === 'object' ? here.efforts : {}, lists = Object.assign({}, shown), steps = [];
+    const key = (o) => JSON.stringify(Object.keys(o).sort().map((id) => [id, (o[id] && o[id].min) || '', (o[id] && o[id].max) || '']));
+    ROLES.forEach((k) => {
+      const src = own(from, k) && from[k] && typeof from[k] === 'object' ? from[k] : {}, to = {};
+      pickModels(k, ms, effs).filter((m) => own(src, m.id)).forEach((m) => {
+        const g = src[m.id] && typeof src[m.id] === 'object' ? src[m.id] : {}, ok = (e) => typeof e === 'string' && m.efforts.includes(e);
+        to[m.id] = Object.assign({}, ok(g.min) ? { min: g.min } : {}, ok(g.max) ? { max: g.max } : {});
+      });
+      const ids = Object.keys(to);
+      if (ids.length) lists[k] = to; else delete lists[k];
+      if (key(to) === key(mine[k] && typeof mine[k] === 'object' ? mine[k] : {})) return;
+      steps.push(['pick-models', ids.length ? [k].concat(ids.map((id) => (to[id].min || to[id].max ? `${id}=${to[id].min || ''}-${to[id].max || ''}` : id))) : [k, 'clear']]);
+    });
+    return [null, out[1].concat(steps), out[2], Object.assign({}, d, { packPick: Object.assign({}, d.packPick, { lists }) })];
+  }
+  // onbCopy of a rule of the snapshot, not the record: a Done without asking kind (the part's standing), a limit of
+  // Split large issues (its packSplit); undefined for another rule. The change is to what this project shows (S.d).
+  function onbCopySnap(k, p, c, d) {
+    const kind = /^standing-(.+)$/.exec(k), lim = /^split-(.+)$/.exec(k);
+    if (kind) return onbCopyStanding(kind[1], p, c, d);
+    return lim ? onbCopySplit(lim[1], p, c, d) : undefined;
+  }
+  // onbCopySnap of the standing kind k.
+  function onbCopyStanding(k, p, c, d) {
+    const now = standingShown(d), on = Array.isArray(p.standing) && p.standing.includes(k);
+    if (!Array.isArray(p.standing) || !Array.isArray(now)) return null;
+    const steps = list(standingShown()).includes(k) === on ? [] : [['standing', [k, on ? 'on' : 'off']]];
+    return [null, steps, c, Object.assign({}, d, { standing: now.filter((x) => x !== k).concat(on ? [k] : []) })];
+  }
+  // onbCopySnap of the Split limit whose row is split-<low> (its name in lower case).
+  function onbCopySplit(low, p, c, d) {
+    const ps = p.packSplit && typeof p.packSplit === 'object' ? p.packSplit : null;
+    const key = ps && Object.keys(ps).find((x) => x.toLowerCase() === low);
+    if (!key || !splitShown(d)) return null;
+    const x = ps[key], word = x && x.from === 'default' ? 'default' : x && Number.isInteger(x.n) ? String(x.n) : null;
+    if (word === null) return null;
+    const steps = same((splitShown() || {})[key], x) ? [] : [['split-limits', [`${key}=${word}`]]];
+    return [null, steps, c, Object.assign({}, d, { packSplit: Object.assign({}, splitShown(d), { [key]: x }) })];
+  }
+  // The value the box shows and Next sets for rule k (in the record c, the snapshot d): the copied one, else the default.
+  const onbValue = (k, c, d) => onbCopy(k, c, d) || onbDefault(k, c);
+  // The changes a click on the row of rule k sends from the setup (steps), led by that rule's copied values while it is
+  // not set: its row shows them, so a click on one choice keeps the others. A copied rule the click sets itself is left
+  // out of the lead: a click on The Test step's On sends no copied Off with 1 card before it. Lanes leads with Cards at
+  // once's too, which it sets (onbSet). The Test step at Off with 1 card leads with Only the Test step runs tests as
+  // shown when that is Off: the engine refuses solo while it is on (onbOrder). The copied changes themselves
+  // (onbConfirm) are not sent twice, and a default button (OB.plain) sends its default alone. A rule the box does not
+  // ask (confirmed before) leads with nothing.
+  function onbLead(k, steps) {
+    if (OB.plain) return steps;
+    const c = ctl(), word = (a) => String(a).split('=')[0];
+    const mine = new Set(steps.filter(([a]) => a === 'rules').flatMap(([, as]) => list(as).map(word)));
+    const lead = (x) => {
+      const cp = OB.keys.includes(x) && !OB.set.has(x) && onbCopy(x, c);
+      if (!cp || same(cp[1], steps)) return [];
+      return cp[1].map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
+    };
+    const out = (k === 'lanes' ? lead('cap') : []).concat(lead(k), steps);
+    const solo = k !== 'teststeponly' && out.some(([a, as]) => a === 'rules' && list(as).includes('teststep=solo'));
+    const only = solo && OB.keys.includes('teststeponly') && !OB.set.has('teststeponly') && onbCopy('teststeponly', c);
+    return (only && only[2].rules.teststeponly === false ? only[1] : []).concat(out);
+  }
+  // Copy from a project, at the top of the box: a pick list of the other projects (none: the defaults). It is made
+  // again only when the projects change, so a redraw does not close the list while it is open.
+  function onbCopyDraw(dlg) {
+    const h = S.ctx.h, lab = dlg.querySelector('.onboard-copy'), from = onbSources(), want = JSON.stringify(from.map(([r]) => r));
+    if (OB.from !== null && !from.some(([r]) => r === OB.from)) OB.from = null;
+    lab.hidden = !from.length;
+    let sel = lab.querySelector('select');
+    if (!sel || sel.dataset.repos !== want) {
+      sel = h('select', 'field board-select');
+      sel.dataset.act = 'onboard-copy'; sel.dataset.repos = want;
+      sel.setAttribute('aria-label', 'Copy the rules from a project');
+      [['', 'None: the defaults']].concat(from.map(([r]) => [r, r])).forEach(([v, text]) => { const o = h('option', null, text); o.value = v; sel.append(o); });
+      // Nothing is sent: the rows show the project's values, and Next (or a click) sets them.
+      sel.addEventListener('change', () => { OB.from = sel.value || null; onbDraw(); });
+      lab.replaceChildren(h('span', 'board-from', 'Copy from a project'), sel);
+    }
+    sel.value = OB.from || '';
+    sel.disabled = S.busy;
   }
   // Rule k is set (run(), once the host saved a change on its row; or kept as shown). Lanes sets Cards at once too: the
   // Lanes row is drawn for the cards at once in force, and the default of Cards at once that Next sends (cap off) would
@@ -143,14 +339,16 @@
     if (row) say(`${row.querySelector('.board-label').textContent}: save or cancel the change on screen first.`, null, ONB);
     return !!row;
   }
-  // Confirms rule k at its default: its changes sent, from the setup; none to send (a rule kept as shown) sets it at
-  // once, unless its row shows a draft (onbDrafted).
-  function onbConfirm(k, name) {
-    const [, steps] = onbDefault(k, ctl());
-    if (!steps.length) { if (!onbDrafted(k)) { onbSet(k); onbDraw(); } return; }
-    S.from = ONB; OB.rule = k;
-    run(steps, `${name}: the default`);
-    OB.rule = null;
+  // Confirms rule k at the value shown, the copied one (onbCopy) or its default, or at its default (dflt: its
+  // "default:" button): its changes sent, from the setup; none to send (a rule kept as shown) sets it at once, unless
+  // its row shows a draft (onbDrafted). A rule kept as shown whose lead (onbLead) still has changes, as Lanes with a
+  // copied Cards at once this project does not hold, sends that lead: Lanes sets Cards at once too (onbSet).
+  function onbConfirm(k, name, dflt) {
+    const copy = dflt ? null : onbCopy(k, ctl()), [, steps] = copy || onbDefault(k, ctl());
+    if (!steps.length && (dflt || !onbLead(k, []).length)) { if (!onbDrafted(k)) { onbSet(k); onbDraw(); } return; }
+    S.from = ONB; OB.rule = k; OB.plain = !!dflt;
+    run(steps, copy ? `${name}: as in ${OB.from}` : `${name}: the default`);
+    OB.rule = null; OB.plain = false;
   }
   const onbFocusable = () => Array.from(OB.box.querySelectorAll('.onboard button, .onboard select, .onboard input')).filter((x) => !x.disabled && !x.hidden);
   function onbClose(later) {
@@ -166,13 +364,21 @@
     const first = OB.box.querySelector('.onboard-body button:not([disabled]), .onboard-body select:not([disabled]), .onboard-body input:not([disabled])');
     if (first) first.focus({ preventScroll: true });
   }
-  // Next (Finish on the last step): each rule of the step not set yet is first set to its default, as its "default:"
-  // button sets it, in one batch; the step moves on only once the host saved them all, and not while a row of it shows
-  // a draft (onbDrafted).
+  // The rules ks in the order Next sends them: Only the Test step runs tests goes before The Test step when it turns
+  // off, and after it (as ONBOARD has them) when it turns on. The engine refuses teststep=solo with teststeponly=on
+  // after each change: a copy of solo and off into a project with teststeponly on is refused when solo goes first.
+  function onbOrder(ks) {
+    const only = ks.includes('teststeponly') && ks.includes('teststep') ? onbValue('teststeponly', ctl())[2].rules.teststeponly : true;
+    return only !== false ? ks : ks.filter((k) => k !== 'teststeponly').flatMap((k) => (k === 'teststep' ? ['teststeponly', k] : [k]));
+  }
+  // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
+  // from a project or its default (onbValue), in one batch; the step moves on only once the host saved them all, and
+  // not while a row of it shows a draft (onbDrafted).
   function onbNext() {
     if (onbDrafted(null)) return;
     const steps = onbSteps(), [name, ks] = steps[OB.step], repo = S.d.repo;
-    const todo = ks.filter((k) => !OB.set.has(k)), sends = todo.flatMap((k) => onbDefault(k, ctl())[1]);
+    const todo = ks.filter((k) => !OB.set.has(k)), sends = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
+    const copied = todo.some((k) => onbCopy(k, ctl()));
     const go = () => {
       todo.forEach((k) => OB.set.add(k));
       if (OB.step < steps.length - 1) { OB.step += 1; onbDraw(); onbFocusStep(); return; }
@@ -182,16 +388,58 @@
     };
     if (!sends.length) { go(); return; }
     S.from = ONB; OB.rule = null;
-    run(sends, `${name}: the defaults`).then((ok) => { if (ok && repo === OB.repo && repo === S.d.repo) go(); });
+    run(sends, copied ? `${name}: the values shown` : `${name}: the defaults`).then((ok) => { if (ok && repo === OB.repo && repo === S.d.repo) go(); });
   }
   // The step shown: each rule's row as the Rules tab draws it, with its default; the steps, the count and the buttons.
   function onbDraw() {
     const h = S.ctx.h, c = ctl(), steps = onbSteps(), dlg = OB.box.querySelector('.onboard');
     OB.step = Math.max(0, Math.min(OB.step, steps.length - 1));
     const [, keys] = steps[OB.step];
-    const a = OB.act;
-    dlg.querySelector('.onboard-title').textContent = `Set up Conveyor for ${onbSlug()}`;
-    const set = (k) => OB.set.has(k);
+    const a = OB.act, set = (k) => OB.set.has(k), n = onbHead(dlg, c, steps, set);
+    // A rule not yet set (nor out) shows its default selected, or the value copied from a project, not the value in
+    // force: the rows are drawn from the record with each such rule at that value, and from the snapshot with a copied
+    // rule of the snapshot (Done without asking, the Split limits) at its value.
+    onbCopyDraw(dlg);
+    const keep = S.ctl, keepD = S.d;
+    let shown = S.d;
+    const drawn = OB.keys.filter((k) => !set(k) && k !== OB.out).reduce((x, k) => { const v = onbValue(k, x, shown); shown = v[3] || shown; return v[2]; }, c);
+    // Lanes, though, is drawn from the record in force (with its copied lanes, for the copied Cards at once): a change
+    // there sends the whole list of lanes, for the cards at once drawn, and lanes drawn for the default's cap would drop
+    // those past it. Both draws draw every row, the step's rows shown: a row's own check (the Release suite's devbox
+    // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
+    // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
+    const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
+    const cap = keys.includes('lanes') && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes ? lanes[2] : c) : null;
+    let rows, real;
+    S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
+    try {
+      S.ctl = drawn; S.d = shown;
+      rows = new Map(Array.from(rules(held()).querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
+      S.ctl = cap ? cap[2] : lanes ? lanes[2] : keep; S.d = keepD;
+      if (keys.includes('lanes')) real = rules(held()).querySelector('.rules-row[data-rule="lanes"]');
+    } finally { S.ctl = keep; S.d = keepD; S.probe = false; }
+    if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }
+    const label = (k) => rows.get(k).querySelector('.board-label').textContent, from = onbFrom();
+    const farLine = onbFar(keys, rows, label, from);
+    dlg.querySelector('.onboard-body').replaceChildren(h('h3', 'board-head', steps[OB.step][0]), ...farLine, ...keys.filter((k) => rows.has(k)).map((k) => {
+      const row = rows.get(k), [text] = onbDefault(k, c), name = label(k);
+      row.dataset.set = String(set(k));
+      row.querySelector('.rules-key').append(text === null
+        ? button('keep as shown', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep it as shown`, () => onbConfirm(k, name))
+        : button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name, true)),
+        set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${from[0]}: click a choice to change it` : 'Click a choice to set it'));
+      // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
+      // tab, comes with it, as part of that one rule.
+      const always = k === 'judge' && rows.get('judge-always');
+      return always ? [row, always] : [row];
+    }).flat());
+    lock(dlg.querySelector('.onboard-body'));
+    onbFoot(dlg, n, steps.length, a);
+  }
+  // The title, the list of steps and the bar of the step drawn; it gives the count of rules set.
+  function onbHead(dlg, c, steps, set) {
+    const h = S.ctx.h;
+    dlg.querySelector('.onboard-title').textContent = onbSetUp(c) ? `New rules for ${onbSlug()}` : `Set up Conveyor for ${onbSlug()}`;
     dlg.querySelector('.onboard-steps').replaceChildren(...steps.map(([name, ks], i) => {
       const li = h('li', `onboard-step${ks.every(set) ? ' onboard-done' : ''}`, `${i + 1}. ${name}`);
       if (i === OB.step) li.setAttribute('aria-current', 'step');
@@ -200,36 +448,12 @@
     const n = OB.keys.filter(set).length, bar = dlg.querySelector('.onboard-bar');
     bar.max = OB.keys.length; bar.value = n;
     bar.setAttribute('aria-label', `Step ${OB.step + 1} of ${steps.length}: ${steps[OB.step][0]}`);
-    // A rule not yet set (nor out) shows its default selected, not the value in force: the rows are drawn from the
-    // record with each such rule at its default.
-    const keep = S.ctl;
-    S.ctl = OB.keys.filter((k) => !set(k) && k !== OB.out).reduce((x, k) => onbDefault(k, x)[2], c);
-    // Lanes, though, is drawn from the record in force: a change there sends the whole list of lanes, for the cards at
-    // once drawn, and lanes drawn for the default's cap would drop those past it. Both draws draw every row, the step's
-    // rows shown: a row's own check (the Release suite's devbox check, which can lease a devbox) starts only when the
-    // step shown has its row; else the draws are a probe (S.probe).
-    let rows, real;
-    S.probe = !keys.includes('suite');
-    try {
-      rows = new Map(Array.from(rules(held()).querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
-      S.ctl = keep;
-      if (keys.includes('lanes')) real = rules(held()).querySelector('.rules-row[data-rule="lanes"]');
-    } finally { S.ctl = keep; S.probe = false; }
-    if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }
-    dlg.querySelector('.onboard-body').replaceChildren(h('h3', 'board-head', steps[OB.step][0]), ...keys.filter((k) => rows.has(k)).map((k) => {
-      const row = rows.get(k), [text] = onbDefault(k, c), name = row.querySelector('.board-label').textContent;
-      row.dataset.set = String(set(k));
-      row.querySelector('.rules-key').append(text === null
-        ? button('keep as shown', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep it as shown`, () => onbConfirm(k, name))
-        : button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name)),
-        set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', 'Click a choice to set it'));
-      // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
-      // tab, comes with it, as part of that one rule.
-      const always = k === 'judge' && rows.get('judge-always');
-      return always ? [row, always] : [row];
-    }).flat());
-    lock(dlg.querySelector('.onboard-body'));
-    onbFoot(dlg, n, steps.length, a);
+    return n;
+  }
+  // Copied from a project on another build machine, the step's rules of that machine keep their defaults: one line says so.
+  function onbFar(keys, rows, label, from) {
+    const far = from && !sameHost(from[1]) ? keys.filter((k) => HOSTBOUND.includes(k) && rows.has(k)) : [];
+    return far.length ? [S.ctx.h('p', 'board-from onboard-far', `${far.map(label).join(', ')}: the default, not copied. ${from[0]} is on another build machine.`)] : [];
   }
   // The count, the Back and Next (Finish) buttons, and the focus of the step drawn.
   function onbFoot(dlg, n, count, a) {
@@ -245,21 +469,29 @@
     if (again && !again.disabled) again.focus({ preventScroll: true });
     else if (!dlg.contains(document.activeElement)) dlg.focus({ preventScroll: true });
   }
-  // The line, while the project is not onboarded; the box over it, unless Later shut it for this visit. ask: Set up was
-  // pressed.
+  // A project set up before (its record confirms at least one rule): rules added later are only listed on the line.
+  const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;
+  // The line, while the project is not onboarded; the box over it, unless Later shut it for this visit. ask: Set up (or
+  // Review) was pressed. A project set up before never gets the box by itself: its line names the new rules and Review
+  // opens the box on them (the owner, 2026-11-28).
   function drawOnboard(ask) {
     if (!S.ctx || !S.d) return;
     if (!OB.box) onbMake();
     // Another project: the box of the one before is shut (its controls would send to this one), then asked anew.
     if (OB.repo !== S.d.repo) {
-      Object.assign(OB, { repo: S.d.repo, open: false, later: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null });
+      Object.assign(OB, { repo: S.d.repo, open: false, later: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null });
       OB.box.hidden = true;
     }
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
     OB.line.hidden = !todo.length;
     if (!todo.length) { if (OB.open) onbClose(false); return; }
+    const setUp = onbSetUp(c), open = OB.line.querySelector('button');
+    OB.line.querySelector('span').textContent = setUp
+      ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.';
+    open.textContent = setUp ? 'Review' : 'Set up';
+    open.setAttribute('aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
     if (OB.open) { onbDraw(); return; }
-    if (OB.later) return;
+    if (OB.later || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false;
     OB.back = ask ? OB.line.querySelector('button') : document.activeElement;
     onbDraw();
@@ -267,8 +499,8 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, held, rules, CAP0, onbMake,
-      lock, say } = shared);
+      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
-    return { onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, NOT_ASKED };
+    return { onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };
   });
 })();

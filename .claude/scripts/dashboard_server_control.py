@@ -152,8 +152,8 @@ def control_ok(body):
         return v[1] in CARD_SEATS and (v[2:] == ['clear'] or (n in (3, 4) and MODEL.fullmatch(v[2]) is not None and v[2] != 'clear' and (n == 3 or v[3] in EFFORTS)))
     if a in ('account', 'review-account'):  # one of the host file's accounts, by name (the host checks it is listed); none: no account
         return n == 0 or (n == 1 and ACCOUNT.fullmatch(v[0]) is not None)
-    if a == 'start':  # where new issues start
-        return v in (['queue'], ['held'])
+    if a == 'start':  # where the owner's new issues start, or (collaborator) a collaborator's
+        return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
     if a in ('dep-guard', 'push-check'):  # the dependency guard; the run before a push (default: the pack's holds)
         return v in (['on'], ['off']) or (a == 'push-check' and v == ['default'])
     if a == 'land-as':  # Land as: the push to main, or to one pull request
@@ -686,10 +686,13 @@ def control_script(action, args, main, today, record=None, user=None):
         return '%s mutate ask %s' % (conv, ' '.join(q(x) for x in args))
     if action == 'flaky-off':
         # An entry of the flaky-test record keeps the case off card test steps; its source names the Board user. flaky
-        # off, not add: the action is marked "now" and files no issue, though the entry is a case's third source.
-        return '%s flaky off %s %s %s' % (conv, q(args[0]), q('Board user %s' % user), q(args[1]))
+        # off, not add: the action is marked "now" and files no issue, though the entry is a case's third source. In the
+        # record's checkout, as gh finds the repository there that flaky off reads the case's issue in (its closing time).
+        return f"cd {q(record or main)} || exit 1; {conv} flaky off {q(args[0])} {q(f'Board user {user}')} {q(args[1])}"
     if action == 'test-close':
-        return 'cd %s || exit 1; %s gh-write issue close %s --comment %s' % (q(record or main), conv, q(args[0]), q(args[1]))
+        # Then flaky closed keeps the closing time for the cases a flaky issue was filed for (Put back), so the
+        # snapshot's off reads it and not an earlier closing's; an issue filed for no case writes nothing.
+        return f'cd {q(record or main)} || exit 1; {conv} gh-write issue close {q(args[0])} --comment {q(args[1])} && {conv} flaky closed {q(args[0])}'
     if action == 'card-issue':
         # The engine files the issue from the card's record (its title and body), closes it naming the commit the card
         # landed as, and answers its address.

@@ -97,6 +97,12 @@ its count: **Waiting on another card (N)** and **Built, waiting for your PROD de
 you click its heading. It stays open when the Board gets new data. The length of the panel counts only the issues
 that Conveyor builds next, so the two headings also show when a group is long.
 
+Each row shows who opened the issue: **You**, **@login · collaborator** or **@login · outside**. An outside author
+who had a pull request merged before also shows **past contributor**. An outside issue in the queue shows **released
+by you**, because it always starts held. A follow-up of an issue that someone else opened shows **from @login**. The
+**Opened by** choices above the rows are **All**, **You**, **Collaborators** and **Outside**, each with its count.
+Click one to show only the issues of that group.
+
 A long list in Needs you, Landed today, Declined, Cost or Metrics shows as many rows as the panel's length. Under the
 list are **Show 5 more** (the panel's length) and **Show all (N)**, where N is the number of items in the list. This is
 the one **Show all** of the panel. It also shows all of a panel that you made shorter with its lower edge. The panel's
@@ -199,6 +205,13 @@ lists every project's rows, so it stays as it is.
 
 ## Needs you
 
+- **Issues from others.** A held issue that a collaborator or someone outside the project opened waits for your yes.
+  Needs you shows one line for each project, such as "2 issues from collaborators wait for your yes", with **Read
+  them** and **Later**. The top band's Needs you count includes the line. **Read them** shows one issue at a time,
+  with who opened it and its priority. **Queue #N** queues only that issue (`conveyor.sh control release N`) and goes
+  to the next one. When a label also holds the issue, the release does not queue it, and the line under the buttons
+  names the label. **Next** goes to the next one and queues nothing. **Stop** ends the walk-through, and so does a
+  change of **Show**. **Later** hides the line until the issues that wait change.
 - **A snapshot that is behind.** When a project's card records changed after its last snapshot was made, Needs you
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
@@ -283,11 +296,15 @@ lists every project's rows, so it stays as it is.
 - **Flaky tests** in Health lists each test case on its own row under **Show output**. A row shows the name, a count
   ("3 times") and the issue filed for it, as a link, when there is one.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
-  folder. Each note is one row: the time, the card and what the Foreman saw. Fix the problem, or file it as an issue
+  folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
+  price has no row when a note that says it was filed names the same model: the filed note shows in its place. Fix the
+  problem, or file it as an issue
   in the repository of Conveyor. Then click **Dismiss** to remove that note from `plugin-bugs.md`, unless you filed it
   with **File on GitHub**, which removes the note. When the Board says it filed the issue but could not remove the
-  note, click **Dismiss**. Dismiss does not file an issue, and it keeps the other notes. A Board that reads a build
-  host over SSH copies the host's notes about a model with no built-in price. It removes such a copy by itself when it
+  note, click **Dismiss**. Dismiss does not file an issue, and it keeps the other notes. When you dismiss a filed note
+  about a model with no built-in price, Dismiss also removes the note about that model that was filed. A Board that reads a build
+  host over SSH copies the host's notes about a model with no built-in price. It removes such a copy, unless it was
+  filed on this Board, by itself when it
   refreshes after the host filed or dismissed that note, or, for a host that does not say so, when the host no longer
   gives the note. You do not click **Dismiss** for it. When no note is left and no link to a filed issue shows, the
   pane goes away.
@@ -348,7 +365,7 @@ each step:
 1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings and Self-heals
    expiry.
 2. **Landing**: Land as, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
-   Dependency guard and New issues start in.
+   Dependency guard, Your issues start in and Collaborators' issues start in.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
 4. **Limits**: Cards at once, Lanes, Weekly pause, Test files at once, Release suite mode, Release suite runs on,
    Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
@@ -361,12 +378,24 @@ A step shows only the rules that your Conveyor has. Each rule shows its name, wh
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
 **keep as shown** button.
+**Copy from a project**, at the top of the box, lists the other projects on the Board. Pick one, and each step shows
+that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
+Test step runs tests** is already On in this project, and the box does not ask that rule, **Test step** shows this
+project's value instead. You can change each value. Nothing is saved until you click **Next**
+or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
+with it. A rule that the other project does not have shows its default. A rule that has the same value in both
+projects is set with no change. Never build labels are copied with the area prefix of this project. **Pick settings**
+is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
+off for a suite machine shown from the project until it is saved. Account, Review
+account and Release suite runs on are copied only from a project on the same build machine. When the project is on
+another build machine, a line in the step says that these rules keep their defaults.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
 A rule is set when the build machine saves your choice, or when you click **keep as shown**. **Next** sets each rule
-of the step that is not set yet to its default, or keeps its value when it has no default, then shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
-Lanes shows the lanes for the Cards at once in force now. When you set Lanes, Cards at once is set too, at its value
-now, so that **Next** does not cut the lanes you set.
+of the step that is not set yet to the value shown: the value of the project picked under **Copy from a project**,
+else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
+now or at the value copied from a project, so that **Next** does not cut the lanes you set.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Pick settings**, **keep as shown** and **Next** do not set it. The box tells you to save or cancel that change
 first.
@@ -377,10 +406,12 @@ end, the rules you set stay set.
 at the top says **Conveyor is not set up for this repository yet**. Its **Set up** button opens the box again.
 
 **Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
-rule that you did not set, the box opens again with only the steps that hold the new rules.
+rule that you did not set, the box does not open by itself. A line at the top says **<n> new rules to review**. Its
+**Review** button opens the box, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
 
 The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for
-Held issues and Pinned issues either: they show the queue now. The test
+Held issues and Pinned issues either: they show the queue now. It does not ask for Outside issues, which has one
+choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
@@ -411,8 +442,8 @@ one control, and the value in force is the selected part.
 2. **Capacity**: **Cards at once**. It counts every card on the belt, in any step, a card that
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
    tests. The On the belt figure gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
-   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). On a screen 720 px wide or
-   less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
+   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes fill a row and go on to a new row
+   when they do not fit. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Weekly pause** is the usage at which no new card starts, with the usage now beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots
@@ -449,8 +480,9 @@ one control, and the value in force is the selected part.
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.
-3. **Picking**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **New issues
-   start in**, **Dependency guard**, **Split large issues**, **Pick settings**, **Self-heals expiry** (the days an
+3. **Picking**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
+   start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
+   collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Dependency guard**, **Split large issues**, **Pick settings**, **Self-heals expiry** (the days an
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Card dollar limit** and **Issue
    dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
    $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
@@ -463,7 +495,8 @@ one control, and the value in force is the selected part.
 6. **Issue order**: **Held issues** shows the count. Click it to go to the held list. **Pinned issues** shows one
    row for each pinned issue, with its number and title, and then one row for each pinned card ID. Conveyor picks
    the issues first, from top to bottom, then the cards with no GitHub issue. The Queue on the Board also shows each
-   pinned card ID, after the pinned issues. Drag a row to
+   pinned card ID, after the pinned issues. A long title ends in an ellipsis (…): point at it to see the whole title.
+   Drag a row to
    a new place, or use its menu (**⋯**): **Move up**, **Move down** or **Unpin**. The first five pins show. **View
    remaining N pins** shows the others.
 
@@ -520,7 +553,7 @@ with the project. Each change has Undo.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
-(follow-ups and split slices) has one. A card with no GitHub issue stops until its card has that line. Approve in
+(follow-ups and split slices) has one and the review says that the change is part of the change approved there. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
 Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
 without your yes".
 
@@ -620,7 +653,9 @@ are cards with no GitHub issue under the umbrella issue. Off, they are issues. F
 for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 
 Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
-flaky-test issue that Conveyor files or opens again. On, Conveyor holds that issue until you release it. From a shell,
+flaky-test issue that Conveyor files or opens again. On, Conveyor holds the flaky-test issue that it files or opens again
+after a push, when the pre-push hook failed on test files that pass alone, until you release it. A flaky-test issue
+that Conveyor files for a case that failed in several places is not held. From a shell,
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
@@ -659,6 +694,17 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
+
+On the Rules tab, **Held by you or a label** groups the held issues by **Opened by** first: **Outside**, then
+**Collaborators**, then **You**. **Group by** also gives Area, Priority and Label. Each row shows who opened it, as in
+the Queue panel. The Outside and Collaborators groups have **Read and queue…** in place of **Queue all** when you hold
+one of their issues. It opens the walk-through in Needs you for the issues you hold in that group. A group that only
+labels hold keeps **Queue all**. The search finds an issue by its number, its title or
+`@login`.
+
+**Open issues** on the Rules tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
+**Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
+issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
@@ -742,6 +788,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Push after a
 combined test run** is On, the test files linked to the landings since the last push run first, as before each push.
+When Push after a combined test run is On and has `pushbatchtests` set to `all`, every test file of the commit runs in
+place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
@@ -786,8 +834,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    commit, and its failed test files, and says that the run makes the coverage map. **Stop** still shows, and stops
    only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, a bar shows the test files done of all the test files, with the names of the files
    that failed. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
-   cases again, one at a time, the step says which round runs now, of how many, and for which case, with when it last
-   moved. The bar then shows that round's test files. Under it, a "First run:" heading shows. Below the heading are the number of test
+   cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When
+   more than one case failed, they first run again together, then one at a time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
    runs test files, the step says how: one by one or in parallel. A **Release** that uses the suite that passed or
    failed before shows the mode of that suite. It says no mode for a run that runs no test files and keeps the
@@ -1021,9 +1069,10 @@ failures, and the failures from before Conveyor kept verdicts ("no verdict on re
 failure. The status of the file says the kinds in grey text, for example "Failed: 1 flaky, 1 failed on main too".
 Card failures show apart, as "caught 3 card changes". Point at that text to see the cards. A case can also have the
 verdict "a build machine fault": it failed on main too, but its inputs did not change since it last passed, or the
-control tests on the same build machine failed with it. Fails often does not count it. Overview of an open row lists
-each failed step with its time and its card. Each verdict of its cases follows, with the cases that have it, so one
-step can show several kinds, for example one case as "failed on main too" and another as "caught a card change".
+control tests on the same build machine failed with it and no change on main to its test file, or to a file linked
+to it, explains the failure. Fails often does not count it. Overview of an open row lists the failed steps, each row
+with its time, its card, and a verdict with the cases that have it. A step whose cases have several verdicts can show
+as several rows, for example one case as "failed on main too" and another as "caught a card change".
 
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
 main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
@@ -1074,7 +1123,8 @@ do not all fit in one issue, the button opens no preview, and the line under it 
 starts at" counts more runs and the text then does not fit, the open preview closes, and the line says why. Conveyor checks the card as an Optimize card. The change must keep the
 file and each case that a DIRECT line names and the file had before the change, and add or remove no other test
 file. The check skips a name that is not a case of the file. When it drops one of those cases, the card is blocked, and the reason
-names the case. The file must also pass alone with the change, in fewer CPU seconds than its last runs.
+names the case. The file must also pass alone with the change, in fewer CPU seconds than on main's code in the same
+step (than its last runs, when the run on main's code gives no CPU seconds).
 
 Conveyor also finds proxy checks with no model and no test run: it reads each test file of the default branch. A line
 that starts another test file or the suite runner is a proxy check. The suite runner is the pack's `test.command` or
@@ -1143,7 +1193,7 @@ the end of its text. Edit it, then click "File this issue". Cancel files nothing
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
-An issue that you file from the Tests page goes to the queue. When the Rules tab's New issues start in is Held, the
+An issue that you file from the Tests page goes to the queue. When the Rules tab's Your issues start in is Held, the
 issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. When a Foreman
 session runs it, the issue is held too, and the command says so.
 
@@ -1151,7 +1201,7 @@ When the Rules tab's **Tests page actions** (under **Cards with no GitHub issue*
 and file no issue. A click starts the card at once, with the title and text that the preview would show, and the row
 says "Card queued with no GitHub issue". Optimize on the selected files does the same for each file. The loop picks
 such a card before the queue. On the belt the card shows as "Tests page: <file>", with its title. `conveyor.sh
-testissue` does the same when the switch is On, also while New issues start in is Held: you asked for the card. For a
+testissue` does the same when the switch is On, also while Your issues start in is Held: you asked for the card. For a
 Foreman session it files no issue either, but the card starts held, and the command says so. The card waits for your
 yes: `conveyor.sh control release <card id>` releases it.
 
@@ -1235,11 +1285,13 @@ running with its time bar, and then its result (the verdict, or passed or failed
 For each Mutation check, the bar shows the state of the check of that file. One action takes at most 20 files.
 
 An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
-not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps must
-pass in fewer CPU seconds than the median of the last runs that the issue lists, else the card is blocked with a reason
-that names the verdict and both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). For the
-verdict stabilise, the file may cost as much as those runs, and the build's reply must name the cause of each flaky
-case and how the change removes it. For the verdict merge, a file that takes in another test file runs with the
+not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
+alone on main's code and then with the change, in the same step, so the two runs have the same load. With the change, it
+must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and
+both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). When the run on main's code fails
+or gives no CPU seconds, the file must pass in fewer CPU seconds than the median of the last runs that the issue lists,
+and the reason says so. For the verdict stabilise, the file may cost up to 1.10 times its cost on main's code (else as
+much as those runs), and the build's reply must name the cause of each flaky case and how the change removes it. For the verdict merge, a file that takes in another test file runs with the
 change, together with each other test file that the change modifies. These files may cost as much as they cost without
 the change, run with the test files that the change removes. When the file goes into another test file, that file must pass with the change
 and may cost as much as it did without the change plus the median of the last runs of the file it takes in, else the
@@ -1509,7 +1561,9 @@ the list is for.
 The batch sheet files one card that fixes many entries together. It opens in place of the page from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. From the bar, the sheet holds the rows you checked. It
-has the label of the area with most of them. When you check rows of two projects, **File a batch card** is off, and
+has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
+the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
+`other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File and queue ·
@@ -1521,7 +1575,7 @@ the bar says to check the entries of one project only.
   project's other areas. **Add** puts one in the card. An entry you leave out stays on the list with its days left.
 - **The card**: its title, which you can edit. It starts as "Self-heals batch: <area> (N entries)", or "Docs sweep:
   <area> (N entries)", and follows the count until you edit it. **Priority** is P3 or P2. The card gets the area's
-  label. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
+  label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
   says when an entry is done, and a note says what happens when the card lands or you shut it.
 
 **File and queue** files the card with only the entries you keep, and the loop builds it in its turn, also when new

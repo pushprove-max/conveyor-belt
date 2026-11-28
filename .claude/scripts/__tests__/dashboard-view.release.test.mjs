@@ -219,14 +219,15 @@ test('D2: a run under way shows a progress bar of files done of all, the failed 
 });
 
 // Bug (#1240): while the failed cases ran again, the row kept the first run's bar with no sign of the rerun. The
-// rerun's round, case, bar and last move show; the first run's counts are a plain line under it, not the progress.
-test('#1240: while the failed cases run again, the row shows that round\'s case, bar and last move, the first run as a plain line', () => {
+// rerun's case, bar and last move show; the first run's counts are a plain line under it, not the progress. Bug
+// (#1875): it gave the round of all rounds, a count that shrank after the run together; it gives the cases done of all.
+test('#1240: while the failed cases run again, the row shows the cases done, the case, bar and last move, the first run as a plain line', () => {
   const w = boot();
   deliver(w, data({ ...RUN, ended: null, state: 'running', failed: 2, cases: ['code.test: breaks', 'code.test: flips'],
     files: { done: 140, of: 140, failed: ['code.test'] },
-    rerun: { round: 2, of: 6, case: 'code.test: breaks', since: '2026-11-14T08:20:00Z', at: '2026-11-14T08:21:00Z', done: 3, failed: 1, files: { done: 1, of: 4, failed: ['code.test'] } } }));
+    rerun: { round: 2, judged: 1, total: 2, case: 'code.test: breaks', since: '2026-11-14T08:20:00Z', at: '2026-11-14T08:21:00Z', done: 3, failed: 1, files: { done: 1, of: 4, failed: ['code.test'] } } }));
   const re = stepOf(w, 'full-suite').querySelector('[data-figure="rerun"]');
-  assert.match(re.textContent, /^Running the failed cases again: round 2 of 6, code\.test: breaks · last moved .+ ago$/);
+  assert.match(re.textContent, /^Running the failed cases again: 1 of 2 cases done, now code\.test: breaks · last moved .+ ago$/);
   assert.ok(re.querySelector('time.since'), 'the last move is a live time element');
   const bars = stepOf(w, 'full-suite').querySelectorAll('progress');
   assert.deepEqual(Array.from(bars, (b) => [b.value, b.max]), [[1, 4]], 'the one bar is the rerun\'s, not the first run\'s 140 of 140');
@@ -352,9 +353,12 @@ test('a failed run names each case that timed out as timed out, beside the faile
 test('#789: a passed suite names each case judged flaky under step 2, and a case that failed alone is not one', () => {
   const w = boot();
   deliver(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', done: 140, of: 140, failed: 0, cases: [],
-    alone: [{ case: 'a.test: flips', runs: ['passed', 'passed', 'passed'], verdict: 'flaky' }, { case: 'b.test: breaks', runs: ['failed'], verdict: 'failed' }] }));
+    alone: [{ case: 'a.test: flips', runs: ['passed', 'passed', 'passed'], verdict: 'flaky' }, { case: 'b.test: breaks', runs: ['failed'], verdict: 'failed' },
+      { case: 'c.test: once', runs: ['passed'], together: true, verdict: 'flaky' }] }));
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'done');
-  assert.deepEqual(Array.from(stepOf(w, 'full-suite').querySelectorAll('[data-list="flaky"] li'), (x) => x.textContent), ['a.test: flips: judged flaky, passed alone']);
+  // Bug (#1875): a case that passed only as the failed cases ran again together was said to have passed alone.
+  assert.deepEqual(Array.from(stepOf(w, 'full-suite').querySelectorAll('[data-list="flaky"] li'), (x) => x.textContent),
+    ['a.test: flips: judged flaky, passed alone', 'c.test: once: judged flaky, passed when run again with the other failed cases']);
 });
 
 // Bugs this guards (#760): a red run showed its failed files but not its fix cards, how many had landed, or that the

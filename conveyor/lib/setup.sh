@@ -1489,7 +1489,7 @@ doctor() {
   [ "$(git -C "$MAIN" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
     || no "a working main checkout: $MAIN is not one (core.bare is true), so no card can land" "run git -C $MAIN config core.bare false"
   if [ ! -e "$PACK" ]; then no "the pack $PACK" "run /conveyor-belt:setup"; return 1; fi
-  # A field this engine does not know, in a pack for a newer commit (packnewer(), lib/prompts.sh): the pack is right,
+  # A field this engine does not know, in a pack for a newer commit (packnewer(), lib/packread.sh): the pack is right,
   # and the fix is to run the commit it names, not to correct the pack.
   if ! e=$("$HERE/lib/pack.sh" check "$PACK" 2>&1); then
     t=$(packnewer "$e"); t=${t#"conveyor pack: $PACK: "}

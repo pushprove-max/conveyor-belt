@@ -105,6 +105,68 @@ const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true
 const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
 const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
   waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards ? d.cards.blocked : []) };
+// The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
+// wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
+// through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. The held list's Read and queue… (Rules tab)
+// opens it on one group: the address's walk (collaborator or outside), read once. An issue a label also holds (holds) stays out of the queue after its
+// release, and the note says so. A walk-through is of the project Show showed when it began: a change of Show ends it, so it never releases one out of view.
+const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
+const openedRepos = (d) => Array.from(new Set(openedOf(d).map((x) => x.repo))), shownNow = (ctx) => ctx.param('project') || '';
+const laterKey = (d, r) => `${r}:${openedOf(d).filter((x) => x.repo === r).map((x) => x.issue).sort((a, b) => a - b).join(',')}`;
+// The walk-through ({id: new for each, so a new one is drawn anew; items, i, note; show: the project Show showed}), the last part drawn, the items put off (laterKey).
+let needsWalk = null, needsSeen = null, needsLater = new Set(), walkIds = 0; const newWalk = (ctx, items) => ({ id: ++walkIds, items, i: 0, note: '', show: shownNow(ctx) });
+const openedShown = (d) => (needsWalk ? 1 : openedRepos(d).filter((r) => !needsLater.has(laterKey(d, r))).length);
+function needsOpened(el, d, ctx) {
+  const h = ctx.h, all = openedOf(d), asked = ctx.param('walk'), xs = all.filter((x) => x.by && x.by.role === asked);
+  needsSeen = d;
+  if (asked === 'collaborator' || asked === 'outside') { ctx.params({ walk: null }); if (xs.length) needsWalk = newWalk(ctx, xs); }
+  if (needsWalk && needsWalk.show !== shownNow(ctx)) needsWalk = null;
+  let g = el.querySelector(':scope > [data-group="opened"]');
+  if (!g) { g = h('section', 'group'); g.dataset.group = 'opened'; el.prepend(g); }
+  const repos = openedRepos(d).filter((r) => !needsLater.has(laterKey(d, r)));
+  const key = JSON.stringify([all, needsWalk && [needsWalk.id, needsWalk.i, needsWalk.note], repos]);
+  if (g.dataset.key === key) return;
+  g.dataset.key = key;
+  g.hidden = !needsWalk && !repos.length;
+  const again = () => needsOpened(el, needsSeen, ctx);
+  const btn = (text, act, fn) => { const b = h('button', 'btn', text); b.type = 'button'; b.dataset.act = act; b.addEventListener('click', fn); return b; };
+  const ul = h('ul', 'rows');
+  g.replaceChildren(h('h3', 'group-title', 'Issues from others'), ul);
+  if (needsWalk) { ul.append(needsWalkRow(ctx, btn, again, g)); return; }
+  repos.forEach((r) => {
+    const xs = all.filter((x) => x.repo === r), roles = new Set(xs.map((x) => x.by.role));
+    const from = roles.size > 1 ? 'collaborators and outside' : roles.has('outside') ? 'outside' : 'collaborators';
+    const li = h('li', 'row'), meta = h('p', 'row-meta'), acts = h('div', 'answer');
+    meta.append(ctx.tag(r));
+    acts.append(btn('Read them', 'walk-read', () => { needsWalk = newWalk(ctx, xs); again(); }),
+      btn('Later', 'walk-later', () => { needsLater.add(laterKey(d, r)); again(); }));
+    li.append(h('div', 'row-main', `${xs.length === 1 ? '1 issue' : `${xs.length} issues`} from ${from} ${xs.length === 1 ? 'waits' : 'wait'} for your yes`), meta, acts);
+    ul.append(li);
+  });
+}
+// The walk-through's one issue (needsWalk.i of its items), or its end, as one row.
+function needsWalkRow(ctx, btn, again, g) {
+  const h = ctx.h, w = needsWalk, x = w.items[w.i], li = h('li', 'row'), acts = h('div', 'answer'), note = h('p', 'answer-note', w.note);
+  note.setAttribute('aria-live', 'polite'); const stop = btn(x ? 'Stop' : 'Done', 'walk-stop', () => { needsWalk = null; again(); });
+  if (!x) { li.append(h('p', 'hint', `That was the last of the ${w.items.length === 1 ? 'issue' : `${w.items.length} issues`}.`), note, acts); acts.append(stop); return li; }
+  const head = h('div', 'row-main'), meta = h('p', 'row-meta');
+  head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'));
+  meta.append(ctx.tag(x.repo), ctx.chip(/^P[0-3]$/.test(x.priority) ? x.priority : 'P3', 'quiet'), ...[ctx.submitter(x.by)].filter(Boolean),
+    ...(typeof x.from === 'string' && x.from ? [ctx.chip(`from @${x.from}`, 'info')] : []));
+  // The reply moves the walk on only while it still shows the issue it released (at): Next may have moved it already.
+  const at = w.i, holds = Array.isArray(x.holds) ? x.holds.filter((l) => typeof l === 'string' && l) : [], done = holds.length
+    ? `Released #${x.issue} from your hold. ${holds.length === 1 ? `The label ${holds[0]} still keeps` : `The labels ${holds.join(', ')} still keep`} it out of the queue.` : `Queued #${x.issue}.`;
+  const queue = btn(`Queue #${x.issue}`, 'walk-queue', () => {
+    queue.disabled = true;
+    ctx.post('control', { action: 'release', args: [String(x.issue)], repo: x.repo })
+      .then((r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, said: t || `the build machine answered ${r.status}` })),
+        () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+      .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done; } else w.note = `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
+  });
+  acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
+  li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
+  return li;
+}
 const itemsOf = (d) => Object.fromEntries([...kindsOf(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
 window.DASH_APP.panel({
@@ -117,10 +179,13 @@ window.DASH_APP.panel({
   alwaysShown: true,
   rows: 5, // the step of its blocked list (ctx.more)
   // The Overview tab's count ("Overview · 4"): the cards stopped for the owner, as the head's Needs you tile counts
-  // them (head.js), so the two never disagree.
-  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length : 0),  count(d) {
-    return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0);
+  // them (head.js), so the two never disagree, with one for each project's item of issues from others (openedRepos).
+  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + openedRepos(d).length : 0),
+  count(d) {
+    return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
+  // The same part drawn again: the walk-through still reads the address (the held list's Read and queue…).
+  same(el, d, ctx) { needsOpened(el, d, ctx); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && this.count(d) === 0; },
   empty(el, ctx, d) {
@@ -189,11 +254,17 @@ window.DASH_APP.panel({
     // The reader's own reason (it names files and internal parts) on tap only.
     const why = { waiting: d.cards ? '' : d.cardsError, decisions: d.decisionsError };
 
+    // A card with no issue and no name from the snapshot (a Tests page card, a land-branch card) is named by its card
+    // id, as its actions name it; issueLink() alone would show "branch".
+    const cardLink = (c) => {
+      const unnamed = !(c.issue > 0) && !(typeof c.name === 'string' && c.name) && typeof c.card === 'string' && c.card;
+      return ctx.issueLink(unnamed ? { ...c, name: `card ${c.card}` } : c);
+    };
     const cardRow = (kind) => (c) => {
       const li = h('li', 'row');
       const head = h('div', 'row-main');
       const again = kind === 'blocked' && !c.push && isRetried(c);
-      head.append(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'), kind === 'waiting' ? ctx.chip('Waiting for your yes', 'warn')
+      head.append(cardLink(c), h('span', 'title', c.title || 'untitled'), kind === 'waiting' ? ctx.chip('Waiting for your yes', 'warn')
         : again ? ctx.chip('Retried, waiting for its turn', 'quiet') : kind === 'blocked' && hasNote(c) ? foremanChip() : ctx.chip('Blocked', 'bad'));
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));
@@ -722,6 +793,7 @@ window.DASH_APP.panel({
       const more = ctx.more('blocked', newest, show), old = g.querySelector('.show-more');
       if (old) old.replaceWith(more); else g.append(more);
     }
+    needsOpened(el, d, ctx);
     // Under the groups, each project whose snapshot is behind its card records (ctx.behind).
     ctx.behind(el, d.behind);
   },

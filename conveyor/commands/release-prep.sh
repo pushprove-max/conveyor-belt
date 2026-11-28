@@ -56,7 +56,7 @@
 # the test slots of the machine it runs on, which the suite's command is told as CONVEYOR_SUITE_AT_ONCE), machine (where the suite runs or ran: {kind, name, target, dir, lease, step, secs, reason}, lib/suitehost.sh; null before it), done, failed and cases (the cases ended, those failed and their
 # names, as at the suite's end; while it runs the snapshot counts them: suiteprog()), timedout (those of them stopped
 # at their time limit, by name), alone (release-prep's red suite: each failed case run alone, as fulljudge() prints it:
-# {case, line, runs, verdict: flaky or failed, why}; a suite passed with every failed case flaky has them here only),
+# {case, line, runs, together: passed when the failed cases ran again together, verdict: flaky or failed, why}; a suite passed with every failed case flaky has them here only),
 # counts (only while those runs alone run: the suite's suiteprog(), which the snapshot shows beside them), rerun (the
 # run alone under way, as fulljudge() names it, else null; the snapshot adds its progress), moved (main moved while
 # the suite ran; while it runs the snapshot compares main's head with main), main (main's head as the suite started), reused
@@ -537,9 +537,9 @@ relsuite() { # <command name> <commit>
     if jq -e --slurpfile p <(printf '%s' "$p") 'length > 0 and length >= $p[0].failed and all(.verdict == "flaky")' <<<"$al" > /dev/null; then
       rc=0; fl=$(jq -r 'map(.case) | join(", ")' <<<"$al")
       p=$(jq -c '.failed = 0 | .cases = [] | .timedout = [] | .files.failed = []' <<<"$p")
-      echo "conveyor: $n: every failed case passed alone $FULL_ALONE of $FULL_ALONE on ${sha:0:12}, so the suite passes; judged flaky: $fl"
+      echo "conveyor: $n: every failed case passed when run again on ${sha:0:12}, so the suite passes; judged flaky: $fl"
     else
-      jq -r '.[] | "conveyor: '"$n"': \(.case): \(.verdict)\(if .line then " (\(.line))" else "" end): runs alone \(.runs | join(", "))\(if .why then "; " + .why else "" end)"' <<<"$al" >&2
+      jq -r '.[] | "conveyor: '"$n"': \(.case): \(.verdict)\(if .line then " (\(.line))" else "" end): \(if .together then "passed when run again with the other failed cases" else "runs alone \(.runs | join(", "))" end)\(if .why then "; " + .why else "" end)"' <<<"$al" >&2
     fi
   fi
   m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr)
@@ -575,7 +575,7 @@ releaseprep() { # <version>
   [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   last=$(lasttag)
-  ( . "$HERE/lib/testaction.sh" && . "$HERE/lib/heals.sh" && healsdocs ) || echo "conveyor: release-prep: a docs sweep card could not be filed; its entries stay on the docs list" >&2 # before the suite, one docs sweep card for each area of the docs list with entries (healsdocs(), lib/heals.sh), so the docs match what users see
+  d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   # `release` releases the remote's head and reads the status of that commit, so the suite runs only on a head that
   # holds the notes, in the notes style: a status posted on another commit is on one the release does not use.
   if [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then

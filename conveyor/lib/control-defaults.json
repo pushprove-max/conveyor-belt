@@ -58,6 +58,7 @@
   "start": "queue",
   "startHeld": [],
   "startSeen": [],
+  "startCollaborator": "held",
   "filing": null,
   "depGuard": true,
   "forced": [],

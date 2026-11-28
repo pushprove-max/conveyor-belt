@@ -10,7 +10,7 @@
 # file with failing cases, those cases; a file that failed naming no case or ran out of time, as `fail\t<file>` with no
 # case (the command runs it whole: on main's clean tree nothing else selects it). Each failure's verdict, as notpassed() names it:
 # - main: the same case (or the same file failing naming no case) failed on main too, an input of its file changed
-#   since its last recorded pass (the file has no pass in the test results cache with main's content: testlist.sh cachehits()),
+#   since its last recorded pass (the file has no pass in the test results cache with main's content: testcache.sh cachehits()),
 #   and a control passed beside it, or no control could run (below), or a change to main explains it (mainchanged()). A timeout or a kill on main says nothing of the case.
 #   A file the card's run ran out of time in (a unit naming no case) failed on main too when main's run failed that file
 #   with any case. Main's run out of time in that same file too is no failure of main (issue 1688): the verdict is
@@ -20,7 +20,7 @@
 # - machine (issue 221): it failed on main too, but its file passed before with the same inputs, or every control failed
 #   and no change to main explains it (mainchanged(): issue 1613; a case it explains is main's whatever the controls
 #   say): the machine's, not main's (machinehold()). The controls are the files of the pack's test.control that have a
-#   recorded pass on main's content (testlist.sh cachehits()), or all of them when the cache has no pass on main's content at all
+#   recorded pass on main's content (testcache.sh cachehits()), or all of them when the cache has no pass on main's content at all
 #   (a test command that logs no `TESTRUN inputs` lines records none), and are not among the failing files: main's run
 #   runs them too, on the same slot (CONVEYOR_TEST_ONESLOT: a runner of the command runs its workers one at a time on
 #   the run's slot, slot_take), each named `fail` in its list. With no control that could run, nothing tells the
@@ -265,7 +265,7 @@ depkey() {
   done < <(jq -j '.[]? | strings | "\(.)\u0000"' <<<"$ps" 2>/dev/null)
 }
 # The machine hold (issue 221): a case that failed on main as on the card, though its inputs did not change since it
-# last passed (testlist.sh cachehits()), or while every control (verdicts()) that ran beside it on the same slot failed
+# last passed (testcache.sh cachehits()), or while every control (verdicts()) that ran beside it on the same slot failed
 # and no change to main explains it (mainchanged(), issue 1613), is the machine's (verdicts(): machine), not main's. $MACHINEHOLD keeps
 # {since, card, sha, controls, cases}: when the hold began, the card and main's commit that found it, the test files
 # that must pass on main again (the controls that failed, and the failing files that passed before with the same

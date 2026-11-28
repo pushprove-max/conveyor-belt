@@ -82,13 +82,11 @@ stabilised() { # <worktree> [<issue json>]
 rechecked() { # <worktree> <its tree at the last check> <pk: the Board fix issue's kind, or empty> <the STABILISED lines then>
   [ "$(git -C "$1" write-tree)" != "$2" ] || { [ -z "$3" ] && [ "$(stabilised "$1")" != "$4" ]; }
 }
-# The target of a speed-up or Optimize card, for its build brief (card()): the file's CPU seconds on record (its median,
-# testspart()); its cases, as its runner names them in a
-# run of the file alone on the commit the card is built on ($CARDS/mainrun/<card>.cases), with their count and their
-# average CPU seconds (no runner reports a case's own CPU seconds to the engine); and what the check passes
-# (speedproof()), with test.splitAllowance for each file's start-up. The CPU seconds are the figure the check holds the
-# file to (recentcpu(): its recent runs, else its median on record), and what it passes follows the issue's verdict
-# (optverdict()).
+# The target of a speed-up or Optimize card, for its build brief (card()): the file's CPU seconds on record (its median, testspart()); its cases, as
+# its runner names them in a run of the file alone on the commit the card is built on ($CARDS/mainrun/<card>.cases), with their count and their
+# average CPU seconds (no runner reports a case's own CPU seconds to the engine); and what the check passes (speedproof()), with test.splitAllowance
+# for each file's start-up. The CPU seconds are recentcpu()'s figure (its recent runs, else its median on record): a split is held to it, and a file
+# kept whole to its run on main's code in the check's own step, that figure only when that run gives none. What it passes follows the verdict (optverdict()).
 speedbrief() { # <card> <worktree> <test file> <issue json>
   local mwt=$CARDS/mainrun/$1.cases f=$3 sa before k='' sha rc bw v
   packget test.splitAllowance sa || return 1
@@ -102,8 +100,8 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
     k=$(testfails "$mwt.test" "$rc" 2>/dev/null | jq -r '[(.passcases + .okcases)[]?.cases[]?, .files[]?.cases[]?.name | select(. != "")] | unique | length | select(. > 0)' 2>/dev/null)
   fi
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
-  jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" '
-    def r: . * 100 | round / 100;
+  jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" '
+    def r: . * 100 | round / 100; "it costs on main'"'"'s code, run alone in the same step of the check (the CPU seconds above only when that run gives none)" as $m |
     ($c | tonumber? // null) as $c | ($k | tonumber? // null) as $k
     | "# The target of this card",
       "The test file \($f) " + (if $c == null then "has no CPU seconds on record."
@@ -113,15 +111,15 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
        elif $c == null then "It has \($k) cases."
        else "It has \($k) cases, about \($c / $k | r) CPU s each on average (its runner does not give the CPU seconds of each case)." end),
       "The check passes a split only when every case passes and the files'"'"' CPU seconds summed are at most the CPU seconds above plus a start-up allowance of \($a) CPU s (the pack'"'"'s test.splitAllowance, when it cannot be measured) for each file the split adds.",
-      if $v == "any" then "This issue names no verdict: a change that keeps the file whole must make it cost less than the CPU seconds above."
+      if $v == "any" then "This issue names no verdict: a change that keeps the file whole must make it cost less than \($m)."
       else "The verdict of this issue is \($v). " + {
-        "speed up": "The change keeps the file, adds or removes no other test file, and must make it cost less than the CPU seconds above.",
-        keep: "The change keeps the file, adds or removes no other test file, and must make it cost less than the CPU seconds above.",
-        stabilise: "The change keeps the file, adds or removes no other test file, removes the cause of each of its flaky or failing cases, and must not make it cost more than the CPU seconds above. End your reply with one line \($sl) for each case the issue names on a CAUSE line (at least one when it names none): a case with no such line blocks the card. The review checks each line against the code.",
+        "speed up": "The change keeps the file, adds or removes no other test file, and must make it cost less than \($m).",
+        keep: "The change keeps the file, adds or removes no other test file, and must make it cost less than \($m).",
+        stabilise: "The change keeps the file, adds or removes no other test file, removes the cause of each of its flaky or failing cases, and must not make it cost more than \($ms) times what \($m). End your reply with one line \($sl) for each case the issue names on a CAUSE line (at least one when it names none): a case with no such line blocks the card. The review checks each line against the code.",
         split: "The change splits the file: it changes or removes the file and adds test files.",
         merge: "The change merges the file with another test file: it removes one of the two and changes the other, and adds no test file. When the file stays, it and the test files the change keeps must not cost more, run alone with the change, than they and the test files merged into it cost without it.",
         delete: "The change deletes the file and adds or changes no other test file.",
-        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than the CPU seconds above."}[$v] end'
+        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end'
 }
 NOCASE=conveyor-no-case
 # The start-up allowance of each file a split adds (speedproof()): the CPU seconds of a run of <file>, the first file
@@ -171,17 +169,16 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
   if [ -n "$cpu" ]; then printf '%s\tmeasured: a run of %s with no case\n' "$cpu" "$2"
   else printf "%s\tthe pack's test.splitAllowance: %s\n" "$4" "$why"; fi
 }
-# The version of this check (speedproof(), optproof()): raised by every change to what it passes. The blocked line of
-# a card it fails carries it (speedcheck, card()); once it rises, the loop retries each card an older version blocked
-# (speedretry(), lib/run.sh). Lines written before that carry none, and are told by their reasons: version 1's two
-# ("the file is not faster: <n> CPU s on record, <n> CPU s now" and "the files of the split are not faster: ..."), and
-# version 2's three ("the file is not faster: ...; its budget is ...", "the split does not fit: ..." and "the file is
-# over the budget of its own that the build proposes: ..."). Version 4 holds no file to a CPU budget. Version 5
-# follows the issue's verdict and holds the file to its recent runs (recentcpu()), not its old median. Version 6 lets
-# a file that must be faster pass below the slowest of its recent runs (slowestrun()), inside their spread (#1140).
-# Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
+# The version of this check (speedproof(), optproof()): raised by every change to what it passes. The blocked line of a card it fails carries it
+# (speedcheck, card()); once it rises, the loop retries each card an older version blocked (speedretry(), lib/run.sh). Lines written before that carry
+# none, and are told by their reasons: version 1's two ("the file is not faster: <n> CPU s on record, <n> CPU s now" and "the files of the split are not
+# faster: ..."), and version 2's three ("the file is not faster: ...; its budget is ...", "the split does not fit: ..." and "the file is over the budget
+# of its own that the build proposes: ..."). Version 4 holds no file to a CPU budget. Version 5 follows the issue's verdict and holds the file to its
+# recent runs (recentcpu()), not its old median. Version 6 lets a file that must be faster pass below the slowest of its recent runs (slowestrun()),
+# inside their spread (#1140). Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
+# Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it.
 # shellcheck disable=SC2034 # read by lib/card.sh and lib/run.sh
-SPEEDCHECK=7
+SPEEDCHECK=9
 # The failures of speedproof()'s run (exit <exit>, read by testfails() from <worktree>.test) of test files other than
 # <file run>...: the run also runs the test files the change selects (a Board test file's links,
 # .conveyor/test-links.json), and a failure of one of them is not the run's own file's (#602). Prints them, each file
@@ -220,28 +217,23 @@ speedothers() { # <worktree> <exit> <file run>...
           else "\($f) fails, " + ($cs | map("case `\(.name)`\(lab(.v)): \(.line)") | join(", ")) end end) | join("; ")' <<<"$o"
   jq -e '[.files[]?.file, .timeout.file?] | any(.[]; IN($ARGS.positional[]))' --args "${@:3}" <<<"$t" > /dev/null
 }
-# The check of a speed-up card (card(): a bug card whose issue speedfile() names a test file), in place of the bug-card
-# check (bugproof.sh bugproof()): a speed-up keeps what the file tests, so its tests pass on main's code by design. The file runs
-# alone, on a test slot, through the pack's test.fileCommand, in a worktree of the commit the card was built on with the whole
-# staged change ($CARDS/mainrun/<card>.speed). It must pass, and its CPU seconds there (its runner's `TESTRUN sec` line,
-# testlist.sh timed()) must be lower than the figure recentcpu() gives: the median of the recent runs its issue lists, else its
-# median on record, or, when the issue lists recent runs, lower than the slowest of them (slowestrun(): inside their
-# spread). Under the verdict stabilise (optverdict()) they must be at most that figure, and the build's reply
-# must name the cause of each flaky case and how the change removes it (stabilised()), checked before the run; the
-# review is shown those lines to check against the code. Under the verdict merge, a change that removes test files (merged
-# into the file) runs, with the file, each test file it keeps, and they must take at most what they and those it removes took without it.
-# Writes the result in
-# <worktree>.unfixed, which the review is shown, its first line the reason when the check does not hold, and records a
-# bugproof line (result ok or fail) with speed: {file, before: that figure, after: the CPU seconds now; each null when
-# not known; fix: sped up, or split, with into: the test files the split adds}. Fails when the check does not hold: no figure, a stabilise reply that names no cause, a run that could not be made, failed or gave no
-# CPU seconds, or CPU seconds not lower than the figure nor the slowest recent run (above the figure, for stabilise and merge). Given the test files a split adds (optproof()), it runs them
-# too, with the file when the change keeps it: they must all pass, and their CPU
-# seconds summed (after) must be at most that figure plus a start-up allowance for each file the split adds. The
-# allowance (splitstart()) is measured only when the sum is over the figure. The reason names a sum over its limit
-# with the allowance and where it came from: the file it was measured on, or the pack's value and why it was not
-# measured.
+# The check of a speed-up card (card(): a bug card whose issue speedfile() names a test file), in place of the bug-card check (bugproof.sh bugproof()): a speed-up keeps what the file tests, so its
+# tests pass on main's code by design. The file runs alone, on a test slot, through the pack's test.fileCommand, in a worktree of the commit the card was built on with the whole staged change
+# ($CARDS/mainrun/<card>.speed). Before the change is applied there, the file runs alone the same way on main's code (mergecpu(), #1864), under the same load. It must pass, and its CPU seconds with
+# the change (its runner's `TESTRUN sec` line, testlist.sh timed()) must be lower than that run's; under the verdict stabilise or merge, at most MAINSLACK times that run's. When main's run fails or
+# gives no CPU seconds, it is held to recentcpu()'s figure, and the reason says so: lower than the median of the recent runs its issue lists, else its median on record, or, when the issue lists
+# recent runs, lower than the slowest of them (slowestrun(): inside their spread); under stabilise or merge, at most that figure. Under stabilise the build's reply must name the cause of each flaky
+# case and how the change removes it (stabilised()), checked before the run; the review is shown those lines to check against the code. Under the verdict merge, a change that removes test files
+# (merged into the file) runs, with the file, each test file it keeps, and they must take at most what they and those it removes took without it. Writes the result in <worktree>.unfixed, which the
+# review is shown, its first line the reason when the check does not hold, and records a bugproof line (result ok or fail) with speed: {file, before: the figure it is held to, after: the CPU
+# seconds now; each null when not known; fix: sped up, or split, with into: the test files the split adds}. Fails when the check does not hold: no figure, a stabilise reply that names no cause, a
+# run that could not be made, failed or gave no CPU seconds, or CPU seconds over the limit above. Given the test files a split adds (optproof()), it runs them too, with the file when the change
+# keeps it: they must all pass, and their CPU seconds summed (after) must be at most recentcpu()'s figure plus a start-up allowance for each file the split adds. The allowance (splitstart()) is
+# measured only when the sum is over the figure. The reason names a sum over its limit with the allowance and where it came from: the file it was measured on, or the pack's value and why not.
+# MAINSLACK: two runs of one file under the same load still differ a little, and stabilise and merge may leave the file as dear as main has it.
+MAINSLACK=1.10
 speedproof() { # <card> <worktree> <issue json> <test file> [<test file the change adds>...]
-  local mwt=$CARDS/mainrun/$1.speed f=$4 out='' rc='' sha before after='' why='' run=() l sa='' cpus='[]' over='' al='' alf='' lim='' tl='' cs='' cmd oth own v bw miss='' top='' mrg=() gone=() mi=() mb='' mbt='' ml='' who
+  local mwt=$CARDS/mainrun/$1.speed f=$4 out='' rc='' sha before after='' why='' run=() l sa='' cpus='[]' over='' al='' alf='' lim='' tl='' cs='' cmd oth own v bw miss='' top='' mrg=() gone=() mi=() mb='' mbt='' ml='' who mc='' mw='' sm=''
   rm -f "$2.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
@@ -256,13 +248,17 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
     [ ${#gone[@]} = 0 ] || { mrg=("$f" "${mi[@]}" "${gone[@]}"); ml=$(printf '%s, ' "${mrg[@]}"); ml=${ml%, }; before=''; bw="what $ml took run alone on main's code without the change, summed"; }
   fi
   if ! packget test.splitAllowance sa; then why="the pack could not be read for the split allowance of $f"
-  elif [ -z "$before" ] && [ ${#mrg[@]} = 0 ]; then why="the file $f has no CPU seconds on record to compare with"
+  elif [ -z "$before" ] && [ ${#mrg[@]} = 0 ] && [ $# -gt 4 ]; then why="the file $f has no CPU seconds on record to compare with"
   elif [ "$miss" = - ]; then why="the verdict is stabilise, and the build's reply names no cause of the file's failures: it ends with a line $STABLINE for each case it fixes"
   elif [ -n "$miss" ]; then why="the verdict is stabilise, and the build's reply names no cause for the flaky $([ "$(wc -l <<<"$miss")" = 1 ] && echo case || echo cases) $(paste -sd, <<<"$miss" | sed 's/,/, /g'): it ends with a line $STABLINE for each"
   elif sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) \
     && out=$({ git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } 2>&1 < /dev/null) && { [ ${#mrg[@]} = 0 ] || mb=$(mergecpu "$mwt" "${mrg[@]}") || { mb=fail; mbt=$(tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'); }; } \
+    && { [ $# != 4 ] || [ ${#mrg[@]} != 0 ] || mc=$(mergecpu "$mwt" "$f") || mc=fail; } \
     && out=$({ git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index; } 2>&1 < /dev/null); then
+    # A file kept whole is held to its run on main's code just above, under the same load (#1864); with no CPU seconds from it, to recentcpu()'s figure.
+    if [ $# = 4 ] && [ ${#mrg[@]} = 0 ]; then case $mc in fail) mw="its run on main's code in the same step failed" ;; '') mw="its run on main's code in the same step gave no CPU seconds" ;;
+      *) sm=$MAINSLACK before=$mc bw="its cost on main's code in the same step"; [ "$v" = stabilise ] || [ "$v" = merge ] || sm=0 ;; esac; fi
     # A split whose change removes the file runs the files it adds alone; a merge into the file, the test files it keeps.
     [ $# -gt 4 ] && [ ! -e "$mwt/$f" ] || run=("$f"); run+=("${@:5}"); [ ${#mrg[@]} = 0 ] || { run+=("${mi[@]}"); [ "$mb" = fail ] || before=$mb; }
     l=$(printf '%s, ' "${run[@]}"); l=${l%, }; who="the file $f"; [ ${#run[@]} = 1 ] || who="the files $l"
@@ -284,13 +280,17 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
         [ "$mb" != fail ] || tl=$mbt
       elif [ ${#mrg[@]} != 0 ]; then jq -en --argjson a "$after" --argjson b "$before" '$a <= $b' >/dev/null 2>&1 \
         || why="the merge costs more than the files apart: $l take $after CPU s with the change, over the $before CPU s that $ml took without it, run alone on main's code at $sha"
-      # A stabilise or merge card may leave the file as dear as its figure; any other must make it cheaper, or cost less
-      # than the slowest of the recent runs its issue lists (top, kept only then): one run varies that much (#1140).
+      elif [ -z "$before" ]; then why="the file $f has no CPU seconds on record to compare with, and $mw"
+      # Held to main's run (sm: a stabilise or merge card may cost up to MAINSLACK times it, 0: any other must cost less).
+      elif [ -n "$sm" ]; then jq -en --argjson a "$after" --argjson b "$before" --argjson s "$sm" 'if $s > 0 then $a <= $b * $s else $a < $b end' >/dev/null 2>&1 \
+        || why="the file costs $after CPU s with the change against $before CPU s on main in the same step, $([ "$sm" = 0 ] && echo "and the verdict $v asks for less" || echo "over the $sm times main's cost that the verdict $v allows")"
+      # Held to recentcpu()'s figure: a stabilise or merge card may leave the file as dear as it; any other must make it cheaper,
+      # or cost less than the slowest of the recent runs its issue lists (top, kept only then): one run varies that much (#1140).
       elif [ "$v" = stabilise ] || [ "$v" = merge ]; then jq -en --argjson a "$after" --argjson b "$before" '$a <= $b' >/dev/null 2>&1 \
-        || why="the file is dearer than $bw ($before CPU s), which the verdict $v does not allow: $after CPU s now"
+        || why="the file is dearer than $bw ($before CPU s), which the verdict $v does not allow: $after CPU s now${mw:+ ($mw)}"
       elif top=$(slowestrun "$3"); jq -en --argjson a "$after" --argjson b "$before" '$a < $b' >/dev/null 2>&1; then top=''
       elif [ -z "$top" ] || ! jq -en --argjson a "$after" --argjson t "$top" '$a < $t' >/dev/null 2>&1; then
-        why="the file is not faster than $bw ($before CPU s), as the verdict $v asks: $after CPU s now"; fi
+        why="the file is not faster than $bw ($before CPU s), as the verdict $v asks: $after CPU s now${mw:+ ($mw)}"; fi
     elif [ "$rc" != 0 ]; then why="the files of the split, $l, fail with the change (exit $rc)${oth:+; another test file the change selects fails too: $oth}"
     elif [ -z "$after" ]; then why="the run of the files of the split, $l, with the change gave no CPU seconds for each"
     else
@@ -310,7 +310,7 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
     elif [ $# = 4 ]; then
       printf 'This issue %s the test file %s (its verdict: %s), so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, %s passed in %s CPU s, %s %s, %s CPU s%s.\n' \
         "$(case $v in stabilise) echo stabilises ;; 'speed up') echo speeds up ;; *) echo optimizes ;; esac)" "$f" "$v" "$([ ${#run[@]} = 1 ] && echo it || echo "$l")" "$after" \
-        "$(if [ "$v" = stabilise ] || [ "$v" = merge ]; then echo not more than; elif [ -n "$top" ]; then echo not lower than; else echo lower than; fi)" "$bw" "$before" \
+        "$(if [ -n "$sm" ] && [ "$sm" != 0 ]; then echo "at most $sm times"; elif [ "$v" = stabilise ] || [ "$v" = merge ]; then echo not more than; elif [ -n "$top" ]; then echo not lower than; else echo lower than; fi)" "$bw" "$before" \
         "${top:+, but lower than the slowest of those runs, $top CPU s: inside their spread}"
     else printf 'This change splits the test file %s, so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, %s passed in %s CPU s summed (%s of %s is %s CPU s): %s.\n' "$f" "$l" "$after" \
       "$([ "$bw" = 'its median on record' ] && echo the median on record || echo the median of the recent runs)" "$f" "$before" "$(jq -r 'map("\(.file) \(.cpu) CPU s") | join(", ")' <<<"$cpus")"; fi
@@ -332,13 +332,13 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
 # on, as it is there, and the review is told the cases its runner named (testfails()) and asked to name, for each, the
 # test that still covers it, on a COVERED-BY line (the Tests page's, testspart(), for a delete). The test files a merge
 # modifies (into) run alone there without the change and with it (mergecpu(), lib/testlist.sh): they must pass both
-# times, and with it take at most what they took without it plus the file's figure (recentcpu()), else the check fails
-# naming why. Its bugproof line has speed: {file, before: the figure (a merge's: that limit) or null, after: null (a
-# merge's: into's CPU s with the change), fix: deleted (into: []) or merged, into}. First, the change must take the shape
+# times, and with it take at most what they took without it plus what the file took in its run alone there (else, when that run
+# fails or gives no CPU seconds, its figure, recentcpu()), else the check fails naming why. Its bugproof line has speed: {file,
+# before: the figure (a merge's: that limit) or null, after: null (a merge's: into's CPU s with the change), fix: deleted (into: []) or merged, into}. First, the change must take the shape
 # its issue's verdict asks (optverdict()); one that does not fails, with the reason in <worktree>.unfixed and a bugproof
 # line with result fail. Returns as speedproof() does.
 optproof() { # <card> <worktree> <issue json> <test file>
-  local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim=''
+  local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim='' t
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || { rm -f "$2.unfixed"; return 0; }
   mapfile -t add < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testpaths \
@@ -391,12 +391,12 @@ optproof() { # <card> <worktree> <issue json> <test file>
     # The run is of the file alone: every case its runner names is the file's.
     printf 'fail\t%s\n' "$f" > "$mwt.rerun"; tests "$mwt" test.fileCommand alone; rc=$?
     cs=$(testfails "$mwt.test" "$rc" 2>/dev/null | jq -r '[(.passcases + .okcases)[]?.cases[]?, .files[]?.cases[]?.name | select(. != "")] | unique[]' 2>/dev/null)
-    if [ ${#into[@]} != 0 ]; then # a merge
-      mb=$(mergecpu "$mwt" "${into[@]}") || mb=fail
+    if [ ${#into[@]} != 0 ]; then # a merge: the file's cost is that run's, under the load the files merged into run under, not a whole-suite median
+      [ "$rc" != 0 ] || ! t=$(timed "$mwt" 2>/dev/null | jq -er --arg f "$f" '.[$f].cpu | numbers' 2>/dev/null) || { before=$t; bw="its run alone on main's code"; }; mb=$(mergecpu "$mwt" "${into[@]}") || mb=fail
       ! git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index > /dev/null 2>&1 || ma=$(mergecpu "$mwt" "${into[@]}") || ma=fail
     fi
   fi
-  # They must pass, and cost with the change at most what they cost without it plus the removed file's figure.
+  # They must pass, and cost with the change at most what they cost without it plus the removed file's cost: its run above, else its figure.
   if [ ${#into[@]} = 0 ]; then :
   elif [ "$ma" = fail ] || [ "$mb" = fail ]; then why="the test files $f is merged into, ${into[*]}, fail $([ "$ma" = fail ] && echo with || echo without) the change, run alone on main's code at $sha"
   elif [ -z "$before" ]; then why="the test file $f has no CPU seconds on record to compare the files it is merged into with"

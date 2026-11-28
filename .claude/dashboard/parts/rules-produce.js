@@ -321,7 +321,7 @@
   function heldRow(x) {
     const h = S.ctx.h, li = h('li', 'rules-held-row'), t = `#${x.issue}`;
     li.dataset.issue = String(x.issue);
-    li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'rules-prio', prio(x)));
+    li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'rules-prio', prio(x)), ...[S.ctx.submitter(x.by)].filter(Boolean));
     x.holds.forEach((l) => li.append(S.ctx.chip(l, 'warn')));
     const m = moveOf(x.issue);
     if (m && !m.error) { li.classList.add('is-pending'); li.append(moveNote(m)); return li; }
@@ -340,6 +340,14 @@
     }
     return li;
   }
+  // The issues a collaborator or someone outside opened are read before they are queued: their Opened by group has
+  // Read and queue… in place of Queue all, which opens Needs you's walk-through on the group (the address's walk). The
+  // walk-through lists only the issues your hold holds (you), so a group that only labels hold keeps Queue all.
+  function readQueue(g) {
+    if (S.by !== 'opened' || (g.key !== 'outside' && g.key !== 'collaborator') || !g.items.some((x) => x.you)) return null;
+    return button('Read and queue…', 'btn-quiet', 'read-queue', `Read and queue the issues of ${g.name}, one at a time, in Needs you`,
+      () => { S.ctx.params({ walk: g.key }); S.ctx.goTo('needs'); });
+  }
   function group(g, searching) {
     const h = S.ctx.h, key = `${S.by}:${g.key}`, el = h('div', 'rules-group');
     el.dataset.group = g.key;
@@ -357,7 +365,7 @@
     // Queue all costs a build of each: its second click is the "Queue N" of the question it opens.
     const all = button('Queue all', 'btn-cost', 'queue-all', `Queue all ${g.items.length} of ${g.name}`, () => { S.asking = key; S.withLabels = false; draw(); });
     all.dataset.guard = 'spend';
-    head.append(tog, all);
+    head.append(tog, readQueue(g) || all);
     el.append(head);
 
     // Queue all asks once: the count, how many a label holds, and those are left out unless asked.
@@ -418,8 +426,8 @@
     el.append(h('h3', 'board-head', `${HELD} · ${all.length + heldCards().length}`));
     const tools = h('div', 'rules-held-tools');
     const search = h('input', 'field rules-search');
-    search.type = 'search'; search.placeholder = 'Search number or title'; search.dataset.act = 'held-search';
-    search.setAttribute('aria-label', 'Search the held issues by number or title');
+    search.type = 'search'; search.placeholder = 'Search number, title or @login'; search.dataset.act = 'held-search';
+    search.setAttribute('aria-label', 'Search the held issues by number, title or who opened them');
     search.value = S.search;
     search.addEventListener('input', () => {
       S.search = search.value;
@@ -441,13 +449,18 @@
   // ---- under them all: every open issue of the project, with its state, to filter, sort, pick and manage ----
   // The state is the snapshot's: on the belt (building), blocked, held by you (the record in force), held by a
   // label, skipped by a rule (or a standing rule), waiting on an open issue, waiting for the yes before its build,
-  // next up (the first NEXT in pick order), queued, or not picked. Filters, the sort and its direction are kept in the
+  // next up (the first NEXT in pick order), queued, or not picked. Each row says who opened it (Opened by). Filters
+  // (Opened by too), the sort and its direction are kept in the
   // address with the project. Hold, Queue (a release), Order first and Retry act on the picked rows and name their count; hold
   // and release go RELEASE_MAX issues a request, retry one, as the host takes them.
   const NEXT = 5;
   const STATES = [['next', 'Next up'], ['queued', 'Queued'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
     ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['landed', 'Landed, not pushed']];
-  const ISORTS = [['priority', 'Priority'], ['number', 'Number'], ['age', 'Age'], ['area', 'Area'], ['state', 'State']];
+  const ISORTS = [['priority', 'Priority'], ['number', 'Number'], ['age', 'Age'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
+  // Opened by (the snapshot's by.role): the filter's choices, and the sort's order (outside, collaborators, you, then
+  // one the snapshot does not say it of).
+  const IBY = [['', 'Opened by anyone'], ['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
+  const byRole = (x) => (x.by && IBY.some(([k]) => k && k === x.by.role) ? x.by.role : '');
   // The open issues' filters as the address holds them, with the Time and Date set in Customize (a time written in
   // the old form is drawn again), as one text (S.shown keeps the ones each panel shows).
   const filtersOf = (ctx) => JSON.stringify([...IFILTERS.map((k) => ctx.param(k) || ''), window.DASH_APP.form()]);
@@ -486,7 +499,8 @@
   function issueChoice() {
     const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'priority';
     const dir = p('idir') === 'asc' || p('idir') === 'desc' ? p('idir') : sort === 'age' ? 'desc' : 'asc';  // by age: the oldest first
-    return { q: p('iq') || '', state: p('istate') || '', pri: p('iprio') || '', area: p('iarea') || '', label: p('ilabel') || '', sort, dir };
+    const by = IBY.some(([k]) => k && k === p('iby')) ? p('iby') : '';
+    return { q: p('iq') || '', state: p('istate') || '', pri: p('iprio') || '', area: p('iarea') || '', label: p('ilabel') || '', by, sort, dir };
   }
   function shownIssues(all) {
     const v = issueChoice(), q = v.q.trim().toLowerCase().replace(/^#/, '');
@@ -496,11 +510,13 @@
       if (v.sort === 'number') return x.issue;
       if (v.sort === 'age') { const t = Date.parse(x.created || ''); return Number.isNaN(t) ? -Infinity : now - t; }
       if (v.sort === 'area') return x.areas[0] || '~';
+      if (v.sort === 'opened') { const r = byRole(x); return r ? IBY.findIndex(([k]) => k === r) : IBY.length; }
       return STATES.findIndex(([k]) => k === x.state);
     };
     const s = v.dir === 'desc' ? -1 : 1;
     return all.filter((x) => (!q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q))
-        && (!v.state || x.state === v.state) && (!v.pri || prio(x) === v.pri) && (!v.area || x.areas.includes(v.area)) && (!v.label || list(x.labels).includes(v.label)))
+        && (!v.state || x.state === v.state) && (!v.pri || prio(x) === v.pri) && (!v.area || x.areas.includes(v.area)) && (!v.label || list(x.labels).includes(v.label))
+        && (!v.by || byRole(x) === v.by))
       .map((x) => [x, key(x)]).sort((a, b) => (a[1] === b[1] ? a[0].issue - b[0].issue : a[1] < b[1] ? -s : s)).map((x) => x[0]);
   }
   // The pinned order with these issues first, ahead of the pins already there.
@@ -529,6 +545,10 @@
     const t0 = Date.parse(x.created || '');
     li.append(box, S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'rules-prio', prio(x)),
       h('span', 'board-from', x.areas.length ? x.areas.map(areaName).join(', ') : 'no area'));
+    // Opened by: the submitter chip, else a word that the snapshot does not say who opened it.
+    const who = h('span', 'board-from rules-by-col');
+    who.append(S.ctx.submitter(x.by) || 'opened by: not known');
+    li.append(who);
     list(x.labels).filter((l) => !isArea(l)).forEach((l) => li.append(S.ctx.chip(l, 'quiet')));
     // The age moves with the Board's clock (since), as a refresh that changes only readAt draws no row again.
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
@@ -542,7 +562,7 @@
     ({ RELEASE_MAX, DEPENDS_MAX, BY, HELD_P, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, say, run, send, guarded, button, HELD, held, unlisted, heldUnknown, groups, labelMark,
       matches, queueOne, queueAll, IFILTERS, lock, draw, relength } = shared);
-    return { produce, heldSection, STATES, ISORTS, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
+    return { produce, heldSection, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, issueRow };
   });
 })();

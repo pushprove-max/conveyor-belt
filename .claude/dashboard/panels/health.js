@@ -163,9 +163,10 @@ window.DASH_APP.panel({
       // The cases that failed and then passed in the last 7 days (conveyor/lib/flaky.sh: when run again, or on main in a
       // file the card did not change): how many on the row's line, and under "Show output" one row each (item): its
       // name, a chip of how many times, and the
-      // issue filed for it when there is one. A record from before the snapshot gave them has none.
+      // issue filed for it when there is one. A record from before the snapshot gave them has none. A case listed only as
+      // kept off by an older entry (count 0) is the Tests page's, not one of those 7 days.
       if (Array.isArray(r.flaky)) {
-        const cases = r.flaky.filter((f) => f && typeof f.case === 'string' && typeof f.count === 'number');
+        const cases = r.flaky.filter((f) => f && typeof f.case === 'string' && typeof f.count === 'number' && f.count > 0);
         if (cases.length) {
           const det = h('details', 'output'), list = h('ul', 'output-findings flaky-list');
           // A case is "<file>: <case>", or the file alone when the run named no case (conveyor/lib/testrun.sh notpassed).

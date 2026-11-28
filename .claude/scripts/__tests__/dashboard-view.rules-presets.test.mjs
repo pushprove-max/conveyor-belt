@@ -57,6 +57,26 @@ test('Presets: the preview lists the changes, a cleared box is skipped, and Appl
     "Undo puts this project's rules back in one action, of this apply alone (its time)");
 });
 
+// Bug this guards (review): a row cleared on one project's preview stays cleared on the next project's, and Also
+// apply to counts it as skipped there, but Apply and Copy the command sent only the skips of rules that change in the
+// project shown: Cards at once cleared on other-app (cap 6), then shown on sample (cap 1, the same as Solo's), was
+// applied to other-app.
+test('Presets: a row cleared on another project is skipped by Apply and the command for every project', async () => {
+  const w = boot({ query: '?tab=rules&project=other-app' });
+  deliver(w, data({ cap: 1 }));
+  const box = act(pv(w), 'preset-row-cap'); box.checked = false; box.dispatchEvent(new w.Event('change'));
+  pickProject(w, 'sample');
+  assert.equal(pv(w).querySelector('tbody tr[data-rule="cap"]'), null, 'sample is at cap 1 already: no Cards at once row');
+  assert.match(act(pv(w), 'preset-also-other-app').textContent, /other-app · 4 changes/, 'the count of other-app leaves out Cards at once');
+  act(pv(w), 'preset-also-other-app').click();
+  act(pv(w), 'preset-copy').click();
+  assert.equal(pv(w).closest('.panel').querySelector('.rules-note').textContent,'The command: conveyor.sh preset apply solo --version 1 --skip cap', 'the command skips Cards at once');
+  w.reply = wrote;
+  const ARGS = ['apply', 'solo', '--version', '1', '--skip', 'cap'];
+  assert.deepEqual(await sent(w, () => act(pv(w), 'preset-apply').click()), [
+    { action: 'preset', args: ARGS, repo: 'other-app' }, { action: 'preset', args: ARGS, repo: 'sample' }], 'other-app gets no Cards at once change');
+});
+
 // Bug this guards (review): a project picked while the other projects' writes were out took this project's write,
 // and the Board kept one last change for all projects, so the other project's apply had no Undo once this one's
 // write came. Each project keeps its own last change, with its own Undo.
@@ -114,6 +134,22 @@ test('Presets: a rule changed since the preset is marked on its row, and Put bac
     'Put back of the applied values, never an apply of the newer version');
 });
 
+// Bug this guards (review): a seat the preset set read back from the record as {model, effort, cli} (ctlread merges
+// the defaults first), while the preset holds {cli, model, effort}; the JSON text differs, so the bar said the builder
+// changed since, its row offered Put back, and Preview listed the equal seat as a change.
+test('Presets: a seat equal to the preset in another key order is no change', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const seat = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
+  const p = { ...SOLO, set: { cap: 2, model: seat } };
+  const d = data({ preset: { id: 'solo', version: 1, at: iso(T0), set: p.set, was: null }, solo: p });
+  d.panels.rules.data.control.model = { model: 'gpt-6.1-sol', effort: 'high', cli: 'codex' };
+  deliver(w, d);
+  const bar = rulesP(w).querySelector('.pre-bar');
+  assert.match(bar.textContent, /as the preset/, `bar for record seat ${JSON.stringify(d.panels.rules.data.control.model)} and preset seat ${JSON.stringify(seat)}`);
+  assert.equal(ruled(w).querySelector('[data-act^="preset-putback-"]'), null, 'no Put back for an equal seat');
+  assert.deepEqual(Array.from(pv(w).querySelectorAll('.rules-stat .rules-big'), (x) => x.textContent).slice(0, 2), ['0', '2'], 'Preview: no change, cap and the builder already the same');
+});
+
 // Bug this guards (review): the editor could not set a value the Rules tab sets: Cards at once 3 (fixed choices in
 // place of the stepper) or a combined run at a UTC time of day.
 test('Presets: the editor steps Cards at once and takes a combined run at a UTC time', async () => {
@@ -134,15 +170,19 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
 
 // Bug this guards (review): Save the changes took this project's value of every rule of the preset, so a rule set in
 // a newer version (cap 4) went back to the value applied (cap 2), though the project changed only Push on landing.
+// Also (review): a seat reset to Default since (reviewer null) was left out, so the new version kept the old reviewer.
 test('Presets: Save the changes keeps the newest version and adds only the rules this project changed', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
-  const d = data({ preset: { id: 'night-shift', version: 1, at: iso(T0), set: { cap: 2, rules: { push: false } }, was: null } });
-  d.panels.rules.data.presets.presets[1] = { ...NIGHT, version: 2, set: { cap: 4, rules: { push: false } } };
+  const rv = { cli: 'codex', model: 'gpt-6-astra', effort: 'high' };
+  const d = data({ preset: { id: 'night-shift', version: 1, at: iso(T0), set: { cap: 2, reviewer: rv, rules: { push: false } }, was: null } });
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, version: 2, set: { cap: 4, reviewer: rv, rules: { push: false } } };
   d.panels.rules.data.control.rules.push = true;
+  d.panels.rules.data.control.reviewer = null;
   deliver(w, d);
   const out = await sent(w, () => act(rulesP(w).querySelector('.pre-bar'), 'preset-save-changes').click());
   assert.deepEqual(out[0].args.slice(0, 4), ['save', 'Night shift', '--id', 'night-shift']);
-  assert.deepEqual(JSON.parse(out[0].args[5]), { cap: 4, rules: { push: true } }, "version 2's cap 4 with this project's push on");
+  assert.deepEqual(JSON.parse(out[0].args[5]), { cap: 4, reviewer: null, rules: { push: true } },
+    "version 2's cap 4 with this project's push on and its reviewer reset to Default");
 });
 
 // Bug this guards (review): the editor's seat was a CLI list of every program, the one that cannot run that seat too,
@@ -213,4 +253,21 @@ test('Presets: Delete of your preset asks first; Presets on this machine shows e
   assert.match(ed.textContent, /used by other-app/);
   assert.deepEqual(await sent(w, () => act(ed, 'preset-delete').click()), [], 'the first click only asks');
   assert.deepEqual(await sent(w, () => act(ed, 'preset-delete').click()), [{ action: 'preset', args: ['delete', 'night-shift'], repo: 'sample' }]);
+});
+
+// Bug this guards (review): Change preset on another project's row only added that project to Also apply to and left
+// the preview on the project on screen, so Apply wrote that project and then the project on screen too, though the
+// row named the other one alone. The row's press puts its project on screen: the preview and Apply are its own.
+test("Presets: Change preset on another project's row previews and applies to that project alone", async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data();
+  d.panels.rules.data.others['other-app'].control.cap = 4; // as Night shift: the row offers Change preset
+  deliver(w, d);
+  act(panel(w, 'rules-preset-projects'), 'preset-change-other-app').click();
+  await settle();
+  act(panel(w, 'rules-presets'), 'preset-preview-solo').click();
+  assert.match(act(pv(w), 'preset-apply').textContent, /to other-app$/, 'the preview after the press on the other-app row targets other-app');
+  w.reply = wrote;
+  assert.deepEqual((await sent(w, () => act(pv(w), 'preset-apply').click())).map((b) => b.repo), ['other-app'],
+    'Apply after Change preset on the other-app row (sample on screen before) writes other-app alone, not sample');
 });

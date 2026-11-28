@@ -33,8 +33,19 @@ t_rfrepo() {
   local out
   out=$(rfeng 'MAIN=$(cd "$SRC/.." && pwd -P) PACK=$MAIN/.conveyor/project.json; runnerfiles | paste -sd " " -') \
     || fail "runnerfiles() failed on this repository's pack: $out"
-  [ "$out" = '.claude/scripts/__tests__/dashboard-server.test.sh .conveyor/lint-shell.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/test-changed-map.test.sh .conveyor/test-changed.sh .conveyor/test-full.sh .conveyor/test-lint.sh conveyor/conveyor.sh conveyor/conveyor.test.sh conveyor/foreman/foreman-projects.test.sh conveyor/jq/linkslive.jq conveyor/jq/ranlines.jq conveyor/lib/pick.sh conveyor/unit/unit.sh' ] \
+  [ "$out" = '.conveyor/lint-shell.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/test-changed.sh .conveyor/test-full.sh .conveyor/test-lint.sh conveyor/conveyor.sh conveyor/conveyor.test.sh conveyor/jq/linkslive.jq conveyor/jq/ranlines.jq conveyor/unit/unit.sh' ] \
     || fail "this repository's pack (.conveyor/project.json) gave another runner list: $out"
+}
+
+# Bug it catches (#1872): a test file that a runner script names taken for a runner, so no card's test run could run
+# it ("the test runner, not a test"): ci/run.sh names t/a.test.sh, which is a test, and is not read either (the
+# tools/x.sh it runs is no runner); a test file a pack command names itself (w.test.sh) stays a runner.
+t_rftestnamed() {
+  setup '[]'
+  rffiles ci/run.sh 'bash t/a.test.sh' t/a.test.sh 'bash tools/x.sh' tools/x.sh x w.test.sh x
+  local c='bash ci/run.sh && bash w.test.sh' out
+  out=$(rflist "$c")
+  [ "$out" = 'ci/run.sh w.test.sh' ] || fail "the command $c, whose ci/run.sh runs the test file t/a.test.sh, gave another runner list: $out"
 }
 
 # Bug it catches: a command alone losing a word the loop counted: every word that names a tracked file is a runner,

@@ -77,6 +77,9 @@
     "conveyor/tests/portauto.test.sh",
     "conveyor/tests/portfix.test.sh"
   ],
+  "conveyor/tests/landas.test.sh": [
+    "conveyor/tests/mergeclose.test.sh"
+  ],
   "conveyor/tests/mainred.test.sh": [
     "conveyor/tests/mainredproof.test.sh"
   ],

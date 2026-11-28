@@ -34,9 +34,11 @@ lane names its lane and its kind on its picked line.
 
 A review that fails (it ends with no clear verdict, reports no token usage, or its run fails), and a review that
 `conveyor.sh control stop` stops before its usage can be read, keeps its files in the card's folder under `kept/` in
-the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review also
-`<card>.review.session`. A later review of the same card gets `<card>.review-2.events` and so on. The reason on the
-card's line ends with the name of the events file: "its events are kept in <name>".
+the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review that reports no token usage
+or whose run fails also `<card>.review.session` (a review that ends with no clear verdict, or is stopped, keeps no
+session file, and nor does a Codex run that fails before it starts a session, such as one that rejects its settings). A later review of the same card gets
+`<card>.review-2.events` and so on. The reason on the card's line ends with the name of the events file: "its events
+are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
 `conveyor.sh control judge on|off`, `conveyor.sh control judge always [<kind>...]`,
 `conveyor.sh control judge rare <level>...|none` and
@@ -208,13 +210,16 @@ goes turn after turn. Each turn calls these functions in this order:
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
-  `.claude/hooks/`, `.claude/scripts/decision.sh` or a `.claude/scripts/dashboard_limit*.py` file. The files in
+  `.claude/hooks/`, the `bin/ast-grep` and `bin/cb-ast` wrappers, `.claude/scripts/decision.sh` or a
+  `.claude/scripts/dashboard_limit*.py` file. The files in
   `conveyor/tests/`, `conveyor/state/` and `.claude/hooks/__tests__/`, the `*.test.sh` files, the test pack's
   `conveyor/lib/test-*.md` files and `conveyor/README.md` are not engine code. After a commit that changes no engine code, the loop goes on picking with no restart and says
   so.
 - `turnask` gets what the pick reads: the open issues, the urgent and main-red cards, and the blocked cards whose
   issue is closed.
-- `turnpick` picks an issue and starts its card. The turn then ends, and the next turn starts.
+- `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, up to 3 cards in
+  one turn. Each further pick reads the cap again from the control record, stops while a session's API-side error is
+  fresh, and makes every check the first pick made. The turn then ends, and the next turn starts.
 
 A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
@@ -224,8 +229,8 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
-push must also close or check that issue. With Land as `pr`, the pull request that holds the card's commit must
-also be merged. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
+push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
+must also be merged, whatever Land as is set to now. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
 start from its kept work.
 Before the pick, the turn moves the lines of these older cards to `archive/`
 in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
@@ -273,7 +278,11 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. One scope rule holds at every level, P0 to P3: a finding is accepted
+follow-up depth cap, as it files no follow-up, and for a docs sweep card whose review holds a `docs drift` finding
+on a line that the card changed (the finding's first `file:line`). This does not occur if another reason ends the loop at that review: `max-reviews` at
+its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. Such a finding is the one finding that
+blocks a card: if it is still open after the last review, the card blocks, and no follow-up and no docs list entry is
+filed for it. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
@@ -281,8 +290,8 @@ on main, and the reason says which, and why. "Rare case" is no reason to decline
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
-and otherwise makes a NO-GO, goes to the fix round and, still open after the last
-review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
+and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round,
+unless the card is at the follow-up depth cap and the review is not its last: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). Off, it becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
@@ -326,7 +335,7 @@ the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals ba
 card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
 with that card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
-list, and `release-prep` runs it for each area with entries before the suite. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
+list. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
 it lands gives its entries back, and `retry` of it takes them again, or is refused when another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
@@ -346,10 +355,10 @@ family as the reviewer. `conveyor.sh control judge default` leaves it to the fir
 reviewer's that the pack's `models.allowed` lists for the review (Claude Code or OpenCode for a Codex reviewer, and
 so on), at medium effort. The Board's Judge row offers every installed CLI, says "same family as the reviewer" when
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
-or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or named by two lines, is accepted. The judge's line then keeps the last 2,000 characters of the answer and the number of findings decided.
+or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or named by two lines, is accepted. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
 line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and its result is `ok`,
-or `failed` with `reason`, the text of why. A sum of `usage` by step or by model holds the judge's tokens under step `judge`.
+or `failed` with `reason`, the text of why. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
 The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
 leave no `judge` line.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
@@ -576,6 +585,7 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/failat.sh`: where a test failed, read from the stack traces in its output.
 - `lib/loadfactor.sh`: the load factor that a run's time limits grow by.
 - `lib/fileeach.sh`: the run of a card's test files, each alone, side by side on the test slots.
+- `lib/cardlist.sh`: the list of the test files and cases that a card's run is given.
 
 While a card's tests run, the card shows how many test cases have run. A test command gives the count when it
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in
@@ -626,7 +636,9 @@ earlier review has the run. A pass writes a `pass` line with
 on as after a failed Test step. The failed cases run on main. When each one also fails there, the card waits for
 main. When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
-again. Otherwise a test fix session starts, with the same limit of fix rounds. After the fix, the tests run again
+again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
+again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
+limit of fix rounds. After the fix, the tests run again
 before the review. When main is red after a wait, the tests do not run again, and the review starts. This is also
 true when main becomes red while the card waits for a test slot. A wait in this
 run has its `start` lines marked `before: "review"` too.
@@ -680,10 +692,9 @@ A test step whose run gives no result proves nothing. This is a run that a signa
 stopped or restarted), a run whose time ran out with no test file running, or a run that wrote logs in
 `CONVEYOR_TEST_LOG` that name no test (no `TESTRUN`, `== ` or `-- ` line). It is also a failed run that logged no
 test file and whose output names no failing case, so its only failure is the test command itself. It is also a failed
-run that logged the line `TESTRUN host<TAB><file><TAB><why>`, where each file that the logs give as `-- FAIL` or
-`-- timeout` has such a line: the runner did not start that file because of a problem of the host, such as no room in
-the temp space, so no test failed. The reason is the first such why. When another file of the run failed, the run
-has a result, but a file with such a line is not a failed file, so it does not run on main. A card's run that
+run that logged the line `TESTRUN host<TAB><file><TAB><why>`, also when another file of the run failed: the runner
+did not start that file because of a problem of the host, such as no room in the temp space, so the run is not whole.
+The reason is the first such why. A card's run that
 passes is also a run with no result when its list names cases of a file, the file's runner writes case records (see
 below), and no record is of that file: the filter ran no case. Nothing of a run with no result goes to main, to
 `mainred.json`, to a wait for main or to a fix session. The step's `test` line has the reason `no result: <why>`, and
@@ -727,7 +738,9 @@ failure gets a verdict:
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes in each of its runs on main, and only while main is still the commit of those runs. A card that keeps
-  a reviewed change from a rebuild after a landing conflict does not close this way. Otherwise it is blocked, and the reason gives the result on main. An
+  a reviewed change from a rebuild after a landing conflict does not close this way. Otherwise it is blocked, and the reason gives the result on main.
+  A card blocked this way closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
+  its cases, so it leaves Needs you with no step from you. An
   `ALREADY-DONE` line in the session's reply does not change this.
   The Board shows it titled "Main is red: <cases>"; its commit names the cases and main's
   commit. In place of an issue number, the Board, `foreman status` and the Foreman's wakes name it
@@ -754,9 +767,11 @@ failure gets a verdict:
   list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card does not wait for main. When each case it fails is held by another open entry of the main-red record, and
-  none is a case that it fixes, it goes on as if it passed (`redelse()`): the other entries' fix cards fix those cases.
-  Otherwise its failure goes to a fix round. A card that
+  fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
+  none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
+  the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
+  main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
+  on to land. When it fails, its failure goes to a fix round, or the card blocks when it has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
   no test run, its own or a batch's: it waits in the same way, with the same live record, until main is at a commit
   the record holds no such entry for. It is then fitted onto main as it is now, and its tests start. A pass it holds
@@ -942,17 +957,22 @@ It uses three rules, in this order:
    condition line (`if`, `elif`, `while`, `until`, `case`, or a line that ends in `&& {` or `|| {`) that more than
    50 cases ran runs only the cases that ran the code it guards (the rule `branch`). When no case ran that code, it
    runs the cases that ran the line. When main changed the function after the map was made, or the map has no line
-   data for it, the change runs the cases that ran the function.
+   data for it, the change runs the cases that ran the function; when main changed it, the callers rule (2)
+   runs too, unless that rule cannot read the function's callers: then the cases that ran the function run alone.
+   A function that the change adds counts as the functions of its file that call it (up to 3 calls away), and runs
+   the cases that ran them.
 2. The callers: the test files that name a changed function or a function that calls it. When one of these
    functions is in a command script (`conveyor/commands/`), the tests that run that command also run. This rule
-   applies when the map does not have the function, or when there is no map. It applies however many functions call
-   the changed one.
+   applies when there is no map, when the map does not have the function (for an added function: when no function
+   that calls it is in the map), and, with rule 1, when main changed the function after the map was made. It applies
+   however many functions call the changed one.
 3. The area: every case file of the file's area in `.conveyor/engine-areas.json`. This rule applies when the change
    is outside every function, and when a changed function runs at start-up.
 
 The output has one `coverage map rule:` line for each changed function. The line names the rule that picked its tests.
 A change to texts, comments or blank lines alone has no such line. A change to texts runs the tests that hold those
-texts. A change to comments or blank lines alone runs only the parse check of the file.
+texts. A change to a text of under 6 characters, or to a file whose texts Conveyor cannot read, is picked as a change
+to code is, so it has such a line. A change to comments or blank lines alone runs only the parse check of the file.
 
 ### When a full test run is allowed
 
@@ -1101,7 +1121,8 @@ the commit that the run was on, in `testpasses.tsv` in the state folder (the las
 run, whether a path is a file, a folder or not there, and, for a symbolic link, the path that the link names. A later test run of any card, or the whole test on
 main, keeps off a file whose hash in its worktree matches a kept one: its list gets a `pass<TAB><file>` and an
 `off<TAB><file>` line (unless the list names failed cases of it). The run's log says so with
-`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. When a card's
+`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. A card's log names
+only the files on the card's own test list: a file kept off that the card did not select gets no such line. When a card's
 tests run again after main moved, a test file that read a file that main changed runs again, and the cache keeps off
 each test file whose inputs did not change. A file with
 no `TESTRUN inputs` line is never kept off in this way.
@@ -1428,7 +1449,7 @@ names another writer gets its own fix session. A refusal that a fix session alre
 cannot run, blocks the card with a reason that starts `contract:`. With batches on, a card that waits to land runs the same check
 after its lint (`contractwait`, in `settle()`): a refusal removes its `<worktree>.ready`, so no batch takes it, and its
 landing gate deals with it at its turn. `landone()` (`lib/claim.sh`) runs the check again on each commit it is about to
-land, from the commit before it: in a batch, that is the commit of the card before it. A refusal there, or a check that
+land, over the ranges a push of that commit can check (below). A refusal there, or a check that
 cannot run, lands nothing and removes the card's `<worktree>.ready`, and `cardland()` sends the card back to its landing
 gate; the same refusal at its next landing (`cland`) blocks it. Each check (`contractrange`) reads every range a push of
 the range's tip can check: from the checker's `--base-only <tip>` answer, and from its `--base-only <tip> <from>`
@@ -1464,9 +1485,11 @@ run (its batch's) loses none; a batch's run counts as the card's that ran it. Fr
 `conveyor.sh flaky add <case> <source> <note>` adds one entry with its source and note: a nightly whole test adds a
 case that failed in the full run and passed alone. `conveyor.sh flaky off <case> <source> <note>` adds the entry the
 same way and files no issue for it (the Board's Keep a case off, which files none); a later entry from a card still
-counts it. A call with no case name or no source adds nothing and exits 2.
+counts it. A call with no case name or no source adds nothing and exits 2. `conveyor.sh flaky closed <issue>` keeps
+the time the issue closed for each case it was filed for, so the snapshot's `off` agrees with card test steps (the
+Board's Put back runs it after it closes the issue).
 A push whose pre-push hook failed naming test files that each pass alone adds one entry for each whole file, its
-source `push <commit>`, and files one held issue for them, or opens again the issue of a file that is flaky again
+source `push <commit>`, and files one issue for them (held only when the control record's rule `rules.flakyheld` is on), or opens again the issue of a file that is flaky again, or adds a comment to the issue of a file when that issue is still open
 ([docs/cards.md](../docs/cards.md#push)).
 Entries older than 30 days are dropped.
 
@@ -1487,8 +1510,8 @@ made after it closed count, and the next entry that meets the rule with them fil
 
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case
 printed `ok`); a case that failed again, or did not run, adds none from that run. A case that the card gets to fix
-(it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (its file
-passed, or the case printed `ok`) and is in a file the card's change does not add, edit, rename or delete. A later fix
+(it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
+printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A later fix
 round of the same card adds no second entry.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue
@@ -1499,12 +1522,16 @@ its issue is filed, so the next cards still run the case and can add their entri
 `off<TAB><file><TAB><case>` line, unless a `fail` line names the case), so the command does not run it. An `ok` line
 alone is also a case that passed in a run killed part-way, which a `changed` or `main` line that selects it runs
 again; an `off` case stays off even then (a test file that cannot run in part runs whole); the full test suite and the whole test on main are given no such list and run it. A whole file
-the record names, such as a shell test file with no cases, is kept off the same way only while an issue filed for it
-is open: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
-file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with entries in the last seven days, each with
-its count, the issue filed for it and `off` (true when card test steps keep it off; false when its issue is closed,
-as Put back then has no issue to close); the Board's Health panel draws
-them all as its "Flaky tests" line, and the Tests page says "Kept off as flaky" only for a case with `off` true.
+the record names, such as a shell test file with no cases, is kept off the same way only while the last issue filed for it
+is open, or Conveyor cannot read its state: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
+file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with
+entries in the last seven days, and the cases that card test steps keep off by an older entry. Each has its count (its
+entries in those seven days), the issue filed for it, `closed` (true when that issue is closed) and `off` (true when
+card test steps keep it off, also when you use Keep a case off after its issue is closed). Each card test step keeps
+the closing time it reads, so `off` changes after the issue is closed again on GitHub. The Board's Health panel draws
+the cases with entries in the last seven days as its "Flaky tests" line, and the Tests page says "Kept off as flaky"
+only for a case with `off` true. When
+its issue is closed, Put back is turned off, as there is no open issue to close.
 
 ## Bug cards: the new tests fail without the fix
 
@@ -1567,15 +1594,18 @@ test file", as the Board's Tests page files it (`conveyor.sh testissue`). The fi
 the title's next word. Such a change keeps what the file tests, so its tests pass on main's code, and no test must fail
 there. The file runs alone, with the change, on a test slot, through the pack's `test.fileCommand`. When that command
 also runs other test files, a failure of one of them is named as another test file the change selects, apart from the
-file's own failure. The file must pass, and its CPU
-seconds must be lower than the median of its recent runs: the runs on the issue's "Last runs, newest first" line, as
+file's own failure. Before the change is applied, the file runs alone in the same way on main's code, in the same
+step, so both runs have the same load. The file must pass, and its CPU seconds with the change must be lower than on
+main's code. When they are not, the card is blocked with "the file costs <after> CPU s with the change against
+<before> CPU s on main in the same step", with no review. When the run on main's code fails or gives no CPU seconds,
+the file is held to the median of its recent runs: the runs on the issue's "Last runs, newest first" line, as
 the Tests page writes it. The Tests page writes `none` on that line when the file has no runs, and `— CPU s` for a
 run with a clock time only. When the issue has no such line, or the line gives no CPU seconds, the check uses the
 file's median on record. This is the median the Tests page shows. One run of a file can take much more or less time
 than the last, so a run that is lower than the slowest of the runs on the "Last runs" line passes too. The card's `bugproof` line (result `ok` or `fail`) names the file and both numbers: `speed: {file, before,
 after}`. When the file is not faster, and not lower than the slowest of those runs, the card
 is blocked with "the file is not faster than <the median of its recent runs, or its median on record> (<before> CPU
-s), as the verdict speed up asks: <after> CPU s now", with no review. When the file
+s), as the verdict speed up asks: <after> CPU s now (<why the run on main's code gave no figure>)", with no review. When the file
 fails, has no CPU seconds on record, or its run gives none, the card is blocked too, with the reason. The review is
 shown the result.
 
@@ -1586,12 +1616,12 @@ issue: the line "The judge's verdict (...): <verdict>." that the Tests page writ
 issue with no verdict can take any of the changes below, each checked as the list after them says. The change must do
 what the verdict asks, else the card is blocked with a reason that names the verdict:
 
-- speed up: the change keeps the file and adds or removes no other test file, and the file must cost less than its recent runs (or less than the slowest of them).
-- keep: the change keeps the file and adds or removes no other test file, and the file must cost less than its recent runs (or less than the slowest of them).
+- speed up: the change keeps the file and adds or removes no other test file, and the file must cost less than on main's code in the same step.
+- keep: the change keeps the file and adds or removes no other test file, and the file must cost less than on main's code in the same step.
 - stabilise: the change keeps the file and adds or removes no other test file. The build's reply ends with one line
   `STABILISED: <case> | <its cause> | <how the change removes it>` for each case that the issue names on a `CAUSE:`
   line, or at least one line when the issue names none. A case with no line blocks the card before the run. The file
-  must cost no more than its recent runs. The review gets the lines and checks each one against the code. When a fix's
+  must cost at most 1.10 times its cost on main's code in the same step. The review gets the lines and checks each one against the code. When a fix's
   reply gives a line for a case again, that line replaces the build's line for the case.
 - split: the change changes or removes the file and adds test files.
 - merge: the change removes the file and changes another test file, or changes the file and removes another test
@@ -1601,8 +1631,10 @@ what the verdict asks, else the card is blocked with a reason that names the ver
 
 Then the check depends on what the change does:
 
-- The change keeps the file and adds no test file: the check is the speed-up check above (for stabilise, the file may
-  cost as much as its figure; for a merge, the limit is the one given for merge above).
+- The change keeps the file and adds no test file: the check is the speed-up check above, with main's cost of the file
+  in the same step (for stabilise, and for a merge that removes no test file, the file may cost up to 1.10 times its
+  cost on main's code, or as much as its recent runs when that run gives no CPU seconds; for a merge that removes test
+  files, the limit is the one given for merge above).
 - The change adds test files (a split): the new files run alone, with the change, on a test slot, and so does the rest
   of the old file when the change keeps it. When the command also runs other test files, a failure of one of them is
   named as another test file the change selects. They must pass. Their CPU
@@ -1987,8 +2019,8 @@ Only when the merge leaves a conflict that the fast resolver does not fit (an ea
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the
 change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand. Its
-push checks run first on the new change (`docstested()`): a failure takes the card out of any batch, and its landing
-gate blocks it at its turn. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
+push checks run first on the new change (`docstested()`): a failure takes the card out of any batch, and at its turn
+its landing gate runs them again and blocks it if they fail again. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
 before it lands. Landing is one card, or one batch of cards (below), at a time.
 
 After any merge at landing (a clean three-way merge, a union merge, the session that brings a card onto main, or the
@@ -2039,7 +2071,8 @@ What this gives up: two changes that each passed alone can fail together in a ca
 whole test on main is the net. Green, main gets one commit per card, each with its own message and trailers, in one
 move, and one push carries them; each card's landed line is its own, with `batch` naming the batch's cards. Red, the
 batch is split, halves then single cards, until the card that breaks it is found: the others land, and that card goes
-to its fix with that run's output, as when its own tests fail. Each run is of the pack's lint commands on the change of
+to its fix with that run's output, as when its own tests fail. When the run of that card gives no result, it goes to
+no fix: its Test step runs again, and its test line says why the run gave no result; the third such run in a row blocks the card. Each run is of the pack's lint commands on the change of
 the cards in it, then the product checks, then the tests; a lint finding, a lint execution error and a check that fails
 are red runs. A missing lint tool lets the run go on. The card that the split finds for its lint gets no test failure
 and no test fix: it leaves the batch, and it is not ready. The others land. The card is then fitted onto main as they

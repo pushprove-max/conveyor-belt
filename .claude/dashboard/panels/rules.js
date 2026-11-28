@@ -18,8 +18,8 @@
 // Off; parts/rules-suite.js), Reserved cores (shown, not
 // set here: the machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep
 // cores; with "Test limits are on the Tests page.", #520). Picking: Build issues (P0, P1, P2, P3, Follow-ups), Never
-// build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), New
-// issues start in (Queue or Held), Dependency guard (On or Off; drawn disabled, "needs a newer engine", for a project
+// build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your
+// issues start in and Collaborators' issues start in (Queue or Held), Outside issues (Held), Dependency guard (On or Off; drawn disabled, "needs a newer engine", for a project
 // whose control record has no depGuard), Split large issues (Off, Shadow or On; disabled the same way for a record with
 // no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit), Pick settings (Off, Shadow or On; disabled the same way for a record with no rules.pick; and each
 // seat's allowed models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick), Self-heals
@@ -79,9 +79,9 @@
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and a modal in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
-// the default); Next sets each rule of its step not set yet to its default; Later (or Escape) shuts it for this visit;
-// Finish sends `onboarded` with the keys confirmed, those confirmed before too. A record with no onboarded key (an
-// older engine, which cannot save it) is never asked.
+// the default); Next sets each rule of its step not set yet to its default, or to the value Copy from a project shows
+// (onbCopy, rules-setup.js); Later (or Escape) shuts it for this visit; Finish sends `onboarded` with the keys
+// confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
 // modelSettings, areaPrefix, packPick, limit, held, queue (each with areas), skipped, waits, cards, issuesError, building, onBelt, beltSteps, splitting,
 // blocked, forecast, prices, standing, open (with issues: every open issue), repos, others}.
@@ -108,7 +108,7 @@
   const SETS = [
     ['models', 'Models', 'Three seats for each card.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
     ['capacity', 'Capacity', 'Build slots and machine limits.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores']],
-    ['picking', 'Picking', 'Choose which issues enter the belt.', ['build', 'never', 'start', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'cardusd', 'issueusd']],
+    ['picking', 'Picking', 'Choose which issues enter the belt.', ['build', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'cardusd', 'issueusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],
     ['order', 'Issue order', 'Inspect held issues and set the order of pinned work.', ['held', 'order']],
@@ -125,24 +125,24 @@
   const DRAFT_KEY = 'conveyor-board-rules-drafts';  // the roles picked here and not yet saved, by project, in this browser
   const ROLES = ['builder', 'reviewer', 'judge'];
   const OTHER = '*other';  // the model list's Other…: a name it does not list, typed in (no model starts with *: MODEL)
-  const BY = [['area', 'Area'], ['priority', 'Priority'], ['label', 'Label']];
+  const BY = [['opened', 'Opened by'], ['area', 'Area'], ['priority', 'Priority'], ['label', 'Label']];
   // The part, and the ids of the tab's panels drawn from it (PANELS): Rules is the part's own id.
   const PART = 'rules', HELD_P = `${PART}-held`;
   const S = { d: null, ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, read: null, turned: false, refused: null,
-    kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, busy: false, area: '', kind: '', keep: null, search: '', by: 'area',
+    kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, busy: false, area: '', kind: '', keep: null, search: '', by: 'opened',
     open: new Set(), armed: null, unarm: null, asking: null, withLabels: false, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
     ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null, probe: false };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
-  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js).
+  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
   // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
   // out, the rule whose change is out; step, the step shown; back, the focus before it opened; act, the control of the
-  // box focused last, focused again when a redraw replaced it.
+  // box focused last, focused again when a redraw replaced it; from, the project picked under Copy from a project; plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, back: null, act: null };
+  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, back: null, act: null, from: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
@@ -227,7 +227,7 @@
     }
     if (action === 'account') return ['account', typeof c.account === 'string' && c.account ? [c.account] : []];
     if (action === 'review-account') return ['review-account', typeof c.reviewAccount === 'string' && c.reviewAccount ? [c.reviewAccount] : []];
-    if (action === 'start') return ['start', [c.start === 'held' ? 'held' : 'queue']];
+    if (action === 'start') return a[0] === 'collaborator' ? ['start', ['collaborator', c.startCollaborator === 'queue' ? 'queue' : 'held']] : ['start', [c.start === 'held' ? 'held' : 'queue']];
     if (action === 'push-check') return ['push-check', [typeof c.pushCheck === 'boolean' ? (c.pushCheck ? 'on' : 'off') : 'default']];
     if (action === 'dep-guard') return ['dep-guard', [c.depGuard === false ? 'off' : 'on']];
     return null;
@@ -283,8 +283,9 @@
     const where = S.from, tell = (text, u) => say(text, u, where);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
+    // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
     const rule = where === ONB ? OB.rule : null;
-    if (where === ONB) undo = null;
+    if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     OB.out = rule;
     S.busy = true; S.refused = null; draw();
     tell('Sending…');
@@ -392,7 +393,7 @@
   // Their name everywhere on this tab: the two of the Board's four "not being built" states they are (the other two,
   // Skipped by a rule and Waiting on another card, are counted apart).
   const HELD = 'Held by you or a label';
-  const IFILTERS = ['iq', 'istate', 'iprio', 'iarea', 'ilabel', 'isort', 'idir'];
+  const IFILTERS = ['iq', 'istate', 'iprio', 'iarea', 'ilabel', 'iby', 'isort', 'idir'];
   function issuesSection() {
     const h = S.ctx.h, el = h('section', 'rules-issues'), all = openIssues();
     el.id = 'rules-issues';
@@ -427,7 +428,7 @@
       sel('istate', 'Filter the open issues by state', [['', 'Any state']].concat(STATES), v.state),
       sel('iprio', 'Filter the open issues by priority', [['', 'Any priority'], ['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3']], v.pri),
       sel('iarea', 'Filter the open issues by area', [['', 'Any area']].concat(areas.map((a) => [a, areaName(a)])), v.area),
-      sel('ilabel', 'Filter the open issues by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label),
+      sel('ilabel', 'Filter the open issues by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label), sel('iby', 'Filter the open issues by who opened them', IBY, v.by),
       sel('isort', 'Sort the open issues by', ISORTS, v.sort),
       sel('idir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
     el.append(tools);
@@ -515,7 +516,7 @@
     foot.append(h('span', 'onboard-count'), button('Later', 'btn-quiet', 'onboard-later', 'Later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => { OB.step -= 1; onbDraw(); onbFocusStep(); }),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
-    dlg.append(title, h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
+    dlg.append(title, h('label', 'onboard-copy'), h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
     OB.box.append(dlg);
     OB.box.hidden = true;
     document.body.append(OB.box);
@@ -535,8 +536,8 @@
     // The control focused last, focused again when a redraw replaced it (onbDraw).
     dlg.tabIndex = -1;
     dlg.addEventListener('focusin', (e) => { if (e.target.dataset && e.target.dataset.act) OB.act = e.target.dataset.act; });
-    // A click on the choice shown selected of a rule not yet set, its default, sends the default: the Rules tab's
-    // control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
+    // A click on the choice shown selected of a rule not yet set, its default (or the value copied from a project),
+    // sends that value: the Rules tab's control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
     // default too, rather than turning that choice off: once the rule is set, a click toggles it as on the Rules tab.
     // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out. Nor is a kind picked in the Lanes tray a choice: pressed, it waits for a lane, and a click drops the pick.
     const body = dlg.querySelector('.onboard-body');
@@ -668,9 +669,9 @@
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
-    held, rules, index, produce, heldSection, STATES, ISORTS, filtersOf, openIssues, issueChoice, shownIssues,
+    held, rules, index, produce, heldSection, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard,
+    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
     presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
   const book = () => !!(S.d && S.d.presets && typeof S.d.presets === 'object');
 

@@ -262,12 +262,11 @@ leave out, such as `vendor`. On a limit, setup writes:
   out is an `:(exclude)<folder>/*` pathspec of the entry, so no file under it is read.
 - The exempt file `.conveyor/size-exempt.txt`. It names each file that the entry reads and that is over the limit now,
   so the limit stops only what grows past it. A file in a folder that you left out is not named. A line that the file
-  already has stays. At the end of each run, setup also names the pack and the exempt file, when the entry reads them
-  and they are over the limit by then. Setup commits the file with the pack, when you say yes to committing it.
+  already has stays. At the end of the run that writes the entry, setup also names the pack and the exempt file, when
+  the entry reads them and they are over the limit by then. Setup commits the file with the pack, when you say yes to committing it.
 - The exempt file in the pack's `lint.policy`, so that a card that changes it stops for your yes.
 
-When the pack already has a size entry, setup writes no new entry. Only the names of the pack and the exempt file
-are added, as above, so you can run setup again after a run that stopped.
+When the pack already has a size entry, setup writes no new entry and changes no name in the exempt file.
 
 Setup asks these questions again on each run until the pack has a `lint` field.
 
@@ -341,8 +340,9 @@ the same question when it finds the pack not committed. `doctor` prints one `ok:
 yet.
 
 Setup and `doctor` also check the root of your main checkout for the two files that give Conveyor's sessions your
-project's context. When you run setup from a linked worktree, that is the main checkout, not the worktree, and setup
-writes a missing file there. `CLAUDE.md` is read by the builder, the fixer, the Foreman and the lanes. `AGENTS.md` is read by
+project's context. When you run setup from a linked worktree, that is the main checkout, not the worktree.
+`conveyor.sh setup` only reports a missing file. `/conveyor-belt:setup` writes it in the main checkout when you say
+yes (below). `CLAUDE.md` is read by the builder, the fixer, the Foreman and the lanes. `AGENTS.md` is read by
 the Codex reviewer. Each one gets an `ok:` line when it is there and a `missing:` line when it is not. A missing one
 does not stop Conveyor, but its sessions then know your project only from the card rules. For each missing one,
 `/conveyor-belt:setup` asks if it should write an optimized one. On yes, it writes the file from your project: what

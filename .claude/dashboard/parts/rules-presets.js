@@ -48,7 +48,7 @@
     ['P0', 'Build P0 issues', 'P0 issues are picked.', 'pick', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'pick', ON],
     ['P2', 'Build P2 issues', 'P2 issues are picked.', 'pick', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'pick', ON],
     ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'pick', ON],
-    ['start', 'New issues start in', 'Queue or Held.', 'pick', [['queue', 'Queue'], ['held', 'Held']]],
+    ['start', 'Your issues start in', 'Queue or Held.', 'pick', [['queue', 'Queue'], ['held', 'Held']]],
     ['depGuard', 'Dependency guard', 'An issue waits for the issues it depends on.', 'pick', ON],
     ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', 'Pick settings', "The judge picks each card's group and builder.", 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
@@ -134,12 +134,16 @@
   // What a preset would change in a record: [{key, now, after, kept}], and the rules already the same. kept: why Apply
   // leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose CLI is not installed,
   // or the change that would leave teststep solo with teststeponly on, given the rules <skips> leaves as they are.
+  // Whether a rule's value now is the preset's, by content: a stored seat reads back {model, effort, cli} while the
+  // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
+  const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
+  const alike = (a, b) => same(keyed(a), keyed(b));
   const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   function diff(rec, p, skips = new Set()) {
     const has = installed(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
       const now = at(rec, k);
-      if (same(now, v)) { sameKeys.push(k); return; }
+      if (alike(now, v)) { sameKeys.push(k); return; }
       const kept = SEATS.includes(k) && v && has && !has.has(v.cli) ? 'kept: the CLI is not installed' : null;
       changes.push({ key: k, now, after: v, kept });
     });
@@ -156,7 +160,7 @@
     const f = rec && rec.preset && typeof rec.preset === 'object' ? rec.preset : null;
     if (!f) return null;
     const p = byId(f.id), set = f.set && typeof f.set === 'object' ? f.set : {};
-    return { p, field: f, set, changed: p ? flat(set).filter(([k, v]) => !same(at(rec, k), v)).map(([k]) => k) : [], ready: p && p.version > f.version ? p.version : null };
+    return { p, field: f, set, changed: p ? flat(set).filter(([k, v]) => !alike(at(rec, k), v)).map(([k]) => k) : [], ready: p && p.version > f.version ? p.version : null };
   }
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
 
@@ -254,8 +258,10 @@
   }
   // The newest version of the preset in force (f) with each rule this project changed since its apply (f.changed) at
   // this project's value: a rule the project did not change keeps the newest version's value, never the one applied.
+  // A seat reset to Default since is null here (rulesNow leaves it out, as it names no CLI), so the new version holds it.
   function withChanges(f, rec) {
-    const now = Object.fromEntries(flat(rulesNow(rec, f.changed))), pairs = flat(f.p.set), keys = new Set(pairs.map(([k]) => k));
+    const reset = f.changed.filter((k) => SEATS.includes(k) && at(rec, k) === null).map((k) => [k, null]);
+    const now = Object.fromEntries(flat(rulesNow(rec, f.changed)).concat(reset)), pairs = flat(f.p.set), keys = new Set(pairs.map(([k]) => k));
     return toSet(pairs.map(([k, v]) => [k, k in now ? now[k] : v]).concat(f.changed.filter((k) => !keys.has(k) && k in now).map((k) => [k, now[k]])));
   }
   // Save the changes to a preset of yours: its newest version with this project's changes since (withChanges), as its next version.
@@ -353,8 +359,11 @@
     const warn = after('teststep') === 'solo' ? (after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and the linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`) : '';
     el.append(h('p', 'rules-would', warn), h('p', 'rules-what', `Already the same: ${d.same.map(nameOf).join(', ') || 'none'}.`));
     el.append(alsoRow(p));
-    const ctl2 = h('div', 'rules-ctl'), cmd = `conveyor.sh preset apply ${applyArgs(p, skipped.map((x) => x.key)).slice(1).join(' ')}`;
-    const go = button(on.length ? `Apply ${plural(on.length, 'change', 'changes')} to ${S.d.repo}` : `Set ${p.name} as the preset in force`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${S.d.repo}`, () => applyAll(p, skipped.map((x) => x.key)));
+    // Every rule of the preset cleared, not only those that change here: Also apply to counts each as skipped in the
+    // other projects (a row cleared on another project's preview, or one the same here since), so it is skipped there too.
+    const skips = flat(p.set).map(([k]) => k).filter((k) => P.skip.has(k));
+    const ctl2 = h('div', 'rules-ctl'), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
+    const go = button(on.length ? `Apply ${plural(on.length, 'change', 'changes')} to ${S.d.repo}` : `Set ${p.name} as the preset in force`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${S.d.repo}`, () => applyAll(p, skips));
     const copy = button('Copy the command', 'btn-quiet', 'preset-copy', 'Copy the preset apply command', () => {
       P.cmd = cmd;
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd).catch(() => {});
@@ -582,8 +591,9 @@
     }
     if (f && f.p) {
       return [button('Change preset', 'btn-undo', `preset-change-${repo}`, `Preview a preset for ${repo}`, () => {
-        if (repo !== S.d.repo) P.also.add(repo);
-        draw();
+        // Another project's row puts that project on screen (the head's picker, which draws every panel again), so the
+        // preview and its Apply are that project's alone; Also apply to is left as the owner set it.
+        if (repo !== S.d.repo) S.ctx.pickRepo(repo); else draw();
         const pv = document.getElementById('panel-rules-preview');
         if (pv && pv.scrollIntoView) pv.scrollIntoView({ block: 'start' });
       })];

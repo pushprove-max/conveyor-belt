@@ -10,13 +10,13 @@
     faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject, setProjectSort, setTab,
-    pickBlock, pickKey, shownData, since, stamp, stateBlock, tabOf, tip, toggle, undoLine, unread, when, withOlder;
+    pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject,
-    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, tabOf, tip, toggle, undoLine, unread, when,
+    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   function drawnFrom(p, part) {
@@ -291,7 +291,7 @@
       try {
         // picking(): the tab in view shows the project choice (Show at every project, with more than one), as a panel of
         // it says by its ctx.picking(): the overlay draws no project over that choice.
-        mod.draw(part(mod.part), { h, chip, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
+        mod.draw(part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
           since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }

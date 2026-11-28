@@ -13,7 +13,35 @@
 const queueHeld = (d) => (d && typeof d.held === 'number' && d.held >= 0 ? d.held : null);
 // The issues listed under "Waiting on another card": one forced past its wait is in next, so not here.
 const queueWaits = (d) => (d.waiting || []).filter((w) => Array.isArray(w.waitsFor) && w.waitsFor.length && w.forced !== true);
-window.DASH_APP.panel({
+// Opened by: the queued and waiting rows of one group of who opened them (the snapshot's by.role; '' is all of them),
+// chosen with the seg above the rows, each choice with its count. It is kept while the page is open (queueBy), and a
+// click draws the last part again (queueLast).
+const QUEUE_BY = [['', 'All'], ['you', 'You'], ['collaborator', 'Collaborators'], ['outside', 'Outside']];
+let queueBy = '', queueLast = null;
+const queueRole = (x) => (x && x.by && typeof x.by.role === 'string' ? x.by.role : null);
+const queueOf = (xs) => (queueBy ? xs.filter((x) => queueRole(x) === queueBy) : xs);
+// A row's chips of who opened it: the submitter chip, `released by you` on an outside issue (one always starts held,
+// so in the queue the owner released it), and `from @login` on a follow-up or split part of an issue not the owner's.
+function queueWho(ctx, x) {
+  const out = [ctx.submitter(x.by)].filter(Boolean);
+  if (queueRole(x) === 'outside') out.push(ctx.chip('released by you', 'quiet'));
+  if (typeof x.from === 'string' && x.from) out.push(ctx.chip(`from @${x.from}`, 'info'));
+  return out;
+}
+// The Opened by seg (kept through a new part), each choice with its count of all (the queued and waiting rows).
+function queueSeg(el, ctx, all) {
+  const h = ctx.h;
+  let seg = el.querySelector(':scope > div.queue-by');
+  if (!seg) { seg = h('div', 'rules-seg queue-by'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Opened by'); }
+  seg.replaceChildren(...QUEUE_BY.map(([v, t]) => {
+    const b = h('button', 'rules-tog', `${t} (${v ? all.filter((x) => queueRole(x) === v).length : all.length})`);
+    b.type = 'button'; b.dataset.act = `queue-by-${v || 'all'}`; b.setAttribute('aria-pressed', String(queueBy === v));
+    b.addEventListener('click', () => { queueBy = v; QUEUE.render(...queueLast); queueLast[2].relength(); });
+    return b;
+  }));
+  return seg;
+}
+const QUEUE = {
   id: 'queue',
   title: 'Queue',
   size: 'small',
@@ -49,8 +77,10 @@ window.DASH_APP.panel({
       meta.append(ctx.tag(x.repo), ...chips);
       li.replaceChildren(head, meta);
     };
-    ctx.list(ol, d.next, rowKey, newRow, (li, q) => {
-      const chips = [ctx.chip(q.priority || 'P3', q.priority === 'P0' || q.priority === 'P1' ? 'warn' : 'quiet')];
+    queueLast = [el, d, ctx];
+    const all = d.next.concat(queueWaits(d)), bySeg = queueSeg(el, ctx, all), shown = queueOf(d.next);
+    ctx.list(ol, shown, rowKey, newRow, (li, q) => {
+      const chips = [ctx.chip(q.priority || 'P3', q.priority === 'P0' || q.priority === 'P1' ? 'warn' : 'quiet'), ...queueWho(ctx, q)];
       if (q.followup) chips.push(ctx.chip('Follow-up', 'info'));
       if (q.retried) chips.push(ctx.chip('Retried', 'quiet'));
       // One forced past its wait (`control force`) keeps what it waits on.
@@ -74,7 +104,9 @@ window.DASH_APP.panel({
       a.addEventListener('click', (e) => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); ctx.goTo('board'); });
       line.append(a, '.');
     }
-    const parts = d.next.length ? [ol].concat(n === null ? [] : [line]) : [line];
+    // A group the Opened by choice empties says so in place of the rows.
+    const none = kept('p.queue-by-none', () => h('p', 'board-empty queue-by-none', 'No queued issue of this group.'));
+    const parts = (all.length ? [bySeg] : []).concat(d.next.length ? [shown.length ? ol : none].concat(n === null ? [] : [line]) : [line]);
     // A group: a heading with its count in a native <details>, closed until the owner opens it. A group with no
     // issues is not drawn.
     const group = (key, title, items, chips) => {
@@ -98,8 +130,9 @@ window.DASH_APP.panel({
       const w = (Array.isArray(on) ? on : []).find((x) => x && x.issue === n);
       return `${ctx.depRef(n)}${w && typeof w.state === 'string' && w.state ? ` (${w.state})` : ''}`;
     }).join(', ')}`;
-    group('waiting', 'Waiting on another card', queueWaits(d), (w) => [ctx.chip(waitsFor(w.waitsFor, w.waitsOn), 'quiet')]);
+    group('waiting', 'Waiting on another card', queueOf(queueWaits(d)), (w) => [ctx.chip(waitsFor(w.waitsFor, w.waitsOn), 'quiet'), ...queueWho(ctx, w)]);
     group('built', 'Built, waiting for your PROD deploy', d.awaitingDeploy || [], (b) => (b.since ? [ctx.since(b.since, ' waiting')] : []));
     if (parts.length !== el.children.length || parts.some((x, i) => el.children[i] !== x)) el.replaceChildren(...parts);
   },
-});
+};
+window.DASH_APP.panel(QUEUE);

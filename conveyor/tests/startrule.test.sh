@@ -109,17 +109,116 @@ t_startadoptold() {
 }
 # Issue 453: under Queue, every new issue was picked, whoever opened it, so text from anyone with a GitHub account
 # reached a card session with write tools. Bug: an issue whose author is NONE or CONTRIBUTOR (someone outside the
-# project) is picked, or not shown held for that reason; one whose author is the owner, a member or a collaborator
-# is held.
-out() { jq -c --arg a "$2" '.authorAssociation = $a' <<<"$1"; } # <issue json> <authorAssociation>
+# project) is picked, or not shown held for that reason. Issue 1807: with start queue and startCollaborator held (its
+# default), a member's or a collaborator's new issue was queued as the owner's is; the snapshot did not say who opened
+# an issue (by: login, role, pastContributor for a CONTRIBUTOR).
+out() { jq -c --arg a "$2" --arg l "${3:-o}" '.authorAssociation = $a | .author = {login: $l}' <<<"$1"; } # <issue json> <authorAssociation> [<author login>]
 t_startoutside() {
   startsetup
-  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" CONTRIBUTOR),$(out "$(issue 7 2000-01-01T00:00:00Z P2)" MEMBER),$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR)"
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" CONTRIBUTOR n6),$(out "$(issue 7 2000-01-01T00:00:00Z P2)" MEMBER n7),$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
   s=$(loop snapshot) || fail "snapshot exited non-zero"
-  [ "$(jq -c '[.control.start, .control.held, (.queue.order | map(.issue) | sort), (.open.held | map([.issue, .reasons]))]' <<<"$s")" \
-    = '["queue",[5,6],[4,7,8],[[5,[{"kind":"you","outside":true}]],[6,[{"kind":"you","outside":true}]]]]' ] \
-    || fail "an issue from outside the project is queued, or not held as such: $(jq -c '[.control, .queue.order, .open.held]' <<<"$s")"
-  drypicks; [ "$p" = "4 7 8 " ] || fail "picks under Queue with issues from outside the project: $p"
+  [ "$(jq -c '[.control.start, .control.startCollaborator, .control.held, (.queue.order | map(.issue) | sort), (.open.held | map([.issue, .reasons]))]' <<<"$s")" \
+    = '["queue","held",[5,6,7,8],[4],[[5,[{"kind":"you","outside":true}]],[6,[{"kind":"you","outside":true}]],[7,[{"kind":"you"}]],[8,[{"kind":"you"}]]]]' ] \
+    || fail "an issue from outside the project or a collaborator's is queued, or not held as such: $(jq -c '[.control, .queue.order, .open.held]' <<<"$s")"
+  [ "$(jq -c '[(.open.issues | map(.by)), (.open.held | map(.by.login)), (.queue.order | map(.by.role))]' <<<"$s")" \
+    = '[[{"login":"o","role":"you","pastContributor":false},{"login":"n5","role":"outside","pastContributor":false},{"login":"n6","role":"outside","pastContributor":true},{"login":"n7","role":"collaborator","pastContributor":false},{"login":"n8","role":"collaborator","pastContributor":false}],["n5","n6","n7","n8"],["you"]]' ] \
+    || fail "the snapshot does not say who opened each issue: $(jq -c '[.open.issues, .open.held, .queue.order]' <<<"$s")"
+  drypicks; [ "$p" = "4 " ] || fail "picks under Queue, collaborators held, with issues from outside the project and collaborators: $p"
+}
+# Issue 1807: `control start collaborator queue` queues a collaborator's new issue; an outside one (CONTRIBUTOR) stays
+# held. Bugs: a word other than queue or held taken, or the record changed by one refused.
+t_startcollab() {
+  startsetup
+  b=$(ctl)
+  for bad in 'start collaborator' 'start collaborator maybe' 'start collaborator queue now'; do
+    # shellcheck disable=SC2086
+    out=$(ctl $bad); [ $? = 2 ] && [ "$(ctl)" = "$b" ] || fail "control $bad was not refused with the record unchanged: $out $(ctl)"
+  done
+  [ "$(ctl start collaborator queue | jq -c '[.start, .startCollaborator]')" = '["queue","queue"]' ] || fail "start collaborator queue: $(ctl)"
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P2)" CONTRIBUTOR n6),$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
+  s=$(loop snapshot) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[.control.held, (.queue.order | map(.issue) | sort)]' <<<"$s")" = '[[6],[4,8]]' ] \
+    || fail "with collaborators queued, a collaborator's issue is held or an outside one queued: $(jq -c '[.control, .queue.order]' <<<"$s")"
+  drypicks; [ "$p" = "4 8 " ] || fail "picks with collaborators queued: $p"
+}
+# Issue 1807: with collaborators in Queue, the owner's Held spans hold the owner's new issue (#9), not a
+# collaborator's (#8): not when the snapshot first sees it (adopted()), not by `control adopt`, not by `start queue
+# filed`. Then collaborators to Held: #8, queued before the switch, keeps its place; #10, opened after it, is held.
+# Bugs: #8 held by the owner's span; #8 moved to Held by the switch, as it had no startSeen entry.
+t_startcollabspan() {
+  startsetup
+  ctl start collaborator queue > /dev/null && ctl start held > /dev/null || fail "the start rules could not be set: $(ctl)"
+  add "$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8),$(issue 9 2000-01-01T00:00:00Z P2)"
+  s=$(loop snapshot) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[.control.held, (.queue.order | map(.issue) | sort)]' <<<"$s")" = '[[9],[4,8]]' ] \
+    || fail "the owner's Held span held a collaborator's issue, or not the owner's: $(jq -c '[.control, .queue.order]' <<<"$s")"
+  ctl adopt 8 9 > /dev/null && ctl start queue filed > /dev/null || fail "adopt or start queue filed failed: $(ctl)"
+  [ "$(ctl | jq -c .held)" = '[9]' ] || fail "control adopt 8 9 or start queue filed held the collaborator's #8: $(ctl)"
+  ctl start collaborator held > /dev/null || fail "start collaborator held failed: $(ctl)"
+  add "$(out "$(issue 10 2000-01-01T00:00:00Z P2)" COLLABORATOR n10)"
+  s=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[.control.held, (.queue.order | map(.issue) | sort)]' <<<"$s")" = '[[9,10],[4,8]]' ] \
+    || fail "collaborators to Held moved #8 to Held, or let #10 through: $(jq -c '[.control, .queue.order]' <<<"$s")"
+  drypicks; [ "$p" = "4 8 " ] || fail "picks after collaborators went to Held: $p"
+}
+# Issue 1807: collaborators to Held during a filing (the loop stopped, so no snapshot saw #8 first) keeps the filing
+# hold: `filing off` holds #8, opened after the mark. Bug: the switch put #8 in startSeen as an issue Queue had its say
+# on, so neither command held it and it was queued with no release.
+t_startcollabfiling() {
+  startsetup
+  ctl start collaborator queue > /dev/null && ctl filing on > /dev/null || fail "the rule or the filing mark could not be set: $(ctl)"
+  add "$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
+  ctl start collaborator held > /dev/null && ctl filing off > /dev/null || fail "start collaborator held or filing off failed: $(ctl)"
+  [ "$(ctl | jq -c '[.held, .startSeen, .filing]')" = '[[8],[8],null]' ] \
+    || fail "control start collaborator held, then filing off, did not hold #8 opened after the filing mark: $(ctl)"
+  drypicks; [ "$p" = "4 " ] || fail "picks after the filing with collaborators to Held: $p"
+}
+# Issue 1807: a login in the pack's owners list is the owner's (you), whatever GitHub calls it. Bug: such a login's
+# issue held as a collaborator's, or another collaborator's queued.
+t_startowners() {
+  startsetup; tune '.owners = ["n5"]'
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" COLLABORATOR n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" COLLABORATOR n6)"
+  s=$(loop snapshot) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[.control.held, (.open.issues | map([.issue, .by.role]))]' <<<"$s")" = '[[6],[[4,"you"],[5,"you"],[6,"collaborator"]]]' ] \
+    || fail "a login of owners is not taken for the owner: $(jq -c '[.control, .open.issues]' <<<"$s")"
+  # The pack's owners list is read into a variable of its own: in OWNERS, the jq of the test files' owners
+  # (lib/testfiles.sh), it left the Tests data (testspart()) unable to compile, so .tests was null.
+  [ "$(jq -r '.tests | type' <<<"$s")" = object ] || fail "the snapshot has no Tests data with an owners list: $(jq -c .tests <<<"$s")"
+  drypicks; [ "$p" = "4 5 " ] || fail "picks with n5 in owners: $p"
+}
+# Issue 1807: a follow-up and a split part of an outside issue (#7, by n7) name its author in their bodies, and the
+# snapshot shows that login as from; the owner's issue (#4) names none. Through openissues() (asked()), which asks
+# GitHub for the author, as the loop's pick does. Bugs: the author's login lost, so a follow-up of outside text
+# reads as the owner's alone once filed; or a from line on a follow-up of the owner's own issue.
+t_startfrom() {
+  startsetup
+  add "$(out "$(issue 7 2000-01-01T00:00:00Z P2)" NONE n7 | jq -c '.body = "## Done when\n- a"')"
+  jq -c '.[1]' "$STUB/issues.json" > "$STUB/parent.json"
+  echo '[{"title": "s1", "doneWhen": ["a"], "covers": [1], "dependsOn": []}]' > "$STUB/slices.json"
+  printf '%s\n' '[P2] a.txt:1 the word is wrong. Proof: a.txt line 1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'asked > /dev/null && printf "[%s][%s]\n" "$(fromtext 4)" "$(fromtext 7)" && followups c1-7 "$(cat "$STUB/parent.json")" "$STUB/r.review" && splitfile c1-7 "$(cat "$STUB/parent.json")" "$(cat "$STUB/slices.json")" 0'
+  [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[][From: n7, who opened the issue this follows up.]' ] \
+    || fail "fromtext of the owner's #4 and the outside #7 (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -cs 'map(.body | test("\nFrom: n7, who opened the issue this follows up\\.\n?"))' "$STUB/filed")" = '[true,true]' ] \
+    || fail "the follow-up and the split part of #7 do not name its author: $(cat "$STUB/filed")"
+  jq -cs '.' "$STUB/filed" > "$STUB/f" && jq -c --slurpfile f "$STUB/f" '. + $f[0]' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  s=$(loop snapshot) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[(.open.issues | map([.issue, .from])), ([.open.held[], .queue.order[]] | map(select(.issue > 100000)) | map(.from) | unique)]' <<<"$s")" \
+    = '[[[4,null],[7,null],[100101,"n7"],[100102,"n7"]],["n7"]]' ] || fail "the snapshot does not show from on the follow-ups of #7: $(jq -c '[.open, .queue.order]' <<<"$s")"
+}
+# Issue 1807: a split part of an outside issue with no GitHub issue of its own (splitissues off: a card of issue 0),
+# its body naming #7's author n7, started: the belt shows from n7, read from its entry in the waiting cards' record.
+# Bug: from looked up as issue 0 among the open GitHub issues, so it was lost once the part left queue.cards.
+t_startfromcard() {
+  local c=c20261128T000100-r-0 e=c20261128T000000-r-0
+  startsetup; mkdir -p "$ST/testactions" || fail "the test actions folder could not be made"
+  jq -cn --arg c "$c" --arg e "$e" '{cards: [{file: null, label: "Split part of #7", labels: [], parent: 7, title: "s1", time: "2026-11-28T00:00:00Z",
+    body: "Part.\n\nFrom: n7, who opened the issue this follows up.\n", id: $e, card: $c, held: false, was: [], filed: null, filedUrl: null}]}' > "$ST/testactions/cards.json"
+  jq -cn --arg c "$c" --arg e "$e" --arg t "$(date -u +%FT%TZ)" '{card: $c, issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "",
+    title: "s1", noIssue: "Split part of #7", entry: $e}' >> "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
+  [ "$(jq -c --arg c "$c" '[.belt[] | select(.card == $c) | .from]' <<<"$s")" = '["n7"]' ] \
+    || fail "the started split part of #7 does not show from n7: $(jq -c '.belt' <<<"$s")"
 }
 # Bug: the owner's release of an issue from outside the project does not queue it, or it is held again at the next read.
 t_startoutrel() {

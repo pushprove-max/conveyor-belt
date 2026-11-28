@@ -644,13 +644,13 @@
     const a = rowAction(file), n = noteLine(f);
     if (a && !judged(a)) el.append(box(a, f));
     if (n) el.append(n);
-    // A flaky case the snapshot marks off (card test steps keep it off) shows, with Put back: that closes its flaky issue.
+    // A flaky case the snapshot marks off (card test steps keep it off) shows, with Put back: that closes its open flaky issue.
     // A case shows on each file it counts for (the snapshot's files: a runner's case on its case file too).
     list(S.d.flaky).filter((c) => obj(c) && c.off === true && typeof c.case === 'string' && c.case.includes(': ') && list(c.files).includes(file)).forEach((c) => {
       const name = c.case.slice(c.case.indexOf(': ') + 2), line = h('p', 'tests-fact tests-flaky', `Kept off as flaky: ${name} `);
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
-      if (num(c.issue) === null) { b.disabled = true; b.title = 'It has no flaky issue to close. It stays off until its entries are 30 days old.'; }
+      if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? 'It has no flaky issue to close. It stays off until its entries are 30 days old.' : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off until those entries are 30 days old.`; }
       line.append(b);
       el.append(line);
     });
