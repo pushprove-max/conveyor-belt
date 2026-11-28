@@ -375,6 +375,52 @@ Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
 test run keeps the factor of that run.
 
+## Test progress
+
+A card in its Test step shows how many test cases have run, for example "142 of 205 tests". For this count, the test
+command must print `TESTRUN cases=N` and mark each case when it ends (`conveyor/README.md`, The test step). Conveyor
+has a reporter that does this for four test runners: node:test, pytest, Vitest and Jest.
+
+`conveyor.sh setup` looks for these runners in the pack's `test.fileCommand`, the command that a card runs its test
+files with. It also looks in the `package.json` script that each part of that command runs, and in each shell script
+that the command or such a script names. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
+in your project and adds the reporter to `test.fileCommand`:
+
+- node:test: `NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"`
+  goes before the command. It adds node's spec output only when `NODE_OPTIONS` names no reporter already.
+- pytest: `PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p conveyor_pytest" PYTHONPATH="$PWD/.conveyor/reporters${PYTHONPATH:+:$PYTHONPATH}"`
+  goes before the command.
+- Vitest: `--reporter=default --reporter=./.conveyor/reporters/vitest.mjs` goes at the end of the command.
+- Jest: `--reporters=default --reporters=./.conveyor/reporters/jest.cjs` goes at the end of the command.
+
+When the pack has no `test.fileCommand`, a card runs each test file with Conveyor's own runner. Setup then changes
+nothing, and says that cards show their test files ("3 of 6 test files") or the step only. To get case progress, set
+`test.fileCommand` (setup asks for it as `--file-command`) and run setup again. Setup never changes `test.command`,
+`test.report`, or the scripts of your project.
+
+The settings for node:test and pytest also reach a runner that a script starts. When the command or a script gives
+node its own `--test-reporter`, setup does not change the command, because node stops when its reporters and their
+destinations do not pair. It prints the options to add to that node command. Setup adds the Vitest or Jest options only
+when `test.fileCommand` runs the runner itself. When a script runs Vitest or Jest, setup does not change the script.
+It prints the options and the script, and you add the options there. When `test.fileCommand` has more than one part
+(with `;`, `&&` or `|`), setup does not change it: it prints the setting and the runner that it is for. When setup
+finds none of the four runners, it changes nothing, and cards show their test files or the step only.
+
+Setup prints one line for each change: each reporter that it wrote, and the old and the new `test.fileCommand`. When
+setup runs again, it does not add a reporter that `test.fileCommand` already names. It writes a reporter again only
+when the copy in your project is different. `conveyor.sh setup pack-commit` commits the reporters with the pack,
+because a card's worktree has only the files that are committed.
+
+A reporter does nothing outside a test run of Conveyor, so a test run that you start yourself does not change.
+A skipped or todo case gets no mark. node:test and Jest give the count of a test file when that
+file ends, and mark each case when it ends. So while a file runs, the number of done cases can be more than the count.
+
+To stop setup from adding a reporter, run `conveyor.sh setup --test-progress no` (`/conveyor-belt:setup` asks this
+question). To take out a reporter that setup added, remove its setting from `test.fileCommand` in
+`.conveyor/project.json`, delete its file in `.conveyor/reporters/`, and then run `conveyor.sh setup pack-commit`,
+which also removes the file from the commit. Run setup with `--test-progress no` after that, or setup adds the reporter
+again.
+
 ## Self-heals expiry
 
 The rule `healsdays` sets how many days an entry of the Self-heals list can go unfixed and unseen
