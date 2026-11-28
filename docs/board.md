@@ -377,7 +377,8 @@ end, the rules you set stay set.
 at the top says **Conveyor is not set up for this repository yet**. Its **Set up** button opens the box again.
 
 **Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
-rule that you did not set, the box opens again with only the steps that hold the new rules.
+rule that you did not set, the box does not open by itself. A line at the top says **<n> new rules to review**. Its
+**Review** button opens the box, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
 
 The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for
 Held issues and Pinned issues either: they show the queue now. The test

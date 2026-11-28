@@ -83,7 +83,9 @@ test('Setup: a record onboarded before a new rule row is asked that row alone', 
   deliver(w, before);
   const done = drawnRows(w).map((r) => r.dataset.rule).filter((k) => k !== 'newrule');
   next(w, snap({ at: '2026-11-01T00:00:00Z', rules: done }));
-  assert.equal(box(w).hidden, false, 'the box opens for the rule added');
+  assert.equal(box(w).hidden, true, 'a project set up before gets no box by itself');
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  assert.equal(box(w).hidden, false, 'Review opens the box for the rule added');
   assert.deepEqual(steps(w), ['1. Other rules']);
   assert.deepEqual(asked(w), ['newrule']);
 });
@@ -200,6 +202,7 @@ test('Setup: the Release suite machine check starts only on the step that shows 
   d.panels.rules.data.control.suiteMachine = { kind: 'devbox' };
   const w = boot({ query: '?tab=overview' });
   deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   const checks = (posts) => posts.filter((b) => b.action === 'suite-machine-check').length;
   const seen = [[step(w), checks(await sent(w, () => {}))]];
   while (!step(w).includes('Limits')) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
