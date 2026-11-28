@@ -795,6 +795,6 @@
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
-    return { rules, index };
+    return { rules, index, pickModels }; // pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
   });
 })();

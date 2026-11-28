@@ -365,12 +365,22 @@ A step shows only the rules that your Conveyor has. Each rule shows its name, wh
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
 **keep as shown** button.
+**Copy from a project**, at the top of the box, lists the other projects on the Board. Pick one, and each step shows
+that project's values in place of the defaults. You can change each value. Nothing is saved until you click **Next**
+or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
+with it. A rule that the other project does not have shows its default. A rule that has the same value in both
+projects is set with no change. Never build labels are copied with the area prefix of this project. **Pick settings**
+is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
+off for a suite machine shown from the project until it is saved. Account, Review
+account and Release suite runs on are copied only from a project on the same build machine. When the project is on
+another build machine, a line in the step says that these rules keep their defaults.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
 A rule is set when the build machine saves your choice, or when you click **keep as shown**. **Next** sets each rule
-of the step that is not set yet to its default, or keeps its value when it has no default, then shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
-Lanes shows the lanes for the Cards at once in force now. When you set Lanes, Cards at once is set too, at its value
-now, so that **Next** does not cut the lanes you set.
+of the step that is not set yet to the value shown: the value of the project picked under **Copy from a project**,
+else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
+now or at the value copied from a project, so that **Next** does not cut the lanes you set.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Pick settings**, **keep as shown** and **Next** do not set it. The box tells you to save or cancel that change
 first.

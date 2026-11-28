@@ -79,9 +79,9 @@
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and a modal in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
-// the default); Next sets each rule of its step not set yet to its default; Later (or Escape) shuts it for this visit;
-// Finish sends `onboarded` with the keys confirmed, those confirmed before too. A record with no onboarded key (an
-// older engine, which cannot save it) is never asked.
+// the default); Next sets each rule of its step not set yet to its default, or to the value Copy from a project shows
+// (onbCopy, rules-setup.js); Later (or Escape) shuts it for this visit; Finish sends `onboarded` with the keys
+// confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
 // modelSettings, areaPrefix, packPick, limit, held, queue (each with areas), skipped, waits, cards, issuesError, building, onBelt, beltSteps, splitting,
 // blocked, forecast, prices, standing, open (with issues: every open issue), repos, others}.
@@ -135,14 +135,14 @@
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
     ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null, probe: false };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
-  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js).
+  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
   // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
   // out, the rule whose change is out; step, the step shown; back, the focus before it opened; act, the control of the
-  // box focused last, focused again when a redraw replaced it.
+  // box focused last, focused again when a redraw replaced it; from, the project picked under Copy from a project; plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, back: null, act: null };
+  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, back: null, act: null, from: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
@@ -283,8 +283,9 @@
     const where = S.from, tell = (text, u) => say(text, u, where);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
+    // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
     const rule = where === ONB ? OB.rule : null;
-    if (where === ONB) undo = null;
+    if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     OB.out = rule;
     S.busy = true; S.refused = null; draw();
     tell('Sending…');
@@ -515,7 +516,7 @@
     foot.append(h('span', 'onboard-count'), button('Later', 'btn-quiet', 'onboard-later', 'Later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => { OB.step -= 1; onbDraw(); onbFocusStep(); }),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
-    dlg.append(title, h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
+    dlg.append(title, h('label', 'onboard-copy'), h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
     OB.box.append(dlg);
     OB.box.hidden = true;
     document.body.append(OB.box);
@@ -535,8 +536,8 @@
     // The control focused last, focused again when a redraw replaced it (onbDraw).
     dlg.tabIndex = -1;
     dlg.addEventListener('focusin', (e) => { if (e.target.dataset && e.target.dataset.act) OB.act = e.target.dataset.act; });
-    // A click on the choice shown selected of a rule not yet set, its default, sends the default: the Rules tab's
-    // control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
+    // A click on the choice shown selected of a rule not yet set, its default (or the value copied from a project),
+    // sends that value: the Rules tab's control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
     // default too, rather than turning that choice off: once the rule is set, a click toggles it as on the Rules tab.
     // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out. Nor is a kind picked in the Lanes tray a choice: pressed, it waits for a lane, and a click drops the pick.
     const body = dlg.querySelector('.onboard-body');
@@ -670,7 +671,7 @@
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, heldSection, STATES, ISORTS, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard,
+    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
     presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
   const book = () => !!(S.d && S.d.presets && typeof S.d.presets === 'object');
 

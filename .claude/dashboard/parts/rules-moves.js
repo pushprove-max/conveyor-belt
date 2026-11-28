@@ -489,7 +489,7 @@
     ({ AREA, RELEASE_MAX, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
       areaName, PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
-      undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, row, wouldSkip, skipWords, fieldLabel, areaWould,
+      undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, unlisted, heldUnknown, groups, labelMark, matches, arm, queueOne, queueAll, rulesHeals, rulesDollars, rulesSplitLimits };
   });
 })();

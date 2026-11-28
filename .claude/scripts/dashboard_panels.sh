@@ -121,7 +121,8 @@
 #           record steered); no field when none
 #           names it.
 #   rules   the Rules tab, of the same record (repo null when none is; repos and others as the Board's): repoUrl (its
-#           GitHub address, null when it is none), state, control, cap, guard,
+#           GitHub address, null when it is none), host (the build machine's name, null when the host file names none),
+#           state, control, cap, guard,
 #           modelSettings and limit (as the Board's), areaPrefix (the pack's; null from a snapshot without
 #           one), packPrMerge (the pack's push.prMerge, Merge PR while the record's prMerge is null; null from a snapshot
 #           without it), packLandAs (the pack's push.landAs, Land as while the record's landAs is null; null from a snapshot
@@ -299,9 +300,10 @@ PANELS_JQ='
        open: openOf($r)};
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
   # belt (building, how many; onBelt, their issues) and the cards blocked, and the snapshot'"'"'s forecast. The page
-  # computes no queue of its own.
+  # computes no queue of its own. host: the build machine the record is on (the setup copies an account or a suite
+  # machine only from a record on the same one).
   def rulesOf($r): $r.snap as $s
-    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
+    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), host: ($conv.host // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
        modelSettings: ($s.modelSettings // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), presets: ($s.presets // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
