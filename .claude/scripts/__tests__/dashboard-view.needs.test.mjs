@@ -579,8 +579,9 @@ const queueWords = (tab) => async () => {
     deliver(w, d);
     if (tab === 'rules') { const open = act(panel(w, 'rules-produce'), 'waits-open'); if (open && !open.disabled) open.click(); await settle(); }
     // The Release panel's "Release <version>" button makes a project release, and the Merge PR rule's "Release" choice
-    // means the release merges the pull request: neither is a card joining the queue.
-    const words = Array.from(w.document.querySelectorAll('#grid button')).filter((b) => !b.closest('#panel-release, [data-rule="pr-merge"]')).map((b) => b.textContent);
+    // means the release merges the pull request, and the lanes editor's "Release fixes" kind names a kind of card a
+    // lane may run: none of them is a card joining the queue.
+    const words = Array.from(w.document.querySelectorAll('#grid button')).filter((b) => !b.closest('#panel-release, [data-rule="pr-merge"], .lanes')).map((b) => b.textContent);
     for (const old of ['Release', 'Build this', 'Queue again', 'Build anyway']) assert.ok(!words.some((x) => x === old || x.startsWith(`${old} `)), `${tab}: no "${old}" button: ${words.join(' | ')}`);
     if (tab === 'overview') assert.ok(words.includes('Queue') && words.includes('File as issue'), `${tab}: ${words.join(' | ')}`);
     if (tab === 'control') assert.ok(words.includes('Queue'), `${tab}: ${words.join(' | ')}`);
