@@ -580,11 +580,15 @@ t_snapkeptretried() {
 # writer that dates it again and builds nothing (the python3 shim counts the builds). With a card running (loop.json's
 # cards), its times move with the clock: the same reader's writer builds.
 # loop.json as <json>, and it and the pack's folder (an input by its own time, snapinputs) dated in 2000 as the rest
-# (snapkept_quiet): the kept snapshot 40 s old, due on the clock alone.
-snapkeptidleold() { jq -cn "$1" > "$ST/loop.json" && snapkept_quiet 40 && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
-snapkeptidlewait() { wait_until "PATH=$T/$CASE/bin:\$PATH loop snapshot < /dev/null | jq -e '.snapshotAge < 10' > /dev/null"; }
+# (snapkept_quiet): the kept snapshot 40 s old, due on the clock alone. Sets the caller's <at>, the second it was aged.
+snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_quiet 40 && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
+# Waits until the reader prints a kept snapshot dated at or after <at>: the writer dated it again or built it anew.
+# Bug: this wait asked for an age under 10 s, and the age counts from when a build began. A build that took over 10 s
+# (under a release run's load) was too old when it was put in place, and none was due again for 30 s (SNAPOLD), so
+# each one after it came too old as well: the case ran past its 120 s limit.
+snapkeptidlewait() { wait_until "PATH=$T/$CASE/bin:\$PATH loop snapshot < /dev/null | jq -e --argjson at $at '(.snapshotAt | fromdate) >= \$at' > /dev/null"; }
 t_snapkeptidle() {
-  local log=$T/$CASE/builds
+  local log=$T/$CASE/builds at
   snapkept_setup; snapkept_py "echo build >> '$log'"
   snapkeptidleold '{state: "paused", cards: []}'
   snapkeptidlewait || fail "the reader's writer left the kept snapshot 40 s old"
