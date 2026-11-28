@@ -834,8 +834,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    commit, and its failed test files, and says that the run makes the coverage map. **Stop** still shows, and stops
    only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, a bar shows the test files done of all the test files, with the names of the files
    that failed. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
-   cases again, one at a time, the step says which round runs now, of how many, and for which case, with when it last
-   moved. The bar then shows that round's test files. Under it, a "First run:" heading shows. Below the heading are the number of test
+   cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When
+   more than one case failed, they first run again together, then one at a time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
    runs test files, the step says how: one by one or in parallel. A **Release** that uses the suite that passed or
    failed before shows the mode of that suite. It says no mode for a run that runs no test files and keeps the

@@ -145,7 +145,8 @@ see only that project. It shows:
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.
 - the release or full-test run in progress: its commit, how long it has run, the cases done of all its cases, and the
-  failed cases. With no run in progress, it shows how the last run ended.
+  failed cases. While a release runs its failed cases again, the line also gives how many of the failed cases are
+  done, and what runs now. With no run in progress, it shows how the last run ended.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
   A `dependency cannot land` line also wakes the Foreman.

@@ -123,7 +123,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    in its step 2.
 
    When the suite fails, this step runs each failed case alone three times on the same commit, as **Run full test
-   suite** does. Only an engine case or a case of a node test file runs by itself: a Python or other shell test file
+   suite** does. When more than one case failed, all of them first run again together, in one run. A case that passes
+   there is flaky, and only the cases that fail again run alone. Only an engine case or a case of a node test file runs by itself: a Python or other shell test file
    runs whole, and after a suite that timed out the whole suite runs. A case that passes each time alone is flaky. It
    goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. When
    the flaky-test record has this case from enough runs, Conveyor files an issue to make it stable, as it does after a

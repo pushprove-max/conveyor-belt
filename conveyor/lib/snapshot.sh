@@ -41,7 +41,7 @@
 #   full test's, in one shape (suites()): {kind ("release" or "full test"), version (a release's), step, sha, since,
 #   ended (null while under way), state, done, failed, cases (the failed cases' names), timedout (a release's: those
 #   of them that timed out, suiteprog()), files ({done, of, failed}),
-#   moved, reasons}, and a release's rerun (while its failed cases run alone: {round, of, case, since, done, failed,
+#   moved, reasons}, and a release's rerun (while its failed cases run again: {round, case, since, judged, total, done, failed,
 #   files, at: when that pass last moved}; else null), and its coverage ("running" while its run makes the coverage
 #   map, ended or not: relcov(), lib/relcov.sh): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its

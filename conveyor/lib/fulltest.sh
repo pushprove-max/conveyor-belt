@@ -21,7 +21,8 @@
 # that run's ok; else the whole suite runs. Its results go to $SUITES (suitekeep()), for the next run of any of them.
 # A red run pushes nothing, but for Push landed's whose every failed case is judged flaky (below): that run, state
 # flaky, pushes as a green one does. Each case that failed (testfails(): "<file>: <case>", the file alone for a file that failed
-# naming no case or ran out of time) is run alone FULL_ALONE times on the same commit: the command is told, in its
+# naming no case or ran out of time) is run alone FULL_ALONE times on the same commit (in a release with more than one,
+# they first run again all together in one run, fullagain(), and only those not shown passed there run alone). The command is told, in its
 # CONVEYOR_TEST_RERUN list (README.md, The test step), that every other file of the run passed and, of the case's
 # file, to run that case alone. It is then judged as the nightly whole test judges a case:
 # - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>".
@@ -37,7 +38,8 @@
 # $FULLTEST (fulltest.jsonl) keeps a line for each run as it ends and for each push anyway: time, id (12 hex digits of
 # its own), kind (run or anyway),
 # push (asked to push), sha (the commit run or pushed), state (passed, flaky, failed or error, with reason), exit, cases (a red
-# run's: each {case, line, runs: each run alone, passed, failed, timeout or killed, verdict: flaky, fix or declined, why,
+# run's: each {case, line, runs: each run alone, passed, failed, timeout or killed, together: false (a release's
+# rerun only: true when it passed as the failed cases ran again together), verdict: flaky, fix or declined, why,
 # issue, reused}; an anyway line's: those of the red run it pushed over), pushed ({ok, reason}; null: nothing was to be
 # pushed), by (who pushed anyway) and reused (a run's: null for a whole suite, else {sha, time, ran, kept, machine}: the
 # run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's machine: ssh or devbox
@@ -352,39 +354,69 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
 }
 # One run of a unit ({file, case}) alone in <worktree>: every other file of the run (<testfails()>) listed as passed,
 # and the case as the one to run of its file (a `fail` line; a unit with no case, its file whole), so a command that
-# reads the list runs that alone. Prints passed, failed, timeout or killed. The command is the pack's test.full, or
-# <field> (the whole test on main's: test.main).
-fullalone() { # <worktree> <testfails() of the run> <unit> [field]
+# reads the list runs that alone. Given a JSON array of units, one run of them all together: a `fail` line each
+# (fullagain()). Prints passed, failed, timeout or killed. The command is the pack's test.full, or <field> (the whole
+# test on main's: test.main).
+fullalone() { # <worktree> <testfails() of the run> <unit | array of units> [field]
   local rc
-  jq -r --argjson u "$3" '([.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.timeout.file // empty)] | unique - [$u.file] | .[] | "pass\t\(.)"),
-    ($u | if .case != null then "fail\t\(.file)\t\(.case)" elif .file != null then "fail\t\(.file)" else empty end)' <<<"$2" > "$1.rerun" || return 1
+  # The units go in a file, not an argument: many units of long names pass Linux's 128 KiB limit of one argument.
+  jq -r --slurpfile u <(printf '%s' "$3") '($u[0] | if type == "array" then . else [.] end) as $us
+    | ([.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.timeout.file // empty)] | unique - [$us[].file] | .[] | "pass\t\(.)"),
+    ($us[] | if .case != null then "fail\t\(.file)\t\(.case)" elif .file != null then "fail\t\(.file)" else empty end)' <<<"$2" > "$1.rerun" || return 1
   # A release suite on a box over ssh or a devbox runs each case alone there too (lib/suitehost.sh hosttests()).
   if [ "${SH_KIND:-local}" != local ]; then hosttests "$1" "${4:-test.full}" alone; else tests "$1" "${4:-test.full}" alone; fi; rc=$?
   case $rc in 0) echo passed ;; 124) echo timeout ;; *) if [ "$rc" -gt 128 ]; then echo killed; else echo failed; fi ;; esac
 }
+# The failed units of a red run (a JSON array) run again all together, in one run of the command (#1875: each run
+# alone pays the command's whole setup, so 26 cases run one at a time took hours): prints the units that failed again
+# there, a JSON array. After a failed run, a unit passed only when the run's log says so (its file in passed, or its
+# case in okcases or passcases) and names no failure of it: a run cut off part-way (a lost ssh connection) left the
+# rest unreported, and they must run alone, not count as passed. A run that timed out or was killed names them all.
+fullagain() { # <worktree> <testfails() of the run> <units>
+  local r f
+  r=$(fullalone "$1" "$2" "$3") || r=failed
+  case $r in
+    passed) echo '[]' ;;
+    failed) f=$(testfails "$1.test" 1 test.full) || f=null
+      jq -c --slurpfile f <(printf '%s' "$f") '($f[0] | if type == "object" then . else {} end) as $l
+        | map(select(. as $u | ($l | (IN(.passed[]?; $u.file) or ($u.case != null and any(((.okcases // []) + (.passcases // []))[]?; .file == $u.file and IN(.cases[]?; $u.case))))
+            and (any(.files[]?; .file == $u.file and (.cases == [] or $u.case == null or any(.cases[]?; .name == $u.case))) | not)
+            and .timeout.file != $u.file) | not))' <<<"$3" ;;
+    *) printf '%s\n' "$3" ;;
+  esac
+}
 # Each failed case of a red run, judged (above): prints them as a JSON array. With <release> (release-prep's red suite,
 # commands/release-prep.sh: "release <version>"), a flaky entry's source is "<release> <commit>", and a case that failed
-# alone is a verdict failed, which blocks the release: no fix card is filed and no declined line written. Each run
-# alone of a release is a pass its record names as it begins (rerun: {round, of: every run alone, case, since}; relrec(),
+# alone is a verdict failed, which blocks the release: no fix card is filed and no declined line written. A release with
+# more than one failed case runs them again together first (fullagain(), #1875); a case that passed there is flaky with
+# that one run, and only the others run alone. Each run together or alone of a release is a pass its record names as it
+# begins (rerun: {round, case, since, judged: the failed cases whose rerun has ended, total: the failed cases}; relrec(),
 # commands/release-prep.sh), so the snapshot shows that pass's progress, not the suite's counts (suites(), lib/snapshot.sh).
 # The record names no pass while the logs in the worktree are another's: before each pass and at the end, rerun is null.
 fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
-  local wt=$1 sha=$2 u us name r runs outside code why cause body x v issue reused out=() run="the full test suite" pass=0 of
+  local wt=$1 sha=$2 u us name r runs outside code why cause body x v issue reused out=() run="the full test suite" pass=0 n judged=0 again=null together
   [ -z "${5:-}" ] || run="the suite run of $5"
   us=$(jq -c --arg cmd "$3" '(.files | map(.file)) as $fs
     | [(.files[] | .file as $f | if .cases == [] then {file: $f, case: null, line: (if .at then "the file failed naming no case (at \(.at))" else null end)}
          else .cases[] | {file: $f, case: .name, line} end),
        (.timeout.file // empty | select(IN($fs[]) | not) | {file: ., case: null, line: "it ran out of time"})]
     | unique_by([.file, .case])[] | . + {name: (if .case == null then .file elif .file == $cmd or .file == "" then .case else "\(.file): \(.case)" end)}' <<<"$4")
-  of=$(($(grep -c . <<<"$us") * FULL_ALONE))
+  n=$(grep -c . <<<"$us")
+  if [ "$n" -gt 1 ] && [ -n "${5:-}" ]; then
+    pass=1; relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
+    relrec --argjson n "$n" --arg c "the $n failed cases together" '.rerun = {round: 1, case: $c, since: (now | todate), judged: 0, total: $n}'
+    again=$(fullagain "$wt" "$4" "$(jq -cs . <<<"$us")") && jq -e arrays <<<"$again" > /dev/null || again=null
+    [ "$again" = null ] || judged=$((n - $(jq length <<<"$again")))
+  fi
   while IFS= read -r u; do
     [ -n "$u" ] || continue
     name=$(jq -r .name <<<"$u"); runs=(); outside=(); code=''
-    for ((x = 0; x < FULL_ALONE; x++)); do
+    together=0; [ "$again" = null ] || jq -e --slurpfile a <(printf '%s' "$again") '[.file, .case] as $k | any($a[0][]; [.file, .case] == $k)' <<<"$u" > /dev/null || { together=1; runs=(passed); }
+    for ((x = 0; x < FULL_ALONE && !together; x++)); do
       pass=$((pass + 1))
       # The pass before's logs go before this pass is named, so no pass is named beside another's logs.
       [ -z "${5:-}" ] || { relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
-        relrec --argjson p $pass --argjson of "$of" --arg c "$name" '.rerun = {round: $p, of: $of, case: $c, since: (now | todate)}'; }
+        relrec --argjson p $pass --argjson j "$judged" --argjson n "$n" --arg c "$name" '.rerun = {round: $p, case: $c, since: (now | todate), judged: $j, total: $n}'; }
       r=$(fullalone "$wt" "$4" "$u") || r=failed; runs+=("$r")
       case $r in
         timeout) outside+=("it timed out alone, under load") ;;
@@ -392,9 +424,11 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
         failed) if v=$(grep -Eio "$FULL_OUTSIDE" "$wt.test" 2>/dev/null | head -n 1) && [ -n "$v" ]; then outside+=("the machine or the network: $v"); else code=1; fi ;;
       esac
     done
+    [ "$together" = 1 ] || judged=$((judged + 1))
     why=''; issue=null; reused=false
     if [ ${#outside[@]} = 0 ] && [ -z "$code" ]; then
       v=flaky; why="failed in $run, passed alone $FULL_ALONE of $FULL_ALONE"
+      [ "$together" = 0 ] || why="failed in $run, passed when its $n failed cases ran again together"
       flaky "${5:-full test} ${sha:0:12}" "$(jq -cn --arg c "$name" --arg n "$why" '[{case: $c, note: $n}]')" >/dev/null 2>&1 || why+="; the flaky-test record could not be written"
     elif [ -n "${5:-}" ]; then
       v=failed; why="failed in $run and alone too, so it blocks the release"
@@ -414,8 +448,8 @@ Cause: $cause
 Done when: the case passes alone and in the full test suite."
       x=$(fullfix "$name" "$body"); issue=$(jq -c '.issue' <<<"$x"); reused=$(jq -c '.reused' <<<"$x"); why=$(jq -r '.why // ""' <<<"$x")
     fi
-    out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" \
-      '{case: .name, line, runs: $ARGS.positional, verdict: $v, why: (if $why == "" then null else $why end), issue: $i, reused: $re}' --args "${runs[@]}" <<<"$u")")
+    out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" --argjson tg "$([ "$together" = 1 ] && echo true || echo false)" \
+      '{case: .name, line, runs: $ARGS.positional, together: $tg, verdict: $v, why: (if $why == "" then null else $why end), issue: $i, reused: $re}' --args "${runs[@]}" <<<"$u")")
   done <<<"$us"
   [ -z "${5:-}" ] || relrec '.rerun = null'
   printf '%s\n' "${out[@]}" | jq -cs '.'

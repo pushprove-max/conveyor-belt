@@ -34,7 +34,9 @@ poll() { CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --once 2>"$T/err"; }
 # card, the push error and (#157) a card records line set aside with the field the check refused: the loop reads on
 # without it, so only the status tells the Foreman it is gone. Last, the Foreman's waiter (#215: the owner saw it down
 # and never why): here none has run. The pinned order (`control order`) has its line, a card id in it as its text: the
-# Foreman orders cards by id, and without the line could not see the order it set.
+# Foreman orders cards by id, and without the line could not see the order it set. Issue 1875: while the release ran its
+# failed cases again, the release line kept the suite's counts with no sign of the rerun's progress; it gives the
+# failed cases whose rerun has ended of them all, and what runs now.
 t_status() {
 CASE=status; fixture status
 # Issue 357: the watcher's last poll, from its poll log. Bug it catches: a wake 5 minutes late, and nothing told how
@@ -47,11 +49,12 @@ snap '.belt = ['"$(card 3 'Fix the login form on the account page so that it kee
   | .health.pushFailingSince = "2026-11-15T11:59:00Z" | .health.pushError = {reason: "remote rejected the push"}
   | .health.quarantined = [{line: 2518, field: "list", time: "2026-11-15T11:57:00Z"}]
   | .suites = [{kind: "release", version: "1.2.0", step: "release-prep", sha: "abcdef0123456789", since: "2026-11-15T11:30:00Z", ended: null,
-      state: "running", done: 40, of: 120, failed: 2, cases: ["stall", "metrics"], moved: false, reasons: []}]'
+      state: "running", done: 40, of: 120, failed: 2, cases: ["stall", "metrics"], moved: false, reasons: [],
+      rerun: {round: 2, case: "stall", since: "2026-11-15T11:55:00Z", judged: 1, total: 2}}]'
 out=$(cd "$M" && bash "$SRC/../conveyor.sh" foreman status 2>&1) || fail "foreman status failed: $out"
 for l in 'alpha: 3 on the belt' '  #3 build 12m Fix the login form on the account page so that it keeps the' '  #4 review 12m Add a field' \
   '  #5 tests 12m Speed up tests' 'waiting: #6 on #3' 'pinned: #6 c20261101T000001-alpha-0' 'held: #8' \
-  'release 1.2.0 running on abcdef012345 for 30m: 40 of 120 cases done, 2 failed: stall, metrics' \
+  'release 1.2.0 running on abcdef012345 for 30m: 40 of 120 cases done, 2 failed: stall, metrics; failed cases run again: 1 of 2 done, now stall' \
   'needs you: #7 is blocked since 2026-11-15T11:00:00Z: tests failed twice' \
   'needs you: the push has failed since 2026-11-15T11:59:00Z: remote rejected the push' \
   'needs you: the card records line 2518 is set aside in quarantined.jsonl: the record check refused its field list' \
