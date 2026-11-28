@@ -420,7 +420,8 @@ t_snapkeptstarted() {
   { snapkept_line c7 3 picked ok 09 "{\"time\": \"$now\", \"title\": \"seven\"}"; snapkept_line c7 3 brief ok 09 "{\"time\": \"$now\"}"; } >> "$ST/cards.jsonl"
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   out=$(loop snapshot) || fail "the reader exited non-zero"
-  want='[{card: "c7", issue: 3, name: null, title: "seven", step: "build", stepAt: $now, landed: false, fromRecords: true}]'
+  # lane and cardKind (#1839): c7's picked line names neither, so both are null.
+  want='[{card: "c7", issue: 3, name: null, title: "seven", lane: null, cardKind: null, step: "build", stepAt: $now, landed: false, fromRecords: true}]'
   jq -e --arg now "$now" ".belt | map(select(.card == \"c7\")) == $want" <<<"$out" > /dev/null \
     || fail "the reader's belt did not show c7, picked since the kept snapshot: $(jq -c '.belt | map({card, step, fromRecords})' <<<"$out")"
   jq -e '.belt | map(.card) | index("c2")' <<<"$out" > /dev/null || fail "the reader's belt lost the kept snapshot's own card c2"
