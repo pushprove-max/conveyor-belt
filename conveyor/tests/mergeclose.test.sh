@@ -24,22 +24,27 @@ mc_refused() { # [closed]
 mc_issueline() { jq -c 'select(.card == "c1" and .step == "issue") | [.result, .reason]' "$ST/cards.jsonl"; }
 
 # Issue 1866. Bug it catches: GitHub closed the issue itself between the engine's read and its close, refused the
-# engine's close, and the merge that worked was reported as not done (exit 3), with the card's line issue fail.
+# engine's close, and the merge that worked was reported as not done (exit 3), with the card's line issue fail; and a
+# refused close then found CLOSED that still printed GitHub's error, or any other text, on stderr.
 t_mergeclosedlate() {
-  local out rc=0
+  local out err rc=0
   mc_refused closed
-  out=$(la_eng prmerge owner 2>&1) || rc=$?
-  [ "$rc" = 0 ] || fail "prmerge owner (close refused, issue then CLOSED) exited $rc, not 0: $out"
+  out=$(la_eng prmerge owner 2>"$T/$CASE/prmerge.err") || rc=$?
+  err=$(cat "$T/$CASE/prmerge.err")
+  [ "$rc" = 0 ] || fail "prmerge owner (close refused, issue then CLOSED) exited $rc, not 0: $out $err"
   [ "$(mc_issueline)" = '["ok",""]' ] || fail "prmerge owner (close refused, issue then CLOSED): card 1's issue line is not ok: $(mc_issueline)"
-  ! grep -q 'was not closed' <<<"$out" || fail "prmerge owner (close refused, issue then CLOSED) said the issue was not closed: $out"
+  [ -z "$err" ] || fail "prmerge owner (close refused, issue then CLOSED) printed on stderr: $err"
+  ! grep -q 'was not closed\|Could not close' <<<"$out" || fail "prmerge owner (close refused, issue then CLOSED) reported the refused close on stdout: $out"
 }
 # Issue 1866. Bug it catches: a second read that took any answer for closed, so an issue still open after a refused
-# close was reported closed.
+# close was reported closed; and a failure message printed on stdout, not on stderr.
 t_mergeclosedopen() {
-  local out rc=0
+  local out err rc=0
   mc_refused
-  out=$(la_eng prmerge owner 2>&1) || rc=$?
-  [ "$rc" = 3 ] || fail "prmerge owner (close refused, issue still OPEN) exited $rc, not 3: $out"
+  out=$(la_eng prmerge owner 2>"$T/$CASE/prmerge.err") || rc=$?
+  err=$(cat "$T/$CASE/prmerge.err")
+  [ "$rc" = 3 ] || fail "prmerge owner (close refused, issue still OPEN) exited $rc, not 3: $out $err"
   [ "$(mc_issueline | jq -r '.[0]')" = fail ] || fail "prmerge owner (close refused, issue still OPEN): card 1's issue line is not fail: $(mc_issueline)"
-  grep -q 'issue #1 was not closed after the merge: .*Could not close the issue' <<<"$out" || fail "prmerge owner (close refused, issue still OPEN) did not give GitHub's reason: $out"
+  grep -q 'issue #1 was not closed after the merge: .*Could not close the issue' <<<"$err" || fail "prmerge owner (close refused, issue still OPEN) did not give GitHub's reason on stderr: $err"
+  ! grep -q 'was not closed' <<<"$out" || fail "prmerge owner (close refused, issue still OPEN) printed the failure on stdout: $out"
 }
