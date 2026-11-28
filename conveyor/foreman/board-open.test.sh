@@ -234,7 +234,70 @@ EOF
   done
 }
 
-cases=(once again off down fresh live clear proc shell openoff race)
+# Two starts that find the same abandoned lock keep both lines of the record. What must stay true: only one start may
+# break an abandoned lock, and it removes only the lock whose dead pid it read, never a lock another start took since.
+# The other writer is a second real hook start. The first start (b) is paused at the weak point, after its second read
+# of the dead pid (a cat stub), until the second (a) has found b's break link (a readlink stub), or for 2 s. a is
+# paused in its date call, inside the lock if it took one, until b acts again (b's date call or a later read), or for
+# 3 s. Bug it catches: both passed the dead-pid checks, b removed the lock a took over, both copied the old record, and
+# the last replace dropped a's pid, so a claim in that process opened a second tab.
+t_stale() {
+  fixture stale
+  local rcat rdate rlink dead; rcat=$(command -v cat); rdate=$(command -v date); rlink=$(command -v readlink)
+  dead=$(bash -c 'echo $$')
+  mkdir -p "$M/$REC.lock" && echo "$dead" > "$M/$REC.lock/pid" || fail "the abandoned lock was not made"
+  mkdir -p "$T/slow" && cat > "$T/slow/cat" <<EOF && cat > "$T/slow/date" <<EOF2 && cat > "$T/slow/readlink" <<EOF3 \
+    || fail "the stubs were not written"
+#!/usr/bin/env bash
+if [ -n "\${PAUSE:-}" ] && [ "\$*" = "$M/$REC.lock/pid" ]; then
+  if [ ! -e "$T/b-read" ]; then : > "$T/b-read"
+  elif [ ! -e "$T/b-reread" ]; then
+    "$rcat" "\$@"; : > "$T/b-reread"
+    for _ in \$(seq 40); do [ -e "$T/a-tried" ] && break; sleep 0.05; done # sleep: holds b after its second read
+    exit 0
+  else : > "$T/b-acted"
+  fi
+fi
+exec "$rcat" "\$@"
+EOF
+#!/usr/bin/env bash
+if [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ] && [ -z "\${PAUSE:-}" ]; then
+  for _ in \$(seq 60); do [ -e "$T/b-acted" ] && break; sleep 0.05; done # sleep: holds a inside the lock it took
+elif [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ]; then
+  : > "$T/b-acted"
+fi
+exec "$rdate" "\$@"
+EOF2
+#!/usr/bin/env bash
+[ -n "\${PAUSE:-}" ] || : > "$T/a-tried"
+exec "$rlink" "\$@"
+EOF3
+  chmod +x "$T/slow/cat" "$T/slow/date" "$T/slow/readlink" || fail "the stubs were not made runnable"
+  ( as_cc b; echo "$BASHPID" > "$T/b"; PATH=$T/slow:$PATH PAUSE=1 hook startup b > /dev/null ) & local bp=$!
+  # A wait, not a direct check: b runs in the background so a can try the takeover while b is paused.
+  wait_until '[ -e "$T/b-reread" ]' || fail "the first start did not read the abandoned lock twice"
+  ( as_cc a; echo "$BASHPID" > "$T/a"; PATH=$T/slow:$PATH hook startup a > /dev/null ) || fail "the second start failed"
+  wait "$bp" || fail "the first start failed"
+  local p
+  for p in "$(cat "$T/a")" "$(cat "$T/b")"; do
+    grep -q "^$p " "$M/$REC" || fail "two starts at an abandoned lock dropped pid $p from the record: $(cat "$M/$REC")"
+  done
+}
+
+# A start that died in the middle of a takeover, after it made its break link, does not leave the lock stuck. Bug it
+# catches: every later start failed to make the same break mark, waited out the lock and opened the Board without
+# recording it, so a claim in that process opened a second tab.
+t_stuck() {
+  fixture stuck
+  local dead breaker; dead=$(bash -c 'echo $$'); breaker=$(bash -c 'echo $$')
+  mkdir -p "$M/$REC.lock" && echo "$dead" > "$M/$REC.lock/pid" && ln -s "$breaker" "$M/$REC.lock/break.$dead" \
+    || fail "the abandoned lock with a dead breaker's link was not made"
+  ( as_cc a; echo "$BASHPID" > "$T/a"; hook startup a > /dev/null ) || fail "the start failed"
+  grep -q "^$(cat "$T/a") " "$M/$REC" 2>/dev/null \
+    || fail "a start at a lock with a dead breaker's link did not record its pid: $(cat "$M/$REC" 2>&1)"
+}
+
+cases=(once again off down fresh live clear proc shell openoff race stale stuck)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

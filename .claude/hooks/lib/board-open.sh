@@ -52,6 +52,23 @@ board_dir_() (
   d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 0
   printf '%s/dashboard\n' "$d"
 )
+# board_break_ <lock> <dead pid read from it>: removes the lock if it is still the abandoned one. Two starts can read
+# the same dead pid, and the first may take the lock over before the second acts, so only one start may break a lock:
+# the one that makes the link break.<pid> in it, a symlink that names the breaker's pid (made in one step, so it never
+# names no one). A start that finds that link with a live breaker leaves the lock to it; with a dead breaker (a start
+# that died mid-takeover), it tries the link break.<pid>.<breaker>, and so on, so a dead breaker stops no one. The
+# breaker then reads the pid again: a lock taken since names another pid and is left alone (its link stops no one).
+# The lock is renamed before it is removed, so a breaker that dies in the removal leaves no half lock.
+board_break_() {
+  local name=break.$2 owner
+  until ln -s "$BASHPID" "$1/$name" 2>/dev/null; do
+    owner=$(readlink "$1/$name" 2>/dev/null)
+    [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null || return 0
+    name=$name.$owner
+  done
+  [ "$(cat "$1/pid" 2>/dev/null)" = "$2" ] && ! kill -0 "$2" 2>/dev/null || return 0
+  mv "$1" "$1.gone.$BASHPID" 2>/dev/null && rm -rf "$1.gone.$BASHPID"
+}
 # board_once_ <main checkout>: whether this call may open the Board. The record is conveyor/state/board-opened in the
 # main checkout, one line "<pid> <ISO time>" per open, the 20 newest kept; this is its one reader and writer. A line
 # that names the current Claude Code process, while that process runs, means it opened already: no (1). Else the
@@ -66,7 +83,7 @@ board_once_() {
   for i in {1..60}; do
     mkdir "$f.lock" 2>/dev/null && { echo "$BASHPID" > "$f.lock/pid"; break; }
     held=$(cat "$f.lock/pid" 2>/dev/null)
-    [ -z "$held" ] || kill -0 "$held" 2>/dev/null || rm -rf "$f.lock"
+    [ -z "$held" ] || kill -0 "$held" 2>/dev/null || board_break_ "$f.lock" "$held"
     [ "$i" != 60 ] || return 0
     sleep 0.05 # sleep: another start holds the lock for the few milliseconds of its read and replace
   done
