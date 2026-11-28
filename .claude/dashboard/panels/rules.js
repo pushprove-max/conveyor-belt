@@ -541,8 +541,12 @@
       e.stopPropagation();
       onbConfirm(row.dataset.rule, row.querySelector('.board-label').textContent);
     }, true);
-    // A control that sends nothing (a first click that asks again) is drawn again.
-    body.addEventListener('click', () => { if (OB.open) onbDraw(); });
+    // A control that sends nothing (a first click that asks again) is drawn again. A click on a pick list is not: a
+    // mouse click fires as its list opens, and a redraw would replace the list and close it (its change sends).
+    body.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('select')) return;
+      if (OB.open) onbDraw();
+    });
     // Escape is Later; Tab stays in the box.
     dlg.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); onbClose(true); return; }

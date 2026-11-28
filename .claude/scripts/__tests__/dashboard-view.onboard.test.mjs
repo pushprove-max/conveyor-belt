@@ -109,6 +109,11 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   assert.equal(pressed(w, 'start-queue'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'start-queue').click()), [{ action: 'start', args: ['queue'], repo: 'sample' }]);
   assert.equal(isSet(w, 'start'), 'true');
+  // Bug guarded (issue 1799): the pick-list fix must not stop the redraw of a toggle click. A click on the toggle
+  // already selected sends nothing, so only the body's click redraw puts a new button in its place.
+  const queue = act(box(w), 'start-queue');
+  assert.deepEqual(await sent(w, () => queue.click()), [], 'a second click on start-queue sends nothing');
+  assert.notEqual(act(box(w), 'start-queue'), queue, 'a click on the toggle start-queue draws the box again');
   // By keyboard: the focus stays in the modal while the change is out, and comes back to the control after it.
   const dlg = box(w).querySelector('[role="dialog"]');
   act(box(w), 'push-on').focus();
@@ -365,4 +370,17 @@ test('Setup: a switch to an onboarded project shuts the box of the one before', 
   pickProject(w, 'widgetshop');
   assert.ok(!shown(w), 'the box of sample is shut once widgetshop shows');
   assert.equal(line(w).hidden, true);
+});
+
+// Bug (issue 1799): a mouse click on a pick list redrew the box, which put a new <select> in place of the one clicked,
+// and the list that had opened on it closed at once. A click on a <select> (or its <option>) keeps that element.
+test('Setup: a click on a pick list keeps it in place', () => {
+  const w = boot();
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'builder' && k !== 'judge') }));
+  const cli = act(box(w), 'builder-cli');
+  assert.equal(cli.tagName, 'SELECT');
+  cli.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(act(box(w), 'builder-cli'), cli, 'a click on the <select> builder-cli leaves that same element');
+  cli.querySelector('option').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(act(box(w), 'builder-cli'), cli, 'a click on an <option> of builder-cli leaves the <select> in place');
 });
