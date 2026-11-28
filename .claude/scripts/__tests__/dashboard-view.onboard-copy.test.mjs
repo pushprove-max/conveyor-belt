@@ -196,8 +196,12 @@ test('Setup: Copy from a project in a Review changes no rule confirmed before', 
   copy(w);
   await walk(w, 'Limits');
   assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-grid .lanes-lane').length, 6, 'Lanes shows the lanes for this project\'s Cards at once, 6, not the copied 4');
-  const solo = await sent(w, () => act(box(w), 'teststep-solo').click());
-  assert.deepEqual(args(solo, 'rules'), [['teststep=solo']], 'a click on Off with 1 card sends no change of Only the Test step runs tests, confirmed before');
   const lanes = await sent(w, () => act(box(w), 'lanes-shape-open').click());
   assert.ok(lanes.length && args(lanes, 'cap').length === 0, `a click in Lanes sends no copied Cards at once, confirmed before: ${JSON.stringify(lanes)}`);
+  // Bug: the box showed the copied Off with 1 card and Next sent teststep=solo alone, which the engine refuses while
+  // Only the Test step runs tests, confirmed On before, stays on (solobad in conveyor/lib/control.sh).
+  assert.equal(pressed(w, 'teststep-solo'), 'false', 'The Test step does not show the copied Off with 1 card, refused with Only the Test step runs tests on');
+  const next = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(!rulesArgs(next).includes('teststep=solo') && !rulesArgs(next).includes('teststeponly=off'),
+    `Next sends neither the refused teststep=solo nor a change of the confirmed Only the Test step runs tests: ${JSON.stringify(next)}`);
 });

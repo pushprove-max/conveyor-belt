@@ -215,7 +215,8 @@
   // project is picked, when that project's record or snapshot lacks the rule (an older engine), or when it belongs to
   // the build machine (HOSTBOUND) and that project is on another one. A value this project holds already sends nothing:
   // the rule is set with no change (a change this user may not send, as Release suite runs on for a member, is not asked).
-  // The keys are read in force (onbInForce): a record with lanes and no lending has Lanes.
+  // The keys are read in force (onbInForce): a record with lanes and no lending has Lanes. A copied Off with 1 card is
+  // null while Only the Test step runs tests is on here and the box does not ask it: the engine refuses the two.
   function onbCopy(k, c, d = S.d) {
     const from = onbFrom();
     if (!from || (HOSTBOUND.includes(k) && !sameHost(from[1]))) return null;
@@ -228,6 +229,10 @@
     const r = Object.assign({}, c.rules && typeof c.rules === 'object' ? c.rules : {}), rec = Object.assign({}, c, { rules: r });
     ks.forEach((x) => { if (x.startsWith('rules.')) r[x.slice(6)] = src.rules[x.slice(6)]; else rec[x] = src[x]; });
     const now = onbInForce(c, S.d), out = [null, ks.every((x) => same(valOf(rec, x), valOf(now, x))) ? [] : steps, rec, d];
+    // A copied solo is not offered while Only the Test step runs tests is on here and the box does not ask it: the
+    // engine refuses solo with it on (solobad in lib/control.sh), and a rule confirmed before is not changed.
+    const asked = OB.keys.includes('teststeponly') && !OB.set.has('teststeponly');
+    if (k === 'teststep' && r.teststep === 'solo' && valOf(now, 'rules.teststeponly') === true && !asked) return null;
     return k === 'pick' ? onbCopyPick(out, p, d) : out;
   }
   // onbCopy of Pick settings: its switch (out, as onbCopy has it), and each seat's list of models (packPick.lists,
