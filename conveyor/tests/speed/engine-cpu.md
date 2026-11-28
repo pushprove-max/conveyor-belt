@@ -6,7 +6,7 @@ the pack (`.conveyor/project.json`) or the control record. This card reads each 
 ## What changed
 
 - The pack: when its text (or the schema's) is checked, one more `jq` run reads every field the schema names
-  (`packall`, lib/prompts.sh) into `PACK_V`. `packget` takes a field from there and starts no program; a subshell or
+  (`packall`, lib/packread.sh) into `PACK_V`. `packget` takes a field from there and starts no program; a subshell or
   card started after the read finds it too. A field the schema does not name, one whose read fails, or one holding a
   NUL is read by its own run, as before. The pack's names (`names()`: remote, branch, labels, owner, tunables) are
   kept while the pack's text is the one they were read from (`NAMED`).

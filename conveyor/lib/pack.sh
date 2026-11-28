@@ -9,7 +9,7 @@
 # <pack> defaults to .conveyor/project.json at the top of the git checkout holding the current directory.
 # The schema is checked with jq, not a JSON Schema library (the engine is bash + jq, plan section 4), so the schema
 # may use only the keywords in KNOWN below: a schema using another fails every check rather than going unchecked.
-# Sourced (by lib/prompts.sh), it only defines SCHEMA, CHECK, GET and packcheck, for a check of the pack's text as read.
+# Sourced (by lib/packread.sh), it only defines SCHEMA, CHECK, GET and packcheck, for a check of the pack's text as read.
 set -uo pipefail
 # This file's folder by bash's own text handling, not a dirname program (a path with no slash is in the current folder).
 PACKLIB=.; [[ ${BASH_SOURCE[0]} != */* ]] || PACKLIB=${BASH_SOURCE[0]%/*}

@@ -22,7 +22,6 @@ conveyor/lib/claim.sh	settle
 conveyor/lib/control.sh
 conveyor/lib/control.sh	control
 conveyor/lib/install.sh	installservice
-conveyor/lib/prompts.sh
 conveyor/lib/push.sh
 conveyor/lib/session.sh	watch
 conveyor/lib/setup.sh

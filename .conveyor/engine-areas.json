@@ -71,6 +71,7 @@
 {"area": "prompts", "test": "rollout.test.sh"}
 {"area": "prompts", "test": "testskip.test.sh"}
 {"area": "prompts", "file": "conveyor/lib/prompts.sh"}
+{"area": "prompts", "file": "conveyor/lib/packread.sh"}
 {"area": "records", "test": "records.test.sh"}
 {"area": "records", "test": "archive.test.sh"}
 {"area": "records", "test": "recshut.test.sh"}

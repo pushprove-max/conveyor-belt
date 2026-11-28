@@ -672,7 +672,7 @@ claudeproxy() {
   [ "$p" = null ] || [[ $p == *'"kind":"subscription"'* ]] || printf '%s' "$p"
 }
 # claudeproxy() runs in a subshell ($(claudeproxy), and $(proxyrole) and $(proxyroute) around it), which keeps no check
-# of the pack (packok, lib/prompts.sh). Called in the shell that starts those subshells, it checks the pack's text there
+# of the pack (packok, lib/packread.sh). Called in the shell that starts those subshells, it checks the pack's text there
 # once, so each read after it takes that check and does not check the same text again. A pack that fails is left for
 # the read to fail.
 proxypack() { packok 2>/dev/null || :; }

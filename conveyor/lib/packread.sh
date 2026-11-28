@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Sourced by lib/prompts.sh, first, so every shell that sources prompts.sh has these.
+# One field of the project pack in main's checkout (lib/pack.sh: checked against the schema first). Read when it is
+# used, so a pack a card changed counts from the next use; a pack that fails the check fails that use.
+# The file and the schema are read at every use; only a check that passed is kept, keyed on the exact text of both
+# (PACK_OK), so the same text is not checked again and any other text, an older copy put back among them, is. A use
+# in a subshell keeps nothing, so packget sets a variable of the shell that calls it rather than printing the value.
+# A bash variable cannot hold a NUL byte, so a file with one is refused (JSON never holds one) rather than read short.
+PACK=$MAIN/.conveyor/project.json
+. "$HERE/lib/pack.sh" || exit 1
+PACK_OK=()
+# shellcheck disable=SC2034 # NAMED: read by names() (lib/prompts.sh), cleared here when the pack's or the schema's text changes
+packok() { # sets PACK_T and SCHEMA_T to the pack's and the schema's text, and checks it when it is not the kept one
+  local a b
+  [ -f "$PACK" ] || { echo "conveyor pack: $PACK: no such file" >&2; return 1; }
+  PACK_T='' SCHEMA_T=''
+  { IFS= read -r -d '' PACK_T; a=$?; } <"$PACK" && { IFS= read -r -d '' SCHEMA_T; b=$?; } <"$SCHEMA" || return 1
+  [ "$a$b" = 11 ] || { echo "conveyor pack: $PACK, or the schema $SCHEMA: not readable JSON: it holds a NUL byte" >&2; return 1; }
+  [ "${#PACK_OK[@]}" = 2 ] && [ "$PACK_T" = "${PACK_OK[0]}" ] && [ "$SCHEMA_T" = "${PACK_OK[1]}" ] && return 0
+  NAMED=''
+  a=$(packcheck "$PACK" "$PACK_T" "$SCHEMA_T" 2>&1) || { printf '%s\n' "$a" >&2; packnewer "$a" >&2; return 1; }
+  packall || return 1
+  PACK_OK=("$PACK_T" "$SCHEMA_T")
+}
+# The line an engine adds to its check's lines <lines> when they name a pack field its schema does not name: the pack
+# may be for newer Conveyor than this one (a service left on an older engine). It names the fields, this engine's
+# commit and the commit the project runs (the pack's plugin.commit, or the commit taken: ENGINE), read as plain JSON
+# (the pack does not pass this engine's check), which the machine's service should run. Nothing for other lines, nor
+# when the project runs this very commit, or names none: the field is then a mistake in the pack.
+packnewer() { # <lines>
+  local f p
+  f=$(sed -n 's/^conveyor pack: .*: \(\.[^:]*\): not a field of the schema$/\1/p' <<<"$1" | paste -sd, - | sed 's/,/, /g')
+  [ -n "$f" ] || return 0
+  p=$(jq -r '.plugin.commit | strings' "$PACK" 2>/dev/null); [ -n "$p" ] || p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
+  [ -n "$p" ] && [ "$p" != "$OWN" ] || return 0
+  echo "conveyor pack: $PACK: this Conveyor ($([ -n "$OWN" ] && echo "commit $OWN" || echo "the code of $HERE")) does not know $f: the pack is for newer Conveyor, commit $p; run conveyor.sh install-service in $MAIN to start the machine's Conveyor on the project's commit"
+}
+# Every field the schema names, read from the checked text in one jq run (PACK_V: field to value, as packget gives it),
+# so a use of the same text, in this shell or a subshell started after, starts no program for it. A field the schema
+# does not name (under additionalProperties), whose read fails (a field under one of another type: checks as an array)
+# or whose value holds a NUL (\u0000 in the pack) is read by its own run, as before, failing as it did.
+declare -gA PACK_V=()
+packall() {
+  local x_ i_
+  PACK_V=()
+  mapfile -d '' -t x_ < <(jq -js '.[0] as $v | .[1] as $s | def fields: (.properties // {}) | to_entries[]
+      | .key as $k | select($k | contains(".") | not) | $k, (.value | fields | "\($k).\(.)");
+    ($s | fields as $f | try ([('"$GET"')] | first // "") catch empty | select(explode | all(. != 0)) | $f + "\u0000" + . + "\u0000"),
+    "end\u0000"' <<<"$PACK_T"$'\n'"$SCHEMA_T") \
+    && [ $((${#x_[@]} % 2)) = 1 ] && [ "${x_[-1]}" = end ] || return 1
+  for ((i_ = 0; i_ < ${#x_[@]} - 1; i_ += 2)); do PACK_V[${x_[i_]}]=${x_[i_ + 1]}; done
+}
+# Several fields are read in one jq run (each value ended by a NUL), so a step that needs many starts one program; one
+# whose fields are all in PACK_V starts none.
+packget() { # <field> <variable> [<field> <variable>]...: sets each variable to its field's value (both texts on jq's input, not as arguments)
+  local f_=() v_=() x_=() i_
+  while [ $# -ge 2 ]; do f_+=("$1"); v_+=("$2"); shift 2; done
+  packok || return 1
+  for i_ in "${f_[@]}"; do [[ -v PACK_V[$i_] ]] || break; x_+=("${PACK_V[$i_]}"); done
+  [ "${#x_[@]}" = "${#f_[@]}" ] || { x_=(); mapfile -d '' -t x_ < <(jq -js '.[0] as $v | .[1] as $s | $ARGS.positional[] as $f | ([('"$GET"')] | first // "") + "\u0000"' \
+      --args "${f_[@]}" <<<"$PACK_T"$'\n'"$SCHEMA_T") && [ "${#x_[@]}" = "${#f_[@]}" ]; } || return 1
+  for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
+}
