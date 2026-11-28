@@ -46,6 +46,14 @@ test('Rules: the lanes stack one a row on a screen 720px wide or less, a kind\'s
   const name = rule('.lanes-body .lanes-tok > span:not(.lanes-rank)');
   assert.match(name, /min-width: 0;/, 'a kind\'s name can shrink below its own width');
   assert.match(name, /overflow-wrap: anywhere;/, 'a kind\'s name wraps inside its chip');
+  // Bug it guards (issue 1871 review): the wide-screen block sets nowrap on the same selector, so a nowrap in any
+  // other rule of a kind's name (the shared rule, the phone block, a later copy) stops it wrapping on a phone.
+  const wide = /@media \(min-width: 721px\) \{\n(?:  [^\n]*\n)*?\}/.exec(css);
+  assert.ok(wide, 'a wide-screen media rule for the lanes');
+  const elsewhere = (css.slice(0, wide.index) + css.slice(wide.index + wide[0].length))
+    .match(/\.lanes-body \.lanes-tok > span:not\(\.lanes-rank\)\s*\{[^}]*\}/g) || [];
+  assert.ok(elsewhere.length, 'a rule of a kind\'s name outside the wide-screen block');
+  for (const r of elsewhere) assert.doesNotMatch(r, /white-space: nowrap/, `a kind's name wraps on a phone, so no rule outside the wide-screen block sets nowrap: ${r}`);
 });
 
 // Bug it guards (issue 1871): with 9 lanes on a wide screen each lane was about 200px (minmax(150px, 1fr)), so "Review
