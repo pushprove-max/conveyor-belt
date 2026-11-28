@@ -541,6 +541,9 @@ la_doc() {
 }
 # `conveyor.sh doctor` in the project's checkout, as setup runs it: the check must be reached through doctor(), once.
 la_merge() { (cd "$R" && loop doctor); }
+# doctormerge() alone, in the shell of doctor's files (commands/doctor.sh): its own exit, which the doctor run cannot
+# show, as the test project fails doctor for other reasons (no host file, no pin).
+la_dm() { la_rec eval 'eval "$(grep "^\. \"\$HERE/lib/" "$SRC/commands/doctor.sh")"; names || exit 1; doctormerge'; }
 # The number of times the doctor run asked GitHub for allow_merge_commit.
 la_asks() { cat "$STUB/api-calls" 2>/dev/null | grep -cxF 'api repos/{owner}/{repo} --jq .allow_merge_commit'; }
 # Issue 1857. Bug it catches: a repository that allows only squash or rebase merges, with Land as pr, passed doctor, and
@@ -548,22 +551,28 @@ la_asks() { cat "$STUB/api-calls" 2>/dev/null | grep -cxF 'api repos/{owner}/{re
 t_landmergeoff() {
   local out rc
   setup '[]'; la_doc; tune '.push.landAs = "pr"'; echo false > "$STUB/allow"
-  out=$(la_merge 2>&1); rc=$?
+  out=$(la_dm 2>&1); rc=$?
+  [ $rc = 1 ] || fail "doctormerge with Land as pr and allow_merge_commit false returned $rc, not 1, so doctor would pass: $out"
+  rm "$STUB/api-calls"; out=$(la_merge 2>&1); rc=$?
   [ $rc != 0 ] && [ "$(la_asks)" = 1 ] && grep -qxF "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: run gh repo edit --enable-merge-commit in $R, or turn on Allow merge commits in the repository's Settings on GitHub" <<<"$out" \
     || fail "doctor with Land as pr and allow_merge_commit false did not name the fault once and fail (exit $rc, $(la_asks) asks): $out"
 }
 # Issue 1857. Bugs it catches: a fault with merge commits on; a fault when GitHub gives no answer; a call to GitHub, or
 # any line on merge commits, with Land as main.
 t_landmergeon() {
-  local out
+  local out rc
   setup '[]'; la_doc; tune '.push.landAs = "pr"'; echo true > "$STUB/allow"
   out=$(la_merge 2>&1)
   [ "$(la_asks)" = 1 ] && grep -qxF 'ok: the repository allows merge commits, which Land as pr needs to merge its pull request' <<<"$out" \
     && ! grep -q '^missing: merge commits' <<<"$out" \
     || fail "doctor with Land as pr and allow_merge_commit true ($(la_asks) asks): $out"
+  out=$(la_dm 2>&1); rc=$?
+  [ $rc = 0 ] || fail "doctormerge with Land as pr and allow_merge_commit true returned $rc, so doctor fails: $out"
   rm "$STUB/allow" "$STUB/api-calls"; out=$(la_merge 2>&1)
   grep -qxF 'not checked: whether the repository allows merge commits, which Land as pr needs: GitHub did not give the setting' <<<"$out" \
     && ! grep -q '^missing: merge commits' <<<"$out" || fail "doctor with Land as pr and gh api failing: $out"
+  out=$(la_dm 2>&1); rc=$?
+  [ $rc = 0 ] || fail "doctormerge with Land as pr and gh api failing returned $rc, so doctor fails on no answer: $out"
   tune '.push.landAs = "main"'; echo false > "$STUB/allow"; rm "$STUB/api-calls"
   out=$(la_merge 2>&1)
   [ "$(la_asks)" = 0 ] && ! grep -q 'merge commits' <<<"$out" \
