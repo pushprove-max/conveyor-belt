@@ -157,16 +157,16 @@ Answer with the notes alone, in Markdown, and nothing else.'
 # (relfirst()), no commit or issue, and no trace. Prints the trace's and the style check's words; fails, with why on
 # stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is its first line) or the draft cannot be traced.
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns n j iss='[]' p nums hs t first
+  local subj ns n j iss js='' p nums hs t first
   if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; relfix "$4"; relheadsrefuse "$3" "$4" "$1"; return; fi
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
     && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
   nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
   for n in $nums; do
-    j=$(timeout 60 gh issue view "$n" --json number,title,body < /dev/null 2>/dev/null) && iss=$(jq -c --argjson i "$j" '. + [$i]' <<<"$iss" 2>/dev/null) \
+    j=$(timeout 60 gh issue view "$n" --json number,title,body < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) && js+=$j$'\n' \
       || echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
-  done
-  p=${RELNOTES//VERSION/$1}$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --arg s "$subj" '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
+  done; iss=$(jq -sc . <<<"$js") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
+  p=${RELNOTES//VERSION/$1}$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
     + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
   relask "$p" "$4.raw" || return 1; first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
