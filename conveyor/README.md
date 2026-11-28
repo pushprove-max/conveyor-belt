@@ -36,7 +36,7 @@ A review that fails (it ends with no clear verdict, reports no token usage, or i
 `conveyor.sh control stop` stops before its usage can be read, keeps its files in the card's folder under `kept/` in
 the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review that reports no token usage
 or whose run fails also `<card>.review.session` (a review that ends with no clear verdict, or is stopped, keeps no
-session file). A later review of the same card gets
+session file, and nor does a Codex run that fails before it starts a session, such as one that rejects its settings). A later review of the same card gets
 `<card>.review-2.events` and so on. The reason on the card's line ends with the name of the events file: "its events
 are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
@@ -285,7 +285,7 @@ misleading name or message, a small inconsistency or dead code the change left) 
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
 and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round,
-unless the card is at the follow-up depth cap: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
+unless the card is at the follow-up depth cap and the review is not its last: `new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). Off, it becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
@@ -762,7 +762,8 @@ failure gets a verdict:
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
   fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
-  the other entries' fix cards fix those cases. Otherwise its failure goes to a fix round, or the card blocks when it
+  the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
+  main as it is now and what failed runs again there, once before each fix round; then its failure goes to a fix round, or the card blocks when it
   has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
   no test run, its own or a batch's: it waits in the same way, with the same live record, until main is at a commit
@@ -1481,7 +1482,7 @@ counts it. A call with no case name or no source adds nothing and exits 2. `conv
 the time the issue closed for each case it was filed for, so the snapshot's `off` agrees with card test steps (the
 Board's Put back runs it after it closes the issue).
 A push whose pre-push hook failed naming test files that each pass alone adds one entry for each whole file, its
-source `push <commit>`, and files one issue for them (held only when the control record's rule `rules.flakyheld` is on), or opens again the issue of a file that is flaky again
+source `push <commit>`, and files one issue for them (held only when the control record's rule `rules.flakyheld` is on), or opens again the issue of a file that is flaky again, or adds a comment to the issue of a file when that issue is still open
 ([docs/cards.md](../docs/cards.md#push)).
 Entries older than 30 days are dropped.
 
