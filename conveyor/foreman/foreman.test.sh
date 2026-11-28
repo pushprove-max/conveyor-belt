@@ -128,7 +128,8 @@ grep -qF 'on a wake that a push is blocked' <<<"$out" && grep -qF '## A blocked 
   && grep -qF '"a repeat of that block, not a new one" is the same block' <<<"$out" || fail "foreman.sh procedures does not print the push-block steps, or the start does not send the Foreman to them: $out"
 # Bug (review of issue 1683): the start's wake rule owed only what needs the owner and the Done-without-asking lines,
 # so it told the Foreman to answer the wake that the push went through with Idle.
-grep -qF 'on a wake that a push is blocked or went through the one push line the procedures give ("Push went through: <check> passes." for the push that went through); when none of these is owed, reply Idle.' <<<"$out" \
+grep -qF 'on a wake that a push is blocked or went through (a push wake)' <<<"$out" \
+  && grep -qF 'on a push wake the one push line the procedures give; when none of these is owed, reply Idle.' <<<"$out" \
   || fail "the Foreman's start tells it to reply Idle to the wake that a push went through: $out"
 }
 t_setup() {
@@ -154,7 +155,7 @@ grep -qF "cwd=$M foreman=1 ttl=1h" <<<"$out" || fail "claude did not start in th
 grep -qF '# Live summary' <<<"$out" || fail "the session got no live summary: $out"
 # Bug (#11): the Foreman checked status by hand in 4 to 6 shell calls, ran short commands in the background and read
 # images it was not asked to, each call re-reading the whole conversation. Its rules say how to keep calls few.
-grep -qF '# Check status with conveyor.sh foreman status, not your own snapshot reads;' <<<"$out" \
+grep -qF '# Check status with conveyor.sh foreman status, not your own snapshot reads.' <<<"$out" \
   && grep -qF 'Run a command that ends in under 2 minutes in the foreground, several checks in one command; start a background command only for a long run.' <<<"$out" \
   && grep -qF 'Read an image (a screenshot, a GIF frame) only when the owner asks or a check needs it.' <<<"$out" \
   || fail "the Foreman's start context lacks the three lean-habit rules: $out"

@@ -54,7 +54,7 @@ t_fit() {
   grep -qF 'The cap on the saved state counts only its open lines, not the `- DONE` items.' "$SRC/../../docs/foreman.md" || fail "docs/foreman.md does not say the cap counts open lines only"
   # Bug caught: with rules.testissues false, testissue makes a held card with no issue, and the start text gave only
   # `control release <issue>`, so the Foreman had no number to release it by.
-  grep -qF 'so the issue starts held there too (rules.testissues false: a held card, released by its card ID)' <<<"$st" \
+  grep -qF 'so the issue starts held where the record is (rules.testissues false: a held card, released by its card ID)' <<<"$st" \
     || fail "the start text does not say how to release testissue's held card when test issues are off: $st"
 }
 # allkinds: every standing kind on, as in this repository's pack. The ask seam runs only `auto standing`, as
