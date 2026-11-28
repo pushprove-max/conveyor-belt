@@ -53,11 +53,11 @@ t_locklimit() {
     flock -n "$STATE" true && echo "lock: free"
     rm "$T/$CASE/slow"; turnpick; echo "next turn: $?"; wait'
   local out; out=$(cat "$T/$CASE/run.out")
-  lockstopped 'first turn: 0 picked=none' "$out" \
+  lockstopped 'first turn: 1 picked=none' "$out" \
     || fail "the pick whose jq never ends was not stopped at its limit, or its turn did not end as a failed pick: $out"
   grep -q "conveyor: pick ran out of time: it held the card records' lock for over 2 s" <<<"$out" || fail "the log does not say the pick ran out of time: $out"
   grep -q '^lock: free$' <<<"$out" || fail "the card records' lock was still held after the pick was stopped: $out"
-  grep -q '^next turn: 1$' <<<"$out" && [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] || fail "the loop's next turn did not pick #7: $out"
+  grep -q '^next turn: 0$' <<<"$out" && [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] || fail "the loop's next turn did not pick #7: $out"
 }
 
 # Bug it catches (#1491): check() set a bad line aside under the card records' lock with no time limit (`locked

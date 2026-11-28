@@ -681,8 +681,8 @@ turnask() {
   fi
 }
 # The pick of a turn where the loop asks (asking), in run()'s own variables; a card it picks is started (mine).
-# Its status is 1 when the turn ends here and the next one begins: a card was started, or the pick found the loop's
-# code stale (the next turn says so and stops picking). It is 0 when nothing was picked.
+# Its status is 0 when it started a card, 1 when it started none, and 2 when the pick found the loop's code stale
+# (the next turn says so and stops picking).
 turnpick() {
   # A queued card a card on the belt waits on (urgent) goes first, past the cap; the rest only below the cap. Each pick holds the records' lock for LOCKLIMIT seconds at most (lockedfor): one stopped there fails as any failed pick. Below the cap each pick, and the same-file check, is given the lanes the loop's cards hold (lh: lanestaken(), lib/cardlanes.sh; - when the records cannot be read): there the urgent card starts on a free lane that runs its kind, and with none only when the pick below starts nothing (else no card would end its wait). The urgent pick's lanes read the kinds of the queue the pick below reads, the run's --only too (LANEMODE, LANEONLY: lanequeue()).
   local lh='' lo=${ONLY:-}; [ "$asking" != 1 ] || [ "$building" -ge "$cap" ] || lh=$(lanestaken "$(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done)") || lh=-; picked=''
@@ -694,16 +694,15 @@ turnpick() {
   [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || { LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl"; issues=$OVL; }
   [ -n "$picked" ] || [ "$building" -ge "$cap" ] || picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || exit 1; picked=''; }
   [ -n "$picked" ] || [ -z "$urgent" ] || [ -z "$lh" ] || [ "$lh" = - ] || { picked=$(ONLY=$urgent lockedfor pick fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
-  [ "$picked" != stale ] || return 1 # the next turn says so and stops picking
+  [ "$picked" != stale ] || return 2 # the next turn says so and stops picking
   [ "$picked" != wait ] || { waits=1; picked=''; }
-  [ -n "$picked" ] || return 0
+  [ -n "$picked" ] || return 1
   read -r c n again <<<"$picked"
   # The pick may have written the control record (adopt()): read again in this shell, so the card starts with it kept
   # and does not check it again at each of its reads (#1542).
   local CTL_V; ctlread 2>/dev/null || :
   CARDCTL=$ctl cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$RAN
   [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
-  return 1
 }
 run() { # [max-cards] [serve]
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
@@ -766,7 +765,7 @@ run() { # [max-cards] [serve]
       fi
     fi
     archiverun; turnask # finished cards' lines leave the live records before the pick reads them (lib/archive.sh)
-    if [ -n "$asking" ]; then turnpick || continue; fi
+    if [ -n "$asking" ]; then turnpicks; [ $? = 1 ] || continue; fi
     # Nothing was picked. With none of the loop's cards running and no push under way, the rule Merge PR idle
     # (idlemerge(), lib/push.sh, which checks the rule and the card records) is looked at once every IDLE seconds: a job
     # beside the cards, never counted as one, and given no run lock.

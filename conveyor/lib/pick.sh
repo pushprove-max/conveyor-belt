@@ -59,6 +59,18 @@ NOBENEFIT='no live benefit: the issue says no live case is known or the gain was
 # lines (HEALTHLINE, lib/views.sh: every field the order below reads), from their kept summaries: the snapshot then
 # reads only the lines past them, not every line of the records each time (#398).
 upnext() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
+  local k
+  # pick() reads the queue once under the records' lock (UPKEPT, its list, and UPKEY, upkey() of the call it answers):
+  # its own pick and lanequeue() ask with the same issues and mode, and get that list. Another call reads the queue.
+  upkey k "$@"; if [ -n "${UPKEPT:-}" ] && [ "${UPKEY:-}" = "$k" ]; then printf '%s\n' "$UPKEPT"; return 0; fi
+  upread "$@"
+}
+# The key of an upnext() call: its arguments and every variable besides the records that it reads, set in <variable>.
+upkey() { # <variable> <upnext()'s arguments>
+  printf -v "$1" '%s\n' "${ONLY:-}" "${RELONLY:-}" "${READ:-}" "${UPREC:-}" "${UPOLD:-}" "${3:-}" "${4:-}" "${5:-}" "$2"
+}
+# upnext()'s reading of the queue, every time it is called.
+upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
   local c=${4:-} sh cards old gd n tsv e
   # While the release limit is on (RELONLY, set by pick(), overlap() and drypick() from rellimit()), only that release's issues:
   # filtered here, so the same-file check judges the issue the pick then takes.
@@ -295,7 +307,7 @@ pickrel() { # <the open issues json, as the pick was given them>
 # picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
-  local issues=${3:-} n card l again c u m f RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k
+  local issues=${3:-} n card l again c u m f RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY=''
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
@@ -317,6 +329,8 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     if [ "$k" = true ]; then
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
+      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick.
+      UPKEPT=$(upnext "$issues" "${1:-}") || return 1; upkey UPKEY "$issues" "${1:-}"
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
@@ -343,8 +357,8 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   # It holds back a card as an issue is held: one that depends on an open issue, or has a label the owner set to never build.
   # One exception: the first issue upnext() gives is in the control record's order list (`control order`): ordered
   # issues and ordered cards go by their place in it, so testpick() is given that issue (m) and takes only a card placed
-  # before it; with none, the issue starts before these cards, which the loop would otherwise start one per turn ahead
-  # of it. testpick() finds the issue's place in the order it reads itself: adopt() above may have taken pins out of the
+  # before it; with none, the issue starts before these cards, which the loop would otherwise start pick after pick
+  # ahead of it. testpick() finds the issue's place in the order it reads itself: adopt() above may have taken pins out of the
   # order since $c was read, and a place from $c would then let a card jump the issue. With the lanes, that issue is the
   # first one a free lane starts: one no free lane starts holds back no card.
   if [ -z "${1:-}" ] && [ -s "${TACARDS:-}" ]; then
@@ -405,6 +419,30 @@ drypick() { # <open issues file> <state folder>
   [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
+}
+
+# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: up to TURNSTARTS cards while the belt
+# stays below the cap. Each pick after a start counts the card on the belt, reads the cap again from the control
+# record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
+# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
+# the first one ran (turnpick(): the same-file check beside the belt, the lanes, the machine's room, the control record
+# under the records' lock). The turn's own control record (ctl) is kept: the guard's reading (pct) was taken for it.
+# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
+# more picks this turn; the next one restarts).
+TURNSTARTS=3
+turnpicks() {
+  local s=1 r k
+  turnpick || return
+  while [ "$s" -lt "$TURNSTARTS" ]; do
+    building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
+    k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
+    [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
+    [ "$building" -lt "$cap" ] && ! apifresh || break
+    stdbkeeps; s=$((s + 1))
+    turnpick; r=$?
+    [ "$r" != 2 ] || return 2
+    [ "$r" = 0 ] || break
+  done
 }
 
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
