@@ -43,9 +43,21 @@ test('Rules: the lanes stack one a row on a screen 720px wide or less, a kind\'s
   const q = /@media \(max-width: 720px\) \{\n((?:  [^\n]*\n)*?)\}/.exec(css.slice(css.indexOf('/* On a phone the lanes stack')));
   assert.ok(q, 'a 720px media rule for the lanes');
   assert.match(rule('.lanes-grid', q[1]), /grid-template-columns: 1fr;/);
-  assert.match(rule('.lanes-body .lanes-tok', q[1]), /max-width: 100%/);
-  const name = rule('.lanes-body .lanes-tok > span:not(.lanes-rank)', q[1]);
+  const name = rule('.lanes-body .lanes-tok > span:not(.lanes-rank)');
   assert.match(name, /min-width: 0;/, 'a kind\'s name can shrink below its own width');
   assert.match(name, /overflow-wrap: anywhere;/, 'a kind\'s name wraps inside its chip');
-  assert.match(rule('.lanes-body .lanes-btn', q[1]), /flex: none/);
+});
+
+// Bug it guards (issue 1871): with 9 lanes on a wide screen each lane was about 200px (minmax(150px, 1fr)), so "Review
+// follow-ups" wrapped to three lines, the × of a chip was cut off by the lane's overflow: hidden and the header's count
+// read "6 kir". The chip-in-lane rules were only in the phone block. A lane is at least 260px, a chip keeps inside its
+// lane on every screen, its name keeps to one line above 720px, and the count never wraps (no layout: see above).
+test('Rules: on a wide screen a lane fits each chip on one line with its ↑ ↓ ×, and its count whole', () => {
+  assert.match(rule('.lanes-grid'), /grid-template-columns: repeat\(var\(--n, 2\), minmax\(260px, 1fr\)\)/);
+  assert.match(rule('.lanes-body .lanes-tok'), /max-width: 100%/, 'a chip is never wider than its lane, on any screen');
+  assert.match(rule('.lanes-body .lanes-btn'), /flex: none/, 'the ↑ ↓ × never shrink, on any screen');
+  const q = /@media \(min-width: 721px\) \{\n((?:  [^\n]*\n)*?)\}/.exec(css);
+  assert.ok(q, 'a wide-screen media rule for the lanes');
+  assert.match(rule('.lanes-body .lanes-tok > span:not(.lanes-rank)', q[1]), /white-space: nowrap;/, 'a kind\'s name keeps to one line on a wide screen');
+  assert.match(rule('.lanes-top > .rules-what'), /white-space: nowrap;/, 'the header\'s count never wraps');
 });

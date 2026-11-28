@@ -823,12 +823,13 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .lanes-rank { font-variant-numeric: tabular-nums; font-weight: 800; }
 .lanes-btn { border: 0; background: transparent; color: inherit; padding: 0 2px; font-weight: 800; line-height: 1; cursor: pointer; }
 .lanes-btn:disabled { opacity: .4; cursor: default; }
-.lanes-grid { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(150px, 1fr)); gap: var(--sp-3); overflow-x: auto; padding-bottom: var(--sp-1); }
+.lanes-grid { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(260px, 1fr)); gap: var(--sp-3); overflow-x: auto; padding-bottom: var(--sp-1); }
 .lanes-lane { display: grid; grid-template-rows: auto 1fr auto; min-height: 180px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .lanes-lane.lanes-target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--surface-2); cursor: pointer; }
 .lanes-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   background: repeating-linear-gradient(-45deg, var(--surface-2) 0 10px, var(--bg) 10px 20px); }
 .lanes-name { font-weight: 800; font-variant-numeric: tabular-nums; }
+.lanes-top > .rules-what { white-space: nowrap; }
 .lanes-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3); }
 .lanes-open { width: 100%; flex: 1; display: grid; place-items: center; text-align: center; border: 2px dashed var(--border); border-radius: var(--radius-sm);
   padding: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); }
@@ -846,13 +847,17 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .lanes-one > .lanes-lane { min-height: 0; width: 180px; grid-template-rows: auto auto; padding: var(--sp-2); gap: var(--sp-2); }
 /* The belt's lane chip: the card at once in its kind's colour. */
 .chip.lane-chip { background: var(--kb); color: var(--kc); }
-/* On a phone the lanes stack, one a row the panel's width; a kind's name wraps in its chip, and its ↑ ↓ × stay at the
-   right of the chip's row, in the lane. */
+/* A chip in a lane is never wider than its lane: its name can shrink, and its ↑ ↓ × stay at the right of the chip's
+   row, in the lane. On a wide screen a kind's name keeps to one line; on a phone it wraps in its chip. */
+.lanes-body .lanes-tok { max-width: 100%; }
+.lanes-body .lanes-tok > span:not(.lanes-rank) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.lanes-body .lanes-btn { flex: none; }
+@media (min-width: 721px) {
+  .lanes-body .lanes-tok > span:not(.lanes-rank) { white-space: nowrap; }
+}
+/* On a phone the lanes stack, one a row the panel's width. */
 @media (max-width: 720px) {
   .lanes-grid { grid-template-columns: 1fr; }
-  .lanes-body .lanes-tok { max-width: 100%; }
-  .lanes-body .lanes-tok > span:not(.lanes-rank) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-  .lanes-body .lanes-btn { flex: none; }
 }
 /* The pins keep to the panel's width: a long title ends in an ellipsis on its one line, with its menu beside it.
    min-width 0 and the minmax column stop the title's own width from setting the list's; .rules-pins > raises the
