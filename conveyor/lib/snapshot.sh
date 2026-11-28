@@ -133,11 +133,14 @@
 #   Each of order, holding and waiting, and each of open.held, also has since: when it came to Held or Queue, as
 #   moved.json (MOVED) dates it, so the Board sorts those columns by the time in them, not by the issue's age.
 #   Each issue of the queue, and each card of belt and needsYou.blocked, that is a GitHub sub-issue of a parent
-#   (openissues()) also has umbrella: that parent's number.
+#   (openissues()) also has umbrella: that parent's number. Each of them, and each card of needsYou.waiting, whose
+#   issue is open also has by: who opened it ({login, role: you, collaborator or outside, pastContributor}: openedby,
+#   lib/paths.sh), and a follow-up or split part of an issue not the owner's from: the login of that issue's author.
 #   cards: every card with no GitHub issue that waits to be picked (TCQUEUE), in record order (pick takes a card pinned by `control order` first, testpick()): {card: its
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
 #   "owner/repo#N" and card ids, rule: the area label never built or "follow-ups" that skips it, else null; release: as
-#   on an issue, while the release limit keeps the card off the belt}. null when their record is missing or cannot be
+#   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
+#   part of an issue not the owner's}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
 #   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
@@ -852,7 +855,8 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $shuts; $fu; $rules; $prio):
            + [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
               | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] | unique),
          rule: (([$l[] | select(IN(($rules.never // [])[]))] | sort | .[0])
-           // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end))}]
+           // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end))}
+        + (fromline | if . == null then {} else {from: .} end)]
   end;'
 # The state now of each issue of another repository that a `Depends on:` line of a waiting card with no GitHub issue
 # names, as {"owner/repo#N": {open}} (farstates()), as testpick() asks it. No open issue need name it, so the open
@@ -1138,11 +1142,11 @@ snapshot() (
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
     --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
-    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
+    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
-    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$INSIDE$CARDKIND$TCQUEUE"'
+    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;
     # The totals: the dollars of the steps that are priced, and how many are left out for having no price.
@@ -1254,6 +1258,14 @@ snapshot() (
     # or all of them when the issues were not listed, has no umbrella field.
       ([$iss[0] // [] | .[] | select(.umbrella != null) | {key: (.number | tostring), value: .umbrella}] | from_entries) as $ums
     | def umbrella: $ums[.issue | tostring] | if . == null then {} else {umbrella: .} end;
+    # Who opened the issue (by: openedby, OPENEDBY in lib/paths.sh, with the owners list of the pack), and from: the
+    # login of the author of the parent on a follow-up or split part of an issue not of the owner (fromline); an issue
+    # not open, or all of them when the issues were not listed, has neither field.
+      def byis: {by: openedby($ow)} + (if openedby($ow).role == "you" and fromline != null then {from: fromline} else {} end);
+      ([$iss[0] // [] | .[] | {key: (.number | tostring), value: byis}] | from_entries) as $bys
+    # A card of no GitHub issue (a local split part or review follow-up) has no by; its from is in the body of its own record ($tac).
+    | def byof: if .issue == 0 then ($tac[0][.card | strings] // {} | fromline | if . == null then {} else {from: .} end)
+        else $bys[.issue | tostring] // {} end;
       # Why the push failed, on the card: the check that failed and the log of the push first, then its error.
       ($h.pushError // null | if . == null then null
         else [(.check | strings | "\(.) failed"), (.log | strings | "Log: \(.)"), (.reason // "the push of main failed")] | join(". ") end) as $perr
@@ -1292,7 +1304,7 @@ snapshot() (
     # remove` can take off, then the "owner/repo#N" of another repository they name (farneeds), unlike waitsFor, which adds follow-ups and leaves closed ones out), so the Rules tab can
     # list them all with their state. held lists every open issue that is
     # neither queued nor on the belt, each with why (reasons, one or more): you (the control record holds it; with
-    # outside: true when someone outside the project opened it, INSIDE, so it waits for a release by the owner), label
+    # outside: true when someone outside the project opened it, OPENEDBY, so it waits for a release by the owner), label
     # (the built label, awaiting-deploy, holds it back; label names it), rule (a rule of the
     # control record excludes it; rule names it), standing (the benefit hold, NOBENEFIT in lib/pick.sh: a rule of
     # Conveyor itself, which a line in the issue releases, not Rules; rule names it), waits (an open issue it depends on; waitsFor), card (a card of it
@@ -1300,7 +1312,8 @@ snapshot() (
     # not pushed yet) or parent (a follow-up filed before its parent card
     # landed) or approve (it waits for the yes of the owner before its
 # build, in "Needs you"). Each also has released: when the owner last released it from the held list of the control
-    # record (`control release`, Queue on the Board), else null. null when gh cannot list the issues.
+    # record (`control release`, Queue on the Board), else null. Each issue of issues and of held has by (byis, above), and
+    # from on a follow-up of an issue not of the owner. null when gh cannot list the issues.
     ($iss[0]) as $open | ($ua[0]) as $up
     # A card landed while push is off (x.after wait) is off the belt: its issue is landed, not pushed (held, below).
     | ([$c[] | select(.result == "" or (.x.after != null and .x.after != "wait")) | .issue]) as $onbelt
@@ -1316,7 +1329,7 @@ snapshot() (
         | ($up | map({key: (.number | tostring), value: .}) | from_entries) as $u
         | [$open[] | select((.number | IN($onbelt[])) | not) | . as $i | ($i.labels | map(.name)) as $l | $u[$i.number | tostring] as $e
             | ($l | index($fu) != null) as $isfu
-            | ([(if $i.number | IN($mine[]) then {kind: "you"} + (if ($i.authorAssociation | type == "string") and ($i | inside | not) then {outside: true} else {} end) else empty end),
+            | ([(if $i.number | IN($mine[]) then {kind: "you"} + (if ($i.authorAssociation | type == "string") and ($i | openedby($ow).role == "outside") then {outside: true} else {} end) else empty end),
                 ($l[] | select(. == $builtl) | {kind: "label", label: .}),
                 (if $e.rule == $nobenefit then {kind: "standing", rule: $e.rule} elif $e.rule != null then {kind: "rule", rule: $e.rule} else empty end),
                 (if ($e.waits // []) != [] then {kind: "waits", waitsFor: $e.waits} else empty end),
@@ -1342,7 +1355,7 @@ snapshot() (
                # sub-issues in this repository): it is their umbrella while it is open.
                umbrella: (([$c[] | select(.issue == $i.number and (.x.split.filed | type) == "array")] | last | .x.split.filed)
                  // ([($i.parts // [])[].number | numbers] | if . == [] then null else . end)),
-               sliceCards: $sc}] as $hl
+               sliceCards: $sc} + ($i | byis)] as $hl
         | ($hl | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you
         | [$hl[] | select(any(.reasons[]; .notPushed == true)) | .issue] as $unpushed
         | {count: ($open | length), held: $hl,
@@ -1351,7 +1364,7 @@ snapshot() (
            umbrellas: [$open[] | select((.parts // []) != []) | {issue: .number, title: (.title // "")[0:200], parts: [.parts[].ref],
              done: ([.parts[] | select((.open | not) or (.number | IN($unpushed[])))] | length), all: (.parts | length), inFlight: [.parts[].number | numbers | select(IN($onbelt[]))],
              closed: [.parts[] | select(.open | not) | .ref]}],
-           issues: ([$open[] | (.labels | map(.name)) as $l | {issue: .number, title: (.title // "")[0:200], priority: level($l; $prio), labels: $l, created: .createdAt, dependsOn: (needs + farneeds)}] | sort_by(.issue)),
+           issues: ([$open[] | (.labels | map(.name)) as $l | {issue: .number, title: (.title // "")[0:200], priority: level($l; $prio), labels: $l, created: .createdAt, dependsOn: (needs + farneeds)} + byis] | sort_by(.issue)),
            split: {queued: (($open | length) - ($hl | length) - ([$open[] | select(.number | IN($onbelt[]))] | length)), you: $you,
                    labelOrRule: (($hl | length) - $you - ($unpushed | length)), landed: ($unpushed | length), belt: ([$open[] | select(.number | IN($onbelt[]))] | length)}} end) as $openpart
     # Why an open issue that others wait on does not move (waitsOn in queue.waiting): its newest card first, then
@@ -1428,12 +1441,12 @@ snapshot() (
              + ($shots[0][.card] // {patch: null, shots: null})
              # A follow-up whose change goes beyond the yes up its chain: what goes beyond, as its reviewer said (the ask).
              + ((.reason | capture("\\(it goes beyond the yes of #(?<from>[0-9]+): (?<what>.*)\\)") | {beyond: {from: (.from | tonumber), what}}) // {})
-             + times],
+             + byof + times],
          blocked: [$c[] | select(.step == "blocked" and (.reason | startswith($yes) or startswith($lintyes) | not))
              | {card, issue, title, reason, tail, since: .x.endAt, parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls}
              # A land-branch card with the change of its branch already on main ($onm) says so apart from its reason,
              # which the Board reads by its form (the finding of a review, the failing tests): shut is all it needs.
-             + (if .card | IN($onm[0][]) then {onMain: true} else {} end) + umbrella + times]
+             + (if .card | IN($onm[0][]) then {onMain: true} else {} end) + umbrella + byof + times]
            # A push that failed again on its next try needs the owner, until a push works: one item, under the card
            # of the last landing not pushed, naming every card not pushed; its tail is what git and the hook said.
            # One that failed its check needs the owner at once: it is not tried again until main moves (checkheld()).
@@ -1515,10 +1528,10 @@ snapshot() (
          done: ({tokens: .x.tokens, usd} + gap + {reading: (.steps | any(.step != "test")), step: (.x.log | last | if .step == "start" then .of else null end)}),
          # The step that runs now after a stall (stalled, in the live record) has no line yet: its stall is counted here.
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
-         beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind} + umbrella + times],
-       queue: {next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
-         holding: ($q.holding // null | if . == null then null else map(. + umbrella) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella) end),
-         waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella) end),
+         beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind} + umbrella + byof + times],
+       queue: {next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
+         holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
+         waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
          cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $shuts; $fu; $control.rules // {}; $prio)
            | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end),
          red: $rq},

@@ -24,6 +24,7 @@
         "name": { "description": "Whose yes a visible change needs, and the word an approval line may hold.", "type": "string", "minLength": 1 }
       }
     },
+    "owners": { "description": "GitHub logins whose issues count as the owner's (you): they start as the control record's start says, not as a collaborator's or an outside issue's (docs/configuration.md, Who opened an issue).", "type": "array", "default": [], "items": { "type": "string", "minLength": 1 } },
     "labels": {
       "type": "object",
       "required": ["built", "followup", "type", "priorities", "areaPrefix", "nonProductAreas"],

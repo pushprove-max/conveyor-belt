@@ -721,8 +721,8 @@ labelled() {
 }
 
 # authorAssociation, which gh issue list cannot give, is asked of GitHub's GraphQL API, every open issue's in one
-# question (paged), after the list; a listed issue the second answer leaves out (closed between the two questions) is
-# left without one (INSIDE: not inside). The same question gives each issue's GitHub sub-issues (its parts): an
+# question (paged), after the list, with its author's login (author: {login}, null for a deleted account); a listed
+# issue the second answer leaves out (closed between the two questions) is left without them (OPENEDBY: outside). The same question gives each issue's GitHub sub-issues (its parts): an
 # issue that is a part gets umbrella (its parent's number, when the parent is an issue of this repository), and a
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
 # repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (jq/upnext.jq), and umbrellas()
@@ -739,15 +739,15 @@ openissues() { # <json fields> [gh issue list arguments]
   done
   if [ -n "${a:-}" ]; then
     a=$(gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
-      repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation
+      repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
         pageInfo { hasNextPage endCursor } } } }') \
-      && a=$(jq -cse '[.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {authorAssociation,
+      && a=$(jq -cse '[.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {authorAssociation, author: (.author | if . == null then null else {login} end),
           umbrella: (.parent | if . != null and .repository.nameWithOwner == $me then .number else null end),
           parts: [(.subIssues.nodes // [])[] | (.repository.nameWithOwner == $me) as $here
             | {ref: (if $here then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end), number: (if $here then .number else null end), open: (.state == "OPEN")}]}}]
         | from_entries' <<<"$a") || { echo "conveyor: who opened the open issues could not be read (gh api graphql)" >&2; return 1; }
-    out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation
+    out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
   fi
   farstates "$out"

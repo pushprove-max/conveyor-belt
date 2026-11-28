@@ -37,6 +37,7 @@
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
     startSeen: 'state: the issues New issues start in has had its say on',
+    startCollaborator: 'no row sets it yet: `conveyor.sh control start collaborator queue` or `held` sets where a collaborator\'s new issues start',
     testsFrom: 'state: the start of the test history, set on the Tests page',
     tests: 'the Tests seat, set on the Tests page',
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',

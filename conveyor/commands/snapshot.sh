@@ -208,6 +208,13 @@ snapprint() {
   # could not be written), what they were read from is not known, so they are left out as for a changed file. One
   # program more, only while there is one of the two.
   local jf='.' pf=''
+  # Who opened the issue of a card the records add (by and from: a started card, a blocked one with a note), as the
+  # kept snapshot has it: the card's own row of the belt, else its open issue's (open.issues), else, for a card of no
+  # GitHub issue, the waiting card its entry was (queue.cards). The records do not have them.
+  local kb=' | ([.belt | arrays | .[] | objects | select(.card | strings) | {key: .card, value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbc
+      | ([.open | objects | .issues | arrays | .[] | objects | select(.issue | numbers) | {key: (.issue | tostring), value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbi
+      | ([.queue | objects | .cards | arrays | .[] | objects | select(.from | strings) | {from} as $f | (.pins // [.card])[] | strings | {key: ., value: $f}] | from_entries) as $kbe
+      | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
   if { read -r pf < "$KEPT.notes"; } 2>/dev/null; then [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ] || jf='.priceNotes = []'
   else jf='.priceNotes = []'; fi
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
@@ -215,13 +222,13 @@ snapprint() {
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
   # build began) joins needsYou.blocked, fromRecords true as on the Board: /units and the Board's Needs you column read
   # only needsYou, so its note would else show nowhere but in Overview until the next build.
-  [ -z "$nf" ] || jf+=" | $nf"' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
+  [ -z "$nf" ] || jf+="$kb | $nf"' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
       | (.needsYou | objects | .blocked | arrays) |= noted($held)
       | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
-        then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + {fromRecords: true}]
+        then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
         else . end'
-  [[ $r != *'"started":[{'* ]] || jf+=' | [$r.started[].issue | numbers | select(. > 0)] as $n
-      | .belt = (.belt // []) + ($r.started | map(del(.mainRed, .entry)))
+  [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
+      | .belt = (.belt // []) + ($r.started | map(. + bykept | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
       | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
       | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))

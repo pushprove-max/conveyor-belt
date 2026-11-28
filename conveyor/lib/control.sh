@@ -13,7 +13,8 @@
 # judgeOn is whether the judge reads the reviews (judged()), judgeAlways the finding kinds it always accepts and judgeRare
 # the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); account and
 # reviewAccount are null or the name of one of the host file's accounts (ACCT, above); start is where
-# new issues start, queue or held, startHeld the spans it was held ({from, to}: the newest issue number at each switch;
+# the owner's new issues start, queue or held (startCollaborator, held by default, is where a collaborator's start:
+# openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
 # to is null for the one in force, the last), startSeen the issues this setting has had its say on: held by adopt(), or released.
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
@@ -89,7 +90,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
       and (.held | type == "array" and all(type == "number"))
       and (.order | type == "array" and all(type == "number" or (type == "string" and test($cid))))
       and (.pushCheck == null or (.pushCheck | type == "boolean"))
-      and (.start | IN("queue", "held")) and (.startSeen | type == "array" and all(type == "number"))
+      and (.start | IN("queue", "held")) and (.startCollaborator | IN("queue", "held")) and (.startSeen | type == "array" and all(type == "number"))
       and (.filing == null or (.filing | type == "number"))
       and (.startHeld | type == "array" and all(type == "object" and keys == ["from", "to"] and (.from | type == "number") and (.to == null or (.to | type == "number"))))
       and ((.start == "held") == (.startHeld | length > 0 and (last.to == null)))
@@ -1273,7 +1274,7 @@ control() { # [action [arguments]]
   local c a=${1:-} f=. new x ag es bx sz top=0 p='' open=''
   c=$(ctl) || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1355,8 +1356,13 @@ control() { # [action [arguments]]
           || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
         local -a ids; read -ra ids <<<"$x"; set -- "${ids[@]}"
       else [ $# != 0 ] && nums "$@" || { bad; return; }; fi
-      f='. as $c | [$v[] | tonumber | select(. as $i | (IN($c.startSeen[]) | not)
-           and (($c.startHeld | any($i > .from and (.to == null or $i <= .to))) or (($c.filing | numbers) as $m | $i > $m)))] as $n
+      # While collaborators start in Queue, a span holds none of theirs (ownstart, lib/paths.sh), as in adopted(): p
+      # is the open issues a collaborator opened, asked of GitHub only then.
+      p='[]'; [ "$(jq -r .startCollaborator <<<"$c")" != queue ] \
+        || { names && p=$(openissues number,authorAssociation | jq -ce --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays | [.[] | select(ownstart($ow) | not) | .number]'); } \
+        || { echo "conveyor: cannot read who opened the open issues; nothing changed" >&2; return 1; }
+      f='. as $c | ($p | fromjson) as $cb | [$v[] | tonumber | select(. as $i | (IN($c.startSeen[]) | not)
+           and (($i | IN($cb[]) | not) and ($c.startHeld | any($i > .from and (.to == null or $i <= .to))) or (($c.filing | numbers) as $m | $i > $m)))] as $n
          | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique)' ;;
     # filing: the filing hooks' mark (foreman/foreman.sh filing and queue_again) while a command that may file an issue
     # runs, in a record that starts new issues held (the hooks' Held or the owner's). on sets filing to the newest
@@ -1524,23 +1530,38 @@ control() { # [action [arguments]]
     # closes that startSeen does not have, a follow-up too, as adopt does with the issues named, so an issue the
     # Foreman filed is held however the command that filed it printed it (no link to it, only its number), and one
     # released already stays released. It also ends the filing hooks' mark, as `filing off` does. When the open issues
-    # cannot be read, nothing changes either.
-    start) { [ $# = 1 ] && [[ $1 =~ ^(queue|held)$ ]]; } || [ "$*" = "queue filed" ] || { bad; return; }
-      if [ "$(jq -r .start <<<"$c")" != "$1" ]; then
-        top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
-          || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
-      fi
-      [ $# = 1 ] || { [ "$(jq -r .start <<<"$c")" = "$1" ] && [ "$(jq -r .filing <<<"$c")" = null ]; } \
-        || { names && open=$(openissues number 2>/dev/null | jq -ce 'arrays'); } || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
-      f='if .start == $v[0] then . elif $v[0] == "held" then .start = "held" | .startHeld += [{from: $n, to: null}]
-         else .start = "queue" | .startHeld[(.startHeld | length) - 1].to = $n end | if $v[1] == "filed" then .filing = null else . end' ;;
+    # cannot be read, nothing changes either. `start collaborator queue|held` sets where a collaborator's new issues
+    # start (startCollaborator): adopt() holds one, when first seen, while it is held; no span is kept.
+    start) if [ "${1:-}" = collaborator ]; then
+        { [ $# = 2 ] && [[ $2 =~ ^(queue|held)$ ]]; } || { bad; return; }
+        # Queue to Held leaves the collaborators' issues open now where they are: each joins startSeen (Queue had its
+        # say on it), so neither adopted() nor the pick holds one, as an issue opened before the owner's switch keeps
+        # its place. One opened after the filing hooks' mark is left out: `filing off` or adopted() holds it, as the
+        # filing hold says. When who opened them cannot be read, nothing changes.
+        p='[]'; [ "$2" = queue ] || [ "$(jq -r .startCollaborator <<<"$c")" != queue ] \
+          || { names && p=$(openissues number,authorAssociation 2>/dev/null | jq -ce --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays | [.[] | select(ownstart($ow) | not) | .number]'); } \
+          || { echo "conveyor: cannot read who opened the open issues; nothing changed" >&2; return 1; }
+        f='.filing as $m | .startCollaborator = $v[1]
+           | .startSeen = (.startSeen + ($p | fromjson | map(select($m == null or . <= $m))) | unique)'
+      else
+        { [ $# = 1 ] && [[ $1 =~ ^(queue|held)$ ]]; } || [ "$*" = "queue filed" ] || { bad; return; }
+        if [ "$(jq -r .start <<<"$c")" != "$1" ]; then
+          top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
+            || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
+        fi
+        [ $# = 1 ] || { [ "$(jq -r .start <<<"$c")" = "$1" ] && [ "$(jq -r .filing <<<"$c")" = null ]; } \
+          || { names && open=$(openissues number,authorAssociation 2>/dev/null | jq -ce 'arrays'); } || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
+        f='if .start == $v[0] then . elif $v[0] == "held" then .start = "held" | .startHeld += [{from: $n, to: null}]
+           else .start = "queue" | .startHeld[(.startHeld | length) - 1].to = $n end | if $v[1] == "filed" then .filing = null else . end'
+      fi ;;
     *) bad; return ;;
   esac
   new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" --argjson c0 "$CAP0" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
   ! solobad "$new" || { echo "conveyor: control $a: $SOLOBAD; nothing changed" >&2; return 2; }
-  # The span a Queue of the hooks closed, and the issues opened since the mark it or `filing off` clears.
-  [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" '(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s
-    | ([$o[].number | select((. > $s.from and . <= $s.to) or ($c.filing != null and . > $c.filing))] - .startSeen) as $h
+  # The span a Queue of the hooks closed (none of a collaborator's: ownstart, lib/paths.sh), and the issues opened
+  # since the mark it or `filing off` clears.
+  [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s
+    | ([$o[] | select(ownstart($ow) and .number > $s.from and .number <= $s.to or ($c.filing != null and .number > $c.filing)) | .number] - .startSeen) as $h
     | .held = (.held + $h | unique) | .startSeen = (.startSeen + $h | unique)' <<<"$new") && [ -n "$new" ]; } || return 1
   # A hold this drops is logged as the release's (holdlog): CONVEYOR_RELEASEBY's, else the owner's.
   ctlput "$c" "$new" "$([ "$a" = release ] && echo "${CONVEYOR_RELEASEBY:-owner}" || echo "control $a")" || return 1
@@ -1760,12 +1781,14 @@ movedundo() { # <issue> <entry>
 }
 # Under the lock (where new issues start is a setting, Queue by default): every open issue
 # opened in a span of startHeld joins held, unless it is a follow-up (it builds as before: it inherits its parent's
-# yes) or startSeen already has it (held once, or released), which it then joins. So an issue opened while the
+# yes), a collaborator's (startCollaborator says where it starts: ownstart, lib/paths.sh) or startSeen already has
+# it (held once, or released), which it then joins. So an issue opened while the
 # setting is Held is held from its first sight, even when the setting is Queue again by then; one released, before
 # its first sight or after, is never held again; and one opened before the switch keeps its place. Whatever the
-# setting, an open issue opened while the filing hooks' mark is set (filing, `control filing`), a follow-up too, and
-# one opened by someone outside the project (its authorAssociation known and not INSIDE, a follow-up
-# too) join held and startSeen the same way, until the owner releases it. pick and snapshot call it with the open issues they read.
+# setting, an open issue opened while the filing hooks' mark is set (filing, `control filing`), a follow-up too, one
+# opened by someone outside the project (its authorAssociation known, and openedby's role outside), and, while
+# startCollaborator is held, one opened by a collaborator (role collaborator) join held and startSeen the same way,
+# until the owner releases it. pick and snapshot call it with the open issues they read.
 adopt() { # <open issues json>
   local c new
   c=$(ctl) && new=$(adopted "$c" "$1") && [ -n "$new" ] || return 1
@@ -1782,10 +1805,10 @@ adopted() { # <control record> <open issues json>
   local l='' ok=true
   [[ $1 == *'"forced":[]'* && $1 == *'"order":[]'* ]] || l=$(landedissues 2>/dev/null) \
     || { ok=false; echo "conveyor: the landed issues cannot be read from the card records; forced and order keep every issue they list until they can" >&2; }
-  jq -c --argjson c "$1" --arg fu "$FOLLOWUP" --argjson ok "$ok" --slurpfile landed <(printf '%s' "$l") "$INSIDE"'[.[] | select((.number | IN($c.startSeen[]) | not)
-      and (((.labels // [] | any(.name == $fu) | not) and (.number as $i | $c.startHeld | any($i > .from and (.to == null or $i <= .to))))
+  jq -c --argjson c "$1" --arg fu "$FOLLOWUP" --argjson ok "$ok" --argjson ow "${PACKOWNERS:-[]}" --slurpfile landed <(printf '%s' "$l") "$OPENEDBY"'[.[] | select((.number | IN($c.startSeen[]) | not)
+      and (((.labels // [] | any(.name == $fu) | not) and ownstart($ow) and (.number as $i | $c.startHeld | any($i > .from and (.to == null or $i <= .to))))
         or ($c.filing != null and .number > $c.filing)
-        or (.authorAssociation | type == "string") and (inside | not))) | .number] as $n
+        or (.authorAssociation | type == "string") and heldnew($ow; $c))) | .number] as $n
     | map(.number) as $open | ($open | max // 0) as $top
     | if $n == [] then $c else $c | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique) end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))

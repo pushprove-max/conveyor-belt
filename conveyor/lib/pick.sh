@@ -33,7 +33,7 @@
 # is known or the gain was not (or never) measured, names no risk it guards against (security, compliance, data loss,
 # a silent fallback, fail-loud) and has no yes: a line starting `Benefit approved:` (the approval-line pattern of a
 # visible change) with benefitYes (benefityes(), lib/benefit.sh): the account gh is signed in as, or the repository's
-# owner, put such a line in the text and last saved it. A collaborator or member, inside the project too (INSIDE), can
+# owner, put such a line in the text and last saved it. A collaborator or member (OPENEDBY's collaborator) can
 # write or edit an issue's text, so the line alone is no yes; an issue with no benefitYes stays held. A `Visible change approved:` line is no
 # yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
@@ -84,8 +84,8 @@ upnext() { # <open issues json> [retried] [all] [the control record, when the ca
   [ -z "$tsv" ] || cards=$(jq -cR 'split("\t") | select(length >= 2 and (.[1] | test("^[0-9]+$")))
     | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv")$'\n'$cards || return 1
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
-    --argjson ctl "$c" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
-    "$DEPS$SEE$BENEFIT$LEVEL$INSIDE$(<"$HERE/jq/upnext.jq")" <<<"$1"
+    --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
+    "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY$(<"$HERE/jq/upnext.jq")" <<<"$1"
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's

@@ -360,7 +360,8 @@ healsitems() { # <the open issues json>
 # expired off the self-heals list too (HEALSDROPPED): the issue's body still holds them, and they are not sorted again.
 healslisted() { cat "$SELFHEALS" "$HEALSDROPPED" "$DOCSDRIFT" 2>/dev/null | jq -c 'objects | select(.from == "sort") | {issue, finding}' 2>/dev/null || :; }
 # The open issues held now, as a JSON list: the control record's held with the holds adopted() adds to it for these
-# issues (a span of startHeld, the filing mark, an author outside the project), as pick reads them. Fails when the
+# issues (a span of startHeld, the filing mark, an author outside the project, a collaborator while startCollaborator
+# is held), as pick reads them. Fails when the
 # control record cannot be read: then no issue may be sorted.
 healsheld() { # <the open issues json>
   local c; c=$(ctl 2>/dev/null) && adopted "$c" "$1" 2>/dev/null | jq -ce '.held // [] | arrays' 2>/dev/null

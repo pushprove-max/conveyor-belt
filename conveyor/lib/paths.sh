@@ -343,13 +343,42 @@ GITHUB=${CONVEYOR_GITHUB:-}
 ISSUES=${STATE%/*}/issues.json
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/run.sh, lib/records.sh and lib/snapshot.sh, sourced beside this file
 FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation # what a pick, the sample and the snapshot read of an open issue
-# An issue opened from inside the project: by the repository's owner, a member of its organization or a collaborator
-# (GitHub's authorAssociation, which openissues() adds). Any other is opened by someone outside the project: anyone
-# with a GitHub account can open one, and its text would reach a card session with write tools, so it starts held
-# (adopted(), lib/control.sh) whatever the rule "Queue new issues" says, until the owner releases it. One with no
-# authorAssociation (closed between the two questions openissues asks) is not inside.
-# shellcheck disable=SC2034 # read by lib/pick.sh, lib/control.sh and lib/snapshot.sh, sourced beside this file
-INSIDE='def inside: .authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR");'
+# Who opened an issue, openedby($owners) (GitHub's authorAssociation and author login, which openissues() adds;
+# $owners: the pack's owners list, PACKOWNERS): {login, role, pastContributor}. role is you (the repository's owner, or a
+# login the owners list names: the issues the Foreman and the engine file are the owner's), collaborator (a
+# collaborator, or a member of the repository's organization) or outside (any other association, and an unknown one:
+# an issue closed between the two questions openissues asks has none). pastContributor is true for an outside author
+# GitHub calls CONTRIBUTOR or FIRST_TIME_CONTRIBUTOR (a merged pull request, no access). Anyone with a GitHub account
+# can open an issue, and its text would reach a card session with write tools, so an outside one starts held
+# (adopted(), lib/control.sh) whatever the rules say, until the owner releases it; a collaborator's starts as the
+# control record's startCollaborator says (held by default), and the owner's as its start says (its spans, adopted()).
+# heldnew($owners; $ctl) is true when the issue's group holds it when new: outside, or a collaborator's while the
+# record's startCollaborator is not queue. ownstart($owners) is true when the owner's start (its startHeld spans) has
+# its say on the issue: any but a collaborator's (startCollaborator has its say there), and one whose author is not
+# known. fromline is the login a follow-up or split part names as its parent's author (the line FROMLINE writes), else
+# null; fromof($owners) is the login a follow-up of the issue names: its author's, when the issue is not the owner's,
+# else the issue's own fromline (a follow-up of a follow-up keeps it).
+# shellcheck disable=SC2034 # read by lib/pick.sh, lib/control.sh, lib/followups.sh and lib/snapshot.sh, sourced beside this file
+OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | strings) // null) as $l
+    | (if $a == "OWNER" or (($a | type) == "string" and $l != null and ($l | IN($owners[]))) then "you"
+        elif $a | IN("COLLABORATOR", "MEMBER") then "collaborator" else "outside" end) as $r
+    | {login: $l, role: $r, pastContributor: ($r == "outside" and ($a | IN("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR")))};
+  def heldnew($owners; $ctl): openedby($owners).role | . == "outside" or (. == "collaborator" and $ctl.startCollaborator != "queue");
+  def ownstart($owners): (.authorAssociation | type) != "string" or openedby($owners).role != "collaborator";
+  def fromline: (.body // "" | capture("(?m)^From: (?<l>[A-Za-z0-9][A-Za-z0-9-]*(\\[bot\\])?), who opened the issue this follows up\\.$").l) // null;
+  def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;'
+# The line a follow-up or a split part of an issue not the owner's holds (%s: the login fromof() gives for its
+# parent), so the snapshot names whose text it grew from (fromline) once the parent is closed too.
+FROMLINE='From: %s, who opened the issue this follows up.'
+# That line for open issue <n> (its follow-up's or split part's), or nothing: fromof() of the issue in the open issues
+# the last pick asked GitHub for (ISSUES, asked(): the issue json a card holds has no author). Nothing for the owner's
+# issue, one not in that list, or no list. followups() (lib/followups.sh), splitfile() and splitcards() (lib/slices.sh) call it.
+fromtext() { # <issue number>
+  local l
+  [[ $1 =~ ^[1-9][0-9]*$ ]] && l=$(jq -r --argjson n "$1" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'.[] | select(.number == $n) | fromof($ow) // empty' "$ISSUES" 2>/dev/null) \
+    && [ -n "$l" ] && printf '%s' "${FROMLINE/\%s/$l}"
+  return 0
+}
 # The core of the rules every build, fix, rebase and test-fix session is given: its flags load no CLAUDE.md
 # and no .claude/rules/, so this text is how a card knows them (cardrules() adds the pack's). A missing or empty file
 # blocks the card.

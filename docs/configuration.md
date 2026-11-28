@@ -18,6 +18,8 @@ Some pack settings that this site names:
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots.
+- `owners`: the GitHub logins whose issues count as yours ([Who opened an issue](#who-opened-an-issue)). It is empty
+  by default.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
   that changes one is filed held.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
@@ -1071,7 +1073,8 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   any of P0 to P3, or May decline as a rare case on the Rules tab). A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
-- where new issues start,
+- where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
+  issue](#who-opened-an-issue)),
 - Land as: `main` or `pr` (`conveyor.sh control land-as main|pr`, or Land as on the Rules tab; [Land
   as](#land-as)),
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
@@ -1125,13 +1128,6 @@ is held. Thus Conveyor builds no issue until you release it. Without this, the f
 whole backlog of the project. Release an issue with `conveyor.sh control release <issue>` or on the Board. To let new
 issues go into the Queue by themselves, run `conveyor.sh control start queue`, or set where new issues start on the
 Rules tab. A second setup keeps the record as it is.
-
-When new issues start in the Queue, Conveyor queues only the issues that the repository's owner, a member of its
-organization or a collaborator opened. It holds each other open issue, whatever the setting, and the Board shows it in
-Held with "Opened by someone outside the project: release it to build it". The reason: on a public repository, anyone
-with a GitHub account can open an issue, and a card builds from the text of its issue with tools that change files.
-Thus text from outside the project gets to a build only after you read it and release the issue. Release it with
-`conveyor.sh control release <issue>` or on the Board, and Conveyor builds it as it builds other issues.
 
 Each other value of a new project starts on Conveyor's default values (`conveyor/README.md`, Control). A record keeps each value it sets.
 With the default push rule, Conveyor lands each card and pushes when you press "Push landed" on the Board, or on its
@@ -1192,6 +1188,36 @@ starts on the CLI's own login. When no role runs on the subscription, the Usage 
 usage limit (billed per token)`. Each such project has its own row. When Conveyor runs on the Board's machine, the
 row of the Board's own project also gives that project's cost today on that machine, from the session logs.
 [Setup](setup.md#setup) finds the routes this machine can use and writes `claudeProxy` and `codexProxy` for you.
+
+### Who opened an issue
+
+Conveyor puts each open issue in one of three groups, by who opened it:
+
+- `you`: the repository's owner, or a GitHub login in the pack's `owners` list (empty by default). The issues that
+  the Foreman and Conveyor file are yours too, because they use your account.
+- `collaborator`: a person you invited to the repository, or a member of its organization.
+- `outside`: anyone else, and each issue when Conveyor cannot tell who opened it. A person who had a pull request
+  merged but has no access is `outside` too. The snapshot marks that person with `pastContributor`.
+
+Each group has its own start rule:
+
+- Your new issues start where `start` says: `conveyor.sh control start queue` or `conveyor.sh control start held`.
+- A collaborator's new issues start where `startCollaborator` says: `conveyor.sh control start collaborator queue` or
+  `conveyor.sh control start collaborator held`. It is `held` by default. Any other word changes nothing. `start`
+  does not hold a collaborator's issue. When you set `startCollaborator` to `held`, a collaborator's issues that are
+  open then keep their place.
+- An outside issue always starts held, whatever the two rules say. The Board shows it in Held with "Opened by someone
+  outside the project: release it to build it".
+
+The reason: on a public repository, anyone with a GitHub account can open an issue, and a card builds from the text
+of its issue with tools that change files. Thus text from outside the project gets to a build only after you read it
+and release the issue. A collaborator's new issue gets to a build with no release only when `startCollaborator` is
+`queue` at the time Conveyor first sees it. Release an issue with `conveyor.sh control release <issue>` or on the Board, and Conveyor builds it as it
+builds other issues. A held issue that you release stays released when a rule changes.
+
+The snapshot gives `by: {login, role, pastContributor}` for each open issue, each queued and held issue, and each card
+of an open issue. `role` is the group. A follow-up or a split part of an issue that is not yours has a line in its
+body with the login of the person who opened that issue. The snapshot shows that login as `from`.
 
 ### Rules presets
 
