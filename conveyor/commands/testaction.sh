@@ -3,7 +3,8 @@
 # one test file, a run of one test file, or the stop of one (testaction(), lib/testaction.sh); and `conveyor.sh
 # testissue <test file> <title> <body>`, an issue about one test file filed from the Board's Tests page (testissue(),
 # the same file); `conveyor.sh cardissue <card id>`, the Board's File on GitHub on a landed card with no GitHub issue
-# (cardissue(), the same file); `conveyor.sh card [--release <version>] <title> <body>`, a card the Foreman's owner ordered (cardnew(), the same file); and `conveyor.sh mutate <test file>`, a mutation check of one test file (mutate(), lib/mutate.sh).
+# (cardissue(), the same file); `conveyor.sh cardyes <card id> <line>`, the Board's Approve or Decline of a card with no
+# GitHub issue that waits for the owner's yes (cardyes(), lib/testcardact.sh); `conveyor.sh card [--release <version>] <title> <body>`, a card the Foreman's owner ordered (cardnew(), the same file); and `conveyor.sh mutate <test file>`, a mutation check of one test file (mutate(), lib/mutate.sh).
 # Each runs the function of its name. Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -19,6 +20,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1
+. "$HERE/lib/testcardact.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/mutate.sh" || exit 1
 . "$HERE/lib/testrules.sh" || exit 1
@@ -29,4 +31,4 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; mutate) shift; mutate "$@" ;; esac
+case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; mutate) shift; mutate "$@" ;; esac

@@ -226,6 +226,31 @@ test('Needs you: a visible change is approved, approved with a condition or decl
   assert.match(note(d), /^Declined: your reason is on the issue\. #12 leaves Needs you in about a minute\. It stays off the belt, and Conveyor keeps its patch\. To build it, queue it on the Board/);
 });
 
+// #1853: a waiting card with no issue (issue 0: a self-heals batch card, a Tests page card) is answered by its card
+// id. Bug: Approve and Decline sent the issue number, 0, which the host refuses, so the card could not be answered.
+test('Needs you: a waiting card with no issue is approved or declined by its card id', async () => {
+  const id = 'c20261128T000000-main-0';
+  const zero = () => { const x = full(); Object.assign(x.panels.needs.data.cards.waiting[0], { card: id, issue: 0, url: null }); return x; };
+  const row = (x) => panel(x, 'needs').querySelector(`li[data-key="waiting:${id}"]`);
+  const btn = (k, x) => row(x).querySelector(`button[data-act="${k}"]`);
+  const w = boot();
+  deliver(w, zero());
+  btn('approve', w).click();
+  assert.equal(btn('approve', w).textContent, `Click again to approve card ${id}`);
+  assert.match(row(w).querySelector('.yes .answer-note').textContent, /the approval goes on the card and the card resumes from its kept patch/);
+  btn('approve', w).click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { action: 'approve', args: [id], repo: 'sample' } }]);
+  const d = boot();
+  deliver(d, zero());
+  row(d).querySelector(`input[aria-label="Why not, for card ${id}"]`).value = 'not for guests';
+  btn('decline', d).click();
+  btn('decline', d).click();
+  await settle();
+  assert.deepEqual(d.posts, [{ url: 'control', body: { action: 'decline', args: [id, 'not for guests'], repo: 'sample' } }]);
+  assert.match(row(d).querySelector('.yes .answer-note').textContent, /^Declined: your reason is on the card\. .* It is shut, and nothing of it lands\.$/);
+});
+
 // A blocked card is retried or closed from Needs you, through POST /control with its repository. Bugs: only the
 // Foreman could clear a blocked card, by an engine command; (issue 407) Retry, which costs a new build, sent on the
 // first click while Close asked in a browser dialog unlike anything else on the page; and a retried card stayed as it

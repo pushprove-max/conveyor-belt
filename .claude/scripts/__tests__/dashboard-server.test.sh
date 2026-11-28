@@ -659,7 +659,8 @@ printf '%s %s\n' "CONVEYOR_MAIN=\$CONVEYOR_MAIN" "\$*" >> "$F/conveyor-calls"
 [ -z "\${CONVEYOR_UNLABELED:-}" ] || printf '%s\n' "\$*" >> "$F/unlabeled-calls"
 [ ! -e "$F/conveyor-refuse" ] || { echo "conveyor: \$(cat "$F/conveyor-refuse")" >&2; exit 2; }
 case \$1 in
-  health) printf '{"waiting":[{"card":"c1","issue":%s}],"before":[{"issue":%s}]}\n' "\$(cat "$F/waiting" 2>/dev/null || echo 0)" "\$(cat "$F/before" 2>/dev/null || echo 0)" ;;
+  # The waiting card is c1 of the issue in \$F/waiting, or the card of no issue in \$F/waiting-card.
+  health) printf '{"waiting":[{"card":"%s","issue":%s}],"before":[{"issue":%s}]}\n' "\$(cat "$F/waiting-card" 2>/dev/null || echo c1)" "\$(cat "$F/waiting" 2>/dev/null || echo 0)" "\$(cat "$F/before" 2>/dev/null || echo 0)" ;;
   control) echo '{"mode":"run"}' ;;
   retry) echo "conveyor: issue #\$2 can be picked again" ;;
   shut) [ ! -e "$F/shut-none" ] || { echo "conveyor: issue #\$2 has no card; nothing changed" >&2; exit 4; }
@@ -701,7 +702,7 @@ ctl() {
 # Every action names the record it is for: here the host file's one record, sample, on its main.
 act() { jq -cn --arg a "$1" '{action: $a, args: $ARGS.positional, repo: "sample"}' --args -- "${@:2}"; }
 yes_act() { act "$@"; }
-fresh_control() { rm -f "$F/testissue-mark" "$F/conveyor-calls" "$F/unlabeled-calls" "$F/gh-calls" "$F/gh-writes" "$F/gh-pwd" "$F/gh-body" "$F/ssh-calls" "$F/conveyor-refuse" "$F/waiting" "$F/before" "$F/ssh-down" "$F/shut-none" "$F/shut-fails" "$F/shut-unlocked"; }
+fresh_control() { rm -f "$F/testissue-mark" "$F/conveyor-calls" "$F/unlabeled-calls" "$F/gh-calls" "$F/gh-writes" "$F/gh-pwd" "$F/gh-body" "$F/ssh-calls" "$F/conveyor-refuse" "$F/waiting" "$F/waiting-card" "$F/before" "$F/ssh-down" "$F/shut-none" "$F/shut-fails" "$F/shut-unlocked"; }
 calls() { cat "$F/conveyor-calls" 2>/dev/null; }
 
 # control_part <part> <port> -- a part on the control host, max logged in on control-test ($A/ct).
@@ -1094,6 +1095,23 @@ fresh_control; echo 14 > "$F/before"
   && grep -q 'issue #14 is held; it is not built until it is released' "$M/ctl.out" \
   || fail "decline_before_build_holds_and_retries_nothing: ran '$(calls)', gh '$(cat "$F/gh-calls" 2>&1)', answered '$(cat "$M/ctl.out")'"
 pass=$((pass + 2))
+# A waiting card with no issue (issue 0) is named by its card id (#1853): approve puts the line on the card's body
+# (cardyes), then retries the card by its id; decline puts the reason there and shuts it by its id. Bug: the action
+# took an issue number alone and edited a GitHub issue, which such a card does not have, so it stayed blocked.
+C0=c20261128T000000-main-0
+fresh_control; echo "$C0" > "$F/waiting-card"
+[ "$(ctl "$(yes_act approve "$C0" 'staff only')")" = 200 ] && [ ! -e "$F/gh-calls" ] && [ "$(calls | tr '\n' ,)" \
+  = "CONVEYOR_MAIN=$HM health,CONVEYOR_MAIN=$HM cardyes $C0 Visible change approved: Quinn, $(TZ=America/New_York date +%F) (Board user max); condition: staff only,CONVEYOR_MAIN=$HM retry $C0," ] \
+  || fail "approve_of_a_card_with_no_issue_writes_its_line_and_retries_it: approve $C0 'staff only' ran '$(calls)', gh '$(cat "$F/gh-calls" 2>&1)'"
+fresh_control; echo "$C0" > "$F/waiting-card"
+[ "$(ctl "$(yes_act decline "$C0" 'not for guests')")" = 200 ] && [ ! -e "$F/gh-calls" ] && [ "$(calls | tr '\n' ,)" \
+  = "CONVEYOR_MAIN=$HM health,CONVEYOR_MAIN=$HM cardyes $C0 Visible change declined: Quinn, $(TZ=America/New_York date +%F) (Board user max): not for guests,CONVEYOR_MAIN=$HM shut $C0," ] \
+  || fail "decline_of_a_card_with_no_issue_writes_why_and_shuts_it: decline $C0 'not for guests' ran '$(calls)', gh '$(cat "$F/gh-calls" 2>&1)'"
+# A card id that is not waiting changes nothing.
+fresh_control
+[ "$(ctl "$(yes_act approve "$C0")")" = 409 ] && grep -q "card $C0 is not waiting for your yes" "$M/ctl.out" && [ "$(calls)" = "CONVEYOR_MAIN=$HM health" ] \
+  || fail "approve_of_a_card_with_no_issue_not_waiting_refused: approve $C0 answered '$(cat "$M/ctl.out")', ran '$(calls)'"
+pass=$((pass + 3))
 # Needs you lists the cards of every record, so approve and decline name the card's repo, and the host acts on
 # that record's checkout (its conveyor record, and gh in its folder). Bug: only the number was sent, so another
 # repository's #12 approved and resumed main's #12. A repo host.json does not list is refused, and nothing runs; so is

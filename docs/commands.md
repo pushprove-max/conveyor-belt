@@ -182,6 +182,10 @@ Tests:
   Otherwise it files an issue and holds it.
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
+- `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
+  to a visible change. It adds the line, `Visible change approved: ...` or `Visible change declined: ...`, to the
+  card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
+  shuts it (Decline).
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up

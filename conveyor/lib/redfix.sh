@@ -48,6 +48,8 @@ REDTITLE='def redtitle: ((if .push then "Push blocked: \(.push.check) fails on m
 # and with the area label of its first case's file (filearea(), lib/areas.sh: a push block with no case, the map's other; none with no map).
 # A push block's entry (pushred()) is titled by REDTITLE; its body names the check, the landing, the push's log and error.
 # The entry is that of the card, or of main's commit for a card the record no longer names (healsred(), lib/heals.sh).
+# The owner's answers to a visible change of the entry's card (its yes: cardyes(), lib/testcardact.sh) end the body, a
+# paragraph each, so the entry's next fix card reads the approval as a card of an issue reads it from its issue.
 redissue() { # <card, or main's commit>
   local a
   a=$(jq -r --arg c "$1" '[.reds[]? | select(.card == $c or .sha == $c) | .cases[]? | .files[0] // empty] | first // ""' "$MAINRED" 2>/dev/null) || a=''
@@ -62,7 +64,8 @@ redissue() { # <card, or main's commit>
          + ([.cases[] | "- `\(.case)`, found by card \(.by). The last commit that changed \(if .files == [] then "its file" else .files | join(", ") end): \(if .last == "" then "none found" else .last end)."
            + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0]). This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end] | join("\n"))
          + "\n\nMake the cases pass on main." end)
-         + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and ")).")}' "$MAINRED" 2>/dev/null
+         + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
+         + ((.yes // []) | map("\n\n" + .) | join("")))}' "$MAINRED" 2>/dev/null
 }
 # The titles of the main-red fix cards as their entries are now ({<card>: "Main is red: <cases>"}): the Board shows a
 # case added while the card runs (mainred()), which its picked line's title does not name.

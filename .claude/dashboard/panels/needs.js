@@ -480,7 +480,8 @@ window.DASH_APP.panel({
     function yesActions(c, before = false) {
       const box = h('div', 'yes'), note = h('p', 'answer-note');
       note.setAttribute('aria-live', 'polite');
-      const t = `#${c.issue}`;
+      // A card with no issue (issue 0) is named, and answered, by its card id: its line goes on the card.
+      const card = !before && !(c.issue > 0), t = card ? `card ${c.card}` : `#${c.issue}`;
       const condition = h('input', 'field'), why = h('input', 'field');
       condition.type = 'text'; condition.maxLength = 300; condition.placeholder = 'Condition';
       condition.setAttribute('aria-label', `Condition for the yes to ${t}`);
@@ -515,7 +516,7 @@ window.DASH_APP.panel({
       const send = (k) => {
         const text = said(k);
         const action = k === 'decline' ? 'decline' : 'approve';
-        const args = [String(c.issue)].concat(text ? [text] : []);
+        const args = [card ? String(c.card) : String(c.issue)].concat(text ? [text] : []);
         busy = true; armed = null; draw();
         note.textContent = 'Sending…';
         // The card's repository goes with its number: Needs you lists the cards of every record, and the host
@@ -540,7 +541,8 @@ window.DASH_APP.panel({
             }
             note.textContent = action === 'approve'
               ? `Approved${text ? ' with the condition' : ''}: ${wait} and returns to the belt.`
-              : `Declined${text ? ': your reason is on the issue' : ''}. ${wait}. It stays off the belt, and Conveyor keeps its patch. To build it, queue it on the Board.`;
+              : card ? `Declined${text ? ': your reason is on the card' : ''}. ${wait}. It is shut, and nothing of it lands.`
+                : `Declined${text ? ': your reason is on the issue' : ''}. ${wait}. It stays off the belt, and Conveyor keeps its patch. To build it, queue it on the Board.`;
           });
       };
       const press = (k) => {
@@ -555,7 +557,8 @@ window.DASH_APP.panel({
           armed = k; draw();
           const then = before
             ? (k === 'decline' ? 'the reason goes on the issue, and the issue stays held' : 'the approval goes on the issue, and Conveyor builds the issue in its turn')
-            : (k === 'decline' ? 'the reason goes on the issue and the card stays held' : 'the approval goes on the issue and the card resumes from its kept patch');
+            : card ? (k === 'decline' ? 'the reason goes on the card and the card is shut' : 'the approval goes on the card and the card resumes from its kept patch')
+              : (k === 'decline' ? 'the reason goes on the issue and the card stays held' : 'the approval goes on the issue and the card resumes from its kept patch');
           note.textContent = `${acts[k].ask}: ${then}.`;
           return;
         }

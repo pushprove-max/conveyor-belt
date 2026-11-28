@@ -139,10 +139,11 @@ landbranch() { # <branch>
 # branch's change is kept as the patch in its place: the next card lands the branch's tip, and a branch that is gone
 # leaves nothing to land, so it is refused. A branch that carries the fast lane's change is given
 # back on the owner's command alone, as land-branch lands it (laneheld(), owneronly()). A card the record already holds
-# (a split's slice landed by hand: slicetake()) gets the same patch but no new entry: its slice's entry picks it again.
+# (a split's slice landed by hand: slicetake(); or one that joined it with the owner's yes: cardyes(),
+# lib/testcardact.sh) gets the same patch but no new entry: its entry picks it again.
 # Sets BACKID to the entry it added, for branchdrop() if the move fails.
 branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to]
-  local br t k lock rec body tip held='' mt from to
+  local br k tip held='' mt from to
   br=$(jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$2") || return 1
   [ -n "$br" ] || return 0
   # BRANCH, main's name, is the pack's (names(), lib/prompts.sh): `retry` reads no pack names before this, and
@@ -167,6 +168,14 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
     BACKKEPT=$k
   fi
   [ -z "$held" ] || return 0
+  branchjoin "$1" "$2" "$br" "$tip"
+}
+# The entry of the record of the cards with no GitHub issue (TACARDS) that land-branch card <card> of issue 0 joins, its
+# card set to <card>: titled as its picked line, with branchissue()'s body, or, its branch gone (no tip), a line that
+# names the branch. Takes TACARDS.lock itself. From branchback(), and from cardyes() (lib/testcardact.sh), which puts the
+# owner's yes on the body of a card not given back yet, so the next card reads it. Sets BACKID to the entry it added, for branchdrop().
+branchjoin() { # <card> <its lines> <branch> <tip or "">
+  local br=$3 tip=$4 t body lock rec
   t=$(jq -rs 'map(select(.step == "picked")) | first | .title // ""' <<<"$2")
   if [ -n "$tip" ]; then body=$(branchissue "$br" "$tip" | jq -r .body) || return 1
   else body="No issue: this card lands the change of branch $br against main, as its kept patch holds it."; fi
