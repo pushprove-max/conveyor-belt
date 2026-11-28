@@ -261,8 +261,10 @@ A word wider than the pane breaks between whole characters.
   `Requires`: each issue that waits on other issues and is not forced, and the issues it waits for (`#489  #485  #486  #487  #488`), in
   the order that the loop picks them. When the issues it waits for do not fit on one line, they go on to more lines
   under `Requires`, so none is lost. An issue whose `Depends on:` line names no issue in the form `#N` is a row too,
-  with `a Depends on line with no #N` under `Requires`: correct that line in the issue. With nothing ready and nothing
-  waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the
+  with `a Depends on line with no #N` under `Requires`: correct that line in the issue. In QUEUE, when every issue
+  waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
+  GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and
+  nothing waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the
   issues`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
   96 held`), together, and the text of the line does not show. When its counts do not fit on one line, they go on
   to more lines, so none is lost. A reason too wide for one line goes on to more lines at its spaces. A word wider
@@ -290,7 +292,8 @@ shows:
 - Two buttons. Open the board shows the whole board in a large view, with the belt, the queue and the waiting issues.
   Read again reads the board again. The card also reads it again every 30 seconds while you can see it.
 - A foot line with the time of the read. When a read fails, the card keeps the last board, and the foot line gives
-  the time of the last good read and why the read failed.
+  the time of the last good read and why the read failed. When no read has worked yet, the card shows no board, and
+  the foot line says `no read has worked yet:` with why the read failed.
 
 The card only reads. Claude also gets the board as text, the head lines that `/units` shows.
 
@@ -357,7 +360,8 @@ The fetch is
   `lanes.research.worktree` (`conveyor.sh lane ... create` writes them; `~/` is the home folder). Of the Fast lane,
   with git: its branch, its commits ahead of the project's default branch, its tracked files changed. Its card is found as
   `conveyor.sh land-branch` names it: a branch named as a card id (`c<time>-<project>-<issue>`) lands as that issue,
-  and any other branch lands as issue 0 under its first commit's subject. A checkout the host file has no record of shows
+  and any other branch lands as issue 0 under its first commit's subject. When the pack's `privacy.mode` is public,
+  each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
   `not read: the host file has no record of this checkout`.
 
 The live feed. Where the Board runs, it keeps `stream.json` in its own folder from one long-lived `conveyor.sh watch`
@@ -396,7 +400,9 @@ Then three reads on this machine:
   command asks for it. When the snapshot has no map, when the feed comes from a different machine, has no record for
   this checkout, or its stream is down, the map is read as with no feed.
   An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
-  does not take the feed's map, also when the Board reads this machine, and a line under the board says `units: the
+  asks the plugin's own engine for the map. When that engine says the map is on the machine that the Board reads,
+  `/units` takes the feed's map and shows no warning. When it gives no answer, `/units` does not take the feed's map,
+  also when the Board reads this machine, and a line under the board says `units: the
   test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in
   .conveyor/project.json to a newer engine`.
 - The Research lane's last activity: the newest write to a Claude session log of its folder

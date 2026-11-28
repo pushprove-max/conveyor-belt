@@ -209,7 +209,8 @@ goes turn after turn. Each turn calls these functions in this order:
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
-  `.claude/hooks/`, `.claude/scripts/decision.sh` or a `.claude/scripts/dashboard_limit*.py` file. The files in
+  `.claude/hooks/`, the `bin/ast-grep` and `bin/cb-ast` wrappers, `.claude/scripts/decision.sh` or a
+  `.claude/scripts/dashboard_limit*.py` file. The files in
   `conveyor/tests/`, `conveyor/state/` and `.claude/hooks/__tests__/`, the `*.test.sh` files, the test pack's
   `conveyor/lib/test-*.md` files and `conveyor/README.md` are not engine code. After a commit that changes no engine code, the loop goes on picking with no restart and says
   so.
@@ -627,7 +628,9 @@ earlier review has the run. A pass writes a `pass` line with
 on as after a failed Test step. The failed cases run on main. When each one also fails there, the card waits for
 main. When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
-again. Otherwise a test fix session starts, with the same limit of fix rounds. After the fix, the tests run again
+again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
+again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
+limit of fix rounds. After the fix, the tests run again
 before the review. When main is red after a wait, the tests do not run again, and the review starts. This is also
 true when main becomes red while the card waits for a test slot. A wait in this
 run has its `start` lines marked `before: "review"` too.
@@ -727,7 +730,9 @@ failure gets a verdict:
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes in each of its runs on main, and only while main is still the commit of those runs. A card that keeps
-  a reviewed change from a rebuild after a landing conflict does not close this way. Otherwise it is blocked, and the reason gives the result on main. An
+  a reviewed change from a rebuild after a landing conflict does not close this way. Otherwise it is blocked, and the reason gives the result on main.
+  A card blocked this way closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
+  its cases, so it leaves Needs you with no step from you. An
   `ALREADY-DONE` line in the session's reply does not change this.
   The Board shows it titled "Main is red: <cases>"; its commit names the cases and main's
   commit. In place of an issue number, the Board, `foreman status` and the Foreman's wakes name it
@@ -2051,7 +2056,8 @@ What this gives up: two changes that each passed alone can fail together in a ca
 whole test on main is the net. Green, main gets one commit per card, each with its own message and trailers, in one
 move, and one push carries them; each card's landed line is its own, with `batch` naming the batch's cards. Red, the
 batch is split, halves then single cards, until the card that breaks it is found: the others land, and that card goes
-to its fix with that run's output, as when its own tests fail. Each run is of the pack's lint commands on the change of
+to its fix with that run's output, as when its own tests fail. When the run of that card gives no result, it goes to
+no fix: its Test step runs again, and its test line says why the run gave no result. Each run is of the pack's lint commands on the change of
 the cards in it, then the product checks, then the tests; a lint finding, a lint execution error and a check that fails
 are red runs. A missing lint tool lets the run go on. The card that the split finds for its lint gets no test failure
 and no test fix: it leaves the batch, and it is not ready. The others land. The card is then fitted onto main as they

@@ -149,14 +149,17 @@ also passes when the file passes, and so does any case when the test runner keep
 engine case file also passes when its case record says so, with no pass line. A case fails when the run prints a fail
 line for it: `FAIL [<case>]`, or `not ok <n> - <case>` of a TAP report. It also fails when its case record says so,
 and when the run of its file goes past its time limit. A run that gives a named case none of these gives no result,
-and the card is blocked. So a test file with named cases must print a pass line for each case that passes.
+and the card is blocked. So a test file with named cases, other than an engine case file, must print a pass line
+for each case that passes.
 
 A main-red fix card whose session changes no file runs its cases again on main. When they pass, the card ends as
 `closed`. When they do not all pass (a case fails, or a run gives no result) and newer main-red fix cards hold
 each of its cases, the card ends as `closed`, and its `closed` line names those cards. A newer card on the belt counts
 for each case it holds. A newer card that landed counts only for a case that passes in each of its runs on main,
 and only while main is still the commit of those runs. A card that keeps a
-reviewed change from a rebuild after a landing conflict does not close this way. Otherwise the card is blocked.
+reviewed change from a rebuild after a landing conflict does not close this way. Otherwise the card is blocked. A
+blocked card of this kind closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
+its cases. It then leaves Needs you, and you do nothing.
 
 When a main-red fix card ends as `closed` because its cases pass on main, each of those cases gets one entry on the
 flaky-test record, with the card as its source. Such a case failed on main and then passed when it ran alone. Each
@@ -188,8 +191,10 @@ reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyo
 about two minutes. When the CLI is still missing, the card waits in its step and still counts against the card cap. The Board and
 `/units` show the wait as `waiting for <cli>`. When the host's CLIs list that CLI again, the loop starts the step on
 the card's kept work in its next turn. You do not retry the card. A seat set to a CLI that this
-host never had blocks the card at once, and the reason names the seat and the CLI. A review that `conveyor.sh lane`
-starts does not wait: after the two minutes, it fails with that reason.
+host never had blocks the card at once, and the reason names the seat and the CLI. When the only record of Claude
+Code is an empty `claude` entry that an engine up to v1.9 wrote in the host's CLI report, Conveyor reads the host's
+CLIs again for the two minutes, and then blocks the card with that reason. The card does not wait. A review that
+`conveyor.sh lane` starts does not wait: after the two minutes, it fails with that reason.
 
 A build, fix or review session can end with no turn and no token. Its CLI then stopped before any work. The card's
 reason names the cause from the CLI's own error output: not logged in, a model the account does not have, a settings
@@ -281,7 +286,9 @@ Each check reads all the commits that a push can check. With **Push on landing**
 has a finding that got no follow-up issue is checked again with the cards after it. Each card after it must also pass
 without it, because a push can start after it. A check does not start at a commit inside a batch where no push can start.
 In a batch, a card before it that has no leftover finding, or a follow-up issue for each one, is not checked again
-with it, because a push does not check that card.
+with it, because a push does not check that card. This holds only when each landed card before that card in the batch
+is also such a card. When an earlier card still has a finding with no follow-up issue, a push starts from that card,
+so the check reads each card after it again, the same as a push does.
 
 Then the landing gate runs the push checks on the card's change, when the project's pre-push hook names the push-gate
 variable. For the push checks to run before a card lands, add that variable to the project's pre-push hook: its name is
@@ -341,7 +348,8 @@ covers both. A change that only removes lines from a policy file that the `files
 match makes a rule stricter, so it does not stop.
 
 To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
-then gives the card back. Its next card lands the kept patch with no build and no review. A retry with no new
+then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
+condition (below). A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
 changes a policy file, the card stops again for a new yes. This stop is not controlled by the rule "visible changes
 need the owner's yes". It waits for your yes when that rule is off too. To say no, hold the issue.
@@ -354,7 +362,9 @@ it lands. A yes with no condition lands the kept patch with no build and no revi
 
 When a kept patch that you approved no longer applies to main, one session brings it onto main. Then one review reads
 that port alone, the tests run, and the card lands. The card goes through the full review loop instead when the issue
-text has changed since the review of the kept patch, or when your yes gives a condition. It also does so when the card
+text outside its section of what customers or staff will see has changed since the review of the kept patch, or when
+your yes gives a condition. When that section has changed, the kept patch goes, and the card builds from nothing. The
+card also goes through the full review loop when it
 is held to the change you approved before the build and that review did not say the change matches it. The same is
 true when a follow-up's review did not say `INHERITED: part` for the yes it inherits.
 
@@ -445,10 +455,12 @@ check. `conveyor.sh retry <issue>` takes the card again. The review that ends th
 record the reason as `stop`, with `pass` (the reviews of this card) and `rounds` (the reviews of earlier cards). On the
 Board, that review shows "Fix loop ended:" and the reason.
 
-When a card of an issue is blocked, Conveyor posts a comment on the issue. It starts with **Blocked:** and why, in
-words. Next come the findings of the last review that the reason names, under "The review still finds:", or else the
-reason, and then **Other findings of the last review**. Two folded parts follow, which you open on GitHub: **Declined
-by the judge (N)**, the findings that the judge declined, and **Last output**, the end of the card's output. The
+When a card of an issue is blocked with review findings, output or a kept patch, Conveyor posts a comment on the
+issue. A block with none of these posts no comment. The comment starts with **Blocked:** and why, in words. Next come
+the findings of the last review that the reason names, under "The review still finds:", or else the reason, and then
+**Other findings of the last review**, when the review has other findings. Up to two folded parts follow, which you open on GitHub: **Declined by the judge
+(N)**, the findings that the judge declined, and **Last output**, the end of the card's output. A part with nothing in
+it is not in the comment. The
 comment ends with **Next:**, what `conveyor.sh retry <issue>` does for this card, and a small line with the card ID
 and, when the work is kept, the path of the kept patch and the commit it was built on.
 
@@ -509,7 +521,7 @@ with no kind is `harm`, so nothing is lost. An `already guarded` finding is `har
 whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
-  instead (Declined findings and follow-ups, below).
+  instead, unless it names one of the pack's `pipelineFiles` (Declined findings and follow-ups, below).
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
@@ -526,7 +538,9 @@ A follow-up's body has a `Kind:` line, with the kind and the judge's reason. In 
 review finding that the judge gave a kind shows it, and an accepted one also shows the judge's reason. When a later
 review of the card rules on a finding again, the later ruling counts. A finding that it sends to the list is not also
 filed as a follow-up. A finding on the list that it rules `harm`, or gives no kind, leaves the list. When the judge
-fails, the review stays as the reviewer wrote it: each of its findings has no kind, so it is `harm`.
+fails, the review stays as the reviewer wrote it: each of its findings has no kind, so it is `harm`. A later `GO`
+review with no finding also takes an entry of the card off the list when the fixes since the review that listed the
+entry removed or replaced its `file:line`. An entry whose line only moved stays. So does an entry with no `file:line`.
 
 Each entry of the self-heals list and the docs list has an area, or, as below, none. It is the area of the file that the finding names,
 from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A file that no path of the map names gets
@@ -609,9 +623,10 @@ panel lists them, and "File as issue" files one as an issue (`conveyor/README.md
 is in its own block under the finding, led by "Why the judge declined it" or "Why the code declined it". Each sentence
 starts a new line, code shows in a code font, and a file and line in it opens that line on GitHub.
 
-Findings still open after the last review become follow-up issues, which become cards of their own. This includes
-the first review: when it is a `NO-GO` whose findings are all P2 or P3, the loop ends there (`new-p2`, above), and the
-card gets no fix session for them. A finding that the
+`harm` findings still open after the last review become follow-up issues, as below, and these become cards of their
+own. This includes the first review: when it is a `NO-GO` whose findings are all P2 or P3, the loop ends there
+(`new-p2`, above), and the card gets no fix session for them. A card whose issue is at the follow-up depth cap gets a
+fix round for them instead, as it files no follow-up. A finding that the
 judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's
 body says how deep it is, as the line `Follow-up depth: N`: 1 for a follow-up of a first card, 2 for a follow-up of
 a follow-up. Follow-ups go two levels deep. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
@@ -620,8 +635,9 @@ reason says that its issue is a follow-up. A P2 or P3 that names one of the pack
 gets a follow-up, filed held. If a finding cannot be written to the list, the card does not land. If the depth of the
 issue cannot be read, the card counts as at the cap. A card whose issue is at depth 2 files no
 follow-ups: its leftover findings go on the self-heals list, and the reason names the cap. A follow-up that changes one of the pack's `pipelineFiles` is filed held.
-It builds only once you release it. A follow-up whose finding names only files of its parent card's change, and no
-word of `auto.reserved`, is not held ([Standing yes](foreman.md#standing-yes), `review-followup`).
+It builds only once you release it. When the standing kind `review-followup` is on, a follow-up whose finding names
+only files of its parent card's change, and no word of `auto.reserved`, is not held
+([Standing yes](foreman.md#standing-yes)). When that kind is off, it is held as above.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
 after its level, as `[P3][cleanup] file:line what`. Its follow-up is a cleanup, not a bug: it does not get the pack's
@@ -639,7 +655,7 @@ tests on main's code without the fix, and a failing run proves the fix only when
 the issue has such a line, the run's output holds that text, exact in case. A run whose test command could not run
 (exit 126 or 127), or whose output lacks that text, is no proof: the card goes back to its build session, told "the
 new tests fail without the fix, but not with the bug's own error", and the result says which of the two it was. An
-issue with no such line is checked as before.
+issue with no such line needs only a failing run whose test command could run.
 
 When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check
@@ -655,7 +671,10 @@ A card's changed tests also run one time before its first review, when the pack 
 not red and the project's checks (`test.checkCommand`) pass. A failure there goes the same way as a failure in the Test step. When each failed case also fails on main,
 the card waits for main. When a failed case is a fault of the machine and the card's change repairs that fault (the
 repair lane, `conveyor/README.md`, The test step), the review starts. If not, the card waits until the machine passes
-its checks again. Otherwise the card goes to a test fix session before any review, with the same fix rounds.
+its checks again. When the repair lane passes the failure, the card goes on as a card whose tests passed. When main
+moved since the card's commit, the change first goes onto main as it is now, and what failed runs again there, with no
+fix session. This happens once before each fix round. Otherwise the card goes to a test fix session before any review,
+with the same fix rounds.
 After the fix, the tests run again. The review starts when they pass, or when main is red after a wait, a wait for a
 test slot included. The card's history on
 the Board shows that run before the first review. A card that starts from a kept review has no such run. Nor has the
@@ -685,7 +704,9 @@ session and a review. A card blocked in a fix session also runs one session and 
 applies to main, one session brings it onto main, and a review follows. When the issue's section `## What customers or
 staff will see` has changed since that review, the card is built from nothing. When the rule "visible changes need the
 owner's yes" is on, and a `Visible change approved:` line with a condition has come or been edited since that review,
-the card first runs one review of the kept patch, with no build session.
+the card first runs one review of the kept patch, with no build session. This is so only when the rest of the issue
+text is the text that review read. When the issue text has changed outside the approval lines too, the card runs one
+session and then a review.
 
 A case that fails again runs on main. When it fails there too, Conveyor checks whether main or the machine is at
 fault. Main is at fault only when an input of the case's test file changed since its last recorded pass, and a
@@ -728,7 +749,9 @@ batch's tests, and for the cards of a batch that passed their tests on different
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 When its change clashes, one session fits it onto main, and it is reviewed and tested again before it
 lands. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
-"waiting on card" only when the other card became ready first or is in the `order` list.
+"waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
+step, the cards that wait on its files get their places in turn, and each waits on the card before it. A card that
+already has its place keeps waiting on that card, also when you put it earlier in the `order` list later.
 
 With batches on (the pack's `landBatch` over 1), a card whose change does not apply with the change of the card that
 holds its files, and that will not go past that card, does not wait for that card to land. It is stacked: its change is put on main plus the other card's
@@ -748,7 +771,8 @@ batch land in one move of main, each with its own commit.
 
 When the run fails, the batch is split into two halves. Each half is tested on main with the cards that passed before
 it. The split goes on until it finds the card that breaks the run. That card goes back to its fix with the output of
-that run, and the other cards land. A run that fails ends the turn, so the queue does not wait for the fix.
+that run, and the other cards land. When the run of that card gives no result, the card does not go to a fix: its Test
+step runs again, and the step says why the run gave no result. A run that fails ends the turn, so the queue does not wait for the fix.
 
 ## Push
 

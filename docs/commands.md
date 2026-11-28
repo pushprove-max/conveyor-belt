@@ -144,7 +144,8 @@ Tests:
   `full-test anyway <run id> [--by <who>]` pushes over a red run.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
-  pre-push hook. It refuses when nothing waits for a push or a full test run is under way. Use it for
+  pre-push hook. With `pushbatchtests` set to `all`, every test file of the commit runs in place of the linked ones,
+  except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge.
@@ -234,7 +235,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   `release-prep` files one for each area that has entries, before it runs the suite.
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
-  file is held until you release it. The card gets the area of its parent ([The pack](configuration.md#the-pack)).
+  file is held until you release it. The card gets the area of its parent. When the parent has no area label, the
+  card gets the area of the file that the finding names, else the map's `other` area, else the entry's own area
+  ([The pack](configuration.md#the-pack)).
   When GitHub does not give the labels of the entry's issue, the command stops and that entry stays on the list.
 - `heals drop <id>...` takes entries off the self-heals list now. Each is kept with the dropped entries, and comes
   back when a review finds it again.
@@ -338,6 +341,8 @@ GitHub and releases:
   `control suite-machine ssh <user@host> [--dir <folder>]` runs it on a Linux box over ssh.
   `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back
   ([Where the suite runs](releases.md#where-the-suite-runs)).
-- `suite-machine check [--json]` prints, for the machine the release suite runs on, each need as `ok` or `missing`:
+- `suite-machine check [--json] [--no-create]` prints, for the machine the release suite runs on, each need as `ok` or `missing`:
   ssh reach, bash 5.1 or later, jq, git, each tool that `.conveyor/test-machine.sh` names, and its CPU count and test
   slots. For a devbox it prints the Namespace login and the box; with `--box`, also the box's facts as for an ssh box.
+  With `--no-create`, the check asks for no devbox, so it creates none
+  ([Releases](releases.md)).

@@ -283,11 +283,15 @@ lists every project's rows, so it stays as it is.
 - **Flaky tests** in Health lists each test case on its own row under **Show output**. A row shows the name, a count
   ("3 times") and the issue filed for it, as a link, when there is one.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
-  folder. Each note is one row: the time, the card and what the Foreman saw. Fix the problem, or file it as an issue
+  folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
+  price has no row when a note that says it was filed names the same model: the filed note shows in its place. Fix the
+  problem, or file it as an issue
   in the repository of Conveyor. Then click **Dismiss** to remove that note from `plugin-bugs.md`, unless you filed it
   with **File on GitHub**, which removes the note. When the Board says it filed the issue but could not remove the
-  note, click **Dismiss**. Dismiss does not file an issue, and it keeps the other notes. A Board that reads a build
-  host over SSH copies the host's notes about a model with no built-in price. It removes such a copy by itself when it
+  note, click **Dismiss**. Dismiss does not file an issue, and it keeps the other notes. When you dismiss a filed note
+  about a model with no built-in price, Dismiss also removes the note about that model that was filed. A Board that reads a build
+  host over SSH copies the host's notes about a model with no built-in price. It removes such a copy, unless it was
+  filed on this Board, by itself when it
   refreshes after the host filed or dismissed that note, or, for a host that does not say so, when the host no longer
   gives the note. You do not click **Dismiss** for it. When no note is left and no link to a filed issue shows, the
   pane goes away.
@@ -464,7 +468,8 @@ one control, and the value in force is the selected part.
 6. **Issue order**: **Held issues** shows the count. Click it to go to the held list. **Pinned issues** shows one
    row for each pinned issue, with its number and title, and then one row for each pinned card ID. Conveyor picks
    the issues first, from top to bottom, then the cards with no GitHub issue. The Queue on the Board also shows each
-   pinned card ID, after the pinned issues. Drag a row to
+   pinned card ID, after the pinned issues. A long title ends in an ellipsis (…): point at it to see the whole title.
+   Drag a row to
    a new place, or use its menu (**⋯**): **Move up**, **Move down** or **Unpin**. The first five pins show. **View
    remaining N pins** shows the others.
 
@@ -743,6 +748,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Push after a
 combined test run** is On, the test files linked to the landings since the last push run first, as before each push.
+When Push after a combined test run has `pushbatchtests` set to `all`, every test file of the commit runs, except the
+runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
 for a push. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
@@ -1022,9 +1029,10 @@ failures, and the failures from before Conveyor kept verdicts ("no verdict on re
 failure. The status of the file says the kinds in grey text, for example "Failed: 1 flaky, 1 failed on main too".
 Card failures show apart, as "caught 3 card changes". Point at that text to see the cards. A case can also have the
 verdict "a build machine fault": it failed on main too, but its inputs did not change since it last passed, or the
-control tests on the same build machine failed with it. Fails often does not count it. Overview of an open row lists
-each failed step with its time and its card. Each verdict of its cases follows, with the cases that have it, so one
-step can show several kinds, for example one case as "failed on main too" and another as "caught a card change".
+control tests on the same build machine failed with it and no change on main to its test file, or to a file linked
+to it, explains the failure. Fails often does not count it. Overview of an open row lists the failed steps, each row
+with its time, its card, and a verdict with the cases that have it. A step whose cases have several verdicts can show
+as several rows, for example one case as "failed on main too" and another as "caught a card change".
 
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
 main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
@@ -1522,7 +1530,7 @@ the bar says to check the entries of one project only.
   project's other areas. **Add** puts one in the card. An entry you leave out stays on the list with its days left.
 - **The card**: its title, which you can edit. It starts as "Self-heals batch: <area> (N entries)", or "Docs sweep:
   <area> (N entries)", and follows the count until you edit it. **Priority** is P3 or P2. The card gets the area's
-  label. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
+  label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
   says when an entry is done, and a note says what happens when the card lands or you shut it.
 
 **File and queue** files the card with only the entries you keep, and the loop builds it in its turn, also when new

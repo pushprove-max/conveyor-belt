@@ -38,8 +38,8 @@ Some pack settings that this site names:
 - `plugin`: the engine the project runs. When the project follows the plugin's releases or `main` and takes a new
   commit, the loop restarts on that commit unless it can read which files the commit changes and none of them is
   engine code. Engine code is each file that the loop or its cards run or read from the engine: the files under
-  `conveyor/` with the card rules in `conveyor/rules/`, `shim.sh`, the guard hooks in `.claude/hooks/`, and the
-  scripts in `.claude/scripts/` that the loop runs (`decision.sh` and the `dashboard_limit*.py` files). The engine's
+  `conveyor/` with the card rules in `conveyor/rules/`, `shim.sh`, the guard hooks in `.claude/hooks/`, the
+  `bin/ast-grep` and `bin/cb-ast` wrappers, and the scripts in `.claude/scripts/` that the loop runs (`decision.sh` and the `dashboard_limit*.py` files). The engine's
   tests, the files in `conveyor/state/` and `conveyor/README.md` are not engine code. After a commit that changes no
   engine code, the loop goes on picking cards with no restart, and its log says "Conveyor commit <sha> changes no
   engine code; the loop goes on without a restart". While a release run is in progress, the loop does not restart:
@@ -266,13 +266,17 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole, and the 5 do not count it. The card's test step says how many of
-them ran past the 5.
+to a changed file. It runs each such file whole. Such a file takes one of the 5 places first. Each one that the 5
+leave out runs past them, and the card's test step says how many of them ran past the 5.
+
+When the pack sets `test.changed` and `test.command` lists only some of the linked files, the card runs each file that
+`test.command` lists, also past the 5. When it lists fewer than 5, the other places go in the order below.
 
 A change to a document (`.md`, `.txt`, `.rst`) adds only the test files that `.conveyor/test-links.json` links to it
 or that the test map says cover it. A document is never on the list, even when it is in a test folder. When the pack
 sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list. Then the
-files that failed most recently in a test step run, then the others in the order of the test map. The card's test step
+files that failed most recently in a test step run, then the others in the order of the test map. The 5 places go in
+this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
 test. The card's test line says so.
 
@@ -470,10 +474,10 @@ has three settings: Off, Shadow and On. On is the default for a new project. A p
 own setting. `conveyor.sh control rules split=shadow` sets Shadow, `split=off` sets Off and `split=on` sets On.
 
 Conveyor checks an issue one time, when it picks the issue and before the card builds it. It checks the issue again
-only after you edit its title or body, and when two cards of the issue have blocked. It does not check follow-ups, the
+only after you edit its title or body, and when two or more cards of the issue have blocked. It does not check follow-ups, the
 slices of a split issue, or fix cards that have no issue.
 
-The check for an issue with two blocked cards ignores the limits below and always asks the judge. The judge also gets
+The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.
 Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
 blocked card waits only for your yes, or when review-land gave the issue back. In Shadow, the card's `split` line
@@ -484,7 +488,7 @@ of a blocked card. For any other answer, Conveyor builds the issue as one card. 
 First, code measures the issue: the items of its Done when section (a section headed Acceptance criteria or
 Definition of done counts the same), the file paths and the area labels that it names, and its length. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. When the issue is under
-all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two blocked cards.
+all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
@@ -736,6 +740,8 @@ The replay takes the newest review lines, in the card records and the retried li
 declined findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
 gets the same findings, the issue, the change of the card, and the findings declined on the cards of the issue that
 the recorded judge read before it waited for its CLI. A decline made or replaced during that wait is not in the list.
+An older review line that does not record when its judge read the list uses the time of the review less the judge's
+seconds. For such a line, the list can hold a decline made during that wait.
 Each finding has its `proof line` mark, which the engine reads again from the finding and
 the change, as it does in a review. When a fix round came before the review and the review line keeps the findings
 that the fix round was told to fix, the replay judge also gets them, each with its `E<n>` ID and, when the judge gave
@@ -1263,7 +1269,8 @@ Merge PR sets who merges the pull request of Land as `pr`.
 - `button` (the default): only you merge it. Use **Merge** on the Board's Control tab, or `conveyor.sh pr merge`.
 - `release`: the release merges it. `release-prep` runs the whole suite on `conveyor/landing` while its pull request
   is open, and on the default branch on GitHub when none is open. `release` checks
-  that head first: the checkout must be at the head of `conveyor/landing` while the pull request is open, and at the
+  that head first: the checkout must be on the local default branch, at the head of `conveyor/landing`, while the pull
+  request is open, and at the
   head of the default branch on GitHub when none is open. When all checks pass and the pull request is open, it merges
   the pull request, then makes the release on top of the merge. With no open pull request, it merges nothing and makes
   the release on the default branch. A release
@@ -1305,7 +1312,10 @@ the same family. Left at default, the judge runs on another CLI than the reviewe
 
 The rule **Serena** is off in a new project. It names the card sessions that start with Serena, a code search tool:
 build, fix, test fix, review and judge. Such a session can find a function, and the code that calls it, without
-reading whole files. Its prompt tells it to use Serena's `find_symbol` and `find_referencing_symbols` first. It can
+reading whole files. Its prompt tells a Claude session to load Serena's search tools with one ToolSearch call before
+its first search of code. It then names a tool for each search: `find_symbol` to find a symbol by name,
+`find_referencing_symbols` to find each caller of a function, and `get_symbols_overview` before it reads a whole file.
+It sends a search for strings, comments, settings or file names to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
 project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex build or fix session gets no

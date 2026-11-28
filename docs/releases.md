@@ -29,7 +29,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    The command lists the lines it left out. The issues and commits of each line it keeps go in
    `<version>.sources.json` beside the draft, not in the notes. Conveyor checks the draft against the style. When
    the check refuses some lines, the model rewrites those lines one time, and Conveyor checks the rewrite against
-   its issues and commits in the same way. The command prints the path of the draft. If the draft still breaks a rule
+   its issues and commits in the same way. When the rewrite keeps no line that its issues and commits support, the
+   command prints the first line of the model's answer, leaves no draft and starts no card. Otherwise the command
+   prints the path of the draft. If the draft still breaks a rule
    of the style, the command says so, and a note at the top of the draft lists the lines the check refuses, with
    their line numbers in the draft as saved. Delete that note when you fix the lines. The head of `main` on GitHub has no notes yet, so no suite runs.
    A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. When the card has
@@ -163,12 +165,12 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
 With Land as `pr` and the rule Merge PR set to `release` ([Merge PR](configuration.md#merge-pr)), the cards wait in
 the pull request from `conveyor/landing`. While that pull request is open, step 4 runs the suite on the head of
 `conveyor/landing`. When no pull request from it is open, step 4 runs the suite on `main` on GitHub. In step 5,
-while that pull request is open, the checkout must be at the head of `conveyor/landing`, and the checks read that
-commit. When no pull request from it is open, step 5 uses `main` on GitHub, as step 4 did: the checkout must be at the
+while that pull request is open, the checkout must be on your local `main` branch, at the head of `conveyor/landing`,
+and the checks read that commit. A checkout of the `conveyor/landing` branch itself is refused. When no pull request from it is open, step 5 uses `main` on GitHub, as step 4 did: the checkout must be at the
 head of `main` on GitHub, as without the rule, and the release merges nothing. When a check stops the release, the
-pull request stays open. When all checks pass, step 5 merges the pull request and moves your local `main`
-to the merged `main` on GitHub. Step 6 then works on top of the merge: the release commit follows it, and the tag is on
-that commit. When `main` on GitHub has a commit that
+pull request stays open. When all checks pass and the pull request is open, step 5 merges the pull request and moves
+your local `main` to the merged `main` on GitHub. Step 6 then works on top of the merge: the release commit follows
+it, and the tag is on that commit. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
 `conveyor/landing` does not have, the release stops before the merge. When GitHub refuses the merge, the release
 stops with GitHub's reason, and the pull request stays open.
 
@@ -269,7 +271,10 @@ fix card that was closed with no landed card stops this. Then run step 4 again y
 
 While `release-prep` or `release` runs, also while it makes the coverage map, the loop starts no new card, except the
 fix card for a red `main`. This is also true between `release-prep` and `release` when `release-run` runs the two.
-While a failed run has a fix card or fix issue that is open, the loop starts only these cards:
+While a failed run has a fix card or fix issue that is open, the loop starts only the cards below. A fix issue that
+the control record holds, such as one that someone outside the project opened, does not turn this limit on.
+
+While the limit is on, the loop starts only these cards:
 
 - the fix cards and fix issues of that release, and the GitHub sub-issues of a fix issue,
 - their review follow-ups, and the follow-ups of those follow-ups,

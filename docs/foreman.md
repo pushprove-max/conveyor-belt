@@ -176,7 +176,9 @@ it up:
   gives no wake when it lands, unless the Foreman adds the issue to the list again.
 - A blocked card: the wake names the reason. When the snapshot fails or is slow, as when it is made anew from the
   whole card records, the watcher reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
-  then wakes the Foreman from health at that poll, and does not wait for the snapshot. With the standing kind
+  then wakes the Foreman from health at that poll, and does not wait for the snapshot. An issue held for your yes on
+  its benefit (its `Benefit:` or `Guards:` line) is the exception: only the snapshot shows that hold, so its wake
+  comes with the next snapshot that works, not from health. With the standing kind
   `review-retry` on, a card that its review blocked gives no wake, unless its retry fails, `review-retry` already
   retried an earlier card of its issue one time, its reason holds a word of `auto.reserved` or an item of your profile, or the watcher
   cannot read these words on the host ([Standing yes](#standing-yes)).
@@ -203,7 +205,8 @@ it up:
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
   `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. For another card,
   it gives that card's step and last action. For main, it gives each main-red fix card that is open, with its step
-  and last action, or blocked, with its reason. Each wait wakes the Foreman once. If the wait goes on for the same
+  and last action, or blocked, with its reason. It also names each fix card for those failures that is held for your
+  yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
   time again, the next wake says "still waiting".
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
@@ -213,7 +216,9 @@ the card it waits on, the main-red record and the test log. Then it fixes the ca
 rules allow it, it makes a fix by hand. If not, it files an issue.
 
 An issue that the Foreman files is held until you say yes. While the Foreman files it, every record of the host file
-starts new issues held, follow-ups too. If the engine of one record cannot hold a follow-up that way, the filing
+starts new issues held, follow-ups too. A follow-up that review-land files for the finding of the card it gives back
+is not held, on any file, unless the finding holds a word of `auto.reserved` or an item of your profile
+([Standing yes](#standing-yes)). If the engine of one record cannot hold a follow-up that way, the filing
 command does not run, even when it files in another project, and the Foreman is told to update that engine. After it files the issue, the Foreman holds it in the record for its GitHub repository. That
 is the record whose main checkout on this machine has a remote (`origin`, or the pack's `remote`) for that
 repository, so the record's name can be different, as when setup named it for its folder. This is also true when the
@@ -229,6 +234,8 @@ The Foreman files a fix issue only with a `## Cause` section. A fix issue is one
 or the `bug` label. If the section is missing, the filing command does not run, and the Foreman is told what the
 section must hold: where the bad data or behaviour comes from and why it is there at all, a place in the code that
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
+When the body is in a file (`--body-file`) that the check cannot read, the filing command does not run, and the
+Foreman is told the path of that file: write the file there, or name a file that exists, and run the command again.
 The check also covers `foreman.sh ask <project> testissue`. An issue for new work that you ordered, with neither the
 section nor the label, is not checked, and nor is an issue that the engine files itself, such as a follow-up.
 
@@ -238,6 +245,11 @@ decide what `## What to build` leaves open: where each new piece of data is kept
 limit as a number with its unit, the one place that reads it, and each choice made where the text says "for example" or
 "A or B". A fix issue with neither `## Cause` nor `## Design` is refused for the missing `## Cause` first. The text of
 the section is not judged.
+
+Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
+`Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
+body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
+again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`.
 
 The Foreman can also file an issue about a test file with `conveyor.sh testissue`, the Tests page's command. For a
 Foreman session, this command holds the issue in the project's record and says so. It also holds an issue that it
@@ -261,7 +273,9 @@ issue, it still prints the issue's link and ends with success, and it tells the 
 The hold can be missing then: the Foreman holds the issue with `foreman.sh ask <project> control hold <issue>`, unless
 you said yes to it, and takes the built label off it. When it is stopped or loses its connection before it printed a
 link, or GitHub did not answer in time, the Foreman looks for the issue in the project before it files again: GitHub
-can make the issue and still not answer.
+can make the issue and still not answer. When the command printed `Card queued with no GitHub issue: <title>` before
+it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
+order the card again.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).
@@ -454,8 +468,9 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
 
 - `asked-fix`: you report a problem or ask for a fix. The Foreman files the issue and queues it at once.
 - `review-followup`: the review of a card you approved files a follow-up. The Foreman queues the follow-up when it
-  only finishes or corrects that card's own change. Conveyor does this itself for a follow-up on a pipeline file: when
-  the finding names only files of its parent card's change and no word of `auto.reserved`, the follow-up is not held.
+  only finishes or corrects that card's own change. While this kind is on, Conveyor does this itself for a follow-up
+  on a pipeline file: when the finding names only files of its parent card's change and no word of `auto.reserved`,
+  the follow-up is not held. While this kind is off, that follow-up is filed held.
 - `release-check`: a check fails in a release you asked for, such as a false privacy hit or a red test file. The
   Foreman files one fix card for each failure, with the line `Release fix: <version>` in its body. When the fix
   lands, the release goes on. After a failed suite, Conveyor runs the suite again itself when each fix card has landed
@@ -480,7 +495,7 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
   is at the follow-up depth cap. Otherwise the card comes to you in **Needs you** with both block reasons, and auto
   does not retry it. Review-land closes the card's open decision just before it gives the card back. After that, the
   Board refuses an answer to that decision, also while it still shows the question. A review block of another form,
-  such as "review <n> is the last review and still holds a P1 finding", is not one that `review-retry` acts on. It gets the usual
+  such as "review <n> is NO-GO with no finding to fix", is not one that `review-retry` acts on. It gets the usual
   decision, and auto can answer it with a retry.
 
 Some steps always go to you, whatever kinds are on: new engine behaviour that you did not ask for, a design choice, a
