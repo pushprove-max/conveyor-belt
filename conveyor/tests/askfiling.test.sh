@@ -161,6 +161,27 @@ t_askparts() {
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with no Design section out of a fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # The same with the fence in a list item (`- ~~~`, #1786 review): the split's own fence check read a fence only at up
+  # to three spaces, so the indented `## Design` in it counted as a heading, where the Foreman's hook (unfenced) saw none.
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b"$'\n## What to build\nA command.\n- ~~~\n  ## Design\n  ~~~' 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part two with its Design heading only in a list item's fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # A Cause heading only in a list item's fenced block is no Cause section either (the same bug, #1786 review).
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\n- ~~~\n  ## Cause\n  ~~~' 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only in a list item's fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # A `## Design` or `## Cause` after a quote in a prose line is no heading (#1786 review: the hook's has_heading, made
+  # for a body in a shell quote, read one after any quote, so the split filed a part with no Design or Cause section).
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b"$'\n## What to build\nUse the label "## Design\nnotes" in the menu.' 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part two with its Design heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\nSee the "## Cause\nnotes" page.' 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "$b")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 0 ] || fail "ask alpha ${a[*]:0:3} with three parts failed (exit $rc): $out $(cat "$STUB/ask.err")"
