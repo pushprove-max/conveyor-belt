@@ -69,6 +69,28 @@ test('Rules: Foreman orders, Review follow-ups, Release fix cards and Split part
   for (const [, short] of kinds) assert.ok(act(rulesP(w), `noissue-${short}-on`).disabled && act(rulesP(w), `noissue-${short}-off`).disabled, `an older engine is sent neither for ${short}`);
 });
 
+// Bugs this guards (#1790 D2): rules.flakyheld had no switch on the Board, so only the command line could hold
+// flaky-test issues; or its switch took the other switches' meaning (On for the rule false), so the default (false)
+// showed On and On sent flakyheld=off; or it sent nothing, or was sent to an engine before the rule.
+test('Rules: Flaky-test issues start held is a switch of Cards with no GitHub issue, On for flakyheld true, and sends flakyheld turned', async () => {
+  const data = (v) => { const d = full(), r = d.panels.rules.data; r.control = { ...r.control, rules: { ...r.control.rules, ...(v === 'none' ? {} : { flakyheld: v }) } }; return d; };
+  const w = boot({ tab: 'rules' });
+  deliver(w, data(false));
+  const r = () => rulesP(w).querySelector('.rules-group[data-group="noissue"] [data-rule="flakyheld"]');
+  const press = () => ['on', 'off'].map((o) => act(rulesP(w), `noissue-flaky-${o}`).getAttribute('aria-pressed'));
+  assert.ok(r(), 'flakyheld is a row of the group Cards with no GitHub issue');
+  assert.equal(r().closest('.rules-set').dataset.set, 'standing', 'the switch is in Done without asking');
+  assert.match(r().textContent, /Flaky-test issues start held/);
+  assert.deepEqual(press(), ['false', 'true'], 'flakyheld false (the default) shows Off');
+  assert.match(r().textContent, /off: the loop can pick a flaky-test issue/);
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'noissue-flaky-on').click()), [{ action: 'rules', args: ['flakyheld=on'], repo: 'sample' }]);
+  next(w, data(true));
+  assert.deepEqual(press(), ['true', 'false'], 'flakyheld true shows On');
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'noissue-flaky-off').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
+  next(w, data('none'));
+  assert.ok(act(rulesP(w), 'noissue-flaky-on').disabled && act(rulesP(w), 'noissue-flaky-off').disabled, 'an older engine is sent neither');
+});
+
 // Bugs this guards: with the rule off, an action still opened the issue preview, so a card started only once the owner
 // filed an issue they had turned off; or it sent another title or file than the action's, so the engine held the card
 // to another check. Optimize (its own button) and Fix hollow cases (one of the other fix actions) each send their

@@ -102,7 +102,7 @@
     ['review-retry', 'Review retry', 'the review blocks no card on a finding: the card lands, and the finding becomes a follow-up. A card that the records still show blocked by its review is tried again one time for each issue, with no turn of the Foreman, unless its reason names a reserved word or an item of your profile'],
   ];
   // A group of rows inside a group of the index (rulesIndexed()): its key, its name, then its rows (by their rule).
-  const NOISSUE = ['noissue', 'Cards with no GitHub issue', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'];
+  const NOISSUE = ['noissue', 'Cards with no GitHub issue', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld'];
   // The Rules panel's six groups, in the index's order: key, name, what it holds, and what it shows: a row (by its
   // rule) or a group of rows (NOISSUE) each.
   const SETS = [

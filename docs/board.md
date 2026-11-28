@@ -341,7 +341,7 @@ The first time the Board opens for a repository, a box asks you to set each proj
    suite in a card.
 3. **Models**: Builder, Reviewer, Judge, Account and Review account.
 4. **Limits**: Cards at once and Weekly pause.
-5. **Your yes**: Approve visible changes.
+5. **Your yes**: Approve visible changes and Flaky-test issues start held.
 
 Each rule shows its name, what it does and the controls of the Rules tab. The default is already selected, also when
 the rule has another value now. To keep the default, click the selected choice or the **default: <value>** button.
@@ -434,8 +434,8 @@ one control, and the value in force is the selected part.
 4. **Landing and push**: **Push on landing**, **Land as**, **Merge PR**, **Test before a push**, **Push after a
    combined test run**, **Lint check** and **Approve visible changes**.
 5. **Done without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
-   **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**,
-   On or Off.
+   **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**
+   and the other switches for cards with no issue, then **Flaky-test issues start held**, each On or Off.
 6. **Issue order**: **Held issues** shows the count. Click it to go to the held list. **Pinned issues** shows one
    row for each pinned issue, with its number and title, and then one row for each pinned card ID. Conveyor picks
    the issues first, from top to bottom, then the cards with no GitHub issue. The Queue on the Board also shows each
@@ -594,6 +594,10 @@ issue, and the suite starts again once each fix card has landed and its change i
 are cards with no GitHub issue under the umbrella issue. Off, they are issues. From a shell, the switches are
 `conveyor.sh control rules foremanissues=off`, `followupissues=off`, `releaseissues=off` and `splitissues=off`. As
 for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
+
+Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
+flaky-test issue that Conveyor files or opens again. On, Conveyor holds that issue until you release it. From a shell,
+`conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
 ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed today**, its row keeps its title, its

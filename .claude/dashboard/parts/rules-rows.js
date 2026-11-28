@@ -482,11 +482,10 @@
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }
   function rulesTestIssues(el, r) {
-    // The five switches of Done without asking's group Cards with no GitHub issue (#1330, #1346, #1347): On starts the
-    // card of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true)
-    // files a GitHub issue for it. Tests page actions (`conveyor.sh testissue`, rules.testissues) keep the setting of
-    // before the move, so a project that set it keeps its choice. An engine whose record has no such rule is sent
-    // neither choice for it.
+    // The switches of Done without asking's group Cards with no GitHub issue (#1330, #1346, #1347): On starts the card
+    // of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true) files a
+    // GitHub issue for it. The last (held), Flaky-test issues start held, is On for rules.flakyheld true. An engine whose
+    // record has no such rule is sent neither choice for it.
     [['testissues', 'tests', 'Tests page actions', 'an action on the Tests page starts its card at once, with no GitHub issue',
       'an action on the Tests page files a GitHub issue, and the belt builds that issue as a card'],
     ['foremanissues', 'foreman', 'Foreman orders', 'a change you order the Foreman to make starts its card with no GitHub issue, held until you say yes',
@@ -496,10 +495,11 @@
     ['releaseissues', 'release', 'Release fix cards', 'the fix card for a red test file of a release suite starts with no GitHub issue; the suite starts again once each fix card has landed',
       'a release fix card is filed as a GitHub issue'],
     ['splitissues', 'split', 'Split parts', 'the parts of a split issue start as cards with no GitHub issue, under their umbrella issue',
-      'a split files its parts as GitHub issues']].forEach(([rule, short, name, what, offWhat]) => {
-      const on = r[rule] === false, known = typeof r[rule] === 'boolean';
-      const tOn = choice('On', `noissue-${short}-on`, `${name} with no GitHub issue: on`, on, () => { if (!on) send('rules', [`${rule}=off`], null, ['rules', [`${rule}=on`]]); });
-      const tOff = choice('Off', `noissue-${short}-off`, `${name} with no GitHub issue: off`, !on, () => { if (on) send('rules', [`${rule}=on`], null, ['rules', [`${rule}=off`]]); });
+      'a split files its parts as GitHub issues'],
+    ['flakyheld', 'flaky', 'Flaky-test issues start held', 'a flaky-test issue that Conveyor files or opens again is held until you release it', 'the loop can pick a flaky-test issue that Conveyor files or opens again', true]].forEach(([rule, short, name, what, offWhat, held]) => {
+      const on = r[rule] === !!held, known = typeof r[rule] === 'boolean', [y, n] = held ? ['on', 'off'] : ['off', 'on'], label = held ? name : `${name} with no GitHub issue`;
+      const tOn = choice('On', `noissue-${short}-on`, `${label}: on`, on, () => { if (!on) send('rules', [`${rule}=${y}`], null, ['rules', [`${rule}=${n}`]]); });
+      const tOff = choice('Off', `noissue-${short}-off`, `${label}: off`, !on, () => { if (on) send('rules', [`${rule}=${n}`], null, ['rules', [`${rule}=${y}`]]); });
       tOn.disabled = tOff.disabled = !known;
       el.append(row(rule, name, what, seg(name, tOn, tOff), known ? offLine(on, offWhat) : newer(known)));
     });

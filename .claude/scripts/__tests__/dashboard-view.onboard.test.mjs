@@ -273,6 +273,19 @@ test('Setup: a record whose onboarded.rules lacks one rule opens with only that 
     'the rules confirmed before are kept');
 });
 
+// Bug guarded (#1790): the setup box never asked Flaky-test issues start held, so a project's setup left it unset;
+// or its default sent the rule on. A record with rules.flakyheld, all else confirmed, asks it in Your yes, at Off.
+test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, its default Off', async () => {
+  const w = boot();
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
+  d.panels.rules.data.control.rules.flakyheld = false;
+  deliver(w, d);
+  assert.ok(shown(w), 'the rule not yet confirmed opens the setup');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
+  assert.deepEqual(asked(w), ['flakyheld']);
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
+});
+
 // Bug guarded: a project on an engine with no onboarding was asked to set up, and its Finish had nowhere to go.
 test('Setup: a record with no onboarded key is never asked', () => {
   const w = boot();
