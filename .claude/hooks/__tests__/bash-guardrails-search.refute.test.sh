@@ -22,6 +22,8 @@ trap 'rm -rf "$LOGS"' EXIT
 MAINBOX=$(mktemp -d); trap 'rm -rf "$LOGS" "$MAINBOX"' EXIT
 git -C "$MAINBOX" init -q; mkdir -p "$MAINBOX/src/services" "$MAINBOX/scripts/ci" "$MAINBOX/.claude"
 : > "$MAINBOX/package.json"; : > "$MAINBOX/.gitignore"; : > "$MAINBOX/scripts/ci/lane-inputs.json"
+# A refusal's Try line names the checkout's tracked top-level folders, so the files are tracked.
+git -C "$MAINBOX" add -A
 cd "$MAINBOX" || exit 1
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 

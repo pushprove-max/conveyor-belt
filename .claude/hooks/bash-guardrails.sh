@@ -65,7 +65,7 @@ esac
 # The check is PER SEGMENT, not per command line. A command-wide cap search
 # passed `node --max-old-space-size=4096 --test a.ts && node --test b.ts`: the
 # first invocation's flag vouched for the second, uncapped one.
-# Quoted text is data, not a command: `rg 'node --test src/x.ts' .claude` is a
+# Quoted text is data, not a command: `rg 'node --test app/x.ts' .claude` is a
 # search, and blocking it made the hook fire on ordinary work -- including on
 # the report that described it. Quoted spans and heredoc bodies come out BEFORE
 # the split, in one pass over the whole command: a per-line sed left a
@@ -184,15 +184,38 @@ load_segments "$CMD" SEG
 # ledgers (routing log, approvals) never ship, so no Edit hook guards them.
 # Scratch is /tmp and the system temp folder under both their names (macOS
 # resolves /tmp to /private/tmp), and a path under a variable this command sets
-# once, from mktemp: a fixture tree there may hold a folder named
-# .claude or src.
+# once, from mktemp: a fixture tree there may hold a folder with the name of
+# a tracked folder, such as .claude.
 # shortcut: judges the command text only: a `find .` root or a target computed
 # at run time (`$(...)`, a bare variable) passes; widen when one shows up.
-src_path() { # $1 = a path word, quotes allowed
-  local P=${1//[\'\"]/} V
+# roots: the checkout's own tracked top-level folders, so no host project's folder names are written here. Read at
+# most once a hook call, and only when a check needs them, into this shell: ROOTS_DIRS keeps them one a line and
+# ROOTS_TOP the checkout top. Outside a git checkout both stay empty.
+ROOTS_READ=0 ROOTS_DIRS="" ROOTS_TOP=""
+roots() {
+  [ "$ROOTS_READ" = 1 ] && return 0
+  ROOTS_READ=1
+  ROOTS_TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { ROOTS_TOP=""; return 0; }
+  ROOTS_DIRS=$(git -C "$ROOTS_TOP" -c core.quotePath=false ls-files 2>/dev/null | awk -F/ 'NF>1{print $1}' | sort -u)
+}
+is_root() { roots; [ -n "$1" ] && [[ $'\n'$ROOTS_DIRS$'\n' == *$'\n'"$1"$'\n'* ]]; } # $1 = a first path part
+# A write through a symlink changes its target, and an mv or cp onto the link replaces the link itself: the path is
+# code when either the target or the link is.
+src_path() { src_form "$1" p_realpath || src_form "$1" link_path; } # $1 = a path word, quotes allowed
+# link_path: the path with its folder resolved and its last part kept, so a symlink there stays the link.
+link_path() {
+  local p=${1%/} b d
+  b=${p##*/}
+  case "$b" in '' | . | ..) p_realpath "$1"; return ;; esac
+  d=${p%/*}; [ "$b" = "$p" ] && d=.
+  d=$(p_realpath "${d:-/}")
+  printf '%s/%s\n' "${d%/}" "$b"
+}
+src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realpath or link_path)
+  local P=${1//[\'\"]/} V R D
   case "$P" in /*|\~/*|\$*) ;; *) [ -n "${ENV_DIR-}" ] && P=$ENV_DIR/$P ;; esac # env -C ENV_DIR (unwrap)
   case "$P" in '~/'*) P=$HOME/${P#\~/} ;; esac
-  case "$P" in /*) P=$(p_realpath "$P") ;; *) [[ /$P/ == */../* ]] && P=$(p_realpath "$P") ;; esac
+  case "$P" in /*) P=$("$2" "$P") ;; *) [[ /$P/ == */../* ]] && P=$("$2" "$P") ;; esac
   if [[ $P =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/ ]]; then
     V="(^|[^A-Za-z0-9_])${BASH_REMATCH[1]}="
     [ "$(grep -oE "$V" <<<"$CMD" | wc -l)" -eq 1 ] && grep -qE "$V\"?\\\$\(mktemp[[:space:])]" <<<"$CMD" && return 1
@@ -201,7 +224,20 @@ src_path() { # $1 = a path word, quotes allowed
   case "$P" in *.md) return 1 ;; esac
   case "$P" in /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*|"$HOME"/.claude/*|*/.claude/briefs/*|.claude/briefs/*) return 1 ;; esac
   case "$P" in */.claude/routing-log|.claude/routing-log|*/.claude/approvals/*|.claude/approvals/*) return 1 ;; esac
-  [[ /$P =~ /(src|shared|lambdas|infra|web|scripts|ml|\.claude)/ ]]
+  # Code is a path under one of the checkout's tracked top-level folders that git does not ignore: an ignored
+  # path there (state, logs) never ships, so no Edit hook guards it. A path behind a variable is read from the
+  # checkout top.
+  roots; [ -n "$ROOTS_TOP" ] || return 1
+  case "$P" in \$*/*) R=${P#*/} ;; /*) R=$P ;; *) R=$("$2" "$P") ;; esac
+  # A folder given with its trailing slash (find's roots) is code when the folder is a root, as before.
+  case "$1" in */|*/[\'\"]) R=${R%/}/ ;; esac
+  # A path outside the checkout (another checkout of the same project, such as main's) is code when any folder on
+  # it has the name of one of this checkout's roots: git cannot say more about it from here.
+  case "$R" in
+    "$ROOTS_TOP"/*) R=${R#"$ROOTS_TOP"/} ;;
+    /*) while IFS= read -r D; do [ -n "$D" ] && [[ $R == */"$D"/* ]] && return 0; done <<<"$ROOTS_DIRS"; return 1 ;;
+  esac
+  is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! git -C "$ROOTS_TOP" check-ignore -q -- "$R" 2>/dev/null
 }
 write_block() {
   echo "BLOCKED: an in-place write to $1 from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body. Writes under /tmp stay allowed.${2:+ $2}
@@ -210,7 +246,7 @@ Instead: make this change with the Edit tool, not a shell write." >&2
 }
 # SCRIPTS[d<folder>] = only the python/node invocations and their heredoc bodies that run in <folder> (`env -C`,
 # '' for the shell's own), so a relative path is judged from its own script's folder only. Scanning
-# the whole command refused `echo "open('src/x', 'w')"` beside any node call,
+# the whole command refused `echo "open('app/x', 'w')"` beside any node call,
 # and no retry could clear it.
 # A heredoc body is script when the declaring segment, or a segment piped
 # after it on that line, runs python/node; the rest is split as one text so a
@@ -437,7 +473,7 @@ for i in "${!SH_SEGS[@]}"; do
   shift
   printf '%s\n' "$@" | grep -qE '^-[A-Za-z0-9]*i|^--in-place' || continue
   for W in "${TGT[@]}"; do src_path "$W" && write_block "${W%/}"; done
-  # The script is text, not a target: `s|/src/|/dist/|` on a /tmp file is fine.
+  # The script is text, not a target: `s|/app/|/dist/|` on a /tmp file is fine.
   HAVE_CODE=0 SKIP=0
   for W in "$@"; do
     [ "$SKIP" = 1 ] && { SKIP=0; continue; }
@@ -519,7 +555,12 @@ HUNT_HINT=""
 caller_hunt() {
   local P ID HIT=0 IDS=() MISSING=() ROOT
   case "$PATTERN" in *\'*|*\"*) return 0 ;; esac
-  for P in "${PATHS[@]}"; do [[ /$P/ =~ /(src|shared|lambdas|infra|web)/ ]] && HIT=1; done
+  # A hunt is a search under one of the checkout's tracked top-level folders (roots).
+  for P in "${PATHS[@]}"; do
+    P=${P//[\'\"]/}; P=${P#./}; roots
+    [ -n "$ROOTS_TOP" ] && P=${P#"$ROOTS_TOP"/}
+    is_root "${P%%/*}" && HIT=1
+  done
   [ "$HIT" = 1 ] || return 0
   mapfile -t IDS < <(grep -oE '[A-Za-z_][A-Za-z0-9_]*\\?\(|\\b[A-Za-z][a-z0-9]+[A-Z][A-Za-z0-9]*|[A-Za-z][a-z0-9]+[A-Z][A-Za-z0-9]*\\b' <<<"$PATTERN" \
     | sed -E 's/\\?\($//; s/\\b//g' | grep -vxE 'if|for|while|switch|catch|function|return' | sort -u)
@@ -867,17 +908,19 @@ for i in "${!SRCH_TEXT[@]}"; do
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecisionReason: $r, updatedInput: ($ti + {command: $c})}}'
     exit 0
   fi
-  ROOTS="src web shared lambdas infra scripts .claude"
-  if [ "$FILES_MODE" = 1 ]; then TRY="rg --files $ROOTS"
+  # The checkout's own tracked top-level folders; outside a checkout there are none, and no Try line is given.
+  roots; ROOTS=${ROOTS_DIRS//$'\n'/ }
+  if [ -z "$ROOTS" ]; then TRY=""
+  elif [ "$FILES_MODE" = 1 ]; then TRY="rg --files $ROOTS"
   elif [ "$TOOL" = grep ]; then TRY="grep -rn -e $(shq "$PATTERN") $ROOTS"
   else TRY="rg -n -e $(shq "$PATTERN") $ROOTS"; fi
   echo "BLOCKED: $TOOL over an unbounded path: $BAD. Name a directory relative to the checkout, an existing file, or an absolute log path such as /tmp/conveyor/<unit>-*.log -- never the checkout root, a parent of it, or an unresolved variable. A repo-wide search took main down on 2026-09-10 (.claude/rules/agents.md, Token efficiency).
-Instead: the same search on one named directory, for example rg <pattern> src/." >&2
+Instead: the same search on one named directory, for example rg <pattern> <directory>/." >&2
   # The rule never said how to ask the whole-repo question, which is sometimes
   # the real one: 19 of 51 blocks were followed by another block of this same
   # rule. Both sanctioned answers are named here.
-  echo "Whole repo: serena find_symbol / find_referencing_symbols answer a symbol question without a filesystem walk. To search the tree anyway, name the roots: $TOOL ... src web shared lambdas infra scripts .claude" >&2
-  echo "Try: $TRY" >&2
+  echo "Whole repo: serena find_symbol / find_referencing_symbols answer a symbol question without a filesystem walk.${ROOTS:+ To search the tree anyway, name the roots: $TOOL ... $ROOTS}" >&2
+  [ -z "$TRY" ] || echo "Try: $TRY" >&2
   exit 2
 done
 

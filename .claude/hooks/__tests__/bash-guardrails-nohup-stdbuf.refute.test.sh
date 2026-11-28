@@ -12,7 +12,7 @@ HOOK=$ROOT/.claude/hooks/bash-guardrails.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input
 
 FAILED=0
-W="python3 -c \"open('src/a.ts','w')\""
+W="python3 -c \"open('conveyor/a.ts','w')\""
 for CMD in "nohup $W" "stdbuf -o L $W" "/usr/bin/nohup $W" "/usr/bin/stdbuf --out L $W"; do
   RC=0
   jq -cn --arg cmd "$CMD" --arg cwd "$ROOT" \
@@ -23,7 +23,7 @@ done
 # `env -C .claude` runs Python inside a source folder: the script's relative `hooks/x.sh` is .claude/hooks/x.sh. The
 # check stopped at the folder word, so no script was found, with or without a wrapper in front. In the last two cases
 # a heredoc body reaches two Pythons in a pipe, either of which can run it, so it is judged from each one's folder: one
-# folder only made `src/x.ts` look like /tmp/src/x.ts, or `hooks/x.sh` look like /tmp/hooks/x.sh when the first
+# folder only made `conveyor/x.ts` look like /tmp/conveyor/x.ts, or `hooks/x.sh` look like /tmp/hooks/x.sh when the first
 # Python copies the body to a second in .claude.
 E="env -C .claude python3 -c \"open('hooks/x.sh','w')\""
 for CMD in "$E" "nohup $E" "stdbuf -o L $E" "/usr/bin/nohup env --chdir=.claude python3 -c \"open('hooks/x.sh','w')\"" \
@@ -31,7 +31,7 @@ for CMD in "$E" "nohup $E" "stdbuf -o L $E" "/usr/bin/nohup env --chdir=.claude 
 open('hooks/x.sh','w')
 EOF" \
   "python3 - <<'EOF' | env -C /tmp python3 -
-open('src/x.ts','w')
+open('conveyor/x.ts','w')
 EOF" \
   "env -C /tmp python3 -c 'import sys; print(sys.stdin.read())' <<'EOF' | env -C .claude python3 -
 open('hooks/x.sh','w')
@@ -43,12 +43,14 @@ EOF"; do
   [ "$RC" -eq 2 ] || { echo "FAIL: env -C Python source write passed with $RC for: $CMD$(said)" >&2; FAILED=1; }
 done
 # The folder is what makes the path a source path: the same script in /tmp is scratch, and a redirect on the segment
-# is the shell's, written in the shell's folder, not in the env -C folder. A script's path is judged from its own
-# folder only: `x.sh` and `src/x.ts` written in /tmp are scratch, even beside a script in .claude, and are not
-# judged again from the shell's folder.
-for CMD in "nohup env -C /tmp python3 -c \"open('hooks/x.sh','w')\"" "env -C .claude python3 -c 'print(1)' > hooks/x.txt" \
-  "env -C .claude python3 -c 'print(1)' && env -C /tmp python3 -c \"open('x.sh','w')\"" \
-  "env -C /tmp python3 -c \"open('src/x.ts','w')\""; do
+# is the shell's, written in the shell's folder, not in the env -C folder (`scripts/` is a tracked folder of .claude,
+# not of the checkout top). A script's path is judged from its own
+# folder only: `conveyor/x.ts` and `.claude/hooks/x.sh` written in /tmp are scratch, even beside a script in .claude,
+# and are not judged again from the shell's folder or the other script's. Each path is code when read from the checkout
+# top (and `conveyor/x.ts` from .claude too), so a guard that reads it from there refuses these cases.
+for CMD in "nohup env -C /tmp python3 -c \"open('conveyor/x.ts','w')\"" "env -C .claude python3 -c 'print(1)' > scripts/x.txt" \
+  "env -C .claude python3 -c 'print(1)' && env -C /tmp python3 -c \"open('conveyor/x.ts','w')\"" \
+  "env -C /tmp python3 -c \"open('.claude/hooks/x.sh','w')\""; do
   RC=0
   jq -cn --arg cmd "$CMD" --arg cwd "$ROOT" \
     '{session_id:"nohup-stdbuf-refute",cwd:$cwd,tool_input:{command:$cmd}}' \

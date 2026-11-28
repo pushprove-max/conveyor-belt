@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Stock macOS realpath has no -m: it prints `illegal option -- m` and nothing on stdout. The write check read the
 # empty answer as a path under no source folder, so on a Mac without GNU coreutils first on PATH an absolute source
-# path passed (`sed -i s/a/b/ /abs/checkout/src/x.ts`). With such a realpath first on PATH, the verdict must be the
+# path passed (`sed -i s/a/b/ /abs/checkout/conveyor/x.ts`). With such a realpath first on PATH, the verdict must be the
 # one Linux gives.
 set -euo pipefail
 
@@ -19,8 +19,9 @@ printf '%s\n' '#!/usr/bin/env bash' "echo called >> '$STUB/calls'" \
 chmod +x "$STUB/realpath"
 
 # The write cases name a checkout outside scratch space, never $ROOT: a checkout under /tmp is scratch to the write
-# check by policy, so there $ROOT/src/x.ts passes and those cases would fail on a hook that is right. The write check
-# reads only the path, so the folder need not exist.
+# check by policy, so there $ROOT/conveyor/x.ts passes and those cases would fail on a hook that is right. The write check
+# reads only the path, so the folder need not exist: outside the checkout, a folder named as one of its tracked
+# top-level folders makes the path code.
 SRC=/stock-realpath-checkout
 # Links in scratch space to a checkout: GNU realpath -m follows them, so the fallback must too.
 LINK=$STUB/card SRCLINK=$STUB/src-card
@@ -46,17 +47,17 @@ run() { # <expected exit> <why> <command> [<HOME>]; the hook runs in the checkou
     | (cd "$ROOT" && HOME=${4:-$HOME} PATH=$STUB:$PATH bash "$HOOK" >/dev/null 2>&1) || RC=$?
   [ "$RC" -eq "$1" ] || { echo "FAIL: $2: exit $RC, wanted $1, for: $3$(said)" >&2; FAILED=1; }
 }
-run 2 "an absolute source path passed the write check" "sed -i s/a/b/ $SRC/src/x.ts"
-# The text resolve must fold `..`: the path starts with /tmp but names the checkout's src folder.
-run 2 "an absolute source path through /tmp/.. passed the write check" "sed -i s/a/b/ /tmp/..$ROOT/src/x.ts"
+run 2 "an absolute source path passed the write check" "sed -i s/a/b/ $SRC/conveyor/x.ts"
+# The text resolve must fold `..`: the path starts with /tmp but names the checkout's conveyor folder (a tracked top-level folder).
+run 2 "an absolute source path through /tmp/.. passed the write check" "sed -i s/a/b/ /tmp/..$ROOT/conveyor/x.ts"
 # The relative arm resolves a path with `..` too: an empty answer there reads as no source folder and passes.
-run 2 "a relative source path with .. passed the write check" "sed -i s/a/b/ conveyor/../src/x.ts"
-run 2 "an absolute source path through /tmp/.. passed the write check" "sed -i s/a/b/ /tmp/..$SRC/src/x.ts"
+run 2 "a relative source path with .. passed the write check" "sed -i s/a/b/ conveyor/../conveyor/x.ts"
+run 2 "an absolute source path through /tmp/.. passed the write check" "sed -i s/a/b/ /tmp/..$SRC/conveyor/x.ts"
 run 0 "a scratch path was refused" "sed -i s/a/b/ /tmp/x.ts"
-# Read as text, the link's path is under scratch space and passes; resolved, it is the checkout's src folder.
-run 2 "a source path through a scratch symlink passed the write check" "sed -i s/a/b/ $SRCLINK/src/x.ts"
+# Read as text, the link's path is under scratch space and passes; resolved, it is the checkout's conveyor folder (a tracked top-level folder).
+run 2 "a source path through a scratch symlink passed the write check" "sed -i s/a/b/ $SRCLINK/conveyor/x.ts"
 # The search check resolves paths too: a bounded folder must still pass, and the checkout reached by a link must not.
-run 2 "a source path through a link to a newline-named link passed the write check" "sed -i s/a/b/ $STUB/via-nl/src/x.ts"
+run 2 "a source path through a link to a newline-named link passed the write check" "sed -i s/a/b/ $STUB/via-nl/conveyor/x.ts"
 run 0 "a search of one checkout folder was refused" "grep -rn foo $ROOT/conveyor/lib | head"
 run 2 "a search of the whole checkout through a scratch symlink passed" "grep -rn foo $LINK | head"
 # Each search case below fails if its one call site goes back to `realpath -m`.
