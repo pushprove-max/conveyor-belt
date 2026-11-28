@@ -65,7 +65,8 @@ overlines() {
   # seconds. An issue above top, on a line written after a snapshot was built, may be filed after it, so its absence
   # there says nothing (bug: #1840, filed 15 min after the snapshot, was named "no longer open"). A line written before
   # the snapshot names an issue that was there then, so one above top is judged too: an issue closed by hand while
-  # it was the highest open one is in no snapshot built after.
+  # it was the highest open one is in no snapshot built after. With top empty (the snapshots name no issue), every
+  # issue on a line that may be newer may be filed after them, so none is judged there.
   top=$(jq -rs '[.[] | (.open.issues | arrays | .[].issue?), (.landed | arrays | .[].issue?) | numbers] | max // empty' "$FD"/conveyor-snapshot-*.json 2>/dev/null)
   built=$(jq -rs '[.[] | .snapshotAt | strings | fromdate?] | min // empty' "$FD"/conveyor-snapshot-*.json 2>/dev/null)
   rmpaths() { grep -oiE 'remove (the )?(worktree |clone |folder |file )?(~|/)[^ ,;:()]*' | awk '{print $NF}' | sed -e 's/[.]$//' -e "s#^~#$HOME#"; }

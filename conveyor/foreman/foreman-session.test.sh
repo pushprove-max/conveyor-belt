@@ -146,11 +146,15 @@ t_state_stop_over() {
   ! grep -qE "#6|#7|#10|$T/keep" <<<"$r" || fail "state.md lines [after #6 lands] (#6 open in the beta snapshot only), [after #7 lands] (#7 open), [remove worktree $T/keep] (it is there) or [- DONE ... close #10] were named: $r"
   out=$(echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "the second stop was refused again: $out"
   rm -f "$FD/conveyor-snapshot-beta.json"
+  # Bug: with a snapshot that names no issue (none open, none landed), the limit was empty, so #13, filed after the
+  # snapshot of 10:05 ET and on a line of 10:06 ET, was named "no longer open". #7, on a line of 10:00 ET, is still judged.
   jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
-  echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
+  printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:06 ET: OWED: close #13 once it is fixed.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | contains("#7 is no longer open"))' <<<"$out" >/dev/null \
+  r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
+  grep -qF '#7 is no longer open' <<<"$r" \
     || fail "state.md line [10:00 ET: after #7 lands], with a snapshot of 10:05 ET of {open: {issues: []}}, did not refuse the stop: $out"
+  ! grep -qF '#13' <<<"$r" || fail "state.md line [10:06 ET: close #13], with a snapshot of 10:05 ET that names no issue, was named: $r"
   # Bug: a snapshot that names no number (none open, none landed) has no highest number, and the stop then judged every
   # issue, so one filed after the snapshot was named "no longer open".
   echo '- 2026-11-27 10:06 ET: OWED: close #1840 once its fix is out.' > "$FD/state.md"
