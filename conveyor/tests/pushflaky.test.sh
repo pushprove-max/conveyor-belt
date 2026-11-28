@@ -81,6 +81,18 @@ t_pushflakyheld() {
     || fail "flakypush $l1 lib/a.test.sh with rules.flakyheld true: not one issue filed, or #100101 not held: $(cat "$ST/control.json" "$STUB/filed" "$T/$CASE/push.out" 2>&1)"
 }
 
+# #1790 D1. Bug it catches: a control record that cannot be read (here cut short, though its text still says
+# flakyheld true) was taken as held, so flakypush tried `control hold` on a record it could not read and failed.
+t_pushflakyunread() {
+  local base l1 c
+  pfix; pheld true
+  c=$(head -c -3 "$ST/control.json") && printf '%s' "$c" > "$ST/control.json" && ! jq -e . "$ST/control.json" >/dev/null 2>&1 \
+    || fail "the control record could not be cut short"
+  fnow || fail "flakypush $l1 lib/a.test.sh with an unreadable control record failed: $(cat "$T/$CASE/push.out")"
+  [ "$(wc -l < "$STUB/filed")" = 1 ] && [ "$(cat "$ST/control.json")" = "$c" ] && ! grep -q 'could not be held' "$T/$CASE/push.out" \
+    || fail "flakypush $l1 lib/a.test.sh with an unreadable control record: not one issue filed, or a hold was tried: $(cat "$ST/control.json" "$STUB/filed" "$T/$CASE/push.out" 2>&1)"
+}
+
 # Done when 2. Bug it catches: a file that fails alone too was taken for flaky, and a red commit was pushed.
 t_pushflakyred() {
   local base l1
