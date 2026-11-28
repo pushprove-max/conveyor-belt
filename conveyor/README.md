@@ -1496,7 +1496,10 @@ A card whose issue has the pack's type label (`labels.type`, a bug) is checked a
 the test files its change adds or changes (paths the pack's `tests.patterns` match, [How test files are
 found](../docs/configuration.md#how-test-files-are-found)) run on main's code without the fix, alone, in a worktree of
 the commit the card was built on (`cards/mainrun/<card>.unfixed`), each file alone through the pack's
-`test.fileCommand`. At least one must fail there. When all pass, the card goes back to its build
+`test.fileCommand`. When the change also edits the project's test map (`test.map` in `.conveyor/project.json`), main's
+map gets only the change's entries for the test files it adds, so a runner that refuses a test file its map does not
+list does not fail a new test file there. The rest of main's map stays as it is: a link the change adds can be the fix
+that its test checks. At least one must fail there. When all pass, the card goes back to its build
 session once, told "the new tests pass without the fix, so they do not prove it" (its second `build` line has that
 reason), and the check runs again; when it still does not hold, the card is blocked with that reason, with no review.
 When the change adds or changes no test file, the reason is "no test file found in the change (patterns: <the
