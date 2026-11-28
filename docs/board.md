@@ -341,22 +341,35 @@ lists every project's rows, so it stays as it is.
 
 ## Set up a new repository
 
-The first time the Board opens for a repository, a box asks you to set each project rule. Its title is
-**Set up Conveyor for <owner/repo>**. It has five steps, and a bar at the top names each step:
+The first time the Board opens for a repository, a box asks you to set each project rule. It asks every project rule
+that the Rules tab shows for the project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names
+each step:
 
-1. **What to build**: Build issues, Never build and Split large issues.
-2. **Landing**: Land as, Push on landing, Test before a push, Dependency guard, New issues start in and Whole
-   suite in a card.
-3. **Models**: Builder, Reviewer, Judge, Account and Review account.
-4. **Limits**: Cards at once and Weekly pause.
-5. **Your yes**: Approve visible changes and Flaky-test issues start held.
+1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings and Self-heals
+   expiry.
+2. **Landing**: Land as, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
+   Dependency guard and New issues start in.
+3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
+4. **Limits**: Cards at once, Lanes, Weekly pause, Test files at once, Release suite mode, Release suite runs on,
+   Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
+   dollar limits.
+5. **Your yes**: Approve visible changes, the rules of Done without asking, the switches of Cards with no GitHub
+   issue and Flaky-test issues start held.
+6. **Other rules**: a rule of the Rules tab that no step above names. This step shows only when there is such a rule.
 
-Each rule shows its name, what it does and the controls of the Rules tab. The default is already selected, also when
-the rule has another value now. To keep the default, click the selected choice or the **default: <value>** button.
+A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
+Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
+selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
+**keep as shown** button.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
-A rule is set only when the build machine saves your choice. **Next** sets each rule of the step that is not set yet
-to its default, then shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+A rule is set when the build machine saves your choice, or when you click **keep as shown**. **Next** sets each rule
+of the step that is not set yet to its default, or keeps its value when it has no default, then shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+Lanes shows the lanes for the Cards at once in force now. When you set Lanes, Cards at once is set too, at its value
+now, so that **Next** does not cut the lanes you set.
+When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
+**Pick settings**, **keep as shown** and **Next** do not set it. The box tells you to save or cancel that change
+first.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
@@ -366,7 +379,8 @@ at the top says **Conveyor is not set up for this repository yet**. Its **Set up
 **Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
 rule that you did not set, the box opens again with only the steps that hold the new rules.
 
-The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. The test
+The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for
+Held issues and Pinned issues either: they show the queue now. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules

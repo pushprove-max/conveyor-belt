@@ -289,10 +289,31 @@
     box.append(btn('−', 'Lower', onDown, canDown, `${label}-down`), h('span', 'board-value', value), btn('+', 'Raise', onUp, canUp, `${label}-up`));
     return box;
   }
+  // The keys of control-defaults.json each row (by its rule) sets, a key of the record's rules as rules.<key>. The
+  // setup asks a row only when the record has one of its keys (an older engine's record lacks a newer rule). A row
+  // that sets no such key (Lanes, whose keys a record has only once set; the pack's Done without asking and Split
+  // limits; the machine's Reserved cores) names none. row() puts them on the row it draws, as its data-keys. Each key of
+  // control-defaults.json is on a row the Rules tab draws or in the setup's NOT_ASKED (rules-setup.js), which its test
+  // checks.
+  const R = (...ks) => ks.map((k) => `rules.${k}`);
+  const ROWKEYS = {
+    build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'],
+    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
+    teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
+    judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
+    'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'dep-guard': ['depGuard'],
+    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), cardusd: R('cardusd'), issueusd: R('issueusd'),
+    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
+    pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
+    testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
+    releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'), held: ['held'],
+    order: ['order'],
+  };
   // One rule: its name and what it does, then its control.
   function row(key, name, what, ...kids) {
     const h = S.ctx.h, el = h('div', 'rules-row'), head = h('div', 'rules-key'), ctlBox = h('div', 'rules-ctl');
     el.dataset.rule = key;
+    if (ROWKEYS[key] && ROWKEYS[key].length) el.dataset.keys = ROWKEYS[key].join(' ');
     head.append(h('span', 'board-label', name), h('span', 'rules-what', what));
     ctlBox.append(...kids.filter(Boolean));
     if (S.refused && S.refused.row === key) {

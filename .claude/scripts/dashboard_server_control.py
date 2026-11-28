@@ -3,6 +3,8 @@
 # /control's and POST /machine's bodies, the host file, the plugin problem notes, the commands the host runs, the
 # answers and the ruling log, and run_script.
 
+import re  # already in the namespace run_part() gives; named here so ruff finds the name the checks below use
+
 
 def suite_word(x, first, extra, longest):
     """Whether x is one word of control suite-machine: ASCII letters and digits and the characters extra, the first
@@ -161,7 +163,7 @@ def control_ok(body):
     if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now
         return n == 0
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
-        return 1 <= n <= 40 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
+        return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
     if a == 'force':  # one waiting issue built before its dependencies land (the host refuses it while the guard is on)
         return issues(1, 1)
     if a == 'retry' and n == 2 and v[1] == '--fresh':  # a blocked card's Fix that drops its kept work, by its issue

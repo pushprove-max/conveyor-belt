@@ -1400,7 +1400,7 @@ control() { # [action [arguments]]
     pr-merge) [ $# = 1 ] && [[ $1 =~ ^(button|release|idle)$ ]] || { bad; return; }; f='.prMerge = $v[0]' ;;
     # The Board's setup finished: when, and the rules the owner confirmed there (each a rule's key on the Board, as
     # dep-guard); a rule the Board has that this list lacks opens the setup again, at that rule's step.
-    onboarded) [ $# -ge 1 ] && [ $# -le 40 ] || { bad; return; }
+    onboarded) [ $# -ge 1 ] && [ $# -le 100 ] || { bad; return; }
       for x; do [[ $x =~ ^[a-z][A-Za-z0-9-]{0,39}$ ]] || { bad; return; }; done
       f='.onboarded = {at: (now | todate), rules: reduce $v[] as $k ([]; if index($k) then . else . + [$k] end)}' ;;
     force) [ $# = 1 ] && nums "$@" || { bad; return; }

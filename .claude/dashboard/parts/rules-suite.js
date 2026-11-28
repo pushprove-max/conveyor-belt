@@ -141,9 +141,11 @@
       const t = typed();
       if (good(t)) { DRAFT = null; send('suite-machine', argsOf({ kind: 'ssh', target: t.target, dir: t.dir })); }
     });
-    // A target or folder being typed is not the saved box: Check stays off until Use this box saves it.
+    // A target or folder being typed is not the saved box: Check stays off until Use this box saves it, and the row is
+    // marked a draft at once (the setup's Keep as shown and Next wait on it, onbDrafted), with no redraw.
     const edit = (k) => (t) => {
       DRAFT = Object.assign({ repo: S.d.repo }, typed(), { [k]: t }); save.disabled = !good(DRAFT);
+      box.dataset.draft = 'true';
       const go = box.querySelector('[data-act="suite-check"]');
       if (go) go.disabled = true;
     };
@@ -300,14 +302,17 @@
       send('suite-machine', [k]);
     };
     KINDS.forEach(([k, name, what]) => group.append(kindRadio(k, name, what(slots), shown, pick)));
+    // An ssh box picked and not saved is a draft: the setup does not keep the row as shown while it is (onbConfirm).
+    group.dataset.draft = String(drafting());
     el.append(row('suite', 'Release suite runs on', 'the machine a release\'s full suite runs on', group, fields(c, shown, now, slots)));
     again(c);
   }
   // A devbox saved is checked when it is shown (its login is what the row needs), and again while the login is missing.
-  // Also asked by the Rules panel for a refresh that draws nothing, so the login retry does not wait on a redraw.
+  // Also asked by the Rules panel for a refresh that draws nothing, so the login retry does not wait on a redraw. Not for
+  // the setup's probe draw (S.probe, rules-setup.js): that draw shows nothing, and a check can lease a devbox.
   function again(c, quiet) {
     const l = last(c);
-    if (kindOf(c) === 'devbox' && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) Promise.resolve().then(() => check(c, quiet));
+    if (kindOf(c) === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) Promise.resolve().then(() => check(c, quiet));
   }
   // What the chosen machine shows under the choices: its texts or fields, the buttons and the last check's lines.
   function fields(c, shown, now, slots) {

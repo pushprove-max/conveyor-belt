@@ -17,16 +17,16 @@ const isSet = (w, k) => box(w).querySelector(`[data-rule="${k}"]`).dataset.set;
 const pressed = (w, a) => act(box(w), a).getAttribute('aria-pressed');
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 const pick = (w, a, value) => { const s = act(box(w), a); s.value = value; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
-// A project whose engine knows onboarding (its record has the key), with push, visible, the whole suite, Land as
-// and Test before a push known too: 16 rules. The pack lands as one pull request. part: the Rules part's own fields
-// over the fixture's.
+// A project whose engine knows onboarding (its record has the key), with push, visible, the accounts, Land as and
+// Test before a push known too: 16 rules (ALL), Lanes the one with no default. The pack lands as one pull request.
+// part: the Rules part's own fields over the fixture's.
 function snap(onboarded = null, over = {}, part = {}) {
   const d = full(), c = d.panels.rules.data.control;
-  d.panels.rules.data.control = { ...c, rules: { ...c.rules, push: false, visible: false }, landAs: null, onboarded, ...over };
+  d.panels.rules.data.control = { ...c, rules: { ...c.rules, push: false, visible: false }, landAs: null, account: null, reviewAccount: null, pushCheck: null, onboarded, ...over };
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', packLandAs: 'pr', pushCheck: true }, part);
   return d;
 }
-const ALL = ['build', 'never', 'land-as', 'push', 'push-check', 'dep-guard', 'start', 'builder', 'reviewer', 'judge', 'account', 'review-account', 'cap', 'guard', 'visible'];
+const ALL = ['build', 'never', 'land-as', 'push', 'push-check', 'dep-guard', 'start', 'builder', 'reviewer', 'judge', 'account', 'review-account', 'cap', 'lanes', 'guard', 'visible'];
 
 // What a page keeps for the next visit: localStorage, sessionStorage and cookies.
 const kept = (w) => JSON.stringify([w.localStorage, w.sessionStorage].map((st) => Array.from({ length: st.length }, (_, i) => [st.key(i), st.getItem(st.key(i))]).sort())
@@ -49,7 +49,7 @@ test('Setup: a project with no onboarded opens the modal; Later closes it for th
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. Your yes']);
   assert.equal(step(w), '1. What to build');
   assert.deepEqual(asked(w), ['build', 'never']);
-  assert.equal(count(w), '0 of 15 rules set');
+  assert.equal(count(w), '0 of 16 rules set');
   assert.ok(w.document.activeElement && dlg.contains(w.document.activeElement), 'the focus is in the modal');
   assert.equal(line(w).hidden, false);
   assert.match(line(w).textContent, /Conveyor is not set up for this repository yet/);
@@ -77,7 +77,7 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   // Bug: clicking the selected P0 turned it off, though a click on the selected choice keeps the default.
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), [{ action: 'rules', args: ['P0=on', 'P1=on', 'P2=on', 'P3=on', 'followups=on'], repo: 'sample' }],
     'the selected P0 keeps the Build default');
-  assert.equal(count(w), '1 of 15 rules set');
+  assert.equal(count(w), '1 of 16 rules set');
   assert.equal(pressed(w, 'rule-P0'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), P0_OFF, 'once set, P0 off is the command the Rules tab sends');
   // Add with an empty field sends nothing: Never build is not set.
@@ -127,7 +127,7 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   act(line(w), 'onboard-open').click();
   assert.equal(act(box(w), 'onboard-default-dep-guard').textContent, 'default: On');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-dep-guard').click()), [{ action: 'dep-guard', args: ['on'], repo: 'sample' }]);
-  assert.equal(count(w), '7 of 15 rules set');
+  assert.equal(count(w), '7 of 16 rules set');
 });
 
 // Bug (issue 402): Next stayed disabled until every rule of the step was set, so a user who took the defaults of Build
@@ -144,7 +144,7 @@ test('Setup: Next with Build and Never build unset writes both defaults and show
     { action: 'rules', args: ['area:infra=on'], repo: 'sample' }],
     'the defaults of both, as their default: buttons send them');
   assert.equal(step(w), '2. Landing');
-  assert.equal(count(w), '2 of 15 rules set');
+  assert.equal(count(w), '2 of 16 rules set');
 });
 
 // Bug (issue 402): Finish stayed disabled with a rule of the last step unset. It writes that rule's default, then
@@ -207,6 +207,8 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
         assert.deepEqual(await sent(w, () => up.click()), [{ action: 'cap', args: ['7'], repo: 'sample' }]);
         continue;
       }
+      // Lanes has no default here: kept as shown, it sends nothing.
+      if (k === 'lanes') { assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-lanes').click()), []); continue; }
       const posts = await sent(w, () => act(box(w), `onboard-default-${k}`).click());
       if (k === 'judge') {
         assert.deepEqual(posts.map((p) => [p.action, p.args]), [['judge', ['on']], ['judge', ['default']], ['judge', ['always']]],
@@ -216,7 +218,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
     if (i < 4) { assert.equal(nextB(w).textContent, 'Next'); nextB(w).click(); }
   }
   assert.equal(step(w), '5. Your yes');
-  assert.equal(count(w), '15 of 15 rules set');
+  assert.equal(count(w), '16 of 16 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
   const on = { at: '2026-11-09T17:00:00.000Z', rules: ALL };
   w.reply = record({ rules: { ...CONTROL.rules, push: false, visible: false }, onboarded: on });

@@ -351,10 +351,14 @@ t_controlonboarded() {
   local out; out=$(loop control onboarded build cap build 2>&1)
   [ "$(jq -c '.onboarded.rules' <<<"$out")" = '["build","cap"]' ] && jq -e '.onboarded.at | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T")' <<<"$out" >/dev/null \
     && [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap"]' ] || fail "control onboarded did not write when and the rules: $out"
-  for bad in 'onboarded' 'onboarded Build' 'onboarded -x' 'onboarded a=b'; do
+  for bad in 'onboarded' 'onboarded Build' 'onboarded -x' 'onboarded a=b' "onboarded $(seq -f r%g -s ' ' 101)"; do
     # shellcheck disable=SC2086
     out=$(loop control $bad 2>&1); [ $? = 2 ] && [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap"]' ] || fail "control $bad was not refused with nothing changed: $out"
   done
+  # Bug (#1789): the setup asks every Rules tab row, over 40, and a save of more than 40 rules was refused.
+  # shellcheck disable=SC2046
+  out=$(loop control onboarded $(seq -f r%g 60) 2>&1)
+  [ "$(jq -c '.onboarded.rules | length' "$ST/control.json")" = 60 ] || fail "control onboarded with 60 rules was not written: $out"
   jq -c '.onboarded = {at: "x", rules: "build"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   ! loop control >/dev/null 2>&1 || fail "an onboarded entry whose rules are not a list was read"
 }

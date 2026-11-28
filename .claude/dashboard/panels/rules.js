@@ -76,7 +76,7 @@
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
 // The setup (onboard: ONBOARD, drawOnboard), over whichever tab is shown (DASH_APP.overlay): while the project's control
-// record has onboarded null, or a list without a rule of ONBOARD its engine has, a line above the panels with Set up,
+// record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and a modal in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
 // the default); Next sets each rule of its step not set yet to its default; Later (or Escape) shuts it for this visit;
@@ -133,9 +133,9 @@
     open: new Set(), armed: null, unarm: null, asking: null, withLabels: false, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null };
+    ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null, probe: false };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
-  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view.
+  // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
   // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
@@ -361,7 +361,7 @@
     const free = (ok) => { S.busy = false; OB.out = null; draw(); return ok; };
     return next().then((ok) => {
       if (ok) {
-        if (rule && repo === OB.repo) OB.set.add(rule);
+        if (rule && repo === OB.repo) onbSet(rule);
         lastWrite(what, undo || null, repo);
         if (done && repo === S.d.repo) done();
         tell('Done. What the rules produce updates in about a minute.', undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo), repo) : null);
@@ -524,7 +524,7 @@
     // that asks again, a draft or a refusal does not set it.
     // The Always accept row is part of the Judge's rule (onbDefault sets the kinds with it): a change there sets the
     // Judge, so Next does not send the Judge's defaults over the kinds just added.
-    ['click', 'input', 'change', 'keydown'].forEach((t) => {
+    ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => {
       dlg.addEventListener(t, (e) => {
         S.from = ONB;
         const row = e.target.closest && e.target.closest('.rules-row'), k = row ? row.dataset.rule : null;
@@ -538,19 +538,18 @@
     // A click on the choice shown selected of a rule not yet set, its default, sends the default: the Rules tab's
     // control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
     // default too, rather than turning that choice off: once the rule is set, a click toggles it as on the Rules tab.
-    // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out.
+    // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out. Nor is a kind picked in the Lanes tray a choice: pressed, it waits for a lane, and a click drops the pick.
     const body = dlg.querySelector('.onboard-body');
     body.addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('.rules-tog[aria-pressed="true"]:not([data-act^="judge-rare-"])'), row = b && b.closest('.rules-row');
+      const b = e.target.closest && e.target.closest('.rules-tog[aria-pressed="true"]:not([data-act^="judge-rare-"]):not([data-act^="lanes-kind-"])'), row = b && b.closest('.rules-row');
       if (!row || b.disabled || OB.set.has(row.dataset.rule)) return;
       e.stopPropagation();
       onbConfirm(row.dataset.rule, row.querySelector('.board-label').textContent);
     }, true);
-    // A control that sends nothing (a first click that asks again) is drawn again. A click on a pick list is not: a
-    // mouse click fires as its list opens, and a redraw would replace the list and close it (its change sends).
+    // A control that sends nothing (a first click that asks again) is drawn again; not a pick list, an input or a label
+    // (a list closes when it is replaced; a radio's or a box's change fires after the click, and not once it is replaced).
     body.addEventListener('click', (e) => {
-      if (e.target.closest && e.target.closest('select')) return;
-      if (OB.open) onbDraw();
+      if (!(e.target.closest && e.target.closest('select, input, label')) && OB.open) onbDraw();
     });
     // Escape is Later; Tab stays in the box.
     dlg.addEventListener('keydown', (e) => {
@@ -671,7 +670,7 @@
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, heldSection, STATES, ISORTS, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard,
+    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard,
     presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
   const book = () => !!(S.d && S.d.presets && typeof S.d.presets === 'object');
 

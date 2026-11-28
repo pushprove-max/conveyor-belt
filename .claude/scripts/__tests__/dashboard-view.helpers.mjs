@@ -272,8 +272,10 @@ export function bootFiles(w, failing = []) {
 // `loader`: the page loads its files as a browser does, panels/index.js and boot.js (bootFiles; list and extra are
 // not used); one in `failing` fails to load. `serverTime` is the Time the server keeps ({time}: its time.json, which
 // a POST to time writes), null before any browser sent one. `serverOpen` is the Open at start choice it keeps
-// ({openAtStart}: its open.json, which a POST to open-at-start writes), null for none.
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null } = {}) {
+// ({openAtStart}: its open.json, which a POST to open-at-start writes), null for none. `patch`: a part's file (as
+// parts/<name>.js) to the change a test makes to its text before the page runs it, as a later version of that part
+// would be.
+export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {} } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
@@ -400,7 +402,12 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
   }
   // The parts of app.js (DASH_APP.parts) and of the panel files (panels/index.js DASH_PARTS), before the panels, as
   // boot.js loads them.
-  for (const f of [...w.DASH_APP.parts, ...PARTS]) w.eval(read(f));
+  for (const f of Object.keys(patch)) assert.ok([...w.DASH_APP.parts, ...PARTS].includes(f), `the patch names a part the page loads: ${f}`);
+  for (const f of [...w.DASH_APP.parts, ...PARTS]) {
+    const src = read(f), run = patch[f] ? patch[f](src) : src;
+    assert.ok(!patch[f] || run !== src, `the patch of ${f} changed its text`);
+    w.eval(run);
+  }
   w.DASH_PANELS = list.slice();
   for (const id of list) if (fs.existsSync(path.join(VIEW, 'panels', `${id}.js`))) w.eval(read(`panels/${id}.js`));
   if (extra) w.eval(extra);

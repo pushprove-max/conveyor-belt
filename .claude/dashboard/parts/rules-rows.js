@@ -542,8 +542,8 @@
     return models;
   }
   // The three seats of Pick settings side by side, with the one Save and Cancel under them. lists: the pack's pick
-  // lists as shown. Unsaved changes stay in S.pickDraft over a redraw. Save sends only the seats that changed (`pick
-  // models`; clear when none is listed, so the pick may give the seat any allowed model at any effort).
+  // lists as shown. Unsaved changes stay in S.pickDraft over a redraw, and mark the box data-draft (the setup keeps no
+  // row as shown with one: onbConfirm). Save sends only the seats that changed (`pick models`; clear when none is listed).
   function pickSeats(lists, ms, effs) {
     const h = S.ctx.h, box = h('div', 'rules-pick-box'), seats = h('div', 'rules-pick-seats'), foot = h('div', 'rules-pick-foot');
     const picks = ROLES.map((k) => pickSeat(k, lists, ms, effs, () => sync()));
@@ -556,7 +556,7 @@
     });
     const cancel = button('Cancel', 'btn-quiet', 'pick-cancel', 'Put the models the pick may give each seat back as saved',
       () => { picks.forEach((P) => S.pickDraft.delete(P.dk)); draw(); });
-    function sync() { const on = picks.some((P) => P.changed()); save.disabled = cancel.disabled = !on; flag.hidden = !on; }
+    function sync() { const on = picks.some((P) => P.changed()); save.disabled = cancel.disabled = !on; flag.hidden = !on; box.dataset.draft = String(on); }
     sync();
     seats.append(...picks.map((P) => P.el));
     foot.append(save, cancel, flag);
