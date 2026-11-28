@@ -458,9 +458,12 @@ mergeone() { # <who>
   prstate "$n" '.merged = $t | .merge = {time: $t, by: $w, sha: $s, result: "merged", reason: null}' --arg w "$1" --arg s "$sha"
   echo "conveyor: pull request #$n is merged into $REMOTE/$BRANCH"
   m=$(prmain) || { rc=3; echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $m" >&2; }
+  # GitHub closes the issues the pull request names itself, seconds after the merge: a close it refuses as that one
+  # landed after the first read is done when a second read finds the issue closed.
   while read -r c i; do
     st=$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
-    if [ "$st" = CLOSED ] || out=$(gh_write issue close "$i" --comment "Closed by the merge of pull request #$n." 2>&1 < /dev/null); then record "$c" "$i" issue ok
+    if [ "$st" = CLOSED ] || out=$(gh_write issue close "$i" --comment "Closed by the merge of pull request #$n." 2>&1 < /dev/null) \
+      || [ "$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = CLOSED ]; then record "$c" "$i" issue ok
     else rc=3; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
       echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2; fi
   done < <(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --slurpfile car <(jq -c --argjson n "$n" 'objects | select(.number == $n) | .carried // [] | arrays' "$LANDPR" 2>/dev/null) \

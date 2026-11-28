@@ -72,7 +72,8 @@ case $2 in
   comment) [ ! -f "$STUB/comment-cmd" ] || . "$STUB/comment-cmd"; shift 2; a=()
     while [ $# -gt 0 ]; do if [ "$1" = --body-file ] && [ $# -gt 1 ]; then a+=(--body "$(cat -- "$2")"); shift 2; else a+=("$1"); shift; fi; done
     printf '%s\n' "${a[*]}" >> "$STUB/comments" ;;
-  close) echo "$3" >> "$STUB/closed"; shift 3; printf '%s\n' "$*" >> "$STUB/close-comments" ;;
+  # $STUB/close-cmd, when there is one, is sourced first (it can refuse the close, as GitHub does).
+  close) [ ! -f "$STUB/close-cmd" ] || . "$STUB/close-cmd"; echo "$3" >> "$STUB/closed"; shift 3; printf '%s\n' "$*" >> "$STUB/close-comments" ;;
   reopen) echo "$3" >> "$STUB/reopened"; shift 3; printf '%s\n' "$*" >> "$STUB/reopen-comments" ;;
   # gh issue edit <n> --remove-label <label>: the label is taken off the issue's line in $STUB/filed; --body-file <file>
   # (- for stdin): that line's body is the file's text (any other edit is ignored). $STUB/edit-cmd, when there is one,
