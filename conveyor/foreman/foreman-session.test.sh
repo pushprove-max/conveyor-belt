@@ -132,7 +132,8 @@ t_state_stop_over() {
   ready
   mkdir -p "$T/keep"
   jq -n '{open: {issues: [{issue: 7}]}, landed: [{issue: 10}]}' > "$FD/conveyor-snapshot-alpha.json"
-  jq -n '{open: {issues: [{issue: 6}]}}' > "$FD/conveyor-snapshot-beta.json"
+  # beta names #11, so #8 and #9 are within both records' numbers: neither can be a new issue of either.
+  jq -n '{open: {issues: [{issue: 6}, {issue: 11}]}}' > "$FD/conveyor-snapshot-beta.json"
   gone="- 2026-11-27 10:03 ET: OWED: remove $T/gone." close='- 2026-11-27 10:04 ET: OWED: close #9 once its fix is out.'
   printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:01 ET: OWED after #8 lands: check the archive.' \
     '- 2026-11-27 09:59 ET: OWED after #6 lands: check the beta pages.' \
@@ -177,7 +178,43 @@ t_state_stop_over() {
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   jq -e '.decision == "block" and (.reason | contains("\"  after #12 lands.\": #12 is no longer open"))' <<<"$out" >/dev/null \
     || fail "state.md item [10:06 ET: ... / (indented) after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop for #12: $out"
-  rm "$FD/conveyor-snapshot-alpha.json"
+  # Bug: every record's snapshot went into one limit, so beta's #20 let alpha's #12, filed after alpha's snapshot (10:05
+  # ET, up to #7), be named "no longer open". #3 is under both records' numbers, so it is still judged. beta's snapshot
+  # (10:10 ET) is newer than the line: a stop that held alpha's issues to the newest time would judge #12.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: [{issue: 7}]}}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 20}]}}' > "$FD/conveyor-snapshot-beta.json"
+  echo '- 2026-11-27 10:06 ET: OWED: close #12 once fixed, and after #3 lands.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
+  grep -qF '#3 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #12 ... after #3 lands], snapshots alpha [7] of 10:05 ET and beta [20] of 10:10 ET, did not refuse the stop for #3: $out"
+  ! grep -qF '#12 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #12], above alpha's snapshot of 10:05 ET (up to #7) though under beta's #20 of 10:10 ET, was named: $r"
+  # Bug: alpha's snapshot (10:10 ET, up to #7) is newer than the line, so #12 was there then and is judged; a stop that
+  # held both snapshots to the oldest time (beta's 10:05 ET) let it through.
+  jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: [{issue: 20}]}}' > "$FD/conveyor-snapshot-beta.json"
+  echo '- 2026-11-27 10:06 ET: OWED: close #12 once fixed.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  jq -e '.decision == "block" and (.reason | contains("#12 is no longer open"))' <<<"$out" >/dev/null \
+    || fail "state.md line [10:06 ET: close #12], snapshots alpha [7] of 10:10 ET and beta [20] of 10:05 ET, did not refuse the stop for #12: $out"
+  # Bug: a snapshot that names no issue has no limit, so alpha's empty one (10:05 ET) let its #12, filed after it, be
+  # named "no longer open" under beta's #20.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  ! grep -qF '#12 is no longer open' <<<"$out" || fail "state.md line [10:06 ET: close #12], snapshots alpha [] and beta [20] of 10:05 ET, was named: $out"
+  # Bug: alpha's snapshot without its list (open null: gh did not list them) was dropped, so beta's alone (10:10 ET,
+  # newer than the line, open [7]) named alpha's #12, which may be open, "no longer open". #3 is under every number too:
+  # no issue is judged while one record's open issues are not known. A file that does not read is not known either.
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: null}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}}' > "$FD/conveyor-snapshot-beta.json"
+  echo '- 2026-11-27 10:06 ET: OWED: close #12 once fixed, and after #3 lands.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  [ -z "$out" ] || fail "state.md line [10:06 ET: close #12 ... after #3 lands], snapshots alpha {open: null} of 10:05 ET and beta [7] of 10:10 ET, was judged: $out"
+  # beta is read after alpha, so its parse error comes after alpha's entry: a stop that kept what jq printed judged #12.
+  mv "$FD/conveyor-snapshot-beta.json" "$FD/conveyor-snapshot-alpha.json"
+  echo '{"open": ' > "$FD/conveyor-snapshot-beta.json"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  [ -z "$out" ] || fail "state.md line [10:06 ET: close #12 ... after #3 lands], snapshots alpha [7] of 10:10 ET and beta (not JSON), was judged: $out"
+  rm "$FD/conveyor-snapshot-alpha.json" "$FD/conveyor-snapshot-beta.json"
   echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "state.md line [after #7 lands] was judged with no snapshot to read: $out"
 }
