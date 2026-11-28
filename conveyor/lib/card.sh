@@ -31,7 +31,7 @@ STEPFILES=1
 # review is given from then on: switchcode() keeps each old text with its new one (SWAPOLD, SWAPNEW) and session()
 # and review() put the new one in its place (newtexts()), so a copy of the prompt a function was handed before the
 # switch gets them too. The rules and header are the ones card() made (its rules and hdr: began() runs only under
-# card()). A function that is running (card(), the step of card() it is in, and settle() or began() under it) goes on
+# card()); in the split step (splitcheck(), lib/slices.sh) it has not made them, so neither is swapped. A function that is running (card(), the step of card() it is in, and settle() or began() under it) goes on
 # in its old body to its end, as bash runs it: so the card keeps its old code, and says why once, when the new code
 # changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings.
 # shellcheck disable=SC2034 # CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
@@ -64,7 +64,7 @@ switchcode() { # <card> <the step it begins>
     # The texts card() made its prompts of, before the switch and after it: its header and rules, and the review
     # texts its rv is made of (KINDS with the kinds judgeon names now). After the next switch, its new ones are old.
     k=$(judgeon 2>/dev/null) && [ "$k" != '[]' ] && k=$(jq -r 'join(", ")' <<<"$k") || k=''
-    o=("$hdr" "$rules" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
+    o=("${hdr-}" "${rules-}" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     . "$tmp/load"; NAMED=''; names >/dev/null 2>&1
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
