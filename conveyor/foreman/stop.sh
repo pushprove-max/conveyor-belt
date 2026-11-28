@@ -50,7 +50,7 @@ block() {
 # lands|landed|closes|is closed", or "close #<n>") that no kept snapshot of this Foreman's records
 # ($FD/conveyor-snapshot-*.json, open.issues) holds open; a snapshot whose open.issues is empty holds none open, and with
 # no snapshot that has the list, no issue is judged; nor is an issue above the highest number a snapshot names (open or
-# landed) on a line that may be newer than the oldest snapshot (its item's "YYYY-MM-DD HH:MM ET" time is not a full minute
+# landed; every issue, when they name none) on a line that may be newer than the oldest snapshot (its item's "YYYY-MM-DD HH:MM ET" time is not a full minute
 # before that snapshot's snapshotAt, or one of the two does not read). A path it says to remove ("remove [the] [worktree|clone|folder|file]
 # <path>") that is gone: from this machine, and from the host file's ssh target when it names one (askrun: the build
 # host's folders, /mnt/..., are not on this machine); when that host does not answer in 10 s, no path is judged.
@@ -92,7 +92,8 @@ overlines() {
         itemat=$at
       fi
       for n in $(grep -oiE '(after|once|when|until|till) #[0-9]+ (lands|landed|closes|is closed)|close #[0-9]+' <<<"$l" | grep -oE '#[0-9]+' | tr -d '#' | sort -u); do
-        [ -n "$at" ] || [ -z "$top" ] || [ "$n" -le "$top" ] || continue
+        # A snapshot set that names no number (none open, none landed) has no top: every issue is above it.
+        [ -n "$at" ] || { [ -n "$top" ] && [ "$n" -le "$top" ]; } || continue
         grep -qx "$n" <<<"$ids" || why+=("#$n is no longer open")
       done
     fi

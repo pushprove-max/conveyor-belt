@@ -146,11 +146,16 @@ t_state_stop_over() {
   ! grep -qE "#6|#7|#10|$T/keep" <<<"$r" || fail "state.md lines [after #6 lands] (#6 open in the beta snapshot only), [after #7 lands] (#7 open), [remove worktree $T/keep] (it is there) or [- DONE ... close #10] were named: $r"
   out=$(echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "the second stop was refused again: $out"
   rm -f "$FD/conveyor-snapshot-beta.json"
-  jq -n '{open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
+  jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
   echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   jq -e '.decision == "block" and (.reason | contains("#7 is no longer open"))' <<<"$out" >/dev/null \
-    || fail "state.md line [after #7 lands], with a snapshot of {open: {issues: []}}, did not refuse the stop: $out"
+    || fail "state.md line [10:00 ET: after #7 lands], with a snapshot of 10:05 ET of {open: {issues: []}}, did not refuse the stop: $out"
+  # Bug: a snapshot that names no number (none open, none landed) has no highest number, and the stop then judged every
+  # issue, so one filed after the snapshot was named "no longer open".
+  echo '- 2026-11-27 10:06 ET: OWED: close #1840 once its fix is out.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  [ -z "$out" ] || fail "state.md line [10:06 ET: close #1840], written after the snapshot of 10:05 ET of {open: {issues: []}}, refused the stop: $out"
   # Bug: an issue filed after the snapshot was built (above every number it names) was named "no longer open". The
   # snapshot (10:05 ET) holds #12 open, so the limit is 12 and the line's #13, written after it, is not judged; its #11
   # is. With no landed card above, a limit read from the landed list alone would let #11 through.
