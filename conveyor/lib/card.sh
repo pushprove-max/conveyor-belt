@@ -273,7 +273,7 @@ emptychange() { # <card> <issue number> <worktree> <branch, or ''>
 # landed (a batch or its own landing landed it) or out (its landing did not land: landconflict()).
 # shellcheck disable=SC2034 # locals that only its steps in lib/cardland.sh, or settle() (lib/claim.sh), read
 card() { # <card> <issue> [<branch> <tip>]
-  local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis unclear msg d err isfu='' dec='' why ups='' left='' rebased='' tfix='' last rc sec out merged away
+  local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' left='' rebased='' tfix='' last rc sec out merged away
   local from='' fromk='' was='' mode='' note='' old more base inh='' ib='' rv=$REVIEW yesfrom='' extra
   local yfile='' # yfile: ybase is written beside the worktree, as .approvals
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt hdr fin='' finrev earlier='' prv='' caught='' owe tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps=''
@@ -566,8 +566,8 @@ cardreview() {
       # not part of seen, so a fix that changed nothing still reuses the last review. It reviews the fix alone, its
       # instructions opening with FIXREVIEW in place of REVIEWHEAD, unless the fix touches more than the pack's
       # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
-      ins=$rv${fin:+$prv}; rr=''
-      [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; }
+      ins=$rv${fin:+$prv}; rr=''; pinh='' # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible())
+      [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
       redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
         && t=$(reviewed "$wt" "$sprompt$more" "$ins"); rc=$?; rm -f "$wt.port"
       [ $rc = 0 ] || { block "$c" "$n" "$wt" "review $pass: $t"; return; }
@@ -577,7 +577,7 @@ cardreview() {
       minor "$wt"
     fi
     refix=''
-    res=$(verdict "$wt.review"); vis=$(visible "$wt.review" "$vmode"); unclear=''
+    pvis=${vis:-}; res=$(verdict "$wt.review"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): a fix review's no leaves the last yes standing
     [ -n "$vis" ] || { [ "$res" = none ] || unclear=": it does not hold exactly one USER-VISIBLE line, written as asked"; res=none; }
     [ "$res" = none ] || [ ! -d "$wt.rounds" ] || { : > "$wt.rounds/answered"; [ "$rr" = reused ] || : > "$wt.rounds/told"; } # a review with a verdict answered the fix rounds before it, until the next round (donewhen.sh rounded()): told, which resumeplan() reads, not for a reused one, written before the round (bug: a retry's first review lost the round's finding ids and diff); answered, which keptrep() reads, for a reused one too, as the loop blocks on its repeats
     # A NO-GO's line names the findings that came back after a fix round told to fix them (survived: id, rounds), for the Board.

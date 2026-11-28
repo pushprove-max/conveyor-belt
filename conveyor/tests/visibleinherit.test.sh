@@ -57,6 +57,21 @@ t_inheritpart() {
     || fail "the review instructions do not say a missing approval line is not a finding"
   recok "$ST/cards.jsonl" "a follow-up that landed on its parent's yes (its landed line with yesFrom)"
 }
+# Bug (#1854): the review of a fix alone that says USER-VISIBLE: no keeps the first review's yes, but not its
+# INHERITED: part (a review that says no is not asked for one), so the gate could not read the inherited yes and
+# #100101, whose admin-only Pay button is part of #7's yes, stopped for a yes of its own. The fix takes out one line
+# of four, so the default review.rereviewWhole reviews the fix alone.
+t_inheritfixonly() {
+  inheritstart
+  echo 'if [ "$(wc -l < "$STUB/sessions")" = 1 ]; then printf "%s\n" two three four >> a.txt; mkdir -p web; echo pay >> web/pay.ts; else sed -i "/four/d" a.txt; fi' > "$STUB/build"
+  printf '%s\n' '[P1] a.txt:4 the line four is not needed: take it out' 'INHERITED: part' 'USER-VISIBLE: yes: admins see the Pay button' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' 'EARLIER: E1 holds' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
+  # loop: the answer is lost between two review passes of card()'s review loop, across a fix round, and read by the gate after them; only that loop runs them all.
+  loop run --only 100101 >/dev/null || fail "run of #100101 exited non-zero"
+  grep -q '^Review the fix of the last review.s findings' "$STUB/asked" || fail "the second review of #100101 was not of the fix alone: $(head -n 1 "$STUB/asked")"
+  [ "$(st 'select(.issue == 100101 and .step == "landed") | [.sha, .yesFrom] | tojson')" = "[\"$(git -C "$R" rev-parse HEAD)\",7]" ] \
+    || fail "after a review of the fix alone with USER-VISIBLE: no, a follow-up whose first review said INHERITED: part did not land on the yes of #7: $(steps 100101)"
+}
 # The follow-up of a follow-up, as it stops and is retried: from #100101 landed, as the case above leaves it (its
 # landed line; its change on main is not its to need). The follow-up of a parent with no yes is the case after it: one
 # after another, the four runs of the two were one case of 16 to 18 s.

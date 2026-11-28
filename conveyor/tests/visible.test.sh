@@ -416,3 +416,23 @@ t_visibleweb() {
   printf '%s\n' web/only.ts | productpaths || fail "a change of a file under web/ alone was not taken as product code"
   printf '%s\n' .claude/both.md web/both.ts | productpaths || fail "a change of files under .claude/ and web/ was not taken as product code"
 }
+# Bug (#1854): the review of a fix alone reads only the fix, and its USER-VISIBLE: no took the place of the first
+# review's yes, so a staff-visible change landed with no approval line. The fix takes out one line of four, so the
+# default review.rereviewWhole reviews the fix alone; that review is a NO-GO, and the next fix changes nothing, so the
+# loop reuses it (read again from the review file) and ends on its repeated P1. The first review's yes stands, in the
+# reused review too: the card stops for Dana's yes and does not land with its finding filed.
+t_visiblefixonly() {
+  visiblestart 9
+  echo 'if [ "$(wc -l < "$STUB/sessions")" = 1 ]; then printf "%s\n" two three four >> a.txt; mkdir -p web; echo pay >> web/pay.ts; else sed -i "/four/d" a.txt; fi' > "$STUB/build"
+  printf '%s\n' '[P1] a.txt:4 the line four is not needed: take it out' "$YES" 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' 'EARLIER: E1 holds' '[P1] a.txt:3 the line three is not needed: take it out' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  head=$(git -C "$R" rev-parse HEAD)
+  # loop: the answer is lost between review passes of card()'s review loop, after a fix round, and in the review it reuses; only that loop runs them all.
+  loop run --only 9 >/dev/null || fail "run of #9 exited non-zero"
+  [ "$(st 'select(.issue == 9 and .step == "review") | "\(.result) \(.reused // "-" | . != "-")"' | paste -sd ' ' -)" = 'NO-GO false NO-GO false NO-GO true' ] \
+    && grep -q '^Review the fix of the last review.s findings' "$STUB/asked" \
+    || fail "#9 was not a NO-GO, a NO-GO of the fix alone, then that review reused: $(steps 9) $(head -n 1 "$STUB/asked" 2>&1)"
+  [ "$(st 'select(.issue == 9 and .step == "blocked") | .reason')" = "visible to customers or staff: needs Dana's yes: guests see a new Pay button" ] \
+    && [ "$(git -C "$R" rev-parse HEAD)" = "$head" ] \
+    || fail "a reused review of the fix alone with USER-VISIBLE: no, after a review that said yes: guests see a new Pay button, let the card go on without Dana's yes: $(steps 9)"
+}

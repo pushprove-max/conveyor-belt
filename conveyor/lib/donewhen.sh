@@ -537,6 +537,18 @@ fixonly() { # <worktree> <round>
   f=$(awk '{n += $1 + $2} END {print n + 0}' <<<"$f"); a=$(awk '{n += $1 + $2} END {print n + 0}' <<<"$a")
   [ "$a" -gt 0 ] && [ $((f * 100)) -le $((a * w)) ]
 }
+# A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no (or matches) leaves
+# the last review's yes (or differs) standing (#1854: a fix review's no let a staff-visible change land with no yes).
+# The review file takes that answer in place of its own, as a reused or kept review, a resume and the approval gate
+# read it from there. So does the last review's INHERITED answer (inheritance(), lib/prompts.sh), given as the fourth
+# argument: a review that says no is not asked for one, and the gate reads it beside the yes (visgate(), lib/card.sh).
+# Prints the answer that stands; fails when the review file could not be written.
+fixvisible() { # <review file> <its answer> <the last review's answer> <the last review's INHERITED answer, or ''>
+  [[ $2 =~ ^(no|matches)$ ]] && [[ $3 =~ ^(yes|differs):\  ]] || { printf '%s\n' "$2"; return 0; }
+  V="USER-VISIBLE: $3" I=${4:+INHERITED: $4} awk 'ENVIRON["I"] != "" && /^INHERITED:/ { next } /^USER-VISIBLE:/ { if (ENVIRON["I"] != "") print ENVIRON["I"]; $0 = ENVIRON["V"] } 1' "$1" > "$1.new" \
+    && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
+  printf '%s\n' "$3"
+}
 # What the review after fix round <round> is told, in its brief (REREVIEW): what else it may raise (the whole change,
 # or with fix as fourth argument the fix's lines and their callers alone), the findings that round was told to fix,
 # each led by its id (rounded()) and followed by where the fix moved its location or that its location needs review,
