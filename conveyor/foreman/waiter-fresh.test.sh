@@ -142,7 +142,37 @@ CONVEYOR_FOREMAN_ASK='[ "$CONVEYOR_CMD" = health ] || exit 3; echo "{\"blocked\"
 [ "$(wake)" = "$before" ] || fail "for a wake of #7 needing the owner's yes with a reason ending in (as of 09:59Z) and a health holding #7 waiting with that reason, pending_fresh changed the wake: $(wake)"
 }
 
-cases=(freshnolist freshretrynote freshreminder freshown freshnoissue freshfollowups freshcount freshwaiting freshwaitingasof)
+# Bug caught (issue 1856): the alerts watcher put "Question waiting on the owner over 1 h" while a picker stayed open
+# over an hour, and the stop at the end of the turn relayed it after the owner had answered it in that picker. A wake of
+# d1, answered since, is removed and counted; in a wake of d1 and d2, d2 is still open and stays alone.
+Q='Alert: Question waiting on the owner over 1 h: beta: '
+t_freshquestion() {
+fixture freshquestion beta
+mkdir -p "$T/beta/.git" "$T/beta/.claude/metrics"
+jq -cn '{id: "d1", question: "Approve", askedAt: "2026-01-01T00:00:00Z", answeredAt: null, answer: null, proposedDefault: "yes", source: "s"},
+  {id: "d1", question: "Approve", askedAt: "2026-01-01T00:00:00Z", answeredAt: "2026-01-01T02:00:00Z", answer: "yes", proposedDefault: "yes", source: "s"},
+  {id: "d2", question: "Merge", askedAt: "2026-01-01T00:00:00Z", answeredAt: null, answer: null, proposedDefault: "yes", source: "s"}' \
+  > "$T/beta/.claude/metrics/decisions.jsonl"
+printf '%s\n' "${Q}Approve. Action: the owner answers the question" > "$FD/pending/20261119T095900Z-1-a.wake"
+printf '%s\n' "${Q}Approve. Action: the owner answers the question" "${Q}Merge. Action: the owner answers the question" > "$FD/pending/$WAKE"
+local n; n=$(CONVEYOR_MAIN=$T/beta bash -c '. "$1/lib.sh" && pending_fresh; echo "$PENDING_DROPPED"' _ "$SRC")
+[ "$n" = 1 ] && [ ! -e "$FD/pending/20261119T095900Z-1-a.wake" ] && [ "$(wake)" = "${Q}Merge. Action: the owner answers the question" ] \
+  || fail "for a wake of answered d1 and a wake of d1 and open d2 (ledger: $(jq -c '[.id, .answeredAt]' "$T/beta/.claude/metrics/decisions.jsonl" | paste -sd' ' -)), pending_fresh did not remove the first, count 1 and leave d2 alone (counted '$n'; left: $(ls "$FD/pending"); wake: $(wake))"
+}
+
+# Bug caught: a ledger that does not read holds no open decision, so the check of issue 1856 took every one of its
+# project's question lines out as answered. Such a project keeps its lines.
+t_freshquestionunread() {
+fixture freshquestionunread beta
+mkdir -p "$T/beta/.git" "$T/beta/.claude/metrics"
+echo '{broken' > "$T/beta/.claude/metrics/decisions.jsonl"
+printf '%s\n' "${Q}Approve. Action: the owner answers the question" > "$FD/pending/$WAKE"
+local before; before=$(wake)
+CONVEYOR_MAIN=$T/beta fresh
+[ "$(wake)" = "$before" ] || fail "for a wake of beta's question and beta's ledger '{broken', pending_fresh changed the wake: '$(wake)'"
+}
+
+cases=(freshnolist freshretrynote freshreminder freshown freshnoissue freshfollowups freshcount freshwaiting freshwaitingasof freshquestion freshquestionunread)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

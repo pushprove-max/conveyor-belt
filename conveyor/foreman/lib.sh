@@ -628,12 +628,14 @@ keptblocked() {
 # as needing the owner's yes ("<repo>: <ref> needs the owner's yes since") that health no longer holds waiting as the line
 # says (the owner answered and the card was retried: #1752), is
 # taken out, its ref with it from the blocked parts of the wake's first line; a wake left with no other line is
-# removed. A record whose health does not read, or gives neither a blocked nor a waiting list, keeps its lines. PENDING_DROPPED grows by
+# removed. A record whose health does not read, or gives neither a blocked nor a waiting list, keeps its lines. A
+# question alert the owner answered since its wake was put is taken out first (watch-alerts.sh --fresh). PENDING_DROPPED grows by
 # one for each wake it removes whole, one put while it read health too (the waiter tells by it a watcher that put a wake
 # from one that died).
 PENDING_DROPPED=0
 pending_fresh() {
   local f repos now wnow t
+  t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   repos=$(cat "$PENDING"/*.wake 2>/dev/null | sed -nE 's/^([A-Za-z0-9._-]+): (.+ is blocked since |.+ has been blocked for |.+ needs the owner'\''s yes since |not yet reported: blocked ).*/\1/p' | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")
