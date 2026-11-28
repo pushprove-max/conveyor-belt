@@ -61,7 +61,7 @@ its own, and the Board's Rules tab sets them in its Judge row.
   `Visible change approved:` line on its issue, or on a parent issue that it inherits the yes from (follow-ups and split
   slices), and an issue whose `## What customers or staff will see` section names a change is
   not picked without one. Off, no card or issue waits for that line: the build brief and the review do not ask for it,
-  the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
+  the build brief of a follow-up still gives the line of the parent issue that it inherits the yes from, the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
   A visible change landed while it is off was never approved; the Board says so beside the switch.
 - `lint`: the rule Lint check, on by default. On, each card's change goes through the review gate (Lint, below)
   before each review and the landing gate before it lands. The exception is a review of the change that the landing

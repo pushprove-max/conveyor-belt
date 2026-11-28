@@ -228,7 +228,7 @@ tunables() {
 }
 # Does a visible change need the owner's yes? The control record's rule (rules.visible), off by default
 # (lib/control-defaults.json), and on when the record cannot be read. Off, no card or issue waits for a `Visible change approved:` line, and no brief or review
-# asks for one.
+# asks for one; a follow-up's build brief still gives the line it inherits (cardopen(), lib/card.sh).
 yesrule() { # [the control record, when the caller has read it]
   [ "$(jq -r '.rules.visible' <<<"${1:-$(ctl 2>/dev/null)}" 2>/dev/null)" != false ]
 }
@@ -490,6 +490,7 @@ inherited_brief() { # <inherit json>
   f=$(jq -r .from <<<"$1"); l=$(jq -r .line <<<"$1"); c=$(jq -r '.section // ""' <<<"$1"); s=$(jq -r .sentence <<<"$1")
   printf '# The yes of #%s\nThis issue is a follow-up of #%s, and the owner approved the change of #%s that customers or staff see. Its approval line:\n%s\n' \
     "$f" "$f" "$f" "$l"
+  printf 'This follow-up has no approval line of its own: the line above is its approval line, for a change that is part of that approved change.\n'
   [ -z "$c" ] || printf 'What that change shows customers or staff, as its issue says:\n%s\n' "$c"
   [ -n "$c" ] && [ -z "$s" ] || printf 'What that change shows customers or staff, as its review said: %s\n' "${s:-not recorded}"
   ! conditional "$(jq -cn --arg b "$l" '{body: $b}')" \
