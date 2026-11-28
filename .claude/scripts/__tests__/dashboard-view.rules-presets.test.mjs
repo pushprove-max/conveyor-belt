@@ -170,15 +170,19 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
 
 // Bug this guards (review): Save the changes took this project's value of every rule of the preset, so a rule set in
 // a newer version (cap 4) went back to the value applied (cap 2), though the project changed only Push on landing.
+// Also (review): a seat reset to Default since (reviewer null) was left out, so the new version kept the old reviewer.
 test('Presets: Save the changes keeps the newest version and adds only the rules this project changed', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
-  const d = data({ preset: { id: 'night-shift', version: 1, at: iso(T0), set: { cap: 2, rules: { push: false } }, was: null } });
-  d.panels.rules.data.presets.presets[1] = { ...NIGHT, version: 2, set: { cap: 4, rules: { push: false } } };
+  const rv = { cli: 'codex', model: 'gpt-6-astra', effort: 'high' };
+  const d = data({ preset: { id: 'night-shift', version: 1, at: iso(T0), set: { cap: 2, reviewer: rv, rules: { push: false } }, was: null } });
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, version: 2, set: { cap: 4, reviewer: rv, rules: { push: false } } };
   d.panels.rules.data.control.rules.push = true;
+  d.panels.rules.data.control.reviewer = null;
   deliver(w, d);
   const out = await sent(w, () => act(rulesP(w).querySelector('.pre-bar'), 'preset-save-changes').click());
   assert.deepEqual(out[0].args.slice(0, 4), ['save', 'Night shift', '--id', 'night-shift']);
-  assert.deepEqual(JSON.parse(out[0].args[5]), { cap: 4, rules: { push: true } }, "version 2's cap 4 with this project's push on");
+  assert.deepEqual(JSON.parse(out[0].args[5]), { cap: 4, reviewer: null, rules: { push: true } },
+    "version 2's cap 4 with this project's push on and its reviewer reset to Default");
 });
 
 // Bug this guards (review): the editor's seat was a CLI list of every program, the one that cannot run that seat too,

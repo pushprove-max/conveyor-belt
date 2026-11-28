@@ -258,8 +258,10 @@
   }
   // The newest version of the preset in force (f) with each rule this project changed since its apply (f.changed) at
   // this project's value: a rule the project did not change keeps the newest version's value, never the one applied.
+  // A seat reset to Default since is null here (rulesNow leaves it out, as it names no CLI), so the new version holds it.
   function withChanges(f, rec) {
-    const now = Object.fromEntries(flat(rulesNow(rec, f.changed))), pairs = flat(f.p.set), keys = new Set(pairs.map(([k]) => k));
+    const reset = f.changed.filter((k) => SEATS.includes(k) && at(rec, k) === null).map((k) => [k, null]);
+    const now = Object.fromEntries(flat(rulesNow(rec, f.changed)).concat(reset)), pairs = flat(f.p.set), keys = new Set(pairs.map(([k]) => k));
     return toSet(pairs.map(([k, v]) => [k, k in now ? now[k] : v]).concat(f.changed.filter((k) => !keys.has(k) && k in now).map((k) => [k, now[k]])));
   }
   // Save the changes to a preset of yours: its newest version with this project's changes since (withChanges), as its next version.
