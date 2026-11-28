@@ -1720,14 +1720,17 @@ test('WORKER ACTIVITY: a Test-step card with file counts and no case counts show
     { ...BELT[1], card: 'c10-3867', issue: 3867, step: 'tests', live: null, track: track('+++>..', 'tests') },
     { ...BELT[1], card: 'c11-3868', issue: 3868, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 3, of: 0, over: null, now: null } }) },
     { ...BELT[1], card: 'c12-3869', issue: 3869, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 9, of: 9, over: 4, now: null } }) },
+    { ...BELT[1], card: 'c13-3870', issue: 3870, step: 'tests', live: null, track: track('+++>..', 'tests', { files: { run: 3, of: null, over: null, now: null } }) },
   ] })
-  const [, files, both, neither, zero, over] = activityModel(s, s.snap!, 62, 0).map(plain)
+  const [, files, both, neither, zero, over, unknown] = activityModel(s, s.snap!, 62, 0).map(plain)
   // 3 of 9 is 33%: 3 of the bar's 10 cells filled.
   expect(files, 'row of a card with files {run: 3, of: 9} and no tests').toMatch(/^◐ #3865  ▰{3}▱{7} 3\/9 files /)
   expect(both, 'row of a card with files {run: 3, of: 9} and tests {done: 45, of: 90}').toMatch(/^◐ #3866  ▰{5}▱{5} 45\/90 /)
   expect(neither, 'row of a card with no files and no tests').toMatch(/^◐ #3867  tests /)
   expect(zero, 'row of a card with files {run: 3, of: 0}').toMatch(/^◐ #3868  tests /)
   expect(over, 'row of a card with files {run: 9, of: 9, over: 4}').toMatch(/^◐ #3869  ▰{10} 9\/9 files /)
+  // An unknown total draws no bar: a check that lets `of: null` through (such as `of !== 0`) fails here.
+  expect(unknown, 'row of a card with files {run: 3, of: null}').toMatch(/^◐ #3870  tests /)
 })
 
 // Issue 1598. Bug it catches: a card that waits for the landing turn showed the engine's live text, "waiting for card
