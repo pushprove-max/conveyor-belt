@@ -183,8 +183,8 @@ t_listguess() {
 # #350. Bug it catches: the project's test runner, scripts/run-tests.mjs, matched tests.patterns, so it was a test
 # file: a card that changed it ran it alone as a test, and given no list it ran the whole suite. A file that the test
 # commands name, or the package scripts they run name (npm test, its pretest, the npm run script it runs; yarn run),
-# is a runner (no folder such as tests, no file that only a pattern matches), as is the file a command of a shell
-# script among them starts (tests/b.test.sh, which ci/full.sh runs; not tests/a.test.mjs, which it only names), and
+# is a runner (no folder such as tests, no file that only a pattern matches), but a test file that a shell script
+# among them starts is a test (#1872: tests/b.test.sh, which ci/full.sh runs; also tests/a.test.mjs, which it only names), and
 # each of test.wholeCommands: the runners that the patterns match are no test files (testpaths(), with -v and -z
 # too, and with -vz, bugproof.sh bugproof()'s call: #365, the flags together were not read, so the runners were dropped from the
 # files that are not tests and the NULs lost, and a change with source code was taken as test-only), and the test map names them as not mapped, with the reason.
@@ -203,12 +203,12 @@ t_testpathsrunner() {
     echo "{\"scripts\": {\"test\": \"node scripts/lint.mjs\"}}" > "$R/package.json"; names && printf "%s\n" '"$ps"' | testpaths | paste -sd " " -') || fail "the engine failed: $out"
   # The last line: package.json's test script now runs scripts/lint.mjs, and no full script names ci/full.sh; from the
   # next names(), lint.mjs is the runner, and full.sh and the b.test.sh it runs are test files.
-  [ "$out" = 'ci/full.sh scripts/run-tests.mjs tests/b.test.sh tests/c.test.mjs tools/prep.mjs
-scripts/lint.mjs tests/a.test.mjs
-scripts/run-tests.mjs ci/full.sh tools/prep.mjs tests/b.test.sh tests/c.test.mjs
-scripts/lint.mjs tests/a.test.mjs
-scripts/run-tests.mjs ci/full.sh tools/prep.mjs tests/b.test.sh tests/c.test.mjs
-[{"file":"ci/full.sh","why":"the test runner, not a test"},{"file":"scripts/run-tests.mjs","why":"the test runner, not a test"},{"file":"tests/b.test.sh","why":"the test runner, not a test"},{"file":"tests/c.test.mjs","why":"the test runner, not a test"}]
+  [ "$out" = 'ci/full.sh scripts/run-tests.mjs tests/c.test.mjs tools/prep.mjs
+scripts/lint.mjs tests/a.test.mjs tests/b.test.sh
+scripts/run-tests.mjs ci/full.sh tools/prep.mjs tests/c.test.mjs
+scripts/lint.mjs tests/a.test.mjs tests/b.test.sh
+scripts/run-tests.mjs ci/full.sh tools/prep.mjs tests/c.test.mjs
+[{"file":"ci/full.sh","why":"the test runner, not a test"},{"file":"scripts/run-tests.mjs","why":"the test runner, not a test"},{"file":"tests/c.test.mjs","why":"the test runner, not a test"}]
 scripts/run-tests.mjs tests/a.test.mjs ci/full.sh tests/b.test.sh' ] \
     || fail "the test runners were not found, or were taken for test files: $out"
 }

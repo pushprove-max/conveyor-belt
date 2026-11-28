@@ -141,8 +141,8 @@ A test file in another language is still a test file. The record lists it with n
 Your test runner is never a test file, also when a glob matches it. The test runner is a file that `test.command`,
 `test.full`, `test.main` or `test.fileCommand` names, or a file that a `package.json` script of those commands names, for example
 `scripts/run-tests.mjs` in `"test": "node scripts/run-tests.mjs"`. When a shell script of those commands starts a file
-by its path, as in `node scripts/run-tests.mjs`, that file is a runner too. A test file that the script starts from a
-list or a variable, as in `bash "$t"`, stays a test file. Each file in `test.wholeCommands` is a runner too. Given no list, the runner runs every test. So a card's
+by its path, as in `node scripts/run-tests.mjs`, that file is a runner too. A file that matches `tests.patterns` and
+that the script starts, by its path or from a list or a variable, as in `bash "$t"`, stays a test file. Each file in `test.wholeCommands` is a runner too. Given no list, the runner runs every test. So a card's
 list of tests never holds a runner: when the test map, the links or a list of failed tests names one, the card leaves
 it off, and the card's test log names it. A card
 that changes the runner runs the test files that name the runner, and the tests that the test map and
