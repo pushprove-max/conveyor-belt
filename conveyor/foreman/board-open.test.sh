@@ -237,23 +237,24 @@ EOF
 # Two starts that find the same abandoned lock keep both lines of the record. What must stay true: only one start may
 # break an abandoned lock, and it removes only the lock whose dead pid it read, never a lock another start took since.
 # The other writer is a second real hook start. The first start (b) is paused at the weak point, after its second read
-# of the dead pid (a cat stub), until the second (a) has found b's break link (a readlink stub), or for 2 s. a is
-# paused in its date call, inside the lock if it took one, until b acts again (b's date call or a later read), or for
-# 3 s. Bug it catches: both passed the dead-pid checks, b removed the lock a took over, both copied the old record, and
+# of the dead pid (a cat stub), until the breaker's flock has refused the second (a) (a flock stub that notes a refusal
+# only once the real flock returned it) or a holds the lock (its date call), or for 2 s: so with no refusal, a has
+# taken the lock over before b goes on. a is paused in its date call until b acts again (b's date call or a later
+# read), or for 3 s. Bug it catches: both passed the dead-pid checks, b removed the lock a took over, both copied the old record, and
 # the last replace dropped a's pid, so a claim in that process opened a second tab.
 t_stale() {
   fixture stale
-  local rcat rdate rlink dead; rcat=$(command -v cat); rdate=$(command -v date); rlink=$(command -v readlink)
+  local rcat rdate rflock dead; rcat=$(command -v cat); rdate=$(command -v date); rflock=$(command -v flock)
   dead=$(bash -c 'echo $$')
   mkdir -p "$M/$REC.lock" && echo "$dead" > "$M/$REC.lock/pid" || fail "the abandoned lock was not made"
-  mkdir -p "$T/slow" && cat > "$T/slow/cat" <<EOF && cat > "$T/slow/date" <<EOF2 && cat > "$T/slow/readlink" <<EOF3 \
+  mkdir -p "$T/slow" && cat > "$T/slow/cat" <<EOF && cat > "$T/slow/date" <<EOF2 && cat > "$T/slow/flock" <<EOF3 \
     || fail "the stubs were not written"
 #!/usr/bin/env bash
 if [ -n "\${PAUSE:-}" ] && [ "\$*" = "$M/$REC.lock/pid" ]; then
   if [ ! -e "$T/b-read" ]; then : > "$T/b-read"
   elif [ ! -e "$T/b-reread" ]; then
     "$rcat" "\$@"; : > "$T/b-reread"
-    for _ in \$(seq 40); do [ -e "$T/a-tried" ] && break; sleep 0.05; done # sleep: holds b after its second read
+    for _ in \$(seq 40); do [ -e "$T/a-refused" ] || [ -e "$T/a-in" ] && break; sleep 0.05; done # sleep: holds b
     exit 0
   else : > "$T/b-acted"
   fi
@@ -262,6 +263,7 @@ exec "$rcat" "\$@"
 EOF
 #!/usr/bin/env bash
 if [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ] && [ -z "\${PAUSE:-}" ]; then
+  : > "$T/a-in"
   for _ in \$(seq 60); do [ -e "$T/b-acted" ] && break; sleep 0.05; done # sleep: holds a inside the lock it took
 elif [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ]; then
   : > "$T/b-acted"
@@ -269,10 +271,11 @@ fi
 exec "$rdate" "\$@"
 EOF2
 #!/usr/bin/env bash
-[ -n "\${PAUSE:-}" ] || : > "$T/a-tried"
-exec "$rlink" "\$@"
+"$rflock" "\$@"; rc=\$?
+[ "\$rc" = 0 ] || [ -n "\${PAUSE:-}" ] || [ "\$*" != "-n 9" ] || : > "$T/a-refused"
+exit "\$rc"
 EOF3
-  chmod +x "$T/slow/cat" "$T/slow/date" "$T/slow/readlink" || fail "the stubs were not made runnable"
+  chmod +x "$T/slow/cat" "$T/slow/date" "$T/slow/flock" || fail "the stubs were not made runnable"
   ( as_cc b; echo "$BASHPID" > "$T/b"; PATH=$T/slow:$PATH PAUSE=1 hook startup b > /dev/null ) & local bp=$!
   # A wait, not a direct check: b runs in the background so a can try the takeover while b is paused.
   wait_until '[ -e "$T/b-reread" ]' || fail "the first start did not read the abandoned lock twice"
@@ -284,20 +287,69 @@ EOF3
   done
 }
 
-# A start that died in the middle of a takeover, after it made its break link, does not leave the lock stuck. Bug it
-# catches: every later start failed to make the same break mark, waited out the lock and opened the Board without
-# recording it, so a claim in that process opened a second tab.
+# A start that died in the middle of a takeover does not leave the lock stuck: the file it held flock on stays, and
+# its lock went with it. Bug it catches: a mark a dead breaker left made every later start wait out the lock and open
+# the Board without recording it, so a claim in that process opened a second tab.
 t_stuck() {
   fixture stuck
-  local dead breaker; dead=$(bash -c 'echo $$'); breaker=$(bash -c 'echo $$')
-  mkdir -p "$M/$REC.lock" && echo "$dead" > "$M/$REC.lock/pid" && ln -s "$breaker" "$M/$REC.lock/break.$dead" \
-    || fail "the abandoned lock with a dead breaker's link was not made"
+  local dead; dead=$(bash -c 'echo $$')
+  mkdir -p "$M/$REC.lock" && echo "$dead" > "$M/$REC.lock/pid" && : > "$M/$REC.lock.break" \
+    || fail "the abandoned lock with a dead breaker's flock file was not made"
   ( as_cc a; echo "$BASHPID" > "$T/a"; hook startup a > /dev/null ) || fail "the start failed"
   grep -q "^$(cat "$T/a") " "$M/$REC" 2>/dev/null \
-    || fail "a start at a lock with a dead breaker's link did not record its pid: $(cat "$M/$REC" 2>&1)"
+    || fail "a start at a lock with a dead breaker's flock file did not record its pid: $(cat "$M/$REC" 2>&1)"
 }
 
-cases=(once again off down fresh live clear proc shell openoff race stale stuck)
+# A breaker killed while its mv runs never moves a lock taken after it. What must stay true: while a breaker's rename
+# of the abandoned lock can still happen, no other start breaks or takes that lock. The other writer is a second real
+# hook start (a). The first start (b) is stopped at the weak point: its mv (a stub) notes its parent shell and waits;
+# the case kills that shell (SIGKILL, so the mv lives on). a then finds the abandoned lock with no live breaker. b's
+# mv goes on once the breaker's flock has refused a (a flock stub that notes a refusal only once the real flock returned
+# it) or a holds the lock (its date call), or after 3 s: so if the mv does not hold the flock, a breaks the lock and
+# takes a new one before b's mv runs. a's date call waits for b's mv to end, then notes the pid the lock holds (none:
+# it was moved away). Bug it catches: a took the lock over, and b's late mv moved it away while a still held it, so a
+# third start could copy the record beside a.
+t_late() {
+  fixture late
+  local rmv rdate rflock dead; rmv=$(command -v mv); rdate=$(command -v date); rflock=$(command -v flock)
+  dead=$(bash -c 'echo $$')
+  mkdir -p "$M/$REC.lock" && echo "$dead" > "$M/$REC.lock/pid" || fail "the abandoned lock was not made"
+  mkdir -p "$T/slow" && cat > "$T/slow/mv" <<EOF && cat > "$T/slow/date" <<EOF2 && cat > "$T/slow/flock" <<EOF3 \
+    || fail "the stubs were not written"
+#!/usr/bin/env bash
+if [ -n "\${PAUSE:-}" ] && [ "\$1" = "$M/$REC.lock" ]; then
+  echo "\$PPID" > "$T/b-shell"
+  for _ in \$(seq 60); do [ -e "$T/a-refused" ] || [ -e "$T/a-in" ] && break; sleep 0.05; done # sleep: holds b's mv
+  "$rmv" "\$@"; rc=\$?; : > "$T/b-moved"; exit "\$rc"
+fi
+exec "$rmv" "\$@"
+EOF
+#!/usr/bin/env bash
+if [ "\$*" = "-u +%Y-%m-%dT%H:%M:%SZ" ] && [ -z "\${PAUSE:-}" ]; then
+  : > "$T/a-in"
+  for _ in \$(seq 60); do [ -e "$T/b-moved" ] && break; sleep 0.05; done # sleep: holds a inside the lock it took
+  cat "$M/$REC.lock/pid" > "$T/a-held" 2>/dev/null
+fi
+exec "$rdate" "\$@"
+EOF2
+#!/usr/bin/env bash
+"$rflock" "\$@"; rc=\$?
+[ "\$rc" = 0 ] || [ -n "\${PAUSE:-}" ] || [ "\$*" != "-n 9" ] || : > "$T/a-refused"
+exit "\$rc"
+EOF3
+  chmod +x "$T/slow/mv" "$T/slow/date" "$T/slow/flock" || fail "the stubs were not made runnable"
+  ( as_cc b; PATH=$T/slow:$PATH PAUSE=1 hook startup b > /dev/null ) 2>/dev/null &
+  # A wait, not a direct check: b runs in the background so its shell can be killed while its mv runs.
+  wait_until '[ -s "$T/b-shell" ]' || fail "the first start did not try to rename the abandoned lock"
+  kill -9 "$(cat "$T/b-shell")" || fail "the first start's shell could not be killed"
+  ( as_cc a; PATH=$T/slow:$PATH hook startup a > /dev/null ) || fail "the second start failed"
+  [ -e "$T/b-moved" ] || fail "the killed breaker's mv never ran"
+  # a is the one start left, so a lock that names a pid while a is inside it is a's own.
+  [ -e "$T/a-held" ] || fail "the second start never held the lock"
+  [ -n "$(cat "$T/a-held")" ] || fail "the killed breaker's late mv moved away the lock the second start held"
+}
+
+cases=(once again off down fresh live clear proc shell openoff race stale stuck late)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
