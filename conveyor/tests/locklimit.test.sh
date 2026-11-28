@@ -27,6 +27,13 @@ t_adoptedbig() {
   [ "$ms" -lt $((lim * 1000)) ] || fail "adopted() took $ms ms on 25,000 lines of card records (limit $lim s: 10 s times the load factor $CASE_LOAD)"
 }
 
+# lockstopped <line> <output>: whether the output has "<line> after <n> s" with n under 20 s times the load factor,
+# and under the 100 s of the jq's own timeout, so a step its 2 s limit did not stop fails.
+lockstopped() {
+  local n; n=$(sed -n "s/^$1 after \([0-9][0-9]*\) s\$/\1/p" <<<"$2")
+  [ -n "$n" ] && [ "$n" -lt "$(loadlimit 20 100)" ]
+}
+
 # Bug it catches (#1427): nothing bounded the work under the card records' lock, so a jq that did not end in a pick
 # held every card's record writes, and the loop picked nothing, until it was stopped by hand. Here the pick's adopt
 # runs a jq that never ends: the loop's pick turn (turnpick, lib/run.sh) must stop it at the limit (2 s here), say which
@@ -36,9 +43,9 @@ t_locklimit() {
   : > "$T/$CASE/slow"
   # turnpick's own variables, as run() sets them for a turn that asks with room below the cap; serve: a pick that
   # fails leaves the loop running. cardrun, the card's start, only notes the card. The jq runs at full CPU for far
-  # longer than the limit; its own timeout (100 s) only keeps it from running on after the case when the stop fails.
+  # longer than the limit; its own timeout (100 s times the load factor) only keeps it from running on after the case when the stop fails.
   fx_in 'LOCKLIMIT=2; eval "$(declare -f adopt | sed "1s/^adopt /realadopt /")"
-    adopt() { [ ! -e "$T/$CASE/slow" ] || timeout 100 jq -n "last(range(1e15))"; realadopt "$@"; }
+    adopt() { [ ! -e "$T/$CASE/slow" ] || timeout '"$(loadlimit 100)"' jq -n "last(range(1e15))"; realadopt "$@"; }
     cardrun() { echo "$2" > "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=3 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
@@ -46,7 +53,7 @@ t_locklimit() {
     flock -n "$STATE" true && echo "lock: free"
     rm "$T/$CASE/slow"; turnpick; echo "next turn: $?"; wait'
   local out; out=$(cat "$T/$CASE/run.out")
-  grep -q '^first turn: 0 picked=none after \([0-9]\|1[0-9]\) s$' <<<"$out" \
+  lockstopped 'first turn: 0 picked=none' "$out" \
     || fail "the pick whose jq never ends was not stopped at its limit, or its turn did not end as a failed pick: $out"
   grep -q "conveyor: pick ran out of time: it held the card records' lock for over 2 s" <<<"$out" || fail "the log does not say the pick ran out of time: $out"
   grep -q '^lock: free$' <<<"$out" || fail "the card records' lock was still held after the pick was stopped: $out"
@@ -61,14 +68,14 @@ t_locklimit() {
 t_checklimit() {
   setup "[$(issue 7 2026-01-01)]"
   echo junk >> "$ST/cards.jsonl"
-  # The jq runs at full CPU far longer than the limit; its own timeout (100 s) only keeps it from running on after the
+  # The jq runs at full CPU far longer than the limit; its own timeout (100 s times the load factor) only keeps it from running on after the
   # case when the stop fails.
   fx_in 'LOCKLIMIT=2; eval "$(declare -f quarantine | sed "1s/^quarantine /realquarantine /")"
-    quarantine() { timeout 100 jq -n "last(range(1e15))"; realquarantine; }
+    quarantine() { timeout '"$(loadlimit 100)"' jq -n "last(range(1e15))"; realquarantine; }
     READ=$STATE.copy; cp "$STATE" "$READ"; s=$SECONDS; check; echo "check: $? after $((SECONDS - s)) s"
     flock -n "$STATE" true && echo "lock: free"'
   local out; out=$(cat "$T/$CASE/run.out")
-  grep -q '^check: 1 after \([0-9]\|1[0-9]\) s$' <<<"$out" || fail "check() was not stopped at the lock's limit, or did not fail: $out"
+  lockstopped 'check: 1' "$out" || fail "check() was not stopped at the lock's limit, or did not fail: $out"
   grep -q "conveyor: the set-aside of a bad line ran out of time: it held the card records' lock for over 2 s" <<<"$out" || fail "the log does not say the set-aside ran out of time: $out"
   grep -q '^lock: free$' <<<"$out" || fail "the card records' lock was still held after the set-aside was stopped: $out"
 }
@@ -80,15 +87,15 @@ t_checklimit() {
 # leave the lock free.
 t_snaplimit() {
   setup "[$(issue 7 2026-01-01)]"
-  # The jq runs at full CPU far longer than the limit; its own timeout (100 s) only keeps it from running on after the
+  # The jq runs at full CPU far longer than the limit; its own timeout (100 s times the load factor) only keeps it from running on after the
   # case when the stop fails. The control record holds every issue from #0 on and has not seen #7 (startSeen), so adopted()
   # differs from it and snapcopy() runs the adopt instead of skipping it as done.
   fx_in '. "$SRC/lib/snapshot.sh" && LOCKLIMIT=2 && eval "$(declare -f adopt | sed "1s/^adopt /realadopt /")"
-    adopt() { timeout 100 jq -n "last(range(1e15))"; realadopt "$@"; }
+    adopt() { timeout '"$(loadlimit 100)"' jq -n "last(range(1e15))"; realadopt "$@"; }
     echo "{\"start\":\"held\",\"startHeld\":[{\"from\":0,\"to\":null}]}" > "$CONTROL"; d=$T/$CASE/scratch; mkdir -p "$d"; s=$SECONDS; snapcopy "$(cat "$STUB/issues.json")" 2>&1; echo "snapcopy: $? after $((SECONDS - s)) s"
     flock -n "$STATE" true && echo "lock: free"'
   local out; out=$(cat "$T/$CASE/run.out")
-  grep -q '^snapcopy: 3 after \([0-9]\|1[0-9]\) s$' <<<"$out" || fail "the snapshot's adopt was not stopped at the lock's limit, or snapcopy() did not return 3: $out"
+  lockstopped 'snapcopy: 3' "$out" || fail "the snapshot's adopt was not stopped at the lock's limit, or snapcopy() did not return 3: $out"
   grep -q "conveyor: the snapshot's adopt ran out of time: it held the card records' lock for over 2 s" <<<"$out" || fail "the log does not say the snapshot's adopt ran out of time: $out"
   grep -q '^lock: free$' <<<"$out" || fail "the card records' lock was still held after the snapshot's adopt was stopped: $out"
 }

@@ -57,7 +57,7 @@ t_checkrun() {
   loop snapshot --fresh > /dev/null || fail "the snapshot with checks.progress failed"
   W=$T/$CASE/watch.out
   ( export CONVEYOR_WATCH_GITHUB_FIRST=1 CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 60 bash "$SRC/conveyor.sh" watch > "$W" 2> "$W.err" ) & pid=$!
+    exec timeout "$(loadlimit 60)" bash "$SRC/conveyor.sh" watch > "$W" 2> "$W.err" ) & pid=$!
   until grep -q '"type":"snapshot"' "$W" 2>/dev/null || ! kill -0 $pid 2>/dev/null; do sleep 0.05; done # the snapshot, or the stream's end
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
   [ "$(jq -c 'select(.type == "snapshot") | .snap.checkRun.lines | join("|")' "$W" | head -n 1)" \

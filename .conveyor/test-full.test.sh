@@ -6,6 +6,8 @@
 set -u
 unset CONVEYOR_TEST_LOG # this file's fixture suite names its files in a folder of its own, never in the run's
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -151,7 +153,7 @@ git -C "$R" rm -q conveyor/tests/fx-c.test.sh && git -C "$R" commit -qm green
 # This stops the real suite, as the test step's timeout does: what it leaves is what a stop of no function shows.
 echo 'sleep 60' > "$R/lib/fx-slow.test.sh" && git -C "$R" add -A && git -C "$R" commit -qm slow
 W=$T/stop; mkdir "$W.testlog"
-(cd "$R" && CONVEYOR_TEST_LOG=$W.testlog timeout 5 bash -c "$full") > "$W.test" 2>&1
+(cd "$R" && CONVEYOR_TEST_LOG=$W.testlog timeout "$(loadlimit 5 60)" bash -c "$full") > "$W.test" 2>&1 # under fx-slow's 60 s
 got=$(failsof "$W.test" 124 | jq -r '.timeout.file')
 [ "$got" = "$full" ] || no "a stopped serial suite's timeout is not the suite's but $got: $(cat "$W.test")"
 git -C "$R" rm -q lib/fx-slow.test.sh && git -C "$R" commit -qm fast

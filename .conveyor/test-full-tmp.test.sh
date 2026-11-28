@@ -5,6 +5,8 @@
 # runs. Bug (#1238): test runs left 2,097 tmp.* folders in /tmp, which a later run then had no space for.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -39,11 +41,11 @@ git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
 
 # The real suite runner, on its scratch repo: the folder is made and removed around each file it runs, and on a stop.
 (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG CONVEYOR_SUITE_MODE \
-  && XDG_CONFIG_HOME=$T/config exec timeout --kill-after=30 60 bash .conveyor/test-full.sh) > "$T/out" 2>&1 &
+  && XDG_CONFIG_HOME=$T/config exec timeout --kill-after=30 "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out" 2>&1 &
 pid=$!
 # The run is stopped once c runs, by SIGALRM to its timeout, as the test step's clock stops it: only a real stopped
 # run shows what its exit removes, so this polls c's mark.
-i=0; while [ ! -e "$R/ready" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+n=$(loadlimit 200); i=0; while [ ! -e "$R/ready" ] && [ $i -lt "$n" ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$R/ready" ] || { echo "not ok - lib/c.test.sh did not start: $(cat "$T/out")"; kill "$pid"; exit 1; }
 declare -A d=(); for f in a b c; do read -r "d[$f]" < "$R/dirs/$f"; done
 for f in a b; do
@@ -66,7 +68,7 @@ cp "$HERE/test-full.sh" "$HERE/test-share.sh" "$R2/.conveyor/"
 printf '%s\n' 'echo "$TMPDIR" > "$(dirname "$0")/../dir"' > "$R2/lib/h.test.sh"; echo dir > "$R2/.gitignore"
 git -C "$R2" init -q && git -C "$R2" add -A && git -C "$R2" commit -qm init
 (cd "$R2" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG CONVEYOR_SUITE_MODE \
-  && HOME=$T/home TMPDIR=$T/home/tmp XDG_CONFIG_HOME=$T/config timeout --kill-after=30 60 bash .conveyor/test-full.sh) > "$T/out2" 2>&1
+  && HOME=$T/home TMPDIR=$T/home/tmp XDG_CONFIG_HOME=$T/config timeout --kill-after=30 "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out2" 2>&1
 h=$(cat "$R2/dir" 2> /dev/null)
 case $h in '' | "$T/home"/*) no "with a TMPDIR under \$HOME, lib/h.test.sh's TMPDIR was not a folder outside \$HOME: '$h'; $(cat "$T/out2")" ;; esac
 [ -z "$h" ] || [ ! -e "$h" ] || no "with a TMPDIR under \$HOME, lib/h.test.sh's temp folder $h is left once the file ended"

@@ -8,6 +8,8 @@
 # its temp folder, each under the limit, passed (R18).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -30,14 +32,14 @@ no() { echo "not ok - $1"; fails=1; }
 R=$T/r; mkdir -p "$R/.conveyor" "$R/lib"
 cp "$HERE/test-full.sh" "$HERE/test-share.sh" "$R/.conveyor/"
 printf '%s\n' 'head -c 102400 /dev/zero > "$TMPDIR/f"; echo "$TMPDIR" > "$(dirname "$0")/../fine.tmp"' \
-  'i=0; while [ ! -e "$(dirname "$0")/../many.started" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done' \
+  'i=0; while [ ! -e "$(dirname "$0")/../many.started" ] && [ $i -lt '"$(loadlimit 100)"' ]; do sleep 0.1; i=$((i + 1)); done' \
   '[ -e "$(dirname "$0")/../many.started" ]' > "$R/lib/fine.test.sh"
 printf '%s\n' ': > "$(dirname "$0")/../many.started"' \
   'for i in 1 2 3 4; do head -c 409600 /dev/zero > "$TMPDIR/m$i"; done; sleep 30' > "$R/lib/many.test.sh"
 printf '%s\n' 'for i in 1 2; do head -c 614400 /dev/zero > "$TMPDIR/q$i"; done' > "$R/lib/quick.test.sh"
 printf '%s\n' 'for i in $(seq 32); do echo "$i" > "$(dirname "$0")/../surge.n"; head -c 65536 /dev/zero > "$TMPDIR/s$i"; sleep 0.015; done; sleep 30' \
   > "$R/lib/surge.test.sh"
-w='d=$(dirname "$0")/..; i=0; while { [ ! -s "$d/fine.tmp" ] || [ -e "$(cat "$d/fine.tmp")" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done'
+w='d=$(dirname "$0")/..; i=0; while { [ ! -s "$d/fine.tmp" ] || [ -e "$(cat "$d/fine.tmp")" ]; } && [ $i -lt '"$(loadlimit 100)"' ]; do sleep 0.1; i=$((i + 1)); done'
 printf '%s\n' "$w" 'head -c 3145728 /dev/zero > "$d/big.out"' 'wc -c < "$d/big.out" | tr -d " " > "$d/big.size"' > "$R/lib/big.test.sh"
 printf '%s\n' "$w" 'for i in 1 2 3 4; do head -c 1024000 /dev/zero > "$d/spread$i.out"; done' > "$R/lib/spread.test.sh"
 printf '%s\n' many.started fine.tmp surge.n big.out big.size 'spread*.out' > "$R/.gitignore"
@@ -49,7 +51,7 @@ s=$SECONDS
 # file beside it, in a parallel worker of its own, runs on and passes.
 (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG && XDG_CONFIG_HOME=$T/config \
   CONVEYOR_TEST_POOL=4:$T/pool CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_SUITE_MODE=parallel \
-  CONVEYOR_SUITE_AT_ONCE=4 timeout 60 bash .conveyor/test-full.sh) > "$T/out" 2>&1
+  CONVEYOR_SUITE_AT_ONCE=4 timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out" 2>&1
 rc=$? took=$((SECONDS - s))
 space=$(df -Pk "${TMPDIR:-/tmp}" | awk 'NR == 2 { print $NF }')
 [ "$rc" = 1 ] || no "the run with five files past their share exited $rc, not 1: $(cat "$T/out")"
@@ -73,6 +75,7 @@ grep -qxF -- '-- FAIL lib/big.test.sh' "$T/out" \
 o=$(sed -nE "s/^test-full: lib\\/spread\\.test\\.sh wrote ([0-9]+) KB in .*, outside its temp folder, and [0-9]+ KB in it, and its share of the space is 1024 KB \\(the host file's testTmpMB, 1 MB\\): it fails.*/\\1/p" "$T/out")
 grep -qxF -- '-- FAIL lib/spread.test.sh' "$T/out" && [ "${o:-0}" -ge 4000 ] \
   || no "lib/spread.test.sh, which wrote four files of 1,000 KB outside its temp folder, did not fail with the space reason for 4,000 KB or more (it gave ${o:-none}): $(cat "$T/out")"
-[ "$took" -lt 25 ] || no "the file past its share was not stopped, but ran on: the run took ${took}s"
+lim=$(loadlimit 25 30) # under the files' 30 s sleep, which a file that was not stopped runs out
+[ "$took" -lt "$lim" ] || no "the file past its share was not stopped, but ran on: the run took ${took}s (limit ${lim}s: 25 s times the load factor $CASE_LOAD)"
 [ "$fails" = 0 ] && echo "ok - a file past its share of the temp space fails alone, with the reason"
 exit $fails

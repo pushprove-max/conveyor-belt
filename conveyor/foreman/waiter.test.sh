@@ -7,11 +7,12 @@
 # as down with no reason, or as down while it was only starting again.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+. "$SRC/../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 . "$SRC/../tests/wait.sh"
 # hold <condition>: the text of a stand-in's wait for as long as <condition> holds, with a check every 0.1 s. A stand-in
 # that the test never lets go ends at the ceiling of the tests' wait (WAIT_CEILING, 120 s: ../tests/wait.sh) times the
 # run's load factor: with no ceiling it ran on until a limit outside the test ended it.
-HOLD=$(awk -v c="${WAIT_CEILING:-120}" -v f="${CONVEYOR_LOAD_FACTOR:-1}" 'BEGIN { x = c * f; print (x == int(x)) ? x : int(x) + 1 }')
+HOLD=$(loadlimit "${WAIT_CEILING:-120}")
 hold() { echo "i=0; while $1; do [ \$((i += 1)) -le $((HOLD * 10)) ] || exit 1; sleep 0.1; done"; }
 B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
@@ -37,7 +38,7 @@ check() { echo '{}' | CONVEYOR_FOREMAN_WATCHERS=${1:-$W} bash "$SRC/waiter.sh" -
 wpid() { local p; read -r p _ < "$FD/waiter.pid" && printf '%s' "$p"; }
 # isheld <pid>: that process is a waiter that listens. waiter.pid names it before its exec into waiter.sh --held, so it
 # is waited for.
-isheld() { WAIT_CEILING=20 wait_until "ps -o args= -p '$1' 2>/dev/null | grep -q 'waiter\.sh --held'" 2>/dev/null; }
+isheld() { WAIT_CEILING=$(loadlimit 20) wait_until "ps -o args= -p '$1' 2>/dev/null | grep -q 'waiter\.sh --held'" 2>/dev/null; }
 state() { (. "$SRC/lib.sh" && waiter_state); }
 wakes() { find "$FD/pending" -name '*.wake' 2>/dev/null | wc -l; }
 logged() { grep -c -- "$1" "$FD/waiter.log" 2>/dev/null; } # <text>: how many lines of waiter.log hold it
@@ -165,7 +166,7 @@ CONVEYOR_FOREMAN_ASK="touch $T/asked; $(hold "[ ! -e $T/gate ]"); cat $T/snap"; 
 echo '{}' | CONVEYOR_FOREMAN_LOOK=600 CONVEYOR_FOREMAN_WATCHERS=$BW bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null & sw=$!
 wait_until "[ -e $T/asked ]" || fail "the watcher never read the snapshot"
 ended; blocked 255; touch "$T/gate"
-WAIT_CEILING=20 wait_until "! kill -0 $sw 2>/dev/null" || fail "the stop's waiter runs on after the session's process ended"
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $sw 2>/dev/null" || fail "the stop's waiter runs on after the session's process ended"
 wait "$sw"; rc=$?
 [ "$rc" = 0 ] && [ ! -s "$T/wake" ] || fail "the waiter delivered a wake to the ended process (exit $rc): $(cat "$T/wake")"
 tail -n 1 "$FD/conveyor-polls.log" | grep -qF "; no wake: the session's process $SP has ended" \
@@ -195,7 +196,7 @@ t_undelivered() {
 fixture undelivered
 echo '{}' | CONVEYOR_FOREMAN_LOOK=600 CONVEYOR_FOREMAN_WATCHERS=$W bash "$SRC/waiter.sh" 2> "$T/wake1" > /dev/null & sw=$!
 paused "$sw"; ended; put 'Alert: blocked #9'
-WAIT_CEILING=20 wait_until "! kill -0 $sw 2>/dev/null" || fail "the waiter runs on after its watcher found a wake for the ended process"
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $sw 2>/dev/null" || fail "the waiter runs on after its watcher found a wake for the ended process"
 wait "$sw"; rc=$?
 [ "$rc" = 0 ] && [ ! -s "$T/wake1" ] || fail "the wake was delivered to the ended process (exit $rc): $(cat "$T/wake1")"
 [ "$(wakes)" = 1 ] || fail "the wake that was not delivered did not stay pending: $(cat "$FD/waiter.log")"
@@ -232,7 +233,7 @@ kill "$hp"
 # hook (stop_hook_active), run to its end, 30 s at most (a waiter with nothing to deliver listens on).
 after() {
   jq -cn --argjson a "$1" --arg s "${2:-}" --arg t "$T/transcript.jsonl" '{stop_hook_active: $a, transcript_path: $t} + if $s == "" then {} else {session_id: $s} end' \
-    | CONVEYOR_FOREMAN_WATCHERS=$W timeout 30 bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null
+    | CONVEYOR_FOREMAN_WATCHERS=$W timeout "$(loadlimit 30)" bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null
 }
 # said <uuid> <text>: the session's reply, which the next stop reads (its stop_key).
 said() { jq -cn --arg u "$1" --arg x "$2" '{type: "assistant", uuid: $u, message: {content: [{type: "text", text: $x}]}}' >> "$T/transcript.jsonl"; }
@@ -286,7 +287,7 @@ after false & s=$! # the refused stop, with nothing to relay: its waiter listens
 wait_until "[ -s $FD/watchers.pid ] && [ \"\$(wpid)\" != '' ] && ps -o args= -p \"\$(wpid)\" | grep -q 'waiter\.sh\$'" || fail "the refused stop's waiter did not start"
 n=$(wpid)
 after true & s2=$!
-WAIT_CEILING=20 wait_until "! kill -0 $n 2>/dev/null" || fail "the stop after the refused one left the refused stop's waiter running"
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $n 2>/dev/null" || fail "the stop after the refused one left the refused stop's waiter running"
 wait "$s"
 [ "$(logged "the stop that follows a refused stop takes over from the waiter $n")" = 1 ] || fail "no takeover in the log: $(cat "$FD/waiter.log")"
 wait_until '[ "$(wc -l < "$T/starts")" -ge 2 ]' || fail "the stop after the refused one started no watcher"
@@ -316,7 +317,7 @@ t_resumed() {
 fixture resumed
 put 'Alert: blocked #9'
 jq -cn '{stop_hook_active: false, session_id: "s1"}' \
-  | CONVEYOR_FOREMAN_WATCHERS="$W"$'\n'"trap '' TERM; while :; do sleep 1; done" timeout 30 bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null & s=$! # sleep: the stubborn watcher's idle loop
+  | CONVEYOR_FOREMAN_WATCHERS="$W"$'\n'"trap '' TERM; while :; do sleep 1; done" timeout "$(loadlimit 30)" bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null & s=$! # sleep: the stubborn watcher's idle loop
 wait_until 'compgen -G "$FD/pending/*.sent-*" > /dev/null' || fail "the stop delivered no wake"
 kill -0 "$s" 2>/dev/null || fail "the stop exited before the session's process was ended, so the case proves nothing"
 kill "$SP"; wait "$s"; rc=$?
@@ -338,7 +339,7 @@ printf '#!/bin/sh\ncase " $* " in *" bash -c "*) : > "%s"; sleep 3 ;; esac\nexec
 echo '{}' | PATH=$T/bin:$PATH CONVEYOR_FOREMAN_WATCHERS=$W bash "$SRC/waiter.sh" > /dev/null 2>&1 & s=$!
 wait_until '[ -e "$T/forked" ]' || fail "the waiter started no watcher"
 kill -TERM "$s"
-WAIT_CEILING=6 wait_until "! kill -0 $s 2>/dev/null" || { kill -KILL "$s" "$(cut -d' ' -f1 "$FD/watchers.pid")"; fail "the waiter did not exit within 6 s of a TERM while its watcher's setsid was slow"; }
+WAIT_CEILING=$(loadlimit 6) wait_until "! kill -0 $s 2>/dev/null" || { kill -KILL "$s" "$(cut -d' ' -f1 "$FD/watchers.pid")"; fail "the waiter did not exit within $(loadlimit 6) s (6 s times the load factor $CASE_LOAD) of a TERM while its watcher's setsid was slow"; }
 flock -n "$FD/waiter.lock" true || fail "waiter.lock is still held after the waiter exited"
 }
 
@@ -350,7 +351,7 @@ fixture forkterm
 printf '%s\n' 'set -T' "trap '[[ \$BASH_COMMAND == \"PID[\\\$1]=\\\$!\" ]] && mkdir \"$T/termed\" 2>/dev/null && kill -TERM \$\$' DEBUG" > "$T/env.sh" || fail "the BASH_ENV file was not made"
 echo '{}' | BASH_ENV=$T/env.sh CONVEYOR_FOREMAN_WATCHERS=$W bash "$SRC/waiter.sh" > /dev/null 2>&1 & s=$!
 wait_until '[ -d "$T/termed" ]' || fail "the TERM was not sent between the watcher's fork and its PID entry"
-WAIT_CEILING=6 wait_until "! kill -0 $s 2>/dev/null" || { kill -KILL "$s"; pkill -KILL -F "$T/starts" 2>/dev/null; fail "the waiter did not exit within 6 s of a TERM between its watcher's fork and its PID entry: $(cat "$FD/waiter.log")"; }
+WAIT_CEILING=$(loadlimit 6) wait_until "! kill -0 $s 2>/dev/null" || { kill -KILL "$s"; pkill -KILL -F "$T/starts" 2>/dev/null; fail "the waiter did not exit within $(loadlimit 6) s (6 s times the load factor $CASE_LOAD) of a TERM between its watcher's fork and its PID entry: $(cat "$FD/waiter.log")"; }
 flock -n "$FD/waiter.lock" true || fail "waiter.lock is still held after the waiter exited"
 w=$(cat "$T/starts" 2>/dev/null); [ -z "$w" ] || ! kill -0 "$w" 2>/dev/null || { kill -KILL "$w"; fail "the watcher $w runs on after its waiter stopped"; }
 }
@@ -371,7 +372,7 @@ restarted() { kill "$RP"; wait "$RP" 2>/dev/null; }
 t_noreader() {
 fixture noreader; reader; restarted
 put 'Alert: blocked #5'
-WAIT_CEILING=20 wait_until "! kill -0 $SW 2>/dev/null" || fail "the waiter listens on with a stderr no one reads"
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $SW 2>/dev/null" || fail "the waiter listens on with a stderr no one reads"
 [ "$(wakes)" = 1 ] || fail "the wake it could not deliver did not stay pending: $(cat "$FD/waiter.log")"
 [ "$(logged "ended: its hook's stderr takes no wake")" = 1 ] || fail "the waiter's end does not say why: $(cat "$FD/waiter.log")"
 check; isheld "$(wpid)" || fail "the next hook did not start a waiter: $(cat "$FD/waiter.log")"
@@ -387,7 +388,7 @@ t_stopover() {
 fixture stopover; reader; old=$(wpid); restarted
 check # the first prompt: a hook cannot tell the old waiter's hook is unread
 stop & s=$!
-WAIT_CEILING=20 wait_until "! kill -0 $SW 2>/dev/null" || fail "the stop left the waiter of the earlier stop running"
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $SW 2>/dev/null" || fail "the stop left the waiter of the earlier stop running"
 [ "$(logged "the stop takes over from the waiter $old of an earlier stop")" = 1 ] || fail "no takeover in the log: $(cat "$FD/waiter.log")"
 wait_until '[ "$(wc -l < "$T/starts")" -ge 2 ]' || fail "the stop started no watcher"
 put 'Alert: blocked #5'; wait "$s"; rc=$?
@@ -400,7 +401,7 @@ fixture reclaim; belt # a claim needs a host file with records
 (. "$SRC/lib.sh" && claim s1) || fail "the claim by s1 failed"
 reader s1; old=$(wpid); restarted
 (. "$SRC/lib.sh" && claim s1) || fail "the claim by s1 in the restarted session failed"
-WAIT_CEILING=20 wait_until "! kill -0 $old 2>/dev/null" || fail "the claim left the waiter whose hook is gone running" # its lock is freed just before its parent reaps it
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $old 2>/dev/null" || fail "the claim left the waiter whose hook is gone running" # its lock is freed just before its parent reaps it
 h=$(wpid); [ "$h" != "$old" ] && isheld "$h" || fail "the claim started no new waiter: waiter.pid names $h"
 }
 
@@ -438,7 +439,7 @@ begin; up "$bp" || fail "the session's start (CONVEYOR_WAITER_START=1 waiter.sh,
 put 'Alert: one'
 # A poll, as the waiter ends only once its own poll of its watchers finds the wake and its handoff is started; a bare
 # wait would hang the case when it never ends, and the bound fails it.
-WAIT_CEILING=20 wait_until "! kill -0 $bp 2>/dev/null" || fail "the waiter of CONVEYOR_WAITER_START=1 waiter.sh did not end with a wake pending"
+WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $bp 2>/dev/null" || fail "the waiter of CONVEYOR_WAITER_START=1 waiter.sh did not end with a wake pending"
 wait "$bp"; rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: one' ] || fail "CONVEYOR_WAITER_START=1 waiter.sh (input {}) did not wake the session with 'Alert: one' (exit $rc): $(cat "$T/wake")"
 isheld "$(wpid)" || fail "no waiter listens after CONVEYOR_WAITER_START=1 waiter.sh delivered its wake"
@@ -452,7 +453,7 @@ echo 's1 2026-01-01T00:00:00Z' > "$FD/session"
 in='{"session_id":"s2","source":"resume"}'
 (echo "$in" | env -u CONVEYOR_FOREMAN CONVEYOR_WAITER_START=1 CONVEYOR_FOREMAN_WATCHERS="$W" bash "$SRC/waiter.sh" > "$T/out" 2>&1; echo $? > "$T/rc") &
 echo "$in" | env -u CONVEYOR_FOREMAN bash "$SRC/foreman.sh" start > /dev/null 2>&1
-WAIT_CEILING=4 wait_until "[ -s $T/rc ]" || fail "CONVEYOR_WAITER_START=1 waiter.sh (input $in, s1 marked) did not end once foreman.sh start ended"
+WAIT_CEILING=$(loadlimit 4 10) wait_until "[ -s $T/rc ]" || fail "CONVEYOR_WAITER_START=1 waiter.sh (input $in, s1 marked) did not end within $(loadlimit 4 10) s (4 s times the load factor $CASE_LOAD, under its 10 s bound) once foreman.sh start ended"
 rc=$(cat "$T/rc"); out=$(cat "$T/out")
 [ "$rc" = 0 ] && [ -z "$out" ] || fail "CONVEYOR_WAITER_START=1 waiter.sh (input $in, s1 marked) did not end with 0 (exit $rc): $out"
 [ ! -e "$FD/waiter.pid" ] && [ ! -e "$FD/waiter.log" ] && [ ! -e "$T/starts" ] || fail "CONVEYOR_WAITER_START=1 waiter.sh (input $in, s1 marked) started a waiter: $(cat "$FD/waiter.log" 2>/dev/null)"
@@ -463,7 +464,7 @@ t_startlive() {
 fixture startlive
 echo '{}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$SRC/waiter.sh" > /dev/null 2>&1 & sw=$!
 up "$sw" || fail "the stop (waiter.sh, input {}) started no waiter"
-out=$(echo '{}' | CONVEYOR_WAITER_START=1 CONVEYOR_FOREMAN_WATCHERS="$W" timeout 15 bash "$SRC/waiter.sh" 2>&1); rc=$?
+out=$(echo '{}' | CONVEYOR_WAITER_START=1 CONVEYOR_FOREMAN_WATCHERS="$W" timeout "$(loadlimit 15)" bash "$SRC/waiter.sh" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] || fail "CONVEYOR_WAITER_START=1 waiter.sh (input {}) with the stop's waiter $sw running did not end with 0 (exit $rc): $out"
 [ "$(wpid)" = "$sw" ] && kill -0 "$sw" || fail "CONVEYOR_WAITER_START=1 waiter.sh (input {}) replaced the stop's waiter $sw: waiter.pid names $(wpid)"
 [ "$(logged 'started from')" = 1 ] && [ "$(wc -l < "$T/starts")" = 1 ] || fail "CONVEYOR_WAITER_START=1 waiter.sh (input {}) started a second waiter: $(cat "$FD/waiter.log")"
@@ -568,7 +569,7 @@ staleask() { mkdir -p "$XDG_CONFIG_HOME/conveyor" "$T/alpha"; jq -n --arg m "$T/
 t_stalestop() {
 fixture stalestop; staleask
 stop "$(stale 0)" & s=$!
-WAIT_CEILING=60 wait_until '[ "$(wc -l < "$T/starts" 2>/dev/null)" -ge 5 ]' || fail "a watcher that put a stale wake 4 times was not started a fifth time ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
+WAIT_CEILING=$(loadlimit 60) wait_until '[ "$(wc -l < "$T/starts" 2>/dev/null)" -ge 5 ]' || fail "a watcher that put a stale wake 4 times was not started a fifth time ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
 kill -0 "$s" 2>/dev/null && ! grep -q 'WATCHER DOWN' "$T/wake" || fail "a watcher that put a stale wake 4 times raised WATCHER DOWN: $(cat "$T/wake")"
 kill "$SP"; wait "$s"
 }
@@ -598,7 +599,7 @@ while :; do
   [ "$first" = "$d" ] && break; n=$((n + 1))
 done
 stop "$r"$'\n'"$d" & s=$!
-WAIT_CEILING=60 wait_until '[ "$(wc -l < "$T/starts" 2>/dev/null)" -ge 5 ] || ! kill -0 '"$s" || fail "the waiter of watchers R and D ended or did not start R a fifth time ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
+WAIT_CEILING=$(loadlimit 60) wait_until '[ "$(wc -l < "$T/starts" 2>/dev/null)" -ge 5 ] || ! kill -0 '"$s" || fail "the waiter of watchers R and D ended or did not start R a fifth time ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
 kill -0 "$s" 2>/dev/null && ! grep -q 'WATCHER DOWN' "$T/wake" || fail "a watcher R that put a stale wake after the poll and exited 0, then died 3 times, raised WATCHER DOWN ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
 kill "$SP"; wait "$s"
 }

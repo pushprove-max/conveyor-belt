@@ -80,7 +80,7 @@ t_opencodestop() {
   printf '%s\n' 'echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.03,\"tokens\":{\"input\":700,\"output\":5,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}"' \
     'sleep 60 & : > "$STUB/building"; wait' > "$STUB/oc-cmd" # sleep: the build's child, there to be stopped with it
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's build
   wait_until "[ -e '$STUB/building' ]" || fail "serve did not start #7: $(cat "$STUB/serve.out")"
   card=$(st 'select(.issue == 7 and .step == "picked") | .card'); loop control stop >/dev/null
   wait_until "[ -z \"\$(st 'select(.issue == 7) | .card')\" ]" || fail "stop did not end the card: $(cat "$STUB/serve.out")"

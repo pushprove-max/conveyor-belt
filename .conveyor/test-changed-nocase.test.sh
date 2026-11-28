@@ -7,6 +7,8 @@
 # 1 CPU s guess. The run must run the file's start-up alone (the runner with no case) and time it as that file.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -42,7 +44,9 @@ mkdir "$T/log"; printf 'fail\tconveyor/tests/a.test.sh\tconveyor-no-case\n' > "$
   || no "the run with no case failed: $(tail -n 20 "$T/out")"
 ! grep -q '^ok ' "$T/out" || no "the run with no case ran cases: $(grep '^ok ' "$T/out")"
 cpu=$(sed -n 's/^TESTRUN sec\tconveyor\/tests\/a\.test\.sh\t[^\t]*\t//p' "$T"/log/*.log | tail -n 1)
-awk -v c="$cpu" 'BEGIN { exit !(c != "" && c >= 0.48 && c <= 0.72) }' \
-  || no "the run with no case did not time the file's start-up of 0.6 CPU s within 20%: '$cpu'"
+# The upper bound, 720 ms, scales with the load factor (a busy machine adds CPU to the file's own start-up), and stays
+# under 800 ms: the guard's CPU counted as the file's timed this start-up 0.8 to 0.9 CPU s (test-share.sh share_run).
+awk -v c="$cpu" -v lim="$(loadlimit 720 800)" 'BEGIN { exit !(c != "" && c >= 0.48 && c * 1000 <= lim) }' \
+  || no "the run with no case did not time the file's start-up of 0.6 CPU s (at least 480 ms, at most $(loadlimit 720 800) ms: 720 ms times the load factor $CASE_LOAD, under 800 ms): '$cpu'"
 
 [ $fails = 0 ] && echo "ok - test-changed no-case run" || exit 1

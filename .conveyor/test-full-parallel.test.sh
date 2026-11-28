@@ -8,6 +8,8 @@
 # red run's failed cases were not under their own files.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -41,7 +43,7 @@ mkdir "$T/log" "$T/config"
 # one file with none of this. Three of the bugs also need two files running at once on the shared pool (the wait for
 # ever, mixed lines, a lost progress name).
 (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE && XDG_CONFIG_HOME=$T/config CONVEYOR_TEST_POOL=2:$T/pool \
-  CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_TEST_LOG=$T/log CONVEYOR_SUITE_MODE=parallel timeout 60 bash .conveyor/test-full.sh) > "$T/out" 2>&1; rc=$?
+  CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_TEST_LOG=$T/log CONVEYOR_SUITE_MODE=parallel timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out" 2>&1; rc=$?
 [ $rc = 0 ] || no "the parallel suite on a pool of two slots did not end passed (exit $rc; 124: it hung): $(cat "$T/out")"
 # spread-none: the file that reads the pool held no slot of its own, as its cases take theirs (the rule for a file that
 # spreads its cases over slots); a file that held one would pass it on as CONVEYOR_TEST_SLOT.
@@ -59,7 +61,7 @@ got=$(cd "$T/log/cases" && find ok failed -type f 2>/dev/null | sort | tr '\n' '
 # The parallel suite again, as above, into the log folder <dir>.testlog and the output <dir>.test.
 suite() { # <dir>
   mkdir "$1.testlog" && (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE && XDG_CONFIG_HOME=$T/config CONVEYOR_TEST_POOL=2:$T/pool \
-    CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_SUITE_MODE=parallel timeout 60 bash .conveyor/test-full.sh) > "$1.test" 2>&1
+    CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_SUITE_MODE=parallel timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$1.test" 2>&1
 }
 full=$(jq -r '.test.full' "$HERE/project.json")
 failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$HERE/../conveyor/lib/session.sh")"

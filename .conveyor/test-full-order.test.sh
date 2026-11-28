@@ -6,6 +6,8 @@
 # with no time there before every timed file; serial mode keeps the list order.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -36,7 +38,7 @@ order() {
   rm -f "$R/ran"
   (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG && XDG_CONFIG_HOME=$T/config \
     CONVEYOR_TEST_POOL=1:$T/pool CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_SUITE_RECORD=${3:-$T/suiteruns.jsonl} \
-    CONVEYOR_SUITE_MODE=$1 CONVEYOR_SUITE_FILES=${2:-} timeout 60 bash .conveyor/test-full.sh) > "$T/out" 2>&1 || no "the $1 suite did not pass: $(cat "$T/out")"
+    CONVEYOR_SUITE_MODE=$1 CONVEYOR_SUITE_FILES=${2:-} timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out" 2>&1 || no "the $1 suite did not pass: $(cat "$T/out")"
   paste -sd' ' "$R/ran" 2>/dev/null
 }
 mkdir "$T/config"

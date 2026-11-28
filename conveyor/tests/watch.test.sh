@@ -58,7 +58,7 @@ t_watch() {
   chmod +x "$STUB/snapbin/cksum"
   local x=$((RANDOM % 5 + 2)) slow t0 wall; slow=$((x / 10)).$((x % 10)); echo "$slow" > "$STUB/snapslow"
   t0=${EPOCHREALTIME//[!0-9]/}
-  stream 90 "$T/$CASE/watch.out" "PATH=$STUB/snapbin:$STUB/slowbin:$PATH" CONVEYOR_WATCH_GITHUB=1
+  stream "$(loadlimit 90)" "$T/$CASE/watch.out" "PATH=$STUB/snapbin:$STUB/slowbin:$PATH" CONVEYOR_WATCH_GITHUB=1
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start"' "the first snapshot"
   wall=$(( ${EPOCHREALTIME//[!0-9]/} - t0 )); rm -f "$STUB/snapslow"
@@ -86,7 +86,7 @@ t_watch() {
 # The live record of a running step, in a stream that began with the loop paused (as the case above leaves it).
 t_watchlive() {
   watchstart; loop control pause >/dev/null
-  stream 90 "$T/$CASE/watch.out" CONVEYOR_WATCH_GITHUB=1
+  stream "$(loadlimit 90)" "$T/$CASE/watch.out" CONVEYOR_WATCH_GITHUB=1
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start" and .snap.control.mode == "pause"' "the first snapshot"
   # A running step's live record: the step's tokens so far are laid over the finished ones and priced.
@@ -116,7 +116,7 @@ t_watchlive() {
 # the Board said "running tests"; and the run's start waited for the next refresh to show the card's step as proof.
 t_watchproof() {
   watchstart; rec c1 1 build; mkdir -p "$CD/mainrun"
-  stream 90 "$T/$CASE/watch5.out" CONVEYOR_WATCH_GITHUB=1 CONVEYOR_WATCH_REFRESH=600
+  stream "$(loadlimit 90)" "$T/$CASE/watch5.out" CONVEYOR_WATCH_GITHUB=1 CONVEYOR_WATCH_REFRESH=600
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start" and .snap.belt[0].step == "review"' "the first snapshot, the build done"
   jq -cn --arg t "$(date -u +%FT%TZ)" '{step: "test", at: $t, last: null, turns: 0, files: {run: 0, of: null}, tests: null,
@@ -138,6 +138,7 @@ t_watchproof() {
 # kept snapshot's reader and its writer, three processes, are what must act together; no single call shows that.
 t_watchmap() {
   watchstart
+  # fixed limit: the stream must end under SNAPOLD (30 s), or the kept snapshot's age, not the watched file, brings the progress
   stream 25 "$T/$CASE/watchmap.out" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_GITHUB_FIRST=0
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start"' "the first snapshot"
@@ -181,7 +182,7 @@ print(json.dumps([int(v) if isinstance(v, float) and v.is_integer() else v for v
 # and the record is written at the stream's first beat, which says the stream is looking for changes.
 t_watchslow() {
   watchstart; : > "$STUB/slow"
-  stream 60 "$T/$CASE/watch2.out" "PATH=$STUB/slowbin:$PATH" CONVEYOR_WATCH_GITHUB=1 CONVEYOR_WATCH_GITHUB_FIRST=600
+  stream "$(loadlimit 60)" "$T/$CASE/watch2.out" "PATH=$STUB/slowbin:$PATH" CONVEYOR_WATCH_GITHUB=1 CONVEYOR_WATCH_GITHUB_FIRST=600
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "beat"' "the first beat of a stream that connected while GitHub was slow"
   [ -z "$(ev '.type != "beat"')" ] || fail "a stream waiting for GitHub's first answer, with no change, sent more than beats: $(ev '.type != "beat"' | head -c 300)"
@@ -198,7 +199,7 @@ t_watchretried() {
   mkdir -p "$STUB/snapbin"
   printf '#!/usr/bin/env bash\n[ ! -s "%s/snapslow" ] || sleep "$(cat "%s/snapslow" 2>/dev/null)" 2>/dev/null\nexec "%s" "$@"\n' "$STUB" "$STUB" "$(command -v cksum)" > "$STUB/snapbin/cksum" # sleep: a stand-in for a slow snapshot read
   chmod +x "$STUB/snapbin/cksum"
-  stream 90 "$T/$CASE/watch5.out" "PATH=$STUB/snapbin:$PATH" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_GITHUB_FIRST=0
+  stream "$(loadlimit 90)" "$T/$CASE/watch5.out" "PATH=$STUB/snapbin:$PATH" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_GITHUB_FIRST=0
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start"' "the first snapshot"
   [ "$(ev '.type == "retried"' | jq -c .cards)" = '[]' ] || fail "the retried line at the start: $(ev '.type == "retried"')"
@@ -222,7 +223,7 @@ t_watchretried() {
 # So is a running step's live record written as it connects (it waited out the wait for GitHub).
 t_watchslowlive() {
   watchstart; : > "$STUB/slow"
-  stream 60 "$T/$CASE/watch3.out" "PATH=$STUB/slowbin:$PATH" CONVEYOR_WATCH_GITHUB=1 CONVEYOR_WATCH_GITHUB_FIRST=600
+  stream "$(loadlimit 60)" "$T/$CASE/watch3.out" "PATH=$STUB/slowbin:$PATH" CONVEYOR_WATCH_GITHUB=1 CONVEYOR_WATCH_GITHUB_FIRST=600
   trap 'kill $pid 2>/dev/null' EXIT
   come '.type == "beat"' "the first beat of a second stream that connected while GitHub was slow"
   jq -cn --arg t "$(date -u +%FT%TZ)" '{step: "build", at: $t, last: $t, turns: 4, action: "Read: a.ts"}' > "$CD/c1.live.tmp" && mv "$CD/c1.live.tmp" "$CD/c1.live"
@@ -239,7 +240,7 @@ t_watchloop() {
   ( exec 8>>"$S/cards.jsonl.run"; flock 8; exec sleep 60 ) & hpid=$! # sleep: a stand-in that holds the run lock until it is killed
   while kill -0 $hpid 2>/dev/null && flock -n "$S/cards.jsonl.run" true; do sleep 0.05; done # until it holds the lock
   ( . "$SRC/lib/portable.sh"; jq -cn --argjson p "$hpid" --arg t "$(p_started "$hpid")" '{pid: $p, started: $t, state: "running", reason: null}' ) > "$S/loop.json"
-  stream 60 "$T/$CASE/watch4.out" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_REFRESH=3
+  stream "$(loadlimit 60)" "$T/$CASE/watch4.out" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_REFRESH=3
   trap 'kill $pid $hpid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start"' "the first snapshot, with the loop running,"
   [ "$(ev '.why == "start"' | jq -c .snap.health.loop)" = true ] || fail "the loop's run lock was not seen: $(ev '.why == "start"' | jq -c .snap.health)"

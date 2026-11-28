@@ -94,7 +94,7 @@ t_codexstop() {
   cxsetup; export -f cxstart; tune '.tunables.idle = 1 | .tunables.poll = 1'
   printf '%s\n' 'cxstart th-2 900 100 8' 'sleep 60 & : > "$STUB/building"; wait' > "$STUB/cx-cmd" # sleep: the build's child, there to be stopped with it
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's build
   wait_until "[ -e '$STUB/building' ]" || fail "serve did not start #7: $(cat "$STUB/serve.out")"
   card=$(st 'select(.issue == 7 and .step == "picked") | .card'); loop control stop >/dev/null
   wait_until "[ -z \"\$(st 'select(.issue == 7) | .card')\" ]" || fail "stop did not end the card: $(cat "$STUB/serve.out")"

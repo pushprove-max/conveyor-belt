@@ -90,15 +90,15 @@ t_healsharmpipe() {
 # Bug: "Move up to harm" read the list, filed the card and moved the entry with no lock held across the three, so a
 # "Drop now" or a second "Move up to harm" of the same entry that came while the card was being filed acted on an
 # entry already filed: dropped as the owner's (the harm card lost from the record) or filed twice. Both run inside gh's
-# issue create ($STUB/create-cmd), the point between the list's read and its write, under `timeout 3`: a real process
+# issue create ($STUB/create-cmd), the point between the list's read and its write, under a 3 s timeout (times the load factor): a real process
 # given time, as only a wait shows that they wait for the list's lock and do not get in first.
 t_healsharmlock() {
   local out
   setup '[]'; actlist
   # shellcheck disable=SC2016 # expanded when gh sources it
   printf '%s\n' 'rm -f "$STUB/create-cmd"' \
-    "timeout 3 env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' heals drop h00000000a1 > '$STUB/drop-out' 2>&1 & d=\$!" \
-    "timeout 3 env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' heals harm h00000000a1 > '$STUB/harm-out' 2>&1; echo \$? > '$STUB/harm-rc'" \
+    "timeout $(loadlimit 3) env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' heals drop h00000000a1 > '$STUB/drop-out' 2>&1 & d=\$!" \
+    "timeout $(loadlimit 3) env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' heals harm h00000000a1 > '$STUB/harm-out' 2>&1; echo \$? > '$STUB/harm-rc'" \
     "wait \$d; echo \$? > '$STUB/drop-rc'" > "$STUB/create-cmd"
   out=$(loop heals harm h00000000a1 2>&1) || fail "heals harm h00000000a1 failed: $out"
   [ "$(cat "$STUB/drop-rc" "$STUB/harm-rc" 2>&1 | tr '\n' ' ')" = '124 124 ' ] \
@@ -110,7 +110,7 @@ t_healsharmlock() {
 # Bug: "Move up to harm" of a finding on a pipeline file asked for its hold (`control hold`, the records' lock) with the
 # list's lock still held, while `retry` of a shut batch card takes the records' lock and then the list's (healstake(),
 # lib/followups.sh): each waited for the other. The retry of #90 (h00000000a1 is freed by it) starts inside gh's issue
-# create ($STUB/create-cmd), between the list's read and its write, under `timeout 5`: a real process, as only a wait
+# create ($STUB/create-cmd), between the list's read and its write, under a 5 s timeout (times the load factor): a real process, as only a wait
 # shows the two do not deadlock. The create waits (polls, at most 5 s) until the retry holds the records' lock: retry
 # takes it once, in `locked again`, and keeps it until it has the list's lock, so the hold is asked behind it. The
 # retry's own output goes to /dev/null: the promotion reads gh's output to its end, so an open pipe would stall it.
@@ -122,9 +122,9 @@ t_healsharmretry() {
   landed 90 | jq -c '.card = "c90" | (.step = "picked"), (.step = "blocked" | .result = "blocked" | .reason = "build: it failed")' >> "$ST/cards.jsonl"
   # shellcheck disable=SC2016 # expanded when gh sources it
   printf '%s\n' 'rm -f "$STUB/create-cmd"' \
-    "(timeout 5 env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' retry 90 > '$STUB/retry-out' 2>&1; echo \$? > '$STUB/retry-rc') 9>&- > /dev/null 2>&1 &" \
-    ". '$SRC/tests/wait.sh'; WAIT_CEILING=5 wait_until \"! flock -n '$ST/cards.jsonl' true\"; echo \$? > '$STUB/retry-locked'" > "$STUB/create-cmd"
-  out=$(timeout 20 env CONVEYOR_MAIN="$R" CONVEYOR_CARDS="$T/$CASE/cards" bash "$SRC/conveyor.sh" heals harm h00000000a4 2>&1) || fail "heals harm h00000000a4 failed: $out"
+    "(timeout $(loadlimit 5) env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' retry 90 > '$STUB/retry-out' 2>&1; echo \$? > '$STUB/retry-rc') 9>&- > /dev/null 2>&1 &" \
+    ". '$SRC/tests/wait.sh'; WAIT_CEILING=$(loadlimit 5) wait_until \"! flock -n '$ST/cards.jsonl' true\"; echo \$? > '$STUB/retry-locked'" > "$STUB/create-cmd"
+  out=$(timeout "$(loadlimit 20)" env CONVEYOR_MAIN="$R" CONVEYOR_CARDS="$T/$CASE/cards" bash "$SRC/conveyor.sh" heals harm h00000000a4 2>&1) || fail "heals harm h00000000a4 failed: $out"
   wait_until '[ -s "$STUB/retry-rc" ]' # the retry's exit, written as it ends
   [ "$(cat "$STUB/retry-locked" 2>&1)" = 0 ] || fail "heals harm h00000000a4: gh's issue create never saw the retry 90 hold the records' lock (wait exit $(cat "$STUB/retry-locked" 2>&1)), so the two did not meet: $out $(cat "$STUB/retry-out" 2>&1)"
   [ "$(cat "$STUB/retry-rc" 2>&1)" = 0 ] && [ "$(loop control | jq -c .held)" = '[100101]' ] \

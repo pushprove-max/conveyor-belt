@@ -14,6 +14,8 @@ PARTSEL=${CONVEYOR_SHELL_TEST_CASE:-}; PARTSEL=${PARTSEL//,/ }; unset CONVEYOR_S
 for p in $PARTSEL; do grep -qxF ") & started $p" "$0" || { echo "unknown part $p" >&2; exit 2; }; done
 # This file's own touch -d and stat -c are GNU calls: on macOS they run Homebrew's, as Conveyor's do (portable.sh).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 . "$(dirname "$0")/../../../conveyor/tests/wait.sh"
 
 SOURCE=$(git rev-parse --show-toplevel)
@@ -120,8 +122,8 @@ run() {
   new_cycle
   env -u CONVEYOR_HOOK_FIRE_LOG -u CODEX_HOME HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" \
     CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" \
-    timeout 120 bash "$DASH" || rc=$?
-  [ "$rc" -ne 124 ] || fail "HUNG: a collect ran past 120 s (line ${BASH_LINENO[0]})"
+    timeout "$(loadlimit 120)" bash "$DASH" || rc=$?
+  [ "$rc" -ne 124 ] || fail "HUNG: a collect ran past $(loadlimit 120) s (120 s times the load factor $CASE_LOAD) (line ${BASH_LINENO[0]})"
   [ "$rc" -eq 0 ] || fail "dashboard.sh exited $rc (line ${BASH_LINENO[0]})"
 }
 D=$OUT/data.js

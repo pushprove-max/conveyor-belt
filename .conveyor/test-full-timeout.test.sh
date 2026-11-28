@@ -7,6 +7,8 @@
 # taken for one file's (#1007 review).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -25,11 +27,11 @@ git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
 mkdir "$T/run.testlog" "$T/config"
 (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE && XDG_CONFIG_HOME=$T/config CONVEYOR_TEST_POOL=2:$T/pool \
   CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_TEST_LOG=$T/run.testlog CONVEYOR_SUITE_MODE=parallel \
-  exec timeout --kill-after=30 60 bash .conveyor/test-full.sh) > "$T/run.test" 2>&1 &
+  exec timeout --kill-after=30 "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/run.test" 2>&1 &
 pid=$!
 # The suite is stopped once its file has ended a case, as the test step's clock (testlist.sh testclock()) stops it, by
 # SIGALRM to its timeout: only a real stopped run shows what its exit removes and keeps, so this polls the file's mark.
-i=0; while [ ! -e "$R/ready" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+n=$(loadlimit 200); i=0; while [ ! -e "$R/ready" ] && [ $i -lt "$n" ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$R/ready" ] || { echo "not ok - the case file did not start: $(cat "$T/run.test")"; kill "$pid"; exit 1; }
 kill -ALRM "$pid"; wait "$pid"; rc=$?
 [ -e "$T/run.testlog/cases/ok/fx-a-1" ] || { echo "not ok - the case a still-running file ended is not named in the run's log once the suite timed out: $(cd "$T/run.testlog" && find . -type f)"; exit 1; }

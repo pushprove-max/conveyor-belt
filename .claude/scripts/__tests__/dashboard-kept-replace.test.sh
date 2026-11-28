@@ -9,6 +9,8 @@
 # goes on the page as "not read yet".
 set -uo pipefail
 SOURCE=$(git rev-parse --show-toplevel)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$SOURCE/.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 DASH=$SOURCE/.claude/scripts/dashboard.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -47,7 +49,7 @@ export -f cat cp; export T CACHE
 publish() {
   rm -f "$T/replaced"
   env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/home" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$T/ws" \
-    CONVEYOR_SCRATCH="$T/scratch" CONVEYOR_DASHBOARD_DIR="$OUT" timeout 30 bash "$DASH" --publish 2> "$T/err"
+    CONVEYOR_SCRATCH="$T/scratch" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 30)" bash "$DASH" --publish 2> "$T/err"
 }
 # data <filter> -- the page's data (data.js) as JSON, through the jq filter $1.
 data() { sed -e 's/^window.DASH = //' -e '$ s/;$//' "$OUT/data.js" | jq -c "$1" 2>&1; }

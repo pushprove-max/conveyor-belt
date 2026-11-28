@@ -149,7 +149,7 @@ t_relcovboxstop() {
   local O RUN out
   [ "$(uname -s)" = Linux ] || return 0
   runsetup "$BOXSUITE"; boxsetup 3; boxrule
-  covcmd 'timeout 300 sleep 300 & echo $! > "$STUB/map-unit"; wait' # sleep: the map's unit, under timeout as coverage.sh runs one, which only the stop ends
+  covcmd 'timeout '"$(loadlimit 300)"' sleep 300 & echo $! > "$STUB/map-unit"; wait' # sleep: the map's unit, under timeout as coverage.sh runs one, which only the stop ends
   out=$(loop release-run prep 1.1.0 2>&1) || fail "release-run prep did not start the run: $out"
   # wait_until: the map starts on the box in the background; only its note there shows when it runs.
   wait_until '[ -s "$STUB/map-unit" ]' || fail "the map did not start on the box: $(cat "$T/$CASE/cards/release/run.log" 2>&1)"

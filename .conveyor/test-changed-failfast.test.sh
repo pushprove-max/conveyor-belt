@@ -14,6 +14,8 @@
 # and a later case leaves a mark as it starts or goes on: no mark is left, and the file fails.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -60,13 +62,13 @@ printf '%s\n' 'echo "FAIL: broken" >&2' "sleep $L; : > '$T/fail-later'; exit 1 #
 # poll <file>: the text of a fixture's wait for a file a process it started writes. Its ceiling is that of the tests'
 # wait (WAIT_CEILING, 120 s: conveyor/tests/wait.sh) times the run's load factor: a fixture whose file never comes
 # fails then, and says what it waited for (issue 1840: with no ceiling, one held a proof run for 35 minutes).
-WS=$(awk -v c="${WAIT_CEILING:-120}" -v f="${CONVEYOR_LOAD_FACTOR:-1}" 'BEGIN { x = c * f; print (x == int(x)) ? x : int(x) + 1 }')
+WS=$(loadlimit "${WAIT_CEILING:-120}")
 poll() { echo "i=0; until [ -s '$1' ]; do [ \$((i += 1)) -le $((WS * 10)) ] || { echo 'no $1 after $WS s' >&2; exit 1; }; sleep 0.1; done"; }
 # A shell test file whose later part runs in a group of its own (timeout's), started before its failed case.
-printf '%s\n' "timeout 60 bash -c \"echo \\\$\\\$ > '$T/grp-pid'; sleep $L; : > '$T/grp-later'\" & # sleep: the later part, past the stop" \
+printf '%s\n' "timeout $(loadlimit 60) bash -c \"echo \\\$\\\$ > '$T/grp-pid'; sleep $L; : > '$T/grp-later'\" & # sleep: the later part, past the stop" \
   "$(poll "$T/grp-pid") # poll: the later part's start is seen only in the file it writes" \
   "echo 'not ok - first'; wait; exit 1" > "$R/conveyor/lib/g.test.sh"
-printf '%s\n' "timeout 600 bash -c \"echo \\\$\\\$ > '$T/long-pid2'; exec sleep 300\" & # sleep: runs until the run's end ends it" \
+printf '%s\n' "timeout $(loadlimit 600) bash -c \"echo \\\$\\\$ > '$T/long-pid2'; exec sleep 300\" & # sleep: runs until the run's end ends it" \
   "$(poll "$T/long-pid2") # poll: the nested group's start is seen only in the file it writes" \
   "echo \$\$ > '$T/long-pid'; wait" > "$R/conveyor/lib/long.test.sh"
 printf '%s\n' "test('one', () => {});" "test('first', () => {});" > "$R/hooks/w.test.ts"; printf '%s\n' "test('other', () => {});" > "$R/hooks/other.test.ts"
@@ -98,15 +100,16 @@ runend() {
   local l=$T/log-long i=0 tp pid q
   mkdir -p "$l" && printf '%s\n' conveyor/lib/long.test.sh > "$l.list"
   ( cd "$R" && exec env CONVEYOR_TEST_LOG="$l" CONVEYOR_TEST_FILELIST="$l.list" CONVEYOR_TEST_FAILFAST=1 \
-    timeout 60 bash .conveyor/test-changed.sh --file conveyor/lib/long.test.sh ) > "$l.out" 2>&1 & tp=$!
+    timeout "$(loadlimit 60)" bash .conveyor/test-changed.sh --file conveyor/lib/long.test.sh ) > "$l.out" 2>&1 & tp=$!
   # poll: the test file's start is seen only in the file it writes
-  while [ ! -s "$T/long-pid" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+  local n; n=$(loadlimit 200)
+  while [ ! -s "$T/long-pid" ] && [ $i -lt "$n" ]; do sleep 0.1; i=$((i + 1)); done
   pid=$(cat "$T/long-pid" 2>/dev/null) || { no "test-changed.sh --file conveyor/lib/long.test.sh did not start the file: $(cat "$l.out")"; return 1; }
   kill -TERM "$tp"; wait "$tp"
   for q in "$pid" "$(cat "$T/long-pid2")"; do
     # poll: a process of another group ends on its own signal, a moment after the run's end (on a loaded host, more
-    # than 5 s after); one that does not end runs its `sleep 300` on, past this poll
-    i=0; while kill -0 "$q" 2>/dev/null && [ $i -lt 250 ]; do sleep 0.1; i=$((i + 1)); done
+    # than 5 s after); one that does not end runs its `sleep 300` on, past this poll (25 s times the load factor)
+    n=$(loadlimit 250); i=0; while kill -0 "$q" 2>/dev/null && [ $i -lt "$n" ]; do sleep 0.1; i=$((i + 1)); done
     ! kill -0 "$q" 2>/dev/null || { no "test-changed.sh --file conveyor/lib/long.test.sh, ended with TERM to its timeout, left this process of the test file running: $(ps -o pid=,stat=,args= -p "$q"); its output: $(cat "$l.out")"; kill -CONT "$q"; kill "$q"; return 1; }
   done
 }

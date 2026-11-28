@@ -481,7 +481,7 @@ jq -cn --argjson n "$n" '{type: "result", is_error: true, result: "API Error: 42
 exit 1
 EOT
   # loop: the card must be stopped by `control stop` through the loop, which ends it before stopped() and clean() run.
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$cd; exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; SERVEPID=$pid; trap 'kill "$SERVEPID" 2>/dev/null' EXIT
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$cd; exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; SERVEPID=$pid; trap 'kill "$SERVEPID" 2>/dev/null' EXIT
   # The stop comes only once apitries() has begun try <n>'s wait: session1() writes <card>.spent before apitries()
   # reads the refusal, so a stop then lands before the wait's stop path runs. <card>.spent is removed as each try
   # starts and written as it fails, after watch() writes that try's own live record; apitries() then writes its

@@ -56,11 +56,11 @@ if sys.argv[0].endswith("cardruns.py"):
 PY
   for i in 1 2; do
     ( SNAPSTOP=$T/$CASE/stop PYTHONPATH=$py TMPDIR=$tmp CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards \
-        timeout -k 2 60 bash "$SRC/conveyor.sh" snapshot > "$T/$CASE/out$i" 2>&1; echo $? > "$T/$CASE/rc$i" ) &
+        timeout -k 2 "$(loadlimit 60)" bash "$SRC/conveyor.sh" snapshot > "$T/$CASE/out$i" 2>&1; echo $? > "$T/$CASE/rc$i" ) &
   done 2>/dev/null
   wait
   # The stopped snapshot's shell and its cardruns.py outlive the timeout (its top shell ended at the TERM): wait for them.
-  while { [ ! -e "$T/$CASE/stop.rc" ] || [ -n "$(ls -A "$tmp")" ]; } && [ $((n++)) -lt 100 ]; do sleep 0.1; done
+  while { [ ! -e "$T/$CASE/stop.rc" ] || [ -n "$(ls -A "$tmp")" ]; } && [ $((n++)) -lt "$(loadlimit 100)" ]; do sleep 0.1; done
   for i in 1 2; do
     if [ "$(cat "$T/$CASE/rc$i")" = 143 ]; then stopped+="$i"
     elif [ "$(cat "$T/$CASE/rc$i")" = 0 ] && jq -e '.belt | arrays' "$T/$CASE/out$i" >/dev/null 2>&1; then made+="$i"; fi

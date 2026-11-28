@@ -429,7 +429,7 @@ t_pridlelast() {
 # Issue 1496. Bug it catches: the idle merge's read again just before gh (idlegate()) took no lock, or let it go
 # before gh ended (as soon as the read was done, or once gh was forked), so `control pr-merge button`, or a pick, that
 # ended after that read while gh still sent the merge was not seen: the pull request merged though the owner's change
-# was said done first. The command runs inside gh's merge ($STUB/merge-first), once, under `timeout 4`: a real process
+# was said done first. The command runs inside gh's merge ($STUB/merge-first), once, under a 4 s timeout (times the load factor): a real process
 # given time, as only a wait shows it waits for the card records lock while gh runs, and does not get in first. Its
 # change is not made when the time limit ends it.
 la_idlegate() { # <rule | pick>
@@ -443,7 +443,7 @@ la_idlegate() { # <rule | pick>
   else cmd="la_rec record c9 9 picked ok '{}'"
     { declare -p SRC R T CASE && declare -f la_rec && echo "$cmd"; } > "$STUB/gate-in" || fail "the pick's script could not be written"
   fi
-  echo 'timeout 4 bash "$STUB/gate-in" > "$STUB/gate-out" 2>&1; echo $? > "$STUB/gate-rc"; rm -f "$STUB/merge-first"' > "$STUB/merge-first"
+  echo 'timeout '"$(loadlimit 4)"' bash "$STUB/gate-in" > "$STUB/gate-out" 2>&1; echo $? > "$STUB/gate-rc"; rm -f "$STUB/merge-first"' > "$STUB/merge-first"
   la_eng idlemerge
   rc=$(cat "$STUB/gate-rc" 2>/dev/null) || fail "the idle merge did not ask gh for the merge"
   [ "$rc" != 0 ] || fail "it ended while gh sent the idle merge, and the pull request is $(la_prst 7): $cmd"

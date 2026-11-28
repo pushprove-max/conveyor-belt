@@ -118,13 +118,27 @@ passes loop-pause-in-an-inner-loop 'for n in 1 2; do' '  until [ -e "$T/$n" ]; d
 # Not a sleep: the word in a comment line, a file of that name, a function of that name.
 passes no-sleep '# sleep 2 here would hide a slow start' 'rm "$BIN/sleep"; stub sleep "exit 0"' 'export -f sleep'
 
+# A timeout with a fixed number of seconds fails a right case on a busy machine (a fixed 8 s held two cards and made
+# main red three times), so the lint fails one; one scaled by loadlimit, or one whose case checks that exact number
+# and says so, passes. Bug: without it, a new test brought a fixed limit back.
+fails timeout-of-a-fixed-number 1 'timeout 8 bash x' # fixed limit: a line the lint reads (and each below)
+fails timeout-of-a-fixed-number-after-kill-after 2 'x=1' 'exec timeout --kill-after=30 60 bash x &' # fixed limit: as above
+fails timeout-of-a-fixed-number-after-k 1 'timeout -k 2 60 bash x' # fixed limit: as above
+fails timeout-of-a-fixed-number-after-k-joined 1 'timeout -k2 -sKILL 60 bash x' # fixed limit: as above
+fails timeout-of-a-fraction 1 "out=\$(timeout 0.5 bash -c 'x')" # fixed limit: as above
+fails timeout-in-a-written-script 1 "echo 'timeout 4 bash x' > \"\$STUB/gate\"" # fixed limit: as above
+passes timeout-of-loadlimit 'timeout "$(loadlimit 8)" bash x' 'timeout --kill-after=30 "$(loadlimit 60)" bash x'
+passes timeout-of-a-fixed-limit-said 'timeout 8 bash x # fixed limit: checks the 8' '# fixed limit: the text of the brief' "b='timeout 600 x'" # fixed limit: as above
+passes timeout-not-a-limit '# the check runs under timeout 20' 'x --timeout 5' 'gh_timeout 5' # fixed limit: as above
+
 # A full-loop run a change adds pays for the loop, its sessions and waits on every run, so the lint fails one with no
 # "# loop: <why>" (on its line or the line above). The change is read from the merge base with main to the worktree:
 # a line the card committed, one not yet committed and a file git does not track all count; a line it did not touch
 # does not. A "# loop:" in quoted text is text the test prints, and clears nothing; a run named in quoted text (a
 # process table row, a rule's text the test looks for, a failure message) or passed as an argument to another command
 # (an editor stand-in) runs nothing, and passes; one after assignments (a quoted value with spaces in it too), exec
-# and bash is a run. Bug: without it, a card's new test ran the whole loop where a call of the function would do, and
+# and bash is a run, as is one after a timeout whose limit loadlimit scales (a quoted "$(loadlimit 60)" is one word to
+# timeout, so a run behind it was missed). Bug: without it, a card's new test ran the whole loop where a call of the function would do, and
 # nothing said so.
 loopcheck() {
   local L=$T/loop exp got
@@ -141,12 +155,13 @@ loopcheck() {
     '  echo "a # loop: x' '  "; loop run' "  ps='bash conveyor.sh serve'; grep -qxF -- 'the lint fails a \`loop run\`' rules.md" \
     '  grep -q x <<<"$out" || fail "a card of a loop run did not go on"' '  ( exec sh "$SH/edit.sh" "$SRC/conveyor.sh" run ) &' \
     '  echo "x; loop run"' '  ( cd "$B" && X=1 exec bash "$SRC/conveyor.sh" serve ) &' \
-    '  CMD=". \"$S/limit\"" loop run 2>&1' '  out=$(A="$d c1 $(git -C "$SRC" rev-parse HEAD) $(date)" loop run 2>&1)' '}' > "$L/conveyor/tests/a.test.sh"
+    '  CMD=". \"$S/limit\"" loop run 2>&1' '  out=$(A="$d c1 $(git -C "$SRC" rev-parse HEAD) $(date)" loop run 2>&1)' \
+    '  timeout --kill-after=30 "$(loadlimit 60)" bash "$SRC/conveyor.sh" run 1' '}' > "$L/conveyor/tests/a.test.sh"
   echo 'loop run' > "$L/conveyor/tests/new.test.sh"
   # Over 128 KiB of changed-line keys (the most one argument can hold on Linux): the lint still reads them all.
   { seq 6000 | sed 's/^/: /'; echo 'loop run'; } > "$L/conveyor/tests/big.test.sh"
   if (cd "$L" && bash .conveyor/test-lint.sh) > "$T/loop.out" 2>&1; then printf 'no\tloop check: the lint passed'; return; fi
-  exp=$(printf '%s\n' conveyor/tests/a.test.sh:{2,6,7,9,14,15,16} conveyor/tests/big.test.sh:6001 conveyor/tests/new.test.sh:1 | LC_ALL=C sort)
+  exp=$(printf '%s\n' conveyor/tests/a.test.sh:{2,6,7,9,14,15,16,17} conveyor/tests/big.test.sh:6001 conveyor/tests/new.test.sh:1 | LC_ALL=C sort)
   got=$(grep -o '^conveyor/tests/[a-z]*\.test\.sh:[0-9]*' "$T/loop.out" | LC_ALL=C sort)
   if [ "$got" != "$exp" ]; then printf 'no\tloop check: not the lines %s: %s' "$(echo $exp)" "$(cat "$T/loop.out")"
   elif ! grep -q '"# loop: <why>" comment' "$T/loop.out"; then printf 'no\tloop check: the comment that clears it is not named: %s' "$(cat "$T/loop.out")"
@@ -187,6 +202,27 @@ stubcheck() {
   else printf 'ok\tfails: a hand-written stub the change added with no "# stub:", and only that'; fi
 }
 k=$((k + 1)); stubcheck > "$T/res.$k" &
+# The fixed-limit check of a whole-tree run (no file named: the form the test step runs) reads every test file of the
+# four places, committed lines too, and no other file. Bug: a check that read only the files named passed every fixed
+# limit of the tree.
+limittree() {
+  local L=$T/limits exp got f
+  mkdir -p "$L/.conveyor" "$L/conveyor/tests" "$L/conveyor/foreman" "$L/conveyor/lib" "$L/.claude/scripts/__tests__" "$L/.claude/hooks/__tests__"
+  cp "$HERE/test-lint.sh" "$L/.conveyor/"
+  for f in conveyor/tests/a.test.sh conveyor/foreman/f.test.sh .conveyor/p.test.sh .claude/scripts/__tests__/b.test.sh \
+    conveyor/lib/x.sh .claude/hooks/__tests__/h.test.sh; do
+    printf '%s\n' 'timeout "$(loadlimit 8)" bash x' 'timeout 8 bash x' > "$L/$f" # fixed limit: a line the lint reads
+  done
+  git -C "$L" init -q -b main && git -C "$L" add -A && git -C "$L" -c user.name=t -c user.email=t@example.com commit -qm init \
+    || { printf 'no\tfixed-limit tree: the fixture could not be made'; return; }
+  if (cd "$L" && bash .conveyor/test-lint.sh) > "$T/limits.out" 2>&1; then printf 'no\tfixed-limit tree: bash .conveyor/test-lint.sh passed'; return; fi
+  exp=$(printf '%s\n' conveyor/tests/a.test.sh:2 conveyor/foreman/f.test.sh:2 .conveyor/p.test.sh:2 .claude/scripts/__tests__/b.test.sh:2 | LC_ALL=C sort)
+  got=$(grep -oE '^[^: ]+\.sh:[0-9]+' "$T/limits.out" | LC_ALL=C sort)
+  if [ "$got" != "$exp" ]; then printf 'no\tfixed-limit tree: bash .conveyor/test-lint.sh did not name the lines %s: %s' "$(echo $exp)" "$(cat "$T/limits.out")"
+  elif ! grep -qF 'Use' "$T/limits.out" || ! grep -qF '$(loadlimit <n>)' "$T/limits.out"; then printf 'no\tfixed-limit tree: the message does not say to use $(loadlimit <n>): %s' "$(cat "$T/limits.out")"
+  else printf 'ok\tfails: a whole-tree run, on each fixed timeout of a test file in the four places, and only those'; fi
+}
+k=$((k + 1)); limittree > "$T/res.$k" &
 # With no merge base with main, the loop and stub checks find nothing, and the sleep check still fails a
 # sleep-then-check.
 nobase() {

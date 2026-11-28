@@ -176,9 +176,9 @@ t_archlimit() {
   landcard cA 0 "$(ago 3)" > "$ST/cards.jsonl"; cp "$ST/cards.jsonl" "$T/$CASE/was"
   t=$SECONDS
   fx_in 'LOCKLIMIT=1; archsplit() { sleep 60; }; archiverun' # sleep: the stall under the lock that the limit must stop; no check waits on it
-  [ $((SECONDS - t)) -lt 30 ] && grep -qF 'conveyor: the archive run ran out of time' "$T/$CASE/run.out" && [ "$(cat "$ST/archive/last")" = 1 ] \
+  [ $((SECONDS - t)) -lt "$(loadlimit 30 60)" ] && grep -qF 'conveyor: the archive run ran out of time' "$T/$CASE/run.out" && [ "$(cat "$ST/archive/last")" = 1 ] \
     && cmp -s "$ST/cards.jsonl" "$T/$CASE/was" && [ ! -e "$ST/landed.tsv" ] \
-    || fail "a stalled archive run was not stopped at the lock's limit with the records unchanged, after $((SECONDS - t)) s: $(cat "$T/$CASE/run.out")"
+    || fail "a stalled archive run was not stopped at the lock's limit with the records unchanged, after $((SECONDS - t)) s (limit: 30 s times the load factor $CASE_LOAD, under the stall's 60 s): $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs: a line appended between the run's read and its lock (a card's next step, a late line of a card the run moves)

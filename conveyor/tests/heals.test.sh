@@ -416,7 +416,7 @@ t_healsbatchlock() {
   mkdir -p "$ST/testactions"
   exec {fd}>>"$ST/testactions/cards.json.lock"; flock "$fd"
   # shellcheck disable=SC2016 # the inner script reads its own arguments
-  timeout 30 bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 exec bash "$3" heals batch area:engine' _ "$R" "$T/$CASE/cards" "$SRC/conveyor.sh" > "$out" 2>&1 {fd}>&- & bp=$! # {fd}>&-: the batch must not hold the lock open, or closing it here frees nothing
+  timeout "$(loadlimit 30)" bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 exec bash "$3" heals batch area:engine' _ "$R" "$T/$CASE/cards" "$SRC/conveyor.sh" > "$out" 2>&1 {fd}>&- & bp=$! # {fd}>&-: the batch must not hold the lock open, or closing it here frees nothing
   wait_until "waits_on_a_lock $bp || ! flock -n '$ST/selfheals.jsonl.lock' true" || { exec {fd}>&-; fail "the batch neither waited for the cards lock nor took the list's"; }
   flock -n "$ST/selfheals.jsonl.lock" true || held=yes
   exec {fd}>&-
@@ -438,7 +438,7 @@ t_healsbatchrule() {
   jq -cn '{id: "h00000000a1", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P2] a.sh:1 a slow poll", why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
   exec {fd}>>"$ST/selfheals.jsonl.lock"; flock "$fd"
   # shellcheck disable=SC2016 # the inner script reads its own arguments
-  timeout 30 bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 exec bash "$3" heals batch area:engine' _ "$R" "$T/$CASE/cards" "$SRC/conveyor.sh" > "$out" 2>&1 {fd}>&- & bp=$!
+  timeout "$(loadlimit 30)" bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 exec bash "$3" heals batch area:engine' _ "$R" "$T/$CASE/cards" "$SRC/conveyor.sh" > "$out" 2>&1 {fd}>&- & bp=$!
   # shellcheck disable=SC2016 # wait_until evaluates the loop
   wait_until 'for k in $(below '"$bp"'); do [ "$(ps -o args= -p "$k" 2>/dev/null)" = "flock 9" ] && break; done' \
     || { exec {fd}>&-; fail "the batch did not wait for the list's lock"; }

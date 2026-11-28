@@ -357,8 +357,9 @@ t_servebatch() {
   servesetup; echo OPEN > "$STUB/state.$open"; tune '.tunables.closeWait = 6'
   serveeng "$SRC" 'stubland 11 && stubland 12 && stubland 13 || exit 1; push c13 13 > /dev/null' || fail "three cards did not land, or their push failed"
   [ "$(st 'select(.step == "pushed" and .issue > 10) | .issue' | wc -l)" = 3 ] || fail "the batch push did not mark its three cards pushed"
-  [ "$(jq -cs --argjson o "$open" 'map(select(.issue > 10 and (.step | IN("pushed", "issue")))) | (map(select(.step == "pushed") | .time | fromdate) | max) as $p
-      | map(select(.step == "issue")) | [(map(.result) | join(" ")), (.[2].issue == $o), (.[2].reason | test("still shows the issue open")), (.[:2] | all((.time | fromdate) - $p < 4)), ((.[2].time | fromdate) - $p >= 5)]' "$S/cards.jsonl")" \
+  # The two at once: under 4 s times the load factor, and under the 6 s of the wait they would come after.
+  [ "$(jq -cs --argjson o "$open" --argjson lim "$(loadlimit 4 6)" 'map(select(.issue > 10 and (.step | IN("pushed", "issue")))) | (map(select(.step == "pushed") | .time | fromdate) | max) as $p
+      | map(select(.step == "issue")) | [(map(.result) | join(" ")), (.[2].issue == $o), (.[2].reason | test("still shows the issue open")), (.[:2] | all((.time | fromdate) - $p < $lim)), ((.[2].time | fromdate) - $p >= 5)]' "$S/cards.jsonl")" \
     = '["ok ok fail",true,true,true,true]' ] || fail "the issue checks of a batch push were not made in turn under one wait: $(st 'select(.issue > 10 and (.step | IN("pushed", "issue"))) | "\(.issue) \(.step) \(.result) \(.time) \(.reason)"' | tr '\n' ,)"
 }
 

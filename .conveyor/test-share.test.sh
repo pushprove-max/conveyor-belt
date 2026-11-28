@@ -14,6 +14,8 @@ fails=0
 no() { echo "not ok - $1"; fails=1; }
 # shellcheck source=.conveyor/test-share.sh
 . "$HERE/test-share.sh"
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 mkdir -p "$T/config/conveyor" && echo '{"testTmpMB": 1}' > "$T/config/conveyor/host.json"
 XDG_CONFIG_HOME=$T/config share_init "$T" > "$T/why" || no "share_init failed on a share of 1 MB: $(cat "$T/why")"
 df=$(df -Pk "$T" | awk 'NR == 2 { print $4 }')
@@ -48,10 +50,10 @@ SPACE=$T/space SHARE_DIR='' SHARE_WAIT=0 share_take "$T/f" && no "share_take $T/
 # Bug #1662: a test file run with a time limit of its own (the engine's fileeach(), CONVEYOR_TEST_END) waited for
 # room up to the host file's testTmpWaitSec, past that limit, so the limit stopped the wait and the file was a test
 # that ran out of time, not a host problem. With 6 s left of the file's limit and a wait for room of 60 s, share_take
-# gives up for want of room (SHARE_NOROOM) before the limit ends.
+# gives up for want of room (SHARE_NOROOM) before the limit ends. The 6 s are times the load factor, under the 60 s.
 share_quota() { return 1; }
 rm -rf "$T/f" && mkdir -p "$T/f"
-e=$((EPOCHSECONDS + 6))
+e=$((EPOCHSECONDS + $(loadlimit 6 60)))
 LIMKB=$((df * 2)) SPACE=$T/space SHARE_DIR='' SHARE_WAIT=60 CONVEYOR_TEST_END=$e share_take "$T/f" && no "share_take $T/f took a share of $((df * 2)) KB with $df KB free"
 [ "${SHARE_NOROOM:-}" = 1 ] && [ "$EPOCHSECONDS" -lt "$e" ] \
   || no "share_take $T/f, with no room, a wait for room of 60 s and a file limit ending at $e, did not give up for want of room (SHARE_NOROOM '${SHARE_NOROOM:-}') before that limit (now $EPOCHSECONDS): $SHARE_WHY"
@@ -63,8 +65,8 @@ LIMKB=$((df * 2)) SPACE=$T/space SHARE_DIR='' SHARE_WAIT=60 CONVEYOR_TEST_END=$e
 # ends. It runs under timeout, as without the fix it waits as long as the share is held.
 mkdir -p "$T/shares" && printf '%s\t%s\t%s\n' 1024 "$T/space" "$T/other/ft" > "$T/shares/r.other" && exec {hf}>> "$T/shares/r.other" && flock "$hf" \
   || no "another run's share in $T/shares could not be made and held"
-e=$((EPOCHSECONDS + 6))
-got=$(LIMKB=$((df * 2)) SHARE=1 SPACE=$T/space SHARE_DIR=$T/shares SHARE_WAIT=60 CONVEYOR_TEST_END=$e timeout 15 bash -c '
+e=$((EPOCHSECONDS + $(loadlimit 6 60)))
+got=$(LIMKB=$((df * 2)) SHARE=1 SPACE=$T/space SHARE_DIR=$T/shares SHARE_WAIT=60 CONVEYOR_TEST_END=$e timeout "$(loadlimit 15)" bash -c '
   . "$1/test-share.sh"; . "$1/../conveyor/lib/slots.sh"; share_quota() { return 1; }
   share_take "$2"; echo "exit $? noroom ${SHARE_NOROOM:-none} at $EPOCHSECONDS"' _ "$HERE" "$T/f")
 [[ $got =~ ^exit\ 1\ noroom\ 1\ at\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -lt "$e" ] \

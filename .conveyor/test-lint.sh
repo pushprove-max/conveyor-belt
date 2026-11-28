@@ -27,14 +27,20 @@
 # with main to the worktree; every line of a file git does not track) runs the whole loop: `loop run`, `loop serve`,
 # `conveyor.sh run` or `conveyor.sh serve`, and no `# loop: <why>` comment, read as `# sleep:` is, is on that line or
 # on the line above. A run is the command loop or conveyor.sh (by any path) at the start of a command, after any
-# assignments, exec, env, command, nohup, time, timeout <n>, bash or sh. One named in quoted text or in a comment, or
-# passed as an argument to another command, is not a run. With no merge base, or nothing changed, this check finds
+# assignments, exec, env, command, nohup, time, timeout <n> (after its options; <n> one word or a quoted text, as
+# "$(loadlimit 60)"), bash or sh. One named in quoted text or in a comment, or passed as an argument to another
+# command, is not a run. With no merge base, or nothing changed, this check finds
 # nothing.
 # It also exits 1, naming each line, when a line this change added or changed writes a hand-written stub: a file named
 # claude, codex, opencode or gh (by any path, quoted or not) as the target of a `>` or `>>`, of tee, or the last
 # argument of cp, mv or install, and no `# stub: <why>` comment, read as `# loop:` is, is on that line or on the line
 # above. A file the shared stub reads (`$STUB/build`, `$STUB/codex-answer`) is no stub. One named in quoted text or
 # in a comment writes nothing. With no merge base, or nothing changed, this check finds nothing too.
+# It also exits 1, naming each line, when a line of a test file (each *.test.sh under conveyor/tests/, .conveyor/,
+# conveyor/foreman/ and .claude/scripts/__tests__/; every file named) holds timeout, after any -k, -s,
+# --kill-after=<n> or the like, with a literal number (quoted or not), and no `# fixed limit: <why>` comment, read as
+# `# loop:` is, is on that line or on the line above: on a busy machine a fixed limit fails a case whose code is
+# right. `timeout "$(loadlimit <n>)"` scales it with the run's load factor. A comment line is not read.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 if [ $# = 0 ]; then
@@ -45,7 +51,8 @@ if [ $# = 0 ]; then
   mapfile -t more < <(git ls-files -co --exclude-standard '.conveyor/*.test.sh' '.claude/hooks/__tests__/*.sh' 'hooks/*.test.sh' \
     | while read -r f; do [ ! -f "$f" ] || echo "$f"; done)
   files+=("${more[@]}")
-else files=("$@"); more=(); fi
+  named=0
+else files=("$@"); more=(); named=1; fi
 [ ${#files[@]} != 0 ] || exit 0
 # The lines the change added or changed, <file>:<line> one a line, for the loop and stub checks: of each hunk of the diff from
 # the merge base with main to the worktree, +<start>[,<count>] (count 1 when left out); of a file git does not track,
@@ -57,7 +64,7 @@ if base=$(git merge-base HEAD main 2>/dev/null); then
     git ls-files -o --exclude-standard -- "${files[@]}" | sed 's/$/:all/'; } 2>/dev/null)
 fi
 # The keys go to awk by a file, not as an argument: one argument holds at most 128 KiB on Linux, and a big diff has more.
-bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") '
+bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v named="$named" '
   BEGIN { while ((getline x < kf) > 0) if (x != "") keep[x] = 1; close(kf)
     while ((getline x < mf) > 0) if (x != "") nosleep[x] = 1; close(mf) }
   function code(l) { return l !~ /^[ \t]*(#|$)/ }
@@ -179,7 +186,7 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") '
       if (code(line[i]) && ((name ":" i) in keep || (name ":all") in keep) && !says(cm[i], "loop") \
           && !(i > 1 && says(cm[i - 1], "loop")) \
           && cl[i] ~ ("(^|[;&|(){}!`]|(^|[^A-Za-z0-9_])(do|then|else)[ \t])[ \t]*" \
-            "(([A-Za-z_][A-Za-z0-9_]*=(\"([^\"\\\\]|\\\\.)*\"|[$][(][^)]*[)]|[^ \t\"])*|exec|env|command|nohup|time|timeout[ \t]+[^ \t]+|bash|sh)[ \t]+)*" \
+            "(([A-Za-z_][A-Za-z0-9_]*=(\"([^\"\\\\]|\\\\.)*\"|[$][(][^)]*[)]|[^ \t\"])*|exec|env|command|nohup|time|timeout([ \t]+-[^ \t]+)*[ \t]+(\"[^\"]*\"|[^ \t]+)|bash|sh)[ \t]+)*" \
             "[\"\047]?(loop|[^ \t;&|()\"\047]*conveyor\\.sh)[\"\047]?[ \t]+(run|serve)([^A-Za-z0-9_.-]|$)"))
         printf "loop\t%s:%d: %s\n", name, i, line[i]
     # A hand-written stub on a line the change added or changed, with no "# stub: <why>" on it or on the line above.
@@ -187,6 +194,14 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") '
       if (code(line[i]) && ((name ":" i) in keep || (name ":all") in keep) && !says(cm[i], "stub") \
           && !(i > 1 && says(cm[i - 1], "stub")) && stub(cl[i]))
         printf "stub\t%s:%d: %s\n", name, i, line[i]
+    # A fixed time limit: timeout and a literal number, on any line of a test file of the four places (every file
+    # named), with no "# fixed limit: <why>" on it or on the line above.
+    if (named || name ~ /^(conveyor\/tests|conveyor\/foreman|\.conveyor|\.claude\/scripts\/__tests__)\/[^\/]*\.test\.sh$/)
+      for (i = 1; i <= n; i++)
+        if (code(line[i]) && !says(cm[i], "fixed limit") && !(i > 1 && says(cm[i - 1], "fixed limit")) \
+            && line[i] ~ ("(^|[^A-Za-z0-9_.-]|\\\\n)timeout[ \t]+((-[ks][^ \t]+|(-k|-s|--kill-after|--signal)([ \t]+|=)[^ \t]+)[ \t]+" \
+              "|--(preserve-status|foreground|verbose)[ \t]+|-v[ \t]+)*[\"\047]?[.]?[0-9]"))
+          printf "limit\t%s:%d: %s\n", name, i, line[i]
     # The sleep check reads every line of a file, so not those of the loop and stub checks alone (more, above).
     for (i = 1; i <= n && !(name in nosleep); i++) {
       l = line[i]
@@ -209,8 +224,8 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") '
   { name = FILENAME; line[++n] = $0 }
   END { flush() }' "${files[@]}") || { echo "test lint: the files could not be read"; exit 1; }
 [ -z "$bad" ] && exit 0
-loops=$(grep $'^loop\t' <<<"$bad" | cut -f2-); stubs=$(grep $'^stub\t' <<<"$bad" | cut -f2-)
-bad=$(grep -v -e $'^loop\t' -e $'^stub\t' <<<"$bad")
+loops=$(grep $'^loop\t' <<<"$bad" | cut -f2-); stubs=$(grep $'^stub\t' <<<"$bad" | cut -f2-); limits=$(grep $'^limit\t' <<<"$bad" | cut -f2-)
+bad=$(grep -v -e $'^loop\t' -e $'^stub\t' -e $'^limit\t' <<<"$bad")
 if [ -n "$bad" ]; then
   echo "test lint failed: a sleep with a check after it. Wait for the condition (wait_until, conveyor/tests/wait.sh), or say"
   echo "why time must pass in a \"# sleep: <why>\" comment on the same line:"
@@ -227,5 +242,11 @@ if [ -n "$stubs" ]; then
   echo "reason. Set the shared stub (conveyor/tests/stubs/) with files in \$STUB, or say what it cannot do in a"
   echo "\"# stub: <why>\" comment on the line or on the line above:"
   echo "$stubs"
+fi
+if [ -n "$limits" ]; then
+  echo "test lint failed: a timeout with a fixed number of seconds, which fails a right test on a busy machine. Use"
+  echo "\$(loadlimit <n>) (conveyor/tests/lib.sh, .conveyor/tests/loadlimit-helper.sh), which scales <n> with the run's load factor,"
+  echo "or say why the case checks that exact number in a \"# fixed limit: <why>\" comment on the line or on the line above:"
+  echo "$limits"
 fi
 exit 1

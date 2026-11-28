@@ -21,6 +21,6 @@ t_testmapreadmany() {
     | git -C "$R" update-index --index-info || fail "the test files could not be added to the index"
   { echo '{"area": "a", "file": "lib/a.sh"}'; seq "$n" | awk '{ printf "{\"area\": \"a\", \"test\": \"t%d.test.sh\"}\n", $1 }'; } > "$R/areas.json"
   tune '.test.map = "areas.json"'
-  mapeng '(ulimit -t 2 && mapread "$R")' && jq -e --argjson n "$n" '.sources["lib/a.sh"] | length == $n and (.[0] | test("^t/d[0-9]+/t[0-9]+[.]test[.]sh$"))' "$T/$CASE/eng.out" > /dev/null \
-    || fail "mapread of $n test files named by their names alone did not end in 2 s of CPU with each one found: $(tail -c 400 "$T/$CASE/eng.out")"
+  mapeng "(ulimit -t $(loadlimit 2) && mapread \"\$R\")" && jq -e --argjson n "$n" '.sources["lib/a.sh"] | length == $n and (.[0] | test("^t/d[0-9]+/t[0-9]+[.]test[.]sh$"))' "$T/$CASE/eng.out" > /dev/null \
+    || fail "mapread of $n test files named by their names alone did not end in $(loadlimit 2) s of CPU (2 s times the load factor $CASE_LOAD) with each one found: $(tail -c 400 "$T/$CASE/eng.out")"
 }

@@ -122,7 +122,8 @@ agyhang() { # <jq filter of the pack>
 # before that limit ("stalled twice"); a seat with no effort gives agy an --effort all the same.
 t_agytimeout() {
   start=$SECONDS; agyhang '.tunables.buildTimeout = 3 | .tunables.stuck = 1 | .tunables.reviewPause = 1'
-  [ $((SECONDS - start)) -lt 25 ] || fail "the agy session that never answers was not ended at its 3s time limit"
+  local lim; lim=$(loadlimit 25 30) # under the agy stub's 30 s hang
+  [ $((SECONDS - start)) -lt "$lim" ] || fail "the agy session that never answers was not ended at its 3s time limit (it took $((SECONDS - start)) s; limit $lim s: 25 s times the load factor $CASE_LOAD)"
   grep -qx -- '--print-timeout' "$STUB/agy-args" && grep -qx 3s "$STUB/agy-args" || fail "agy was not given the step's time limit: $(cat "$STUB/agy-args")"
   ! grep -qx -- '--effort' "$STUB/agy-args" || fail "control model antigravity gem-1 (no effort): agy was given an --effort: $(cat "$STUB/agy-args")"
   st 'select(.issue == 8 and .step == "blocked") | .reason' | grep -q '^build: agy ended at the step time limit, buildTimeout (3s), with no answer (exit 124, the 3s timeout)' \

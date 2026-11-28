@@ -7,6 +7,8 @@
 # reason, and its output file is gone once it has been printed.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -30,7 +32,7 @@ mkdir -p "$T/config/conveyor" && echo '{"testTmpMB": 1}' > "$T/config/conveyor/h
 # makes.
 (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG && XDG_CONFIG_HOME=$T/config \
   CONVEYOR_TEST_POOL=2:$T/pool CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh CONVEYOR_SUITE_MODE=parallel \
-  CONVEYOR_SUITE_AT_ONCE=1 timeout 60 bash .conveyor/test-full.sh) > "$T/out" 2>&1
+  CONVEYOR_SUITE_AT_ONCE=1 timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/out" 2>&1
 rc=$?
 size=$(wc -c < "$T/out")
 [ "$rc" = 1 ] || no "the run with two files that printed 20 MB each exited $rc, not 1: $(head -c 2000 "$T/out")"

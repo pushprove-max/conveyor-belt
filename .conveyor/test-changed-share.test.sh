@@ -8,6 +8,8 @@
 # starts, and once the wait for room (the host file's testTmpWaitSec) ends each is a host problem with the reason.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -45,7 +47,7 @@ echo two >> "$R/conveyor/x.sh"; echo two >> "$R/conveyor/y.sh"; echo ': two' >> 
 # then each other file) gives the file its share and a folder of its own.
 run() {
   rm -f "$R"/dirs/*; mkdir -p "$T/$1.log" "$T/$1.tmp" "$T/$1.config/conveyor" && echo "{\"testTmpMB\": $2, \"testTmpWaitSec\": ${3:-0}}" > "$T/$1.config/conveyor/host.json"
-  (cd "$R" && env CONVEYOR_TEST_LOG="$T/$1.log" XDG_CONFIG_HOME="$T/$1.config" TMPDIR="$T/$1.tmp" timeout 120 bash .conveyor/test-changed.sh) > "$T/$1.out" 2>&1
+  (cd "$R" && env CONVEYOR_TEST_LOG="$T/$1.log" XDG_CONFIG_HOME="$T/$1.config" TMPDIR="$T/$1.tmp" timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/$1.out" 2>&1
   echo $? > "$T/$1.rc"
 }
 
@@ -71,7 +73,7 @@ done
 # nothing removed that folder when the file's run was killed; in a TMPDIR outside $HOME it makes the folder there, and
 # the step removes it with the TMPDIR. HOME is a scratch folder here.
 rm -f "$R"/dirs/*; mkdir -p "$T/home.log" "$T/home/tmp"
-(cd "$R" && env HOME="$T/home" CONVEYOR_TEST_LOG="$T/home.log" XDG_CONFIG_HOME="$T/share.config" TMPDIR="$T/home/tmp" timeout 120 bash .conveyor/test-changed.sh) > "$T/home.out" 2>&1
+(cd "$R" && env HOME="$T/home" CONVEYOR_TEST_LOG="$T/home.log" XDG_CONFIG_HOME="$T/share.config" TMPDIR="$T/home/tmp" timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/home.out" 2>&1
 for f in a.test.sh fine; do
   read -r d < "$R/dirs/$f" || { no "with a TMPDIR under \$HOME, $f noted no TMPDIR: $(cat "$T/home.out")"; continue; }
   case $d in "$T/home"/*) no "with a TMPDIR under \$HOME, $f's TMPDIR was under \$HOME too: '$d'" ;; esac
@@ -106,7 +108,7 @@ printf '#!/usr/bin/env bash\nn=$(($(cat %q 2>/dev/null || echo 0) + 1)); echo "$
   "$T/back.n" "$T/back.n" > "$T/back.bin/df" && chmod +x "$T/back.bin/df"
 rm -f "$R"/dirs/*
 (cd "$R" && env PATH="$T/back.bin:$PATH" CONVEYOR_TEST_SLOTS="$HERE/../conveyor/lib/slots.sh" CONVEYOR_TEST_POOL=2:"$T/back.pool" CONVEYOR_TEST_LOG="$T/back.log" \
-  XDG_CONFIG_HOME="$T/back.config" TMPDIR="$T/back.tmp" timeout 120 bash .conveyor/test-changed.sh) > "$T/back.out" 2>&1
+  XDG_CONFIG_HOME="$T/back.config" TMPDIR="$T/back.tmp" timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/back.out" 2>&1
 b=$?; L=$T/back.log/test-changed.log
 [ $b = 0 ] && [ "$(grep -c '^-- ok ' "$L")" = 4 ] && ! grep -q '^TESTRUN host' "$L" && [ "$(cat "$T/back.n")" -gt 4 ] \
   || no "with 1 MB free for df's first 4 reads ($(cat "$T/back.n" 2>&1) reads) and 1 GB after, a 64 MB share and a wait for room of 60 s, the step (exit $b) did not wait and run its 4 files to a pass: $(grep '^-- \|^TESTRUN host' "$L") $(cat "$T/back.out")"
@@ -118,7 +120,7 @@ b=$?; L=$T/back.log/test-changed.log
 . "$HERE/test-share.sh"; free=$(share_free "$T") || no "the free space under $T could not be read"
 printf '%s\n' 'wait() { if [ "${1:-}" = -n ]; then shift 3; local q; while :; do for q; do kill -0 "$q" 2>/dev/null || return 127; done; sleep 0.1; done; fi; builtin wait "$@"; }' > "$T/oldwait.sh"
 rm -f "$R"/dirs/*; mkdir -p "$T/wait.log" "$T/wait.tmp" "$T/wait.config/conveyor" && echo "{\"testTmpMB\": $((${free:-0} * 2 / 5 / 1024))}" > "$T/wait.config/conveyor/host.json"
-(cd "$R" && env BASH_ENV="$T/oldwait.sh" CONVEYOR_TEST_LOG="$T/wait.log" XDG_CONFIG_HOME="$T/wait.config" TMPDIR="$T/wait.tmp" timeout 120 bash .conveyor/test-changed.sh) > "$T/wait.out" 2>&1
+(cd "$R" && env BASH_ENV="$T/oldwait.sh" CONVEYOR_TEST_LOG="$T/wait.log" XDG_CONFIG_HOME="$T/wait.config" TMPDIR="$T/wait.tmp" timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/wait.out" 2>&1
 w=$?
 [ $w = 0 ] && grep -qxF -- '-- ok conveyor/tests/a.test.sh' "$T/wait.log/test-changed.log" && grep -qxF -- '-- ok conveyor/tests/b.test.sh' "$T/wait.log/test-changed.log" \
   || no "with a wait -n that left its pid unset, the step (exit $w) did not run both engine case files: $(cat "$T/wait.out")"
@@ -148,7 +150,7 @@ printf '#!/usr/bin/env bash\n[ -e %q ] || { : > %q; echo "mkfifo: No space left 
   "$T/nd.fifo1" "$T/nd.fifo1" "$(command -v mkfifo)" > "$T/nd.bin/mkfifo"
 chmod +x "$T/nd.bin/mkdir" "$T/nd.bin/mkfifo"; rm -f "$R"/dirs/*
 (cd "$R" && env PATH="$T/nd.bin:$PATH" CONVEYOR_TEST_FAILFAST=1 CONVEYOR_TEST_LOG="$T/nd.log" XDG_CONFIG_HOME="$T/nd.config" TMPDIR="$T/nd.tmp" \
-  timeout 120 bash .conveyor/test-changed.sh) > "$T/nd.out" 2>&1
+  timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/nd.out" 2>&1
 hostonly nd $?
 [ -e "$T/nd.fifo1" ] && [ -z "$(ls -A "$R/dirs")" ] || no "nd: the shims did not act, or a file ran: $(ls -A "$R/dirs") $(cat "$T/nd.out")"
 
@@ -158,7 +160,7 @@ mkdir -p "$T/ns.bin" "$T/nt.log" "$T/nt.tmp" "$T/nw.log" "$T/nw.tmp"
 printf '#!/usr/bin/env bash\ncase $1 in\n  %q/*.tmp) echo "mkdir: No space left on device" >&2; exit 1 ;;\n  %q/*.tmp) %q "$1" && %q "${1%%.tmp}.why"; exit ;;\nesac\nexec %q "$@"\n' \
   "$T/nt.tmp" "$T/nw.tmp" "$(command -v mkdir)" "$(command -v mkdir)" "$(command -v mkdir)" > "$T/ns.bin/mkdir" && chmod +x "$T/ns.bin/mkdir"
 for n in nt:folder nw:file; do
-  (cd "$R" && env PATH="$T/ns.bin:$PATH" CONVEYOR_TEST_LOG="$T/${n%:*}.log" TMPDIR="$T/${n%:*}.tmp" timeout 120 bash .conveyor/test-changed.sh) > "$T/${n%:*}.out" 2>&1
+  (cd "$R" && env PATH="$T/ns.bin:$PATH" CONVEYOR_TEST_LOG="$T/${n%:*}.log" TMPDIR="$T/${n%:*}.tmp" timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/${n%:*}.out" 2>&1
   hostonly "${n%:*}" $?
   grep -qE "^test-changed: the test files' temp ${n#*:} .* could not be made; nothing run$" "$T/${n%:*}.out" \
     || no "${n%:*}: with no temp ${n#*:} for the step to make, it did not give that reason: $(cat "$T/${n%:*}.out")"
@@ -168,7 +170,7 @@ done
 # removed "$o".*, that is .* in the checkout: .git, .conveyor and every other hidden file. Last, as that bug removes them.
 # Bug (review of #1662): the step then logged no line for its files, and the engine took each for a failed test.
 mkdir -p "$T/gone.log"
-(cd "$R" && env CONVEYOR_TEST_LOG="$T/gone.log" TMPDIR="$T/gone" timeout 120 bash .conveyor/test-changed.sh) > "$T/gone.out" 2>&1
+(cd "$R" && env CONVEYOR_TEST_LOG="$T/gone.log" TMPDIR="$T/gone" timeout "$(loadlimit 120)" bash .conveyor/test-changed.sh) > "$T/gone.out" 2>&1
 g=$?
 grep -qxF "test-changed: no temp file could be made in $T/gone; nothing run" "$T/gone.out" \
   || no "with no temp file to be made in TMPDIR, the step exited $g without the reason: $(cat "$T/gone.out")"

@@ -49,6 +49,7 @@ t_waitceiling() {
   # Never true: it fails at the ceiling, naming the condition and the state the caller asks for. The ceiling is the
   # helper's own setting, and the wait lasts it: never less than its 3 s here, and, on a clock that each pause moves on
   # 100 s, no more than the 10 pauses that 1000 s hold (a busy machine makes them fewer, never more).
+  # fixed limit: the case checks the wait's own ceiling, the 3 s and the 1000 s it is given
   : > "$d/runs"; s=$SECONDS; out=$(WAIT_CEILING=3 wait_until '[ -e "$d/never" ]' 'echo "in the folder: $(ls "$d")"' 2>&1); rc=$?
   [ "$rc" = 1 ] || fail "a condition that never holds did not fail at the ceiling (exit $rc): $out"
   [ $((SECONDS - s)) -ge 3 ] || fail "a wait with a ceiling of 3 s gave up after $((SECONDS - s)) s"
@@ -61,6 +62,7 @@ t_waitceiling() {
 # With no state asked for, the last state is what the condition's last run printed, or its exit status.
 t_waitprinted() {
   local out
+  # fixed limit: the case checks what the wait prints at its own ceiling, which 1 s reaches soonest
   out=$(WAIT_CEILING=1 wait_until 'echo "seen: nothing yet"; false' 2>&1) && fail "a failing condition passed"
   grep -qF 'last state: seen: nothing yet' <<<"$out" || fail "the ceiling does not print what the condition last printed: $out"
 }
@@ -85,7 +87,7 @@ t_waitpoll() {
   # Never met: the script ends at the ceiling of the test that wrote it (1 s times the load factor 1.5: 2 s), says
   # what it waited for, and runs nothing after.
   ( export WAIT_CEILING=1 CONVEYOR_LOAD_FACTOR=1.5; printf '%s\n' "$(wait_fn)" 'wait_poll [ -e "$1/never" ]; : > "$1/past"' > "$d/never.sh" )
-  s=$SECONDS; out=$(timeout 60 sh "$d/never.sh" "$d" 2>&1); rc=$?
+  s=$SECONDS; out=$(timeout "$(loadlimit 60)" sh "$d/never.sh" "$d" 2>&1); rc=$?
   [ "$rc" = 1 ] || fail "a script whose file never comes did not fail at its ceiling (exit $rc): $out"
   [ $((SECONDS - s)) -ge 2 ] || fail "a script with a ceiling of 2 s gave up after $((SECONDS - s)) s"
   [ "$out" = "wait_poll: not true after 2 s: [ -e $d/never ]" ] || fail "the script does not say what it waited for: $out"
@@ -95,6 +97,7 @@ t_waitpoll() {
 # child takes that from it), and the failure says it was still running.
 t_waitblocked() {
   local d=$T/$CASE out p; mkdir -p "$d"
+  # fixed limit: the case checks that the wait ends a blocked condition at its own ceiling
   out=$(WAIT_CEILING=1 wait_until 'echo $BASHPID > "$d/blocked"; echo "seen: waiting"; trap "" TERM; sleep 300 & echo $! >> "$d/blocked"; while :; do :; done' 2>&1) && fail "a condition that blocks passed" # sleep: the child a blocked condition leaves
   grep -qF 'not true after 1 s: echo $BASHPID' <<<"$out" && grep -qF 'last state: seen: waiting; the condition was still running' <<<"$out" \
     || fail "the ceiling does not say the condition was still running: $out"
@@ -103,6 +106,7 @@ t_waitblocked() {
 # A state that blocks is ended at the ceiling too: the wait still fails, naming the condition and what the state printed.
 t_waitstateblocked() {
   local d=$T/$CASE out; mkdir -p "$d"
+  # fixed limit: the case checks that the wait ends a blocked state at its own ceiling
   out=$(WAIT_CEILING=1 wait_until false 'echo $BASHPID > "$d/state"; echo "seen: so far"; while :; do :; done' 2>&1) && fail "a failing condition passed"
   grep -qF 'not true after 1 s: false' <<<"$out" && grep -qF 'last state: seen: so far; the state was still running' <<<"$out" \
     || fail "the ceiling does not say the state was still running: $out"
@@ -112,11 +116,13 @@ t_waitstateblocked() {
 # line printed before the byte, and a condition that blocks after the byte is still ended at the ceiling.
 t_waitnul() {
   local out
+  # fixed limit: the case checks what the wait prints at its own ceiling, which 1 s reaches soonest
   out=$(WAIT_CEILING=1 wait_until "printf '0\\0'; false" 2>&1) && fail "a failing condition that printed 0 and a NUL byte passed"
   grep -qF 'last state: 0' <<<"$out" || fail "the ceiling does not print what stood before the NUL byte: $out"
 }
 t_waitnulblocked() {
   local d=$T/$CASE out; mkdir -p "$d"
+  # fixed limit: the case checks that the wait ends a blocked condition at its own ceiling
   out=$(WAIT_CEILING=1 wait_until 'echo $BASHPID > "$d/nul"; printf "\\0"; while :; do :; done' 2>&1) && fail "a condition that blocks after a NUL byte passed"
   grep -qF 'last state: the condition was still running' <<<"$out" || fail "the ceiling does not say the condition was still running after a NUL byte: $out"
   wait_until "! kill -0 $(cat "$d/nul") 2>/dev/null" || fail "a condition blocked after a NUL byte was left running"
@@ -125,6 +131,7 @@ t_waitnulblocked() {
 # the read still has the time that was checked, so a condition that blocks is ended at the ceiling, not waited for.
 t_waittick() {
   local d=$T/$CASE out; mkdir -p "$d"
+  # fixed limit: the case checks that the wait ends a blocked condition at its own ceiling
   out=$(set -T; trap '[[ $BASH_COMMAND != *"read -r"* ]] || SECONDS=$((SECONDS + 1))' DEBUG
     WAIT_CEILING=1 wait_until 'echo $BASHPID > "$d/tick"; while :; do :; done' 2>&1) && fail "a condition that blocks passed when the clock moved on before the read"
   grep -qF 'last state: the condition was still running' <<<"$out" || fail "the ceiling does not say the condition was still running when the clock moved on before the read: $out"
@@ -143,7 +150,7 @@ t_waittick() {
 side_case() {
   touch "$D/alive/$BASHPID"; ls "$D/alive" | wc -l >> "$D/counts"; echo "$1" >> "$D/ran"
   if [[ $1 == [1-7] ]]; then
-    WAIT_CEILING=10 wait_until "[ \$(wc -l < '$D/ran') -ge 20 ]" 2> /dev/null || wc -l < "$D/ran" > "$D/held"
+    WAIT_CEILING=$(loadlimit 10) wait_until "[ \$(wc -l < '$D/ran') -ge 20 ]" 2> /dev/null || wc -l < "$D/ran" > "$D/held"
   else
     sleep 0.2 # sleep: the case stays alive a while, so cases started side by side overlap
   fi

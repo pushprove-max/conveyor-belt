@@ -7,6 +7,7 @@
 # running session never saw it open. No browser: open and xdg-open are stubs that record what they were asked to open.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+. "$SRC/../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 . "$SRC/../tests/wait.sh"
 B=$(mktemp -d) || exit 1
 LSN=''
@@ -30,7 +31,7 @@ mkdir -p "$B/auth" "$B/out" && cp "$SRC/../../.claude/dashboard/login.html" "$B/
 "$PY" "$SRC/../../.claude/scripts/dashboard_server.py" make-cert >/dev/null || exit 1
 PORT=$(free_port)
 "$PY" "$SRC/../../.claude/scripts/dashboard_server.py" "$PORT" "$B/out" 2>/dev/null & LSN=$!
-WAIT_CEILING=20 wait_until 'curl -sk -o /dev/null "https://127.0.0.1:$PORT/login"' || exit 1
+WAIT_CEILING=$(loadlimit 20) wait_until 'curl -sk -o /dev/null "https://127.0.0.1:$PORT/login"' || exit 1
 export CONVEYOR_DASHBOARD_PORT=$PORT
 
 # fixture <case>: a project alpha and its Foreman's folder; what the stub opener is asked to open goes to $OPENED.
@@ -88,7 +89,7 @@ t_down() {
   [[ $(sed -n 2p <<<"$out") == "conveyor: the Board is not running (nothing serves https://localhost:$dead/), so conveyor.sh board starts it; it opens when it answers (the start's output: "*")" ]] \
     || fail "the claim does not say in one line that the Board is not running and is started: $out"
   [ "$(cut -d' ' -f1 "$FD/session")" = s1 ] || fail "the claim with no Board did not mark the session: $(cat "$FD/session")"
-  WAIT_CEILING=30 wait_until '[ -s "$OPENED" ]' || fail "the started Board was not opened"
+  WAIT_CEILING=$(loadlimit 30) wait_until '[ -s "$OPENED" ]' || fail "the started Board was not opened"
   kill "$(cat "$T/server")" 2>/dev/null
   [ "$(cat "$T/started")" = "$(cd "$M" && pwd -P)" ] || fail "the Board was not started from the project's checkout: $(cat "$T/started")"
   [ "$(opened)" = "https://localhost:$dead/" ] || fail "the started Board did not open once, on localhost: $(opened)"
@@ -105,7 +106,7 @@ t_fresh() {
   out=$(CONVEYOR_DASHBOARD_PORT=$dead bash "$SRC/foreman.sh" claim s1) || fail "the claim on a fresh install failed: $out"
   [[ $(sed -n 2p <<<"$out") == "conveyor: the Board is not running (nothing serves https://localhost:$dead/), so conveyor.sh board starts it; it opens when it answers (the start's output: "*")" ]] \
     || fail "the claim on a fresh install did not start the Board: $out"
-  WAIT_CEILING=30 wait_until '[ -s "$OPENED" ]' || fail "the Board started on a fresh install was not opened"
+  WAIT_CEILING=$(loadlimit 30) wait_until '[ -s "$OPENED" ]' || fail "the Board started on a fresh install was not opened"
   settle
   kill "$(cat "$T/server")" 2>/dev/null
   [ "$(opened)" = "https://localhost:$dead/" ] || fail "the Board started on a fresh install did not open once, on localhost: $(opened)"
@@ -119,8 +120,8 @@ t_live() {
   fixture live
   local dead rc n; dead=$(free_port)
   export CONVEYOR_BOARD_START_CMD=true
-  CONVEYOR_DASHBOARD_PORT=$dead timeout 20 bash "$SRC/foreman.sh" claim s1 2>&1 >"$T/live.out" | head -n 100 > "$T/live.err"; rc=${PIPESTATUS[0]}
-  [ "$rc" = 0 ] || fail "the claim with its live summary did not end within its 20 s limit (status $rc): $(head -c 400 "$T/live.err")"
+  CONVEYOR_DASHBOARD_PORT=$dead timeout "$(loadlimit 20)" bash "$SRC/foreman.sh" claim s1 2>&1 >"$T/live.out" | head -n 100 > "$T/live.err"; rc=${PIPESTATUS[0]}
+  [ "$rc" = 0 ] || fail "the claim with its live summary did not end within its $(loadlimit 20) s limit (20 s times the load factor $CASE_LOAD) (status $rc): $(head -c 400 "$T/live.err")"
   n=$(grep -c 'is not a child of this shell' "$T/live.err")
   [ "$n" -le 1 ] || fail "the live summary printed the wait line $n times: $(head -c 400 "$T/live.err")"
   grep -q '^# Live summary' "$T/live.out" || fail "the claim did not print the live summary: $(head -c 400 "$T/live.out")"

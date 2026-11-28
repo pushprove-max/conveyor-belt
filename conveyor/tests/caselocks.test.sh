@@ -20,7 +20,7 @@ t_caselocks() {
     && exec {h}>>"$M/release/lock" && flock -n "$h" || fail "the fixture could not be made"
   for r in a b; do
     XDG_CONFIG_HOME=$d/config CONVEYOR_CARDS=$M CONVEYOR_CASELOCK_PROBE=1 CONVEYOR_SHELL_TEST_CASE=caselockprobe \
-      timeout 120 bash "$SRC/conveyor.test.sh" > "$d/$r.out" 2>&1 {h}>&- &
+      timeout "$(loadlimit 120)" bash "$SRC/conveyor.test.sh" > "$d/$r.out" 2>&1 {h}>&- &
     eval "$r=\$!"
   done
   wait "$a"; a=$?; wait "$b"; b=$?; exec {h}>&-

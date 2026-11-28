@@ -14,6 +14,8 @@ PARTSEL=${CONVEYOR_SHELL_TEST_CASE:-}; PARTSEL=${PARTSEL//,/ }; unset CONVEYOR_S
 for p in $PARTSEL; do grep -qxF ") & started $p" "$0" || { echo "unknown part $p" >&2; exit 2; }; done
 # This file's own touch -d and stat -c are GNU calls: on macOS they run Homebrew's, as Conveyor's do (portable.sh).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 . "$(dirname "$0")/../../../conveyor/tests/wait.sh"
 
 SOURCE=$(git rev-parse --show-toplevel)
@@ -122,8 +124,8 @@ run() {
   new_cycle
   env -u CONVEYOR_HOOK_FIRE_LOG -u CODEX_HOME HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" \
     CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" \
-    "$@" timeout 120 bash "$DASH" || rc=$?
-  [ "$rc" -ne 124 ] || fail "HUNG: a collect ran past 120 s (line ${BASH_LINENO[0]})"
+    "$@" timeout "$(loadlimit 120)" bash "$DASH" || rc=$?
+  [ "$rc" -ne 124 ] || fail "HUNG: a collect ran past $(loadlimit 120) s (120 s times the load factor $CASE_LOAD) (line ${BASH_LINENO[0]})"
   [ "$rc" -eq 0 ] || fail "dashboard.sh exited $rc (line ${BASH_LINENO[0]})"
 }
 D=$OUT/data.js
@@ -311,7 +313,7 @@ jq -cn --arg r "$NOWISO" '{limit: {usedPct: 41.5, resetsAt: $r, goalPct: 50, usd
 # its own data.js parsed again.
 stub jq "echo jq >> '$T/jq-runs'; exec '$(command -v jq)' \"\$@\""; rm -f "$T/jq-runs"
 env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --publish || fail "--publish exited non-zero"
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --publish || fail "--publish exited non-zero"
 rm "$BIN/jq" "$BIN/sleep"
 [ "$(( $(wc -l < "$T/jq-runs") ))" -le 3 ] || fail "one --publish ran jq $(( $(wc -l < "$T/jq-runs") )) times, not at most 3"
 [ ! -s "$T/ssh-calls" ] || fail "--publish asked the host: $(cat "$T/ssh-calls")"
@@ -326,7 +328,7 @@ jq -e --argjson d "$(json)" '. == {limit: ($d.panels.health.data.limit | {usedPc
 # The first start: no cycle has kept its slow parts yet. The feed's card still reaches the page, those parts "not read yet".
 mkdir -p "$T/kept" && mv "$OUT"/cache/part-*.json "$T/kept/" && feed true c-first
 env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --publish || fail "--publish with no kept part exited non-zero"
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --publish || fail "--publish with no kept part exited non-zero"
 q '(.panels.belt.data.cards | map(.card)) == ["c-first"] and (.panels.health.data.limitError | test("not read yet"))
    and (.panels.lanes.error | test("not read yet")) and (.panels.needs.data.decisionsError | test("not read yet"))' \
   "--publish before the first cycle kept its parts puts the feed's card on the page at once"
@@ -355,7 +357,7 @@ jq -cn --argjson s "$(snap "{\"landed\": [$NEW], \"landedCount\": 2, \"historySu
 hist() { jq -cn --argjson l "$1" '{landed: $l, metrics: {cards: []}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
 printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]")" "$(hist '[]')" > "$T/ssh-out"; : > "$T/ssh-calls"
 hrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --history; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --history; }
 h=$(hrun) || fail "--history exited non-zero"
 [ "$(jq -c '[(.panels | keys), (.panels.landed.data.cards | map(.card))]' <<<"$h")" = '[["cost","declined","landed","metrics"],["c-new","c-old"]]' ] \
   || fail "--history does not give the four parts with the older card of the day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
@@ -382,7 +384,7 @@ hist=$(jq -cn --argjson c "$CARD" '{landed: [$c], metrics: {cards: []}, cost: {c
 printf '%s\n%s\n@@end\n' "$hist" "$hist" > "$T/ssh-out"; : > "$T/ssh-calls"
 env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" \
   CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" CONVEYOR_DASHBOARD_AUTH="$T/auth/dashboard-auth.json" CONVEYOR_RULING_LOG="$T/rulings.jsonl" \
-  timeout 120 "$PY" - "$SOURCE/.claude/scripts" "$OUT" "$T/ssh-calls" <<'EOF' || fail "GET /history: exit $? (see the lines above)"
+  timeout "$(loadlimit 120)" "$PY" - "$SOURCE/.claude/scripts" "$OUT" "$T/ssh-calls" <<'EOF' || fail "GET /history: exit $? (see the lines above)"
 import io, json, os, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import dashboard_server as ds
@@ -490,7 +492,7 @@ jq -cn --arg l "node $long" '{groups: [{card: "c20261117T000001-sample-5", proje
     other: [{pid: 20, cpu: 90, command: "firefox", test: false}]}' > "$T/ssh-out"
 : > "$T/ssh-calls"
 wrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --work; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --work; }
 w=$(wrun) || fail "--work exited non-zero"
 [ "$(jq -c '[.host, [.groups[].card[-1:]], [.other[].pid], (.groups[1].processes[0].command | length)]' <<<"$w")" = '["devbox",["6","5"],[20],200]' ] \
   || fail "--work does not give every record's cards, the heaviest first, and the work no card owns: $(cut -c1-600 <<<"$w")"
@@ -509,7 +511,7 @@ jq -cn '{file: "a b.test.sh", olderRuns: [{cpu: 1, card: "c4-11"}, {cpu: 2, card
 echo 'git@github.com:o/w.git' >> "$T/ssh-out"
 : > "$T/ssh-calls"
 orun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --older "$@"; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --older "$@"; }
 o=$(orun widgetshop 'a b.test.sh') || fail "--older exited non-zero"
 [ "$(jq -c '[.file, (.olderRuns | map([.card, .issue, .url, .repo])), (.olderEdits | map(.card))]' <<<"$o")" = '["a b.test.sh",[["c4-11",11,"https://github.com/o/w/issues/11","widgetshop"],[null,null,null,"widgetshop"]],["c3-9"]]' ] \
   || fail "--older does not give the file's older runs, each with its card's link: $o"
@@ -527,7 +529,7 @@ o=''; ! o=$(orun widgetshop a.test.sh 2>/dev/null) && [ -z "$o" ] || fail "a hos
 jq -cn '{card: "c1 x", items: [{n: 1, text: "the thing", builder: "D1 met: a.test.sh", reviewer: "holds"}]}' > "$T/ssh-out"
 : > "$T/ssh-calls"
 drun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --donewhen "$@"; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --donewhen "$@"; }
 d=$(drun widgetshop 'c1 x') || fail "--donewhen exited non-zero"
 [ "$(jq -c '.items | map([.n, .builder, .reviewer])' <<<"$d")" = '[[1,"D1 met: a.test.sh","holds"]]' ] || fail "--donewhen does not give the card's items: $d"
 [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history donewhen 'c1 x'" "$T/ssh-calls" \
@@ -543,7 +545,7 @@ d=''; ! d=$(drun widgetshop c1 2>/dev/null) && [ -z "$d" ] || fail "a host that 
 ( fresh shot
 echo 'iVBORw==' > "$T/ssh-out"; : > "$T/ssh-calls"
 srun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --shot "$@"; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --shot "$@"; }
 o=$(srun widgetshop c1-12 a.png) || fail "--shot exited non-zero"
 [ "$o" = 'iVBORw==' ] || fail "--shot does not give the host's image: $o"
 [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' state-dir)\"/kept/'c1-12'/shots/'a.png'" "$T/ssh-calls" \
@@ -560,7 +562,7 @@ o=''; ! o=$(srun widgetshop c1-12 a.png 2>/dev/null) && [ -z "$o" ] || fail "a h
 jq -cn '{card: "c1 x", excerpts: [{review: "2026-01-01T00:01:00Z", at: "a.sh:2", side: "new", from: 2, lines: ["two"]}]}' > "$T/ssh-out"
 : > "$T/ssh-calls"
 xrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --excerpts "$@"; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --excerpts "$@"; }
 d=$(xrun widgetshop 'c1 x') || fail "--excerpts exited non-zero"
 [ "$(jq -c '.excerpts | map([.at, .lines])' <<<"$d")" = '[["a.sh:2",["two"]]]' ] || fail "--excerpts does not give the card's reviewed lines: $d"
 [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history excerpts 'c1 x'" "$T/ssh-calls" \
@@ -575,7 +577,7 @@ d=''; ! d=$(xrun widgetshop c1 2>/dev/null) && [ -z "$d" ] || fail "a host that 
 # run reached the host unquoted; a host that gave no answer was passed off as no benchmarks ---
 ( fresh bench
 brun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  CONVEYOR_DASHBOARD_DIR="$OUT" timeout 20 bash "$DASH" --bench "$@"; }
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --bench "$@"; }
 echo '{"runs":[],"arms":[]}' > "$T/ssh-out"; : > "$T/ssh-calls"
 o=$(brun widgetshop) && [ "$o" = '{"runs":[],"arms":[]}' ] || fail "--bench does not give the record's history: $o"
 o=$(brun widgetshop 'r20261117T090000-1') || fail "--bench <run> exited non-zero"

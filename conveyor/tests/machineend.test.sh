@@ -55,7 +55,7 @@ left_start() {
   fi
   project side '[]'
   # shellcheck disable=SC2154 # P_side is set by project(), with printf -v
-  ( export CONVEYOR_MAIN=$P_side CONVEYOR_CARDS=$T/$CASE/side-cards; exec timeout 120 bash "$SRC/conveyor.sh" serve > "$SH/serve.out" 2>&1 ) & sp=$!
+  ( export CONVEYOR_MAIN=$P_side CONVEYOR_CARDS=$T/$CASE/side-cards; exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$SH/serve.out" 2>&1 ) & sp=$! # loop: a project's service that runs beside the machine's
   turns 1 "$P_side"
   { below "$mp"; below "$sp"; [ -z "$far" ] || below "$far"; } > "$d/all"
   for p in $(cat "$d/all"); do running "$p" | grep -q 'conveyor\.sh' && echo "$p"; done > "$d/procs"
@@ -99,7 +99,7 @@ t_machinekilled() {
   wait_until '[ -e "$d/ready" ]' || fail "the case inside did not start: $(cat "$d/report" "$d/in/left_stays.out")"
   left_listed
   kill -KILL -- "-$w"; wait "$w" 2>/dev/null
-  WAIT_CEILING=20 wait_until '[ -z "$(running $(cat "$d/all"))" ]' 'running $(cat "$d/all")' || fail "processes of a case run on after its worker's process group was killed"
+  WAIT_CEILING=$(loadlimit 20) wait_until '[ -z "$(running $(cat "$d/all"))" ]' 'running $(cat "$d/all")' || fail "processes of a case run on after its worker's process group was killed"
   [ ! -e "$d/in/left_stays.rc" ] || fail "the case inside ended on its own, not with its worker: $(cat "$d/in/left_stays.rc")"
 }
 
@@ -129,7 +129,7 @@ EOF2
   running $all | grep -q 'stub/claude' || fail "no session of #1 runs under the machine's Conveyor: $(running $all)"
   kill -TERM "$mp"
   # One wait, of 10 s from the TERM: for the session's process started on it, and for that and all the others gone.
-  WAIT_CEILING=10 wait_until '[ "$(wc -l < "$SH/spawned")" = 2 ] && [ -z "$(running $all $(cat "$SH/spawned"))" ]' 'cat "$SH/spawned"; running $all $(cat "$SH/spawned")' \
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ "$(wc -l < "$SH/spawned")" = 2 ] && [ -z "$(running $all $(cat "$SH/spawned"))" ]' 'cat "$SH/spawned"; running $all $(cat "$SH/spawned")' \
     || fail "10 s after its TERM, the machine's Conveyor has not passed it on to the session (which then starts a process), or it, a process under it, or the one started on its TERM, still runs"
 }
 
@@ -301,7 +301,7 @@ t_machineparent() {
     || fail "the machine's Conveyor did not say that it goes on after a TERM that was no stop: $(cat "$SH/machine.out")"
   echo deactivating > "$SH/state"; kill -TERM "$mp"
   # The poll: a TERM once the service stops ends the running machine, with its loop and the card's session.
-  WAIT_CEILING=10 wait_until '[ -z "$(running "$mp")" ]' || fail "the machine's Conveyor did not end on a TERM while its service stops: $(cat "$SH/machine.out")"
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ -z "$(running "$mp")" ]' || fail "the machine's Conveyor did not end on a TERM while its service stops: $(cat "$SH/machine.out")"
   ! grep -q "Conveyor ends:" "$SH/machine.out" || fail "the machine's Conveyor said it ends on its stop: $(cat "$SH/machine.out")"
 }
 
@@ -335,7 +335,7 @@ t_machineerror() {
   local rc last
   bare 'unset MACHINE_RESTART'
   # The poll: a wait on a machine that does not end (the bug) would never return; this one fails after its ceiling.
-  WAIT_CEILING=20 wait_until '[ -z "$(running "$mp")" ]' || fail "the machine's Conveyor did not end on its error: $(cat "$T/$CASE/out")"
+  WAIT_CEILING=$(loadlimit 20) wait_until '[ -z "$(running "$mp")" ]' || fail "the machine's Conveyor did not end on its error: $(cat "$T/$CASE/out")"
   wait "$mp"; rc=$?; last=$(tail -n 1 "$T/$CASE/out")
   [ "$rc" = 1 ] || fail "the machine's Conveyor ended on its error with exit status $rc: $(cat "$T/$CASE/out")"
   # shellcheck disable=SC2016 # the command as the shell names it
@@ -354,7 +354,7 @@ sigend() { # <signal> <status> [unit: the signal goes to the machine's children 
   [ "${3:-}" != unit ] || kill "-$1" $(pgrep -P "$mp") 2>/dev/null
   kill "-$1" "$mp"
   # The poll: a wait on a machine that does not end on the signal would never return; this one fails after its ceiling.
-  WAIT_CEILING=20 wait_until '[ -z "$(running "$mp")" ]' || fail "the machine's Conveyor did not end on $1: $(cat "$T/$CASE/out")"
+  WAIT_CEILING=$(loadlimit 20) wait_until '[ -z "$(running "$mp")" ]' || fail "the machine's Conveyor did not end on $1: $(cat "$T/$CASE/out")"
   wait "$mp"; rc=$?
   [ "$rc" = "$2" ] && [ "$(tail -n 1 "$T/$CASE/out")" = "conveyor: the machine's Conveyor ends: it was sent SIG$1" ] \
     || fail "the machine's Conveyor ended on $1 with exit status $rc, its last line not naming the signal: $(cat "$T/$CASE/out")"

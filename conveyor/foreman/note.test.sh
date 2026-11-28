@@ -15,6 +15,7 @@
 # process holds another session (a /resume there), so they never end.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+. "$SRC/../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_DIR CONVEYOR_FOREMAN_SESSION_PID
 fail() { echo "FAIL [note]: $*" >&2; exit 1; }
@@ -24,8 +25,9 @@ export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOR
 mkdir -p "$HOME" "$FD" "$CLAUDE_CONFIG_DIR/sessions" "$M/.conveyor" "$XDG_CONFIG_HOME/conveyor" && git init -q "$M" && echo '{}' > "$M/.conveyor/project.json" \
   && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}, {repo: "alpha-x", main: ($m + "-x")}, {repo: "so-lo-1", main: ($m + "-t")}, {repo: "so_lo.1", main: ($m + "-s")}], foreman: {groups: [["alpha", "alpha-x", "so-lo-1", "so_lo.1"]]}}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
   || fail "the fixture was not made"
+CLAIM_LIMIT=$(loadlimit 3)
 export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO|\$CONVEYOR_MAIN|\$CONVEYOR_CMD\" >> $T/asks
-  [ ! -e $T/claim ] || { (cd $M && timeout 3 bash $SRC/foreman.sh claim sess-2) > $T/claimout 2>&1; echo \$? > $T/claimrc; }
+  [ ! -e $T/claim ] || { (cd $M && timeout $CLAIM_LIMIT bash $SRC/foreman.sh claim sess-2) > $T/claimout 2>&1; echo \$? > $T/claimrc; }
   case \$CONVEYOR_CMD in 'foreman note '*' renew') ;; 'foreman note '*) [ ! -e $T/refuse ] || { echo 'conveyor: the card is not blocked now' >&2; exit 3; }
       [ ! -e \"$T/none-\$CONVEYOR_REPO\" ] || { echo 'conveyor: this record has no card' >&2; exit 4; } ;; *) exit 3 ;; esac"
 # The Foreman's session is sess-1, and this test's shell stands for its Claude process: Claude Code's sessions/<pid>.json
@@ -63,7 +65,7 @@ session sess-1
 
 # A claim by sess-2 made while the note is written (the ask) waits for the note's claim.lock: the role does not move
 # between the note's check and its write. Without the lock, the claim ends (exit 0) and the note is kept for sess-1, which
-# no longer holds the role. The claim stops after 3 s of waiting (timeout): the lock is held for the whole write.
+# no longer holds the role. The claim stops after 3 s times the load factor of waiting (timeout, CLAIM_LIMIT): the lock is held for the whole write.
 touch "$T/claim"
 out=$(note "$C1" 'fix card filed' 2>&1) || fail "note $C1 'fix card filed' with a claim by sess-2 under way failed: $out"
 rm -f "$T/claim"

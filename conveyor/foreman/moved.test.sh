@@ -8,6 +8,7 @@
 # watcher read files that were gone, and the landings the Foreman awaited never woke it.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+. "$SRC/../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d) || exit 1
 wp=''
 # The waiter a delivering waiter leaves listening (waiter.sh handoff) ends with the session's process: a stand-in here.
@@ -31,7 +32,7 @@ export CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$FD CONVEYOR_MAIN=$M CONVEYOR_FOR
   CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in snapshot) if [ \"\$(jq -r .commit $M/.git/conveyor-engine.json)\" = $B ]; then cat $T/after; else cat $T/before; fi ;; *) echo '{}' ;; esac; echo \$CONVEYOR_CMD >> $T/calls" \
   CONVEYOR_FOREMAN_WATCHERS="echo \$\$ >> $T/watchers; read -r _ c _ < $FD/waiter.pid; exec bash $V/\$c/conveyor/foreman/watch-conveyor.sh"
 echo '{}' | bash "$V/$A/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/err" & wp=$!
-till() { local _; for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; } # <condition>, 10 s at most
+till() { local _; for _ in $(seq "$(loadlimit 100)"); do eval "$1" && return 0; sleep 0.1; done; return 1; } # <condition>, 10 s times the load factor at most
 till 'grep -qx snapshot "$T/calls" 2>/dev/null' || fail "the watcher from A did not poll: $(cat "$T/err")"
 read -r _ c _ < "$FD/waiter.pid"; [ "$c" = "$A" ] || fail "waiter.pid does not name the install the waiter runs from, $A: $c"
 first=$(head -1 "$T/watchers")
@@ -52,6 +53,6 @@ echo '{}' | CONVEYOR_FOREMAN_LOOK=3 CONVEYOR_FOREMAN_RENEW=6 bash "$V/$A/conveyo
 wait "$wp"; rc=$?; wp=''
 took=$(( (${EPOCHREALTIME/[.,]/} - t0) / 100000 ))
 read -r _ c _ < "$FD/waiter.pid"
-[ "$rc" = 2 ] && grep -q '^Renew: ' "$T/err" && [ "$c" = "$B" ] && [ "$took" -lt 75 ] \
-  || fail "the moved waiter did not keep its renew time: exit $rc in $took tenths of a second from $c: $(cat "$T/err")"
+[ "$rc" = 2 ] && grep -q '^Renew: ' "$T/err" && [ "$c" = "$B" ] && [ "$took" -lt "$(loadlimit 75 90)" ] \
+  || fail "the moved waiter did not keep its renew time: exit $rc in $took tenths of a second from $c (limit: 7.5 s times the load factor $CASE_LOAD, under the 9 s of a renew begun at the move): $(cat "$T/err")"
 echo "ok moved"

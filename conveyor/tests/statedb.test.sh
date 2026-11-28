@@ -232,7 +232,7 @@ t_statedbpipe() {
   awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "{\"card\":\"c%04d\",\"issue\":%d,\"step\":\"picked\",\"time\":\"2026-03-01T00:00:00Z\",\"reason\":\"a reason long enough\"}\n", i, i }' > "$s/cards.jsonl"
   exec 3< <(statedb "$s" ask lines cards)
   read -r -u 3 x || fail "the first call gave no line"
-  x=$(timeout 10 python3 "$SRC/state.py" "$s" ask ended c0001 2>&1) && [ "$x" = false ] \
+  x=$(timeout "$(loadlimit 10)" python3 "$SRC/state.py" "$s" ask ended c0001 2>&1) && [ "$x" = false ] \
     || fail "a call waited on another call's unread answer: $x"
   [ "$(cat <&3 | wc -l)" = 2999 ] || fail "the first call's answer was cut"
   exec 3<&-

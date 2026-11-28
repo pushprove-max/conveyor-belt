@@ -20,13 +20,15 @@
 gwpipes() { # <say|tell> <pipe>...
   local p
   for p in "${@:2}"; do mkfifo "$STUB/$p" || fail "the pipe $p could not be made"; done
-  # say's writer closes the engine's lock (fd 8) and fd 9, which it must not hold while it waits.
-  cat > "$STUB/pipes.sh" <<'EOF'
-say() { ( timeout 100 bash -c 'echo go > "$1"' _ "$STUB/$1" ) > /dev/null 2>&1 < /dev/null 8>&- 9>&- & }
+  # say's writer closes the engine's lock (fd 8) and fd 9, which it must not hold while it waits. Its time limit, and
+  # the reads' of hear and heard, is worked out here (GWLIMIT): the stubs that source pipes.sh have no loadlimit.
+  echo "GWLIMIT=$(loadlimit 100)" > "$STUB/pipes.sh"
+  cat >> "$STUB/pipes.sh" <<'EOF'
+say() { ( timeout "$GWLIMIT" bash -c 'echo go > "$1"' _ "$STUB/$1" ) > /dev/null 2>&1 < /dev/null 8>&- 9>&- & }
 tell() { echo go 1<> "$STUB/$1"; }
-hear() { local l; read -r -t 100 l <> "$STUB/$1"; }
+hear() { local l; read -r -t "$GWLIMIT" l <> "$STUB/$1"; }
 listen() { exec {LISTEN}<> "$STUB/$1"; }
-heard() { local l; read -r -t 100 l <&"$LISTEN"; }
+heard() { local l; read -r -t "$GWLIMIT" l <&"$LISTEN"; }
 EOF
   printf '#!/usr/bin/env bash\ncase $GIT_INDEX_FILE in *-8.index) STUB=%q; . "$STUB/pipes.sh"; %s landed8 ;; esac\n' "$STUB" "$1" > "$R/.git/hooks/pre-commit"
   chmod +x "$R/.git/hooks/pre-commit"

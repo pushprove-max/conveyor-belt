@@ -7,6 +7,8 @@
 # than the slots; a setting reached serial mode.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -21,10 +23,10 @@ no() { echo "not ok - $1"; fails=1; }
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
 cp "$HERE/test-full.sh" "$HERE/test-share.sh" "$R/.conveyor/"
 for i in 1 2 3 4 5 6; do
-  # sleep: the wait polls the started files, at most 10 s (a run that runs fewer at once then counts fewer and fails);
+  # sleep: the wait polls the started files, at most 10 s times the load factor (a run that runs fewer at once then counts fewer and fails);
   # the pause lets files a run starts beyond its limit overlap too
   printf '%s\n' ': > "$LIVE/live.$$"; : > "$LIVE/started.$$"' \
-    'i=0; while [ "$(find "$LIVE" -name "started.*" | wc -l)" -lt "$(cat "$LIVE/want")" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; sleep 0.5' \
+    'i=0; while [ "$(find "$LIVE" -name "started.*" | wc -l)" -lt "$(cat "$LIVE/want")" ] && [ $i -lt '"$(loadlimit 100)"' ]; do sleep 0.1; i=$((i + 1)); done; sleep 0.5' \
     'find "$LIVE" -name "live.*" | wc -l >> "$LIVE/seen"; rm "$LIVE/live.$$"' > "$R/conveyor/tests/fx-$i.test.sh"
 done
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
@@ -42,7 +44,7 @@ min() { echo $(($1 < $2 ? $1 : $2)); }
 run() { # <name> <mode> <size> <n> <want>
   mkdir "$T/$1" && echo "$5" > "$T/$1/want" && (cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG CONVEYOR_SUITE_AT_ONCE \
     && export LIVE=$T/$1 XDG_CONFIG_HOME=$T/config CONVEYOR_TEST_POOL=$3:$T/pool-$1 CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh \
-      CONVEYOR_SUITE_MODE=$2 ${4:+CONVEYOR_SUITE_AT_ONCE=$4} && timeout 60 bash .conveyor/test-full.sh) > "$T/$1.out" 2>&1
+      CONVEYOR_SUITE_MODE=$2 ${4:+CONVEYOR_SUITE_AT_ONCE=$4} && timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/$1.out" 2>&1
   echo $? > "$T/$1.rc"
 }
 s8=$(slots 8) s3=$(slots 3)

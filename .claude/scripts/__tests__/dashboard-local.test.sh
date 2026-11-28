@@ -14,6 +14,8 @@ PARTSEL=${CONVEYOR_SHELL_TEST_CASE:-}; PARTSEL=${PARTSEL//,/ }; unset CONVEYOR_S
 for p in $PARTSEL; do grep -qxF ") & started $p" "$0" || { echo "unknown part $p" >&2; exit 2; }; done
 # This file's own touch -d and stat -c are GNU calls: on macOS they run Homebrew's, as Conveyor's do (portable.sh).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 . "$(dirname "$0")/../../../conveyor/tests/wait.sh"
 
 SOURCE=$(git rev-parse --show-toplevel)
@@ -122,8 +124,8 @@ run() {
   new_cycle
   env -u CONVEYOR_HOOK_FIRE_LOG -u CODEX_HOME HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" \
     CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" \
-    "$@" timeout 120 bash "$DASH" || rc=$?
-  [ "$rc" -ne 124 ] || fail "HUNG: a collect ran past 120 s (line ${BASH_LINENO[0]})"
+    "$@" timeout "$(loadlimit 120)" bash "$DASH" || rc=$?
+  [ "$rc" -ne 124 ] || fail "HUNG: a collect ran past $(loadlimit 120) s (120 s times the load factor $CASE_LOAD) (line ${BASH_LINENO[0]})"
   [ "$rc" -eq 0 ] || fail "dashboard.sh exited $rc (line ${BASH_LINENO[0]})"
 }
 D=$OUT/data.js
@@ -214,7 +216,7 @@ cp "$SOURCE"/.claude/scripts/{dashboard*.sh,dashboard_limit*.py,dashboard_alerts
 quiet; : > "$T/ssh-calls"
 new_cycle
 env -u CONVEYOR_MAIN -u CONVEYOR_HOOK_FIRE_LOG -u CODEX_HOME HOME="$T/userhome" XDG_CONFIG_HOME="$HF" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux \
-  CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" timeout 120 bash "$MAIN/.claude/scripts/dashboard.sh" 2>"$T/hf.err" \
+  CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 120)" bash "$MAIN/.claude/scripts/dashboard.sh" 2>"$T/hf.err" \
   || fail "a Board whose host file names a checkout on another machine must still collect: $(cat "$T/hf.err")"
 q '.panels.needs.data | .decisionsError == null and (.decisions | map(.id)) == ["q-ship"]' "the decisions come from the ledger the host file names, not the host file's main nor the Board's own checkout"
 grep -qF "bash '/srv/linux-only/conveyor/conveyor.sh' snapshot" "$T/ssh-calls" || fail "the host file's main is the host's checkout, sent over ssh: $(cat "$T/ssh-calls")"
@@ -234,7 +236,7 @@ quiet; run CONVEYOR_DASHBOARD_DIR= XDG_CONFIG_HOME="$T/sd-none"
 [ -s "$MAIN/conveyor/state/dashboard/data.js" ] || fail "with no host file the Board writes data.js to the checkout's conveyor/state/dashboard"
 echo '{' > "$SDH/conveyor/host.json"
 env HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
-  XDG_CONFIG_HOME="$SDH" timeout 120 bash "$DASH" 2>/dev/null && fail "a host file that cannot be read must stop the Board, never fall back to the checkout's folder"
+  XDG_CONFIG_HOME="$SDH" timeout "$(loadlimit 120)" bash "$DASH" 2>/dev/null && fail "a host file that cannot be read must stop the Board, never fall back to the checkout's folder"
 rm -rf "$SDH" "$SD" "$MAIN/conveyor/state"
 ) & started decisions
 
@@ -399,7 +401,7 @@ upd() { rm -f "$OUT/cache/update-fetched"; updkeep; }
 updkeep() {
   : > "$T/systemctl-calls"
   env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$UP" CONVEYOR_WORKSPACES="$WS" \
-    CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" timeout 60 bash "$DASH" --update 2>> "$T/update.log"
+    CONVEYOR_SCRATCH="$SCR" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 60)" bash "$DASH" --update 2>> "$T/update.log"
 }
 uq() { jq -e "$1" "$OUT/update.json" >/dev/null || fail "$2 (jq: $1; update.json: $(cat "$OUT/update.json"))"; }
 # Behind by one commit that changes the page server; an untracked file and a changed file the commit does not touch
@@ -444,7 +446,7 @@ echo doc3 > "$PUSHER/doc.txt"; pg commit -q -am "doc only 3"; pg push -q origin 
 updkeep || fail "--update exited non-zero: $(cat "$T/update.log")"
 [ "$(wc -l < "$T/fetches")" -eq 1 ] && [ "$(git -C "$UP" rev-parse HEAD)" = "$(pg rev-parse HEAD)" ] || fail "a run with no stamp must fetch and move: $(wc -l < "$T/fetches") fetch(es)"
 # The first run wrote the stamp; the test only ages that stamp, so a run that writes none fails here.
-stamped() { at=$(cat "$OUT/cache/update-fetched" 2>/dev/null) && [[ $at =~ ^[0-9]+$ ]] && [ $(($(date +%s) - at)) -lt 30 ]; }
+stamped() { at=$(cat "$OUT/cache/update-fetched" 2>/dev/null) && [[ $at =~ ^[0-9]+$ ]] && [ $(($(date +%s) - at)) -lt "$(loadlimit 30 60)" ]; } # under the 60 s the test ages a stamp by
 stamped || fail "a run that fetches must write the fetch stamp: '$(cat "$OUT/cache/update-fetched" 2>&1)'"
 echo $((at - 60)) > "$OUT/cache/update-fetched"
 here=$(git -C "$UP" rev-parse HEAD)
@@ -676,31 +678,31 @@ env HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$
   CONVEYOR_DASHBOARD_PORT="$port" bash "$DASH" --loop > "$T/loop.log" 2>&1 &
 loop=$!
 stop() { kill "$loop" 2>/dev/null || true; fail "$1"; }
-wait_until 'dcurl -sf -m 1 -o /dev/null "$DU/login" || ! kill -0 "$loop" 2>/dev/null' || :
-dcurl -sf -m 1 -o /dev/null "$DU/login" || stop "the page is not served over https on $lan:$port: $(cat "$T/loop.log")"
+wait_until 'dcurl -sf -m "$(loadlimit 1)" -o /dev/null "$DU/login" || ! kill -0 "$loop" 2>/dev/null' || :
+dcurl -sf -m "$(loadlimit 1)" -o /dev/null "$DU/login" || stop "the page is not served over https on $lan:$port: $(cat "$T/loop.log")"
 [ "$(grep -c "dashboard: certificate $AUTHL/dashboard-tls/cert.pem is empty: making a new one$" "$T/loop.log")" = 1 ] \
   || stop "loop_makes_an_empty_certificate_again: the log must say once that the empty certificate was made again: $(cat "$T/loop.log")"
-[ "$(dcurl -s -m 2 -o /dev/null -w '%{http_code}' "$DU/index.html")" = 302 ] || stop "loop_serves_https_behind_login: the page opened without a login"
-[ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://$lan:$port/index.html")" = 000 ] || stop "loop_serves_https_behind_login: plain http got an answer"
-dcurl -sf -m 5 -c "$AUTHL/jar" -o /dev/null -X POST -H "Origin: $DU" -H 'Content-Type: application/json' \
+[ "$(dcurl -s -m "$(loadlimit 2)" -o /dev/null -w '%{http_code}' "$DU/index.html")" = 302 ] || stop "loop_serves_https_behind_login: the page opened without a login"
+[ "$(curl -s -m "$(loadlimit 2)" -o /dev/null -w '%{http_code}' "http://$lan:$port/index.html")" = 000 ] || stop "loop_serves_https_behind_login: plain http got an answer"
+dcurl -sf -m "$(loadlimit 5)" -c "$AUTHL/jar" -o /dev/null -X POST -H "Origin: $DU" -H 'Content-Type: application/json' \
   --data-binary "{\"user\":\"max\",\"password\":\"$DPW\",\"trust\":false,\"label\":\"\"}" "$DU/login" || stop "the loop's login was refused"
-dcurl -sf -m 5 "$DU/index.html" > "$T/served.html" || stop "the page is not served after the login"
+dcurl -sf -m "$(loadlimit 5)" "$DU/index.html" > "$T/served.html" || stop "the page is not served after the login"
 cmp -s "$OUT/index.html" "$T/served.html" || stop "the served page must be the installed one"
-dcurl -sf -m 5 "$DU/panels/belt.js" > "$T/served-belt.js" || stop "a panel's file is not served from its folder"
+dcurl -sf -m "$(loadlimit 5)" "$DU/panels/belt.js" > "$T/served-belt.js" || stop "a panel's file is not served from its folder"
 # The header's mark is the Conveyor logo (the C path and the card rectangle), and the tab icon is served as SVG.
 grep -qF '<svg class="brand-mark" aria-hidden="true"' "$T/served.html" \
   && grep -qF '<path d="M42.5 20.5A16 16 0 1 0 42.5 43.5"' "$T/served.html" \
   && grep -qF '<rect x="35" y="26.5" width="16" height="11" rx="3"' "$T/served.html" \
   || stop "page_shows_the_logo: the header must hold the Conveyor mark's SVG"
 grep -qF '<link rel="icon" type="image/svg+xml" href="icon.svg">' "$T/served.html" || stop "page_names_its_tab_icon: no SVG icon link"
-dcurl -sf -m 5 -D "$T/icon.head" -o "$T/served-icon.svg" "$DU/icon.svg" || stop "page_names_its_tab_icon: icon.svg is not served"
+dcurl -sf -m "$(loadlimit 5)" -D "$T/icon.head" -o "$T/served-icon.svg" "$DU/icon.svg" || stop "page_names_its_tab_icon: icon.svg is not served"
 grep -qi '^content-type: image/svg+xml' "$T/icon.head" && cmp -s "$MAIN/.claude/dashboard/icon.svg" "$T/served-icon.svg" \
   || stop "page_names_its_tab_icon: icon.svg must be served as image/svg+xml: $(cat "$T/icon.head")"
 # The server starts before the first collect publishes data.js, so wait for that too, while the loop lives.
 wait_until '[ -s "$OUT/data.js" ] || ! kill -0 "$loop" 2>/dev/null' || :
 [ -s "$OUT/data.js" ] || stop "data.js must be served beside the page: the loop ended, or hung, before its first collect: $(cat "$T/loop.log")"
 [ -z "$(find "$OUT" -maxdepth 1 -name '.stream.json.*' | head -n 1)" ] || stop "loop_clears_stream_temps: the temp files an ended feed left are kept: $(ls -A "$OUT")"
-dcurl -sf -m 5 "$DU/data.js" > "$T/served.js" || stop "data.js must be served beside the page"
+dcurl -sf -m "$(loadlimit 5)" "$DU/data.js" > "$T/served.js" || stop "data.js must be served beside the page"
 head -c 14 "$T/served.js" | grep -qF 'window.DASH = ' || stop "the served data.js must assign window.DASH"
 # alive.js is the loop's heartbeat: the page tells a slow cycle (heartbeat fresh, data.js old) from a stopped
 # collector (no heartbeat) by it. The first cycle's end stamps its length.
@@ -722,7 +724,7 @@ cmp -s "$MAIN/.claude/dashboard/app.css" "$OUT/app.css" && cmp -s "$MAIN/.claude
 [ "$(sed -e '1s/^window\.DASH_ALIVE = //' -e '$s/;$//' "$OUT/alive.js" | jq -r .view)" = "$(view_list | (cd "$OUT" && xargs -d '\n' cat) | cksum | cut -d' ' -f1)" ] \
   || stop "heartbeat_stamps_the_page: alive.js must carry the checksum of every installed page file: $(cat "$OUT/alive.js")"
 # The page keeps its layout in the browser: the loop's server takes no layout and writes none.
-[ "$(dcurl -s -m 2 -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -H "Origin: $DU" --data-binary '{"order":["belt"]}' "$DU/layout")" = 501 ] \
+[ "$(dcurl -s -m "$(loadlimit 2)" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -H "Origin: $DU" --data-binary '{"order":["belt"]}' "$DU/layout")" = 501 ] \
   && [ ! -e "$OUT/layout.js" ] || stop "loop_keeps_no_layout: the server took a layout, or a layout file was written: $(ls "$OUT")"
 # On the main checkout the live dashboard service is another `dashboard.sh --loop` of this very script, hours old.
 # A stand-in plays it: only the loop this test started, and its children, must be gone.
@@ -730,12 +732,12 @@ cmp -s "$MAIN/.claude/dashboard/app.css" "$OUT/app.css" && cmp -s "$MAIN/.claude
 kids=$(pgrep -P "$loop" -f -- "$DASH --loop" | tr '\n' ' ')  # the heartbeat subshell, not the cycle's own sleep
 [ -n "$kids" ] || { kill "$loop" "$standin"; fail "the loop has a heartbeat child to watch"; }
 kill "$loop"; wait "$loop" 2>/dev/null || true
-wait_until '! curl -s -m 1 -o /dev/null --cacert "$AUTHL/dashboard-tls/cert.pem" "https://127.0.0.1:$port/login"' \
+wait_until '! curl -s -m "$(loadlimit 1)" -o /dev/null --cacert "$AUTHL/dashboard-tls/cert.pem" "https://127.0.0.1:$port/login"' \
   || { kill "$standin"; fail "the page server must stop with the loop"; }
 # A heartbeat that outlives its loop reads alive forever. A deadline, not a poll count: a slow process list must
-# not wait out the heartbeat's own 15 s sleep.
+# not wait out the heartbeat's own 15 s sleep: 3 s times the load factor, under those 15 s.
 alive_kids() { local p; for p in $kids; do ! kill -0 "$p" 2>/dev/null || ps -o pid=,command= -p "$p"; done; }
-end=$((SECONDS + 3)); while [ -n "$(alive_kids)" ]; do
+end=$((SECONDS + $(loadlimit 3 15))); while [ -n "$(alive_kids)" ]; do
   [ $SECONDS -lt $end ] || { kill "$standin"; fail "loop_check_ignores_another_loop: the heartbeat must stop with the loop: $(alive_kids)"; }; sleep 0.1
 done
 kill -0 "$standin" 2>/dev/null || fail "loop_check_ignores_another_loop: the stand-in for the live service must still be running"

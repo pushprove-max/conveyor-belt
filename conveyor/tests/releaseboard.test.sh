@@ -31,7 +31,7 @@ runsetup() {
 t_relboard() {
   local O RUN out
   runsetup true
-  out=$(timeout 20 bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 bash "$3/conveyor.sh" release-run 1.1.0' _ "$R" "$T/$CASE/cards" "$SRC" 2>&1) || fail "release-run did not start the run and return: $out"
+  out=$(timeout "$(loadlimit 20)" bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 bash "$3/conveyor.sh" release-run 1.1.0' _ "$R" "$T/$CASE/cards" "$SRC" 2>&1) || fail "release-run did not start the run and return: $out"
   relwait "the run did not end released" '.step == "release" and .ended != null'
   jq -e --arg o "$O" '.state == "released" and .sha == $o' "$RUN" > /dev/null || fail "the release was not made from the suite's pass on $O: $(cat "$RUN") $(cat "$T/$CASE/cards/release/run.log")"
   [ -n "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] && grep -q '^release create v1.1.0 ' "$STUB/gh-calls" || fail "no tag v1.1.0 was pushed, or no GitHub release made: $(cat "$STUB/gh-calls")"

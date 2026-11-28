@@ -33,7 +33,7 @@ t_rfrepo() {
   local out
   out=$(rfeng 'MAIN=$(cd "$SRC/.." && pwd -P) PACK=$MAIN/.conveyor/project.json; runnerfiles | paste -sd " " -') \
     || fail "runnerfiles() failed on this repository's pack: $out"
-  [ "$out" = '.claude/scripts/__tests__/dashboard-server.test.sh .conveyor/lint-shell.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/test-changed-map.test.sh .conveyor/test-changed.sh .conveyor/test-full.sh .conveyor/test-lint.sh conveyor/conveyor.sh conveyor/conveyor.test.sh conveyor/foreman/foreman-projects.test.sh conveyor/jq/linkslive.jq conveyor/lib/pick.sh conveyor/unit/unit.sh' ] \
+  [ "$out" = '.claude/scripts/__tests__/dashboard-server.test.sh .conveyor/lint-shell.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/test-changed-map.test.sh .conveyor/test-changed.sh .conveyor/test-full.sh .conveyor/test-lint.sh conveyor/conveyor.sh conveyor/conveyor.test.sh conveyor/foreman/foreman-projects.test.sh conveyor/jq/linkslive.jq conveyor/jq/ranlines.jq conveyor/lib/pick.sh conveyor/unit/unit.sh' ] \
     || fail "this repository's pack (.conveyor/project.json) gave another runner list: $out"
 }
 
@@ -53,9 +53,10 @@ t_rfcommand() {
 # tools/m.mjs it names is none.
 t_rfscript() {
   setup '[]'
-  rffiles ci/run.sh '#!/bin/bash
-X=1 exec timeout 30s node tools/r.mjs tests/x.test.mjs "$@" # tools/c.mjs
-[ -f tools/n.mjs ] && node ./tools/n.mjs' tools/r.mjs x tools/n.mjs 'bash tools/m.mjs' tools/m.mjs x tools/c.mjs x tests/x.test.mjs x
+  local run
+  # fixed limit: a script the runner list reads and never runs; its timeout's duration is a word the list skips
+  run=$'#!/bin/bash\nX=1 exec timeout 30s node tools/r.mjs tests/x.test.mjs "$@" # tools/c.mjs\n[ -f tools/n.mjs ] && node ./tools/n.mjs'
+  rffiles ci/run.sh "$run" tools/r.mjs x tools/n.mjs 'bash tools/m.mjs' tools/m.mjs x tools/c.mjs x tests/x.test.mjs x
   local out
   out=$(rflist 'bash ci/run.sh')
   [ "$out" = 'ci/run.sh tools/n.mjs tools/r.mjs' ] || fail "the command bash ci/run.sh, which runs ci/run.sh, gave another runner list: $out"

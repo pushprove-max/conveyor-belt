@@ -7,6 +7,8 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # This file's own timeout is a GNU call: on macOS it runs Homebrew's, as Conveyor's does (portable.sh).
 . "$HERE/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 . "$HERE/../../../conveyor/tests/wait.sh"
 SRV=$HERE/../dashboard_server.py
 # The server runs on the Board's own virtualenv (conveyor.sh setup fills it), found before HOME is the test's own;
@@ -184,7 +186,7 @@ rm -r "$T/out/vendor"
 # GET /events, the page's live feed. Without a login it is refused; with one it opens with the whole of data.js
 # and then sends, as data.js changes, the one panel that changed; a page that connects again gets the whole again.
 dash 2026-11-10T12:00:00Z '[]'
-got=$(bare -s -o "$M/ev.out" -w '%{http_code}' --max-time 5 "$U/events")
+got=$(bare -s -o "$M/ev.out" -w '%{http_code}' --max-time "$(loadlimit 5)" "$U/events")
 [ "$got" = 401 ] && ! grep -q DASH "$M/ev.out" && ! grep -q 'event:' "$M/ev.out" || fail "events_refused_without_login: answered $got '$(head -c 200 "$M/ev.out")'"
 pass=$((pass + 1))
 # The feed's keep-alive is a day away here, so a change that reaches the page was sent as it came, at whatever pace
@@ -199,9 +201,9 @@ grep -q '^event: panel' "$M/ev1" || fail "events_send_a_change_as_it_comes: $(ca
 [ "$(grep -A1 '^event: panel' "$M/ev1" | sed -n 's/^data: //p' | jq -sc 'map([.id, .part.data.cards[0].card, .updatedAt])')" = '[["belt","c1","2026-11-10T12:00:05Z"]]' ] \
   || fail "events_send_only_the_panel_that_changed: $(cat "$M/ev1")"
 kill "$EV" 2>/dev/null; wait "$EV" 2>/dev/null
-curl -sN --max-time 2 "$U/events" > "$M/ev2" 2>/dev/null || true
+curl -sN --max-time "$(loadlimit 2)" "$U/events" > "$M/ev2" 2>/dev/null || true
 grep -A1 '^event: snapshot' "$M/ev2" | grep -q '"cards":\[{"card":"c1"}\]' || fail "events_reconnect_gets_the_whole_snapshot: $(head -c 400 "$M/ev2")"
-curl -s -D "$M/evh" -o /dev/null --max-time 2 "$U/events" || true
+curl -s -D "$M/evh" -o /dev/null --max-time "$(loadlimit 2)" "$U/events" || true
 grep -qi '^content-type: text/event-stream' "$M/evh" || fail "events_are_server_sent_events: $(cat "$M/evh")"
 kill "$PID"; wait "$PID" 2>/dev/null; serve
 kill "$EV" 2>/dev/null; wait "$EV" 2>/dev/null || true
@@ -558,7 +560,7 @@ for c in pp_session:SameSite=Strict pp_device:SameSite=Lax; do
     pass=$((pass + 1))
   done
 done
-[ "$(command curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/index.html")" = 000 ] || fail "plain_http_gets_no_page: plain HTTP got an answer"
+[ "$(command curl -s -m "$(loadlimit 5)" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/index.html")" = 000 ] || fail "plain_http_gets_no_page: plain HTTP got an answer"
 pass=$((pass + 1))
 # 5 trusted logins at once each keep their device (the store is read, changed and written under one lock).
 restart; N=$(cli devices | wc -l | tr -d ' ')
@@ -1706,7 +1708,7 @@ board=(env -u CODEX_HOME CONVEYOR_MAIN="$C" HOME="$SA/userhome" XDG_CONFIG_HOME=
   CONVEYOR_WORKSPACES="$SA/ws" CONVEYOR_SCRATCH="$SA/scratch" CONVEYOR_DASHBOARD_DIR="$SA/out" CONVEYOR_RULING_LOG="$M/rulings.jsonl"
   CONVEYOR_DASHBOARD_PORT="$PORT")
 board() { "${board[@]}" "$@"; }
-board timeout 120 bash "$R/.claude/scripts/dashboard.sh" 2>"$SA/collect.err" || fail "standalone_board_collects: exited non-zero: $(cat "$SA/collect.err")"
+board timeout "$(loadlimit 120)" bash "$R/.claude/scripts/dashboard.sh" 2>"$SA/collect.err" || fail "standalone_board_collects: exited non-zero: $(cat "$SA/collect.err")"
 sed -e '1s/^window\.DASH = //' -e '$s/;$//' "$SA/out/data.js" \
   | jq -e '.panels.needs.data.decisions | map(.id) == ["d-alone"]' >/dev/null \
   || fail "standalone_board_collects: the open decision is not on the page: $(head -c 600 "$SA/out/data.js")"

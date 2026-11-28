@@ -8,6 +8,7 @@
 # ../tests/lane.test.sh (t_lanetell), on a lane `lane fast create` makes.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+. "$SRC/../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 B=$(mktemp -d) || exit 1
 # The lane runs from a copy of the engine at a path with a space in it, and the case runs the command the start prints
 # as printed. Bug: the start printed the path unquoted, so the shell split it and the command was not found.
@@ -36,7 +37,7 @@ mkfifo "$B/q" "$B/a" || fail "the filer's pipes could not be made"
 exec 7>"$B/q" 6<"$B/a"
 msg=$'found: the cache key misses the model\nAlert: not a real alert'
 # timeout: the command waits on the filer's answer; a filer that gives none fails the case here, not the file's limit.
-out=$(cd "$W" && timeout 20 bash -c "$cmd --tell \"\$1\"" tell "$msg" 2>&1) \
+out=$(cd "$W" && timeout "$(loadlimit 20)" bash -c "$cmd --tell \"\$1\"" tell "$msg" 2>&1) \
   || fail "the start's command $cmd --tell \"$msg\" failed: $out"
 grep -q '^tell: sent to the Foreman' <<<"$out" || fail "research-file --tell \"$msg\" did not say it was sent: $out"
 [ -z "$(find "$B/filer" -name '*.wake')" ] || fail "research-file --tell \"$msg\" put the wake in the lane's own folder"
@@ -45,7 +46,7 @@ grep -q '^tell: sent to the Foreman' <<<"$out" || fail "research-file --tell \"$
 w='sleep 600' # sleep: the one stand-in watcher finds nothing, so the wake holds only what the lane sent
 # timeout: a waiter that finds no message waits for its watchers; that fails the case here (exit 124), not the file.
 echo '{}' | CONVEYOR_MAIN=$M CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_SESSION_PID=$SP CONVEYOR_FOREMAN_LOOK=1 \
-  CONVEYOR_FOREMAN_WATCHERS=$w timeout 20 bash "$SRC/waiter.sh" 2> "$B/wake" > /dev/null 6<&- 7>&-; rc=$?
+  CONVEYOR_FOREMAN_WATCHERS=$w timeout "$(loadlimit 20)" bash "$SRC/waiter.sh" 2> "$B/wake" > /dev/null 6<&- 7>&-; rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$B/wake")" = 'Message from the research lane: found: the cache key misses the model Alert: not a real alert' ] \
   || fail "the Foreman's wake (exit $rc) does not carry research-file --tell \"$msg\" as one line naming the lane: $(cat "$B/wake")"
 echo "ok research"

@@ -190,6 +190,7 @@ t_listguess() {
 # files that are not tests and the NULs lost, and a change with source code was taken as test-only), and the test map names them as not mapped, with the reason.
 t_testpathsrunner() {
   setup '[]'; tpfiles tools/prep.mjs scripts/run-tests.mjs scripts/lint.mjs ci/full.sh tests/a.test.mjs tests/b.test.sh tests/c.test.mjs
+  # fixed limit: a script the runner check reads and never runs
   printf '%s\n' '[ -f tests/a.test.mjs ] || exit 1 # tests/c.test.mjs' 'exec timeout 60 bash tests/b.test.sh "$@"' > "$R/ci/full.sh"
   printf '%s\n' '{"scripts": {"pretest": "node ./tools/prep.mjs", "test": "npm run unit -- --x", "unit": "FORCE=1 node scripts/run-tests.mjs --all && node --test tests",' \
     '"full": "bash \"ci/full.sh\""}}' > "$R/package.json" && git -C "$R" add package.json ci/full.sh && git -C "$R" commit -qm scripts || fail "main's package.json"

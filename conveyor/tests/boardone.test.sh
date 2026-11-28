@@ -58,7 +58,7 @@ t_boardone() {
   st=$(cd "$S" && CONVEYOR_MAIN=$S bash "$X" state-dir) && mkdir -p "$st/foreman" "$T/$CASE/h/.claude/projects/p" \
     && echo 'sess-f 2026-11-16T08:00:00Z' > "$st/foreman/session" && : > "$T/$CASE/h/.claude/projects/p/sess-f.jsonl" || fail "the Foreman mark"
   (cd "$S" && HOME=$T/$CASE/h PATH=$T/$CASE/bin:$PATH CONVEYOR_MAIN=$S CONVEYOR_DASHBOARD_DIR=$T/$CASE/dash \
-    timeout 120 bash "$D/.claude/scripts/dashboard.sh" > "$T/$CASE/dash.out" 2>&1) || fail "the Board's collection failed: $(tail -n 5 "$T/$CASE/dash.out")"
+    timeout "$(loadlimit 120)" bash "$D/.claude/scripts/dashboard.sh" > "$T/$CASE/dash.out" 2>&1) || fail "the Board's collection failed: $(tail -n 5 "$T/$CASE/dash.out")"
   [ ! -e "$T/$CASE/ssh-calls" ] || fail "the Board asked over ssh on one machine: $(cat "$T/$CASE/ssh-calls")"
   sed 's/^[^{]*//; s/;[[:space:]]*$//' "$T/$CASE/dash/data.js" > "$T/$CASE/data.json" || fail "no data.js"
   jq -e '[.panels | to_entries[] | select(.value.error != null or .value.data == null) | .key] == []' "$T/$CASE/data.json" >/dev/null \
@@ -94,7 +94,7 @@ PY
   ) || fail "the page server's or the live feed's read failed: $out"
   [ "$out" = "$want"$'\n'"$want" ] || fail "the page server and the live feed do not read setup's host file as one machine: want $want, got $out"
   # The plugin's fetch (the case's code copy has no hooks/), which snapshots by its own copy of Conveyor.
-  out=$(cd "$S" && timeout 120 bash "$SRC/../hooks/units-fetch.sh" 2>&1) || fail "units-fetch.sh failed: $out"
+  out=$(cd "$S" && timeout "$(loadlimit 120)" bash "$SRC/../hooks/units-fetch.sh" 2>&1) || fail "units-fetch.sh failed: $out"
   grep -qxF "$(printf 'host\t%s\tlocal\t0' "$n")" <<<"$out" || fail "/units did not read this machine: $out"
   jq -e --arg r "$(jq -r '.records[0].repo' "$hf")" -R 'select(startswith($r + "\t")) | sub("^[^\t]*\t"; "") | fromjson
     | (.belt | type == "array") and (.cost | type == "object")' <<<"$out" >/dev/null || fail "/units got no snapshot of setup's record: $out"
@@ -102,7 +102,7 @@ PY
   # Bug caught: doctor's Board check passed a host file whose record gives no snapshot (its main is no checkout), only
   # checking that the engine file exists, and every panel then said it could not read. The check reads every record.
   cp "$hf" "$T/$CASE/host.json" && jq --arg m "$T/$CASE/gone" '.records += [{repo: "gone", main: $m}]' "$T/$CASE/host.json" > "$hf" || fail "host file"
-  out=$(cd "$S" && CONVEYOR_MAIN=$S timeout 120 bash "$D/.claude/scripts/dashboard.sh" --check 2>&1) && fail "the Board's check passed with a record that gives no snapshot: $out"
+  out=$(cd "$S" && CONVEYOR_MAIN=$S timeout "$(loadlimit 120)" bash "$D/.claude/scripts/dashboard.sh" --check 2>&1) && fail "the Board's check passed with a record that gives no snapshot: $out"
   grep -q 'answered, but its Conveyor gave no snapshot' <<<"$out" || fail "the check did not say why the Board cannot read the project: $out"
 
   # Bug caught (#112): a host file the Board cannot read gave every panel "could not read the build machine" and doctor

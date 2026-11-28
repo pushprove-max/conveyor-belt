@@ -48,8 +48,8 @@ t_guardtimeout() {
   local d=$T/$CASE out start=$SECONDS
   mkdir -p "$d/wt"; echo 'exec sleep 30' > "$d/hang.sh"; chmod +x "$d/hang.sh" # sleep: a guard that hangs, ended by its 1 s time-out
   out=$(grcall "$d/wt" 1 "'$d'/hang.sh")
-  [ "$out" = $'conveyor: the guard hang.sh failed to run: it ran past its 1s time-out. The call is refused.\nrc=2' ] && [ $((SECONDS - start)) -lt 10 ] \
-    || fail "a hung guard's refusal does not say it ran past its time-out: $out"
+  [ "$out" = $'conveyor: the guard hang.sh failed to run: it ran past its 1s time-out. The call is refused.\nrc=2' ] && [ $((SECONDS - start)) -lt "$(loadlimit 10 30)" ] \
+    || fail "a hung guard's refusal does not say it ran past its time-out, or came after $((SECONDS - start)) s (limit: 10 s times the load factor $CASE_LOAD, under the guard's 30 s hang): $out"
 }
 
 # Bug: a card session whose guard keeps crashing goes on with every call refused, and its card is not blocked, or is
@@ -73,7 +73,8 @@ EOF
   fx_in 'w=$CARDS/c7-7; cd "$R" && cardsettings "$w.settings" && began c7-7 7 build || { echo "began failed"; exit 1; }
     t=$(session "$w" "Build the issue."); rc=$?; [ $rc = 0 ] || block c7-7 7 "$w" "build: $t"; echo "step: $rc"'
   [ "$(tail -n 1 "$d/run.out")" = "step: 1" ] || fail "the session with a guard that failed twice did not fail: $(cat "$d/run.out")"
-  [ $((SECONDS - start)) -lt 30 ] || fail "the session went on for $((SECONDS - start))s after its guard failed twice"
+  [ $((SECONDS - start)) -lt "$(loadlimit 30 60)" ] \
+    || fail "the session went on for $((SECONDS - start))s after its guard failed twice (limit: 30 s times the load factor $CASE_LOAD, under the session's 60 s)"
   # The failures are read once: a next session of the card starts with none of them.
   [ ! -e "$CARDS/$c.guardfail" ] || fail "the session left its guard failures for the next one: $(cat "$CARDS/$c.guardfail")"
   # The text the session sees on the first refusal names the guard and its error.

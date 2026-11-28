@@ -557,11 +557,13 @@ t_tfedits() {
 t_tfproxy() {
   setup '[]'; tune '.test.command = "bash run-all.sh" | .test.full = "bash .conveyor/test-changed.sh" | .test.pollHelpers = ["wait_until", "poll_for"]'
   mkdir -p "$R/tests"
-  printf '%s\n' '# a whole run of it is what the exit status shows' 'bash tests/plain.test.sh' \
-    'x="$(timeout 30 ./tests/plain.test.sh)" || exit 1' 'CONVEYOR_X=1 bash run-all.sh --quick' \
-    "(cd t && A='a b' \\" '  exec timeout --kill-after=30 60 bash run-all.sh --quick) > out &' \
-    "B=1 C='p q' timeout 9 bash \"\$T/plain.test.sh\" > o" "out=\$(eval \"\$(grep '^\\. \"x' \"f\")\" \\" \
-    '  && node --test t/a.test.js)' 'bash .conveyor/test-changed.sh --file tests/plain.test.sh' > "$R/tests/runs.test.sh"
+  local runs=('# a whole run of it is what the exit status shows' 'bash tests/plain.test.sh'
+    # fixed limit: here and below, the lines of a test file that the proxy check reads and gives back as written
+    'x="$(timeout 30 ./tests/plain.test.sh)" || exit 1' 'CONVEYOR_X=1 bash run-all.sh --quick'
+    "(cd t && A='a b' \\" '  exec timeout --kill-after=30 60 bash run-all.sh --quick) > out &' # fixed limit: as above
+    "B=1 C='p q' timeout 9 bash \"\$T/plain.test.sh\" > o" "out=\$(eval \"\$(grep '^\\. \"x' \"f\")\" \\" # fixed limit: as above
+    '  && node --test t/a.test.js)' 'bash .conveyor/test-changed.sh --file tests/plain.test.sh')
+  printf '%s\n' "${runs[@]}" > "$R/tests/runs.test.sh"
   printf '%s\n' '# wait_until in a comment is no poll' 'start &' "wait_until '[ -e done ]' || fail 'not done' # the server writes done once it is up" \
     'if ! poll_for x; then exit 1; fi' "up() { wait_until \"jq -e '.of // \\\"\\\"' f\" 'cat log'; }" > "$R/tests/polls.test.sh"
   printf '%s\n' 'echo "bash tests/runs.test.sh"' 'cat tests/runs.test.sh' 'wait_until_ready x' 'poll_for() { :; }' \
@@ -570,17 +572,21 @@ t_tfproxy() {
     'bash .conveyor/test-changed.sh --funcs lib/a.sh; ./.conveyor/test-changed.sh --parts t/a.test.sh' > "$R/tests/plain.test.sh"
   git -C "$R" add -A && git -C "$R" commit -qm 'tests' || fail "main's files"
   got=$(tf_in testspart 2026-11-09 | jq -c '[.files[] | select(.file | startswith("tests/")) | {file, proxy}]') || fail "testspart failed: $got"
-  [ "$got" = '[{"file":"tests/plain.test.sh","proxy":[]},'\
+  local want='[{"file":"tests/plain.test.sh","proxy":[]},'\
 '{"file":"tests/polls.test.sh","proxy":[{"line":3,"kind":"polls","text":"wait_until '"'"'[ -e done ]'"'"' || fail '"'"'not done'"'"'","why":"the server writes done once it is up"},'\
 '{"line":4,"kind":"polls","text":"if ! poll_for x; then exit 1; fi","why":null},'\
 '{"line":5,"kind":"polls","text":"up() { wait_until \"jq -e '"'"'.of // \\\"\\\"'"'"' f\" '"'"'cat log'"'"'; }","why":null}]},'\
-'{"file":"tests/runs.test.sh","proxy":[{"line":2,"kind":"runs","text":"bash tests/plain.test.sh","why":"a whole run of it is what the exit status shows"},'\
-'{"line":3,"kind":"runs","text":"x=\"$(timeout 30 ./tests/plain.test.sh)\" || exit 1","why":null},'\
-'{"line":4,"kind":"runs","text":"CONVEYOR_X=1 bash run-all.sh --quick","why":null},'\
-'{"line":6,"kind":"runs","text":"exec timeout --kill-after=30 60 bash run-all.sh --quick) > out &","why":null},'\
-'{"line":7,"kind":"runs","text":"B=1 C='"'"'p q'"'"' timeout 9 bash \"$T/plain.test.sh\" > o","why":null},'\
+'{"file":"tests/runs.test.sh","proxy":[{"line":2,"kind":"runs","text":"bash tests/plain.test.sh","why":"a whole run of it is what the exit status shows"},'
+  # fixed limit: as above, each of the three lines as the check gives it back
+  want+='{"line":3,"kind":"runs","text":"x=\"$(timeout 30 ./tests/plain.test.sh)\" || exit 1","why":null},'\
+'{"line":4,"kind":"runs","text":"CONVEYOR_X=1 bash run-all.sh --quick","why":null},'
+  # fixed limit: as above
+  want+='{"line":6,"kind":"runs","text":"exec timeout --kill-after=30 60 bash run-all.sh --quick) > out &","why":null},'
+  # fixed limit: as above
+  want+='{"line":7,"kind":"runs","text":"B=1 C='"'"'p q'"'"' timeout 9 bash \"$T/plain.test.sh\" > o","why":null},'\
 '{"line":9,"kind":"runs","text":"&& node --test t/a.test.js)","why":null},'\
-'{"line":10,"kind":"runs","text":"bash .conveyor/test-changed.sh --file tests/plain.test.sh","why":null}]}]' ] || fail "the proxy checks: $got"
+'{"line":10,"kind":"runs","text":"bash .conveyor/test-changed.sh --file tests/plain.test.sh","why":null}]}]'
+  [ "$got" = "$want" ] || fail "the proxy checks: $got"
 }
 
 # R131 of #1393. Bug it catches: a test file committed as a link to a file outside the checkout was read by the proxy check

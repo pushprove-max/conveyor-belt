@@ -19,7 +19,7 @@ t_testcountrunner() {
   local d=$T/$CASE
   export XDG_CONFIG_HOME=$d/config
   mkdir -p "$d/log" "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 2, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
-  CONVEYOR_TESTCOUNT_PROBE=1 CONVEYOR_TEST_LOG=$d/log CONVEYOR_SHELL_TEST_CASE='testcountok testcountbad' timeout 120 bash "$SRC/conveyor.test.sh" > "$d/run.out" 2>&1 \
+  CONVEYOR_TESTCOUNT_PROBE=1 CONVEYOR_TEST_LOG=$d/log CONVEYOR_SHELL_TEST_CASE='testcountok testcountbad' timeout "$(loadlimit 120)" bash "$SRC/conveyor.test.sh" > "$d/run.out" 2>&1 \
     && fail "a run with a failing case passed: $(cat "$d/run.out")"
   grep -qx 'TESTRUN cases=2' "$d/run.out" || fail "the runner did not print its case count: $(cat "$d/run.out")"
   [ "$(cd "$d/log/cases" && find . -type f | sort | tr '\n' ' ')" = './failed/testcountbad ./ok/testcountok ' ] \

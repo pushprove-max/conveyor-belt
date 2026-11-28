@@ -22,7 +22,7 @@
 # live run. The case writes such a record while the stop waits (the record that it says stopped is relstopgroup's).
 t_relstop() {
   local O RUN out lock sp
-  runsetup '( env -u CONVEYOR_RELEASE_RUN timeout 60 sleep 60 & echo $! > "$STUB/holder" ); sleep 300 & echo $! > "$STUB/sleeper"; wait' # sleep: stand-in suite processes, which only the stop or the case ends
+  runsetup '( env -u CONVEYOR_RELEASE_RUN timeout '"$(loadlimit 60)"' sleep 60 & echo $! > "$STUB/holder" ); sleep 300 & echo $! > "$STUB/sleeper"; wait' # sleep: stand-in suite processes, which only the stop or the case ends
   lock=$T/$CASE/cards/release/lock
   out=$(loop release-run 1.1.0 2>&1) || fail "release-run did not start the run: $out"
   wait_until '[ -s "$STUB/sleeper" ]' || fail "the suite did not start: $(cat "$T/$CASE/cards/release/run.log" 2>&1)"
@@ -51,7 +51,7 @@ t_relstop() {
 # PATH makes the stop's 10 s wait 1 s: the wait's length is not under test, and the case waited through it whole.
 t_relstopheld() {
   local O RUN out f
-  runsetup '( env -u CONVEYOR_RELEASE_RUN timeout 60 sleep 60 & echo $! > "$STUB/holder" ); sleep 300 & echo $! > "$STUB/sleeper"; wait' # sleep: stand-in suite processes, which only the stop or the case ends
+  runsetup '( env -u CONVEYOR_RELEASE_RUN timeout '"$(loadlimit 60)"' sleep 60 & echo $! > "$STUB/holder" ); sleep 300 & echo $! > "$STUB/sleeper"; wait' # sleep: stand-in suite processes, which only the stop or the case ends
   out=$(loop release-run 1.1.0 2>&1) || fail "release-run did not start the run: $out"
   wait_until '[ -s "$STUB/sleeper" ]' || fail "the suite did not start: $(cat "$T/$CASE/cards/release/run.log" 2>&1)"
   f=$(command -v flock) && printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != -w ] || set -- -w 1 "${@:3}"' "exec $f \"\$@\"" > "$STUB/flock" \
@@ -63,7 +63,7 @@ t_relstopheld() {
 # The suite of relstopgroup and relendleft (a runsetup command), on its first run: a process left out from under the
 # run, as a suite's own timeout leaves one: a process group of its own whose parent has ended, holding the descriptors
 # it inherited (the release lock's too). Its pid is in $STUB/left. The suite then waits (<wait>: sleep 300) or ends.
-RELLEFT='[ -e "$STUB/left" ] || { ( timeout 300 sleep 300 & echo $! > "$STUB/left" ); ' # sleep: the left process, which the run's end must end
+RELLEFT='[ -e "$STUB/left" ] || { ( timeout '"$(loadlimit 300)"' sleep 300 & echo $! > "$STUB/left" ); ' # sleep: the left process, which the run's end must end
 # Bug (#335): Stop ended the tree of the run's pid alone, so the suite's process in a group of its own ran on, kept the
 # release lock, and the next release-prep was refused ("already running") until it was killed by hand.
 t_relstopgroup() {

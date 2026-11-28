@@ -154,7 +154,7 @@ t_slotwholechosen() {
   slotpool 3; mkdir -p "$d"; unset CONVEYOR_TEST_WHOLE CONVEYOR_TEST_TURNWAIT
   wholerun A; wholerun B
   wait_until "[ -e '$d/A.on' ] && [ -e '$d/B.on' ]" || fail "two whole-suite runs did not both get a turn"
-  CONVEYOR_SHELL_TEST_CASE=slothome timeout 120 bash "$SRC/conveyor.test.sh" > "$d/run.out" 2>&1 \
+  CONVEYOR_SHELL_TEST_CASE=slothome timeout "$(loadlimit 120)" bash "$SRC/conveyor.test.sh" > "$d/run.out" 2>&1 \
     || fail "a run of a chosen case did not pass while two whole-suite runs held their turns: $(cat "$d/run.out")"
   grep -qx 'ok slothome' "$d/run.out" || fail "the chosen case did not run: $(cat "$d/run.out")"
   ! grep -q 'whole-suite' "$d/run.out" || fail "a run of a chosen case took a whole-suite turn: $(cat "$d/run.out")"

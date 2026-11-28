@@ -195,7 +195,7 @@ t_bugrunlateownlimit() {
     'sleep 30' > "$d/b.test.sh" # sleep: b.test.sh's cleanup after its `-- ok` line, which the run's limit stops
   # shellcheck disable=SC2016 # expanded by fx_in's eval
   fx_in 'cd "$d" || exit 1
-    CONVEYOR_LOAD_FACTOR=1 CONVEYOR_TEST_LOG=$w.testlog CONVEYOR_TEST_FILELIST=$d/list timeout 60 bash -c "$(filecmd bash files)" > "$d/out" 2>&1 & p=$!
+    CONVEYOR_LOAD_FACTOR=1 CONVEYOR_TEST_LOG=$w.testlog CONVEYOR_TEST_FILELIST=$d/list timeout "$(loadlimit 60)" bash -c "$(filecmd bash files)" > "$d/out" 2>&1 & p=$!
     sleep() { local i=0; while [ ! -e logged ] && [ $((i += 1)) -le 600 ]; do command sleep 0.1; done; SECONDS=100; }
     ( SECONDS=0; TEST_LATE=1 testclock "$p" "$w.turnwait" 20 ); unset -f sleep; wait "$p"; echo "rc=$?"; cat "$w.late" 2>/dev/null'
   [ "$(cat "$T/$CASE/run.out")" = rc=124 ] && [ -e "$d/logged" ] \

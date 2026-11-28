@@ -26,7 +26,7 @@ t_casetimeout() {
   printf '%s\n' '# timeout: 2' 't_fxhang() { sleep 60 & sleep 60; }' > "$s/tests/hang.test.sh" # sleep: the fixture case must outlast its 2 s limit
   printf '%s\n' '# timeout: 60' 't_fxquick() { : > "$CASETIMEOUT_DIR/quick.ran"; }' > "$s/tests/quick.test.sh"
   t0=$(date +%s)
-  CONVEYOR_TEST_LOG=$d/wt.testlog timeout 60 bash "$s/conveyor.test.sh" > "$d/wt.test" 2>&1; rc=$?
+  CONVEYOR_TEST_LOG=$d/wt.testlog timeout "$(loadlimit 60)" bash "$s/conveyor.test.sh" > "$d/wt.test" 2>&1; rc=$?
   took=$(( $(date +%s) - t0 ))
   [ $rc = 1 ] || fail "the run with a case past its limit did not end failed (exit $rc, ${took} s): $(cat "$d/wt.test")"
   lim=$(loadlimit 30 60) # under the hung case's 60 s
@@ -84,17 +84,20 @@ keepstuck() {
 }
 # keepdeadline <dir>: fails unless keepstuck's keeper's guard acted at its deadline, its 1 s limit and 3 s grace from
 # the keeper's end, and the worker ended soon after. The guard's act is from 3.8 s (its wait starts just before that
-# end is noted) and under 4.5 s, whatever the load factor: keepstuck fixes the guard's deadline at 4 s, so a guard
-# that slept 5 s (its notice still naming 4 s, checked apart) acts past 4.9 s on any machine. Only one ps call is
-# between its wait and its act, so 500 ms is room enough; the kills after it are what a busy machine makes slow, so
-# the worker's end has 4 s and 900 ms times the load factor.
+# end is noted) and under 4 s and 500 ms times the load factor, never 4.9 s: keepstuck fixes the guard's deadline at
+# 4 s, so a guard that slept 5 s (its notice still naming 4 s, checked apart) acts past 4.9 s on any machine. Only one
+# ps call is between its wait and its act; the kills after it are what a busy machine makes slow most, so the worker's
+# end has 4 s and 900 ms times the load factor.
 keepdeadline() {
   local from act to ms lim
   from=$(cat "$1/in/end.from" 2>/dev/null) && act=$(cat "$1/in/guard.act" 2>/dev/null) && to=$(cat "$1/in/worker.end" 2>/dev/null) \
     && [ -n "$from" ] && [ -n "$act" ] && [ -n "$to" ] || fail "the keeper's end, the guard's act or the worker's end noted no time: $(cat "$1/report")"
   ms=$(((act - from) / 1000))
-  [ "$ms" -ge 3800 ] && [ "$ms" -lt 4500 ] \
-    || fail "the keeper's guard acted $ms ms after the keeper's end, not at its 4 s deadline (from 3800 ms, under 4500 ms at any load factor): $(cat "$1/report")"
+  # keepstuck fixes the guard's deadline at 4 s at any load factor (above); the room for its act after it, 500 ms,
+  # grows with the load factor, under the 900 ms past which a guard that slept 5 s would pass.
+  lim=$((4000 + $(loadlimit 500 900)))
+  [ "$ms" -ge 3800 ] && [ "$ms" -lt "$lim" ] \
+    || fail "the keeper's guard acted $ms ms after the keeper's end, not at its 4 s deadline (from 3800 ms, under $lim ms: 4 s and 500 ms times the load factor $CASE_LOAD, under 900 ms): $(cat "$1/report")"
   ms=$(((to - from) / 1000)); lim=$(awk -v f="$CASE_LOAD" 'BEGIN { print int(4000 + 900 * f) }')
   [ "$ms" -ge 3800 ] && [ "$ms" -lt "$lim" ] \
     || fail "the worker ended $ms ms after the keeper's end, not at the keeper's 4 s deadline (from 3800 ms, under $lim ms: 4 s and 900 ms times the load factor $CASE_LOAD): $(cat "$1/report")"
@@ -198,7 +201,7 @@ t_caseload() {
   ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/stubs" "$s/tests/"
   printf '%s\n' '# timeout: 2' 't_fxslow() { sleep 3; }' > "$s/tests/slow.test.sh" # sleep: 1.5 times its file's 2 s limit
   printf '%s\n' '# timeout: 2' 't_fxover() { sleep 8; }' > "$s/tests/over.test.sh" # sleep: 4 times its file's 2 s limit
-  CONVEYOR_LOAD_FACTOR=2 timeout 60 bash "$s/conveyor.test.sh" > "$d/out" 2>&1; rc=$?
+  CONVEYOR_LOAD_FACTOR=2 timeout "$(loadlimit 60)" bash "$s/conveyor.test.sh" > "$d/out" 2>&1; rc=$?
   [ $rc = 1 ] || fail "the run with a case 4 times past its limit did not end failed (exit $rc): $(cat "$d/out")"
   grep -qx 'ok fxslow' "$d/out" || fail "the case 1.5 times past its limit failed at a load factor of 2: $(cat "$d/out")"
   grep -qxF "FAIL [fxover]: timed out after 4 s (its file's # timeout: line, 2 s, times the load factor 2); the case and its process group were stopped" "$d/out" \

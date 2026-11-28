@@ -229,7 +229,7 @@ t_controlstop() {
   tune '.tunables.idle = 1 | .tunables.poll = 1'
   # serve ends at its own time limit: each wait below is for what it does, until that is there or serve has ended.
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service
   until [ -e "$STUB/building" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done; [ -e "$STUB/building" ] || fail "serve did not start #40: $(cat "$STUB/serve.out")"
   card=$(st 'select(.issue == 40 and .step == "picked") | .card'); ctl stop >/dev/null
   until [ -z "$(st 'select(.issue == 40) | .card')" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done
@@ -502,7 +502,7 @@ t_controlwake() {
   [ ! -e "$STUB/loop.urg" ] || fail "control hold 4 woke pid $e, which loop.json names with another start time: $(cat "$S/loop.json")"
   jq -cn --argjson p "$e" --arg t "$(p_started "$e")" '{pid: $p, started: $t}' > "$S/loop.json"
   ctl hold 4 >/dev/null || fail "hold 4 was refused"
-  WAIT_CEILING=10 wait_until '[ -s "$STUB/loop.urg" ]' || fail "control hold 4 did not wake the loop loop.json names: $(cat "$S/loop.json")"
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ -s "$STUB/loop.urg" ]' || fail "control hold 4 did not wake the loop loop.json names: $(cat "$S/loop.json")"
   kill "$e" 2>/dev/null; wait "$e" 2>/dev/null; return 0
 }
 # Bug (issue 1333): a release sent the running loop nothing, so a loop asleep on its idle timer (the pack's idle, here

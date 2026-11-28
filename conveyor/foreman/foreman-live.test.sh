@@ -6,6 +6,7 @@
 # a /clear took 12 s to restart the role and the summary said "unavailable: no answer in time"; the snapshot answers in 0.04 s.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+. "$SRC/../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
@@ -39,7 +40,7 @@ t_fast() {
   t0=$SECONDS
   out=$(cd "$M" && bash "$SRC/foreman.sh" live) || fail "the live summary failed: $out"
   sec=$((SECONDS - t0))
-  [ "$sec" -lt 5 ] || fail "the live summary took $sec s: it asked for health or cards, not only the snapshot: $out"
+  [ "$sec" -lt "$(loadlimit 5 30)" ] || fail "the live summary took $sec s (limit: 5 s times the load factor $CASE_LOAD, under the reads' 30 s): it asked for health or cards, not only the snapshot: $out"
   grep -qxF 'Conveyor alpha (snapshot as of 2026-11-21T12:00:00Z): loop running, state running' <<<"$out" \
     || fail "the first line does not give the loop, state and the snapshot's time: $out"
   # The landed card (c6) is off the belt for in flight, as the cards read left it out.

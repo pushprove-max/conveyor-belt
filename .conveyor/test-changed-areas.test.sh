@@ -5,6 +5,8 @@
 # lines; and this checkout's own map check (every engine source file in exactly one area).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -399,13 +401,37 @@ p_cputime() {
   echo 'i=0; while [ $i -lt 100000 ]; do i=$((i + 1)); done' > "$R/tool/busy.test.sh"
   mkdir "$T/clog"; CONVEYOR_TEST_LOG=$T/clog ran > /dev/null
   got=$(awk -F'\t' '$1 == "TESTRUN sec" { printf "%s %s %s|", $2, $3, $4 }' "$T/clog/test-changed.log")
-  awk -F'\t' '$1 == "TESTRUN sec" && $2 == "tool/idle.test.sh" { i = $3 >= 0.6 && $4 <= 0.1 }
-    $1 == "TESTRUN sec" && $2 == "tool/busy.test.sh" { b = $4 >= 0.05 && $4 <= $3 + 0.1 } END { exit !(i && b) }' "$T/clog/test-changed.log" \
-    && ok "the test step's log gives each file's CPU seconds, next to none for one that sleeps" || no "CPU seconds, file clock CPU: '$got': $(cat "$T/out")"
+  cpuok "$T/clog/test-changed.log" \
+    && ok "the test step's log gives each file's CPU seconds, next to none for one that sleeps" \
+    || no "CPU seconds, file clock CPU: '$got' (idle CPU limit $(loadlimit 100) ms: 100 ms times the load factor $CASE_LOAD): $(cat "$T/out")"
+}
+# cpuok <log>: whether the test step's log gives the idle file its 0.6 s of clock and at most 100 ms of CPU, and the
+# busy file CPU seconds of its own, at most its clock and 100 ms: each 100 ms times the load factor (loadlimit).
+cpuok() {
+  awk -F'\t' -v lim="$(loadlimit 100)" '$1 == "TESTRUN sec" && $2 == "tool/idle.test.sh" { i = $3 >= 0.6 && $4 * 1000 <= lim }
+    $1 == "TESTRUN sec" && $2 == "tool/busy.test.sh" { b = $4 >= 0.05 && $4 * 1000 <= $3 * 1000 + lim } END { exit !(i && b) }' "$1"
+}
+# Both CPU limits scale with the run's load factor: at 3 (a busy machine) the idle file's 0.2 CPU s and the busy file's
+# 0.2 CPU s over its clock pass, at 1 each fails by itself (a log with the other row in its limit), so a limit left
+# fixed at any value fails one side. Bug: a fixed 0.1 s failed a file whose code was right on a busy machine, and
+# blocked a card.
+p_cpuload() {
+  printf 'TESTRUN sec\t%s\t%s\t%s\n' tool/idle.test.sh 0.62 0.2 tool/busy.test.sh 0.5 0.7 > "$T/cpu.log"
+  printf 'TESTRUN sec\t%s\t%s\t%s\n' tool/idle.test.sh 0.62 0.2 tool/busy.test.sh 0.5 0.4 > "$T/cpu-idle.log"
+  printf 'TESTRUN sec\t%s\t%s\t%s\n' tool/idle.test.sh 0.62 0.01 tool/busy.test.sh 0.5 0.7 > "$T/cpu-busy.log"
+  (export CONVEYOR_LOAD_FACTOR=3; . "$HERE/tests/loadlimit-helper.sh"; cpuok "$T/cpu.log") \
+    && ok "an idle file's 0.2 CPU s and a busy file's 0.2 CPU s over its clock pass the CPU check at a load factor of 3" \
+    || no "an idle file's 0.2 CPU s or a busy file's 0.2 CPU s over its clock failed the CPU check at a load factor of 3: $(cat "$T/cpu.log")"
+  local f
+  for f in idle busy; do
+    (export CONVEYOR_LOAD_FACTOR=1; . "$HERE/tests/loadlimit-helper.sh"; ! cpuok "$T/cpu-$f.log") \
+      && ok "the $f file's 0.2 CPU s over its limit fails the CPU check at a load factor of 1" \
+      || no "the $f file's 0.2 CPU s over its limit passed the CPU check at a load factor of 1: $(cat "$T/cpu-$f.log")"
+  done
 }
 
 for p in checkout area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy deleted mapadd \
-  mapareas maplinks mapmove mapcore emptyarea casefile caseshared scnew scold enginetime cputime badline union; do part "$p"; done
+  mapareas maplinks mapmove mapcore emptyarea casefile caseshared scnew scold enginetime cputime cpuload badline union; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do
   cat "$T/$p.res"

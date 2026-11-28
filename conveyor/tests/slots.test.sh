@@ -250,7 +250,7 @@ t_slotcaseloop() {
     out=$(teststep "$w" 2>&1) || fail "the card's test step did not pass: $out $(cat "$w.test" 2>&1)"
     [ "$(cat "$STUB/slot" 2>/dev/null)" = case ] || fail "the card's tests did not run on the case's slot ($SLOT_DIR/1), but on: $(cat "$STUB/slot" 2>&1)"
   }
-  env -u CONVEYOR_TEST_POOL D="$d" timeout 120 bash -c 'set -uo pipefail; . "$1/tests/lib.sh"; . "$1/tests/slots.test.sh"; '"$(declare -f t_slotcasehost t_slotcaseprobe)"'
+  env -u CONVEYOR_TEST_POOL D="$d" timeout "$(loadlimit 120)" bash -c 'set -uo pipefail; . "$1/tests/lib.sh"; . "$1/tests/slots.test.sh"; '"$(declare -f t_slotcasehost t_slotcaseprobe)"'
     declare -A CASE_LIMITS=()
     for CASE in slotcasehost slotcaseprobe; do slot_take; run_case > "$D/$CASE.out" 2>&1 & slot_free; wait $!; done' _ "$SRC" > "$d/run.out" 2>&1 \
     || fail "the runner's setup or its cases did not end: $(cat "$d"/*.out 2>&1)"

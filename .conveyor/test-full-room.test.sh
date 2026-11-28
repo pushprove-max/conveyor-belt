@@ -12,6 +12,8 @@
 # In a fourth fixture, the file waits for that run to end, and passes.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -34,7 +36,7 @@ repo() { # <name> <file>...: a scratch repo with the real script and a test file
 suite() { # <name> <share in MB> <env>...: the suite run in that repo, with a host file of its own that gives the share
   mkdir -p "$T/$1.config/conveyor" && echo "{\"testTmpMB\": $2}" > "$T/$1.config/conveyor/host.json"
   (cd "$T/$1" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG && XDG_CONFIG_HOME=$T/$1.config \
-    CONVEYOR_TEST_POOL=3:$T/$1.pool CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh env "${@:3}" timeout 60 bash .conveyor/test-full.sh) > "$T/$1.out" 2>&1
+    CONVEYOR_TEST_POOL=3:$T/$1.pool CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh env "${@:3}" timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/$1.out" 2>&1
   echo $? > "$T/$1.rc"
 }
 space=$(df -Pk "${TMPDIR:-/tmp}" | awk 'NR == 2 { print $NF }')
@@ -60,7 +62,7 @@ printf '#!/usr/bin/env bash\necho "Filesystem 1024-blocks Used Available Capacit
 printf '1024\t/held\t%s\n' "$T/other/f.tmp" > "$T/held.pool/shares/r.other"
 flock "$T/held.pool/shares/r.other" bash -c 'touch "$1"; sleep 2; echo 1048576 > "$2"' _ "$T/held.ready" "$T/held.free" &
 # Polls the process above: the run must start only once that process holds its share's flock.
-i=0; while [ ! -e "$T/held.ready" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+n=$(loadlimit 100); i=0; while [ ! -e "$T/held.ready" ] && [ $i -lt "$n" ]; do sleep 0.1; i=$((i + 1)); done
 suite none 9999999 & suite wait $((free * 2 / 7)) CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=3 &
 suite two1 $((free * 2 / 7)) "CONVEYOR_TEST_POOL=3:$T/two.pool" CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=2 &
 suite two2 $((free * 2 / 7)) "CONVEYOR_TEST_POOL=3:$T/two.pool" CONVEYOR_SUITE_MODE=serial &

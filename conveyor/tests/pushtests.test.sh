@@ -462,7 +462,7 @@ t_pushbatchrun() {
   pushfix false
   loop control rules push=on pushbatch=on pushbatchwhen=3 > /dev/null || fail "control rules push=on pushbatch=on pushbatchwhen=3 failed"
   # loop: only the run's own loop shows that it ends with the push held; timeout stops one that turns for ever.
-  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout 60 bash "$SRC/conveyor.sh" run 2>&1) || rc=$?
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout "$(loadlimit 60)" bash "$SRC/conveyor.sh" run 2>&1) || rc=$?
   [ "$rc" = 1 ] && [[ $out == *"is not pushed: the rule Push after a combined test run holds the push until its run is due (pushbatchwhen)"* ]] \
     || fail "the run with 2 landings and pushbatchwhen 3 did not end, exit 1, saying the rule holds the push (exit $rc): $out"
   [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$base" ] || fail "the run pushed the held landings: $out"
@@ -497,7 +497,7 @@ t_pushtestslanding() {
   # Waits on real processes: a direct check cannot stop the real landing between its ref move and its landed line, nor
   # see the push wait on the lock. The landing's wait has a ceiling of 20 s, reached only when the push reads main with
   # no wait on the lock (the bug); then the landing goes on and the push's checks below fail.
-  ( fx_in 'eval "orig_$(declare -f turnfree)"; turnfree() { touch "$T/$CASE/moved"; WAIT_CEILING=20 wait_until "[ -e \"$T/$CASE/waits\" ]"; orig_turnfree "$@"; }
+  ( fx_in 'eval "orig_$(declare -f turnfree)"; turnfree() { touch "$T/$CASE/moved"; WAIT_CEILING=$(loadlimit 20) wait_until "[ -e \"$T/$CASE/waits\" ]"; orig_turnfree "$@"; }
     locked land c3 3 "$CARDS/c3" "title 3 (#3)"; echo "land: $?"' ) &
   wait_until '[ -e "$T/$CASE/moved" ]' || { wait; fail "locked land c3 3 did not move main: $(cat "$T/$CASE/run.out")"; }
   l3=$(git -C "$R" rev-parse main)
@@ -531,13 +531,13 @@ t_pushtestsmergelanding() {
   # main, nor see that read wait on the lock. c3 is made on main once theirs() has merged (go), as land() takes only a
   # card made on main as it is; the landing's wait has a ceiling of 20 s, reached only when the retry reads main with no
   # wait on the lock (the bug).
-  ( WAIT_CEILING=60 wait_until "[ -e \"$T/$CASE/go\" ]" && git -C "$R" worktree add -q --detach "$CARDS/c3" refs/heads/main \
+  ( WAIT_CEILING=$(loadlimit 60) wait_until "[ -e \"$T/$CASE/go\" ]" && git -C "$R" worktree add -q --detach "$CARDS/c3" refs/heads/main \
       && echo fee > "$CARDS/c3/lib/fee.js" && echo 'exit 1' > "$CARDS/c3/lib/fee.test.js" && git -C "$CARDS/c3" add -A \
       || { echo "the change of card c3 could not be staged" > "$T/$CASE/run.out"; touch "$T/$CASE/moved"; exit 1; }
-    fx_in 'eval "orig_$(declare -f turnfree)"; turnfree() { touch "$T/$CASE/moved"; WAIT_CEILING=20 wait_until "[ -e \"$T/$CASE/waits\" ]"; orig_turnfree "$@"; }
+    fx_in 'eval "orig_$(declare -f turnfree)"; turnfree() { touch "$T/$CASE/moved"; WAIT_CEILING=$(loadlimit 20) wait_until "[ -e \"$T/$CASE/waits\" ]"; orig_turnfree "$@"; }
       locked land c3 3 "$CARDS/c3" "title 3 (#3)"; echo "land: $?"' ) &
   # The lock asks before the merge are not the retry's: waits is made new once theirs() returns.
-  pushnow 'eval "orig_$(declare -f theirs)"; theirs() { orig_theirs "$@" || return; rm -f "$T/$CASE/waits"; touch "$T/$CASE/go"; WAIT_CEILING=60 wait_until "[ -e \"$T/$CASE/moved\" ]"; }
+  pushnow 'eval "orig_$(declare -f theirs)"; theirs() { orig_theirs "$@" || return; rm -f "$T/$CASE/waits"; touch "$T/$CASE/go"; WAIT_CEILING=$(loadlimit 60) wait_until "[ -e \"$T/$CASE/moved\" ]"; }
     flock() { [ "$1" != 9 ] || touch "$T/$CASE/waits"; command flock "$@"; }; push c1 1; checkheld && echo held > "$T/$CASE/held"'
   wait
   [ "$(tail -n 1 "$T/$CASE/run.out")" = "land: 0" ] || fail "locked land c3 3 failed: $(cat "$T/$CASE/run.out" "$T/$CASE/push.out")"

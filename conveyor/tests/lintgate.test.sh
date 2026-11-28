@@ -117,8 +117,8 @@ t_lintgateover() {
     && [ "$(cat "$FXWT/a.txt")" = "$(printf 'one\ntwo')" ] || fail "the run over its limit was no execution error put back: $(cat "$T/$CASE/run.out"; git -C "$FXWT" diff)"
   # Bug: the gate waits for the command to end on its own (sleep 30 ends with exit 0, and the write alone makes rc 2).
   # The command is ended at its limit, and its result says so.
-  [ "$(jq -r .why "$T/$CASE/o")" = 'it ran over its time limit of 1 seconds' ] && [ "$(sed -n 's/^sec=//p' "$T/$CASE/run.out")" -lt 20 ] \
-    || fail "the command was not ended at its time limit: $(cat "$T/$CASE/o" "$T/$CASE/run.out")"
+  [ "$(jq -r .why "$T/$CASE/o")" = 'it ran over its time limit of 1 seconds' ] && [ "$(sed -n 's/^sec=//p' "$T/$CASE/run.out")" -lt "$(loadlimit 20 30)" ] \
+    || fail "the command was not ended at its time limit (limit: 20 s times the load factor $CASE_LOAD, under the command's 30 s): $(cat "$T/$CASE/o" "$T/$CASE/run.out")"
 }
 
 # Bug: a lint command that cannot start, as its test slots cannot be made, leaves no result (its seconds unset, so the

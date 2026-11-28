@@ -60,7 +60,7 @@ t_budgetcasetimes() {
   t_budget_probe() { local i=0; while [ $i -lt 100000 ]; do i=$((i + 1)); done; } # no case of the runner's (no t_ name has a _)
   ( T=$d/in; CASE=budget_probe; run_case ) > /dev/null 2>&1
   [[ $(cat "$d/in/budget_probe.sec" 2>/dev/null) =~ ^[0-9]+$ ]] || fail "run_case did not time its case: $(cat "$d/in/budget_probe.sec" 2>&1)"
-  CASE_CPU=''; case_cpu "$d/in/budget_probe.cpu" && [ "$CASE_CPU" -ge 50 ] && [ "$CASE_CPU" -le $(( $(cat "$d/in/budget_probe.sec") / 1000 + 50 )) ] \
+  CASE_CPU=''; case_cpu "$d/in/budget_probe.cpu" && [ "$CASE_CPU" -ge 50 ] && [ "$CASE_CPU" -le $(( $(cat "$d/in/budget_probe.sec") / 1000 + $(loadlimit 50) )) ] \
     || fail "run_case did not measure its case's CPU: '$CASE_CPU' ms: $(cat "$d/in/budget_probe.cpu" 2>&1)"
   printf 't_one() {\n}\nt_two() {\n}\n' > "$d/x.test.sh"; printf 't_one() {\n}\nt_three() {\n}\n' > "$d/y.test.sh"
   echo 2500000 > "$d/one.sec"; echo 3000000 > "$d/two.sec"; echo 1000000 > "$d/three.sec"

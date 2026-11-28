@@ -18,9 +18,11 @@ printf '%s\n' 'until [ -e "$T/up" ]; do sleep 0.1; done' '( flock 9 && while [ !
   'until [[ -f $T/x ]]; do' '  sleep 1 # sleep: the pause' 'done' 'while ! test -e "$T/y"; do sleep 1; done' \
   'while [ -e "$T/hold" ]; do sleep 0.1; done' 'until mkdir "$T/lock" 2>/dev/null; do sleep 0.05; done' \
   'until grep -qx two "$T/a.txt" > /dev/null 2>&1; do sleep 0.2; done' '( slot_pool && until slot_try; do sleep 0.1; done; : > "$T/slot" ) &' > "$T/bad.sh"
+# fixed limit: text the poll lint reads as a wait with a ceiling, never run
+tw="timeout 20 bash -c 'until [ -e \"\$1\" ]; do sleep 0.05; done' _ \"\$T/up\" || exit 1"
 printf '%s\n' "wait_until '[ -e \"\$T/up\" ]' || fail \"not up\"" '# until [ -e "$T/up" ]; do sleep 0.1; done' \
   'until [ -e "$T/up" ] || ! kill -0 "$pid"; do sleep 0.1; done' 'i=0; until [ -e "$T/up" ]; do [ $((i += 1)) -le 100 ] || exit 1; sleep 0.1; done' \
-  'until [ -e "$T/up" ]; do sleep 0.1; kill -0 "$pid" || exit 1; done' "timeout 20 bash -c 'until [ -e \"\$1\" ]; do sleep 0.05; done' _ \"\$T/up\" || exit 1" \
+  'until [ -e "$T/up" ]; do sleep 0.1; kill -0 "$pid" || exit 1; done' "$tw" \
   "printf '%s\\n' \"\$(wait_fn)\" 'wait_poll [ -e \"\$1\" ]' > \"\$T/session\"" \
   'while :; do sleep 1; done' 'until [ "${EPOCHREALTIME: -6}" -lt 300000 ]; do sleep 0.05; done' 'while [ "$(date +%s)" = "$c" ]; do sleep 0.1; done' \
   'while [ -d "$STUB" ] && [ ! -e "$STUB/go" ]; do sleep 0.1; done' '( slot_pool && eval "$(wait_fn)" && wait_poll slot_try; : > "$T/slot" ) &' > "$T/good.sh"

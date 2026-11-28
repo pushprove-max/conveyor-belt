@@ -6,6 +6,8 @@
 # Bug caught: overrides that priced card steps but never the requests, so "today" stayed at the built-in price.
 set -euo pipefail
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 SOURCE=$(git rev-parse --show-toplevel)
 LIM=$SOURCE/.claude/scripts/dashboard_limit.py
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/dashboard-limit-prices-test.XXXXXX)" && pwd -P)
@@ -89,7 +91,7 @@ printf '{"type":"assistant","requestId":"r1","timestamp":"%s","cwd":"%s","messag
 rc=0
 env -u CONVEYOR_HOOK_FIRE_LOG -u CODEX_HOME TZ=UTC HOME="$H" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" \
   CONVEYOR_CODEX_REVIEW_HOME="$T/empty" CONVEYOR_WORKSPACES="$T/empty" CONVEYOR_SCRATCH="$T/empty" CONVEYOR_DASHBOARD_DIR="$OUT" \
-  timeout 120 bash "$SOURCE/.claude/scripts/dashboard.sh" || rc=$?
+  timeout "$(loadlimit 120)" bash "$SOURCE/.claude/scripts/dashboard.sh" || rc=$?
 [ "$rc" -eq 0 ] || fail "dashboard.sh exited $rc"
 got=$(sed -e '1s/^window\.DASH = //' -e '$s/;$//' "$OUT/data.js" | jq -c '.panels.health.data.limit.today | [.claudeUsd, .requests]')
 [ "$got" = '[2.0,1]' ] || fail "the cost today at the pack's override: $got"

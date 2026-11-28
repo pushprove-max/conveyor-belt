@@ -78,7 +78,7 @@ t_tclock() {
   before=$(cat "$ST/testactions/cards.json")
   exec {lk}>>"$ST/testactions/cards.json.lock"; flock "$lk" || fail "this shell could not take the lock of the record"
   i=0; for cmd in "control hold $TKF" "control release $TKG" "shut $TKF"; do
-    ( timeout 3 env CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" $cmd > "$T/$CASE/lock.$i.out" 2>&1; echo $? > "$T/$CASE/lock.$i.rc" ) &
+    ( timeout "$(loadlimit 3)" env CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" $cmd > "$T/$CASE/lock.$i.out" 2>&1; echo $? > "$T/$CASE/lock.$i.rc" ) &
     pids+=($!); i=$((i + 1))
   done
   wait "${pids[@]}"
@@ -126,9 +126,9 @@ t_tcwake() {
   wait_until '[ -e "$STUB/loop.ready" ]' || fail "the stand-in loop did not start"
   jq -cn --argjson p "$e" --arg t "$(p_started "$e")" '{pid: $p, started: $t}' > "$ST/loop.json"
   loop control hold "$TKF" > /dev/null || fail "control hold $TKF failed"
-  WAIT_CEILING=10 wait_until '[ "$(wc -l < "$STUB/loop.urg" 2>/dev/null)" = 1 ]' || fail "control hold $TKF did not wake the loop loop.json names: $(cat "$ST/loop.json")"
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ "$(wc -l < "$STUB/loop.urg" 2>/dev/null)" = 1 ]' || fail "control hold $TKF did not wake the loop loop.json names: $(cat "$ST/loop.json")"
   loop control release "$TKF" > /dev/null || fail "control release $TKF failed"
-  WAIT_CEILING=10 wait_until '[ "$(wc -l < "$STUB/loop.urg" 2>/dev/null)" = 2 ]' || fail "control release $TKF did not wake the loop loop.json names: $(cat "$ST/loop.json")"
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ "$(wc -l < "$STUB/loop.urg" 2>/dev/null)" = 2 ]' || fail "control release $TKF did not wake the loop loop.json names: $(cat "$ST/loop.json")"
   kill "$e" 2>/dev/null; wait "$e" 2>/dev/null; return 0
 }
 
@@ -158,7 +158,7 @@ t_tcwakeafter() {
     || { exec {lk}>&-; fail "control hold 7 $TKF, run while this shell held the records' lock, did not hold the card, or woke the loop before it saved the hold of #7 (cards: $(tkheld), the stand-in's log: $(cat "$STUB/loop.sig"), output: $(cat "$d/hold.out"))"; }
   exec {lk}>&-
   wait_until "[ -s '$d/hold.rc' ]" && [ "$(cat "$d/hold.rc")" = 0 ] || fail "control hold 7 $TKF did not end with 0 once the lock was let go: $(cat "$d/hold.out")"
-  WAIT_CEILING=10 wait_until 'grep -qxF "urg [7]" "$STUB/loop.sig"' || fail "control hold 7 $TKF did not wake the loop with #7 held: $(cat "$STUB/loop.sig")"
+  WAIT_CEILING=$(loadlimit 10) wait_until 'grep -qxF "urg [7]" "$STUB/loop.sig"' || fail "control hold 7 $TKF did not wake the loop with #7 held: $(cat "$STUB/loop.sig")"
   kill "$e" 2>/dev/null; wait "$e" 2>/dev/null; return 0
 }
 

@@ -24,7 +24,7 @@ sleep 60 & echo $! > "$STUB/sleeper"; : > "$STUB/reviewing"; wait # sleep: the r
 EOF
   tune '.tunables.idle = 1 | .tunables.poll = 1'
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's session
   until [ -e "$STUB/reviewing" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done;[ -e "$STUB/reviewing" ] || fail "serve did not start the review: $(cat "$STUB/serve.out")"
   card=$(st 'select(.step == "picked") | .card'); loop control stop >/dev/null
   until [ -n "$(jq -r --arg c "$card" 'select(.card == $c and .step == "review") | .card' "$S/retried.jsonl" 2>/dev/null)" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done
@@ -51,7 +51,7 @@ sleep 60 & echo $! > "$STUB/sleeper"; : > "$STUB/reviewing"; wait # sleep: the r
 EOF
   chmod +x "$STUB/opencode"
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's session
   until [ -e "$STUB/reviewing" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done; [ -e "$STUB/reviewing" ] || fail "serve did not start the review: $(cat "$STUB/serve.out")"
   card=$(st 'select(.step == "picked") | .card'); loop control stop >/dev/null
   until [ -n "$(jq -r --arg c "$card" 'select(.card == $c and .step == "review") | .card' "$S/retried.jsonl" 2>/dev/null)" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done
@@ -73,7 +73,7 @@ sleep 60 & echo $! > "$STUB/sleeper"; : > "$STUB/reviewing"; wait # sleep: the r
 EOF
   tune '.tunables.idle = 1 | .tunables.poll = 1'
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's session
   until [ -e "$STUB/reviewing" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done;[ -e "$STUB/reviewing" ] || fail "serve did not run the review again: $(cat "$STUB/serve.out")"
   card=$(st 'select(.step == "picked") | .card'); loop control stop >/dev/null
   until [ -n "$(jq -r --arg c "$card" 'select(.card == $c and .step == "review") | .card' "$S/retried.jsonl" 2>/dev/null)" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done
@@ -91,7 +91,7 @@ t_metricsstoppause() {
   printf '%s\n' "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":60,\"output_tokens\":7}}'" 'exit 3' > "$STUB/review-cmd"
   tune '.tunables.idle = 1 | .tunables.poll = 1 | .tunables.reviewPause = 60'
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout 120 bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT
+    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's session
   until compgen -G "$T/$CASE/cards/*.firsttry" >/dev/null || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done
   compgen -G "$T/$CASE/cards/*.firsttry" >/dev/null || fail "serve did not pause before the review ran again: $(cat "$STUB/serve.out")"
   card=$(st 'select(.step == "picked") | .card')

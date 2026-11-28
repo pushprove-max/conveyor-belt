@@ -7,6 +7,8 @@
 # its estimate refused it, or that holds the answer until the judge calls end.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 PY=$XDG_DATA_HOME/conveyor/board-venv/bin/python3
 "$PY" -c 'import pyotp, segno, cryptography' || { echo "FAIL: the Board's virtualenv $PY lacks its packages: run conveyor.sh setup" >&2; exit 1; }
@@ -23,7 +25,8 @@ EOF
 # sent through the handler.
 mkdir -p "$D/config/conveyor" "$D/auth" "$D/out" && echo page > "$D/out/index.html" \
   && jq -n --arg m "$D/m" '{records: [{repo: "proj", main: $m}]}' > "$D/config/conveyor/host.json" || exit 1
-STUBD=$D CONVEYOR_DASHBOARD_AUTH=$D/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$D/rulings.jsonl CONVEYOR_MAIN=$D/m \
+# LIMIT30 and LIMIT100: the waits of the cases below (30 s, 100 polls), each times the run's load factor.
+LIMIT30=$(loadlimit 30) LIMIT100=$(loadlimit 100) STUBD=$D CONVEYOR_DASHBOARD_AUTH=$D/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$D/rulings.jsonl CONVEYOR_MAIN=$D/m \
   XDG_CONFIG_HOME=$D/config HOME=$D "$PY" -I - "$HERE/.." "$D" <<'EOF'
 import functools, http.client, json, os, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
@@ -57,7 +60,7 @@ def run(args):
     except OSError:
         pass
     t = time.time()
-    r = subprocess.run(['bash', '-c', ds.control_script('replay', args, d + '/m', '2026-11-19', d + '/m', 'u')], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(['bash', '-c', ds.control_script('replay', args, d + '/m', '2026-11-19', d + '/m', 'u')], capture_output=True, text=True, timeout=int(os.environ['LIMIT30']))
     return r, time.time() - t
 
 
@@ -77,9 +80,10 @@ time.sleep(0.5)
 check('a_refused_estimate_starts_no_run', r.returncode != 0 and 'm9 is not one of the models' in r.stderr and calls() == ['pick replay judge m9 --estimate'], (r, calls()))
 os.unlink(os.path.join(d, 'refuse'))
 r, sec = run(['claude-haiku-5-5', '--last', '5'])
+# fixed limit: the stub run's own 3 s sleep, which an answer that waited for the run takes; no scaled limit fits under it
 check('a_run_answers_before_it_ends', r.returncode == 0 and 'replay started' in r.stdout and sec < 3 and 'ended' not in calls(), (r, sec, calls()))
 # The run goes on in the background after the answer: only waiting for its end shows that it was started at all.
-for _ in range(100):
+for _ in range(int(os.environ['LIMIT100'])):
     if 'ended' in calls():
         break
     time.sleep(0.1)
@@ -94,7 +98,7 @@ threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.02}, daemo
 
 
 def post(args):
-    c = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=30)
+    c = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=int(os.environ['LIMIT30']))
     c.request('POST', '/control', body=json.dumps({'action': 'replay', 'args': args, 'repo': 'proj'}),
               headers={'Host': 'localhost:%d' % srv.server_address[1], 'Origin': 'https://localhost:%d' % srv.server_address[1], 'Content-Type': 'application/json'})
     r = c.getresponse()

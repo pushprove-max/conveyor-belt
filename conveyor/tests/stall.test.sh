@@ -62,9 +62,10 @@ t_stalltwice() {
   [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ ! -e "$STUB/reviews" ] || fail "the build did not run twice, then stop: $(wc -l < "$STUB/sessions") sessions"
   st 'select(.step == "blocked") | .reason' | grep -qE '^build: stalled twice at build: no progress since 20[0-9-]+T[0-9:]+Z$' \
     || fail "the blocked reason: $(st 'select(.step == "blocked") | .reason')"
-  [ "$(jq -s '(map(select(.step == "start" and .of == "build"))[0].time | fromdate) as $b
-      | (map(select(.step == "blocked"))[0].time | fromdate) - $b < 11' "$ST/cards.jsonl")" = true ] \
-    || fail "a try was not ended stuck seconds after its last progress, a file changed while it talked: $(st 'select(.step == "start" or .step == "blocked") | "\(.step) \(.time) \(.reason)"' | tr '\n' ,)"
+  # The two tries of 3 s and their ends in 11 s, times the load factor: a try that was never ended runs its 60 s.
+  [ "$(jq -s --argjson lim "$(loadlimit 11)" '(map(select(.step == "start" and .of == "build"))[0].time | fromdate) as $b
+      | (map(select(.step == "blocked"))[0].time | fromdate) - $b < $lim' "$ST/cards.jsonl")" = true ] \
+    || fail "a try was not ended stuck seconds after its last progress (limit $(loadlimit 11) s: 11 s times the load factor $CASE_LOAD), a file changed while it talked: $(st 'select(.step == "start" or .step == "blocked") | "\(.step) \(.time) \(.reason)"' | tr '\n' ,)"
   [ "$(st 'select(.step == "blocked") | [.stalls, .kept, .spent.step] | tostring')" = "[2,\"kept/$c\",\"build\"]" ] \
     || fail "the blocked line does not count both stalls or name the kept work: $(st 'select(.step == "blocked")')"
   grep -qx '+kept' "$ST/kept/$c/$c.patch" || fail "the stalled build's work was not kept: $(cat "$ST/kept/$c/$c.patch" 2>/dev/null)"
@@ -161,6 +162,7 @@ t_stallreaped() {
     LIVE=5 STUCK=600; (exit 7) & p=$!
     while kill -0 "$p" 2>/dev/null; do command sleep 0.05; done # sleep: until this shell has reaped the step
     s=$SECONDS; watch "$p" "$W.out" "$W.live" build; echo "rc $? took $((SECONDS - s))" ) 2>&1 )
+  # fixed limit: under the 5 s LIVE timer, which a watch() that missed the step's end waits out; no scaled limit fits under it
   [[ $out =~ ^rc\ 7\ took\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -lt 4 ] \
     || fail "watch() of a step that ended with 7 before its timer began, under bash 5.2's wait -n, did not return 7 at once with nothing on stderr: $out"
 }
@@ -171,7 +173,7 @@ t_stallreaped() {
 t_stallleft() {
   local bg
   setup '[]'; fx_wt : b.txt one
-  echo 'timeout 60 sleep 31 > /dev/null 2>&1 & echo $! > "$STUB/bg"; echo two >> a.txt' > "$STUB/build" # sleep: a test the build leaves running
+  echo 'timeout '"$(loadlimit 60)"' sleep 31 > /dev/null 2>&1 & echo $! > "$STUB/bg"; echo two >> a.txt' > "$STUB/build" # sleep: a test the build leaves running
   CONVEYOR_CARDRUN=c7 fx_in 'cd "$R" && session "$FXWT" "Build the issue."; echo "rc=$?"'
   bg=$(cat "$STUB/bg" 2>/dev/null)
   [ -n "$bg" ] && grep -qx 'rc=0' "$T/$CASE/run.out" || fail "the build that starts a background test did not run and end well: $(cat "$T/$CASE/run.out")"
@@ -316,7 +318,7 @@ f=$CODEX_HOME/sessions/2026/01/01/rollout-2026-01-01T00-00-00-0aa1-b2.jsonl
 echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5,"cached_input_tokens":0,"output_tokens":0}}}}' > "$f"
 for i in $(seq 30); do printf x >> "$f"; sleep 0.5; done # sleep: the pause between two bytes of a line cut short, ended by watch()
 EOF
-  [ "$TOOK" -lt 10 ] && [ "$RC" != 0 ] || fail "a review whose session file grew by part of a line was not ended after stuck seconds: watch() returned $RC after $TOOK s"
+  [ "$TOOK" -lt "$(loadlimit 10 15)" ] && [ "$RC" != 0 ] || fail "a review whose session file grew by part of a line was not ended after stuck seconds: watch() returned $RC after $TOOK s"
   jq -en --arg t "$(cat "$W.stalled" 2>/dev/null)" '$t | fromdate > 0' > /dev/null 2>&1 || fail "the ended review left no time in its .stalled file: $(cat "$W.stalled" 2>/dev/null)"
 }
 

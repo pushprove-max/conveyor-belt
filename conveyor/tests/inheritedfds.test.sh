@@ -59,6 +59,7 @@ t_fdsrelease() {
   trap 'kill $(cat "$STUB/left" 2>/dev/null) 2>/dev/null' EXIT
   holdfds
   SECONDS=0; out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  # fixed limit: the left process's own 60 s, which a release-prep that waited for it takes; no scaled limit fits under it
   [ "$SECONDS" -lt 60 ] || fail "release-prep ended only once the process its suite left had"
   # release-prep's passing status: release takes it, so it runs no suite and needs no slot.
   echo '[{"context":"conveyor/release-suite","state":"success"}]' > "$STUB/statuses"

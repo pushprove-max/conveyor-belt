@@ -11,6 +11,8 @@
 set -euo pipefail
 # date -d is GNU's: on macOS it runs Homebrew's, as Conveyor's does (portable.sh).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 SOURCE=$(git rev-parse --show-toplevel)
 LIM=$SOURCE/.claude/scripts/dashboard_limit.py
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/dashboard-limit-wait-test.XXXXXX)" && pwd -P)
@@ -32,11 +34,11 @@ asks() { wc -l < "$T/asked" | tr -d ' '; }
 collect() {
   env -u CONVEYOR_HOOK_FIRE_LOG -u CODEX_HOME HOME="$H" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$T/empty" \
     CONVEYOR_SCRATCH="$T/empty" CONVEYOR_DASHBOARD_DIR="$OUT" CONVEYOR_CODEX_REVIEW_HOME="$T/codex-review" \
-    timeout 100 bash "$SOURCE/.claude/scripts/dashboard.sh" || fail "dashboard.sh failed (line ${BASH_LINENO[0]})"
+    timeout "$(loadlimit 100)" bash "$SOURCE/.claude/scripts/dashboard.sh" || fail "dashboard.sh failed (line ${BASH_LINENO[0]})"
 }
 watch() {
   HOME=$H CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN=$MAIN CONVEYOR_FOREMAN_DIR=$T/fm \
-    timeout 60 bash "$SOURCE/conveyor/foreman/watch-limit.sh" --once 2>/dev/null || :
+    timeout "$(loadlimit 60)" bash "$SOURCE/conveyor/foreman/watch-limit.sh" --once 2>/dev/null || :
 }
 NAME=account-$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:8])' "$H/.claude").json
 ACCT=$H/.cache/conveyor/accounts/$NAME

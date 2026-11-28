@@ -122,7 +122,7 @@ t_failfastcases() {
 ${n}fxbad() { echo 'FAIL [fxbad]: broken'; return 1; }
 ${n}fxlate() { : > '$d/late'; }" # sleep: fxslow runs past the stop, unless the runner ends it
   echo "{\"testSlots\": 2, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture's pool of two"
-  CONVEYOR_TEST_FAILFAST=1 CONVEYOR_SHELL_TEST_CASE='fxslow fxbad fxlate' timeout 60 bash "$d/src/conveyor.test.sh" > "$d/run" 2>&1; rc=$?
+  CONVEYOR_TEST_FAILFAST=1 CONVEYOR_SHELL_TEST_CASE='fxslow fxbad fxlate' timeout "$(loadlimit 60)" bash "$d/src/conveyor.test.sh" > "$d/run" 2>&1; rc=$?
   [ "$rc" = 1 ] && grep -q '^FAIL \[fxbad\]: broken$' "$d/run" || fail "the run with fxbad failing did not fail naming it (exit $rc): $(cat "$d/run")"
   [ ! -e "$d/late" ] || fail "the runner started fxlate after fxbad failed: $(cat "$d/run")"
   [ ! -e "$d/slow" ] && ! grep -qx 'ok fxslow' "$d/run" || fail "the runner let fxslow run on after fxbad failed: $(cat "$d/run")"
@@ -168,7 +168,7 @@ t_failfastfileslot() {
   sidewt 2
   # sleep: s.test.sh runs past the stop, unless the run ends it; a.test.sh waits for the claim, then fails
   printf '%s\n' "i=0; while [ \$i -lt $(loadlimit 300) ]; do i=\$((i + 1)); sleep 0.05; done; : > '$d/slow'; echo 'ok slow'" > "$w/s.test.sh"
-  printf '%s\n' ": > '$d/a-start'; i=0; while [ ! -e '$d/claimed' ] && [ \$i -lt 400 ]; do i=\$((i + 1)); sleep 0.05; done" \
+  printf '%s\n' ": > '$d/a-start'; i=0; while [ ! -e '$d/claimed' ] && [ \$i -lt $(loadlimit 400) ]; do i=\$((i + 1)); sleep 0.05; done" \
     "echo 'FAIL [bad]: broken'; exit 1" > "$w/a.test.sh"
   printf '%s\n' ": > '$d/late'; echo 'ok late'" > "$w/l.test.sh"
   ( SIDEFAST=1 SIDELIMIT=40 siderun s.test.sh a.test.sh l.test.sh > "$d/out" 2>&1; echo $? > "$d/rc" ) &
@@ -188,10 +188,10 @@ t_failfastslot() {
   local d=$T/$CASE n=t_
   # sleep: fxslow runs past the stop, unless the runner ends it; fxbad waits for the claim, then fails
   fxengine "$d" "${n}fxslow() { local i=0; while [ \$i -lt $(loadlimit 300) ]; do i=\$((i + 1)); sleep 0.05; done; : > '$d/slow'; }
-${n}fxbad() { local i=0; : > '$d/bad-start'; while [ ! -e '$d/claimed' ] && [ \$i -lt 400 ]; do i=\$((i + 1)); sleep 0.05; done; echo 'FAIL [fxbad]: broken'; return 1; }
+${n}fxbad() { local i=0; : > '$d/bad-start'; while [ ! -e '$d/claimed' ] && [ \$i -lt $(loadlimit 400) ]; do i=\$((i + 1)); sleep 0.05; done; echo 'FAIL [fxbad]: broken'; return 1; }
 ${n}fxlate() { : > '$d/late'; }"
   echo "{\"testSlots\": 2, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture's pool of two"
-  ( CONVEYOR_TEST_FAILFAST=1 CONVEYOR_SHELL_TEST_CASE='fxslow fxbad fxlate' timeout 60 bash "$d/src/conveyor.test.sh" > "$d/run" 2>&1; echo $? > "$d/rc" ) &
+  ( CONVEYOR_TEST_FAILFAST=1 CONVEYOR_SHELL_TEST_CASE='fxslow fxbad fxlate' timeout "$(loadlimit 60)" bash "$d/src/conveyor.test.sh" > "$d/run" 2>&1; echo $? > "$d/rc" ) &
   wait_until "[ -e '$d/bad-start' ]" || fail "fxbad did not start: $(cat "$d/run")"
   ffclaim "$d/slots"; : > "$d/claimed"
   wait_until "[ -s '$d/rc' ]"; ffunclaim; wait
@@ -210,7 +210,7 @@ t_failfasttimeout() {
   local d=$T/$CASE w=$T/$CASE/wt rc
   sidewt 2
   # a.test.sh first waits for b.test.sh to begin, so both are begun when its limit stops it
-  printf '%s\n' '# timeout: 5' "i=0; while [ ! -e '$d/b-start' ] && [ \$i -lt 400 ]; do i=\$((i + 1)); sleep 0.05; done; sleep 120" > "$w/a.test.sh" # sleep: a.test.sh runs past its limit
+  printf '%s\n' '# timeout: 5' "i=0; while [ ! -e '$d/b-start' ] && [ \$i -lt $(loadlimit 400) ]; do i=\$((i + 1)); sleep 0.05; done; sleep 120" > "$w/a.test.sh" # sleep: a.test.sh runs past its limit
   printf '%s\n' 'echo "== b.test.sh" >> "$CONVEYOR_TEST_LOG/test-changed.log"' ": > '$d/b-start'; sleep 120" > "$w/b.test.sh" # sleep: b.test.sh runs on until the stop ends it
   SIDEFAST=1 SIDELIMIT=60 siderun a.test.sh b.test.sh > "$d/out" 2>&1; rc=$?
   [ "$rc" = 124 ] && grep -q '^== b.test.sh$' "$w.test" || fail "the run with a.test.sh past its limit and b.test.sh begun did not end as timed out (exit $rc): $(cat "$d/out" "$w.test")"

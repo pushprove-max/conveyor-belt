@@ -8,6 +8,11 @@
 # file; a list written before (naming the runner) or a flaky case kept off under its case file is no longer read.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
+# The stub runner's wait for the other file's run, worked out here: a runner that sourced test-share.sh itself would
+# name it among the files its run read (TESTRUN reads), which the log checks below do not expect.
+export MEETLIMIT; MEETLIMIT=$(loadlimit 20)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -32,7 +37,7 @@ d=$(dirname "$0")/..; f=${CONVEYOR_TEST_FILE##*/}
 echo "$CONVEYOR_TEST_FILE:${CONVEYOR_SHELL_TEST_CASE:-ALL}:${CONVEYOR_TEST_SLOT:+slot}" >> "$d/ran"
 if [ -e "$d/meet" ]; then
   : > "$d/started-$f"; o=a.test.sh; [ "$f" != a.test.sh ] || o=b.test.sh
-  timeout 20 bash -c 'until [ -e "$1" ]; do sleep 0.05; done' _ "$d/started-$o" || { echo "FAIL [$f]: ran alone"; exit 1; }
+  timeout "$MEETLIMIT" bash -c 'until [ -e "$1" ]; do sleep 0.05; done' _ "$d/started-$o" || { echo "FAIL [$f]: ran alone"; exit 1; }
 fi
 for c in $CONVEYOR_SHELL_TEST_CASE; do echo "ok $c"; done
 [ ! -e "$d/hang" ] || { echo "$TMPDIR" > "$d/hung"; exec sleep 30; } # sleep: a stand-in run, which the step is told to end in

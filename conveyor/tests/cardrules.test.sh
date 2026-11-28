@@ -142,6 +142,7 @@ t_longwait() {
   [ -s "$STUB/brief" ] || fail "the build session was not given a brief"
   h=$(tr '\n' ' ' < "$STUB/brief")
   grep -qF 'Never wait on one command for more than 4 minutes.' <<<"$h" || fail "the header has no four-minute rule: $h"
+  # fixed limit: the brief's own text, which the case looks for word for word
   b='rm -f /tmp/<name>.rc; (timeout 600 <command> > /tmp/<name>.out 2>&1; echo $? > /tmp/<name>.rc) &'
   grep -qF "\`$b\`" <<<"$h" \
     || fail "the header does not show the background run with its output file and its exit-status file: $h"
@@ -161,12 +162,13 @@ t_longwait() {
   n=$(sed -n 's/.*-lt \([0-9]*\) \].*/\1/p' <<<"$w"); s=$(sed -n 's/.*sleep \([0-9]*\);.*/\1/p' <<<"$w")
   [ -n "$n" ] && [ -n "$s" ] && [ $((n * s)) -le 240 ] || fail "the wait does not end within four minutes: $w"
   echo 0 > "$T/$CASE.rc"
-  timeout 5 bash -c "${w//\/tmp\/<name>/$T/$CASE}" || fail "the wait does not end at once when the exit-status file is there: $w"
+  timeout "$(loadlimit 5)" bash -c "${w//\/tmp\/<name>/$T/$CASE}" || fail "the wait does not end at once when the exit-status file is there: $w"
   # A status file an earlier run left is not read as this run's: started as shown over an old 0, a run still going
   # leaves no exit-status file, and the wait does not end before it does.
   b=${b//<command>/sleep 6} # sleep: a stand-in run still going while the wait is checked; the test never waits for it
   # Half a second is enough: the wait looks at once and then sleeps $s seconds, at least one, before it looks again.
   [ "$s" -ge 1 ] || fail "the wait sleeps under a second between looks: $w"
+  # fixed limit: a lower bound (the wait must still run when it ends), under the wait's first pause of $s seconds
   timeout 0.5 bash -c "${b//\/tmp\/<name>/$T/$CASE} ${w//\/tmp\/<name>/$T/$CASE}" && fail "the wait read an earlier run's status: $b $w"
   [ ! -e "$T/$CASE.rc" ] || fail "an earlier run's status file is still there while the run goes on: $b"
 }
