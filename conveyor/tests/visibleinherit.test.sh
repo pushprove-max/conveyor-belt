@@ -72,6 +72,28 @@ t_inheritfixonly() {
   [ "$(st 'select(.issue == 100101 and .step == "landed") | [.sha, .yesFrom] | tojson')" = "[\"$(git -C "$R" rev-parse HEAD)\",7]" ] \
     || fail "after a review of the fix alone with USER-VISIBLE: no, a follow-up whose first review said INHERITED: part did not land on the yes of #7: $(steps 100101)"
 }
+# Bug: a review of the fix alone reads only the fix, but its INHERITED: part replaced the last review's beyond (guests
+# see the Pay button too), so the yes check (visgate()) landed #100101's whole change, guest button and all, on the yes
+# of #7. fixvisible() and visgate() are called on the fix review's file as card() calls them after such a review: with
+# the last review's beyond the card stops for the owner; with its part (the fix review cannot narrow it) it lands.
+t_inheritfixbeyond() {
+  inheritstart
+  printf '%s\n' 'INHERITED: part' 'USER-VISIBLE: yes: admins see a new caption' 'VERDICT: GO' > "$STUB/review.fix"
+  fx_in 'cd "$R" || exit 3; n=100101 c=c9 wt=$CARDS/c9 ph="" pf=""
+    git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && (cd "$wt" && echo two >> a.txt && mkdir -p web && echo pay >> web/pay.ts && git add -A) || exit 3
+    issue=$(gh issue view "$n" --json number,title,body,labels,milestone) || exit 3
+    vrule=on seen=none nyes=0 sect="" ybase="" heldto="" vmode="" yfile=""; visplan; inh=$(inherit "$issue"); [ -n "$inh" ] || exit 3
+    for pinh in "beyond: guests see the Pay button too" part; do
+      cp "$STUB/review.fix" "$wt.review" && vis=$(visible "$wt.review" "$vmode") && yesfrom="" err="" || exit 3
+      vis=$(fixvisible "$wt.review" "$vis" "yes: guests and admins see a Pay button" "$pinh") || exit 4
+      visgate >/dev/null; jq -cn --arg p "$pinh" --arg rc $? --arg e "$err" --arg y "$yesfrom" --arg i "$(inheritance "$wt.review")" "{last: \$p, inherited: \$i, rc: \$rc, err: \$e, yesfrom: \$y}"
+    done > "$T/$CASE/gate"'
+  [ "$RC" = 0 ] || fail "fixvisible() and the yes check could not be called on #100101 (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -sc '.[0]' "$T/$CASE/gate")" = "$(jq -cn --arg e "${Y}admins see a new caption (it goes beyond the yes of #7: guests see the Pay button too)" '{last: "beyond: guests see the Pay button too", inherited: "beyond: guests see the Pay button too", rc: "1", err: $e, yesfrom: ""}')" ] \
+    || fail "after the last review's INHERITED: beyond, a fix review's INHERITED: part landed the change on #7's yes: $(cat "$T/$CASE/gate")"
+  [ "$(jq -sc '.[1]' "$T/$CASE/gate")" = '{"last":"part","inherited":"part","rc":"0","err":"","yesfrom":"7"}' ] \
+    || fail "after the last review's INHERITED: part, a fix review's INHERITED: part did not land on #7's yes: $(cat "$T/$CASE/gate")"
+}
 # The follow-up of a follow-up, as it stops and is retried: from #100101 landed, as the case above leaves it (its
 # landed line; its change on main is not its to need). The follow-up of a parent with no yes is the case after it: one
 # after another, the four runs of the two were one case of 16 to 18 s.

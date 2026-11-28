@@ -542,12 +542,19 @@ fixonly() { # <worktree> <round>
 # The review file takes that answer in place of its own, as a reused or kept review, a resume and the approval gate
 # read it from there. So does the last review's INHERITED answer (inheritance(), lib/prompts.sh), given as the fourth
 # argument: a review that says no is not asked for one, and the gate reads it beside the yes (visgate(), lib/card.sh).
+# Its INHERITED: part covers the fix alone, so after a last review's yes it stands only if that review said part too;
+# else the last review's answer (or none) takes its place. Bug: a fix review's part replaced the last review's beyond
+# (guests see the Pay button too), and the gate landed the whole change on the parent's yes.
 # Prints the answer that stands; fails when the review file could not be written.
 fixvisible() { # <review file> <its answer> <the last review's answer> <the last review's INHERITED answer, or ''>
-  [[ $2 =~ ^(no|matches)$ ]] && [[ $3 =~ ^(yes|differs):\  ]] || { printf '%s\n' "$2"; return 0; }
-  V="USER-VISIBLE: $3" I=${4:+INHERITED: $4} awk 'ENVIRON["I"] != "" && /^INHERITED:/ { next } /^USER-VISIBLE:/ { if (ENVIRON["I"] != "") print ENVIRON["I"]; $0 = ENVIRON["V"] } 1' "$1" > "$1.new" \
+  local v=''
+  [[ $3 =~ ^(yes|differs):\  ]] || { printf '%s\n' "$2"; return 0; }
+  if [[ $2 =~ ^(no|matches)$ ]]; then v=$3
+  elif [[ ! $2 =~ ^yes:\  ]] || [ "$(inheritance "$1")" != part ] || [ "$4" = part ]; then printf '%s\n' "$2"; return 0
+  fi
+  V=${v:+USER-VISIBLE: $v} I=${4:+INHERITED: $4} awk '/^INHERITED:/ { next } /^USER-VISIBLE:/ { if (ENVIRON["I"] != "") print ENVIRON["I"]; if (ENVIRON["V"] != "") $0 = ENVIRON["V"] } 1' "$1" > "$1.new" \
     && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
-  printf '%s\n' "$3"
+  printf '%s\n' "${v:-$2}"
 }
 # What the review after fix round <round> is told, in its brief (REREVIEW): what else it may raise (the whole change,
 # or with fix as fourth argument the fix's lines and their callers alone), the findings that round was told to fix,
