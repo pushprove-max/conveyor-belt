@@ -190,7 +190,7 @@
     OB.step = Math.max(0, Math.min(OB.step, steps.length - 1));
     const [, keys] = steps[OB.step];
     const a = OB.act;
-    dlg.querySelector('.onboard-title').textContent = `Set up Conveyor for ${onbSlug()}`;
+    dlg.querySelector('.onboard-title').textContent = onbSetUp(c) ? `New rules for ${onbSlug()}` : `Set up Conveyor for ${onbSlug()}`;
     const set = (k) => OB.set.has(k);
     dlg.querySelector('.onboard-steps').replaceChildren(...steps.map(([name, ks], i) => {
       const li = h('li', `onboard-step${ks.every(set) ? ' onboard-done' : ''}`, `${i + 1}. ${name}`);
@@ -245,8 +245,11 @@
     if (again && !again.disabled) again.focus({ preventScroll: true });
     else if (!dlg.contains(document.activeElement)) dlg.focus({ preventScroll: true });
   }
-  // The line, while the project is not onboarded; the box over it, unless Later shut it for this visit. ask: Set up was
-  // pressed.
+  // A project set up before (its record confirms at least one rule): rules added later are only listed on the line.
+  const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;
+  // The line, while the project is not onboarded; the box over it, unless Later shut it for this visit. ask: Set up (or
+  // Review) was pressed. A project set up before never gets the box by itself: its line names the new rules and Review
+  // opens the box on them (the owner, 2026-11-28).
   function drawOnboard(ask) {
     if (!S.ctx || !S.d) return;
     if (!OB.box) onbMake();
@@ -258,8 +261,13 @@
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
     OB.line.hidden = !todo.length;
     if (!todo.length) { if (OB.open) onbClose(false); return; }
+    const setUp = onbSetUp(c), open = OB.line.querySelector('button');
+    OB.line.querySelector('span').textContent = setUp
+      ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.';
+    open.textContent = setUp ? 'Review' : 'Set up';
+    open.setAttribute('aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
     if (OB.open) { onbDraw(); return; }
-    if (OB.later) return;
+    if (OB.later || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false;
     OB.back = ask ? OB.line.querySelector('button') : document.activeElement;
     onbDraw();
