@@ -205,6 +205,33 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # reads them. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
 # in RELLIMITF). A card on the belt is never stopped. A dry pick (DRYPICK) reads only: no `relfixes record`, no log.
 RELLIMITF=${STATE%/*}/release-limit.txt
+# Whether a release run is under way: a process of it holds the release lock (CARDS/release/lock), which release-run
+# takes before its release-prep and keeps to the end of its release (releasego(), commands/release-prep.sh).
+relunder() { [ -e "$CARDS/release/lock" ] && ! ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; }
+# The loop's code is stale and it would restart on the new commit (turncount(), lib/run.sh), but a release run is under
+# way: it waits for the run's end, as a restart can end the run's processes with the loop's and the run is lost
+# (issue 1868). True while it waits; said once a wait, when it begins.
+RELWAITED=''
+relwait() {
+  relunder || { RELWAITED=''; return 1; }
+  [ -n "$RELWAITED" ] || { RELWAITED=1; echo "conveyor: the loop's code is stale, but a release run is under way: the loop goes on on its code, and restarts on the new code once the run ends" >&2; }
+}
+# <the record's pid>: the record of a release run whose process is gone, with no end written (killed with the loop
+# that ran it, or by the system), is written as ended: stopped, ended now, with why in its reasons, as releasestop()
+# writes a stop. Only holding the release lock, so no run is under way, and only while the record is still of that
+# pid, so a run started since keeps its own. A record whose end was written before its coverage map loses the map's
+# mark alone. Fails when the lock or the record cannot be written.
+relgone() {
+  local lk f=$CARDS/release/run.json rc=0
+  { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
+  if flock -n "$lk"; then
+    jq -c --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then del(.coverage)
+      else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = (now | todate)
+        | .reasons = ((.reasons // []) + ["its process ended before it wrote its end: the run was lost, and must start again"]) end' "$f" > "$f.new" 2>/dev/null \
+      && mv -f "$f.new" "$f" || { rm -f "$f.new"; rc=1; }
+  fi
+  exec {lk}>&-; return $rc
+}
 rellimit() { # <the open issues json, as the pick was given them>
   local f=$CARDS/release/run.json r k p v why set='' fc ta hd
   if [ -z "${DRYPICK:-}" ] && jq -e --argjson idle "${IDLE:-0}" 'objects | (.ended | type) == "string" and .restarted == null and .waitStopped == null and (.state | IN("failed", "waiting"))
@@ -217,8 +244,8 @@ rellimit() { # <the open issues json, as the pick was given them>
     why="the release limit is off: the release record $f could not be read; pick takes the queue in its order"
   else
     IFS=$'\t' read -r k p v r <<<"$r"
-    # A record whose run died with no end written holds nothing: only a live run's process (as releasestop() checks it).
-    if [ "$k" = run ] && ! { [[ $p =~ ^[1-9][0-9]*$ ]] && kill -0 "$p" 2>/dev/null && ps -o args= -p "$p" 2>/dev/null | grep -q 'conveyor\.sh'; }; then k=off r='ended with no record of its end'; fi
+    # A record whose run died with no end written holds nothing: only a live run's process (as releasestop() checks it). It is written as ended (relgone()).
+    if [ "$k" = run ] && ! { [[ $p =~ ^[1-9][0-9]*$ ]] && kill -0 "$p" 2>/dev/null && ps -o args= -p "$p" 2>/dev/null | grep -q 'conveyor\.sh'; }; then k=off r='ended with no record of its end'; [ -n "${DRYPICK:-}" ] || relgone "$p" || :; fi
     # `release-run` runs release-prep, then release, under one release hold (relhold(), lib/push.sh): between the two,
     # the record says release-prep ended (passed) and release has not written its start, but the run is still under way.
     # The file is read only when it is there, so a dry pick makes none.

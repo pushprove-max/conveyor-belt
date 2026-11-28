@@ -414,8 +414,8 @@ turnopen() {
   stdbkeeps # the turn's readers, and the cards it starts, find the records kept until they change (lib/records.sh)
   pushended
   # The script a `serve` restarts on, once no push runs: the pinned commit's install, or the checkout's own (its
-  # new code); no push starts then, as the restart would wait for it (the new loop makes the push).
-  new=''; if [ -z "$pusher" ] && [ -n "$serve" ] && stale; then
+  # new code); no push starts then, as the restart would wait for it (the new loop makes the push). None while a release run is under way (relwait(), lib/pick.sh).
+  new=''; if [ -z "$pusher" ] && [ -n "$serve" ] && stale && ! relunder; then
     if [ -n "$FOLLOW" ]; then new=$HERE/conveyor.sh
     elif enginepin p 2>/dev/null && installed "$p" ro && machined "$VERSIONS/$p/conveyor/conveyor.sh"; then new=$VERSIONS/$p/conveyor/conveyor.sh; fi
   fi
@@ -562,8 +562,8 @@ turncount() {
   fi
   # Looked at again at each turn: a commit taken or landed later that brings the engine back to the code the loop runs
   # (the first take after a pin, when the pin's own code was not stale until then, or one that takes a change back)
-  # makes it not stale, and the loop picks again (stale() moves RAN to it and says so).
-  if ! stale; then old=''
+  # makes it not stale, and the loop picks again (stale() moves RAN to it and says so). A release run under way holds the restart till it ends (relwait(), lib/pick.sh).
+  if ! stale || relwait; then old=''
   elif [ -z "$old" ]; then
     old=1; enginepin p f 2>/dev/null || f=''
     if [ -n "$FOLLOW" ]; then echo "conveyor: the checkout has moved on from this loop's $RAN; nothing new is picked, and the loop restarts on the checkout's new code once its push is done"

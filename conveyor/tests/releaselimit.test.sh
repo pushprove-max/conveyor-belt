@@ -266,3 +266,31 @@ t_rellimitsnap() {
     fi
   done
 }
+
+# Bug (issue 1868): the process of release-prep 1.1.0 was killed with the loop that ran it, and its record kept
+# state running and no end for a pid that was gone, for good: the Board and status read a run no process ran, and no
+# reason said what became of it. The pick, which finds the run gone, writes it ended (stopped), with why, and takes #7.
+t_rellimitgone() {
+  setup "[$(issue 7 2026-01-01)]"
+  local dead got
+  true & dead=$!; wait "$dead"
+  rlrun '.ended = null | .state = "running" | .counts = {done: 3} | .pid = '"$dead"
+  got=$(rlpick) || exit 1; [ "${got%% *}" = 7 ] || fail "with the run's process $dead gone, the pick did not take #7: $(cat "$T/$CASE/run.out")"
+  jq -e '.state == "stopped" and (.ended | type) == "string" and .done == 3 and .counts == null
+    and (.reasons | index("its process ended before it wrote its end: the run was lost, and must start again") != null)' "$RUN" > /dev/null \
+    || fail "the record of release-prep 1.1.0, whose process $dead is gone, was not written ended (stopped) with its reason and counts: $(cat "$RUN")"
+}
+# Bug the guard of relgone() catches: a record whose pid is gone while a process holds the release lock is a run that
+# is starting (release-run took the lock, and its release-prep has not written its own record yet): writing it ended
+# would be written over that run's start. With the lock held, the pick leaves the record as it is.
+t_rellimitgonelocked() {
+  setup "[$(issue 7 2026-01-01)]"
+  local dead lk
+  true & dead=$!; wait "$dead"
+  rlrun '.ended = null | .state = "running" | .pid = '"$dead"
+  { exec {lk}>>"${RUN%/*}/lock"; } && flock -n "$lk" || fail "the release lock could not be taken"
+  rlpick > /dev/null || exit 1
+  exec {lk}>&-
+  jq -e '.state == "running" and .ended == null' "$RUN" > /dev/null \
+    || fail "with the release lock held, the pick wrote the record of pid $dead ended: $(cat "$RUN")"
+}

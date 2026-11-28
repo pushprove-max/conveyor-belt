@@ -42,7 +42,8 @@ Some pack settings that this site names:
   scripts in `.claude/scripts/` that the loop runs (`decision.sh` and the `dashboard_limit*.py` files). The engine's
   tests, the files in `conveyor/state/` and `conveyor/README.md` are not engine code. After a commit that changes no
   engine code, the loop goes on picking cards with no restart, and its log says "Conveyor commit <sha> changes no
-  engine code; the loop goes on without a restart". A loop that you start with `serve` from a checkout of the plugin
+  engine code; the loop goes on without a restart". While a release run is in progress, the loop does not restart:
+  it goes on with its current code and restarts on the new commit when the run ends. A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
