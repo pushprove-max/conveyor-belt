@@ -61,11 +61,21 @@ test('Rules: the lanes stack one a row on a screen 720px wide or less, a kind\'s
 // read "6 kir". The chip-in-lane rules were only in the phone block. A lane is at least 260px, a chip keeps inside its
 // lane on every screen, its name keeps to one line above 720px, and the count never wraps (no layout: see above).
 test('Rules: on a wide screen a lane fits each chip on one line with its ↑ ↓ ×, and its count whole', () => {
-  assert.match(rule('.lanes-grid'), /grid-template-columns: repeat\(var\(--n, 2\), minmax\(260px, 1fr\)\)/);
+  assert.match(rule('.lanes-grid'), /grid-template-columns: repeat\(auto-fill, minmax\(260px, 1fr\)\)/);
   assert.match(rule('.lanes-body .lanes-tok'), /max-width: 100%/, 'a chip is never wider than its lane, on any screen');
   assert.match(rule('.lanes-body .lanes-btn'), /flex: none/, 'the ↑ ↓ × never shrink, on any screen');
   const q = /@media \(min-width: 721px\) \{\n((?:  [^\n]*\n)*?)\}/.exec(css);
   assert.ok(q, 'a wide-screen media rule for the lanes');
   assert.match(rule('.lanes-body .lanes-tok > span:not(.lanes-rank)', q[1]), /white-space: nowrap;/, 'a kind\'s name keeps to one line on a wide screen');
   assert.match(rule('.lanes-top > .rules-what'), /white-space: nowrap;/, 'the header\'s count never wraps');
+});
+
+// Bug it guards (issue 1873): the grid kept one column per lane (repeat(var(--n)), so 10 lanes of 260px made a row
+// about 2,700px wide and on a 2,000px screen the last lanes sat behind a sideways scroll. The columns now fill the
+// panel's width and the next lanes wrap to a new row, with no sideways scroll (no layout: see above).
+test('Rules: the lanes wrap onto more rows when they do not fit the panel, with no sideways scroll', () => {
+  const grid = rule('.lanes-grid');
+  assert.match(grid, /repeat\(auto-fill, /, 'the columns fill the panel\'s width and wrap');
+  assert.doesNotMatch(grid, /var\(--n/, 'no column per lane');
+  assert.doesNotMatch(grid, /overflow-x/, 'no sideways scroll');
 });

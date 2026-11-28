@@ -823,7 +823,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .lanes-rank { font-variant-numeric: tabular-nums; font-weight: 800; }
 .lanes-btn { border: 0; background: transparent; color: inherit; padding: 0 2px; font-weight: 800; line-height: 1; cursor: pointer; }
 .lanes-btn:disabled { opacity: .4; cursor: default; }
-.lanes-grid { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(260px, 1fr)); gap: var(--sp-3); overflow-x: auto; padding-bottom: var(--sp-1); }
+.lanes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-3); padding-bottom: var(--sp-1); }
 .lanes-lane { display: grid; grid-template-rows: auto 1fr auto; min-height: 180px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .lanes-lane.lanes-target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--surface-2); cursor: pointer; }
 .lanes-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);

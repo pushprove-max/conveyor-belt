@@ -147,7 +147,6 @@
     box.append(tray);
     const busy = new Set(list(S.d.lanesHeld).filter((n) => Number.isInteger(n) && n >= 1).map((n) => n - 1)), { flow, none } = laneFlow(lanes, capNow, lend, queueNow(), busy);
     const grid = h('div', 'lanes-grid');
-    grid.style.setProperty('--n', String(lanes.length));
     lanes.forEach((l, i) => {
       const lane = h('div', 'lanes-lane'), top = h('div', 'lanes-top'), body = h('div', 'lanes-body'), now = h('div', 'lanes-now');
       top.append(h('span', 'lanes-name', `Card ${i + 1}`), h('span', 'rules-what', l.length ? plural(l.length, 'kind', 'kinds') : 'open'));
