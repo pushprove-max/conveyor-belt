@@ -1731,6 +1731,9 @@ test('WORKER ACTIVITY: a Test-step card with file counts and no case counts show
   expect(over, 'row of a card with files {run: 9, of: 9, over: 4}').toMatch(/^◐ #3869  ▰{10} 9\/9 files /)
   // An unknown total draws no bar: a check that lets `of: null` through (such as `of !== 0`) fails here.
   expect(unknown, 'row of a card with files {run: 3, of: null}').toMatch(/^◐ #3870  tests /)
+  // Up to the row's end: the issue's Design says an overflow row shows `9/9 files` and no more, so text after it
+  // (such as `· 4 more files`) fails, not only a different count.
+  expect(over, 'row of a card with files {run: 9, of: 9, over: 4}').toMatch(new RegExp(`^◐ #3869  ▰{10} 9/9 files +${clockOf(NOW - 3 * 60_000)}$`))
 })
 
 // Issue 1598. Bug it catches: a card that waits for the landing turn showed the engine's live text, "waiting for card
