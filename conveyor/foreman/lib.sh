@@ -374,6 +374,7 @@ status_tail() {
 # and its arguments, space-separated) set (the tests' seam).
 # A card or testissue, an issue the Foreman files, is refused (exit 2, nothing filed) when its body (the last argument)
 # has no line `Benefit: <text>` or `Guards: <text>` (benefit_line): the benefit hold reads why the issue is worth building.
+# A split, `parts <parent> --new <title> <body>...`, is refused so when any part's body has none.
 host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
   jq -er '.ssh | select(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))' "$HOSTF" 2>/dev/null || :
 }
@@ -389,8 +390,13 @@ ask() {
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi
   case $3 in card | testissue) benefit_line "${@: -1}" || return 2 ;; esac
+  local i k=0
+  if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
+    for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); done
+  fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"
+  [ "$k" = 0 ] || { ASKPARTS=$k askfiling "$1" "$cmd"; return; }
   case $3 in card | testissue) askfiling "$1" "$cmd" ;; *) askrun "$cmd" ;; esac
 }
 # engine_at <main>: a shell command that goes to the record's main checkout and sets e to the engine ask runs there.
@@ -444,14 +450,21 @@ askrun() { # <command>: run where the record is, stopped at the ask limit (exit 
 # ask prints the link, says the hold may not be in, and ends 0, so the Foreman does not file it again. Failed after the
 # line "Card queued with no GitHub issue: <title>" (printed once the card is in the record), it says the card is queued
 # and ends 0, so the Foreman does not order it again. Stopped, or the connection lost, before either, it says to look
-# for the issue before it is filed again.
+# for the issue before it is filed again. A split (`parts <parent> --new`, ASKPARTS its number of parts) has GHWAIT
+# more for each part, and failed, it names the parts it filed and ends with the command's exit: the split is not done.
 GHWAIT=60
 askfiling() { # <repo> <command>
-  local out rc u how lim=$((${ASK_LIMIT:-45} + GHWAIT))
+  local out rc u how lim=$((${ASK_LIMIT:-45} + GHWAIT * ${ASKPARTS:-1}))
   out=$(ASK_LIMIT=$lim askrun "$2"); rc=$?
   [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" != 0 ] || return 0
   case $rc in 124 | 137) how="was stopped at its $lim-second limit" ;; 255) how='lost its connection to the host' ;; *) how="ended $rc" ;; esac
+  if [ -n "${ASKPARTS:-}" ]; then # `parts --new`: the parts filed before it stopped stay; only the rest are owed
+    u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
+    [ -z "$u" ] || echo "foreman: the split $how after it filed ${u% }: do not file those again. Check each is attached to the parent and held, file only the parts after them (each with a Depends on: line on the one before it), and attach each one you file before you hold it, with foreman.sh ask $1 parts <parent> <issue>..." >&2
+    [ -n "$u" ] || case $rc in 124 | 137 | 255) echo "foreman: the split $how before it printed an issue link: look for its parts in $1 before you file them again" >&2 ;; esac
+    return "$rc"
+  fi
   u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1) # a line that is the link alone: a title can end in one
   if [ -n "$u" ]; then
     echo "foreman: the filing $how after it filed $u: do not file it again. Its hold may not be in: hold it (foreman.sh ask $1 control hold ${u##*/}) unless the owner has said yes, and take its built label off" >&2

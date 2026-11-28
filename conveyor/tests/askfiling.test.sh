@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card` or `testissue`: ask() and askfiling(),
-# foreman/lib.sh) on the real engine's cardnew() and testissue() (lib/testaction.sh). Its fixture is
+# Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue` or `parts <parent> --new`: ask()
+# and askfiling(), foreman/lib.sh) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
+# (commands/parts.sh). Its fixture is
 # testaction.test.sh's tasetup.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -135,4 +136,67 @@ t_cardasksshbefore() {
   taask 10 0 - card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.")"
   [ "$rc" = 255 ] && grep -qF 'lost its connection to the host before it printed an issue link: look for the issue in alpha' "$STUB/ask.err" \
     || fail "ask alpha card 'Add a Rules row' over an ssh connection lost at once did not end 255 with the warning to look for the issue (exit $rc): $out $(cat "$STUB/ask.err")"
+}
+# The Foreman's split (#1786): `ask alpha parts 7 --new` with three parts, with Foreman orders set to make cards with no
+# GitHub issue. Bugs this catches: the only command for an order made a card with no issue, which no `Depends on: #N`
+# line can name and `parts` cannot attach, so the Foreman filed the parts by hand; a part's body with no benefit line
+# went to gh (only the last argument was checked); a part filed with no `Depends on:` on the one before it, out of
+# order, not held, or not attached to #7.
+t_askparts() {
+  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.' a
+  tasetup
+  loop control rules foremanissues=off > /dev/null || fail "control rules foremanissues=off was refused"
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'## Cause\nNo benefit line.' 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'not filed: the body has no line "Benefit: ' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part two with no benefit line, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # Part three has no Cause section (a fix issue needs one): the engine refuses before it files part one.
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' 'Benefit: in order.')
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 3 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part three with no Cause section, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # Part two has a What to build section and its Design heading only in a fenced block (#1786 review: the split went
+  # round the Foreman's Design check, which reads gh's filing commands, not this one): refused before part one is filed.
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b"$'\n## What to build\nA command.\n```\n## Design\n```' 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part two with no Design section out of a fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 0 ] || fail "ask alpha ${a[*]:0:3} with three parts failed (exit $rc): $out $(cat "$STUB/ask.err")"
+  [ "$(jq -sc 'map([.number, .title, ([.body | scan("Depends on: #[0-9]+")] | join(",")), (.labels | map(.name) | index("built") == null)])' "$STUB/filed")" \
+    = '[[100101,"Part one","",true],[100102,"Part two","Depends on: #100101",true],[100103,"Part three","Depends on: #100102",true]]' ] \
+    || fail "ask alpha ${a[*]:0:3} did not file the three parts in order, each after the one before it, with the built label off: $(cat "$STUB/filed")"
+  [ "$(cat "$STUB/subs" 2>/dev/null)" = $'7 100101\n7 100102\n7 100103' ] || fail "ask alpha ${a[*]:0:3} did not attach the three parts to #7: $(cat "$STUB/subs" 2>&1) $out"
+  [ "$(loop control | jq -c '.held | map(select(. > 100000))')" = '[100101,100102,100103]' ] && [ ! -e "$ST/testactions/cards.json" ] \
+    || fail "ask alpha ${a[*]:0:3} did not hold each part, or queued a card with no issue: $(loop control | jq -c .held) $(cat "$ST/testactions/cards.json" 2>/dev/null)"
+}
+# gh fails to file part two of three. Bug this catches: the filing ask ended 0 on the link of part one ("do not file it
+# again", as for one issue), so the Foreman took the split as done with two parts never filed. Part one stays attached.
+t_askpartshalf() {
+  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.' a
+  tasetup
+  # The stub gh's create hook: the second issue is refused, as GitHub refusing it would be.
+  echo '[ ! -s "$STUB/filed" ] || { echo "HTTP 502" >&2; exit 1; }' > "$STUB/create-cmd"
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "$b")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 1 ] && grep -qF 'the split ended 1 after it filed #100101: do not file those again' "$STUB/ask.err" \
+    && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(cat "$STUB/subs")" = '7 100101' ] \
+    || fail "ask alpha ${a[*]:0:3}, part two refused by gh, did not end 1 naming the filed part #100101 (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" "$STUB/subs" 2>&1)"
+}
+# The loop's pick at each part's hold (#1786 review). What must stay true: the loop never picks the parent of a split
+# while its parts are filed. The other reader is the loop: the hold wakes it, and it builds a parent with no sub-issue
+# (upnext.jq). Bug this catches: the parts were attached only once all were filed, so the pick that the first hold woke
+# took #7. A function stands in for `locked` to run the pick, on the open issues as the loop lists them (the parts filed
+# so far among them), at the moment each hold is asked for; the real conveyor.sh parts command does the rest.
+t_askpartsrace() {
+  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.'
+  tasetup
+  touch "$STUB/list-filed"
+  fx_in 'eval "$(declare -f locked | sed "1s/^locked/reallocked/")"
+    locked() { if [ "$1 $2" = "control hold" ]; then echo "$3" >> "$STUB/holds"; reallocked pick "" "" "$(asked)" >> "$STUB/between" 2>&1; fi; reallocked "$@"; }
+    set -- parts 7 --new "Part one" "$b" "Part two" "$b"; . "$SRC/commands/parts.sh"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/holds" 2>&1)" = $'100101\n100102' ] \
+    || fail "conveyor.sh parts 7 --new 'Part one' 'Part two' did not file both parts and reach each hold (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/holds" 2>&1)"
+  [ ! -s "$STUB/between" ] || fail "a pick at a part's hold, in conveyor.sh parts 7 --new 'Part one' 'Part two', took the parent #7: $(cat "$STUB/between")"
 }
