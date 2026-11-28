@@ -580,6 +580,7 @@ The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 - `lib/failat.sh`: where a test failed, read from the stack traces in its output.
 - `lib/loadfactor.sh`: the load factor that a run's time limits grow by.
 - `lib/fileeach.sh`: the run of a card's test files, each alone, side by side on the test slots.
+- `lib/cardlist.sh`: the list of the test files and cases that a card's run is given.
 
 While a card's tests run, the card shows how many test cases have run. A test command gives the count when it
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in

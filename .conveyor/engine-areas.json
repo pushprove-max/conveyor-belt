@@ -492,6 +492,7 @@
 {"area": "testrun", "test": "inheritedfds.test.sh"}
 {"area": "testrun", "test": "reserve.test.sh"}
 {"area": "testrun", "file": "conveyor/lib/testrun.sh"}
+{"area": "testrun", "file": "conveyor/lib/cardlist.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlist.sh"}
 {"area": "testrun", "file": "conveyor/lib/testcache.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlines.sh"}
