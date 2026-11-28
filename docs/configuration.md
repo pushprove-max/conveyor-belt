@@ -1166,6 +1166,10 @@ With every rule, **Merge** shows on the Control tab while a pull request is open
 commit. Then your local default branch moves to the remote's default branch, Conveyor closes the issues of the cards
 in the pull request, and the next push opens a new pull request.
 
+Land as `pr` needs merge commits allowed on the repository: GitHub refuses the merge on a repository that allows only
+squash or rebase merges. `conveyor.sh doctor` shows a `missing:` line when merge commits are off. To turn them on, run
+`gh repo edit --enable-merge-commit`.
+
 When GitHub refuses a merge (a failed check, a conflict), the pull request stays open. The Board shows GitHub's reason
 beside **Merge**, and the Foreman gets the same reason.
 

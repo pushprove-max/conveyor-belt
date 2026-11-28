@@ -530,3 +530,42 @@ la_prrelsetup() {
   loop control pr-merge release > /dev/null || fail "control pr-merge release was refused"
   la_land 1; la_eng push c1 1 || fail "the push failed"
 }
+
+# doctor's check of merge commits (doctormerge(), lib/setup.sh), with gh's answer to `gh api repos/{owner}/{repo}` in
+# $STUB/allow (its allow_merge_commit; no file: the call fails) and each call recorded in $STUB/api-calls.
+la_doc() {
+  mv "$STUB/gh" "$STUB/gh.issues"
+  # stub: GitHub's repository settings, which the shared gh stub does not answer
+  printf '#!/usr/bin/env bash\n[ "$1" = api ] || exec "$STUB/gh.issues" "$@"\necho "$*" >> "$STUB/api-calls"\n[ "$*" = "api repos/{owner}/{repo} --jq .allow_merge_commit" ] && [ -e "$STUB/allow" ] && cat "$STUB/allow"\n' > "$STUB/gh" \
+    && chmod +x "$STUB/gh" || fail "the gh stub was not made"
+}
+# `conveyor.sh doctor` in the project's checkout, as setup runs it: the check must be reached through doctor(), once.
+la_merge() { (cd "$R" && loop doctor); }
+# The number of times the doctor run asked GitHub for allow_merge_commit.
+la_asks() { cat "$STUB/api-calls" 2>/dev/null | grep -cxF 'api repos/{owner}/{repo} --jq .allow_merge_commit'; }
+# Issue 1857. Bug it catches: a repository that allows only squash or rebase merges, with Land as pr, passed doctor, and
+# the first Merge of the pull request failed (GitHub: merge commits are not allowed), after its cards had landed.
+t_landmergeoff() {
+  local out rc
+  setup '[]'; la_doc; tune '.push.landAs = "pr"'; echo false > "$STUB/allow"
+  out=$(la_merge 2>&1); rc=$?
+  [ $rc != 0 ] && [ "$(la_asks)" = 1 ] && grep -qxF "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: run gh repo edit --enable-merge-commit in $R, or turn on Allow merge commits in the repository's Settings on GitHub" <<<"$out" \
+    || fail "doctor with Land as pr and allow_merge_commit false did not name the fault once and fail (exit $rc, $(la_asks) asks): $out"
+}
+# Issue 1857. Bugs it catches: a fault with merge commits on; a fault when GitHub gives no answer; a call to GitHub, or
+# any line on merge commits, with Land as main.
+t_landmergeon() {
+  local out
+  setup '[]'; la_doc; tune '.push.landAs = "pr"'; echo true > "$STUB/allow"
+  out=$(la_merge 2>&1)
+  [ "$(la_asks)" = 1 ] && grep -qxF 'ok: the repository allows merge commits, which Land as pr needs to merge its pull request' <<<"$out" \
+    && ! grep -q '^missing: merge commits' <<<"$out" \
+    || fail "doctor with Land as pr and allow_merge_commit true ($(la_asks) asks): $out"
+  rm "$STUB/allow" "$STUB/api-calls"; out=$(la_merge 2>&1)
+  grep -qxF 'not checked: whether the repository allows merge commits, which Land as pr needs: GitHub did not give the setting' <<<"$out" \
+    && ! grep -q '^missing: merge commits' <<<"$out" || fail "doctor with Land as pr and gh api failing: $out"
+  tune '.push.landAs = "main"'; echo false > "$STUB/allow"; rm "$STUB/api-calls"
+  out=$(la_merge 2>&1)
+  [ "$(la_asks)" = 0 ] && ! grep -q 'merge commits' <<<"$out" \
+    || fail "doctor with Land as main and allow_merge_commit false named merge commits or asked GitHub ($(la_asks) asks): $out"
+}
