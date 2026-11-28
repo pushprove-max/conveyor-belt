@@ -296,7 +296,7 @@ card blocks with the reason `push check: its checks not finished: ...`. A hook t
 the push-gate variable runs only at the push.
 When a session brought a card onto main by a change to documentation files alone, and its change outside them is the
 one that passed its tests, the push checks also run on its new change before the landing gate. When they fail, no
-batch takes the card, and the landing gate blocks it at its turn.
+batch takes the card, and at its turn the landing gate runs them again and blocks it if they fail again.
 
 With batches on, a card that waits to land runs the push checks too, after the persisted-contract check. If they fail
 or do not finish, it runs no checks or tests, no batch takes it, and at its turn its landing gate runs them again and

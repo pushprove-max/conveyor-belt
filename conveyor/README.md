@@ -34,9 +34,10 @@ lane names its lane and its kind on its picked line.
 
 A review that fails (it ends with no clear verdict, reports no token usage, or its run fails), and a review that
 `conveyor.sh control stop` stops before its usage can be read, keeps its files in the card's folder under `kept/` in
-the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review also
-`<card>.review.session`. A later review of the same card gets `<card>.review-2.events` and so on. The reason on the
-card's line ends with the name of the events file: "its events are kept in <name>".
+the state folder: `kept/<card>/<card>.review.events` and `<card>.review.err`, and for a Codex review that fails also
+`<card>.review.session` (a stopped review keeps no session file). A later review of the same card gets
+`<card>.review-2.events` and so on. The reason on the card's line ends with the name of the events file: "its events
+are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
 `conveyor.sh control judge on|off`, `conveyor.sh control judge always [<kind>...]`,
 `conveyor.sh control judge rare <level>...|none` and
@@ -224,8 +225,8 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
-push must also close or check that issue. With Land as `pr`, the pull request that holds the card's commit must
-also be merged. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
+push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
+must also be merged, whatever Land as is set to now. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
 start from its kept work.
 Before the pick, the turn moves the lines of these older cards to `archive/`
 in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
@@ -281,8 +282,8 @@ on main, and the reason says which, and why. "Rare case" is no reason to decline
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
 wrong result. A real outside finding is filed at any level, also when its proof needs an uncommon input or timing. An accepted P3 is handled by the control record's rule `P3` (the Rules
 tab): on, it is a finding as a P2 is, so it goes to its list when the judge gives it a kind that is not `harm` (below)
-and otherwise makes a NO-GO, goes to the fix round and, still open after the last
-review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
+and otherwise makes a NO-GO as a P2 does (a review whose findings are all P2 or P3 ends the loop with no fix round:
+`new-p2`, above) and, still open after the last review, is filed as a follow-up of the pack's P3 priority (with no priority label when the pack has fewer than four:
 an issue with none counts as P3). Off, it becomes a
 `MINOR:` line of the review: listed and counted on the card's review line, with no fix round and no follow-up, and a
 review left with no other finding is a GO. This holds with the judge off too, where every finding is accepted. A
@@ -346,10 +347,10 @@ family as the reviewer. `conveyor.sh control judge default` leaves it to the fir
 reviewer's that the pack's `models.allowed` lists for the review (Claude Code or OpenCode for a Codex reviewer, and
 so on), at medium effort. The Board's Judge row offers every installed CLI, says "same family as the reviewer" when
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
-or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or named by two lines, is accepted. The judge's line then keeps the last 2,000 characters of the answer and the number of findings decided.
+or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or named by two lines, is accepted. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
 line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and its result is `ok`,
-or `failed` with `reason`, the text of why. A sum of `usage` by step or by model holds the judge's tokens under step `judge`.
+or `failed` with `reason`, the text of why. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
 The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
 leave no `judge` line.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
@@ -680,10 +681,9 @@ A test step whose run gives no result proves nothing. This is a run that a signa
 stopped or restarted), a run whose time ran out with no test file running, or a run that wrote logs in
 `CONVEYOR_TEST_LOG` that name no test (no `TESTRUN`, `== ` or `-- ` line). It is also a failed run that logged no
 test file and whose output names no failing case, so its only failure is the test command itself. It is also a failed
-run that logged the line `TESTRUN host<TAB><file><TAB><why>`, where each file that the logs give as `-- FAIL` or
-`-- timeout` has such a line: the runner did not start that file because of a problem of the host, such as no room in
-the temp space, so no test failed. The reason is the first such why. When another file of the run failed, the run
-has a result, but a file with such a line is not a failed file, so it does not run on main. A card's run that
+run that logged the line `TESTRUN host<TAB><file><TAB><why>`, also when another file of the run failed: the runner
+did not start that file because of a problem of the host, such as no room in the temp space, so the run is not whole.
+The reason is the first such why. A card's run that
 passes is also a run with no result when its list names cases of a file, the file's runner writes case records (see
 below), and no record is of that file: the filter ran no case. Nothing of a run with no result goes to main, to
 `mainred.json`, to a wait for main or to a fix session. The step's `test` line has the reason `no result: <why>`, and
@@ -754,9 +754,10 @@ failure gets a verdict:
   list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card does not wait for main. When each case it fails is held by another open entry of the main-red record, and
-  none is a case that it fixes, it goes on as if it passed (`redelse()`): the other entries' fix cards fix those cases.
-  Otherwise its failure goes to a fix round. A card that
+  fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
+  none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
+  the other entries' fix cards fix those cases. Otherwise its failure goes to a fix round: also when a file of its run
+  did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
   no test run, its own or a batch's: it waits in the same way, with the same live record, until main is at a commit
   the record holds no such entry for. It is then fitted onto main as it is now, and its tests start. A pass it holds
@@ -942,17 +943,21 @@ It uses three rules, in this order:
    condition line (`if`, `elif`, `while`, `until`, `case`, or a line that ends in `&& {` or `|| {`) that more than
    50 cases ran runs only the cases that ran the code it guards (the rule `branch`). When no case ran that code, it
    runs the cases that ran the line. When main changed the function after the map was made, or the map has no line
-   data for it, the change runs the cases that ran the function.
+   data for it, the change runs the cases that ran the function; when main changed it, the callers rule (2) runs too.
+   A function that the change adds counts as the functions of its file that call it (up to 3 calls away), and runs
+   the cases that ran them.
 2. The callers: the test files that name a changed function or a function that calls it. When one of these
    functions is in a command script (`conveyor/commands/`), the tests that run that command also run. This rule
-   applies when the map does not have the function, or when there is no map. It applies however many functions call
-   the changed one.
+   applies when there is no map, when the map does not have the function (for an added function: when no function
+   that calls it is in the map), and, with rule 1, when main changed the function after the map was made. It applies
+   however many functions call the changed one.
 3. The area: every case file of the file's area in `.conveyor/engine-areas.json`. This rule applies when the change
    is outside every function, and when a changed function runs at start-up.
 
 The output has one `coverage map rule:` line for each changed function. The line names the rule that picked its tests.
 A change to texts, comments or blank lines alone has no such line. A change to texts runs the tests that hold those
-texts. A change to comments or blank lines alone runs only the parse check of the file.
+texts. A change to a text of under 6 characters, or to a file whose texts Conveyor cannot read, is picked as a change
+to code is, so it has such a line. A change to comments or blank lines alone runs only the parse check of the file.
 
 ### When a full test run is allowed
 
@@ -1101,7 +1106,8 @@ the commit that the run was on, in `testpasses.tsv` in the state folder (the las
 run, whether a path is a file, a folder or not there, and, for a symbolic link, the path that the link names. A later test run of any card, or the whole test on
 main, keeps off a file whose hash in its worktree matches a kept one: its list gets a `pass<TAB><file>` and an
 `off<TAB><file>` line (unless the list names failed cases of it). The run's log says so with
-`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. When a card's
+`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. A card's log names
+only the files on the card's own test list: a file kept off that the card did not select gets no such line. When a card's
 tests run again after main moved, a test file that read a file that main changed runs again, and the cache keeps off
 each test file whose inputs did not change. A file with
 no `TESTRUN inputs` line is never kept off in this way.
@@ -1428,7 +1434,7 @@ names another writer gets its own fix session. A refusal that a fix session alre
 cannot run, blocks the card with a reason that starts `contract:`. With batches on, a card that waits to land runs the same check
 after its lint (`contractwait`, in `settle()`): a refusal removes its `<worktree>.ready`, so no batch takes it, and its
 landing gate deals with it at its turn. `landone()` (`lib/claim.sh`) runs the check again on each commit it is about to
-land, from the commit before it: in a batch, that is the commit of the card before it. A refusal there, or a check that
+land, over the ranges a push of that commit can check (below). A refusal there, or a check that
 cannot run, lands nothing and removes the card's `<worktree>.ready`, and `cardland()` sends the card back to its landing
 gate; the same refusal at its next landing (`cland`) blocks it. Each check (`contractrange`) reads every range a push of
 the range's tip can check: from the checker's `--base-only <tip>` answer, and from its `--base-only <tip> <from>`
@@ -1489,8 +1495,8 @@ made after it closed count, and the next entry that meets the rule with them fil
 
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case
 printed `ok`); a case that failed again, or did not run, adds none from that run. A case that the card gets to fix
-(it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (its file
-passed, or the case printed `ok`) and is in a file the card's change does not add, edit, rename or delete. A later fix
+(it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
+printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A later fix
 round of the same card adds no second entry.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue
@@ -1501,8 +1507,8 @@ its issue is filed, so the next cards still run the case and can add their entri
 `off<TAB><file><TAB><case>` line, unless a `fail` line names the case), so the command does not run it. An `ok` line
 alone is also a case that passed in a run killed part-way, which a `changed` or `main` line that selects it runs
 again; an `off` case stays off even then (a test file that cannot run in part runs whole); the full test suite and the whole test on main are given no such list and run it. A whole file
-the record names, such as a shell test file with no cases, is kept off the same way only while an issue filed for it
-is open: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
+the record names, such as a shell test file with no cases, is kept off the same way only while the last issue filed for it
+is open, or Conveyor cannot read its state: its card's list gets `pass<TAB><file>` and `off<TAB><file>`, unless a `fail` line names the file. A whole
 file with no issue filed, or a case with no file, is never kept off. The snapshot's `flaky` lists the cases with
 entries in the last seven days, and the cases that card test steps keep off by an older entry. Each has its count (its
 entries in those seven days), the issue filed for it, `closed` (true when that issue is closed) and `off` (true when
@@ -1993,8 +1999,8 @@ Only when the merge leaves a conflict that the fast resolver does not fit (an ea
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the
 change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand. Its
-push checks run first on the new change (`docstested()`): a failure takes the card out of any batch, and its landing
-gate blocks it at its turn. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
+push checks run first on the new change (`docstested()`): a failure takes the card out of any batch, and at its turn
+its landing gate runs them again and blocks it if they fail again. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
 before it lands. Landing is one card, or one batch of cards (below), at a time.
 
 After any merge at landing (a clean three-way merge, a union merge, the session that brings a card onto main, or the

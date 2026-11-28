@@ -322,7 +322,7 @@ flakyoff() { # <worktree>
     if [ "$n" != - ]; then
       s=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || s=''
       if [ "$k" != - ]; then case ${s%%$'\t'*} in CLOSED) saw+="$c"$'\t'"$n"$'\t'"${s#*$'\t'}"$'\n' ;; OPEN) saw+="$c"$'\t'"$n"$'\t'$'\n' ;; esac; fi
-      # A whole file: kept off only while its issue is open, so an entry newer than its closing does not keep it off.
+      # A whole file: kept off only while its issue is open or its state unread, so an entry newer than its closing does not keep it off.
       [ "$k" != - ] || [ "${s%%$'\t'*}" != CLOSED ] || continue
       # Closed: kept off only by an entry newer than its closing (when GitHub says when).
       [ "${s%%$'\t'*}" != CLOSED ] || jq -e --arg c "$c" --arg at "${s#*$'\t'}" '$at != "" and any(.entries[]; .case == $c and .time > $at and (.card == null or .note == null))' <<<"$rec" >/dev/null || continue
