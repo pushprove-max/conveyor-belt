@@ -261,7 +261,7 @@ again. This check also covers `foreman.sh ask <project> card` and `foreman.sh as
 
 The Foreman can also file an issue about a test file with `conveyor.sh testissue`, the Tests page's command. For a
 Foreman session, this command holds the issue in the project's record and says so. It also holds an issue that it
-files when the project's New issues start in is Held. When the Rules tab's **Tests page actions** (under **Cards with
+files when the project's Your issues start in is Held. When the Rules tab's **Tests page actions** (under **Cards with
 no GitHub issue**) is On, the command files no issue. For a Foreman session, it starts a held card with no GitHub
 issue and says so: `conveyor.sh control release <card id>` releases the card after your yes. The Foreman runs the
 command with `foreman.sh ask <project> testissue`, so the issue or the card is held also when the project is on a

@@ -97,6 +97,15 @@
     el.append(icon(t), h('span', null, word));
     return el;
   }
+  // Who opened an issue (the snapshot's by: {login, role, pastContributor}, openedby in lib/paths.sh) as one chip:
+  // `You` (quiet), `@login · collaborator` (info) or `@login · outside` (bad, ` · past contributor` when it applies).
+  // null when the snapshot does not say who opened it.
+  function submitter(by) {
+    if (!by || typeof by !== 'object' || !['you', 'collaborator', 'outside'].includes(by.role)) return null;
+    if (by.role === 'you') return chip('You', 'quiet');
+    const who = typeof by.login === 'string' && by.login ? `@${by.login}` : 'someone';
+    return by.role === 'collaborator' ? chip(`${who} · collaborator`, 'info') : chip(`${who} · outside${by.pastContributor === true ? ' · past contributor' : ''}`, 'bad');
+  }
   const motion = () => doc.documentElement.dataset.motion !== 'off';
   const parse = (iso) => { const t = typeof iso === 'string' ? Date.parse(iso) : NaN; return Number.isNaN(t) ? null : t; };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -433,7 +442,7 @@
       ro.observe(head); ro.observe(body);
     }
     p.ctx = {
-      h, chip, icon, tip, unread,
+      h, chip, submitter, icon, tip, unread,
       // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
       // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
       focusKeeper: () => {
@@ -698,7 +707,7 @@
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
-    chip, counter, doc, drawTabs, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
+    chip, counter, doc, drawTabs, submitter, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
     post, prefsOf, stamp, stored, twice, undoLine, bind(f) { binds.push(f); f(); } };
   Object.defineProperty(app, 'last', { get: () => last, set: (v) => { last = v; } });
   Object.defineProperty(app, 'layouts', { get: () => layouts, set: (v) => { layouts = v; } });

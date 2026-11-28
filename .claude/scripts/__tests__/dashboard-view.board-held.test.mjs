@@ -368,8 +368,11 @@ test('the Board and Rules: a page shown while a change is out has its controls o
   }
   const r = boot({ tab: 'rules' });
   deliver(r, heldMany());
+  // The held list grouped by Area (its default is Opened by), to open the group web.
+  const by = r.document.querySelector('#panel-rules-held [data-act="held-by"]');
+  by.value = 'area'; by.dispatchEvent(new r.Event('change'));
   groupEl(r, 'web').querySelector('[data-act="group"]').click();
-  r.reply = { ok: true, status: 200, text: () => new Promise(() => {}) };
+  r.reply ={ ok: true, status: 200, text: () => new Promise(() => {}) };
   act(rulesP(r), 'rule-P0').click();
   await settle();
   act(groupEl(r, 'web'), 'list-more').click();

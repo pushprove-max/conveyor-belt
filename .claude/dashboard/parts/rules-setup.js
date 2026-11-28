@@ -12,7 +12,7 @@
   // row no step names (a rule added to the Rules tab later) is asked in a last step, Other rules. At most 7 steps.
   const ONBOARD = [
     ['What to build', ['build', 'never', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays']],
-    ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start']],
+    ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start', 'start-collaborator']],
     ['Models', ['builder', 'reviewer', 'judge', 'account', 'review-account', 'serena']],
     ['Limits', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststep', 'teststeponly', 'testskip', 'cardusd', 'issueusd']],
     ['Your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
@@ -36,8 +36,8 @@
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
-    startSeen: 'state: the issues New issues start in has had its say on',
-    startCollaborator: 'no row sets it yet: `conveyor.sh control start collaborator queue` or `held` sets where a collaborator\'s new issues start',
+    startSeen: 'state: the issues Your issues start in and Collaborators\' issues start in have had their say on',
+    'start-outside': 'a row that sets nothing: an outside issue always starts held',
     testsFrom: 'state: the start of the test history, set on the Tests page',
     tests: 'the Tests seat, set on the Tests page',
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
@@ -122,6 +122,7 @@
     if (k === 'land-as') { const v = landNow(null); return [v === 'pr' ? 'Pull request' : 'Main', [['land-as', [v]]], at({ landAs: null })]; }
     if (k === 'push-check') { const v = pushCheckOn(null); return [v ? 'On' : 'Off', [['push-check', [v ? 'on' : 'off']]], at({ pushCheck: null })]; }
     if (k === 'start') return ['Queue', [['start', ['queue']]], at({ start: 'queue' })];
+    if (k === 'start-collaborator') return ['Held', [['start', ['collaborator', 'held']]], at({ startCollaborator: 'held' })];
     if (k === 'builder') return [role('builder'), [['model', ['default']]], at({ model: null })];
     if (k === 'reviewer') return [role('reviewer'), [['reviewer', ['default']]], at({ reviewer: null })];
     // The judge's default is on, on its default model, and always accepting no kind.
@@ -181,6 +182,7 @@
     const seat = (action) => undoOf(src, action, ['seat']) || [action, ['default']];
     if (k === 'builder' || k === 'reviewer') return [seat(top[k])];
     if (own(top, k)) { const u = undoOf(src, top[k], []); return u ? [u] : null; }
+    if (k === 'start-collaborator') return src.startCollaborator === 'queue' || src.startCollaborator === 'held' ? [undoOf(src, 'start', ['collaborator'])] : null;
     if (k === 'land-as') return [['land-as', [src.landAs]]];
     if (k === 'pr-merge') return [['pr-merge', [src.prMerge]]];
     if (k === 'judge') {

@@ -600,6 +600,9 @@ test('every long list goes through the shared helper: no panel shows more than f
   }
   const r = boot({ tab: 'rules' });
   deliver(r, heldMany());
+  // The held list grouped by Area (its default is Opened by).
+  const by = r.document.querySelector('#panel-rules-held [data-act="held-by"]');
+  by.value = 'area'; by.dispatchEvent(new r.Event('change'));
   for (const name of ['web', 'No area', 'backend']) {
     groupEl(r, name).querySelector('[data-act="group"]').click();
     assert.equal(rowsOf(groupEl(r, name)).length, 5, `Rules: ${name} opens to five`);

@@ -607,6 +607,21 @@ q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetsho
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.shutDeps = [{issue: 43, title: "Use the new tool", dependency: 44, card: "c0-44", since: "2026-11-12T08:00:00Z", reason: "#43 waits for #44, but the owner shut its card c0-44"}]' <<<"$C")" "$C_URL" 0
 run
 q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 43]]' "a project's Needs you counts its waits on a dependency whose card was shut (needsYou.shutDeps: #43 waits on #44, card c0-44 shut)"
+# Bug: a held issue a collaborator or someone outside the project opened was in no list Needs you reads, so it waited
+# unseen for the owner's yes. Only the record's own hold counts: not the owner's issue (#52), not one only a label
+# holds (#53), and not a split's hold (#54). An issue a label also holds (#51) names the label (holds): the release
+# alone does not queue it, and the walk-through must not say it did.
+OH='[{issue: 50, title: "From a teammate", priority: "P2", reasons: [{kind: "you"}], by: {login: "pat", role: "collaborator", pastContributor: false}},
+  {issue: 51, title: "From a stranger", priority: "P1", reasons: [{kind: "you", outside: true}, {kind: "label", label: "awaiting-deploy"}], by: {login: "sam", role: "outside", pastContributor: true}, from: "sam"},
+  {issue: 52, title: "Mine", priority: "P3", reasons: [{kind: "you"}], by: {login: "owner", role: "you", pastContributor: false}},
+  {issue: 53, title: "Labelled", priority: "P3", reasons: [{kind: "label", label: "backlog"}], by: {login: "kim", role: "outside", pastContributor: false}},
+  {issue: 54, title: "Split", priority: "P3", reasons: [{kind: "you", split: true}], by: {login: "lee", role: "collaborator", pastContributor: false}}]'
+answer "$P" "$P_URL" 1794000000 "$(jq -c ".open = {count: 5, held: $OH}" <<<"$C")" "$C_URL" 0
+run
+q '.panels.needs.data.cards.opened | map([.repo, .issue, .by.role, .by.login, .from, .url]) == [["widgetshop", 50, "collaborator", "pat", null, "'"$CU"'/50"], ["widgetshop", 51, "outside", "sam", "sam", "'"$CU"'/51"]]' \
+  "Needs you lists the held issues of collaborators (#50) and of people outside (#51), and not the owner's, a label's or a split's (open.held: $OH)"
+q '.panels.needs.data.cards.opened | map([.issue, .holds]) == [[50, []], [51, ["awaiting-deploy"]]]' \
+  "Needs you names the label that also holds #51 (open.held: $OH)"
 ) & PIECES+=($!)
 ( setup machine-2; cards_fixture
 # The Foremen, read from this machine's state folders. A group of the host file's foreman.groups is one Foreman, in

@@ -23,6 +23,9 @@ const texts = (sel) => Array.from(sel.options, (o) => o.textContent);
 test('Areas: with the prefix "area", the held list groups the label area:x as x, not :x', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, bare());
+  // The held list grouped by Area (its default is Opened by).
+  const by = w.document.querySelector('#panel-rules-held [data-act="held-by"]');
+  by.value = 'area'; by.dispatchEvent(new w.Event('change'));
   assert.deepEqual(groupsOf(w).map((g) => g[0]).sort(), ['web', 'x']);
 });
 

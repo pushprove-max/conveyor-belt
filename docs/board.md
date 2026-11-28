@@ -97,6 +97,12 @@ its count: **Waiting on another card (N)** and **Built, waiting for your PROD de
 you click its heading. It stays open when the Board gets new data. The length of the panel counts only the issues
 that Conveyor builds next, so the two headings also show when a group is long.
 
+Each row shows who opened the issue: **You**, **@login · collaborator** or **@login · outside**. An outside author
+who had a pull request merged before also shows **past contributor**. An outside issue in the queue shows **released
+by you**, because it always starts held. A follow-up of an issue that someone else opened shows **from @login**. The
+**Opened by** choices above the rows are **All**, **You**, **Collaborators** and **Outside**, each with its count.
+Click one to show only the issues of that group.
+
 A long list in Needs you, Landed today, Declined, Cost or Metrics shows as many rows as the panel's length. Under the
 list are **Show 5 more** (the panel's length) and **Show all (N)**, where N is the number of items in the list. This is
 the one **Show all** of the panel. It also shows all of a panel that you made shorter with its lower edge. The panel's
@@ -199,6 +205,13 @@ lists every project's rows, so it stays as it is.
 
 ## Needs you
 
+- **Issues from others.** A held issue that a collaborator or someone outside the project opened waits for your yes.
+  Needs you shows one line for each project, such as "2 issues from collaborators wait for your yes", with **Read
+  them** and **Later**. The top band's Needs you count includes the line. **Read them** shows one issue at a time,
+  with who opened it and its priority. **Queue #N** queues only that issue (`conveyor.sh control release N`) and goes
+  to the next one. When a label also holds the issue, the release does not queue it, and the line under the buttons
+  names the label. **Next** goes to the next one and queues nothing. **Stop** ends the walk-through, and so does a
+  change of **Show**. **Later** hides the line until the issues that wait change.
 - **A snapshot that is behind.** When a project's card records changed after its last snapshot was made, Needs you
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
@@ -352,7 +365,7 @@ each step:
 1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings and Self-heals
    expiry.
 2. **Landing**: Land as, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
-   Dependency guard and New issues start in.
+   Dependency guard, Your issues start in and Collaborators' issues start in.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
 4. **Limits**: Cards at once, Lanes, Weekly pause, Test files at once, Release suite mode, Release suite runs on,
    Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
@@ -397,7 +410,8 @@ rule that you did not set, the box does not open by itself. A line at the top sa
 **Review** button opens the box, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
 
 The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for
-Held issues and Pinned issues either: they show the queue now. The test
+Held issues and Pinned issues either: they show the queue now. It does not ask for Outside issues, which has one
+choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
@@ -466,8 +480,9 @@ one control, and the value in force is the selected part.
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.
-3. **Picking**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **New issues
-   start in**, **Dependency guard**, **Split large issues**, **Pick settings**, **Self-heals expiry** (the days an
+3. **Picking**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
+   start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
+   collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Dependency guard**, **Split large issues**, **Pick settings**, **Self-heals expiry** (the days an
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Card dollar limit** and **Issue
    dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
    $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
@@ -679,6 +694,17 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
+
+On the Rules tab, **Held by you or a label** groups the held issues by **Opened by** first: **Outside**, then
+**Collaborators**, then **You**. **Group by** also gives Area, Priority and Label. Each row shows who opened it, as in
+the Queue panel. The Outside and Collaborators groups have **Read and queue…** in place of **Queue all** when you hold
+one of their issues. It opens the walk-through in Needs you for the issues you hold in that group. A group that only
+labels hold keeps **Queue all**. The search finds an issue by its number, its title or
+`@login`.
+
+**Open issues** on the Rules tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
+**Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
+issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
@@ -1167,7 +1193,7 @@ the end of its text. Edit it, then click "File this issue". Cancel files nothing
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
-An issue that you file from the Tests page goes to the queue. When the Rules tab's New issues start in is Held, the
+An issue that you file from the Tests page goes to the queue. When the Rules tab's Your issues start in is Held, the
 issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. When a Foreman
 session runs it, the issue is held too, and the command says so.
 
@@ -1175,7 +1201,7 @@ When the Rules tab's **Tests page actions** (under **Cards with no GitHub issue*
 and file no issue. A click starts the card at once, with the title and text that the preview would show, and the row
 says "Card queued with no GitHub issue". Optimize on the selected files does the same for each file. The loop picks
 such a card before the queue. On the belt the card shows as "Tests page: <file>", with its title. `conveyor.sh
-testissue` does the same when the switch is On, also while New issues start in is Held: you asked for the card. For a
+testissue` does the same when the switch is On, also while Your issues start in is Held: you asked for the card. For a
 Foreman session it files no issue either, but the card starts held, and the command says so. The card waits for your
 yes: `conveyor.sh control release <card id>` releases it.
 

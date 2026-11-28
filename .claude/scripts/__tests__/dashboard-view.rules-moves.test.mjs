@@ -10,6 +10,8 @@ import { T0, boot, deliver, next, settle, full, act, record, rulesP, groupEl, is
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
 const guide = (name) => readFileSync(new URL(`../../../${name.includes('/') ? name : `docs/${name}`}`, import.meta.url), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ');
 const test = cases(import.meta.url);
+// The held list grouped by Area (its default is Opened by): these cases find #76 in its area's group, infra.
+const byArea = (w) => { const s = act(heldP(w), 'held-by'); s.value = 'area'; s.dispatchEvent(new w.Event('change')); };
 
 // Bug (issue 1430): a split umbrella held by the owner had Queue on its Held row and was in Queue all, which send
 // `control release`: the release clears the hold and builds nothing (the Board's Held column offers no Queue for it).
@@ -18,6 +20,7 @@ test('Rules: a split umbrella held by you has no Queue, and Queue all sends no r
   const d = snap(T0 - 60000);
   d.panels.rules.data.open.held.find((x) => x.issue === 76).umbrella = [77, 78];
   deliver(w, d);
+  byArea(w);
   act(groupEl(w, 'infra'), 'group').click();
   assert.ok(row(w), 'the umbrella is listed as held');
   assert.equal(act(row(w), 'queue'), null, 'no Queue on its row');
@@ -35,6 +38,7 @@ test('Rules: a split umbrella whose slices are cards with no issue has no Queue,
   const d = snap(T0 - 60000);
   Object.assign(d.panels.rules.data.open.held.find((x) => x.issue === 76), { umbrella: [], sliceCards: [{ card: 'c1', state: 'waiting' }] });
   deliver(w, d);
+  byArea(w);
   act(groupEl(w, 'infra'), 'group').click();
   assert.ok(row(w), 'the umbrella is listed as held');
   assert.equal(act(row(w), 'queue'), null, 'no Queue on its row');
@@ -86,6 +90,7 @@ function snap(begun, held = [76]) {
 const row = (w) => { const g = groupEl(w, 'infra'); return g ? g.querySelector('[data-issue="76"]') : null; };
 async function queued(w, reply) {
   deliver(w, snap(T0 - 60000));
+  byArea(w);
   act(groupEl(w, 'infra'), 'group').click();
   w.reply = reply;
   act(row(w), 'queue').click();

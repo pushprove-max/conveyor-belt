@@ -152,8 +152,8 @@ def control_ok(body):
         return v[1] in CARD_SEATS and (v[2:] == ['clear'] or (n in (3, 4) and MODEL.fullmatch(v[2]) is not None and v[2] != 'clear' and (n == 3 or v[3] in EFFORTS)))
     if a in ('account', 'review-account'):  # one of the host file's accounts, by name (the host checks it is listed); none: no account
         return n == 0 or (n == 1 and ACCOUNT.fullmatch(v[0]) is not None)
-    if a == 'start':  # where new issues start
-        return v in (['queue'], ['held'])
+    if a == 'start':  # where the owner's new issues start, or (collaborator) a collaborator's
+        return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
     if a in ('dep-guard', 'push-check'):  # the dependency guard; the run before a push (default: the pack's holds)
         return v in (['on'], ['off']) or (a == 'push-check' and v == ['default'])
     if a == 'land-as':  # Land as: the push to main, or to one pull request

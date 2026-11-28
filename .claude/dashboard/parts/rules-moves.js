@@ -150,7 +150,7 @@
     reviewer: seatGuess,
     account: (r, action, a) => { r.account = a[0] || null; return [r, 'account']; },
     'review-account': (r, action, a) => { r.reviewAccount = a[0] || null; return [r, 'review-account']; },
-    start: (r, action, a) => { r.start = a[0]; return [r, 'start']; },
+    start: (r, action, a) => { if (a[0] === 'collaborator') { r.startCollaborator = a[1]; return [r, 'start-collaborator']; } r.start = a[0]; return [r, 'start']; },
     'dep-guard': (r, action, a) => { r.depGuard = a[0] === 'on'; return [r, 'dep-guard']; },
     'land-as': (r, action, a) => { r.landAs = a[0]; return [r, 'land-as']; },
     'pr-merge': (r, action, a) => { r.prMerge = a[0]; return [r, 'pr-merge']; },
@@ -301,7 +301,7 @@
     atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
     teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
-    'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'dep-guard': ['depGuard'],
+    'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
     split: R('split'), pick: R('pick'), healsdays: R('healsdays'), cardusd: R('cardusd'), issueusd: R('issueusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
@@ -375,21 +375,29 @@
     const c = ctl(), n = c ? list(c.held).length : 0;
     return `Not known: GitHub did not list the open issues${n ? ` (${plural(n, 'issue', 'issues')} held by you)` : ''}.`;
   }
+  // Opened by (the default): who opened the issue (the snapshot's by.role), in the order outside, collaborators, you;
+  // an issue the snapshot does not say it of last.
+  const OPENED = [['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
+  const roleOf = (x) => (x.by && OPENED.some(([k]) => k === x.by.role) ? x.by.role : '');
   function groupOf(x) {
+    if (S.by === 'opened') return roleOf(x);
     if (S.by === 'priority') return prio(x);
     if (S.by === 'label') return x.holds.slice().sort()[0] || '';
     return list(x.labels).filter(isArea).sort()[0] || '';
   }
   function groupName(key) {
+    if (S.by === 'opened') return key ? OPENED.find(([k]) => k === key)[1] : 'Opened by: not known';
     if (S.by === 'priority') return key;
     if (S.by === 'label') return key || 'No label: held by you';
     return key ? areaName(key) : 'No area';
   }
+  const openedAt = (k) => (k ? OPENED.findIndex(([r]) => r === k) : OPENED.length);
   function groups(all) {
     const m = new Map();
     all.forEach((x) => { const k = groupOf(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); });
     return Array.from(m, ([key, items]) => ({ key, name: groupName(key), items }))
-      .sort((a, b) => b.items.length - a.items.length || (a.key === '' ? 1 : b.key === '' ? -1 : a.name.localeCompare(b.name)));
+      .sort((a, b) => (S.by === 'opened' ? openedAt(a.key) - openedAt(b.key)
+        : b.items.length - a.items.length || (a.key === '' ? 1 : b.key === '' ? -1 : a.name.localeCompare(b.name))));
   }
   // How many in a list a label holds, label by label: "31 ux-change · 2 backlog".
   function labelMark(items) {
@@ -397,9 +405,11 @@
     items.forEach((x) => x.holds.forEach((l) => m.set(l, (m.get(l) || 0) + 1)));
     return Array.from(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([l, k]) => `${k} ${l}`).join(' · ');
   }
+  // By number, title or who opened it (`@login`, or a part of the login).
   function matches(x) {
     const q = S.search.trim().toLowerCase().replace(/^#/, '');
-    return !q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q);
+    const login = x.by && typeof x.by.login === 'string' && x.by.login ? `@${x.by.login.toLowerCase()}` : '';
+    return !q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q) || (login !== '' && login.includes(q));
   }
 
   // A two-click control: n is the issue of a Queue that removes a label, or `rule-<key>` for a Build choice.
@@ -431,6 +441,28 @@
     S.asking = null; S.withLabels = false;
     if (!steps.length) { draw(); say('You cannot queue anything in this group from here.'); return; }
     run(steps, `queued ${plural(free.length + labelled.length, 'issue', 'issues')} of ${g.name}`);
+  }
+  // Where new issues start, by who opened them (openedby, lib/paths.sh). Your issues start in: Queue or Held (start;
+  // a follow-up is queued, unless the filing mark holds it: lib/control.sh adopted()). Collaborators' issues start in:
+  // Queue or Held (startCollaborator, `control start collaborator queue|held`; drawn disabled, "needs a newer
+  // Conveyor", for a record without it). Outside issues: always Held, one pressed part that does nothing.
+  function rulesStart(el, c) {
+    const h = S.ctx.h, start = c.start === 'held' ? 'held' : 'queue';
+    el.append(row('start', 'Your issues start in', 'Follow-ups enter the queue. A follow-up filed while a Foreman command files issues is held.',
+      seg('Your issues start in', choice('Queue', 'start-queue', 'Your issues start in the Queue', start === 'queue', () => { if (start !== 'queue') send('start', ['queue'], null, ['start', ['held']]); }),
+        choice('Held', 'start-held', 'Your issues start in Held', start === 'held', () => { if (start !== 'held') send('start', ['held'], null, ['start', ['queue']]); }))));
+    const known = c.startCollaborator === 'queue' || c.startCollaborator === 'held', co = c.startCollaborator === 'queue' ? 'queue' : 'held';
+    const cq = choice('Queue', 'start-collaborator-queue', "Collaborators' issues start in the Queue", known && co === 'queue', () => { if (co !== 'queue') send('start', ['collaborator', 'queue'], null, ['start', ['collaborator', 'held']]); });
+    const ch = choice('Held', 'start-collaborator-held', "Collaborators' issues start in Held", known && co === 'held', () => { if (co !== 'held') send('start', ['collaborator', 'held'], null, ['start', ['collaborator', 'queue']]); });
+    cq.disabled = ch.disabled = !known;
+    el.append(row('start-collaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.',
+      seg("Collaborators' issues start in", cq, ch), known ? null : h('span', 'board-from', 'needs a newer Conveyor')));
+    const always = h('button', 'rules-tog', 'Held');
+    always.type = 'button'; always.dataset.act = 'start-outside-held';
+    always.setAttribute('aria-pressed', 'true'); always.setAttribute('aria-disabled', 'true');
+    always.setAttribute('aria-label', 'Outside issues start in Held, always');
+    el.append(row('start-outside', 'Outside issues', 'An issue that someone outside the project opens always starts held. Read it in Needs you, then queue it.',
+      seg('Outside issues', always)));
   }
   // Self-heals expiry: the days an entry of the Self-heals list may go unfixed, unfiled and unseen before it leaves the list
   // (the record's rules.healsdays, 1 to 3650): 7, 14, 30, 60 and 90 days, and the days in force when they are another (set
@@ -490,6 +522,6 @@
       areaName, PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, unlisted, heldUnknown, groups, labelMark, matches, arm, queueOne, queueAll, rulesHeals, rulesDollars, rulesSplitLimits };
+      held, unlisted, heldUnknown, groups, labelMark, matches, arm, queueOne, queueAll, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits };
   });
 })();

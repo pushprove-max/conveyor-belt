@@ -48,7 +48,7 @@
     ['P0', 'Build P0 issues', 'P0 issues are picked.', 'pick', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'pick', ON],
     ['P2', 'Build P2 issues', 'P2 issues are picked.', 'pick', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'pick', ON],
     ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'pick', ON],
-    ['start', 'New issues start in', 'Queue or Held.', 'pick', [['queue', 'Queue'], ['held', 'Held']]],
+    ['start', 'Your issues start in', 'Queue or Held.', 'pick', [['queue', 'Queue'], ['held', 'Held']]],
     ['depGuard', 'Dependency guard', 'An issue waits for the issues it depends on.', 'pick', ON],
     ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', 'Pick settings', "The judge picks each card's group and builder.", 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],

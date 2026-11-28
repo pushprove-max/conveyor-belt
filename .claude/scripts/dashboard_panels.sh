@@ -9,7 +9,8 @@
 # figure that was not read is null, never 0. The parts:
 #   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews and its track,
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
-#           dependency in another repository that could not be read, so the issue waits), tests (for each record whose whole
+#           dependency in another repository that could not be read, so the issue waits; and opened: each held issue a
+#           collaborator or someone outside the project opened: repo, url, issue, title, priority, by, from), tests (for each record whose whole
 #           test on main fails now: the issue filed for it, the failing cases and the commits it failed between), prices
 #           (for each record whose loop found models it runs or offers with no price: repo, models), decisions (null when no named ledger
 #           read; decisionsError names each record whose ledger did not read, beside the decisions of those that did),
@@ -349,6 +350,12 @@ PANELS_JQ='
   | ($R // [] | map(. as $r | .snap.needsYou.pipeline | arrays | .[] | tag($r))) as $pipeline
   # The dependencies in another repository that could not be read: the issue that names one waits until it reads.
   | ($R // [] | map(. as $r | .snap.needsYou.farDeps | arrays | .[] | tag($r))) as $farDeps
+  # The issues a collaborator or someone outside the project opened that the record holds (by.role, openedby in
+  # lib/paths.sh; not the hold of a split): each waits for the owner to read it and queue it (a release). holds: the
+  # labels that also hold it, which keep it out of the queue after the release.
+  | ($R // [] | map(. as $r | .snap.open | objects | .held | arrays | .[] | objects
+      | select((.by.role? // null) | IN("collaborator", "outside")) | select(any(.reasons[]?; .kind? == "you" and .split? != true))
+      | tag($r) | {repo, url, issue, title, priority, by, from, holds: [.reasons[]? | select(.kind? == "label") | .label | strings]})) as $opened
   # The whole test on main of each record, while its last run fails (the mainTest of the snapshot): the issue it filed.
   | ($R // [] | map(. as $r | .snap.mainTest | objects | tag($r) | {repo, issue, url, cases, from, to, since})) as $tests
   # The commit of the plugin main a record that follows it did not take (needsYou.engine): the commit and why.
@@ -383,7 +390,7 @@ PANELS_JQ='
   [$belt[] | select(pushFailed) | . as $c | {repo, card, issue, name: (.name // null), title, url,
        fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
-      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices,
+      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices,
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.

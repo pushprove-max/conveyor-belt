@@ -152,11 +152,16 @@
       { key: 'needs', label: 'Needs you', panel: 'needs',
         read: (part) => {
           const c = part('needs') && part('needs').cards;
-          const k = c && Array.isArray(c.waiting) && Array.isArray(c.blocked) ? c.waiting.length + c.blocked.length : null;
+          // With one item a project of the held issues a collaborator or someone outside opened (cards.opened), as
+          // the Needs you panel shows them.
+          const asks = c && Array.isArray(c.opened) ? Array.from(new Set(c.opened.filter((x) => x && typeof x.repo === 'string').map((x) => x.repo))) : [];
+          const cards = c && Array.isArray(c.waiting) && Array.isArray(c.blocked) ? c.waiting.length + c.blocked.length : null;
+          const k = cards === null ? null : cards + asks.length;
           const repos = part('board') && Array.isArray(part('board').repos) ? part('board').repos : [];
-          const per = k !== null && repos.length > 1 ? repos.map((r) => `${r} ${c.waiting.concat(c.blocked).filter((x) => x && x.repo === r).length}`).join(' · ') : null;
+          const per = k !== null && repos.length > 1 ? repos.map((r) => `${r} ${c.waiting.concat(c.blocked).filter((x) => x && x.repo === r).length + (asks.includes(r) ? 1 : 0)}`).join(' · ') : null;
+          const said = [cards ? `${plural(cards, 'card is', 'cards are')} stopped for you` : '', asks.length ? 'issues opened by others wait for your yes' : ''].filter(Boolean).join(', and ');
           return { value: k, tone: k === null ? null : k > 0 ? 'bad' : 'ok', sub: per ? `· ${per}` : null,
-            said: k > 0 ? `${plural(k, 'card is', 'cards are')} stopped for you${per ? ` (${per})` : ''}` : null };
+            said: k > 0 ? `${said}${per ? ` (${per})` : ''}` : null };
         } },
     ],
   });
