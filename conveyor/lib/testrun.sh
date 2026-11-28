@@ -2,12 +2,13 @@
 # The test map (which tests cover which source files), which a card's list of tests reads: lib/testmap.sh.
 . "${BASH_SOURCE[0]%/*}/testmap.sh" || return 1
 # The parts of how the engine tests a card that are kept in files of their own: lib/testlist.sh (what a run runs and
-# keeps), lib/mainred.sh (a failure that is main's or the machine's), lib/bugproof.sh (the bug-card check),
+# keeps), lib/testcache.sh (the test results cache), lib/mainred.sh (a failure that is main's or the machine's), lib/bugproof.sh (the bug-card check),
 # lib/speedproof.sh (the checks of the Tests page's fix cards), lib/donewhen.sh (the checks, the commit trailers,
 # the Done-when check and the review's findings), lib/failat.sh (where a test failed, read from its output's stack
 # traces), lib/loadfactor.sh (the load factor a run's time limits grow by) and lib/fileeach.sh (the run of a card's
 # test files side by side).
 . "${BASH_SOURCE[0]%/*}/testlist.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/testcache.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/mainred.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/bugproof.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/speedproof.sh" || return 1
@@ -187,7 +188,7 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 # why, why each file ran, {file: [reasons]}, from its log lines `TESTRUN why<TAB><file><TAB><reason>`, when it gives
 # any (a first run and a run again alike); wholeSuite (true), when a log says the runner ran every case file of the
 # engine (`TESTRUN whole-suite`); ran, the files the logs name as begun (`== <file>`), sorted: the files it ran (why
-# also names files it kept off, such as those the test cache skipped: testlist.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
+# also names files it kept off, such as those the test cache skipped: testcache.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
 # from its log lines `TESTRUN case<TAB><file><TAB><case>` (mainred.sh brokeby()); refused, "refused full run: <why>", when
 # tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the command was given (listcmd():
 # {mode: "changed", files} or {mode: "whole", why}), when the pack sets test.list; and coverage, the changed lines no
@@ -257,8 +258,8 @@ testrec() { # <worktree> <exit> <seconds>
 # that failed adds the cases that passed in it. A card's run that passed leaves what it passed in <worktree>.passed
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
 # and its run again is told the same. Any run but the full
-# test suite and a run alone is told to keep off the files that passed before with the same inputs (testlist.sh cacheoff()), its
-# log saying so; each run's files that passed whole go to that cache (testlist.sh cachekeep()).
+# test suite and a run alone is told to keep off the files that passed before with the same inputs (testcache.sh cacheoff()), its
+# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()).
 # With alone, the command is told what to run by <worktree>.rerun as the caller wrote it (fulltest()'s run of one
 # failed case alone: every other file listed as passed).
 # A full run (the owner, 2026-11-14; README.md, When a full test run is allowed): a card's run whose list cannot be
@@ -328,7 +329,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     if [ $r = 0 ]; then [ -z "$o" ] || printf '%s\n' "$o" > "$1.oldtimes"; else rm -f "$1.rerun"; fi
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
-    # It keeps off the files that passed before with the same inputs (testlist.sh cacheoff()), its log saying so (cw): not the full
+    # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
     # test suite, which runs whole.
     [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
   fi
@@ -746,7 +747,7 @@ NOTPASSED='def notpassed: [.failures.files[] | .file as $f | if .cases == [] the
 # line (a file that passed before and failed since keeps its `pass` line beside the `fail` lines of its cases): a run
 # again after a failure runs only the files that did not pass. A list with a `changed` or `main` line (rerunsince(): a fix or main
 # changed code since those passes) keeps none: every file it is given runs, as any of them may test that code, but one
-# kept off whole (a `pass` and an `off<TAB><file>` line: its inputs are the same as at a kept pass, testlist.sh cacheoff(),
+# kept off whole (a `pass` and an `off<TAB><file>` line: its inputs are the same as at a kept pass, testcache.sh cacheoff(),
 # or flaky.sh keeps it off) that no `fail` line names (bug: a file whose inputs main did not change ran again); tests() gives it
 # the files of the card's list but those the list keeps something of (a `pass`, `ok` or `off` line) and that the pack's test.changed
 # command selects nothing of (testlist.sh runfiles()).

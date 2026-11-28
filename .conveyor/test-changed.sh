@@ -2564,7 +2564,7 @@ for t in "${order[@]}"; do
     # The parts of it the coverage map selected (covof), when nothing selected it whole, or the cases the one-file mode
     # runs of it (oparts): CONVEYOR_SHELL_TEST_CASE.
     # Each part it runs is logged as it starts (`TESTRUN case`), as an engine case file's cases are: the step's record
-    # names them (testrun.sh), the test cache does not keep the file as passed whole (testlist.sh cachekeep()), and a
+    # names them (testrun.sh), the test cache does not keep the file as passed whole (testcache.sh cachekeep()), and a
     # run that never ends keeps the passes of its other cases (testlist.sh rerunlist()).
     p=$(fparts "$t")
     [ -z "$p" ] || tr , '\n' <<<"$p" | grep . | while IFS= read -r c; do printf 'TESTRUN case\t%s\t%s\n' "$t" "$c"; done >> "$log"

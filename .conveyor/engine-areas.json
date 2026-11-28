@@ -493,6 +493,7 @@
 {"area": "testrun", "test": "reserve.test.sh"}
 {"area": "testrun", "file": "conveyor/lib/testrun.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlist.sh"}
+{"area": "testrun", "file": "conveyor/lib/testcache.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlines.sh"}
 {"area": "testrun", "file": "conveyor/jq/linkslive.jq"}
 {"area": "testrun", "file": "conveyor/jq/ranlines.jq"}
