@@ -42,6 +42,21 @@ t_redflakygreen() {
     || fail "the close of cfix (cases \`a.test: one\` and \`c.test\` passing) did not add one entry per case from cfix: $(cat "$ST/flaky.json" 2>&1)"
 }
 
+# D1, the other close: a fix card whose session made no change, its cases passing on main in each run (nochange(),
+# then redproof() exit 3, then redclosed()). Bug it catches: redproof() losing the cases that passed (REDPASS) before
+# it exits 3, so the card closed as already done and nothing was recorded. Each run's result is given, as above.
+t_redflakynochange() {
+  redsetup ''
+  local s out w=$T/$CASE/cards/cfix; s=$(git -C "$R" rev-parse HEAD)
+  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json"
+  git -C "$R" worktree add -q --detach "$w" HEAD || fail "the fix card's worktree could not be made"
+  out=$(eng 'redrun() { jq -c "map(. + {verdict: \"pass\"})" <<<"$2"; }; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
+  [ -n "$(st 'select(.card == "cfix" and .step == "closed")')" ] || fail "nochange cfix with its cases passing did not close it: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
+  [ "$(jq -c '[.entries[] | [.case, .source, .card, .note]]' "$ST/flaky.json" 2>&1)" = "$(jq -cn --arg n "failed on main, then passed 3 runs alone on main at ${s:0:12}: closed as already done" \
+    '[["a.test: one", "cfix", "cfix", $n], ["c.test", "cfix", "cfix", $n]]')" ] \
+    || fail "nochange cfix (cases \`a.test: one\` and \`c.test\` passing in redproof()) did not add one entry per case from cfix: $(cat "$ST/flaky.json" 2>&1)"
+}
+
 # D2. Three main-red cards, each closed as already done for `a.test: one`, are three sources: the third close files the
 # flaky issue (one), and while it is open a card's test step keeps the case off (flakyoff()). Bug it catches: three
 # such closes in 40 minutes kept the test on every card's run, and main went red for it a fourth time.
