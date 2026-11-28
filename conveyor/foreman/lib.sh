@@ -757,3 +757,38 @@ stdin_file() {
   [ -n "$w" ] || return 1
   printf '%s\n' "$w"
 }
+# recheck <repo> <main> <snapshot>, for watch-conveyor.sh: the snapshot, with only the blocked and stuck cards that
+# `conveyor.sh health`, read from the card records, the retried lines and the live records now, still lists so: blocked
+# ones when the records changed after the snapshot was made (recordsNewer; #1114: a card retried since was named blocked
+# again), stuck ones always, as new live output (.live) changes no card record (#1784: a card in its test step was named
+# stuck from an older snapshot), and only at the step the snapshot names: one stuck since at a newer step is not the
+# stuck card the snapshot's line names. When health does not read, the blocked cards the snapshot's recordsNow
+# (commands/snapshot.sh) holds and, of a snapshot older than the records, the stuck ones with no line since
+# (recordsNow's lines); else it as it is.
+recheck() {
+  local h=''
+  jq -e '(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)' <<<"$3" >/dev/null 2>&1 && { h=$(ask "$1" "$2" health 2>/dev/null) || h=''; } \
+    && jq -c --arg h "$h" '([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
+      | ([$h.stuck | arrays | map(objects | {card, step})] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
+      | if (.health.stuck | type) != "array" then . elif $s then .health.stuck |= map(select({card, step} | IN($s[]))) elif $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end' <<<"$3" 2>/dev/null && return
+  printf '%s\n' "$3"
+}
+# restuck <the last record read>, for watch-conveyor.sh poll() with its $RECS, $FD and $SEEN: the poll's rows on stdin,
+# less each stuck or stopped card, not reported yet, of a record read before that one that recheck() of its kept
+# snapshot, made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in
+# which the card can land or move on. A record whose kept snapshot does not read keeps its rows.
+restuck() {
+  local rows repo main snap keep
+  rows=$(cat)
+  while IFS=$'\t' read -r repo main; do
+    [ "$repo" != "$1" ] || continue
+    awk -F'\t' -v r="$repo" '!cur { seen[$0]; next } $1 == r && ($3 == "stuck" || $3 == "stopped") && $2 !~ /^stopped:engine:/ && !(($1 "/" $2) in seen)' \
+      "$SEEN" cur=1 - <<<"$rows" | grep -q . || continue
+    snap=$(cat "$FD/conveyor-snapshot-$repo.json" 2>/dev/null) && jq -e objects <<<"$snap" >/dev/null 2>&1 || continue
+    keep=$(recheck "$repo" "$main" "$snap" | jq -r '.health.stuck | arrays | .[] | objects | .card | strings') || continue
+    rows=$(awk -F'\t' -v r="$repo" 'FILENAME == ARGV[1] { k[$0]; next } !cur { seen[$0]; next }
+      $1 == r && ($3 == "stuck" || $3 == "stopped") && $2 !~ /^stopped:engine:/ && !(($1 "/" $2) in seen) { split($2, c, ":"); if (!(c[2] in k)) next } { print }' \
+      <(printf '%s\n' "$keep") "$SEEN" cur=1 - <<<"$rows")
+  done <<<"$RECS"
+  printf '%s\n' "$rows"
+}

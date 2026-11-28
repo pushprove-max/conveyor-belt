@@ -36,10 +36,12 @@ stucksnap_setup() { # [<of> [<issue8>]]
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
 }
 # Two polls of the watcher, a minute apart on its clock (a stuck card wakes only when two polls in a row list it),
-# each asking the real engine, but `conveyor.sh health` fails when <health> is fail; wake gets the wake put.
+# each asking the real engine, but `conveyor.sh health` fails when <health> is fail; ASKPRE, when set, runs first in
+# each ask; wake gets the wake put.
 stucksnap_polls() { # [fail]
   local ask="cd \"\$CONVEYOR_MAIN\" && CONVEYOR_CARDS=$T/$CASE/cards bash $SRC/conveyor.sh \$CONVEYOR_CMD" now i; now=$(date +%s)
   [ "${1:-}" != fail ] || ask="[ \"\$CONVEYOR_CMD\" != health ] || exit 1; $ask"
+  ask="${ASKPRE:-}$ask"
   for i in 0 1; do
     CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_MAIN=$R CONVEYOR_FOREMAN_NOW=$((now + 60 * i)) CONVEYOR_FOREMAN_ASK=$ask \
       bash "$SRC/foreman/watch-conveyor.sh" --once > /dev/null 2>> "$T/$CASE/watch.err"
@@ -81,6 +83,28 @@ t_stucksnaplanded() {
   stucksnap_setup file; stucksnap_line 7 filed "$(date +%s)"; stucksnap_line 7 landed "$(date +%s)"
   stucksnap_polls; stucksnap_only8 "filing and landing"
   grep -qF '(last step: file)' <<<"$wake" || fail "the stuck wake of #8 does not name its file step: $wake"
+}
+# Bug: c7-7 began its test step after the snapshot was made, an hour ago, so the records list it stuck at test, while
+# the snapshot names it stuck at build. The check matched the card alone and woke "#7 is stuck ... (last step: build)",
+# a stuck state that is over.
+t_stucksnapstep() {
+  stucksnap_setup; stucksnap_line 7 build "$(($(date +%s) - 3600))"; stucksnap_line 7 start:test "$(($(date +%s) - 3600))"
+  stucksnap_polls; stucksnap_only8 "now stuck at a newer step"
+}
+# Bug: of two records, alpha's c7-7 filed and landed after the second poll's check of alpha's snapshot, while the
+# watcher read the next record, beta (each of beta's reads fails; its first read of the second poll records the
+# landing). The wake, put after beta's reads, named #7 stuck from alpha's rows read before.
+t_stucksnaplate() {
+  local land=$T/$CASE/land.jsonl
+  stucksnap_setup file; mkdir -p "$T/$CASE/beta"
+  jq -n --arg m "$R" --arg b "$T/$CASE/beta" '{records: [{repo: "alpha", main: $m}, {repo: "beta", main: $b}], foreman: {groups: [["alpha", "beta"]]}}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json"
+  (ST=$T/$CASE; stucksnap_line 7 filed "$(date +%s)"; stucksnap_line 7 landed "$(date +%s)"; mv "$ST/cards.jsonl" "$land")
+  ASKPRE="[ \"\$CONVEYOR_REPO\" != beta ] || { [ -e $T/$CASE/poll1 ] || echo \"\$CONVEYOR_FOREMAN_NOW\" > $T/$CASE/poll1
+    [ \"\$(cat $T/$CASE/poll1)\" = \"\$CONVEYOR_FOREMAN_NOW\" ] || [ -e $T/$CASE/landed ] || { cat $land >> $ST/cards.jsonl && : > $T/$CASE/landed; }; exit 1; }; "
+  stucksnap_polls
+  [ -e "$T/$CASE/landed" ] || fail "beta's read at the second poll did not record c7-7's landing: $(cat "$T/$CASE/watch.err")"
+  stucksnap_only8 "landing while beta was read"
 }
 # Bug (#1800): a stuck card with no issue (issue 0) was named "#" or "#0" in the wake, which names no card: it is
 # named by its card ID.
