@@ -31,8 +31,11 @@ mkdir -p "$T/bin" && printf '#!/bin/sh\n[ "$1 $2" = "auth token" ] || exit 2\n[ 
   && chmod +x "$T/bin/gh" || { echo "FAIL [watch-gh]: the gh stub was not made" >&2; exit 1; }
 # A snapshot as health makes it from one ghok() read (lib/issues.sh) with the stub: signed in and reached, or
 # signed out with ghok's reason; its read is ghok's (GHREAD). With "again", the snapshot is built again from that read.
+# lib/issues.sh sources lib/benefit.sh from $HERE (the engine folder) as it loads, so HERE is set as the engine sets it;
+# a read that gave nothing (issues.sh did not load) fails the case, not reads as signed out with no reason.
 ghread() { # [again]
-  [ -n "${1-}" ] || r=$(PATH=$T/bin:$PATH GITHUB='' bash -c '. "$1" && if ghok; then printf "true\t%s" "$GHREAD"; else printf "false\t%s\t%s" "$GHREAD" "$GHWHY"; fi' _ "$SRC/../lib/issues.sh")
+  [ -n "${1-}" ] || r=$(PATH=$T/bin:$PATH GITHUB='' HERE=$(cd "$SRC/.." && pwd -P) bash -c '. "$HERE/lib/issues.sh" && if ghok; then printf "true\t%s" "$GHREAD"; else printf "false\t%s\t%s" "$GHREAD" "$GHWHY"; fi')
+  [ -n "$r" ] || { echo "FAIL [watch-gh]: ghok() gave no read: lib/issues.sh did not load" >&2; exit 1; }
   local g read why; IFS=$'\t' read -r g read why <<<"$r"
   if [ "$g" = true ]; then snap true true '' "$read"; else snap false null "$why" "$read"; fi
 }
