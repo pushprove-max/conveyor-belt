@@ -79,12 +79,12 @@
 #   then holds every open issue opened since, a follow-up too (conveyor.sh control adopt since). The
 #   research lane (lanes/research.sh) runs these two as well, with CONVEYOR_LANE=research and its own folder as $FD, so an issue it files starts held too.
 # note <card> [--ask] <what you do> (the Foreman, by Bash, when it takes a blocked card): note.sh, which says what it
-#   keeps and what shows it.
+#   keeps and what shows it. `ask <repo> note ...` names it in one line (conveyor.sh has no note command).
 set -uo pipefail
 case ${1:-} in
   setup | launch | start | rules | words | live | filing | filed | off | procedures) ;;
   claim) [ $# = 2 ] && [[ $2 =~ ^[A-Za-z0-9-]+$ ]] || { echo "usage: foreman.sh claim <session id>" >&2; exit 2; } ;;
-  ask) [ $# -ge 3 ] && [[ $2 =~ ^[A-Za-z0-9._-]+$ ]] || { echo "usage: foreman.sh ask <repo> <command> [<argument>...]" >&2; exit 2; } ;;
+  ask) [ $# -ge 3 ] && [[ $2 =~ ^[A-Za-z0-9._-]+$ ]] || { echo "usage: foreman.sh ask <repo> <command> [<argument>...]" >&2; exit 2; }; [ "$3" != note ] || { echo "foreman: ask: conveyor.sh has no note command; run foreman.sh note <card> [--ask] <what you do about it>" >&2; exit 2; } ;;
   note) shift; exec bash "$(dirname "${BASH_SOURCE[0]}")/note.sh" "$@" ;;
   *) echo "usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | words | live | filing | filed | procedures" >&2; exit 2 ;;
 esac

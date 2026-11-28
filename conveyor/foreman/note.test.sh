@@ -107,4 +107,10 @@ rm -f "$T"/none-*; asks > /dev/null
 # A card ID that is not one, or no text, is a usage error.
 note 'not-a-card' 'x' > /dev/null 2>&1; [ $? = 2 ] || fail "note 'not-a-card' x did not exit 2"
 note "$C1" --ask '  ' > /dev/null 2>&1; [ $? = 2 ] || fail "note $C1 --ask '  ' (no text) did not exit 2"
+# Issue 1785: `foreman.sh ask alpha note ...` sent note to conveyor.sh, which has no note command, and printed its whole
+# usage list. It now asks nothing and says, in one line, to run foreman.sh note. Bug it catches: the ask sent to the host.
+asks > /dev/null
+out=$(CONVEYOR_MAIN=$M bash "$SRC/foreman.sh" ask alpha note "$C1" --ask 'which fix' 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$(wc -l <<<"$out")" = 1 ] && [[ $out == *'run foreman.sh note <card> [--ask] <what you do about it>'* ]] && [ -z "$(asks)" ] \
+  || fail "foreman.sh ask alpha note $C1 --ask 'which fix' did not exit 2 with one line naming foreman.sh note, asking nothing (exit $rc): $out"
 echo "ok [note]"

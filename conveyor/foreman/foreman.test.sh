@@ -113,10 +113,12 @@ proc_checks() { # <out>
 local out=$1
 # Issue 1685: the start names taking a blocked card among the times to run the procedures, and they give the note
 # command (foreman.sh note), so /units and the Board show the card as the Foreman's. Bug it catches: a start or
-# procedures that do not say it, so the Foreman never writes a note.
+# procedures that do not say it, so the Foreman never writes a note. Issue 1785: the procedures give the full
+# `foreman.sh note` form; "after the same path as the `ask <project>` commands" was read as `ask <project> note`.
 grep -qE 'run [^ ]*foreman\.sh procedures and follow what it prints before you run conveyor\.sh release-run or take a blocked card,' <<<"$out" \
-  && grep -qF 'When you take a blocked card (a hand run, a fix card, a picker to the owner), run `note <card> <what you do about it>`' <<<"$out" \
-  && grep -qF 'run `note <card> --ask <the question>`' <<<"$out" \
+  && grep -qF 'When you take a blocked card (a hand run, a fix card, a picker to the owner), run `foreman.sh note <card> [--ask] <what you do about it>`' <<<"$out" \
+  && grep -qF 'run `foreman.sh note <card> --ask <the question>`' <<<"$out" \
+  && ! grep -qF 'after the same path as the `ask <project>` commands' <<<"$out" \
   || fail "the Foreman's start and procedures do not tell it to run note <card> <what you do> when it takes a blocked card: $out"
 # Bug (issue 1683): a push blocked by its check had no procedure, so the Foreman filed a fix card of its own under another
 # kind and answered the repeat wake Idle. foreman.sh procedures prints the push-block steps, and the start sends the
