@@ -31,6 +31,8 @@ Conveyor features are built on these works, which Conveyor does not copy:
     BSD-3-Clause licence, for the TOTP secret encrypted at rest. Its own dependencies are
     [`cffi`](https://github.com/python-cffi/cffi) by the CFFI authors, MIT licence, and
     [`pycparser`](https://github.com/eliben/pycparser) by Eli Bendersky, BSD-3-Clause licence.
+  - [`ast-grep-cli`](https://github.com/ast-grep/ast-grep) by Herrington Darkholme and the ast-grep contributors, MIT
+    licence, is the ast-grep binary that the plugin's `bin/ast-grep` runs.
 - The npm packages, from `package.json`:
   - [`jsdom`](https://github.com/jsdom/jsdom) by the jsdom contributors, MIT licence, renders the Board's page in its
     view tests.
