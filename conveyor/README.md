@@ -276,7 +276,8 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. One scope rule holds at every level, P0 to P3: a finding is accepted
+follow-up depth cap, as it files no follow-up, unless the review is its last: that review ends the loop as
+`max-reviews`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
@@ -763,8 +764,8 @@ failure gets a verdict:
   fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
-  main as it is now and what failed runs again there, once before each fix round; then its failure goes to a fix round, or the card blocks when it
-  has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
+  main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
+  on to land. When it fails, its failure goes to a fix round, or the card blocks when it has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
   no test run, its own or a batch's: it waits in the same way, with the same live record, until main is at a commit
   the record holds no such entry for. It is then fitted onto main as it is now, and its tests start. A pass it holds
