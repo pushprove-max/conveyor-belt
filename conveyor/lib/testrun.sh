@@ -438,9 +438,42 @@ failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>
 # nochange()), which decide more than a pass. A card's sessions do not read the rule: their own test runs are
 # the rule Only the Test step runs tests' (teststeponly(), lib/prompts.sh). Nor does a run that is no card's: the
 # run before a push (lib/pushrun.sh) and a release's run as before.
-testskip() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
+# The rule Test step at solo (rules.teststep) skips the step the same way for <card>, while all four hold at the
+# step itself: the live record (never the card's CARDCTL: a rule turned back On, or a cap raised, since the card
+# started holds from its next step) has teststep solo and the cap in force (capnow()) 1; the record the card started
+# on (CARDCTL, which its sessions read: teststeponly(), lib/prompts.sh) has the rule Only the Test step runs tests
+# off, so its sessions ran their own tests; and no other card is open on the belt or landed since the card started
+# (soloalone(): a cap lowered to 1 stops no card, so two cards can still overlap until one lands, and a card that
+# landed moved the main this one lands on). Else the step runs. A main-red fix card (named in $MAINRED) keeps its Test step always: its tests on main are its proof. With
+# no Test step there is no pass for the run before a push to reuse, so that run runs each linked file (pushrun.sh).
+# TESTSKIPPED is set to the reason of the rule that skipped.
+testskip() { # <card>
+  local r c; r=$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null) || return 1
+  if [ "$r" = true ]; then TESTSKIPPED=$TESTSKIPON; return 0; fi
+  [ -n "${1:-}" ] && c=$(ctl 2>/dev/null) && [ "$(jq -r '.rules.teststep' <<<"$c" 2>/dev/null)" = solo ] && [ "$(capnow "$c")" = 1 ] || return 1
+  [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$c}" 2>/dev/null)" = false ] || return 1
+  ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1
+  soloalone "$1" || return 1
+  TESTSKIPPED=$TESTSKIPSOLO
+}
+# Whether <card> is the one card on the belt since it started: no other card of the records has its process running
+# and no landed, closed or blocked line, and none has a landed line at or after <card>'s first line (any landed line,
+# when <card> has none): that card moved main after this one's sessions ran their tests. A record that does not read
+# counts as another card, so the Test step runs.
+soloalone() { # <card>
+  local id p t rs
+  rs=$(recs | jq -rn --arg me "$1" 'reduce (inputs | objects | select((.card | type) == "string")) as $r ({};
+      .[$r.card] |= ((. // {}) | .first //= ($r.time // "") | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
+        | if $r.step == "landed" then .landed = ($r.time // "") else . end
+        | if $r.step == "worktree" and ($r.pid | type) == "number" then .pid = $r.pid | .started = ($r.started // "") else . end))
+    | (.[$me].first // "") as $t0
+    | if any(to_entries[]; .key != $me and .value.landed != null and .value.landed >= $t0) then "-landed"
+      else to_entries[] | select(.value.ended != true and .value.pid != null) | [.key, .value.pid, .value.started] | @tsv end' 2>/dev/null) || return 1
+  while IFS=$'\t' read -r id p t; do [ "$id" != -landed ] || return 1; [ -z "$id" ] || [ "$id" = "$1" ] || ! p_alive "$p" "$t" || return 1; done <<<"$rs"
+}
+TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO='the rule Test step is Off with 1 card and Cards at once is 1: no test ran'
 # shellcheck disable=SC2034 # used in lib/cardland.sh and lib/bugproof.sh
-TESTSKIPPED='the rule Skip the Test step is on: no test ran'
+TESTSKIPPED=$TESTSKIPON
 # The command of a card's run (tests()) given the list of the tests its change touches (README.md, The list of tests a
 # card's run is given), in LISTCMD: test.fileCommand, which runs each file of the list alone (filecmd() files, the
 # files in TEST_FILES). A card never runs the whole suite: the list is the test files its own change adds or changes

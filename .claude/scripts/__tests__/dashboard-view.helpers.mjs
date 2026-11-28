@@ -229,7 +229,8 @@ export const clone = (x) => JSON.parse(JSON.stringify(x));
 // The Board's part and the Rules part are each drawn as more than one panel, [id, title] in their default order.
 export const SPLIT = {
   board: [['board-loop', 'Loop'], ['board-push', 'Push landed and full test suite'], ['board', 'Board']],
-  rules: [['rules', 'Rules'], ['rules-produce', 'What these rules produce'], ['rules-prices', 'Model prices'], ['rules-held', 'Held by you or a label'], ['rules-issues', 'Open issues']],
+  rules: [['rules', 'Rules'], ['rules-presets', 'Presets'], ['rules-preview', 'Preview'], ['rules-preset-edit', 'Edit preset'], ['rules-preset-projects', 'Presets on this machine'],
+    ['rules-produce', 'What these rules produce'], ['rules-prices', 'Model prices'], ['rules-held', 'Held by you or a label'], ['rules-issues', 'Open issues']],
   tests: [['tests', 'Tests'], ['tests-settings', 'Test settings']],
 };
 // The panels drawn from one part of the list: the part's own panel, or each one SPLIT names for it.
@@ -240,7 +241,7 @@ export const CONTROL_IDS = ['machine', ...family('board')];
 export const RULES_IDS = family('rules');
 // Their default widths: the rules beside what they produce, every other one the tab's width.
 export const CONTROL_SIZES = { machine: 'full', 'board-loop': 'full', 'board-push': 'full', board: 'full' };
-export const RULES_SIZES = { rules: 'full', 'rules-produce': 'small', 'rules-prices': 'full', 'rules-held': 'full', 'rules-issues': 'full' };
+export const RULES_SIZES = { rules: 'full', 'rules-presets': 'small', 'rules-preview': 'wide', 'rules-preset-edit': 'full', 'rules-preset-projects': 'full', 'rules-produce': 'small', 'rules-prices': 'full', 'rules-held': 'full', 'rules-issues': 'full' };
 export const BELT3D_IDS = ['belt3d'];
 export const TESTS_IDS = family('tests');
 export const TESTS_SIZES = { tests: 'full', 'tests-settings': 'full' };

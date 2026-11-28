@@ -38,6 +38,50 @@ def lanes_ok(x):
             and all(isinstance(lane, list) and all(isinstance(k, str) and k in LANE_KINDS for k in lane) and len(set(lane)) == len(lane) for lane in lanes))
 
 
+def preset_text(x, most):
+    """Whether x is a preset's name or what it is for: 1 (a name) or 0 (what) to <most> characters, none a control character."""
+    return isinstance(x, str) and len(x) <= most and x.isprintable()
+
+
+def preset_json(x):
+    """Whether x is the text of one JSON object (a preset's set, or an imported preset's file)."""
+    try:
+        return isinstance(globals()['json'].loads(x), dict)  # the server's import: this part runs in its namespace
+    except ValueError:
+        return False
+
+
+def preset_ok(v):
+    """`preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo | putback [<rule>...]
+    | save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set>] | export [<id>] | import <the file's text>
+    | delete <id>`, as conveyor.sh preset takes it."""
+    n, pid, rule = len(v), globals()['PRESET_ID'], globals()['PRESET_RULE']  # the base part's
+    if v in (['list'], ['undo'], ['export']):
+        return True
+    if n == 3 and v[:2] == ['undo', '--at']:  # Undo of one apply: its time, as the record's preset.at has it
+        return globals()['re'].fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[2]) is not None
+    if n == 2 and v[0] in ('show', 'diff', 'export', 'delete'):
+        return pid.fullmatch(v[1]) is not None
+    if v[:1] == ['putback']:
+        return n <= 61 and all(rule.fullmatch(x) for x in v[1:])
+    if n >= 2 and v[0] == 'apply':
+        rest = v[2:]
+        if rest[:1] == ['--version']:
+            if len(rest) < 2 or globals()['re'].fullmatch(r'[1-9][0-9]{0,8}', rest[1]) is None:  # re is the base part's
+                return False
+            rest = rest[2:]
+        return pid.fullmatch(v[1]) is not None and len(rest) % 2 == 0 and len(rest) <= 120 \
+            and all(k == '--skip' for k in rest[0::2]) and all(rule.fullmatch(x) for x in rest[1::2])
+    if n == 2 and v[0] == 'import':
+        return preset_json(v[1])
+    if n >= 2 and v[0] == 'save' and n % 2 == 0:
+        ok = {'--id': lambda x: pid.fullmatch(x) is not None, '--from': lambda x: x == '' or pid.fullmatch(x) is not None,
+              '--what': lambda x: preset_text(x, 400), '--set': preset_json}
+        o = v[2::2]
+        return 1 <= len(v[1]) and preset_text(v[1], 80) and len(set(o)) == len(o) and all(k in ok and ok[k](x) for k, x in zip(o, v[3::2]))
+    return False
+
+
 def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
@@ -257,6 +301,8 @@ def control_ok(body):
         return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
             TEST_FILE.fullmatch(f) is not None and said_ok(t) and len(t) <= 200 and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
             and all(line.isprintable() for line in b.split('\n')) for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
+    if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
+        return preset_ok(v)
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
@@ -506,6 +552,15 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
     return f'cd {q(main)} || exit 1; {gate} && {owner} && {conv} cardyes {n} "Visible change approved: $o"{q(rest)} >/dev/null && {conv} retry {n}'
 
 
+def preset_script(args, conv):
+    """The command of one checked `conveyor.sh preset` action (the Rules tab's presets). An import's file is the text
+    the page read: put in a file of its own on the host for the command, then removed."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    if args[0] == 'import':
+        return f'f=$(mktemp) || exit 1; printf %s {q(args[1])} > "$f"; {conv} preset import "$f"; rc=$?; rm -f "$f"; exit $rc'
+    return f'{conv} preset ' + ' '.join(q(x) for x in args)
+
+
 def control_script(action, args, main, today, record=None, user=None):
     """The command the host runs for one checked action. Every value is quoted, though each was checked already.
     approve and decline act only on a card blocked for the owner's yes (the health record's waiting), or on an issue waiting
@@ -555,8 +610,10 @@ def control_script(action, args, main, today, record=None, user=None):
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
-        flag = '' if user and globals()['is_admin'](user) else ' --no-create'
-        return f'o=$({conv} suite-machine check --json{flag}) || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"'
+        return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
+                ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
+    if action == 'preset':
+        return preset_script(args, conv)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':

@@ -50,7 +50,7 @@ CTL_K=()
 # before a push runs (pushCheck null). A card that lands is not pushed (rules.push
 # off: land only, owed()): it waits for the Board's Push landed, or for the owner to turn the rule on. A visible change needs no yes from the owner (rules.visible off; on: a card waits for a
 # `Visible change approved:` line, yesrule()). The rule Stop a card's tests at the first failure is on (rules.failfast: failfast(),
-# lib/testrun.sh). The rule Only the Test step runs tests is off (rules.teststeponly: a session's card rules keep their test runs, cardrules()). The rule Skip the Test step is off (rules.testskip: a card's Test step runs its tests, testskip(), lib/testrun.sh). The rule Push after a combined test run is off (rules.pushbatch: the loop pushes each landing as it comes, pushturn()); turned on, its run starts after 2 landings (rules.pushbatchwhen) and runs the test files linked to the landings (rules.pushbatchtests linked). The rule Lint check is on (rules.lint: the pack's lint commands run at
+# lib/testrun.sh). The rule Only the Test step runs tests is off (rules.teststeponly: a session's card rules keep their test runs, cardrules()). The rule Skip the Test step is off (rules.testskip: a card's Test step runs its tests, testskip(), lib/testrun.sh). The rule Test step is On (rules.teststep on; solo: no Test step while Cards at once is 1, testskip()). No Rules preset is in force (preset null; `conveyor.sh preset apply` sets {id, version, at, set, was}, lib/preset.sh). The rule Push after a combined test run is off (rules.pushbatch: the loop pushes each landing as it comes, pushturn()); turned on, its run starts after 2 landings (rules.pushbatchwhen) and runs the test files linked to the landings (rules.pushbatchtests linked). The rule Lint check is on (rules.lint: the pack's lint commands run at
 # the review gate, lintgate(), lib/lint.sh). rules.testissues, foremanissues, followupissues, releaseissues and splitissues are on (each of those kinds of card files a GitHub issue; off, the Rules tab's
 # Cards with no GitHub issue: that kind On, its card starts with none). The rule Split large issues is on (rules.split: the judge's
 # verdict on a large issue that is too big is acted on: its slices are filed, splitcheck()). The rule Pick settings is off
@@ -98,7 +98,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
         and (.healsdays | type == "number" and . >= 1 and . <= 3650 and . == floor)
         and ([.cardusd, .issueusd] | all(type == "number" and . >= 0 and . <= 100000 and . == floor))
         and (.pushbatchwhen | type == "number" and . >= 1 and . <= 100 and . == floor or type == "string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]$"))
-        and (.pushbatchtests | IN("linked", "all"))
+        and (.pushbatchtests | IN("linked", "all")) and (.teststep | IN("on", "solo"))
         and (.serena | type == "array" and all(IN("build", "fix", "testfix", "review", "judge"))))
       and ([.model, .reviewer, .judge, .tests, .fix, .testFix] | all(. == null or (type == "object" and (keys - ["effort", "cli"]) == ["model"] and (.model | type == "string")
         and (.effort == null or (.effort | type == "string")) and (.cli == null or (.cli | IN("claude", "codex", "opencode", "antigravity"))))))
@@ -125,6 +125,8 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
           and (.tag | type == "string" and test("^conveyor-suite-[A-Za-z0-9._-]+$")) and (.idleStop | type == "string" and test("^[1-9][0-9]*[smh]$"))
         else .kind == "ssh" and keys == ["dir", "kind", "target"]
         and (.target | type == "string" and test("^[A-Za-z0-9._][A-Za-z0-9._@-]*$")) and (.dir | type == "string" and test("^(~$|~/|/)") and (contains("\n") | not)) end)
+      and (.preset == null or (.preset | type == "object" and (keys - ["was"]) == ["at", "id", "set", "version"] and (.id | type == "string") and (.version | type == "number")
+        and (.at | type == "string") and (.set | type == "object") and (.was == null or (.was | type == "object"))))
       and ([.account, .reviewAccount] | all(. == null or (type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")))))' \
     "$@" 2>/dev/null
 }
@@ -1256,6 +1258,10 @@ pickcall() { # <issue json> <control record> [<seats' models>]
       | {builder, reviewer, judge} | map_values(if type == "object" then {model: (.model | if type == "string" and (test("\\S") | not) then null else . end), effort: (.effort | if . == "" then null else . end), why} else null end)' <<<"$ans" 2>/dev/null) \
     || { PICKANS=''; PICKWHY="the judge's answer held no JSON object of the three seats: ${ans:0:300}"; return 1; }
 }
+# The rule Test step at solo (no Test step while Cards at once is 1) with the rule Only the Test step runs tests on: no
+# test would run before a card lands, so control() and a preset's apply (lib/preset.sh) refuse a record that has both.
+SOLOBAD='teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back'
+solobad() { jq -e '.rules.teststep == "solo" and .rules.teststeponly == true' <<<"$1" >/dev/null 2>&1; }
 # The cap in force: the control record's, else the seed's (CAP0); nothing when the record does not read.
 capnow() { # [the control record, when the caller has read it]
   local c=${1:-}; [ -n "$c" ] || c=$(ctl 2>/dev/null) || c=null
@@ -1267,7 +1273,7 @@ control() { # [action [arguments]]
   local c a=${1:-} f=. new x ag es bx sz top=0 p='' open=''
   c=$(ctl) || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [<issue | card id>...] | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [<issue | card id>...] | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1408,7 +1414,8 @@ control() { # [action [arguments]]
       # a change customers or staff will see needs the owner's yes, lint the rule Lint check (lintgate(), lib/lint.sh),
       # failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), teststeponly the rule Only
       # the Test step runs tests (teststeponly(), lib/prompts.sh), testskip the rule Skip the Test step (testskip(),
-      # lib/testrun.sh), pushbatch the rule Push after a combined test run
+      # lib/testrun.sh), teststep the rule Test step (on, or solo: none while Cards at once is 1, testskip(); solo with
+      # teststeponly on is refused, in either order: no test would run before a card lands), pushbatch the rule Push after a combined test run
       # (pushbatch(), lib/push.sh), pushbatchwhen when its run starts (a number of landings, 1 to 100, kept as a number, or
       # a UTC time of day, HH:MM, kept as that text: batchdue()) and pushbatchtests which tests it runs (linked or all,
       # kept as that word: pushtests(), lib/pushrun.sh), flakyheld whether a flaky-test issue filed or reopened is held
@@ -1418,9 +1425,9 @@ control() { # [action [arguments]]
       # serena the roles whose card sessions start with Serena (lib/serena.sh), kept as a sorted list, off as [].
       packget labels.areaPrefix p || return 1
       for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ \
-        || $x =~ ^(cardusd|issueusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ \
+        || $x =~ ^(cardusd|issueusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ \
         || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
-      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
+      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
            elif $r.o == "off" then .rules.never = (.rules.never + [$r.k] | unique) else .rules.never -= [$r.k] end)
          | if any($v[]; startswith("pick=")) then .pickBack = null else . end' ;;
     # The owner's decision on a group's trial challenger (modelpick(), lib/modelpick.sh), asked in Needs you after ten
@@ -1530,6 +1537,7 @@ control() { # [action [arguments]]
     *) bad; return ;;
   esac
   new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" --argjson c0 "$CAP0" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
+  ! solobad "$new" || { echo "conveyor: control $a: $SOLOBAD; nothing changed" >&2; return 2; }
   # The span a Queue of the hooks closed, and the issues opened since the mark it or `filing off` clears.
   [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" '(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s
     | ([$o[].number | select((. > $s.from and . <= $s.to) or ($c.filing != null and . > $c.filing))] - .startSeen) as $h

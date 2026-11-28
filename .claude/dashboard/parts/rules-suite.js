@@ -197,6 +197,20 @@
     el.append(row('testskip', name, "a card's Test step runs no tests; lint, review and land still run",
       seg(name, tOn, tOff), note));
   }
+  // Test step: the record's rules.teststep (`control rules teststep=on|solo`). On (the default), as before; Off with 1
+  // card (solo), a card has no Test step while Cards at once (the record's cap) is 1. Above 1 the step runs again, and
+  // the row says why. With Only the Test step runs tests on, the host refuses solo, and the row shows the refusal. A
+  // record without it is drawn disabled.
+  const OVERLAP = 'Cards at once is above 1, so two cards can overlap. The Test step runs for each card until Cards at once is 1 again.';
+  function rulesTestStep(el, c, r) {
+    const h = S.ctx.h, solo = r.teststep === 'solo', known = r.teststep === 'on' || solo, name = 'Test step';
+    const tOn = choice('On', 'teststep-on', `${name}: on`, known && !solo, () => { if (solo) send('rules', ['teststep=on'], null, ['rules', ['teststep=solo']]); });
+    const tSolo = choice('Off with 1 card', 'teststep-solo', `${name}: off with 1 card`, solo, () => { if (!solo) send('rules', ['teststep=solo'], null, ['rules', ['teststep=on']]); });
+    tOn.disabled = tSolo.disabled = !known;
+    const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : solo && c.cap !== 1 ? h('p', 'rules-would', OVERLAP) : null;
+    el.append(row('teststep', name, "the step that runs a card's test files before it lands",
+      seg(name, tOn, tSolo), note));
+  }
   // Serena (Models): the record's rules.serena (`control rules serena=<role,...|off>`), the card sessions that start
   // with Serena, one checkbox a role; under them the snapshot's serena, what the build machine found. With serena not
   // installed there, a box that is off is disabled (a box that is on can still turn its role off), and a rule that names
@@ -313,6 +327,6 @@
   }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, num, send, button, post, row, draw, choice, seg } = shared);
-    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
+    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
   });
 })();

@@ -26,6 +26,7 @@
     "failfast": true,
     "teststeponly": false,
     "testskip": false,
+    "teststep": "on",
     "pushbatch": false,
     "pushbatchwhen": 2,
     "pushbatchtests": "linked",
@@ -71,5 +72,6 @@
   "testsFrom": null,
   "suiteAtOnce": 2,
   "suiteMode": "serial",
-  "suiteMachine": {"kind": "local"}
+  "suiteMachine": {"kind": "local"},
+  "preset": null
 }

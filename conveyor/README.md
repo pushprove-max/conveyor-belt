@@ -87,6 +87,12 @@ its own, and the Board's Rules tab sets them in its Judge row.
   its own test runs, its card rules and its command guard as they are, and only `teststeponly` changes them. The
   check of a Tests page card on its test file still runs, and so does the run of a main-red fix card's cases on main
   when its session made no change.
+- `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), a card has no
+  Test step while Cards at once is one, as with `testskip` on, and its test line's reason is `the rule Test step is
+  Off with 1 card and Cards at once is 1: no test ran`. When Cards at once is more than one, or off, the Test step
+  runs again. A card also keeps its Test step while another card is open on the belt, once another card landed after
+  it started, and when it started with `teststeponly` on. A main-red fix card keeps its Test step always. `teststep=solo` with `teststeponly` on is refused, in either order: no
+  test would run before a card lands.
 - `pushbatch`: the rule Push after a combined test run, off by default. On, the loop pushes no landing until the run
   is due (`pushbatchwhen`). Then it pushes all the landings since the last push together, after their tests pass on
   main (the run before a push, which then runs even with `push.check` off). A file that fails holds them all, and the

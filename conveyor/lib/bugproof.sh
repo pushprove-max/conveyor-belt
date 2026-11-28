@@ -281,7 +281,7 @@ bugproof() { # <card> <worktree> <issue json>
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): the check is part of the card's Test step, so no test
   # runs on main's code, a main-red fix card's cases neither (redproof()), and the check holds. The review is told,
   # and the card's `bugproof` line (result skipped) says why.
-  if testskip; then
+  if testskip "$1"; then
     echo "${TESTSKIPPED^}, so the check did not run and no test ran on main's code." > "$2.unfixed"
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$TESTSKIPPED" '{reason: $r}')"
     return 0
