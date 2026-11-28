@@ -9,6 +9,8 @@ const test = cases(import.meta.url);
 const box = (w) => w.document.getElementById('onboard');
 const shown = (w) => !!box(w) && !box(w).hidden;
 const line = (w) => w.document.getElementById('onboard-line');
+// A project set up before gets no box by itself: its line's Review opens it on the new rules.
+const review = (w) => act(line(w), 'onboard-open').click();
 const step = (w) => box(w).querySelector('[aria-current="step"]').textContent;
 const asked = (w) => Array.from(box(w).querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule);
 const nextB = (w) => act(box(w), 'onboard-next');
@@ -152,6 +154,7 @@ test('Setup: Next with Build and Never build unset writes both defaults and show
 test('Setup: Finish with a rule unset writes its default and closes the dialog', async () => {
   const w = boot();
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'visible') }));
+  review(w);
   assert.equal(nextB(w).textContent, 'Finish');
   assert.equal(nextB(w).disabled, false, 'Finish is on with Visible changes unset');
   const done = record({ rules: { ...CONTROL.rules, push: false, visible: false }, onboarded: { at: '2026-11-09T17:00:00.000Z', rules: ALL } });
@@ -235,6 +238,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
 test('Setup: the Judge step shows Always accept; Add sends the kinds and sets the Judge, so Next keeps them', async () => {
   const w = boot();
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'judge') }));
+  review(w);
   assert.deepEqual(asked(w), ['judge', 'judge-always']);
   assert.equal(count(w), '0 of 1 rules set', 'Always accept is not a rule of its own to confirm');
   const kind = act(box(w), 'judge-kind');
@@ -252,6 +256,7 @@ test('Setup: the Judge step shows Always accept; Add sends the kinds and sets th
 test('Setup: a click on a pressed rare-case level of an unset Judge takes it out and sends no Judge default', async () => {
   const w = boot();
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'judge') }, { judgeRare: ['P3'], judgeAlways: ['security'] }));
+  review(w);
   assert.equal(pressed(w, 'judge-rare-P3'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'judge-rare-P3').click()), [{ action: 'judge', args: ['rare', 'none'], repo: 'sample' }],
     'clicking the pressed P3 of an unset Judge sends judge rare none, not the Judge defaults');
@@ -265,12 +270,19 @@ test('Setup: an onboarded project does not open the modal on a Board load', () =
   assert.equal(line(w).hidden, true);
 });
 
-// Bug guarded: a rule the engine added later went unasked, or every rule was asked again. A record whose
-// onboarded.rules lacks one opens at that rule's step alone.
-test('Setup: a record whose onboarded.rules lacks one rule opens with only that rule\'s step', async () => {
+// Bug guarded: a rule the engine added later went unasked, or every rule was asked again, or (the owner, 2026-11-28)
+// the box popped up on each visit of a project set up before. Such a record shows a line naming the new rule, no box;
+// Review opens the box at that rule's step alone.
+test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, and Review opens only that rule\'s step', async () => {
   const w = boot();
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'visible') }));
+  assert.ok(!shown(w), 'a project set up before gets no box by itself');
+  assert.equal(line(w).hidden, false);
+  assert.match(line(w).textContent, /1 new rule to review\./);
+  assert.equal(act(line(w), 'onboard-open').textContent, 'Review');
+  review(w);
   assert.ok(shown(w));
+  assert.match(box(w).querySelector('.onboard-title').textContent, /^New rules for /);
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
   assert.deepEqual(asked(w), ['visible']);
   assert.equal(count(w), '0 of 1 rules set');
@@ -287,7 +299,8 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   d.panels.rules.data.control.rules.flakyheld = false;
   deliver(w, d);
-  assert.ok(shown(w), 'the rule not yet confirmed opens the setup');
+  review(w);
+  assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
   assert.deepEqual(asked(w), ['flakyheld']);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
@@ -379,6 +392,7 @@ test('Setup: a switch to an onboarded project shuts the box of the one before', 
 test('Setup: a click on a pick list keeps it in place', () => {
   const w = boot();
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'builder' && k !== 'judge') }));
+  review(w);
   const cli = act(box(w), 'builder-cli');
   assert.equal(cli.tagName, 'SELECT');
   cli.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
