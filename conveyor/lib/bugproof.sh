@@ -175,24 +175,27 @@ commentsonly() { # <worktree>
   done
 }
 # The pages a change has beside its test files, when it has nothing else: each changed path (deleted ones too) that is
-# not a test file (testpaths()) is a page (.md, .txt or .rst, a document as testsel() reads one), no file but a page
-# names one of them, and the test map and its links give those pages no test (testsel() narrow, on a tree of HEAD with
-# their change alone). Prints them, one a line. Fails when the change has a file of another kind, no page or no test
-# file (pages alone are proved by the tests the issue names: bugnamed()), when a file that is not a page names one of
-# its pages or a test reads one, or when the diff, the pack or the selection cannot be read. No test runs a page that
-# no test reads, so the change has no fix a test can prove. Bug: a fix in a test file, with a skill's page beside it,
-# was blocked twice as "the new tests pass without the fix" (#1819). A page that tests read (one a program loads as its instructions, linked to its tests) can
-# be the fix, so a change of one is checked as before.
+# not a test file (testpaths()) is a page (.md, .txt or .rst, a document as testsel() reads one), no test file the
+# change changes names one of them, and the test map and its links give those pages no test (testsel() narrow, on a
+# tree of HEAD with their change alone). Prints them, one a line. Fails when the change has a file of another kind, no
+# page or no test file (pages alone are proved by the tests the issue names: bugnamed()), when a changed test names
+# one of its pages or the test map or its links give one a test, or when the diff, the pack or the selection cannot be
+# read. The check runs only the changed tests, so a page that none of them names and no link gives them has no fix
+# they can prove. Bug: a fix in a test file, with a skill's page beside it, was blocked as "the new tests pass without
+# the fix" (#1819), again when an unchanged test, a lane list or a lock file named the page's file name. A page that
+# a changed test reads, or one linked to its tests (one a program loads as its instructions), can be the fix, so a
+# change of one is checked as before.
 pagesonly() { # <worktree>
-  local ps=() es=() f ix t out rc
+  local ps=() ts=() es=() f ix t out rc
   mapfile -d '' -t ps < <(git -C "$1" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -vz)
-  [ ${#ps[@]} != 0 ] && [ -n "$(git -C "$1" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -z | tr -d '\000')" ] || return 1
+  mapfile -d '' -t ts < <(git -C "$1" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -z)
+  [ ${#ps[@]} != 0 ] && [ ${#ts[@]} != 0 ] || return 1
   for f in "${ps[@]}"; do [[ ${f,,} =~ \.(md|txt|rst)$ ]] || return 1; done
-  # A file that is not a page and names one of them (its file name, in the staged tree: a test, outside the pack's
-  # tests.patterns too, a program that loads it, or the links file) can read it, so the page can be the fix. git grep
-  # exits 1 when no file names it; 0 (one does) or an error fails the change as test-only.
+  # A changed test that names one of the pages (its file name, in the staged tree) can read it, so the page can be its
+  # fix. git grep exits 1 when none names it (a deleted test is not in the tree), 0 when one does; an error fails the
+  # change as test-only.
   for f in "${ps[@]}"; do es+=(-e "${f##*/}"); done
-  rc=0; git -C "$1" grep --cached -q -F "${es[@]}" -- . ':(exclude,icase)*.md' ':(exclude,icase)*.txt' ':(exclude,icase)*.rst' 2>/dev/null || rc=$?
+  rc=0; git -C "$1" grep --cached -q -F "${es[@]}" -- "${ts[@]/#/:(literal)}" 2>/dev/null || rc=$?
   [ "$rc" = 1 ] || return 1
   # The pages' change alone, as a tree: a temporary index (an absolute path, as git -C reads it from the worktree).
   ix=$(mktemp) && rm -f "$ix" || return 1
@@ -266,7 +269,7 @@ bugproof() { # <card> <worktree> <issue json>
   if out=$(git -C "$2" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -vz | tr -cd '\000' | wc -c) \
     && [ "$((out))" = 0 ] || pg=$(pagesonly "$2"); then
     why='the change is test-only: every file it changes is a test file, so it has no fix to take out'
-    [ -z "$pg" ] || why="the change is test-only but for pages that no test reads (no file but a page names them, and the test map and its links give them no test: ${pg//$'\n'/, }), so it has no fix to take out"
+    [ -z "$pg" ] || why="the change is test-only but for pages that no test reads (no test the change changes names them, and the test map and its links give them no test: ${pg//$'\n'/, }), so it has no fix to take out"
     { echo "${why^}, and its tests were not run on main's code."
       echo 'Judge whether each test it changes still checks what it was written to check.'; } > "$2.unfixed"
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"

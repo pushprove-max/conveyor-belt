@@ -1522,9 +1522,9 @@ checked by the cases that main fails, not by its tests (the **main** verdict, ab
 alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
 no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
 A change to test files and to pages (`.md`, `.txt`, `.rst`) that no test reads is not checked either. A page that no
-test reads is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no file but a
-page names. A page that they link to a test, or that a test or a program names, can be the fix, so a change to that
-page is checked. The result says the change is test-only, and the card's `bugproof`
+test reads is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that
+the change changes names. A page that they link to a test, or that a changed test names, can be the fix, so a change
+to that page is checked. The result says the change is test-only, and the card's `bugproof`
 line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
 not checked either, as a comment changes no behaviour and no test of it can fail without the fix. Only
