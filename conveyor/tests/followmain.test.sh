@@ -301,6 +301,9 @@ t_followtakelight() {
 # on, says so, and does not restart. The turn's wait (turnwait) then lets the lock go, as the run's end does
 # (flock -u: the loop's jobs share the descriptor), and the next turn restarts on $H. The real loop (run): only run()
 # joins the restart's look (turnopen), the stale mark (turncount) and the exec (turnrestart) into one restart.
+# Bug (#1868 follow-up): with a free slot the turn asked GitHub (asked), then its pick found the code stale (fresh), so
+# the turn ended before its wait: the loop asked again at once, turn after turn, for the whole release. The stub of
+# asked ends the loop and marks it (spun) when a second ask comes with no wait between them.
 t_followtakerelease() {
   setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT; newloop
   tune '.plugin = {follow: "main"}'; mainat "$B"
@@ -308,8 +311,11 @@ t_followtakerelease() {
   pushed 'echo "# x" >> conveyor/jq/check.jq'; H=$NEW
   out=$(serveeng "$V/$B/conveyor" 'mainat "$H"; takeby "$B" >/dev/null
     mkdir -p "$CARDS/release" && exec {lk}>>"$CARDS/release/lock" && flock -n "$lk" || exit 9
-    turnwait() { [ -e "$STUB/newloop.args" ] && echo "restarted under the release run"; flock -u "$lk"; echo "the release run ended"; }
+    loop=$BASHPID; eval "real$(declare -f asked)"
+    asked() { [ ! -e "$STUB/asked" ] || { : > "$STUB/spun"; kill -TERM "$loop"; }; : > "$STUB/asked"; realasked; }
+    turnwait() { rm -f "$STUB/asked"; [ -e "$STUB/newloop.args" ] && echo "restarted under the release run"; flock -u "$lk"; echo "the release run ended"; }
     nojobs; BASH=$STUB/newloop; run "" serve' 2>&1)
+  [ ! -e "$STUB/spun" ] || fail "a loop that took $H while the release lock was held asked GitHub again with no wait between the turns: $out"
   grep -qxF "conveyor: the loop's code is stale, but a release run is under way: the loop goes on on its code, and restarts on the new code once the run ends" <<<"$out" \
     && grep -qx 'the release run ended' <<<"$out" && ! grep -q '^restarted under the release run' <<<"$out" \
     || fail "a loop that took $H while the release lock was held restarted on it, or did not say why it went on: $out"

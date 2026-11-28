@@ -63,9 +63,9 @@ tree() { local k; echo "$1"; for k in $(pgrep -P "$1"); do tree "$k"; done; } # 
 # another unseen; KILL then ends them all, and none of them runs a handler that starts one more.
 freeze() { local k; kill -STOP "$1" 2>/dev/null; echo "$1"; for k in $(pgrep -P "$1"); do freeze "$k"; done; }
 # (stale(), samecode() and noengine(), the loop's look at whether its code is stale, are in lib/install.sh, beside enginepin().)
-# <command...>, run under the card records' lock unless this process is stale: then "stale". A landing takes the same
-# lock, so no pick follows one that changed the pin.
-fresh() { if stale; then echo stale; else "$@"; fi; }
+# <command...>, run under the card records' lock unless this process is stale: then "stale" (a landing takes the lock, so no
+# pick follows one that moved the pin), but not in a release run (relunder()): it goes on, and a "stale" skips turnwait().
+fresh() { if stale && ! relunder; then echo stale; else "$@"; fi; }
 # The pack's names, at every turn of the loop (run()), in run()'s own variables: one that does not read sets nopack to
 # why, which holds the turn's push and pick. Why is said when it changes (told), never at every turn: a loop held for
 # hours has said it once.
