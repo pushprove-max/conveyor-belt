@@ -57,6 +57,26 @@ test('Presets: the preview lists the changes, a cleared box is skipped, and Appl
     "Undo puts this project's rules back in one action, of this apply alone (its time)");
 });
 
+// Bug this guards (review): a row cleared on one project's preview stays cleared on the next project's, and Also
+// apply to counts it as skipped there, but Apply and Copy the command sent only the skips of rules that change in the
+// project shown: Cards at once cleared on other-app (cap 6), then shown on sample (cap 1, the same as Solo's), was
+// applied to other-app.
+test('Presets: a row cleared on another project is skipped by Apply and the command for every project', async () => {
+  const w = boot({ query: '?tab=rules&project=other-app' });
+  deliver(w, data({ cap: 1 }));
+  const box = act(pv(w), 'preset-row-cap'); box.checked = false; box.dispatchEvent(new w.Event('change'));
+  pickProject(w, 'sample');
+  assert.equal(pv(w).querySelector('tbody tr[data-rule="cap"]'), null, 'sample is at cap 1 already: no Cards at once row');
+  assert.match(act(pv(w), 'preset-also-other-app').textContent, /other-app · 4 changes/, 'the count of other-app leaves out Cards at once');
+  act(pv(w), 'preset-also-other-app').click();
+  act(pv(w), 'preset-copy').click();
+  assert.equal(pv(w).closest('.panel').querySelector('.rules-note').textContent,'The command: conveyor.sh preset apply solo --version 1 --skip cap', 'the command skips Cards at once');
+  w.reply = wrote;
+  const ARGS = ['apply', 'solo', '--version', '1', '--skip', 'cap'];
+  assert.deepEqual(await sent(w, () => act(pv(w), 'preset-apply').click()), [
+    { action: 'preset', args: ARGS, repo: 'other-app' }, { action: 'preset', args: ARGS, repo: 'sample' }], 'other-app gets no Cards at once change');
+});
+
 // Bug this guards (review): a project picked while the other projects' writes were out took this project's write,
 // and the Board kept one last change for all projects, so the other project's apply had no Undo once this one's
 // write came. Each project keeps its own last change, with its own Undo.

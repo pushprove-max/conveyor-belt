@@ -357,8 +357,11 @@
     const warn = after('teststep') === 'solo' ? (after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and the linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`) : '';
     el.append(h('p', 'rules-would', warn), h('p', 'rules-what', `Already the same: ${d.same.map(nameOf).join(', ') || 'none'}.`));
     el.append(alsoRow(p));
-    const ctl2 = h('div', 'rules-ctl'), cmd = `conveyor.sh preset apply ${applyArgs(p, skipped.map((x) => x.key)).slice(1).join(' ')}`;
-    const go = button(on.length ? `Apply ${plural(on.length, 'change', 'changes')} to ${S.d.repo}` : `Set ${p.name} as the preset in force`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${S.d.repo}`, () => applyAll(p, skipped.map((x) => x.key)));
+    // Every rule of the preset cleared, not only those that change here: Also apply to counts each as skipped in the
+    // other projects (a row cleared on another project's preview, or one the same here since), so it is skipped there too.
+    const skips = flat(p.set).map(([k]) => k).filter((k) => P.skip.has(k));
+    const ctl2 = h('div', 'rules-ctl'), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
+    const go = button(on.length ? `Apply ${plural(on.length, 'change', 'changes')} to ${S.d.repo}` : `Set ${p.name} as the preset in force`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${S.d.repo}`, () => applyAll(p, skips));
     const copy = button('Copy the command', 'btn-quiet', 'preset-copy', 'Copy the preset apply command', () => {
       P.cmd = cmd;
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd).catch(() => {});
