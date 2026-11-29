@@ -71,14 +71,16 @@ contractrange() { # <dir> <base> <tip> [<covered>, one a line]
 # neither under <base> nor from <base> to <tip>. With <from>: <from> when it gives none, or one that is neither (under
 # <base> or from <base> to <tip>) nor at or after <from>: an older checker that has no <from> gives its answer from the
 # remote branch, which can leave out a commit after <from> that the push from <from> checks (bug: a card landed on such
-# a commit's test, and that push refused it). When the commit just after the answer, toward <base>, is in <reviewed>,
-# or its own change is of the checker's class docs or tooling (--class-range), the answer is the checker's from that
-# commit, as the push reads it once those records are written (bug: a batch card was refused from a commit of its batch
-# whose record was not yet written, where no push starts), and as the push from <from> reads it with a checker that has
-# no <from> (bug: that <from> stood, and a card was refused on landed reviewed commits, or a docs commit with no review
-# record, after it that the push skips).
+# a commit's test, and that push refused it). When the commit just after the answer, toward <base>, and each commit it
+# brings in from the answer (the other parents of a merge), is in <reviewed> or has its own change of the checker's
+# class docs or tooling (--class-range), as the checker walks every commit after the remote branch (bug: a merge of a
+# docs commit passed, and a card landed past the unreviewed code commit the merge brought in), the answer is the
+# checker's from that commit, as the push reads it once those records are written (bug: a batch card was refused from
+# a commit of its batch whose record was not yet written, where no push starts), and as the push from <from> reads it
+# with a checker that has no <from> (bug: that <from> stood, and a card was refused on landed reviewed commits, or a
+# docs commit with no review record, after it that the push skips).
 contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
-  local a n
+  local a n c cs
   while :; do
     a=$(cd "$1" && bash "$2" --base-only "$4" ${6:+"$6"} 2>/dev/null < /dev/null 8>&-) && a=$(git -C "$1" rev-parse -q --verify "${a:-none}^{commit}" 2>/dev/null) \
       && { git -C "$1" merge-base --is-ancestor "$a" "$3" 2>/dev/null \
@@ -86,7 +88,11 @@ contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
       && { [ -z "${6-}" ] || git -C "$1" merge-base --is-ancestor "$6" "$a" 2>/dev/null; } || a=${6:-$3}
     n=$(git -C "$1" rev-list --reverse --ancestry-path "$a..$3" 2>/dev/null | head -n 1)
     [ -n "$n" ] || break
-    grep -qxF -e "$n" <<<"$5" || case $(cd "$1" && bash "$2" --class-range "$n^" "$n" 2>/dev/null < /dev/null 8>&-) in docs|tooling) ;; *) break ;; esac
+    # Each commit <n> brings in from the answer (a merge's other parents too), as the checker walks them all.
+    cs=$(git -C "$1" rev-list "$a..$n" 2>/dev/null) && grep -qxF -e "$n" <<<"$cs" || break
+    for c in $cs; do
+      grep -qxF -e "$c" <<<"$5" || case $(cd "$1" && bash "$2" --class-range "$c^" "$c" 2>/dev/null < /dev/null 8>&-) in docs|tooling) ;; *) break 2 ;; esac
+    done
     set -- "$1" "$2" "$3" "$4" "$5" "$n"
   done
   echo "$a"

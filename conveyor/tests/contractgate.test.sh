@@ -187,6 +187,31 @@ t_contractpushrange() {
     && grep -qF 'BLOCKED: persisted-contract writer shared/gizmo.ts' "$T/$CASE/run.out" \
     || fail "#7 (src/repositories/gizmo-note.ts naming Gizmo) landed after #8 (shared/gizmo.ts, landed with no filed follow-up), so the push of both is refused: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: contractbase() moved past a merge whose change from its first parent is docs only, though the merge
+# brings in the unreviewed #8 (shared/gizmo.ts) that the push checks. #8 lands unpushed with a leftover finding and no
+# filed follow-up; another clone pushes a docs commit; main merges origin/main, unpushed. Through land(): #7
+# (gizmo-note.ts naming Gizmo) does not land, the check's message names #8's writer, and main stays at the merge.
+t_contractpushmerge() {
+  contractmain '[]'
+  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
+  for n in 7 8; do landed "$n" | jq -c --arg c "c$n-$n" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"; done
+  git -C "$R" worktree add -q --detach "$CARDS/c8-8" main && mkdir -p "$CARDS/c8-8/shared" && echo 'export interface Gizmo { id: string }' > "$CARDS/c8-8/shared/gizmo.ts" \
+    && git -C "$CARDS/c8-8" add -A || fail "#8's change"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    land c8-8 8 "$CARDS/c8-8" "title 8 (#8)" "{\"leftover\":true,\"followups\":[]}"; echo "land 8: $?"
+    git clone -q "$T/$CASE/origin" "$T/$CASE/other" && echo "a note" > "$T/$CASE/other/NOTE.md" && git -C "$T/$CASE/other" add -A \
+      && git -C "$T/$CASE/other" commit -qm "a note" && git -C "$T/$CASE/other" push -q origin HEAD:main || exit 9
+    git fetch -q origin && git merge -q --no-edit origin/main && git rev-parse main > "$T/$CASE/atmerge" || exit 9
+    [ "$(bash "$(contracthook)" --class-range main^ main < /dev/null)" = docs ] && echo "merge: docs"
+    git worktree add -q --detach "$CARDS/c7-7" main && echo "// Gizmo" > "$CARDS/c7-7/src/repositories/gizmo-note.ts" && git -C "$CARDS/c7-7" add -A || exit 9
+    land c7-7 7 "$CARDS/c7-7" "title 7 (#7)" "{}"; echo "land 7: $?"'
+  grep -qx 'land 8: 0' "$T/$CASE/run.out" && grep -qx 'merge: docs' "$T/$CASE/run.out" \
+    || fail "#8 (shared/gizmo.ts) did not land, or the merge of origin/main is not docs from its first parent, so this case proves nothing: $(cat "$T/$CASE/run.out")"
+  grep -qx 'land 7: 1' "$T/$CASE/run.out" && [ "$(git -C "$R" rev-parse main)" = "$(cat "$T/$CASE/atmerge")" ] \
+    && grep -qF 'BLOCKED: persisted-contract writer shared/gizmo.ts' "$T/$CASE/run.out" \
+    || fail "#7 (src/repositories/gizmo-note.ts naming Gizmo) landed past the docs-only merge of origin/main that brings in the unreviewed #8 (shared/gizmo.ts), so the push is refused: $(cat "$T/$CASE/run.out")"
+}
 # Bug it catches: the check read only from the push's base, so a card passed on a test that an earlier unpushed card
 # changed. Push landed then pushes that earlier commit alone, and the next push, from it, has no changed test. #8 adds
 # the writer saveGadget with a test naming readWidget and saveGadget, and lands with a leftover finding and no filed
