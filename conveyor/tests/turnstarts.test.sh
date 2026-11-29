@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the picks of one turn of the loop (turnpicks(), lib/pick.sh), up to TURNSTARTS cards a turn, and the
+# Engine cases: the picks of one turn of the loop (turnpicks(), lib/pick.sh), a card in every free slot, and the
 # queue that one pick reads once (pick() and upnext(), lib/pick.sh).
 # t_turnsamefile calls ghedits(), defined in deps.test.sh: the runner sources every area file.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -9,12 +9,12 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# <issues json>: #1's card on the belt (picked, not ended), the open issues, and a same-file check that answers NONE
-# unless the case sets its own (CONVEYOR_OVERLAP_CMD).
+# <issues json> [<cap>]: #1's card on the belt (picked, not ended), the open issues, the control record's cap (5 when
+# not given), and a same-file check that answers NONE unless the case sets its own (CONVEYOR_OVERLAP_CMD).
 turnsetup() {
   setup "$1"
   echo '{"card":"c1-1","issue":1,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
-  jq -c '.cap = 5' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  jq -c --argjson c "${2:-5}" '.cap = $c' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
   export CONVEYOR_OVERLAP_CMD='cat > /dev/null; echo NONE'
 }
 # The issues of <issue body>...: #1, then #2 on, each its own body, created a day apart in that order.
@@ -22,27 +22,47 @@ turnissues() {
   local n=1 b; for b in "$@"; do issue "$n" "2026-01-0$n" | jq -c --arg b "$b" '.body = $b'; n=$((n + 1)); done | jq -cs .
 }
 # One turn's picks (turnpicks), after the records are kept as turnopen() keeps them (stdbkeeps: a later pick reads
-# them only when the turn keeps them again), with run()'s variables of a turn that asks with room below the cap of 5
-# (the control record's, turnsetup) and #1's card in flight (building, inuse, RUNNING: 1; mine: the shell's own live process standing for it). cardrun, the card's start, only notes the
+# them only when the turn keeps them again), with run()'s variables of a turn that asks with room below the cap (the
+# control record's, turnsetup) and #1's card in flight (building, inuse, RUNNING: 1; mine: the shell's own live process standing for it). cardrun, the card's start, only notes the
 # issue. <commands> run first (a case's stubs). Prints "status <n>".
 turnrun() { # [<commands>]
   fx_in 'cardrun() { echo "$2" >> "$T/$CASE/started"; }
     '"${1:-}"'
-    stdbkeeps; asking=1 urgent="" red="" redtc="" building=1 inuse=1 RUNNING=1 cap=5 lim="" left=-1 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    stdbkeeps; asking=1 urgent="" red="" redtc="" building=1 inuse=1 RUNNING=1 cap=$(ctl | jq .cap) lim="" left=-1 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=() ranon=(); mine[$BASHPID]="c1-1 1"
     turnpicks; echo "status $?"; wait'
 }
 started() { tr '\n' ' ' < "$T/$CASE/started" 2>/dev/null; }
 
 # Bug (issue 1874): a turn started one card at most, so with slots free and issues queued the loop filled one slot a
-# turn, about 87 s apart. With a cap of 5 and #1 in flight, one turn starts 3 cards (#2, #3, #4: each on its own file)
-# and no more: #5 waits for the next turn, as a turn starts TURNSTARTS cards at most.
+# turn, about 87 s apart. Bug (issue 1888): a turn then stopped after 3 starts, and about half the
+# slot-minutes of a busy belt were empty. With a cap of 7 and #1 in flight, one turn starts #2 to #7 (each on its own
+# file): every free slot.
 t_turnstarts() {
-  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh' 'Change f() in f.sh' 'Change g() in g.sh')" 7
+  turnrun
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 4 5 6 7 " ] \
+    || fail "one turn with a cap of 7, #1 in flight and #2 to #7 queued on their own files did not start #2 to #7: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "picked" and .issue != 1) | .issue' | tr '\n' ' ')" = "2 3 4 5 6 7 " ] || fail "the picked lines are not those of #2 to #7: $(st 'select(.step == "picked") | .issue' | tr '\n' ' ')"
+}
+# Bug (issue 1888): with the limit of 3 starts a turn gone, the cap alone must end the turn. With a cap of 4, #1 in
+# flight and #2 to #6 queued, one turn starts #2, #3 and #4 and no more: the belt is then at the cap.
+t_turnfillcap() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh' 'Change f() in f.sh')" 4
   turnrun
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 4 " ] \
-    || fail "one turn with a cap of 5, #1 in flight and #2 to #5 queued on their own files did not start #2, #3 and #4 alone: started $(started); $(cat "$T/$CASE/run.out")"
-  [ "$(st 'select(.step == "picked" and .issue != 1) | .issue' | tr '\n' ' ')" = "2 3 4 " ] || fail "the picked lines are not those of #2, #3 and #4: $(st 'select(.step == "picked") | .issue' | tr '\n' ' ')"
+    || fail "one turn with a cap of 4, #1 in flight and #2 to #6 queued did not start #2, #3 and #4 alone: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "picked" and (.issue == 5 or .issue == 6)) | .issue' | tr '\n' ' ')" = "" ] || fail "#5 or #6 was picked past the cap of 4: $(st 'select(.step == "picked") | .issue' | tr '\n' ' ')"
+}
+# Bug (issue 1888): with no limit of 3 starts, only the cap read again after each start holds a long turn to a
+# `control cap` set during it. Cap 6, #1 in flight and #2 to #6 queued; the cap is set to 3 as the first pick returns:
+# the turn starts #2 and #3 and stops with 3 on the belt.
+t_turncapfill() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh' 'Change f() in f.sh')" 6
+  turnrun 'eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; realturnpick; r=$?; jq -c ".cap = 3" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"; return $r; }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] \
+    || fail "a turn of cap 6 whose cap was set to 3 after its first start (#1 in flight, #2 to #6 queued) did not stop at #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
 }
 # Bug (issue 1874): a further pick of the turn read the belt as it was before the turn's start (the turn's records kept
 # from before it, turncards()), so the same-file check judged #3 beside #1 alone and started it beside #2, which changes

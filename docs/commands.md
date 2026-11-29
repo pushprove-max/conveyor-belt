@@ -91,6 +91,8 @@ The loop:
   starts at most `max-cards` cards. With `--only`, it builds those issues and the follow-ups filed from them, and
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
+- At each turn, the loop starts a card in every free slot, up to the number of cards at once (`conveyor.sh control
+  cap`). It stops at the first pick that starts no card, and tries again at the next turn.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project.
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card

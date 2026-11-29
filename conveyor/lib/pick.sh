@@ -476,24 +476,23 @@ drypick() { # <open issues file> <state folder>
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
 
-# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: up to TURNSTARTS cards while the belt
-# stays below the cap. Each pick after a start counts the card on the belt, reads the cap again from the control
+# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the
+# belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
 # fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
 # the first one ran (turnpick(): the same-file check beside the belt, the lanes, the machine's room, the control record
 # under the records' lock). The turn's own control record (ctl) is kept: the guard's reading (pct) was taken for it.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
 # more picks this turn; the next one restarts).
-TURNSTARTS=3
 turnpicks() {
-  local s=1 r k
+  local r k
   turnpick || return
-  while [ "$s" -lt "$TURNSTARTS" ]; do
+  while :; do
     building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
     k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] && ! apifresh || break
-    stdbkeeps; s=$((s + 1))
+    stdbkeeps
     turnpick; r=$?
     [ "$r" != 2 ] || return 2
     [ "$r" = 0 ] || break
