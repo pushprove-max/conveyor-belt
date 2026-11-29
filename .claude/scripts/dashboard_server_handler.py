@@ -124,6 +124,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) \
             or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action == 'preset'
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
+        # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
+        # sheet draws new entries: it is no ruling, so it writes no row.
+        if action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']:
+            return self.reply(200, answer)
         try:  # the ruling row names the Board user who did it, as /answer's does
             log_ruling('Board control: %s' % ' '.join([action] + args), said, user)
         except OSError:

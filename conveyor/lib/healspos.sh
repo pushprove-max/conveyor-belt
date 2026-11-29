@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Where an entry of the self-heals list points, as a batch packs it into cards (healsgroups(), lib/heals.sh) and as the
-# snapshot gives it to the Board, which counts those cards by the same rule (healssnap(), lib/snapshot.sh;
-# .claude/dashboard/parts/heals-cards.js). One reading for both, so the Board's count is the number a batch files.
+# snapshot gives it to the Board (healssnap(), lib/snapshot.sh). One reading for both. The Board's batch sheet does not
+# count cards from these fields: it asks `heals batch --count` (healsbatch(), lib/heals.sh).
 . "${BASH_SOURCE[0]%/*}/testmap.sh" || return 1 # mapread()
 
 # The test map a batch reads, one JSON line: {sources: {<source>: [<test file>]}, shared: [<source>]} (mapread() in

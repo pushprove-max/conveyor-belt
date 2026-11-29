@@ -182,6 +182,8 @@ def control_ok(body):
             return False
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
+        if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
+            return v[0] == 'batch' and 1 <= len(rest) - 1 <= 400 and all(globals()['HEALS_ID'].fullmatch(x) for x in rest[1:])  # the base part's
         if rest[:1] in (['--held'], ['--queue']):
             rest = rest[1:]
         if rest[:1] == ['--prio']:

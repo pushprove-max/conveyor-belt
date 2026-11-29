@@ -51,16 +51,18 @@ healslocks() {
 # priority), and files it held (--held: a card with no GitHub issue held as it is made, an issue made with the built
 # label, then held, healsholdnow()) or queued (--queue: an issue released at once, healsholdnow(), so a project whose
 # new issues start held does not hold it). Named ids that are not open entries of the list file nothing (exit 2); one
-# whose card has not ended waits, as above.
-healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <text>] [<id>...]
-  local use="usage: conveyor.sh heals batch <area | -> [--held | --queue] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
+# whose card has not ended waits, as above. --count (the sheet's card count) files nothing: it prints the number of
+# cards the same ask would file now, from the same entries, waits and packing (0 when none is ready), and exits 0.
+healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...]
+  local use="usage: conveyor.sh heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
   [[ $# -ge 1 && -n $1 && $1 != *$'\n'* && ${2:-docs} =~ ^(docs)?$ ]] || { echo "$use" >&2; return 2; }
-  local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' tl='' rc held='' queued='' lvl='' name='' x; [ "$a" != - ] || a=''
+  local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' tl='' rc held='' queued='' count='' lvl='' name='' x; [ "$a" != - ] || a=''
   [ -z "${2:-}" ] || lf=$DOCSDRIFT what='docs list' kind='Docs sweep'
   shift; [ $# = 0 ] || shift
   while [ $# -gt 0 ]; do case $1 in
-    --held) [ -z "$queued" ] || { echo "$use" >&2; return 2; }; held=held; shift ;;
-    --queue) [ -z "$held" ] || { echo "$use" >&2; return 2; }; queued=1; shift ;;
+    --held) [ -z "$queued$count" ] || { echo "$use" >&2; return 2; }; held=held; shift ;;
+    --queue) [ -z "$held$count" ] || { echo "$use" >&2; return 2; }; queued=1; shift ;;
+    --count) [ -z "$held$queued" ] || { echo "$use" >&2; return 2; }; count=1; shift ;;
     --prio) [[ ${2:-} =~ ^P[23]$ ]] || { echo "$use" >&2; return 2; }; lvl=${2#P}; shift 2 ;;
     --title) [[ -n ${2:-} && ${#2} -le 200 && $2 != *$'\n'* ]] || { echo "$use" >&2; return 2; }; name=$2; shift 2 ;;
     *) break ;; esac; done
@@ -109,10 +111,12 @@ healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <t
         | any(IN($b[0].cards[]))) or (.from == "review" and (.issue | IN($b[0].issues[]))))})' "$lf" 2>/dev/null) || es='[]'
     w=$(jq 'map(select(.wait)) | length' <<<"$es"); es=$(jq -c 'map(select(.wait | not) | del(.wait))' <<<"$es")
     k=$(jq length <<<"$es")
+    [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
     [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
     # The self-heals list's entries go to cards of at most HEALSBATCHMAX entries (healsgroups()); a docs sweep is one card.
     if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsgroups "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
+    [ -z "$count" ] || { echo "$n"; exit 0; }
     for ((i = 1; i <= n; i++)); do
       es=$(jq -c --argjson i "$i" '.[$i - 1]' <<<"$cards") || exit 1
       healsbatchone "$([ "$n" -gt 1 ] || printf '%s' "$said")"
@@ -137,8 +141,8 @@ HEALSBATCHMAX=10 # entries: the most one batch card of the self-heals list holds
 #   source's goes there even when one before it did not.
 # - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
 #   leading path segments with the files of its first group, the soonest to leave of those that share as many.
-# The Board counts the cards of a batch by this same rule (.claude/dashboard/parts/heals-cards.js), from the line and
-# tests healssnap() (lib/snapshot.sh) gives each entry: a change here changes it there too.
+# The Board's batch sheet gets its card count from this rule too: it asks `heals batch --count` (healsbatch(),
+# .claude/dashboard/parts/heals-cards.js), which packs the same entries and files nothing.
 # A test map that is off, not made or cannot be read pairs no file and clusters no line. Fails when the area map
 # cannot be read.
 healsgroups() { # <entries json>

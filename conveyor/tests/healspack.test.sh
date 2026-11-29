@@ -121,9 +121,8 @@ t_healspackdup() {
     || fail "heals batch of the same ten entries did not mark each with issue $num, which the gh stub filed: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
 }
 
-# Bug (review of issue 1922): the Board counted a batch's cards with no line or test file of an entry, so its button
-# named 3 cards where the batch filed 2. The snapshot gives each entry the line and the test files healsgroups() packs
-# it by: a line only in a file the map names (a source, a test file, a shared source), the tests of a source only.
+# Bug (review of issue 1922): the snapshot gave an entry no line or test file of the batch's packing. The snapshot gives each entry the line and the test files healsgroups() packs it by: a line only in
+# a file the map names (a source, a test file, a shared source), the tests of a source only.
 t_healspacksnap() {
   packlist '{id: "h-1", time: "2026-11-01T00:00:00Z", finding: "[P2] lib/a.sh:5 a late poll. Proof: tests/a.test.sh:9"},
     {id: "h-2", time: "2026-11-02T00:00:00Z", finding: "[P2] tests/a.test.sh:7 a slow case"},
@@ -135,4 +134,24 @@ t_healspacksnap() {
   [ "$RC" = 0 ] && [ "$(jq -c '.entries | map([.id, .file, .line, .tests])' "$T/$CASE/run.out")" \
     = '[["h-6",null,null,[]],["h-5","lib/a.sh",null,["tests/a.test.sh","tests/b.test.sh"]],["h-4","other/o.sh",null,[]],["h-3","lib/shared.sh",12,[]],["h-2","tests/a.test.sh",7,[]],["h-1","lib/a.sh",5,["tests/a.test.sh","tests/b.test.sh"]]]' ] \
     || fail "healssnap of lib/a.sh:5, tests/a.test.sh:7, lib/shared.sh:12, other/o.sh:3, \`lib/a.sh\` and no file gave (exit $RC): $(head -c 2000 "$T/$CASE/run.out")"
+}
+
+# Bug (issue 1922): the Board's batch sheet counted the cards in the page, by a copy of healsgroups(), so its button
+# could name another number than the cards the batch filed. `heals batch --count` prints the number from the batch's
+# own packing and files nothing. 18 ready entries, six in each of three files, are 3 cards (a file's group goes whole
+# to a card of at most 10), where a count of the ready entries by tens says 2; h-w, whose card c7 is in flight, waits
+# and is not counted. So: 3 for the area, 1 for two named ids, the same 3 that the batch then files, and 0 once none
+# is ready.
+t_healspackcount() {
+  local out n
+  packlist 'range(1; 19) | {id: "h-o\(.)", time: "2026-11-\(. + 1 | tostring | if length == 1 then "0" + . else . end)T00:00:00Z", finding: "[P2] other/o\((. - 1) % 3 + 1).sh:\(.) a slow redraw"}'
+  jq -cn '{id: "h-w", time: "2026-11-01T00:00:00Z", finding: "[P2] other/w.sh:1 a slow redraw", card: "c7", issue: 7, repo: "r", area: "area:engine", why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
+  landed 7 | jq -c '.card = "c7" | .step = "picked"' >> "$ST/cards.jsonl" # c7 is in flight: h-w waits for it
+  n=$(loop heals batch area:engine --count 2>&1) && [ "$n" = 3 ] || fail "heals batch area:engine --count of 18 ready entries, six in each of other/o1.sh, other/o2.sh and other/o3.sh, and h-w (card c7 in flight) printed (exit $?): $n"
+  out=$(loop heals batch area:engine --count h-o1 h-o2 2>&1) && [ "$out" = 1 ] || fail "heals batch area:engine --count h-o1 h-o2 printed: $out"
+  [ ! -s "$STUB/filed" ] && [ "$(batchof h-o1)" = none ] || fail "heals batch --count filed a card or marked an entry: $(cat "$STUB/filed" 2>&1) $(batchof h-o1)"
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch area:engine after --count printed $n failed: $out"
+  [ "$(jq -s length "$STUB/filed")" = "$n" ] || fail "heals batch area:engine --count printed $n, but the batch filed $(jq -s length "$STUB/filed"): $(jq -rs 'map(.title)' "$STUB/filed") ($out)"
+  out=$(loop heals batch area:engine --count 2>&1) && [ "$out" = 0 ] || fail "heals batch area:engine --count with each entry batched or waiting printed: $out"
+  out=$(loop heals batch area:engine --count --held 2>&1); [ $? = 2 ] || fail "heals batch area:engine --count --held, which asks to file and to file nothing, was not refused: $out"
 }

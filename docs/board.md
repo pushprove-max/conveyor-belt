@@ -1784,6 +1784,10 @@ the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
+  The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
+  each time they change, and again each time the Board reads the list, because an entry's card can land while the
+  sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
+  answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
@@ -1814,7 +1818,8 @@ all of them. A clock time, such as 10:02, is not a file:line. A path in a card's
 path from the repository root. Each of these entries goes in the card and leaves the list. The note on the page counts
 the finding lines, not the entries.
 
-**File N batch cards and queue** counts the cards by these rules, for the entries you keep. Each card gets the title with
+**File N batch cards and queue** shows the number of cards that the batch files by these rules, for the entries you
+keep. An entry whose card has not landed or closed is not in that number. Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
