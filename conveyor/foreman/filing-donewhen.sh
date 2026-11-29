@@ -19,12 +19,16 @@
 # exits 4, unless the word before it is a bare option of gh's that takes the next word as its value (`--title '-b is a
 # flag'`), and that option is no option's value itself.
 dw_bodies() {
-  local rest=${1//$'\\\n'/} pre=$2 ask=$3 w=$4 cv=$5 fo='(-f|-F|--field|--raw-field)[[:space:]=]+' at n v s m p='' pv='' iv
+  local rest=${1//$'\\\n'/} pre=$2 ask=$3 w=$4 cv=$5 fo='(-f|-F|--field|--raw-field)[[:space:]=]+' at n v s m p='' pv='' iv rt='' rc
   s=$rest
   while [ -n "$s" ]; do
     s=${s#"${s%%[![:space:];&|]*}"}; [ -n "$s" ] || break
     if [[ $s =~ ^${w} ]]; then m=${BASH_REMATCH[0]}; else m=${s:0:1}; fi
     s=${s:${#m}}
+    # A redirect and its target are no argument (dw_redir), as in owned.
+    if [ -n "$rt" ]; then rt=''; continue; fi
+    rc=0; dw_redir "$m" || rc=$?
+    if [ "$rc" = 0 ]; then continue; elif [ "$rc" = 2 ]; then rt=1; continue; fi
     # iv: this word may be the value of the word before it, an option of gh's that takes the next word as its value
     # (`--title`, `-t`: whole, with no value of its own, as `-b<v>` has) and is no value itself (pv): after
     # `--title '-b is a flag'` the next word is no value. Any other word before it (`--web`, `-b<v>`) takes no value.
@@ -67,17 +71,39 @@ GH_VALOPT='^(-[abFfHlmpqRTtX]|--(title|body|body-file|assignee|label|milestone|p
 # the word before it, an option of GH_VALOPT that is no value itself: `--title -b'x'` gives gh the title `-bx` and no
 # body. <word> is filing_part's word pattern. A `<<<` here-string and an `ask ... testissue` title are owned by none.
 owned() {
-  local s=$1 m p='' pv='' iv=''
+  local s=$1 m p='' pv='' iv='' rt='' rc
   [[ $2 == -* && $2 != *'<<<'* ]] || return 1
   while [ -n "$s" ]; do
     s=${s#"${s%%[![:space:];&|]*}"}; [ -n "$s" ] || break
     if [[ $s =~ ^${3} ]]; then m=${BASH_REMATCH[0]}; else m=${s:0:1}; fi
     s=${s:${#m}}
+    # A redirect (`2>/dev/null`, `> x`) and its target are no argument gh is given: `--title 2>/dev/null -bx` gives gh
+    # the title `-bx`.
+    if [ -n "$rt" ]; then rt=''; continue; fi
+    rc=0; dw_redir "$m" || rc=$?
+    if [ "$rc" = 0 ]; then continue; elif [ "$rc" = 2 ]; then rt=1; continue; fi
     iv=''; [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
     if [[ $m == *[\'\"\\]* ]]; then p=$(shell_word "$m"); else p=$m; fi
     pv=$iv
   done
   [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ]
+}
+# dw_redir <word>: 0 when the word, as the word walks of owned and dw_bodies cut it, is a Bash redirect with its target
+# (`2>/dev/null`, `>>x`, `2>&1`, `&>x`, `{fd}<x`, `<<EOF`), 2 when it is a redirect operator whose target is the next
+# word (`2>`, `>`), 1 when it is no redirect (`<(cmd)` is a process substitution, an argument).
+dw_redir() {
+  local t
+  [[ $1 =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?([<>&].*)$ ]] || return 1
+  t=${BASH_REMATCH[2]}
+  [[ -n ${BASH_REMATCH[1]} && $t == '&'* ]] && return 1
+  case $t in
+    '<('* | '>('*) return 1 ;;
+    '&>>'* | '<<<'* | '<<-'*) t=${t:3} ;;
+    '&>'* | '<<'* | '>>'* | '>|'* | '>&'* | '<&'* | '<>'*) t=${t:2} ;;
+    '>'* | '<'*) t=${t:1} ;;
+    *) return 1 ;;
+  esac
+  [ -n "$t" ] || return 2
 }
 # dw_catend <quote> <text after>: 0 when a `$(cat <file>)` body word of cv (filing_part) ends at its `)`: the quote
 # that opens it (<quote>, `"` or none) closes right there, and a blank, `;`, `&`, `|` or the text end follows, so no

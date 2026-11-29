@@ -160,6 +160,14 @@ oddbody "gh issue create --title x -b\"\$(cat good.md)\"\$'\\nBenefit: a row.\\n
 # so its section passed the body gh files without one; the same for a `"$(cat <file>)"` word in that place.
 nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
 nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title -b\"\$(cat good.md)\""
+# Bug caught: owned and the dw_bodies word walk took a redirect between `--title` and its value for that value, so the
+# `-b` word gh takes for the title passed the body checks: inline, with its target in the next word, and as a cat body.
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title 2>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' -t 2> /dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title >/dev/null -b\"\$(cat good.md)\""
+filed "gh issue create --body \$'Benefit: a row.\n## Done when\n- The row shows.' --title 2>/dev/null '-bBenefit: a row.'"
+# A redirect after a title value leaves the next `-b` word the body.
+filed "gh issue create --title x --body 'Benefit: a row.' --title y 2>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
 # Bug caught (review E2): dw_bodies took a quoted body option word (`'-bText'`) for text, though Bash takes its quotes
 # out and gh files it as the last body; such a word is refused by name. One that is the value of an option is text.
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
