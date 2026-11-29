@@ -121,7 +121,7 @@ starts 'a 2>&3 | gh x' 9 8
 # `cat x.md`, `\cat`) was read as the body; filing-cause-later.test.sh checks that through the hook.
 t_pipedfrom() {
 CASE=pipedfrom
-. "$SRC/filing-cause-case.sh" || fail "filing-cause-case.sh was not sourced"
+. "$SRC/filing-cause.sh" || fail "filing-cause.sh was not sourced"
 # from <text> <at> <body file> <want> [<end>]: piped_from of the text at the place, with that body file (and end), prints want.
 from() { local got; got=$(piped_from "$1" "$2" "$3" "${5-}"); [ "$got" = "$4" ] || fail "piped_from of '$1' at $2 with body file '$3' and end '${5-}' printed '$got', not $4"; }
 from '' 0 - 0
@@ -143,6 +143,10 @@ from '(cat - <<A <<<x) |'$'\n''gh x' 19 - 19
 from 'cat <<A | gh x <<B' 10 - 10
 from 'cat <<A | gh x <<<y' 10 - 10
 from 'cat <<A | gh x; cat <<B' 10 - 0 14
+# Bug caught: a `<<` in the filing command's own `$(...)` part (a title's `"$(cat <<T)"`) gives gh no stdin, yet it
+# was read as one, so the piped body was dropped; one in a backquote part is the same.
+from 'cat <<A | gh x --title "$(cat <<T)" --body-file -' 10 - 0
+from 'cat <<A | gh x --title "`cat <<T`" --body-file -' 10 - 0
 }
 
 # own_heredoc, called directly on odd text (as piped_from is given it: quoted text made x). Bug caught: a here-document
@@ -185,6 +189,38 @@ redirs 'gh x --body-file - 0<y -3<z <&4 <>w;' $'0<y\n<z\n<&4\n<>w'
 redirs 'gh x --body-file - <\'$'\n''<<y' '<<<y'
 redirs "gh x --body-file - <<<'$(printf 'a%.0s' {1..50})'" "<<<'$(printf 'a%.0s' {1..36})..."
 redirs 'gh x --title "$(cat <<T)" --body-file - <<A' '<<A'
+# Bug caught: every `<<WORD` in the filing command was read as the body, also a title's `$(cat <<T)`.
+# span <text> <own> <from> <body file> <want>: heredoc_span of the text from 0 to its end prints want (`-`: fails).
+span() { local got; got=$(heredoc_span "$1" 0 "${#1}" "$2" "$3" "$4") || got=-; [ "$got" = "$5" ] || fail "heredoc_span of '$1' with own '$2', from '$3' and body file '$4' printed '$got', not $5"; }
+span '' none 0 '' -
+span 'gh x' none 0 '' -
+span 'gh x --title "$(cat <<T)" --body-file - <<A' body 0 - '40 41'
+span 'gh x --title "$(cat <<T)" --body-file - <\'$'\n''<A' body 0 - '40 41'
+span 'gh x --title "$(cat <<T)" --body-file - <<A' no 0 - -
+span 'gh x --title "$(cat <<T)" --body "$(cat <<B)"' none 0 '' '33 45'
+span 'gh x --body="$(cat <<A)" -b"$(cat <<B)"' none 0 '' '27 39'
+span 'gh x --body \'$'\n''"$(cat <<B)"' none 0 '' '14 26'
+span 'ask p testissue t.sh "$(cat <<T)" "$(cat <<B)"' none 0 '' '34 46'
+span 'gh x --title "$(cat <<T)" --body-file x.md' none 0 x.md -
+span 'gh x --title "$(cat <<T)" --body-file -' none 0 - -
+# Bug caught: an option's value that starts with `-b` (`--title -billing`, `-t -b`) was read as the last body option,
+# so the real body's here-document was dropped. body_word reads each word as gh does: the value of a value option, a
+# word after `--`, joined no-value short options (`-wb`), and an option it does not know, which it refuses (1).
+bw() { local got; got=$(body_word "$1") || got=-; [ "$got" = "$2" ] || fail "body_word of '$1' printed '$got', not $2"; }
+bw '' -
+bw 'gh issue create --title x' -
+bw 'gh x --body=xxx --title -billing' '12 15'
+bw 'gh x -b yy -t -b' '8 10'
+bw 'gh x -t -bz --body w -R -b' '19 20'
+bw 'gh x -byy --label=-bz' '7 9'
+bw 'gh x -wb yy' '9 11'
+bw 'gh x -we -b=yy' '11 14'
+bw 'gh x -- -b yy' -
+bw 'gh x --body xx --foo -b yy' -
+bw 'gh x -z -b yy' -
+span 'gh x --body="$(cat <<A)" --title -billing' none 0 '' '12 24'
+local p='cat <<A | gh x --title "$(cat <<T)" --body-file -' got
+got=$(heredoc_span "$p" 10 "${#p}" none 0 -) && [ "$got" = '0 10' ] || fail "heredoc_span of '$p' from 10, piped from 0, printed '$got', not 0 10"
 }
 
 cases=(comment after heredoc bodyfile pipe pipedfrom ownheredoc)

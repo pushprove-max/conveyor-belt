@@ -169,6 +169,18 @@ twostdin "$G --body-file - < good.md &>/dev/null 0<&3" '< good.md, 0<&3'
 filed "$G --body-file - < good.md 2>&1"
 filed "$G --body-file - < good.md"
 filed "$G --body-file - <<<'$C' 3<<A"$'\nIt breaks.\nA'
+# Bug caught: a here-document in the title (`--title "$(cat <<GOOD ...)"`) was read as part of the body, yet gh files
+# only the filing command's own here-document, its inline body, its last `--body`, a body file or the piped body.
+local T="--title \"\$(cat <<'GOOD'"$'\n'"$C"$'\nGOOD\n)"'
+refused "gh issue create $T --label bug --body-file - <<BAD"$'\nIt breaks.\nBAD'
+refused "gh issue create $T --label bug --body \"It breaks.\""
+refused "gh issue create $T --label bug --body \"\$(cat <<B"$'\nIt breaks.\nB\n)"'
+refused "gh issue create --label bug --body \"\$(cat <<A"$'\n'"$C"$'\nA\n)" --body "$(cat <<B\nIt breaks.\nB\n)" --title x'
+# Bug caught: a title value that starts with `-b` (`--title -b`) was read as the last body option.
+refused "gh issue create --label bug --body \"\$(cat <<A"$'\nIt breaks.\nA\n)" --title -b"$(cat <<B'$'\n'"$C"$'\nB\n)"'
+refused "cat <<BAD |"$'\nIt breaks.\nBAD\n'"gh issue create $T --label bug --body-file -"
+printf '%s\n' 'It breaks.' > "$M/b.md"
+refused "gh issue create $T --label bug --body-file b.md"
 }
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.
@@ -183,6 +195,18 @@ filed "(cat <<EOF) | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "cat <<<\$'${C//$'\n'/\\n}' | $G --body-file -"
 filed "cat - <<'EOF' 2>>/tmp/e | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "echo start; cat <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
+# The body's own here-document is still read next to a title's: its own `<<BAD`, a `--body`, `--body=` or `-b` word
+# (the last of two).
+local T="--title \"\$(cat <<'X'"$'\nIt breaks.\nX\n)"'
+filed "gh issue create $T --label bug --body-file - <<EOF"$'\n'"$C"$'\nEOF'
+filed "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$C"$'\nEOF\n)"'
+filed "gh issue create $T --label bug --body=\"\$(cat <<EOF"$'\n'"$C"$'\nEOF\n)"'
+filed "gh issue create $T --label bug --body x -b\"\$(cat <<EOF"$'\n'"$C"$'\nEOF\n)"'
+# Bug caught: a title value after the body that starts with `-b` (`--title -billing`) was read as the last body
+# option, so the real body's here-document was dropped and the issue refused.
+filed "gh issue create --label bug --body=\"\$(cat <<EOF"$'\n'"$C"$'\nEOF\n)" --title -billing'
+# Bug caught: a `<<` in the title's `$(...)` was read as the filing command's own stdin, so the piped body was dropped.
+filed "cat <<EOF |"$'\n'"$C"$'\nEOF\n'"gh issue create $T --label bug --body-file -"
 }
 
 cases=(inline subvar heredoc semi own earlier piped)

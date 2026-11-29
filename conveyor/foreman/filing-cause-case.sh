@@ -87,7 +87,8 @@ pipe_start() {
 # piped_from <text> <at> <body file> [<end>]: where the filing command's text is read from, printed: pipe_start's place
 # when the command there gives the body as written, else <at>. That command's text is the body only when the filing
 # command reads stdin as its body (<body file> is `-`: a `--body-file -` with no `< file`) and has no `<<` of its own
-# (its text from <at> to <end>, the text's end by default), and the command is a bare `cat` whose words are all `-`,
+# (its text from <at> to <end>, the text's end by default, outside its `$(...)` and backquote parts: a title's
+# `--title "$(cat <<EOF ...)"` gives gh no stdin), and the command is a bare `cat` whose words are all `-`,
 # `2>file`, `2>>file`, `2>&1` and at most one here-document or here-string, in a `( )` or not: Bash gives stdin only
 # the last one (`cat <<A <<B |` and `cat <<A | gh ... <<B` give B). Any other command (`wc -l <<EOF |`, `cat x.md
 # <<EOF |`) or an inline body (`cat <<EOF | gh ... --body "It breaks."`) files other text.
@@ -97,7 +98,7 @@ piped_from() {
   o="([[:space:]]+(-|2>>?[[:space:]]*$w|2>&1))*" i="([[:space:]]+(<<-?[[:space:]]*$w|<<<[[:space:]]*$w)$o)?"
   local c="^[[:space:]]*[(]?[[:space:]]*cat$o$i"'[[:space:]]*[)]?[[:space:]]*[|]&?[[:space:]]*$' e=${4:-${#1}}
   ps=$(pipe_start "$q" "$at"); q=${q:ps:at-ps}; q=${q//$'\\\n'/}
-  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [[ ${1:at:e-at} != *'<<'* && $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
+  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [[ $(toplevel "${1:at:e-at}") != *'<<'* && $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
 }
 # own_heredoc <text> <at> <end> <body file>: whether gh reads the here-document of the filing command itself (its text
 # from <at> to <end>, outside its `$(...)` and backquote parts; the text as piped_from is given it) as its body,
@@ -149,4 +150,55 @@ stdin_redirs() {
 stdin_refusal() {
   [ -n "$FT_STDIN" ] || return 1
   printf 'Not run: the command reads its body from stdin (--body-file -) and redirects stdin more than once (%s). Bash gives it only the last one, so its %s could not be checked. Keep one stdin redirection, or name the body file in --body-file, and run the command again.' "$FT_STDIN" "$1"
+}
+# heredoc_span <text> <at> <end> <own> <from> <body file>: the span `<from> <to>` (places in bytes in the text, as
+# heredocs takes it) that holds the `<<WORD` of each here-document gh reads as the body, printed; 1 when gh reads none.
+# The text and the places are as own_heredoc is given them, <own> is what it printed and <from> is piped_from's place.
+# Only these are read: the filing command's own `<<WORD` (<own> `body`); with none, the piped command's (<from> before
+# <at>), else, with no body file, the ones in the last body word (`--body`, `--body=`, `-b` or the word after an
+# `ask ... testissue` title), as gh files the last. A here-document in another word, such as a title's
+# `--title "$(cat <<EOF ...)"`, is no text of the body; nor is any with a body file or a stdin that is not piped.
+heredoc_span() {
+  local -x LC_ALL=C
+  local t p w='[^][:space:];&|<>]*' nl=$'\n'
+  t=$(toplevel "${1:$2:$3-$2}")
+  if [ "$4" = body ]; then
+    [[ $t =~ ^(.*)'<'('\'$nl)*'<' ]] || return 1
+    p=$(($2 + ${#BASH_REMATCH[1]})); echo "$p $((p + 1))"
+  elif [ "$4" != none ]; then return 1
+  elif [ "$5" -lt "$2" ]; then echo "$5 $2"
+  elif [ -n "$6" ]; then return 1
+  else
+    t=${t//$'\\\n'/'  '}
+    if [[ $t =~ ^(([^[:space:]]*[[:space:]]+)*(ask[[:space:]]+[^[:space:]]+|[^[:space:]]*conveyor[.]sh)[[:space:]]+[\"\']?testissue[\"\']?[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+)($w) ]]; then
+      p=$(($2 + ${#BASH_REMATCH[1]})); echo "$p $((p + ${#BASH_REMATCH[-1]}))"
+    else p=$(body_word "$t") || return 1; echo "$(($2 + ${p% *})) $(($2 + ${p#* }))"; fi
+  fi
+}
+# body_word <text>: the span `<from> <to>` (places in the text) of the value of the last body option of a gh filing
+# command (`--body X`, `--body=X`, `-b X`, `-bX`, also after `-w`, `-e` or `-h` in one word: `-wbX`), printed; 1 when
+# it has none. The text is the command's words, with its quoted text and its `$(...)` parts made x, so a word ends at
+# a space. Each option word is read as gh reads it: the value of a value option (`--title -billing`, `-t -b`) is no
+# option, and a word after `--` is none. An option this does not know (it cannot tell whether a value follows) prints
+# 1, so no here-document is read as the body.
+body_word() {
+  local -x LC_ALL=C
+  local r=$1 o=0 x n v='' b='' m
+  while [[ $r =~ ^([[:space:]]*)([^[:space:]]+) ]]; do
+    m=${#BASH_REMATCH[0]} o=$((o + ${#BASH_REMATCH[1]})) x=${BASH_REMATCH[2]} n=${#BASH_REMATCH[2]}
+    if [ "$v" = body ]; then b="$o $((o + n))" v=''
+    elif [ "$v" = value ]; then v=''
+    elif [ "$v" = end ] || [[ $x != -?* ]]; then :
+    elif [ "$x" = -- ]; then v=end
+    elif [[ $x =~ ^--(title|body|body-file|label|assignee|milestone|project|template|recover|repo)(=.*)?$ ]]; then
+      if [ -z "${BASH_REMATCH[2]}" ]; then [ "${BASH_REMATCH[1]}" = body ] && v=body || v=value
+      elif [ "${BASH_REMATCH[1]}" = body ]; then b="$((o + 7)) $((o + n))"; fi
+    elif [[ $x =~ ^--(web|editor|help)$ ]]; then :
+    elif [[ $x =~ ^-[weh]*([btFlampTR])(.*)$ ]]; then
+      if [ -z "${BASH_REMATCH[2]}" ]; then [ "${BASH_REMATCH[1]}" = b ] && v=body || v=value
+      elif [ "${BASH_REMATCH[1]}" = b ]; then b="$((o + n - ${#BASH_REMATCH[2]})) $((o + n))"; fi
+    elif [[ ! $x =~ ^-[weh]+$ ]]; then return 1; fi
+    o=$((o + n)) r=${r:m}
+  done
+  [ -n "$b" ] && echo "$b"
 }
