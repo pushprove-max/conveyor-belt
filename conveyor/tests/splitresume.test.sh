@@ -425,6 +425,24 @@ t_splitresumestale() {
 # sync fails (3). A power cut cannot be made here.
 SYNCFAIL='eval "real_$(declare -f stdb)"; stdb() { [ "$1 $2 ${3:-}" != "append cards sync" ] || { real_stdb append cards; return 3; }; real_stdb "$@"; }; '
 
+# Card c6 is killed after its first slice; the next loop's `retry` moves its lines, the synced plan too, and the retried
+# file cannot be synced to disk. Bug caught: the move appended to the retried file with no sync and then rewrote the
+# records, so a power cut that kept the rewrite lost the plan from both files. Here the records keep the plan, and the
+# retry says so. A power cut cannot be made here: the case asks that the move waits on the sync. Bug caught too: the
+# failed sync left c6's moved lines in the retried file, so review-retry saw the blocked card as given back, and a
+# later retry moved its history there again (spent() counted it twice); the retried file holds no c6 line now.
+t_splitresumeretrysync() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  killatfile 1
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; splitcheck c6 7'
+  [ -e "$STUB/killed" ] || fail "card c6 was not stopped after its first slice (exit $RC): $(cat "$STUB/filed" 2>/dev/null)"
+  fx_in 'eval "real_$(declare -f stdb)"; stdb() { [ "$1 $2 ${3:-}" != "append retried sync" ] || { real_stdb append retried; return 3; }; real_stdb "$@"; }; revive ""'
+  [ "$(st 'select(.card == "c6" and .step == "start" and .plan != null) | .issue')" = 7 ] \
+    && grep -qF 'could not be synced to disk and were taken out of' "$T/$CASE/run.out" \
+    && ! grep -qF '"card":"c6"' "$ST/retried.jsonl" 2>/dev/null \
+    || fail "revive \"\", with the retried file not synced, took c6's plan out of the card records, left c6's lines in the retried file or said nothing (exit $RC): $(cat "$ST/cards.jsonl") retried: $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Card c6 splits #7, and the start line that holds its plan cannot be synced to disk. Bug caught (review of #1684): the
 # plan was appended with no sync, so a power cut after a slice was filed could lose it, and the next card filed that
 # slice again. c6 files no slice and ends (record(): a card with a worktree folder is blocked too; this one has none),

@@ -183,7 +183,8 @@ def append(folder, t, durable=False):
             # that lost it would leave that action unknown. A sync that fails fails the append with 3, not 1: the
             # line is in the file, so the caller must not write it again (record(), lib/records.sh), and it must not
             # act on it as kept. Bug: the line was left in the page cache, and the next card filed the slices again.
-            # Other lines are not synced: their callers (a pick, a move to the retried file) act on the append's 0,
+            # A move to the retried file is synced too (moveout(), lib/issues.sh): the records lose the moved lines
+            # next, and those can be synced ones. Other lines are not synced: their callers (a pick) act on the append's 0,
             # and a sync error that failed them would leave a line with nothing done for it.
             if durable:
                 f.flush()
