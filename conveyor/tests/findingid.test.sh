@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the id a review finding keeps across fix rounds (lib/donewhen.sh numbered(), rounded(), repeats()).
+# Engine cases: the id a review finding keeps across fix rounds (lib/donewhen.sh numbered(), rounded(), repeats()), and
+# the self-heals entries a GO takes off after a fix moved their lines (fixedheals()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -147,6 +148,28 @@ t_fidsamename() {
   fid_round '[P1] README.md:5 wrong text. Proof: line 5' 'awk "NR == 5 {\$0 = \"new\"} 1" sub/README.md > r.new && mv r.new sub/README.md' \
     '[P1] README.md:5 wrong text. Proof: still' 'seq 1 9 > README.md && mkdir sub && cp README.md sub/'
   [ "$(jq -c '[.id, .moved, .location]' "$W.rounds/findings.jsonl")" = '["E1","README.md:5",null]' ] || fail "the finding followed another file of the same name: $(cat "$W.rounds/findings.jsonl")"
+}
+
+# Bug: moveto() gave null (the line was removed) when the diff removes a text more times than it adds it, so a GO
+# (fixedheals()) took off the self-heals entry of a line that still stands. The fix moves a.txt:3 (guard) unchanged
+# to the end and replaces the same text at a.txt:6: the diff removes guard twice and adds it once, so which one moved
+# is not known and both entries stay. The entry at a.txt:9, whose unique line the fix replaced, still goes. The entry
+# at b.txt:1 stays: two files end in that path (x/b.txt and y/b.txt), so which file it names is not known.
+t_fidhealsmovedtwin() {
+  W=$T/$CASE/w; mkdir -p "$W/x" "$W/y" "$W.rounds"
+  local old ent='' f out
+  printf '%s\n' one two guard four five guard seven eight nine > "$W/a.txt" && echo b > "$W/x/b.txt" && echo b > "$W/y/b.txt" \
+    && git -C "$W" init -q && git -C "$W" add -A && old=$(git -C "$W" write-tree) || fail "the worktree could not be made"
+  printf '%s\n' one two four five 'guard fixed' seven eight NINE guard > "$W/a.txt" && echo B > "$W/x/b.txt" && git -C "$W" add -A || fail "the fix could not be staged"
+  [ "$(git -C "$W" diff "$old" "$(git -C "$W" write-tree)" | grep -cx -- '-guard')" = 2 ] || fail "the fix did not remove guard twice: $(git -C "$W" diff "$old")"
+  for f in a.txt:3 a.txt:6 a.txt:9 b.txt:1; do
+    ent+=$(jq -cn --arg f "[P3] $f the guard says too little. Proof: $f" '{card: "c0", from: "review", finding: $f}')$'\n'
+    jq -cn --arg f "[P3] $f the guard says too little. Proof: $f" --arg t "$old" '{finding: $f, tree: $t}' >> "$W.rounds/heals.jsonl"
+  done
+  printf '%s' "$ent" > "$T/$CASE/selfheals.jsonl"
+  out=$(fid_eng 'SELFHEALS=$T/$CASE/selfheals.jsonl DOCSDRIFT=$T/$CASE/none fixedheals c0 "$W"') || fail "fixedheals failed: $out"
+  [ "$(jq -c 'map(capture("(?<p>[a-z./]+:[0-9]+)").p)' <<<"$out")" = '["a.txt:9"]' ] \
+    || fail "after a fix that moved a.txt:3 (guard), replaced a.txt:6 (guard) and a.txt:9 and changed x/b.txt, fixedheals took off other entries than a.txt:9: $out"
 }
 
 # Bug: the review line went to jq as one argument, and a long review (its full text in both reason and tail) passed

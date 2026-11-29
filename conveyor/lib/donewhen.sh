@@ -476,9 +476,10 @@ numbered() { # <worktree>
 # the same file:line when the diff does not change that file or the lines above it, the new path when it renames the
 # file, or null when it removes or replaces that line or deletes the file. A line the diff removes and adds again with
 # the same text, in that file or another, moved: the k-th removed line with that text in the diff is at the k-th added
-# one (marked()); a line of a deleted file moves so too. When the diff removes that text more or fewer times than it adds it, which line moved is not known,
-# so null too. The file is the path <p> names exactly, in the worktree's files ($ls) or the diff; else the one file
-# whose path ends in "/<p>"; when more than one does, which file it names is not known, so null too.
+# one (marked()); a line of a deleted file moves so too. When the diff adds that text again, but more or fewer times than it removes it, which line moved is not known,
+# so false: not null, as the line can still stand (a fix that moves one line and replaces an identical one). The file
+# is the path <p> names exactly, in the worktree's files ($ls) or the diff; else the one file whose path ends in
+# "/<p>"; when more than one does, which file it names is not known, so false too.
 # shellcheck disable=SC2016 # jq's $ names, not the shell's
 MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     if $l | startswith("diff --git ") then . + [{old: null, new: null, hunks: []}]
@@ -498,7 +499,7 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     | ($ls + [$fs[].old | strings] | unique) as $all
     | (if any($all[]; . == $q) then [$q] else [$all[] | select(endswith("/" + $q))] end) as $c
     | ([$fs[] | select(.old == $c[0])] | first) as $f
-    | if ($c | length) > 1 then null elif $f == null then "\($p):\($n)"
+    | if ($c | length) > 1 then false elif $f == null then "\($p):\($n)"
       else reduce $f.hunks[] as $h ({off: 0, at: null, gone: null};
           if .at != null or .gone != null then .
           elif ($h.b > 0 and $n < $h.a) or ($h.b == 0 and $n <= $h.a) then .at = $n + .off
@@ -511,13 +512,13 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
               else .o += 1 | .w += 1 end) end)
         | if .gone == null then (if $f.new == null then null else "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))" end)
           else marked($fs; "-" + .gone) as $rm | marked($fs; "+" + .gone) as $ad
-          | if ($rm | length) != ($ad | length) then null
+          | if $ad == [] then null elif ($rm | length) != ($ad | length) then false
             else $ad[$rm | map(.old == $f.old and .o == $n) | index(true)]
               | "\(if .new == $f.new and $f.new == $f.old then $p else .new end):\(.w)" end end end;'
 # Records the findings fix round <round> was told to fix, with the ids numbered() gave them, in findings.jsonl: each
 # {round, id, line, level, at, words, key} with, after the round's diff (<round>.diff), moved (the file:line its
 # location is at now, moveto()) and mkey (moved and its words), or location "needs review" when the diff removed or
-# replaced its line: such a finding keeps its first line and proof, and is joined to a later one by its id alone. A
+# replaced its line or where it is now is not known: such a finding keeps its first line and proof, and is joined to a later one by its id alone. A
 # finding with no location keeps its key as mkey. A finding recorded before carries first, its first record's round,
 # location and line (with its proof). Each earlier finding this round was not told (one a review said holds) is
 # followed through the round's diff too, in a record {round, id, words, tracked: true} with moved and mkey, or location
@@ -533,7 +534,7 @@ rounded() { # <worktree> <round> <numbered() lines> [<review line>]
   jq -cs --argjson r "$2" --slurpfile rvs <(printf '%s\n' "${4:-null}") --rawfile d "$1.rounds/$2.diff" --rawfile ls <(git -C "$1" ls-files) --slurpfile h <(cat "$1.rounds/findings.jsonl" 2>/dev/null) "$MOVEJQ"'
     $rvs[0] as $rv | ($d | files) as $fs | ($ls | split("\n") | map(select(. != ""))) as $l | map(.id) as $ids
     | def follow($at; $w): ($at | capture("^(?<p>.*):(?<n>[0-9]+)$")) as $a | moveto($fs; $l; $a.p; ($a.n | tonumber))
-        | if . == null then {location: "needs review"} else {moved: ., mkey: (. + " " + $w)} end;
+        | if . == null or . == false then {location: "needs review"} else {moved: ., mkey: (. + " " + $w)} end;
     (.[] | . as $f | ([$h[] | select(.id == $f.id)] | first) as $o
       | del(.named, .seen) + {round: $r}
       + (if $f.at == "" then {mkey: $f.key} else follow($f.at; $f.words) end)
@@ -566,7 +567,8 @@ healstree() { # <worktree> <finding>
 # (moveto()) through one diff, from the tree the last review that listed it read (heals.jsonl, healstree()) to the
 # staged tree now, which the GO review read: it holds every fix round since and every change between them, as a lint
 # fix (lintgate(), lib/lint.sh), so a line one change moved is never checked at its old place. Never one with no
-# file:line, one whose line that diff kept, or one with no tree recorded or whose tree git no longer has.
+# file:line, one whose line that diff kept or put where it is not known, or one with no tree recorded or whose tree
+# git no longer has.
 fixedheals() { # <card> <worktree>
   local now t d ds=''
   [ -s "$2.rounds/heals.jsonl" ] || { echo '[]'; return 0; }
