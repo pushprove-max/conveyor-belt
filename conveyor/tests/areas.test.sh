@@ -165,6 +165,17 @@ t_areacardroot() {
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:docs")' > /dev/null \
     || fail "cardnew 'Fix the page' with a body 'Update README.md.' (README.md mapped to area:docs) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+# Bug (review of #1693): a root file the body names first (README.md) lost to a later plain path with a / in its
+# ## Cause (lib/a.sh), as fileof() chose a path by its kind before its place in the text: the card got area:engine.
+rootfirst() { # <how the body names README.md>
+  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'
+  printf '%s\n' "Update $1." '' '## Cause' 'The examples use old defaults. The current defaults are in lib/a.sh.' > "$STUB/body"
+  fx_in 'cardnew "Fix the page" "$(cat "$STUB/body")"'
+  [ "$RC" = 0 ] && [ "$(labels 1 | jq -c 'map(select(startswith("area:")))')" = '["area:docs"]' ] \
+    || fail "cardnew 'Fix the page' with a body '$(tr '\n' ' ' < "$STUB/body")' (README.md mapped to area:docs, lib/ to area:engine) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+t_areacardrootticks() { rootfirst '`README.md`'; }
+t_areacardrootplain() { rootfirst 'README.md'; }
 # Bug (review of #1693): a setting in backticks in the body (`labels.areaPaths`) was read as a root file, so the body
 # had a file of the map's other and cardarea() never read the title's README.md. A root name counts only when the map
 # has a line for it.
