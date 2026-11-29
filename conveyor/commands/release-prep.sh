@@ -98,7 +98,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
@@ -152,10 +152,9 @@ Answer with the notes alone, in Markdown, and nothing else.'
 # name ("(#N)" at a subject's end, or a "Closes #N" line: their titles and bodies, as gh reads them) and those commits'
 # subjects, merges left out, each with its trailing (#N) taken off. An issue gh cannot read is left out, with a
 # warning; its commit's subject is still given. Each issue is given with its number and each subject with its commit's
-# short hash, which the model names after each line (RELNOTES), and the draft is then traced to them (reltrace()) and
-# checked by the style check (relfix()). With no last tag (the first release): from <commit>'s README and docs alone
-# (relfirst()), no commit or issue, and no trace. Prints the trace's and the style check's words; fails, with why on
-# stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is its first line) or the draft cannot be traced.
+# short hash, which the model names after each line (RELNOTES). An answer most of whose lines name no source is asked for once more with its sources (relsources(), lib/relsrc.sh), and
+# the draft is then traced to them (reltrace()) and checked by the style check (relfix()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
+# Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is its first line) or the draft cannot be traced.
 relnotes() { # <version> <last tag, or empty> <commit> <file>
   local subj ns n j iss js='' p nums hs t first
   if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; relfix "$4"; relheadsrefuse "$3" "$4" "$1"; return; fi
@@ -168,7 +167,8 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
   done; iss=$(jq -sc . <<<"$js") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
   p=${RELNOTES//VERSION/$1}$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
     + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
-  relask "$p" "$4.raw" || return 1; first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
+  relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
+  first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
   p=$(relfix "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
 }
@@ -178,13 +178,12 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
 # a commit's hash (7 to 40 of its first hex digits). A source in the range is not enough: the model is given each line
 # with its sources' text (an issue's title and body, a commit's message) and names the lines they do not support
 # (RELTRACE), as 1.8.0's draft named a doctor check beside an issue that made no such check. A line with no source in
-# the range, or one its sources do not support, is left out: it may state a change no commit made. <file> is <raw> with
+# the range, or one its sources do not support, is left out: it may state a change no commit made, and so is a "##" heading left with no line under it. <file> is <raw> with
 # those lines left out and the brackets taken off; <raw> is left with the lines kept and their brackets, line for line
 # with <file>, for the style rewrite (relfix()). The sources of each line kept go to <file>'s side file,
 # <version>.sources.json beside it, a JSON array of {"line", "issues", "commits"}, for the Foreman; it is never part
 # of the notes. Prints nothing when every line is kept; else " The draft leaves out the lines no issue or commit since
-# <last tag> supports: <line>; <line>." Fails, with why on stdout, when the model's check gives no answer it can read
-# or a file cannot be written.
+# <last tag> supports: <line>; <line>." Fails, with why on stdout, when the model's check gives no answer it can read or a file cannot be written.
 reltrace() { # <raw> <file> <issues> <commit hashes> <last tag>
   local raw=$1 f=$2 line tags t c j n i=0 ask='' ans txt iss com out='' keep='' src='[]' gone=()
   local -a n_bare n_tagged n_ok n_issues n_commits
@@ -212,6 +211,7 @@ reltrace() { # <raw> <file> <issues> <commit hashes> <last tag>
       for n in $ans; do n=$((10#$n)); [ "${n_ok[n]:-}" != traced ] || n_ok[n]=unsupported; done
     fi
   fi
+  for ((n = i, c = 0; n >= 1; n--)); do case ${n_ok[n]} in traced) c=1 ;; text) [[ ${n_bare[n]} != '#'* ]] || { [ "$c" = 1 ] || [[ ${n_bare[n]} != '##'* ]] || n_ok[n]=empty; c=0; } ;; esac; done # c: a line under it is kept
   for ((n = 1; n <= i; n++)); do
     case ${n_ok[n]} in
       text|traced) out+=${n_bare[n]}$'\n' keep+=${n_tagged[n]}$'\n' ;;&
@@ -253,7 +253,7 @@ relfix() { # <file> [<raw> <issues> <commit hashes> <last tag>]
         && mv "$f.fix" "$f" || echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2
       rm -f "$f.fix"
     elif why=$(relask "$RELFIX"$'\n\n# The notes\n\n'"$(cat "$2")"$'\n\n# The lines the style check refuses\n\n'"$out" "$2") \
-      && first=$(grep -m 1 -vE '^[[:space:]]*(#.*)?$' "$2" | cut -c 1-200) && why=$(reltrace "$2" "$f" "$3" "$4" "$5"); then
+      && relraw "$f" "$2" 'the style rewrite' && first=$(grep -m 1 -vE '^[[:space:]]*(#.*)?$' "$2" | cut -c 1-200) && why=$(reltrace "$2" "$f" "$3" "$4" "$5"); then
       jq -e 'length > 0' "${f%.md}.sources.json" > /dev/null || { echo "the model gave no notes in its style rewrite: $first"; return 1; }; printf '%s' "$why" # no sourced line: a refusal, passed by the style check as it stands
     else echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2; fi
     out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
@@ -585,7 +585,7 @@ releaseprep() { # <version>
     relsuite release-prep "$sha"; return
   fi
   ! relnoteskept "$v" "$was" "$nx" "$sha" "$wn" || return 1 # the last run's notes card is under way: it adds the draft it holds
-  d=${STATE%/*}/release/$v.md && mkdir -p "${d%/*}" && rm -f "$d" "${d%.md}.sources.json" && out=$(relnotes "$v" "$last" "$sha" "$d") \
+  d=${STATE%/*}/release/$v.md && mkdir -p "${d%/*}" && rm -f "$d" "${d%.md}.sources.json" "${d%.md}.raw.md" && out=$(relnotes "$v" "$last" "$sha" "$d") \
     || { rm -f "$d" "${d%.md}.sources.json"; echo "conveyor: release-prep: the notes draft could not be written: $out; nothing run" >&2; return 1; }
   [ -z "$last" ] || out+=" The issues and commits each line comes from are in ${d%.md}.sources.json."
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'
