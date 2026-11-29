@@ -35,7 +35,10 @@
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
   the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
   free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
-  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. To remove a wrong
+  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
+  #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
+  the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
+  issue that a card on the belt waits on. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
 - `conveyor.sh retry <issue>` gives a blocked card back: the loop picks its issue again and starts from the card's kept
   work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that

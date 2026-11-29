@@ -639,7 +639,7 @@ Answer with one line for each queued issue that must wait, and nothing else:
 When no queued issue must wait, answer with exactly one line:
 NONE'
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL and OVLN
-  local all n belt ans d f r ln c q k=${4:-1} todo='' w b l=()
+  local all n belt ans d f r ln c q k=${4:-1} todo='' w b m l=()
   OVL=$1 OVLREL=- OVLN=''
   [ -n "$1" ] && all=$(turncards 2>/dev/null) || return 0
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
@@ -680,16 +680,16 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
     gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which $w and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
       || echo "conveyor: #$n now waits on #$d; no comment could be added to it" >&2
     # The body written (depends(): DEPSBODY; the body read when the line was there already), which the pick reads: a
-    # released issue's kept sum follows it (relkeep()), else the pick holds the issue again for this edit and takes the
-    # next one unjudged. It is that body only when the body depends() read is the one the check judged: an edit made
-    # while the check ran (a Depends on line of its own puts the issue it names first, upnext's named) is not read by
-    # this turn, so the pick takes only issues the check judged. Else, or with no file (it could not be made or
-    # written), the line is added to the issue the pick reads.
+    # released issue's kept sum follows it (relkeep()), else the pick holds it again for this edit and takes the next one
+    # unjudged. The pick reads it only when depends() read the body the check judged: an edit made while the check ran is
+    # not read by this turn (nor with no file): the line is added to the issue the pick reads. Unless the owner released
+    # that edit meanwhile: relkeep() moved its sum to the body written, so the pick reads it, and starts no card (OVLN 0).
     if [ -n "$b" ] && [ -s "$b" ]; then
       if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else locked relkeep "$n" "$b"; fi \
         || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
-      OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" \
-        'map(if .number == $n then .body = (if (.body // "") == $b[0].was then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
+      m=''; jq -e --argjson n "$n" --slurpfile b "$b" 'any(.[]; .number == $n and (.body // "") != $b[0].was)' <<<"$OVL" >/dev/null && m=$(jq -j .now "$b" | p_sha256) && [ -n "$m" ] && ctl 2>/dev/null | jq -e --arg k "$n" --arg s "$m" '.released[$k] | objects | .sum == $s and .changed == null' >/dev/null && OVLN=0 || m=''
+      OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" --arg m "$m" \
+        'map(if .number == $n then .body = (if (.body // "") == $b[0].was or $m != "" then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
     else OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL")
     fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
   done

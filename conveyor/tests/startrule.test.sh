@@ -375,10 +375,11 @@ t_startoutovl() {
 }
 # The loop's turn (turnpick(), lib/run.sh, as run() calls it): #4's card on the belt, the cap 4, so three free slots;
 # cardrun() is stubbed to say what it was given, as the card's run is not under test. The turn's start is <commands>;
-# <cards being built> (1 when not given) takes slots of the cap.
-ovlturn() { # <commands> [<cards being built>]
+# <cards being built> (1 when not given) takes slots of the cap; <urgent> (none when not given) is the issues a card on
+# the belt waits on, as a JSON array, which turnpick() picks first and again once the regular pick takes nothing.
+ovlturn() { # <commands> [<cards being built>] [<the issue a card on the belt waits on (urgent)>]
   fx_in "$1"'; cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
-    asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
+    asking=1 urgent='"${3:-}"' red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
     waits= picked=; turnpick; echo "turnpick $?"; wait'
 }
 # The same-file check's own Depends on line keeps the owner's yes (relkeep(), lib/pick.sh): #4's card is on the belt;
@@ -440,4 +441,26 @@ t_startoutovlnew() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && grep -qx 'started 7' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 7 " ] \
     && [ "$(jq -c .held "$C")" = '[6]' ] && [ "$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")" = $'body of 6\nDepends on: #9, #4' ] \
     || fail "the turn with two free slots (exit $RC), n6 adding Depends on: #9 to #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovlnew, but after n6's edit the owner holds and releases #6 again while the check runs (`control hold 6`,
+# `control release 6`), so the yes is for the new text. Bugs: relkeep() moved the sum to the new text with the line the
+# check wrote, but the pick hashed the old text with that line and held #6 again after the owner's yes; or the turn
+# started unjudged #9, which the new text names, or #7, beside a text the check did not judge; or the urgent fallback
+# (a card on the belt waits on retried #8, which no lane takes) picks from the issues with #6's old text and holds it.
+t_startoutovlrel() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1),$(issue 9 2000-01-03T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 6 then .body = \"body of 6\nDepends on: #9\" | .editor = \"n6\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    "bash '$SRC/conveyor.sh' control hold 6 >/dev/null 2>&1 && bash '$SRC/conveyor.sh' control release 6 >/dev/null 2>&1 || echo 'the release failed' >> \"\$STUB/judged\"" \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn : 2 '[8]'
+  b6=$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && [ "$b6" = $'body of 6\nDepends on: #9, #4' ] && [ "$(picks)" = "4 5 " ] \
+    && [ "$(jq -c '[.held, .released["6"].sum == $s6, .released["6"].changed]' --arg s6 "$(printf '%s' "$b6" | sha256sum | cut -d' ' -f1)" "$C")" = '[[],true,null]' ] \
+    || fail "the turn with two free slots (exit $RC), the owner releasing n6's edit of #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$b6', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
 }
