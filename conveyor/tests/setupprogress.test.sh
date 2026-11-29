@@ -109,6 +109,39 @@ t_progressscript() {
   ! grep -q 'reporters' <<<"$out" && [ "$cmd" = "$fc" ] || fail "setup asked again for a reporter the script names, or changed test.fileCommand: $cmd; $out"
 }
 
+# Bugs: setup read only the scripts that the command names, not the scripts those scripts run, so node:test run by a
+# nested script, and Jest and Vitest run by a package.json script in another folder (by cd and by --prefix), were
+# never found or wired; it read runner names in comments, so a comment that says there is no pytest config added the
+# pytest prefix, and a comment that names Vitest and Jest made setup name the first script for their options; it
+# missed node --test split over lines with `\`; it named a script whose message names Jest (`echo "infra jest
+# runner"`) as the one that runs it; it named only the first of two scripts that run Vitest; and it gave a package in
+# web/ or infra/ the reporter path ./.conveyor/reporters/, which is not there from that folder. Odd data: a path in a
+# variable, a script that is not there, two scripts that run each other, and a case arm after one that changes folder
+# (its --prefix web is from the checkout, not from web/).
+t_progressnested() {
+  local out cmd fc='bash scripts/test-one-file.sh' want
+  sample; mkdir -p "$S/scripts" "$S/web" "$S/infra" || fail "the folders"
+  printf '%s\n' '#!/usr/bin/env bash' '# There is no pytest config here; vitest and jest run in web/, node:test in test-files.sh.' 'case "$1" in' \
+    '  web/*.vue) cd web && npm run test:unit:related -- "${1#web/}" ;; # not jest' \
+    '  web/*) npm --prefix web run test:unit:raw -- "${1#web/}" ;;' \
+    '  *.sh) [ -x scripts/missing.sh ] && bash scripts/missing.sh ;;' \
+    '  *) bash "$(dirname "$0")/test-files.sh" "$1" ;;' 'esac' > "$S/scripts/test-one-file.sh" \
+    && printf '%s\n' 'case "$1" in' '  *.again) exec bash $ROOT/scripts/test-one-file.sh "$1" ;;' \
+      '  infra/*) echo "infra jest runner"; cd infra && npm test -- "${1#infra/}" ;;' \
+      '  *) node \' '       --max-old-space-size=4096 \' '       --test "$1" ;;' 'esac' > "$S/scripts/test-files.sh" \
+    && echo '{"scripts": {"test:unit:raw": "vitest run", "test:unit:related": "vitest related --run"}}' > "$S/web/package.json" \
+    && echo '{"scripts": {"test": "jest --ci"}}' > "$S/infra/package.json" || fail "the scripts"
+  progsetup "$fc" --test-progress no; progfile "$fc"
+  want='NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout" '$fc
+  [ "$cmd" = "$want" ] && [ ! -e "$S/.conveyor/reporters/conveyor_pytest.py" ] \
+    || fail "setup on the test.fileCommand $fc, whose script runs test-files.sh (node --test over three lines), did not prefix only the node reporter: $cmd; $out"
+  grep -qxF 'conveyor: the infra/package.json script test runs jest, which setup does not change: add --reporters=default --reporters=../.conveyor/reporters/jest.cjs to its jest command there, so cards show case progress' <<<"$out" \
+    && grep -qxF 'conveyor: the web/package.json script test:unit:related runs vitest, which setup does not change: add --reporter=default --reporter=../.conveyor/reporters/vitest.mjs to its vitest command there, so cards show case progress' <<<"$out" \
+    && grep -qxF 'conveyor: the web/package.json script test:unit:raw runs vitest, which setup does not change: add --reporter=default --reporter=../.conveyor/reporters/vitest.mjs to its vitest command there, so cards show case progress' <<<"$out" \
+    && [ "$(grep -c ' runs \(jest\|vitest\),' <<<"$out")" = 3 ] \
+    || fail "setup on the test.fileCommand $fc did not name each package.json script that runs jest and vitest, once each, with the path from its folder: $out"
+}
+
 # Bugs: pytest got no case progress, or the plugin was not on the path pytest imports it from; --test-progress no
 # wired it all the same.
 t_progresspytest() {

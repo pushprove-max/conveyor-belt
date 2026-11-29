@@ -699,49 +699,32 @@ cmdbare() { # <command>
 # test step reads `TESTRUN cases=` lines and a mark for each ended case (testprogress(), testdone(): lib/session.sh).
 # test.fileCommand is the command a card runs its test files with (tests(), lib/testrun.sh; a card never runs
 # test.command for its tests); with none set, a card runs them with Conveyor's own runner, which this does not change.
-# The runner is read from the command, from the package.json script each part of it runs (npm, yarn, pnpm or bun) and
-# from each shell script of the project the command or such a script names (a word ending in .sh that is a file).
-# Each reporter needed is copied to .conveyor/reporters/ (again when the copy differs), which pack-commit commits with
+# The runner is read from the command and from each package.json script and shell script that it runs, at any depth,
+# where a part of one runs it, not in comments or messages (progresstexts()). Each reporter needed is copied to
+# .conveyor/reporters/ (again when the copy differs), which pack-commit commits with
 # the pack: a card's worktree has only what is committed. node:test and pytest are wired by an environment prefix
 # before a command of one part, which a runner a script starts inherits; its path is from $PWD, the checkout, so a
 # script that changes folder still finds it. The node prefix adds the spec reporter, node's own output, only when
 # NODE_OPTIONS names no reporter at the run (the pack's test.report.env may name spec already); a command or script
 # that gives node --test-reporter itself is not wired, as node stops when its reporters and destinations do not pair.
 # vitest and jest are wired by their options at the command's end, only when the command runs the runner itself and
-# has one part. Where it cannot wire one, it prints the setting and where it goes: it never changes the project's
+# has one part. Where it cannot wire one, it prints the setting and where it goes (each script that runs the runner,
+# with the reporter's path from the folder it runs in): it never changes the project's
 # scripts, nor the pack's test.report. A reporter the command (or, for vitest and jest, the script) names already is
 # left as it is.
 progresswire() { # <commit> yes|no
-  local p=$1 cmd bare w f r rx at nm i n x rw me="the pack's test.fileCommand" ws=() wh=() tx=() pre='' post='' any=''
+  local p=$1 cmd bare w f r k at nm i rw rp me="the pack's test.fileCommand" wh=() tx=() hr=() hi=() hp=() ms=() pre='' post='' any=''
+  local -A said=()
   [ "$2" != no ] || return 0
   packget test.fileCommand cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: the pack sets no test.fileCommand, so a card runs each of its test files with Conveyor's own runner, which setup gives no test reporter: cards show file or step progress only"; return 0; }
-  bare=$(cmdbare "$cmd")
-  while IFS= read -r x; do
-    x=$(cmdbare "$x")
-    [[ $x =~ ^(npm|yarn|pnpm|bun)[[:space:]]+(run[[:space:]]+)?([A-Za-z0-9:_-]+)([[:space:]]|$) ]] || continue
-    n=${BASH_REMATCH[3]}; x=$(jq -r --arg n "$n" '.scripts[$n] | strings' "$MAIN/package.json" 2>/dev/null) && [ -n "$x" ] || continue
-    wh+=("the package.json script $n"); tx+=("$x")
-  done <<<"${bare//[;&|]/$'\n'}"
-  for x in "$bare" "${tx[@]}"; do
-    read -ra ws <<<"$x"
-    for w in "${ws[@]}"; do
-      w=${w//[\"\']/}; w=${w%%[;&|)]*}; [[ $w == *.sh ]] || continue
-      f=$w; [[ $f == /* ]] || f=$MAIN/$f; [ -f "$f" ] || continue
-      wh+=("$w"); tx+=("$(<"$f")")
-    done
-  done
+  bare=$(cmdbare "$cmd"); tx=("$bare"); wh=("$me")
+  progresstexts || return 1
   for r in node pytest vitest jest; do
-    case $r in
-      node) f=node-test.mjs rx='node([[:space:]]+-[^[:space:]]+)*[[:space:]]+--test' ;;
-      pytest) f=conveyor_pytest.py rx='(pytest|py\.test)' ;;
-      vitest) f=vitest.mjs rx=vitest ;;
-      jest) f=jest.cjs rx=jest ;;
-    esac
-    rx="(^|[;&|[:space:](])$rx([[:space:]]|$)"; at=''
-    if [[ $bare =~ $rx ]]; then at=$me
-    else for w in "${!tx[@]}"; do [[ ${tx[w]} =~ $rx ]] && { at=${wh[w]}; break; }; done; fi
-    [ -n "$at" ] || continue
+    case $r in node) f=node-test.mjs ;; pytest) f=conveyor_pytest.py ;; vitest) f=vitest.mjs ;; jest) f=jest.cjs ;; esac
+    ms=(); for k in "${!hr[@]}"; do [ "${hr[k]}" != "$r" ] || ms+=("$k"); done
+    [ ${#ms[@]} -gt 0 ] || continue
+    at=${wh[${hi[${ms[0]}]}]}
     any=1; reportercopy "$f" "$r" || return 1
     nm=.conveyor/reporters/$f; [ "$r" != pytest ] || nm='-p conveyor_pytest'
     [[ $cmd != *"$nm"* ]] || continue
@@ -752,18 +735,26 @@ progresswire() { # <commit> yes|no
       jest) w="--reporters=default --reporters=./.conveyor/reporters/$f" ;;
     esac
     # node takes reporters from NODE_OPTIONS and its command line together, and stops when they do not pair with
-    # destinations: a command or script that names its own is told the options to add there.
-    rw=''; [ "$r" != node ] || [[ $cmd != *--test-reporter* ]] || rw=$me
+    # destinations: a command or script that names its own is told the options to add there, with the reporter's
+    # path from the folder that node runs in.
+    rw=''; rp=./; [ "$r" != node ] || [[ $cmd != *--test-reporter* ]] || rw=$me
+    for k in "${ms[@]}"; do [ "$r" != node ] || [ -n "$rw" ] || [[ ${tx[${hi[k]}]} != *--test-reporter* ]] || { rw=${wh[${hi[k]}]}; rp=${hp[k]}; }; done
     for i in "${!tx[@]}"; do [ "$r" != node ] || [ -n "$rw" ] || [[ ${tx[i]} != *--test-reporter* ]] || rw=${wh[i]}; done
     if [ -n "$rw" ]; then
-      echo "conveyor: $rw gives node its own --test-reporter, so setup does not change the test command: add --test-reporter=./.conveyor/reporters/$f --test-reporter-destination=stdout to the node --test command there, with a --test-reporter-destination after each of its own --test-reporter options, so cards show case progress"
+      echo "conveyor: $rw gives node its own --test-reporter, so setup does not change the test command: add --test-reporter=$rp.conveyor/reporters/$f --test-reporter-destination=stdout to the node --test command there, with a --test-reporter-destination after each of its own --test-reporter options, so cards show case progress"
     elif [[ $bare != *[\;\&\|]* ]] && { [ "$at" = "$me" ] || [[ $r == node || $r == pytest ]]; }; then
       if [[ $r == node || $r == pytest ]]; then pre+="$w "; else post+=" $w"; fi
     elif [[ $r == node || $r == pytest ]]; then
       echo "conveyor: $me has several parts, so setup does not change it: put $w before the part that runs $r, so cards show case progress"
     else
-      for i in "${!tx[@]}"; do [ "${wh[i]}" != "$at" ] || [[ ${tx[i]} != *"$nm"* ]] || continue 2; done
-      echo "conveyor: $at runs $r, which setup does not change: add $w to its $r command there, so cards show case progress"
+      # Each script that runs the runner is named, with the reporter's path from the folder the runner runs in.
+      for k in "${ms[@]}"; do
+        i=${hi[k]}; [[ ${tx[i]} != *"$nm"* ]] || continue
+        w=--reporter; [ "$r" != jest ] || w=--reporters; w="$w=default $w=${hp[k]}$nm"
+        [ -z "${said[$i:${hp[k]}]-}" ] || continue
+        said[$i:${hp[k]}]=1
+        echo "conveyor: ${wh[i]} runs $r, which setup does not change: add $w to its $r command there, so cards show case progress"
+      done
     fi
   done
   [ -n "$any" ] || { echo "conveyor: $me runs no runner Conveyor has a reporter for (node:test, pytest, vitest, jest): cards show file or step progress only"; return 0; }
@@ -771,6 +762,96 @@ progresswire() { # <commit> yes|no
   jq --arg c "$pre$cmd$post" '.test.fileCommand = $c' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
     || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written with the test reporters" >&2; return 1; }
   echo "conveyor: changed $me, so cards show case progress: it was $cmd; it is now $pre$cmd$post"
+}
+# progresstexts: the texts progresswire() reads for runners, added to its arrays tx (each text) and wh (what setup calls
+# it), whose one item is the command: then, in turn, each package.json script that a part of a text runs and each shell
+# script of the project that a text names, so a script that runs another script, or a package.json script in another
+# folder, is read too. A part runs a script by npm, yarn, pnpm or bun; its package.json is in the folder of its
+# --prefix, -C, --dir or --cwd option, else in the folder of a `cd <folder>` part before it in the text (up to the
+# case arm's `;;`), else in the text's own folder. A shell script is a path ending in .sh that is a file under the
+# checkout, from the text's folder, the folder of the script that names it or the checkout; a path after a variable
+# (`"$(dirname "$0")/x.sh"`, `$ROOT/x.sh`) is read without the variable. A shell script is read without its comments,
+# so a runner that a comment names is not taken as run. Each text is added once, and at most 40 are read, so scripts
+# that run each other end. A line that ends in `\` is read with the next as one. A part runs a runner only when the
+# runner is its command, or follows npx, bunx, pnpx, npm, pnpm, yarn or bun (exec, x, dlx), uv, poetry, pipenv, pdm
+# or hatch run, or python -m: so a message that names a runner (`echo "jest runner"`) is not taken as run. Each part
+# that runs one is added to hr (the runner), hi (the text's index) and hp (the path from the part's folder to the
+# checkout, progressrel()).
+progresstexts() {
+  local root i t d part c n j f k r ws=() cs=() td=() fd=()
+  local -A seen=() rx=()
+  local l='^(([^[:space:]]*/)?(npx|bunx|pnpx)([[:space:]]+-[^[:space:]]+)*[[:space:]]+|(npm|pnpm|yarn|bun)[[:space:]]+(exec|x|dlx)?([[:space:]]+-[^[:space:]]+)*[[:space:]]*|(uv|poetry|pipenv|pdm|hatch)[[:space:]]+run[[:space:]]+|python3?[[:space:]]+-m[[:space:]]+)?["'\'']?([^[:space:]]*/)?'
+  rx=([node]='^["'\'']?([^[:space:]]*/)?node["'\'']?([[:space:]]+-[^[:space:]]+)*[[:space:]]+--test([[:space:]]|$)' [pytest]="$l(pytest|py\\.test)[\"']?([[:space:]]|\$)"
+    [vitest]="${l}vitest[\"']?([[:space:]]|\$)" [jest]="${l}jest[\"']?([[:space:]]|\$)")
+  root=$(cd "$MAIN" && pwd -P) || { echo "conveyor: $MAIN could not be read for the test runners" >&2; return 1; }
+  td=("$root"); fd=("$root")
+  for ((i = 0; i < ${#tx[@]} && i < 40; i++)); do
+    t=${tx[i]//$'\\\n'/ }; t=${t//;;/$'\n\x1f\n'}; d=${td[i]}
+    while IFS= read -r part; do
+      [ "$part" != $'\x1f' ] || { d=${td[i]}; continue; }
+      part=$(progresslead "$part")
+      for r in node pytest vitest jest; do
+        [[ $part =~ ${rx[$r]} ]] || continue
+        hr+=("$r"); hi+=("$i"); hp+=("$(progressrel "$d" "$root")")
+      done
+      if [[ $part =~ ^cd[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]]; then
+        c=${BASH_REMATCH[1]//[\"\']/}; [[ $c == /* ]] || c=$d/$c
+        [[ $c == *'$'* || $c == *'`'* ]] || ! [ -d "$c" ] || d=$(cd "$c" && pwd -P)
+        continue
+      fi
+      read -ra ws <<<"$part"; n=''; cs=()
+      [[ ${ws[0]-} =~ ^(npm|yarn|pnpm|bun)$ ]] || continue
+      for ((j = 1; j < ${#ws[@]}; j++)); do
+        c=${ws[j]//[\"\']/}
+        case $c in
+          --prefix|-C|--dir|--cwd) j=$((j + 1)); c=${ws[j]-}; cs=("${c//[\"\']/}") ;;
+          --prefix=*|--dir=*|--cwd=*) cs=("${c#*=}") ;;
+          -*|run|run-script) ;;
+          *) [[ ! $c =~ ^[A-Za-z0-9:_-]+$ ]] || n=$c; break ;;
+        esac
+      done
+      [ -n "$n" ] || continue
+      if [ ${#cs[@]} = 1 ]; then [[ ${cs[0]} == /* ]] || cs=("$d/${cs[0]}"); else cs=("$d" "${td[i]}"); fi
+      for c in "${cs[@]}"; do
+        [ -f "$c/package.json" ] && c=$(cd "$c" && pwd -P) || continue
+        k=$c/package.json:$n; [ -z "${seen[$k]-}" ] || break
+        f=$(jq -r --arg n "$n" '.scripts[$n] | strings' "$c/package.json" 2>/dev/null) && [ -n "$f" ] || continue
+        seen[$k]=1; tx+=("$f"); td+=("$c"); fd+=("$c")
+        f=${c#"$root"}; f=${f#/}; wh+=("the ${f:+$f/}package.json script $n"); break
+      done
+    done <<<"${t//[;&|]/$'\n'}"
+    while [[ $t =~ ([A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh)([^A-Za-z0-9_.-]|$) ]]; do
+      f=${BASH_REMATCH[1]}; t=${t#*"$f"}
+      for c in "$f" "$d/${f#/}" "${fd[i]}/${f#/}" "$root/${f#/}"; do
+        [[ $c == /* ]] && [ -f "$c" ] && c=$(cd "${c%/*}/" && pwd -P)/${c##*/} && [[ $c == "$root"/* ]] || continue
+        [ -z "${seen[$c]-}" ] || break
+        seen[$c]=1; tx+=("$(sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$c")"); td+=("$d"); fd+=("${c%/*}")
+        wh+=("${c#"$root"/}"); break
+      done
+    done
+  done
+}
+# progresslead <part>: a part of a command or script without what comes before the command that it runs: spaces, `(`,
+# `{`, `!`, a case pattern (`web/*)`), the words if, then, do, else, elif, while, until, exec and time, and the
+# environment prefix (cmdbare()).
+progresslead() {
+  local s=$1 o='' a='^([({!]|[^[:space:]()]*[)])[[:space:]]*' k='^(if|then|do|else|elif|while|until|exec|time)([[:space:]]+|$)'
+  while [ "$s" != "$o" ]; do
+    o=$s; s=$(cmdbare "$s")
+    [[ ! $s =~ $a ]] || s=${s:${#BASH_REMATCH[0]}}
+    [[ ! $s =~ $k ]] || s=${s:${#BASH_REMATCH[0]}}
+  done
+  printf '%s' "$s"
+}
+# progressrel <folder> <root>: the path from the folder to the checkout's root, ending in /, for a reporter's path
+# that a runner run in that folder reads: ./ for the root, ../ for each folder below it, the root itself from elsewhere.
+progressrel() {
+  local d=$1 r=''
+  [ "$d" != "$2" ] || { printf './'; return 0; }
+  [[ $d == "$2"/* ]] || { printf '%s/' "$2"; return 0; }
+  d=${d#"$2"/}
+  while [ -n "$d" ]; do r+=../; [[ $d == */* ]] && d=${d#*/} || d=''; done
+  printf '%s' "$r"
 }
 # reportercopy <file> <runner>: Conveyor's reporter tools/reporters/<file> copied to the project's .conveyor/reporters/,
 # when it is not there or differs.

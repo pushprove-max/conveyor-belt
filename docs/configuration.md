@@ -409,8 +409,12 @@ command must print `TESTRUN cases=N` and mark each case when it ends (`conveyor/
 has a reporter that does this for four test runners: node:test, pytest, Vitest and Jest.
 
 `conveyor.sh setup` looks for these runners in the pack's `test.fileCommand`, the command that a card runs its test
-files with. It also looks in the `package.json` script that each part of that command runs, and in each shell script
-that the command or such a script names. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
+files with. It also looks in each `package.json` script and each shell script of your project that the command runs,
+and in the scripts that those scripts run. A `package.json` script can be in another folder, named by `--prefix`,
+`-C`, `--dir`, `--cwd` or a `cd` before it. A runner counts only where a command runs it: as the command itself, or
+after `npx`, `bunx`, `pnpx`, `npm`, `pnpm`, `yarn` or `bun` (with `exec`, `x` or `dlx`), `uv run`, `poetry run`,
+`pipenv run`, `pdm run`, `hatch run` or `python -m`. A runner that a comment or a message (`echo`) names does not
+count. A command that goes on to the next line with `\` counts as one line. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
 in your project and adds the reporter to `test.fileCommand`:
 
 - node:test: `NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"`
@@ -429,7 +433,9 @@ The settings for node:test and pytest also reach a runner that a script starts. 
 node its own `--test-reporter`, setup does not change the command, because node stops when its reporters and their
 destinations do not pair. It prints the options to add to that node command. Setup adds the Vitest or Jest options only
 when `test.fileCommand` runs the runner itself. When a script runs Vitest or Jest, setup does not change the script.
-It prints the options and the script, and you add the options there. When `test.fileCommand` has more than one part
+It prints the options and the script, and you add the options there. It prints one line for each script that runs
+the runner. The reporter's path in that line starts from the folder that the runner runs in, for example
+`../.conveyor/reporters/vitest.mjs` for a `package.json` script in `web/`. When `test.fileCommand` has more than one part
 (with `;`, `&&` or `|`), setup does not change it: it prints the setting and the runner that it is for. When setup
 finds none of the four runners, it changes nothing, and cards show their test files or the step only.
 
