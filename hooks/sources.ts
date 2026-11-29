@@ -459,17 +459,24 @@ export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<Stat
 // which it rewrites with each change Conveyor's host streams and at least every 10 s.
 // `{host, local, ssh, records: [{repo, main, snap, retried}], stream: {live, heardAt, error}}` (main: the record's main checkout,
 // empty when the feed names none; retried: the cards its host's last retried line names, held or not, [{card, ...}]; local: true on
-// one machine; ssh: the ssh target its snapshots come from, empty on one machine or from a Board of an older engine);
+// one machine; ssh: the ssh target its snapshots come from, empty on one machine or from a Board of an older engine;
+// rebuilding: from stream.rebuilding, each record whose host's snapshot is rebuilding past its time limit, with lag the
+// seconds its kept snapshot is behind; an entry with no repo or no lag of 0 or more is dropped);
 // null when the file is not that, or holds no snapshot of every record yet.
-export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[] }[]; live: boolean; heardAt: number | null; error: string }
+export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[] }[]; live: boolean; heardAt: number | null; error: string
+  rebuilding?: { repo: string; lag: number }[] }
 export const parseStream = (text: string): Feed | null => {
   let j: any
   try { j = JSON.parse(text) } catch { return null }
   if (!j || typeof j !== 'object' || !Array.isArray(j.records) || !j.records.length || !j.stream || typeof j.stream !== 'object') return null
   if (!j.records.every((r: any) => r && typeof r === 'object' && typeof r.repo === 'string')) return null
   return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap,
-    retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error) }
+    retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error),
+    rebuilding: Array.isArray(j.stream.rebuilding) ? j.stream.rebuilding.flatMap((x: any) => (x && typeof x === 'object' && one(x.repo) && (num(x.lag) ?? -1) >= 0 ? [{ repo: one(x.repo), lag: x.lag as number }] : [])) : [] }
 }
+// The note of a feed's record whose snapshot is rebuilding more than a minute behind (Feed rebuilding): its
+// counts still come live (recordsNow), its other parts are as old as the kept snapshot.
+export const rebuildingNote = (repo: string, lag: number) => `units: the ${repo} snapshot is rebuilding (${Math.floor(lag / 60)}m behind; counts are live)`
 // The board from the live feed, as from a fetch; a feed that is down says so under it, with when the host was last heard.
 // own: the session's own project, as the fetch names it. testMap: the snapshot's test map (its testMap, the map's state
 // as the fetch's testmap line gives it) of the record whose main is mapRec, the main the fetch's maprec line names (a
@@ -489,6 +496,8 @@ const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh
 export const OLD_MAP_FETCH = "units: the test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in .conveyor/project.json to a newer engine"
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const b = boardFrom(f.host, f.records, own, f.live)
+  // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
+  b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))
   if (!f.live) b.notes.unshift(`units: the live stream is down${f.error ? ` (${f.error})` : ''}; the board is as ${f.host || 'the host'} was ${f.heardAt ? `at ${clockOf(f.heardAt)}` : 'last heard'}`)
   const r = mapRec && f.live ? f.records.find(x => x.main === mapRec) : undefined
   // The older fetch read no map when the snapshot's testMap is an object (its skip test).

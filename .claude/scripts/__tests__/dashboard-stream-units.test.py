@@ -126,5 +126,64 @@ class ReadAt(unittest.TestCase):
             self.assertAlmostEqual(self.take(snap, 0.15, self.T + 0.25), self.T + 0.10, msg=f'snap {snap!r} was not dated by took')
 
 
+SNAP_LINE = {'type': 'snapshot', 'snap': {'snapshotAt': 'x'}, 'took': 0}  # a line of the host's stream (watch.py)
+ERR_LINE = {'type': 'error', 'error': 'the snapshot failed: x'}
+
+
+class Rebuilding(unittest.TestCase):
+    """Issue 1933: watch.py sends a snapshot that timed out as a snapshot line with lag and no snap. Bug it catches: the
+    timeout was an error line, so the feed went not live and /units said "the live stream is down" of a feed that was
+    up. Now the record stays live, and stream.json and units-feed.json list it in stream.rebuilding with its lag,
+    counted on to each write."""
+    T = 1700000000
+
+    def run_lines(self, lines, recs=(('r', '/m'),), at=None):
+        """The two files after the lines, each {'type', ...} given to its record by index, at time T + 10 (or at)."""
+        with tempfile.TemporaryDirectory() as out:
+            feed = ds.Feed(out, '/nonexistent/dashboard.sh', out, 'h', '/h', list(recs), 'h')
+            real = ds.time.time
+            ds.time.time = lambda: self.T
+            try:
+                for i, ev in lines:
+                    feed.take(feed.recs[i], ev)
+                ds.time.time = lambda: at or self.T + 10
+                feed.write()
+            finally:
+                ds.time.time = real
+            docs = []
+            for name in ('stream.json', 'units-feed.json'):
+                with open(os.path.join(out, name)) as f:
+                    docs.append(json.load(f))
+            return docs
+
+    def test_a_timed_out_snapshot_keeps_the_record_live_with_its_lag_in_both_files(self):
+        lines = [(0, SNAP_LINE), (0, ERR_LINE), (0, {'type': 'snapshot', 'why': 'record', 'lag': 300})]
+        for doc in self.run_lines(lines):
+            s = doc['stream']
+            self.assertTrue(s['live'], f'after the lines {lines}, the stream was not live: {s}')
+            self.assertIsNone(s['error'], f'after the lines {lines}, the stream has an error: {s}')
+            self.assertEqual(s['rebuilding'], [{'repo': 'r', 'lag': 310}], f'after the lines {lines}, 10 s later')
+            self.assertEqual(doc['records'][0]['snap'], {'snapshotAt': 'x'}, f'after the lines {lines}, the last snapshot was not kept')
+
+    def test_of_two_records_only_the_one_rebuilding_is_listed_and_a_new_snapshot_ends_it(self):
+        recs = (('a', '/a'), ('b', '/b'))
+        lines = [(0, SNAP_LINE), (1, SNAP_LINE), (0, {'type': 'snapshot', 'lag': 90}), (1, {'type': 'snapshot', 'lag': 5}), (1, SNAP_LINE)]
+        s = self.run_lines(lines, recs)[0]['stream']
+        self.assertEqual((s['live'], s['rebuilding']), (True, [{'repo': 'a', 'lag': 100}]), f'after the lines {lines}')
+
+    def test_a_lag_that_is_not_a_number_of_0_or_more_is_not_taken(self):
+        for lag in (None, -1, '300', True, float('nan'), float('inf')):
+            ev = {'type': 'snapshot', 'lag': lag} if lag is not None else {'type': 'snapshot'}
+            lines = [(0, SNAP_LINE), (0, ERR_LINE), (0, ev)]
+            s = self.run_lines(lines)[0]['stream']
+            self.assertEqual((s['live'], s['rebuilding']), (False, []), f'after the lines {lines}, the stream was taken as live')
+
+    def test_a_timeout_before_any_snapshot_is_not_live(self):
+        lines = [(0, {'type': 'snapshot', 'lag': 300})]
+        doc = self.run_lines(lines)[0]
+        self.assertEqual((doc['records'], doc['stream']['live'], doc['stream']['rebuilding']), (None, False, []), f'after the lines {lines}')
+        self.assertIn('the first snapshot is still being built', doc['stream']['error'], f'after the lines {lines}')
+
+
 if __name__ == '__main__':
     unittest.main()

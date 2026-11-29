@@ -377,6 +377,48 @@ if not beat or float(beat[-1]) - float(got[0]) < watch.KILL_GRACE - 0.5:
 PY
 }
 
+# Bug (#1933): a snapshot past its time limit gave an error line, so the Board and /units said "the live stream is
+# down" while the host only rebuilt a slow snapshot. With a kept snapshot (state/snapshot.json, dated 300 s ago), the
+# timeout is a snapshot line with no snap and lag, the seconds since the kept one's snapshotAt; no error line comes.
+# The case above has no kept snapshot: its timeout is still an error line.
+# Bug (#1933 review): the lag read snapshot.json as it was at the timeout, and the read that timed out can have
+# replaced it (its background writer), so a reader 300 s behind got a lag near 0 and no note. Here the hanging
+# snapshot itself writes a new snapshot.json before it hangs: the lag must still count from the kept one.
+t_watchtimeoutlag() {
+  local d=$T/$CASE/timeoutlag
+  hangsnap "$d"
+  echo '{}' > "$d/state/snapshot.json" || fail "the kept snapshot could not be written"
+  { printf 'echo {} > %q/state/snapshot.json\n' "$d"; cat "$d/conveyor.sh"; } > "$d/hang.sh" && mv "$d/hang.sh" "$d/conveyor.sh" \
+    || fail "the snapshot stub that replaces snapshot.json could not be written"
+  python3 -I - "$SRC" "$d" "$(loadlimit 30)" <<'PY' || fail "a timed-out snapshot with a kept one gave no snapshot line with its lag (above)"
+import io, json, os, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+import watch
+d, limit = sys.argv[2], float(sys.argv[3])
+watch.SNAPSHOT_LIMIT, watch.KILL_GRACE = 1, 0.5
+watch.SH = os.path.join(d, 'conveyor.sh')
+kept = time.time() - 300
+os.utime(os.path.join(d, 'state', 'snapshot.json'), (kept, kept))  # its snapshotAt (commands/snapshot.sh: the mtime)
+out = io.StringIO()
+sys.stdout = out
+s = watch.Stream(os.path.join(d, 'state'), os.path.join(d, 'cards'), os.path.join(d, 'main'))
+threading.Thread(target=s.snapshots, daemon=True).start()
+s.ask('record')
+# Polls the feed's own snapshot thread: the line it sends after the real timeout and group kill is the outside action.
+ceiling = time.monotonic() + limit
+while not out.getvalue():
+    if time.monotonic() > ceiling:
+        sys.exit('no line in %d s after the snapshot passed its limit' % limit)
+    time.sleep(0.05)
+sys.stdout = sys.__stdout__
+lines = [json.loads(x) for x in out.getvalue().splitlines()]
+got = [{k: v for k, v in x.items() if k != 'at'} for x in lines]
+if len(got) != 1 or got[0].get('type') != 'snapshot' or 'snap' in got[0] or got[0].get('why') != 'record' \
+        or not isinstance(got[0].get('lag'), int) or not 300 <= got[0]['lag'] <= 300 + limit:
+    sys.exit('a snapshot timed out with the kept one dated 300 s ago; the feed sent %s, not one snapshot line with lag 300 and no snap' % got)
+PY
+}
+
 # Bug (#1933 review): the Board stops a feed with SIGKILL to the watch's process group, and the snapshot now has a
 # session of its own: it lived on without its watcher (up to 600 s on the build lock). Now the snapshot's guard sees
 # the watch go and ends the snapshot's group. The watch here is a real process running the feed's snapshot thread,

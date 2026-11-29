@@ -17,6 +17,8 @@ ends). Every line has `type` and `at` (when it was printed):
             Changes that come while one is built give one more after it, not one each. With no other for REFRESH
             seconds, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
             today's totals at midnight, a loop that ended in a way no notification shows) never stands still.
+            A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
+            of the snapshot last sent, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
   live      {cards: {<card>: {tokens, usd, usdKnown, notPriced, reading, atEnd, live: {turns, lastOutputAt, action}, files}}}: the running steps'
             live records (conveyor.sh keeps <worktree>.live up to date every LIVE seconds), laid over the last
             snapshot's belt as that snapshot would have them (tokens and dollars so far, the step's own included).
@@ -30,7 +32,8 @@ ends). Every line has `type` and `at` (when it was printed):
             follows: after a retry rewrote the card records, that snapshot reads them whole and can take long, and until it comes the Board shows a card
             retry gave back as retried, not as blocked, and one held as blocked, with no Foreman's note.
   beat     nothing more, every BEAT seconds: the stream is alive though nothing changed.
-  error     {error}: a snapshot failed (the end of what it said); the stream goes on, and the next change tries again.
+  error     {error}: a snapshot failed (the end of what it said), or timed out with no kept snapshot; the stream goes
+            on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
 limit.jsonl, snapshot.json: the kept snapshot, and loop.json: what the running loop makes of the control record), the cards folder (each *.live), the
@@ -249,6 +252,7 @@ class Stream:
         self.loop_pid = None  # the pid of loop.json whose start time ps last confirmed
         self.loop = self.loop_runs(True)  # whether the loop's process ran when last looked
         self.snapped = time.monotonic()  # when the last snapshot began: REFRESH counts from it
+        self.sent_at = self.kept_at()  # the snapshotAt of the snapshot the reader has (kept_lag)
 
     # ---- the pieces of a snapshot line that conveyor.sh snapshot does not give ----
     def origin(self):
@@ -316,7 +320,16 @@ class Stream:
                 # the loop's process ending, which changes no file, shows without a build of the whole snapshot.
                 run = run_snapshot(self.env)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
-            except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+            except subprocess.TimeoutExpired as e:
+                # A rebuild past the limit: the reader's board stays the last snapshot it got, and the line says how
+                # far the kept one is behind (lag). With no kept snapshot there is none to be behind: an error line.
+                lag = self.kept_lag()
+                if lag is not None:
+                    Out.send('snapshot', why=why, lag=lag)
+                    continue
+                run, snap = None, None
+                err = str(e)
+            except (OSError, ValueError) as e:
                 run, snap = None, None
                 err = str(e)
             if not isinstance(snap, dict):
@@ -339,8 +352,26 @@ class Stream:
                 if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
                     self.owed = why if age > took else None
                     took = age
+                self.sent_at = time.time() - took
                 Out.send('snapshot', why=why, took=round(took, 3), snap=snap, **extra)
                 self.send_live()
+
+    def kept_at(self):
+        """The kept snapshot's snapshotAt as a time: snapshot.json's mtime, as commands/snapshot.sh dates it; None when
+        there is none."""
+        try:
+            return os.stat(os.path.join(self.state, 'snapshot.json')).st_mtime
+        except OSError:
+            return None
+
+    def kept_lag(self):
+        """The whole seconds since the snapshotAt of the snapshot the reader shows: the last one this feed sent, or,
+        before it sent one, the one kept when it started (sent_at). Never snapshot.json as it is now: the read that
+        timed out can have replaced it, and the reader does not have that one. None with no snapshot; a snapshotAt
+        after now is 0 behind."""
+        if self.sent_at is None:
+            return None
+        return max(0, int(time.time() - self.sent_at))
 
     # ---- GitHub, on its own timer ----
     def read_github(self):

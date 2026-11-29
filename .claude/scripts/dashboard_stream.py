@@ -9,9 +9,11 @@ object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}
 snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
 snapshot began: the snapshotAt the host wrote in it, else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
-did not read yet) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked), heardAt (the oldest of
+did not read yet) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
-is down), writtenAt (when this file was written: every TICK seconds at least)}. After a line that changed something it
+is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot line was a rebuild that timed out, with
+lag the seconds its kept snapshot is behind, counted to when this file was written), writtenAt (when this file was
+written: every TICK seconds at least)}. After a line that changed something it
 has `dashboard.sh --publish` build data.js again from that and the slower parts the last cycle read, so a card's step
 reaches the page without waiting for the 60 s cycle, and the slow reads (the usage limit, GitHub, cost history) never
 hold it up. A build starts at most every GAP seconds: the changes in that time go into the next one, none is lost. A
@@ -75,6 +77,13 @@ def began(snap, now, took):
     except (TypeError, ValueError):
         return now - took
     return at if at <= now else now - took
+
+
+def lag_of(ev):
+    """A snapshot line's lag (watch.py: the seconds its host's kept snapshot is behind, sent when a rebuild timed out):
+    a number of 0 or more (not Infinity or NaN), else None."""
+    lag = ev.get('lag')
+    return lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) and 0 <= lag < 1e12 else None
 
 
 def config(main):
@@ -197,7 +206,7 @@ class Feed:
         self.lock = threading.Lock()
         self.recs = [{'repo': repo, 'main': m, 'snap': None, 'overlay': None, 'retried': [], 'repoUrl': None, 'lastPushAt': None, 'up': False,
                       'heardAt': None, 'downAt': time.time(), 'error': 'the stream has not opened yet', 'unreachable': False,
-                      'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None}
+                      'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None, 'keptAt': None}
                      for repo, m in recs]
         self.wlock = threading.Lock()
         self.dirty = threading.Event()  # data.js is to be built again
@@ -266,6 +275,17 @@ class Feed:
                 if isinstance(ev, dict) and self.take(rec, ev):
                     got = True
 
+    def take_lag(self, rec, lag, now):
+        # The host's snapshot timed out while it rebuilds (watch.py): the stream is up and the board is its last
+        # snapshot, behind by the kept one's lag, counted on from now (keptAt). With no snapshot yet there is
+        # no board to be behind: the record waits as after a failed one. The caller holds self.lock.
+        if rec['snap'] is None:
+            if rec['failed'] is None:
+                rec['failedAt'] = now
+            rec.update(up=True, downAt=None, error=None, unreachable=False, failed=f'{self.host}: the first snapshot is still being built')
+        else:
+            rec.update(up=True, downAt=None, error=None, unreachable=False, failed=None, failedAt=None, keptAt=now - lag)
+
     def take(self, rec, ev):
         kind, now, changed, slow = ev.get('type'), time.time(), False, False
         with self.lock:
@@ -275,7 +295,11 @@ class Feed:
                 took = ev.get('took')
                 took = took if isinstance(took, (int, float)) and not isinstance(took, bool) and 0 <= took < 86400 else 0
                 rec.update(snap=ev['snap'], overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
-                           up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took), failed=None, failedAt=None)
+                           up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took), failed=None, failedAt=None,
+                           keptAt=None)
+                changed = True
+            elif kind == 'snapshot' and lag_of(ev) is not None:
+                self.take_lag(rec, lag_of(ev), now)
                 changed = True
             elif kind == 'live' and isinstance(ev.get('cards'), dict) and rec['snap'] is not None:
                 slow = figures_only(rec['overlay'], ev['cards'])
@@ -351,6 +375,7 @@ class Feed:
                     'stream': {'live': live, 'heardAt': None if None in heard else iso(min(heard)),
                                'since': None if live else iso(min(r['downAt'] or time.time() for r in down)),
                                'error': None if live else '; '.join(sorted({r['error'] for r in down if r['error']})) or None,
+                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt']))} for r in recs if r['keptAt'] is not None and not stale(r)],
                                'writtenAt': iso(time.time())}}
 
     def write(self):

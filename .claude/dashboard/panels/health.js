@@ -673,9 +673,16 @@ function dataRow(dd, s, ctx) {
   const live = !!s.live && Date.now() <= until;
   dd.stream = s;
   delete dd.dataset.liveUntil;
+  // A record whose host's snapshot is rebuilding past its time limit (dashboard_stream.py stream.rebuilding): its
+  // counts come live, the rest is as old as the kept snapshot. Said when it is more than a minute behind. The list
+  // holds only records whose own stream is up, so another record's feed that is down does not hide it; a stream.json
+  // past its time is not read for it.
+  const behind = Date.now() > until ? [] : (Array.isArray(s.rebuilding) ? s.rebuilding : [])
+    .filter((x) => x && typeof x.repo === 'string' && typeof x.lag === 'number' && x.lag > 60)
+    .map((x) => h('span', 'detail', `units: the ${x.repo} snapshot is rebuilding (${Math.floor(x.lag / 60)}m behind; counts are live)`));
   if (live && f.open) {
     dd.dataset.liveUntil = String(until);
-    dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...(dd.restart ? [dd.restart] : []));
+    dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...behind, ...(dd.restart ? [dd.restart] : []));
     return;
   }
   if (live) dd.dataset.liveUntil = String(until);
@@ -691,7 +698,7 @@ function dataRow(dd, s, ctx) {
   const next = live ? 'Reload the page to open its live feed again.'
     : `Reload the page. If the data stays old, ${remote ? 'make sure that the build machine is on. Then press' : 'press'} Restart the Board's feed, below.`;
   const raw = e ? ctx.output(e.raw, null, 'Raw error', dd.querySelector(':scope > details.output')) : null;
-  dd.replaceChildren(c, h('span', 'detail', healthWaits(why, ctx)), h('p', 'check-next', `Next: ${next}`), ...(dd.restart ? [dd.restart] : []), ...(raw ? [raw] : []));
+  dd.replaceChildren(c, h('span', 'detail', healthWaits(why, ctx)), ...behind, h('p', 'check-next', `Next: ${next}`), ...(dd.restart ? [dd.restart] : []), ...(raw ? [raw] : []));
 }
 // "N s old" (minutes and hours past two minutes); "Age unknown" with no time to count from.
 function healthAge(iso, ctx) {

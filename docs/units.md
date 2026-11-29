@@ -409,8 +409,11 @@ While that file is fresh (written in the last 30 s), the board is read from it: 
 a file that changed is drawn at once (a rewrite that only moved its heartbeat, `stream.heardAt`, is not built into a
 board again), so a card's step or a control change is in the views within about 2 seconds; the minute's fetch then
 asks no host for the snapshots, nor for the test map when the feed has it (below); it still reads the lanes. A stream that is down keeps its last board, with a note under it:
-`units: the live stream is down (<why>); the board is as <host> was at <time>`. With no fresh file the fetch reads the
-snapshot as above.
+`units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
+that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
+more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
+when the feed of another project is down. With no
+fresh file the fetch reads the snapshot as above.
 
 Then three reads on this machine:
 

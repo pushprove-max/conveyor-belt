@@ -297,6 +297,34 @@ test('Health: the Data row that turns stale on a tick leaves "checks fine" and l
   assert.equal(dd(w, 'Age of the data on this page').querySelector('[data-act="restart"]')?.textContent, 'Restart the Board\'s feed');
 });
 
+// Issue 1933. Bug: a snapshot that timed out on the host made the stream not live, so the Data row said "the live
+// stream is down" while the host only rebuilt it. The stream stays live and lists the record in rebuilding: the row
+// stays Live and says how far behind it is, only past a minute.
+test('Health: a live stream whose snapshot is rebuilding stays Live and says how many minutes behind it is', () => {
+  const w = page('health', { feed: true });
+  const es = w.sources[0];
+  const data = full();
+  const stream = { live: true, heardAt: iso(T0), since: null, error: null, writtenAt: iso(T0), rebuilding: [{ repo: 'bookstore', lag: 300 }, { repo: 'bakery', lag: 60 }] };
+  data.panels.health.data.stream = stream;
+  es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
+  deliver(w, data);
+  es.readyState = 1; es.emit('open');
+  es.emit('panel', { id: 'health', part: clone(data.panels.health), updatedAt: iso(T0) });
+  const text = dd(w, 'Age of the data on this page').textContent;
+  const said = `the stream ${JSON.stringify(stream)}`;
+  assert.match(text, /Live/, `${said}: ${text}`);
+  assert.match(text, /units: the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `${said}: ${text}`);
+  assert.doesNotMatch(text, /bakery|the live stream is down/, `${said}: ${text}`);
+  // Bug (#1933 review): with two records, the other one's feed going down made the stream not live, and that hid this
+  // record's note though stream.rebuilding still listed it (it lists only records whose own stream is up).
+  const down = { ...stream, live: false, since: iso(T0), error: 'bakery: no line in 30 s', rebuilding: [{ repo: 'bookstore', lag: 300 }] };
+  const part = clone(data.panels.health);
+  part.data.stream = down;
+  es.emit('panel', { id: 'health', part, updatedAt: iso(T0) });
+  const downText = dd(w, 'Age of the data on this page').textContent;
+  assert.match(downText, /units: the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `the stream ${JSON.stringify(down)}: ${downText}`);
+});
+
 // Issue 407 (UX3). Bug: three words for the same wait ("the next snapshot", "the next reading", "within a minute");
 // Health's next steps still said "The next snapshot reads it again". Each says "in about a minute".
 test('Health: a row not read or not checked says it is tried again "in about a minute", never "the next snapshot"', () => {
