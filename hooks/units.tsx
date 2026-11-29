@@ -144,7 +144,8 @@ const readResearch = async ($: EngineInterface, wt: string, home: string): Promi
 const NO_LIMIT = { limit: null, over: null }
 // The limit file's write time and the limit read from it: the file is read again only once that time changes.
 let limitRead: { file: string; at: number; limit: State['limit'] } | null = null
-// The Board's limit file holds the usage limit alone, a few hundred bytes; a larger one is not the Board's and is not read.
+// The Board's limit file holds the usage limit and its projection at the reset (parseLimit reads both: the projection
+// goes on the METRICS projection line), a few hundred bytes; a larger one is not the Board's and is not read.
 const MAX_LIMIT = 16 * 1024
 const NO_LIMIT_FILE = "units: the Board's folder has data.js but no limit.json (the Board runs an older engine); the usage limit is not read"
 // The usage limit is the account's, kept by the Board in limit.json beside its data file; none there reads "not read".

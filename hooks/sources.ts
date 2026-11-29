@@ -140,10 +140,22 @@ export type Push = {
 }
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs.
-export type Snap = { own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[] }
+export type Snap = { own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
-export type Limit = { pct: number; resetsAt: number }
+// projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
+// the last 24 hours; absent when the file gives none.
+export type Limit = { pct: number; resetsAt: number; projectedPct?: number }
+// One window of the snapshot's metrics.rates (h24 or d7), for the METRICS lines: its figures per running hour, those of
+// the period before (prev), the dollars of each model step (build, review, judge, fix), and one entry a bucket, oldest
+// first, with null figures for an idle bucket.
+export type RateWin = { hours: number; runningHours: number; landed: number; usd: number | null; leftOut: number; estimate: number
+  cardsPerHour: number | null; usdPerHour: number | null; perLandedUsd: number | null; cycleSec: number | null; firstReviewPass: number | null; blockRate: number | null
+  byStep: (number | null)[]; buckets: { cards: number | null; usd: number | null; per: number | null }[]
+  // exact: the period before has no step left out and none priced as an estimate (its dollars can be compared).
+  prev: { cardsPerHour: number | null; usdPerHour: number | null; perLandedUsd: number | null; exact: boolean } | null }
+// A record's rates: its two windows and the figures of metrics.projection that need no limit.
+export type Rates = { repo: string; h24: RateWin; d7: RateWin; queueEmptyHours: number | null; dayUsdAtMidnight: number | null }
 // snap is null when no record's snapshot could be read; note then holds the note every view shows instead, with
 // the Foreman indicator still under it.
 // The Foreman indicator (foremanOf): null where no Foreman is expected; else listening or not, why not, and the line
@@ -296,8 +308,33 @@ const heldCounts =(skipped: unknown, holding: unknown): Record<string, number> =
   if (n > 0) out.held = n
   return out
 }
-type Rec = { loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null }
-const pushOf = (repo: string, h: any): Push => {
+type Rec = { loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null }
+// One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
+// is not an object, or that has no running hour, is idle: its figures are null.
+const STEP_KINDS = ['build', 'review', 'judge', 'fix'] as const
+const rateWinOf = (x: any): RateWin | null => {
+  if (!x || typeof x !== 'object' || num(x.hours) === null || num(x.runningHours) === null || !Array.isArray(x.buckets)) return null
+  const t = x.totals && typeof x.totals === 'object' ? x.totals : {}, by = x.byStep && typeof x.byStep === 'object' ? x.byStep : {}
+  const p = x.prev && typeof x.prev === 'object' ? x.prev : null
+  return {
+    hours: x.hours, runningHours: x.runningHours, landed: num(x.landed) ?? 0, usd: num(x.usd), leftOut: num(x.leftOut) ?? 0, estimate: num(x.estimate) ?? 0,
+    cardsPerHour: num(x.cardsPerHour), usdPerHour: num(x.usdPerHour), perLandedUsd: num(x.perLandedUsd),
+    cycleSec: num(t.cycleSec?.p50), firstReviewPass: num(t.firstReviewPass), blockRate: num(t.blockRate),
+    byStep: STEP_KINDS.map(k => num(by[k]?.usd)),
+    buckets: x.buckets.map((b: any) => (b && typeof b === 'object' && (num(b.runningHours) ?? 0) > 0
+      ? { cards: num(b.cardsPerHour), usd: num(b.usdPerHour), per: num(b.perLandedUsd) } : { cards: null, usd: null, per: null })),
+    prev: p && { cardsPerHour: num(p.cardsPerHour), usdPerHour: num(p.usdPerHour), perLandedUsd: num(p.perLandedUsd), exact: !num(p.leftOut) && !num(p.estimate) },
+  }
+}
+// The snapshot's metrics.rates and metrics.projection; null for a snapshot from an engine with no rates, or with a window
+// that rateWinOf does not read: no METRICS lines then.
+const ratesOf = (m: any): Rates | null => {
+  const h24 = rateWinOf(m?.rates?.h24), d7 = rateWinOf(m?.rates?.d7)
+  if (!h24 || !d7) return null
+  const p = m.projection && typeof m.projection === 'object' ? m.projection : {}
+  return { repo: '', h24, d7, queueEmptyHours: num(p.queueEmptyHours), dayUsdAtMidnight: num(p.dayUsdAtMidnight) }
+}
+const pushOf =(repo: string, h: any): Push => {
   const r = h?.pushing, l = h?.pushLast
   return {
     repo, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
@@ -396,6 +433,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     push: pushOf(repo, j.health),
     // When the kept snapshot was made (null from a snapshot that does not say).
     snapshotAt: time(j.snapshotAt),
+    rates: ratesOf(j.metrics),
   }
 }
 
@@ -509,18 +547,22 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       judgeDeclined: [...new Map(recs.flatMap(r => r.judgeDeclined).map((d, i) => [d.id || `#${i}`, d.at])).values()],
       suites: recs.flatMap(r => r.suites),
       umbrellas: recs.flatMap(r => r.umbrellas),
+      // Each record's rates, in the host file's order, by the record's name.
+      rates: read.flatMap(r => (r.rec?.rates ? [{ ...r.rec.rates, repo: r.repo }] : [])),
     },
   }
 }
 
-// The 7-day usage limit, from the Board's limit file (limit.json, `{"limit": {usedPct, resetsAt}}`), which the Board
-// writes beside data.js from its health panel's `panels.health.data.limit`. null when it holds none.
+// The 7-day usage limit, from the Board's limit file (limit.json, `{"limit": {usedPct, resetsAt}, "projection":
+// {projectedPct, ...}}`), which the Board writes beside data.js from its health panel's `panels.health.data.limit` and
+// its metrics panel's limit projection. null when it holds no limit; projectedPct only when the projection gives one.
 export const parseLimit = (text: string): Limit | null => {
   try {
-    const l = JSON.parse(text)?.limit
+    const j = JSON.parse(text), l = j?.limit
     const pct = num(l?.usedPct)
     const resetsAt = time(l?.resetsAt)
-    return pct === null || resetsAt === null ? null : { pct, resetsAt }
+    const projectedPct = num(j?.projection?.projectedPct)
+    return pct === null || resetsAt === null ? null : { pct, resetsAt, ...(projectedPct === null ? {} : { projectedPct }) }
   } catch { return null }
 }
 
@@ -1405,10 +1447,69 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
       ...(m?.given ? [{ t: ' · box given back', d: true }] : [])], ...(kept ? flowSegs([{ t: '  ', d: true }], countsOf(x), w) : [])]
   })
 
+// The METRICS lines: two blocks a project with the snapshot's rates, the 24 hours then the 7 days, in the host file's
+// order; with more than one project, its name follows METRICS. A rate is per running hour (a clock hour in which a step
+// ran or a card landed); a window with none says `no running hours`. A sparkline has one block character a bucket, a
+// space for an idle one, and is never cut: where it does not fit beside its figure it goes on a line of its own. A
+// dollar figure has `~` with an estimate and `+` with steps left out; as on the Board, the dollars get no change on the
+// period before when either period has one of those. The projection line is in the 24-hour block only, wraps whole
+// figures, and leaves out the weekly limit when the limit file gives no projection or its reset has passed. Only in
+// /units: the pane has none.
+const BLOCK_CHARS = '▁▂▃▄▅▆▇█'
+const sparkOf = (v: (number | null)[]): string => {
+  const have = v.filter((x): x is number => x !== null), lo = Math.min(...have), hi = Math.max(...have)
+  return v.map(x => (x === null ? ' ' : BLOCK_CHARS[hi === lo ? 3 : Math.round(((x - lo) / (hi - lo)) * 7)])).join('')
+}
+const sharePct = (v: number | null) => (v === null ? '–' : `${Math.round(v * 1000) / 10}%`)
+// The change on the period before, as a whole percent: green where it is better, the needs-you colour where it is worse,
+// no colour with no better (cost/h). None when either figure is missing or the one before is 0.
+const changeSegs = (now: number | null, was: number | null, better: 'up' | 'down' | null): Seg[] => {
+  if (now === null || was === null || was === 0) return []
+  const p = Math.round(((now - was) / was) * 100), up = p > 0
+  if (p === 0) return [{ t: '  ' }, { t: '= 0%', d: true }]
+  return [{ t: '  ' }, { t: `${up ? '▲' : '▼'} ${Math.abs(p)}%`, ...(better ? { c: up === (better === 'up') ? C.ok : C.you } : { d: true }) }]
+}
+const rateLines = (label: string, fig: string, cost: boolean, change: Seg[], spark: string, w: number): Line[] => {
+  const left: Line = [{ t: `  ${padR(label, 8)}  ` }, { t: padL(fig, 6), b: true, ...(cost ? { c: C.cost } : {}) }, ...change]
+  const whole: Line = [...left, { t: '   ' }, { t: spark, d: true }]
+  return cols(plain(whole)) <= w ? [whole] : [fitWidth(left, w), [{ t: '    ' }, { t: spark, d: true }]]
+}
+const rateBlock = (s: State, r: Rates, name: string, tag: '24h' | '7d', w: number): Line[] => {
+  const x = tag === '24h' ? r.h24 : r.d7, dim = (t: string): Seg => ({ t, d: true })
+  const head = flowSegs([{ t: 'METRICS', c: C.head, b: true }, dim(`${name ? ` ${name}` : ''}  ${tag}`)],
+    ['per running hour', `${x.runningHours} of ${x.hours} h running`, `vs previous ${tag === '24h' ? '24 hours' : '7 days'}`].map(dim), w)
+  const money = (v: number | null) => (v === null ? '–' : priceText(v, x.leftOut, x.estimate > 0, true))
+  // A cost with a step left out is only part of the cost, and an estimate no exact one: no change is drawn from either.
+  const exact = x.leftOut === 0 && x.estimate === 0 && x.prev?.exact === true, was = (v: number | null | undefined) => (exact ? v ?? null : null)
+  const body: Line[] = x.runningHours === 0 ? [[dim('  no running hours')]] : [
+    ...rateLines('cards/h', x.cardsPerHour === null ? '–' : x.cardsPerHour.toFixed(2), false, changeSegs(x.cardsPerHour, x.prev?.cardsPerHour ?? null, 'up'), sparkOf(x.buckets.map(b => b.cards)), w),
+    ...rateLines('cost/h', money(x.usdPerHour), true, changeSegs(x.usdPerHour, was(x.prev?.usdPerHour), null), sparkOf(x.buckets.map(b => b.usd)), w),
+    ...rateLines('per card', money(x.perLandedUsd), true, changeSegs(x.perLandedUsd, was(x.prev?.perLandedUsd), 'down'), sparkOf(x.buckets.map(b => b.per)), w),
+    ...flowSegs([dim('  ')], [`${x.landed} landed`, money(x.usd), `cycle ${x.cycleSec === null ? '–' : fmtStep(x.cycleSec)}`,
+      `first review ${sharePct(x.firstReviewPass)}`, `blocked ${sharePct(x.blockRate)}`].map(dim), w),
+    ...(x.usd ? flowSegs([dim('  ')], STEP_KINDS.map((k, i) => dim(`${k} ${sharePct(x.byStep[i] === null ? null : (x.byStep[i] as number) / (x.usd as number))}${i === 3 ? ' of the cost' : ''}`)), w) : []),
+  ]
+  if (tag !== '24h') return [...head, ...body]
+  const proj = [r.queueEmptyHours === null ? '' : r.queueEmptyHours === 0 ? 'queue empty now' : `queue empty in about ${fmtSec(r.queueEmptyHours * 3600)}`,
+    r.dayUsdAtMidnight === null ? '' : `day spend about ${usd(r.dayUsdAtMidnight)}`,
+    // A projection for a reset that has passed (a limit file the Board wrote before it) is no forecast: left out.
+    s.limit?.projectedPct === undefined || s.limit.resetsAt <= s.now ? '' : `weekly limit about ${Math.round(s.limit.projectedPct)}% at the reset`].filter(Boolean)
+  const parts = proj.length ? proj : x.runningHours === 0 ? ['no running hours'] : []
+  if (!parts.length) return [...head, ...body]
+  // The first figure goes beside `projection` only when it fits whole; else `projection` has a line of its own and
+  // the figures wrap under it, so no figure is cut.
+  const lead = `  projection  ${parts[0]}`
+  return [...head, ...body, ...(cols(lead) <= w ? flowSegs([{ t: '  projection  ' }, dim(parts[0] as string)], parts.slice(1).map(dim), w)
+    : [[{ t: '  projection' }] as Line, ...flowSegs([dim('  ')], parts.map(dim), w)])]
+}
+export const metricsModel = (s: State, snap: Snap, w: number): Line[] =>
+  (snap.rates ?? []).flatMap(r => (['24h', '7d'] as const).flatMap(tag => [[], ...rateBlock(s, r, snap.loops.length > 1 ? r.repo : '', tag, w)]))
+
 const noteLine = (s: State): Line => [{ t: s.note, c: C.you }]
 const board = (s: State, snap: Snap, w: number, short: boolean, frame: number): Line[] => [
   ...headerModel(s, snap, w),
   ...(short ? [] : [[{ t: declinedTodayText(s, snap), d: true }] as Line]),
+  ...metricsModel(s, snap, w),
   ...foremanModel(s, w),
   ...engineModel(s, w),
   ...testMapModel(s, w),

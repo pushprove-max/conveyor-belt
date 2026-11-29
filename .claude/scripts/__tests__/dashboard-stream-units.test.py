@@ -59,6 +59,25 @@ class UnitsFeed(unittest.TestCase):
                 feed._write({'host': 'h', 'records': records, 'stream': {'live': False}})
                 self.assertEqual(read(out, 'units-feed.json')[1]['records'], records, f'records {records!r} changed in the units feed')
 
+    def test_the_feed_keeps_the_three_parts_of_metrics_the_metrics_lines_draw_and_drops_the_rest(self):
+        # Bug (#1774): the feed dropped metrics, so /units drew no METRICS lines from the Board's feed; kept whole, its
+        # costly cards, step times, per-model totals and the 168-hour grid would grow the feed for nothing /units draws.
+        win = {'runningHours': 2, 'costly': [{'card': 'c1'}], 'stepSec': {'build': {'p50': 1}}, 'cardUsdLimit': 5,
+               'totals': {'cycleSec': {'p50': 60}, 'perLanded': {'byModel': [1]}}, 'buckets': [{'runningHours': 0}],
+               'prev': {'cardsPerHour': 1, 'totals': {'blockRate': 0.1, 'perLanded': {'byModel': [2]}}}}
+        cut = {'runningHours': 2, 'cardUsdLimit': 5, 'totals': {'cycleSec': {'p50': 60}}, 'buckets': [{'runningHours': 0}],
+               'prev': {'cardsPerHour': 1, 'totals': {'blockRate': 0.1}}}
+        metrics = {'today': {'cards': 1}, 'week': {'cards': 9}, 'slots': [1], 'projection': {'queueEmptyHours': 3},
+                   'rates': {'h24': win, 'd7': dict(win, hours=168), 'heat': [{'day': 'd', 'hour': 0}]}}
+        got = ds.units_snap(dict(DRAWN, metrics=metrics))['metrics']
+        self.assertEqual(got, {'projection': {'queueEmptyHours': 3}, 'rates': {'h24': cut, 'd7': dict(cut, hours=168)}},
+                         f'metrics {metrics!r} was not cut to rates.h24, rates.d7 and projection')
+        # Odd data: an engine with no rates, rates or a window of another shape, or metrics that is not an object.
+        for m, want in (({'week': {}}, {}), ({'rates': [1], 'projection': None}, {'projection': None}),
+                        ({'rates': {'h24': 3}}, {'rates': {'h24': 3}}), ({'rates': {}}, {'rates': {}})):
+            self.assertEqual(ds.units_snap(dict(DRAWN, metrics=m))['metrics'], want, f'metrics {m!r} was cut wrong')
+        self.assertNotIn('metrics', ds.units_snap(dict(DRAWN, metrics=[1])), 'metrics [1] was kept')
+
 
 class FeedMachine(unittest.TestCase):
     """Bug (issue 1667): the feed named its host alone, so /units could not tell a build machine reached at another ssh

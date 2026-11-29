@@ -100,7 +100,13 @@ the note under **Pause all projects** say what the button does, at each width.
     landed card**, **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
     with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
     side-by-side table and **Recent cards** come under them. The panel's length counts only the rows of **Recent
-    cards**. With no recent cards, the panel's length does not cut the sections. The projection uses the rates of the last 24 hours and
+    cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and
+    the 23 hours before it, by hour. **7 days** is today and the 6 days before it, by day. A day's rate is that day's
+    sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
+    7 days before those. **Projection** gives four figures: when the queue is empty, the day's spend at midnight, the
+    weekly limit at the reset, and the cards before the reset, with a chart of the weekly limit since the last reset.
+    The projection is the one estimate of what is to come in the panel. A `~` before dollars shows a price that is an
+    estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
     in their place.
   - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On

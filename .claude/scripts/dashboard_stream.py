@@ -117,9 +117,33 @@ def figures_only(old, new):
 # lines, by id, who and time; `open` to the two lists /units reads; `recordsNow` to its building and waitingCount, the
 # loop's counts now that /units gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
 # state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
-# record of the checkout (by its main), and asks the fetch for otherwise.
+# record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
+# METRICS lines draw.
 UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
+
+
+def rate_window(w):
+    """One window of metrics.rates (h24, d7, or its prev) less what the METRICS lines draw none of: costly, stepSec and
+    totals.perLanded. The same cut as win in hooks/units-fetch.sh."""
+    if not isinstance(w, dict):
+        return w
+    out = {k: v for k, v in w.items() if k not in ('costly', 'stepSec')}
+    if isinstance(out.get('totals'), dict):
+        out['totals'] = {k: v for k, v in out['totals'].items() if k != 'perLanded'}
+    if isinstance(out.get('prev'), dict):
+        out['prev'] = rate_window(out['prev'])
+    return out
+
+
+def units_metrics(m):
+    """metrics cut to rates.h24, rates.d7 (rate_window: rates less heat) and projection, the parts the METRICS lines draw."""
+    out = {k: m[k] for k in ('rates', 'projection') if k in m}
+    if isinstance(out.get('rates'), dict):
+        out['rates'] = {k: rate_window(out['rates'][k]) for k in ('h24', 'd7') if k in out['rates']}
+    else:
+        out.pop('rates', None)
+    return out
 
 
 def units_snap(snap):
@@ -132,6 +156,8 @@ def units_snap(snap):
         out['open'] = {k: snap['open'][k] for k in ('umbrellas', 'held') if k in snap['open']}
     if isinstance(snap.get('recordsNow'), dict):
         out['recordsNow'] = {k: snap['recordsNow'].get(k) for k in ('building', 'waitingCount')}
+    if isinstance(snap.get('metrics'), dict):
+        out['metrics'] = units_metrics(snap['metrics'])
     for k in ('declined', 'declinedRest'):
         if isinstance(snap.get(k), list):
             out[k] = [{f: x.get(f) for f in ('id', 'by', 'time')} for x in snap[k] if isinstance(x, dict) and x.get('by') == 'judge']
