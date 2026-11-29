@@ -25,7 +25,7 @@ dw_bodies() {
   s=$rest
   while [ -n "$s" ]; do
     s=${s#"${s%%[![:space:];&|]*}"}; [ -n "$s" ] || break
-    if [[ $s =~ ^${w} ]]; then m=${BASH_REMATCH[0]}; else m=${s:0:1}; fi
+    dw_word "$s" "$w"; m=$DW_WORD
     s=${s:${#m}}
     # A redirect and its target are no argument (dw_redir), as in owned.
     if [ -n "$rt" ]; then rt=''; continue; fi
@@ -77,7 +77,7 @@ owned() {
   [[ $2 == -* && $2 != *'<<<'* ]] || return 1
   while [ -n "$s" ]; do
     s=${s#"${s%%[![:space:];&|]*}"}; [ -n "$s" ] || break
-    if [[ $s =~ ^${3} ]]; then m=${BASH_REMATCH[0]}; else m=${s:0:1}; fi
+    dw_word "$s" "$3"; m=$DW_WORD
     s=${s:${#m}}
     # A redirect (`2>/dev/null`, `> x`) and its target are no argument gh is given: `--title 2>/dev/null -bx` gives gh
     # the title `-bx`.
@@ -89,6 +89,21 @@ owned() {
     pv=$iv
   done
   [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ]
+}
+# dw_word <text> <word>: sets DW_WORD to the first word of the text, as the word walks of owned and dw_bodies read it:
+# filing_part's word pattern (<word>), or the first character when it matches none. That pattern does not end a word at
+# an unquoted `<`, `>` or `&>`, but Bash does: `--title>/dev/null` is the word `--title` and a redirect, so the word
+# ends there. A word that is a redirect itself (dw_redir: `2>x`, `>x<y`) is kept whole, and so is a `<(`/`>(` process
+# substitution joined to the word (`a<(cmd)`), which Bash keeps in it.
+dw_word() {
+  local b="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\<>&]|[^[:space:]'\"\\\\\$<>&])+)" p r rc
+  if [[ $1 =~ ^${2} ]]; then DW_WORD=${BASH_REMATCH[0]}; else DW_WORD=${1:0:1}; return 0; fi
+  rc=0; dw_redir "$DW_WORD" || rc=$?
+  [ "$rc" = 1 ] || return 0
+  [[ $DW_WORD =~ ^${b} ]] || return 0
+  p=${BASH_REMATCH[0]} r=${DW_WORD:${#BASH_REMATCH[0]}}
+  [[ $r == '&>'* || $r == [\<\>]* ]] && [[ $r != [\<\>]'('* ]] && DW_WORD=$p
+  return 0
 }
 # dw_redir <word>: 0 when the word, as the word walks of owned and dw_bodies cut it, is a Bash redirect with its target
 # (`2>/dev/null`, `>>x`, `2>&1`, `&>x`, `{fd}<x`, `<<EOF`), 2 when it is a redirect operator whose target is the next

@@ -179,6 +179,12 @@ nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title >/dev/nul
 filed "gh issue create --body \$'Benefit: a row.\n## Done when\n- The row shows.' --title 2>/dev/null '-bBenefit: a row.'"
 # A redirect after a title value leaves the next `-b` word the body.
 filed "gh issue create --title x --body 'Benefit: a row.' --title y 2>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+# Bug caught: the word walks (dw_word) read a redirect joined to `--title` (`--title>/dev/null`) as part of one word,
+# so `--title` was no option and the `-b` word gh takes for the title passed the body checks; `&>` the same, as a cat
+# body. A redirect joined to a title value leaves the next `-b` word the body.
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title&>/dev/null -b\"\$(cat good.md)\""
+filed "gh issue create --title x --body 'Benefit: a row.' --title y>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
 # Bug caught (review E2): dw_bodies took a quoted body option word (`'-bText'`) for text, though Bash takes its quotes
 # out and gh files it as the last body; such a word is refused by name. One that is the value of an option is text.
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
