@@ -753,7 +753,7 @@ control_actions 'rules P1=off followups=on area:infra=on' 'rules P3=off' 'rules 
   'reviewer antigravity gem-1' 'judge antigravity gem-1 high' 'tests antigravity gem-1 low' \
   'judge on' 'judge off' 'judge claude claude-opus-5-5 high' 'judge default' 'judge always security data' 'judge always' 'judge rare P2 P3' 'judge rare none' \
   'rules serena=build,fix,testfix' 'rules serena=review' 'rules serena=off' \
-  'account second' 'account default' 'account' 'review-account first' 'review-account' 'dep-guard off' 'dep-guard on' 'push-check off' 'push-check on' 'push-check default' 'force 12' 'land-as pr' 'land-as main' 'pr-merge idle' 'pr-merge release' 'pr-merge button' 'onboarded build review-account dep-guard' "onboarded $(seq -f r%g -s ' ' 60)"
+  'account second' 'account default' 'account' 'review-account first' 'review-account' 'dep-guard off' 'dep-guard on' 'push-check off' 'push-check on' 'push-check default' 'force 12' 'land-as pr' 'land-as main' 'land-as default' 'pr-merge idle' 'pr-merge release' 'pr-merge button' 'pr-merge default' 'onboarded build review-account dep-guard' "onboarded $(seq -f r%g -s ' ' 60)"
 grep -q "dashboard: control model default by max from 127.0.0.1" "$M/server.err" || fail "control_is_logged: no line for the control in the log"
 done_part
 ) & started actions

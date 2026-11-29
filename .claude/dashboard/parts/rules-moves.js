@@ -152,8 +152,8 @@
     'review-account': (r, action, a) => { r.reviewAccount = a[0] || null; return [r, 'review-account']; },
     start: (r, action, a) => { if (a[0] === 'collaborator') { r.startCollaborator = a[1]; return [r, 'start-collaborator']; } r.start = a[0]; return [r, 'start']; },
     'dep-guard': (r, action, a) => { r.depGuard = a[0] === 'on'; return [r, 'dep-guard']; },
-    'land-as': (r, action, a) => { r.landAs = a[0]; return [r, 'land-as']; },
-    'pr-merge': (r, action, a) => { r.prMerge = a[0]; return [r, 'pr-merge']; },
+    'land-as': (r, action, a) => { r.landAs = a[0] === 'default' ? null : a[0]; return [r, 'land-as']; },
+    'pr-merge': (r, action, a) => { r.prMerge = a[0] === 'default' ? null : a[0]; return [r, 'pr-merge']; },
     'push-check': (r, action, a) => { r.pushCheck = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-check']; },
     onboarded: (r, action, a) => { r.onboarded = { at: new Date(Date.now()).toISOString(), rules: a.slice() }; return [r, ONB]; },
   };

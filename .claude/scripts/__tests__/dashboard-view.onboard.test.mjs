@@ -104,10 +104,11 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   assert.equal(step(w), '2. Landing and push');
   assert.deepEqual(asked(w), ['push', 'land-as', 'push-check', 'visible']);
   // Bug: Land as and Test before a push, rules added after the setup was first built, went unasked. Their default is
-  // the pack's value (here one pull request), and the preselected choice sends it.
+  // the pack's value (here one pull request), and the preselected choice sends it: `land-as default`, so the record
+  // follows the pack's push.landAs.
   assert.equal(act(box(w), 'onboard-default-land-as').textContent, 'default: Pull request');
   assert.equal(pressed(w, 'land-as-pr'), 'true');
-  assert.deepEqual(await sent(w, () => act(box(w), 'land-as-pr').click()), [{ action: 'land-as', args: ['pr'], repo: 'sample' }]);
+  assert.deepEqual(await sent(w, () => act(box(w), 'land-as-pr').click()), [{ action: 'land-as', args: ['default'], repo: 'sample' }]);
   assert.equal(isSet(w, 'land-as'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'push-check-off').click()), [{ action: 'push-check', args: ['off'], repo: 'sample' }]);
   // Push is on in the record, but the default, Off, is shown selected until the rule is set.

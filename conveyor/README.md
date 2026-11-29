@@ -160,12 +160,12 @@ replaces the list, so give every issue that is to stay on it. It takes issue num
 is refused and the list stays as it was; `conveyor.sh control` prints the list. `conveyor.sh control unpin <issue>...`
 takes issues out of the list and leaves the others in their order.
 
-`conveyor.sh control land-as main|pr` sets Land as (`landAs` in the record; null, the default, is the pack's
-`push.landAs`). With `pr`, the push sends main to `conveyor/landing` and keeps one pull request open from it into the
+`conveyor.sh control land-as main|pr|default` sets Land as (`landAs` in the record; null, the default, is the pack's
+`push.landAs`; `default` clears it). With `pr`, the push sends main to `conveyor/landing` and keeps one pull request open from it into the
 default branch ([Land as](../docs/configuration.md#land-as)).
 
-`conveyor.sh control pr-merge button|release|idle` sets Merge PR (`prMerge` in the record; null, the default, is the
-pack's `push.prMerge`): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).
+`conveyor.sh control pr-merge button|release|idle|default` sets Merge PR (`prMerge` in the record; null, the default, is the
+pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).
 
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up

@@ -1389,7 +1389,8 @@ At each push, Conveyor writes the pull request's body again. It lists every card
 reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
-Rules tab, sets it in the control record, and the record wins over the pack. The rule Push on landing still
+Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`
+clears it, so the pack's value holds again. The rule Push on landing still
 decides when a push happens.
 
 ## Merge PR
@@ -1425,7 +1426,8 @@ When GitHub refuses a merge (a failed check, a conflict), the pull request stays
 beside **Merge**, and the Foreman gets the same reason.
 
 The pack's `push.prMerge` sets the rule for the project. `conveyor.sh control pr-merge button|release|idle`, or Merge
-PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack.
+PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control
+pr-merge default` clears it, so the pack's value holds again.
 
 ## Models
 

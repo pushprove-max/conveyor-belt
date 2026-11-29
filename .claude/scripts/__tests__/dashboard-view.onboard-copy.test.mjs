@@ -177,9 +177,10 @@ test('Setup: Copy from a project: a default button, Pick settings lists, Lanes a
   const build = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.ok(rulesArgs(build).includes('pick=shadow'), `Next sets Pick settings to widgetshop's Shadow: ${JSON.stringify(build)}`);
   assert.deepEqual(args(build, 'pick-models'), [['builder', 'claude-opus-5-5=low-']], 'and its builder list, with only the models this project allows');
-  // Land as is copied as Pull request (widgetshop's pack); its default here is Main.
+  // Land as is copied as Pull request (widgetshop's pack); its default here is the pack's Main, sent as default so
+  // the record follows the pack.
   const dflt = await sent(w, () => act(box(w), 'onboard-default-land-as').click());
-  assert.deepEqual(dflt.map((p) => [p.action, p.args]), [['land-as', ['main']]], 'the Land as default button sends the default alone, not the copied Pull request first');
+  assert.deepEqual(dflt.map((p) => [p.action, p.args]), [['land-as', ['default']]], 'the Land as default button sends the default alone, not the copied Pull request first');
   await walk(w, 'Limits');
   assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-grid .lanes-lane').length, 4, 'Lanes shows the 4 lanes of the copied Cards at once, not this project\'s 6');
   assert.equal(act(box(w), 'suite-check').disabled, true, 'Check the box is off for the copied ssh machine: it would check the saved one');
