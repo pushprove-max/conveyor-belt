@@ -142,7 +142,9 @@ it keeps no notes for a later card.
 
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that
-the change adds, on a line with its file. On the Board, open a card's `Done when` line to see each item: its text,
+the change adds, on a line with its file. An older issue may have no such section and a line `Done when: <text>`
+instead, with its text up to the next empty line or heading. Conveyor then cuts that text at each `; ` and checks
+each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
 A main-red fix card runs its cases on main before its build session. A case that fails in any of three runs keeps the

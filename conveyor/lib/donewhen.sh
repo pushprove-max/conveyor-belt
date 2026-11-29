@@ -111,21 +111,24 @@ trailerview() { # <worktree>
 # be at its root or in any folder; an absolute path, or one under ~, is not in it) does not fail the item: it is a note
 # the review is shown beside the D<n> lines, as a reply often names a missing file on purpose (the owner, 2026-11-12).
 # The items are the bullets at the section's least indent (a nested bullet is part of its
-# item). Every TODO or [VERIFY]
+# item). An issue whose section gives no item, or that has none, is read in the old inline form ("Done when: <text>",
+# each piece of it cut at "; " one item: dwinline, lib/issueform.sh). Every TODO or [VERIFY]
 # marker the staged change adds (more lines holding it added than removed, so a moved line is not added) must be
 # named in the reply, on a line that names its file exactly. DONEWHEN reads the
 # issue (its input), $r (the reply), $m (the added markers, [<file>, <marker>] pairs) and $wt; it prints nothing for
-# an issue with no such section or no bullet in it, else {items, met (the items met so far), failed, paths ({n, p}:
+# an issue with no item in either form, else {items, met (the items met so far), failed, paths ({n, p}:
 # the files each met line names), lines (the reply's D<n> lines), detail (each item {n, text: the issue's bullet,
 # said: the reply's D<n> line, null with none}, each cut to 500 characters)}.
-DONEWHEN='def sect($t; $atend): [$t | splits("\r?\n")] as $l
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
+DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
     | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
     | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
   def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; "") | capture("^(?<p>.*?)(?<l>:[0-9]+(-[0-9]+)?)?[.,:;]*$")
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
-  (sect(.body // ""; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
-    | map(select((.i | length) == $min) | .t)) as $texts | ($texts | length) as $items
+  (.body // "") as $b
+  | (sect($b; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
+    | map(select((.i | length) == $min) | .t) | if . == [] then $b | dwinline else . end) as $texts | ($texts | length) as $items
   | select($items > 0)
   | [sect($r; true) // [] | .[] | . as $x | capture("^\\s*(?:[-*+]\\s+)?`?D(?<n>[0-9]+)`?\\s+(?<k>met|not met)\\s*(?:\\[[^\\]]*\\]\\s*)?:\\s*(?<e>.*?)\\s*$"; "i")
       | .n |= tonumber | .k |= ascii_downcase | .line = $x] as $d
@@ -188,7 +191,7 @@ replyout() { # <worktree>
 # The check of the last session's reply (its stream in <worktree>.out) against the staged change: prints
 # {items, met, failed} (and notes, the files named that are not there, when there is one), and detail (DONEWHEN's),
 # nothing when it is skipped
-# (no such section, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
+# (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
 # in <worktree>.donewhen for the review.
 donewhen() { # <worktree> <issue json>
   local m k n p miss='[]'

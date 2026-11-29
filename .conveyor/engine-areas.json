@@ -323,6 +323,7 @@
 {"area": "issues", "test": "testcards.test.sh"}
 {"area": "issues", "test": "onlyparts.test.sh"}
 {"area": "issues", "file": "conveyor/lib/issues.sh"}
+{"area": "issues", "file": "conveyor/lib/issueform.sh"}
 {"area": "opencode", "test": "opencode.test.sh"}
 {"area": "opencode", "test": "codex.test.sh"}
 {"area": "opencode", "test": "clicontract.test.sh"}

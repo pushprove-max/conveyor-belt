@@ -48,18 +48,18 @@ SPLIT_TIMEOUT=300 SPLIT_FILE=6000 SPLIT_FILES=10
 # check and the limits say (splitforce()). Its one reader is splitcheck().
 SPLIT_TRIES=2
 # The issue (its input, as gh issue view gives it) as the split check measures it. $area is the pack's area prefix.
-# The Done when section is a heading or a line "Done when", "Acceptance criteria" or "Definition of done" (in bold or
-# with a colon too; the first one in the issue) up to the next heading; its
-# items are its bullets at the least indent (a nested bullet is part of its item). A file path is a word with a dot
-# and an extension that starts with a letter, two characters or more before that dot (not e.g. or 4.7M); it can start
-# with a dot, as a path in a hidden directory does (.claude/x.js).
-SPLITSIZE='def dwsect: [splits("\r?\n")] as $l
+# The Done when section: a heading or line "Done when", "Acceptance criteria" or "Definition of done" (bold or with a
+# colon too; the first one) up to the next heading; its items are its bullets at the least indent (a nested bullet is
+# part of its item); with none, the inline form "Done when: <text>" (dwinline, lib/issueform.sh). A file path is a word
+# with a dot and an extension that starts with a letter, 2 characters or more before it (not e.g. or 4.7M; .claude/x.js).
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
+SPLITSIZE="$DWINLINE"'def dwsect: [splits("\r?\n")] as $l
     | ([range($l | length) | select($l[.] | test("^\\s*(#{1,6}\\s*)?(\\*\\*)?(Done when|Acceptance criteria|Definition of done)(\\*\\*)?\\s*:?\\s*(\\*\\*)?\\s*:?\\s*$"; "i"))] | first) as $i
     | if $i == null then [] else $l[($i + 1):] | (map(test("^\\s*#{1,6}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
   def items: map(select(test("^\\s*[-*+]\\s+\\S"))) | (map(capture("^(?<i>\\s*)").i | length) | min) as $m
     | map(select((capture("^(?<i>\\s*)").i | length) == $m) | sub("^\\s*[-*+]\\s+"; "") | sub("\\s+$"; ""));
   (.body // "") as $b
-  | {doneWhen: ($b | dwsect | items),
+  | {doneWhen: ($b | dwsect | items | if . == [] then $b | dwinline else . end),
      files: ([$b | scan("(?<![A-Za-z0-9_./-])\\.?[A-Za-z0-9_][A-Za-z0-9_./-]*[A-Za-z0-9_]\\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9_/-])")] | unique),
      areas: (if $area == "" then 0 else [((.labels // [])[] | .name), ($b | splits("[\\s`\"'"'"'(),;<>]+") | sub("[.:]+$"; ""))]
        | map(select(startswith($area) and length > ($area | length))) | unique | length end),

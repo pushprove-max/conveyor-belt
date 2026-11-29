@@ -343,6 +343,24 @@ t_dwtagged() {
     || fail "the D<n> lines the review sees lost their text or tag: $out"
 }
 
+# Bug (#1903): an issue in the old inline form ("Done when: <a>; and <b>") gave DONEWHEN nothing, so a reply that
+# answered only D1 was not checked at all. Its 2 items are now read (dwinline, lib/issueform.sh) and the missing D2
+# fails; an issue with no Done-when text at all is still checked for nothing.
+t_dwinline() {
+  setup '[]'
+  local out r=$'Done.\n\n## Done when\nD1 met: evidence in a.txt'
+  # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh (SUITERUNS=${STATE%/*}/...)
+  out=$( ( STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"
+    jq -c --arg r "$r" --argjson m '[]' --arg wt "$T/$CASE" "$DONEWHEN | {items, met, failed}" <<<'{"body": "A fault.\n\nDone when: the first thing holds; and the second thing holds.\n\nEvidence: a log."}' ) ) \
+    || fail "the Done-when check failed to run on an inline-form issue"
+  [ "$out" = '{"items":2,"met":[1],"failed":["D2: no `D2 met:` or `D2 not met:` line in the `## Done when` section that ends the reply"]}' ] \
+    || fail "a reply with only a D1 line, to an issue whose body has 'Done when: the first thing holds; and the second thing holds.', did not fail on D2: $out"
+  out=$( ( STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"
+    jq -c --arg r "$r" --argjson m '[]' --arg wt "$T/$CASE" "$DONEWHEN" <<<'{"body": "A fault.\n\nThe run is lost when it is done.\n\nBenefit: no lost runs."}' ) ) \
+    || fail "the Done-when check failed to run on an issue with no Done-when text"
+  [ -z "$out" ] || fail "an issue with no Done-when text at all ('A fault. The run is lost when it is done. Benefit: no lost runs.') was checked: $out"
+}
+
 # Bug: a session's fields that cannot be put on its line (not JSON) leave the line bare with nothing in the log but
 # jq's own error, which names no card and no step. dwfields() (lib/donewhen.sh) is called as donewhen.sh checked() calls it.
 t_dwfields() {
