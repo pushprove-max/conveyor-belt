@@ -561,18 +561,19 @@ test('Order first of the issue already first offers no Undo', async () => {
   assert.equal(undoOf(listP(w)), null, 'Order first of #20 over order [20, 21] offers no Undo');
 });
 
-// Bug it catches: the Board's Undo of a drag unpinned only the issues the drag pinned, so a held issue's pin the drag
-// dropped (a held issue is in no queue) stayed lost. #76 is held and pinned.
-test('the Board\'s Undo of a drag puts back the held issue\'s pin the drag dropped', async () => {
+// Bug it catches: a held issue's pin (a held issue is in no queue) was lost by a drag, or by its Undo, which must
+// unpin only the issues the drag pinned. #76 is held and pinned: the drag keeps its pin, and so does the Undo.
+test('the Board\'s drag and its Undo keep the held issue\'s pin', async () => {
   const w = boot();
   deliver(w, unpinned([76]));
-  w.reply = record({ order: [20, 22] });
+  w.reply = record({ order: [76, 20, 22] });
   dragTo(w, bcard(w, 22), bcard(w, 21));
   await settle(); await settle();
-  assert.deepEqual(bodies(w).filter((b) => b.action === 'order'), [{ action: 'order', args: ['20', '22'], repo: 'sample' }], 'drag of #22 onto #21 with held #76 pinned');
+  assert.deepEqual(bodies(w).filter((b) => b.action === 'order'), [{ action: 'order', args: ['76', '20', '22'], repo: 'sample' }], 'drag of #22 onto #21 with held #76 pinned');
+  w.reply = record({ order: [76] });
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["20","22"]', '76'], repo: 'sample' }], 'Undo of the drag over order [20, 22]: #76 is pinned again');
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['20', '22'], repo: 'sample' }], 'Undo of the drag over order [76, 20, 22]: #76 keeps its pin');
 });
 
 // Bug it catches: the Board's Undo, clicked after another project was picked, built the order from the pins of the

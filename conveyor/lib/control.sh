@@ -1432,6 +1432,7 @@ control() { # [action [arguments]]
     # order --was <pins> (the Board's Undo, parts/app-pins.js): the whole list the order was worked out from, a JSON
     # list of issue numbers and card ids, each a string. When the record read here, under the lock, holds other pins
     # (a change from another tab or device since), nothing changes: the order would drop or move a pin set since.
+    # It is checked under the lock, so no pin can come between the check and the write.
     order | unpin) if [ "$a" = order ] && [ "${1:-}" = --was ]; then
         [ $# -ge 3 ] || { bad; return; }
         x=$(jq -r --argjson w "$2" 'if ($w | type == "array" and all(.[]; type == "string")) | not then "bad"

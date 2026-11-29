@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// The pins that undo a change to the pins (DASH_APP.control.back), for the Undo of the Board (pinsBack, board-rows.js)
+// The order that undoes a change to the pins, checked against the pins it was worked out from (DASH_APP.control.back), for the Undo of the Board (pinsBack, board-rows.js)
 // and of Rules (orderBack, rules-produce.js), and the control records the page's other tabs were answered with. Part of app.js; boot.js loads it before the panels.
 (() => {
   'use strict';
   // The pins that undo a change to the pins was that pinned or moved the pins moved, from the newest pins now: a pin
   // another panel set since stays, one the change pinned goes, and one it moved goes back after the pin before it in
-  // was (else before the pin after it, else where the moved pins are now).
+  // was (else before the pin after it, else where the moved pins are now). It is the args of a `control order`, after
+  // --if <now, joined by commas; - for none>: the host refuses the order when its pins are not now, so a pin another
+  // tab set that this page has not seen yet is never dropped.
   function back(was, moved, now) {
+    return ['--if', now.length ? now.join(',') : '-'].concat(order(was, moved, now));
+  }
+  function order(was, moved, now) {
     const out = now.filter((n) => !moved.includes(n)), slot = Math.max(0, now.findIndex((n) => moved.includes(n))), at = (n) => out.includes(n);
     was.forEach((n, k) => {
       if (!moved.includes(n)) return;

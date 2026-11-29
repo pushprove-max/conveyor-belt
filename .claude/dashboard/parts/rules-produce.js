@@ -411,7 +411,8 @@
   // issue numbers or card ids, kept as the last change here: run() turns it into the steps to send from the newest pins
   // (DASH_APP.control.back), as the pins saved before it would drop a pin the Board set since. The order names the pins
   // it was worked out from (--was), so the host refuses it when its record holds others, such as a pin a tab at
-  // another address of the Board set, which this tab never hears of. When none of its issues was pinned before, it
+  // another address of the Board set, which this tab never hears of: a pin another tab set that this page has not seen
+  // yet stays. When none of its issues was pinned before, it
   // only unpins them, RELEASE_MAX at a time: an unpin keeps each pin set since, even one set in another browser tab
   // that this page has not seen yet, and the engine refuses an order with no issues. Any
   // other shape of it is refused, and nothing is sent: null. A kept whole order (['order', ...]) is the Undo an older

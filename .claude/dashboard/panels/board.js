@@ -212,8 +212,9 @@
   // it is called with the project this change went to, and sends to that one even after another project is picked.
   // A whole order is built from the pins shown: while a change from another panel (Rules) is out, it waits, as that
   // answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
-  // what it unpins, if the host saved the unpin first.
-  function send(action, args, done, repo, undo) {
+  // what it unpins, if the host saved the unpin first. again: the Undo the line keeps when the host refuses this one
+  // (an Undo refused as the pins changed since, which can be clicked again once the newest pins are shown).
+  function send(action, args, done, repo, undo, again) {
     if (S.busy || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out)) return wait();
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = S.from, tell = (text, u) => say(text, u, where);
@@ -225,7 +226,7 @@
     const to = repo || S.d.repo;
     return S.ctx.post('control', { action, args, repo: to }).then((r) => r.text().then((t) => {
       const said = String(t).trim();
-      if (!r.ok) { tell(`Not done: ${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`); return false; }
+      if (!r.ok) { tell(`Not done: ${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
       let rec = null;
       try { rec = JSON.parse(said); } catch (e) { rec = null; }
       const here = to === S.d.repo;
