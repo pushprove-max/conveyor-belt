@@ -267,7 +267,22 @@ t_followdeps() {
   [ "$(loop snapshot --fresh | jq -c '.queue.waiting | map([.issue, .waitsFor])')" = '[[60,[100103]]]' ] \
     || fail "waitsFor does not name the follow-up of a follow-up: $(loop snapshot --fresh | jq -c .queue)"
   drypicks; [ -z "$p" ] || fail "#60 picked while #100102's follow-up #100103 is open: $p"
-  # #100103 is withdrawn (closed as not planned): nothing holds #60 now, and it is picked.
+  # Bug: the rule Follow-up depth lowered to 1 cut the wait read (ups() of DEPS) to one level, so #100103, two levels
+  # below #50 and filed under the higher rule, left the wait list and #60 was picked before it landed.
+  loop control rules followupdepth=1 >/dev/null || fail "control rules followupdepth=1 was refused"
+  [ "$(loop snapshot --fresh | jq -c '.queue.waiting | map([.issue, .waitsFor])')" = '[[60,[100103]]]' ] \
+    || fail "with followupdepth=1, waitsFor does not name #100103, two levels below #50: $(loop snapshot --fresh | jq -c .queue)"
+  drypicks; [ -z "$p" ] || fail "with followupdepth=1, #60 picked while #100103, two levels below #50, is open: $p"
+  # Bug: a wait read of a fixed number of levels (three, the default rule) missed a follow-up four levels below #50,
+  # filed under followupdepth=5: #100103 landed with #100104, which landed with #100105, still open and held.
+  loop control rules followupdepth=5 >/dev/null || fail "control rules followupdepth=5 was refused"
+  jq -c '.card = "c1-100103"' <(landed 100103 '[100104]') >> "$ST/cards.jsonl"
+  jq -c '.card = "c1-100104"' <(landed 100104 '[100105]') >> "$ST/cards.jsonl"; loop control hold 100105 >/dev/null
+  jq -cs . <(dep "$(issue 60 2026-01-01 P0)" 'Depends on: #50') <(depfu 100105 100104) > "$STUB/issues.json"
+  [ "$(loop snapshot --fresh | jq -c '.queue.waiting | map([.issue, .waitsFor])')" = '[[60,[100105]]]' ] \
+    || fail "with followupdepth=5, waitsFor does not name #100105, four levels below #50: $(loop snapshot --fresh | jq -c .queue)"
+  drypicks; [ -z "$p" ] || fail "with followupdepth=5, #60 picked while #100105, four levels below #50, is open: $p"
+  # #100105 is withdrawn (closed as not planned): nothing holds #60 now, and it is picked.
   echo "[$(dep "$(issue 60 2026-01-01 P0)" 'Depends on: #50')]" > "$STUB/issues.json"
   drypicks; [ "$p" = "60 " ] || fail "#60 not picked once every follow-up closed: $p"
 }

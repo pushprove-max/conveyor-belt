@@ -269,13 +269,13 @@ t_newp2firstp1() {
   [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] || fail "review 1 with [P1] a.txt:2 drops the count and [P2] b.txt:1 a nit did not go to a fix round: $AFTER"
 }
 
-# Issue 1736: a card whose issue is a follow-up at the depth cap (Follow-up depth: 2) files no follow-up, so a first
+# Issue 1736: a card whose issue is a follow-up at the depth cap (Follow-up depth: 3, the default cap) files no follow-up, so a first
 # review of P2s alone gets a fix round there (afterreview() drops new-p2). Bug: the card lands and the P2 is fixed nowhere.
 t_newp2firstcap() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base
   printf '%s\n' '[P2] a.txt:2 the count is one short' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  afterrun "$(issue 7 2026-01-01 | jq -c '.body += "\nFollow-up depth: 2"')"
-  [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] || fail "review 1 with [P2] a.txt:2 the count is one short, on a follow-up at depth 2, did not go to a fix round: $AFTER"
+  afterrun "$(issue 7 2026-01-01 | jq -c '.body += "\nFollow-up depth: 3"')"
+  [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] || fail "review 1 with [P2] a.txt:2 the count is one short, on a follow-up at depth 3, did not go to a fix round: $AFTER"
 }
 
 # The tests before the first review (pretest(), cardland.sh). #7's changed test a.test.sh fails its first run and the

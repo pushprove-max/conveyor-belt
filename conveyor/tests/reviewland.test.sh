@@ -96,7 +96,7 @@ t_reviewlandp0() {
 # Bug guarded (#1612, review): at the follow-up depth cap a landing card files no follow-up (its findings are declined),
 # so the engine landed the card and dropped the finding that blocked it.
 t_reviewlanddepth() {
-  rlblocked '[P1] a.txt:2 drops the line' on $'body of 7\n\nFollow-up depth: 2'
+  rlblocked '[P1] a.txt:2 drops the line' on $'body of 7\n\nFollow-up depth: 3'
   rljob; rlstays "with #7 at the follow-up depth cap"; rlrefused "with #7 at the follow-up depth cap"
 }
 # Bug guarded (#1612, review): auto overrode the owner's answer. With auto narrow, c1-7 is put to the owner, who answers

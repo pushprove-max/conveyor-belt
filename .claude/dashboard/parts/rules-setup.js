@@ -111,6 +111,8 @@
     if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
+    // Follow-up depth: 3, as control-defaults.json has it.
+    if (k === 'followupdepth') return ['3', [['rules', ['followupdepth=3']]], at({}, { followupdepth: 3 })];
     return null;
   }
   // onbDefault of a setting that is not one of the record's rules. role(key): a seat's default model, in words.

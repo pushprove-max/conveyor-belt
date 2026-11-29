@@ -196,7 +196,7 @@ t_fulownodepth() {
 # P2 is listed with effect harm.
 t_fucapown() {
   local p='[P1] a.txt:1 the count is off by one' q='[P2] a.txt:2 the word is wrong'
-  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 2"')]"
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 3"')]"
   fx_in 'printf "%s\n" "$p" "$q" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
   [ "$RC" = 0 ] && jq -e -s --arg q "$q" 'length == 1 and .[0].finding == $q and .[0].effect == "harm"' "$ST/selfheals.jsonl" > /dev/null \
     || fail "capheals c1-7 7 with the findings '$p' and '$q' did not list only the P2 with effect harm (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
@@ -210,7 +210,7 @@ t_fucapown() {
 # as a P2, not held, with no cost line, though its proof names a pipeline file.
 t_fucapstale() {
   local s='[P2] hooks/index.tsx:10 the count is wrong' p='[P1] hooks/index.tsx:10 the count is wrong. Proof: the hook in conveyor/lib/followups.sh counts it twice'
-  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 2"')]"; tune '.pipelineFiles = ["conveyor/lib/followups.sh"]'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 3"')]"; tune '.pipelineFiles = ["conveyor/lib/followups.sh"]'
   fx_in 'healsadd c0-7 7 "" "sorted" "$s" sort >/dev/null && printf "%s\n" "$p" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
   local why="capheals c1-7 7 with the finding '$p', after a sort listed '$s'"
   [ "$RC" = 0 ] && jq -e -s --arg p "$p" 'length == 1 and (.[0].labels | map(.name) | index("P1")) != null and (.[0].body | contains($p) and test("\nCost to every card: not assessed"))' "$STUB/filed" > /dev/null \
@@ -224,7 +224,7 @@ t_fucapstale() {
 # counted the earlier move under Moved up to harm. The row goes back as it was; the P1 gets a second card.
 t_fucapmoved() {
   local p='[P1] a.txt:1 the count is off by one'
-  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 2"')]"
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 3"')]"
   fx_in 'id=$(healsadd c0-7 7 "" "judged" "$p" review harm) && healsharm "$id" >/dev/null && printf "%s\n" "$p" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
   local why="capheals c1-7 7 with the finding '$p', after the owner moved it up to harm from card c0-7"
   [ "$RC" = 0 ] && [ "$(jq -s length "$STUB/filed")" = 2 ] && [ ! -s "$ST/selfheals.jsonl" ] \
@@ -368,16 +368,59 @@ fumark() { [ -e "$HEALSPARKED" ] && echo yes || echo no; }
 # self-heals (h1, h2) becomes harm, and every other entry (h3 a batch card holds, h4 of another kind, h5 of another
 # why, h6 already harm) stays as it was, each field of it. Once the fix ran, a later turn changes nothing, nor a
 # later self-heals entry with that why (h7), and says nothing. Bug it catches: the findings parked before they were
-# written as harm stayed on the list as self-heals, so no Board count or batch card saw them as real bugs.
+# written as harm stayed on the list as self-heals, so no Board count or batch card saw them as real bugs. h8 is
+# parked by FUCAP at the cap of 2, as the engine wrote it before the rule Follow-up depth (3 by default) and h9 by an
+# FUCAP with no cap in it. Bug it catches too: h8 stayed self-heals because FUCAP now names the cap 3, or h9 was marked.
 t_fuparkedonce() {
   setup '[]'
-  fx_in 'fuparklist && cp "$SELFHEALS" "$T/$CASE/before" || exit 1
+  # shellcheck disable=SC2016 # the engine shell expands it
+  fx_in 'fuparklist && fupe h8 "$(printf "$FUCAPAT" 2)" self-heals "{}" >> "$SELFHEALS" && fupe h9 "$(printf "$FUCAPAT" "")" self-heals "{}" >> "$SELFHEALS" \
+    && cp "$SELFHEALS" "$T/$CASE/before" || exit 1
     futurn ""; futurn ""; fupe h7 "$FUCAP" self-heals "{}" >> "$SELFHEALS"; futurn ""
-    jq -n --slurpfile a "$T/$CASE/before" --slurpfile b "$SELFHEALS" "[\$a[] | if .id == \"h1\" or .id == \"h2\" then .effect = \"harm\" else . end] == \$b[:-1] and \$b[-1].id == \"h7\" and \$b[-1].effect == \"self-heals\""
+    jq -n --slurpfile a "$T/$CASE/before" --slurpfile b "$SELFHEALS" "[\$a[] | if .id | IN(\"h1\", \"h2\", \"h8\") then .effect = \"harm\" else . end] == \$b[:-1] and \$b[-1].id == \"h7\" and \$b[-1].effect == \"self-heals\""
     echo "mark=$(fumark)"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: marked 2 parked findings on the self-heals list as harm
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: marked 3 parked findings on the self-heals list as harm
 true
-mark=yes" ] || fail "three turns on a self-heals list of FUCAP and FULOW self-heals entries (h1, h2), a batched one (h3), a cleanup one (h4), another why (h5) and a harm one (h6), with an FUCAP self-heals entry (h7) added before the third, did not mark h1 and h2 alone, once, with every other field and entry as it was (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+mark=yes" ] || fail "three turns on a self-heals list of FUCAP and FULOW self-heals entries (h1, h2), a batched one (h3), a cleanup one (h4), another why (h5), a harm one (h6), an FUCAP one at the cap of 2 (h8) and one at no cap (h9), with an FUCAP self-heals entry (h7) added before the third, did not mark h1, h2 and h8 alone, once, with every other field and entry as it was (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# The rule Follow-up depth (rules.followupdepth, fudepthcap(), lib/paths.sh) is the follow-up depth cap: MAX_DEPTH,
+# what followups() files (a P1 of #7 one level below the cap gets a follow-up, one at the cap none) and the cap FUCAP
+# names. Bugs it catches: the cap stayed the fixed 2, or a record with no rule is not 3; a value outside 1 to 5, or no
+# whole number, is taken, changes the rule, or is refused with no reason or one of more than one line; the filing or
+# FUCAP did not follow the rule; a running loop's turn (turnask(), lib/run.sh) kept the cap it was loaded with, so the
+# Board's change held only from the next loop; a record hand-set to a value the rule refuses gave that cap.
+fudepthshow() { # <label>: in the engine shell, the label, MAX_DEPTH, the follow-ups followups() files (the first line it prints) for a P1 of #7 one level below the cap, then at it, and FUCAP
+  local d i o=()
+  for d in $((MAX_DEPTH - 1)) "$MAX_DEPTH"; do
+    FUDN=$((${FUDN:-0} + 1)) && i=$(jq -c --arg d "$d" '.[0] | .body = "Follow-up depth: \($d)"' "$STUB/issues.json") \
+      && o+=("$(followups "c$FUDN-7" "$i" "$STUB/r.review" 2>/dev/null | head -n 1)") || return 1
+  done
+  echo "$1 $MAX_DEPTH ${o[*]} $FUCAP"
+}
+t_fudepthrule() {
+  local out v
+  setup "[$(issue 7 2026-01-01)]"; printf '%s\n' '[P1] a.txt:1 the count is off by one' 'VERDICT: NO-GO' > "$STUB/r.review"
+  loop control rules P0=on >/dev/null && jq -c 'del(.rules.followupdepth)' "$ST/control.json" > "$STUB/control.new" && mv "$STUB/control.new" "$ST/control.json" \
+    || fail "the control record with no followupdepth could not be written"
+  for v in 0 6 10 x 2.5 -1 '' 3,4; do
+    out=$(loop control rules "followupdepth=$v" 2>&1) && fail "control rules followupdepth=$v was accepted: $out"
+    [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] && [[ $out == *'rules followupdepth=<1-5>'* ]] \
+      || fail "control rules followupdepth=$v was not refused with one line that names followupdepth=<1-5>: $out"
+  done
+  jq -e '.rules | has("followupdepth") | not' "$ST/control.json" >/dev/null || fail "a refused followupdepth changed the record: $(cat "$ST/control.json")"
+  # The engine as loaded on the record with no rule; then on followupdepth=5, loaded again (fudepthcap(), as sourcing
+  # paths.sh runs it); then on followupdepth=1, with only the loop's turn between; then on a record hand-set to "4".
+  # shellcheck disable=SC2016 # the engine shell expands it
+  fx_in 'fudepthshow none
+    bash "$SRC/conveyor.sh" control rules followupdepth=5 >/dev/null && fudepthcap && fudepthshow five
+    bash "$SRC/conveyor.sh" control rules followupdepth=1 >/dev/null && { futurn "" >/dev/null; fudepthshow turn; }
+    jq -c ".rules.followupdepth = \"4\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" && fudepthcap && fudepthshow text'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'none 3 [100101] [] its issue is a follow-up at the depth cap of 3, so no deeper follow-up is filed
+five 5 [100103] [] its issue is a follow-up at the depth cap of 5, so no deeper follow-up is filed
+turn 1 [100105] [] its issue is a follow-up at the depth cap of 1, so no deeper follow-up is filed
+text 3 [100107] [] its issue is a follow-up at the depth cap of 3, so no deeper follow-up is filed' ] \
+    || fail "followups() of a P1 of #7 one level below the cap and at it, with no rule, after followupdepth=5, after followupdepth=1 and a loop turn, and with the text \"4\", did not file one follow-up below the cap and none at it, with the cap 3, 5, 1 and 3 in MAX_DEPTH and FUCAP (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # The turns where the fix must wait, in the engine shell: one with an adopted card, then one while a real list writer

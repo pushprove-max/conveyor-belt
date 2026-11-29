@@ -66,7 +66,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', docsweeps: 'Automatic docs sweeps', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Automatic docs sweeps', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
   // The five switches of Cards with no GitHub issue (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -164,7 +164,7 @@
     a.forEach((x) => {
       const [key, o] = String(x).split('=');
       if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Settings by card group keep their word: off, shadow or on
-      if (key === 'healsdays') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen
+      if (key === 'healsdays' || key === 'followupdepth') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; the follow-up depth cap
       if (key === 'cardusd' || key === 'issueusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
       if (key === 'pushbatchtests' || key === 'teststep') { r.rules[key] = o; return; } // linked or all; on or solo
@@ -173,7 +173,7 @@
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'docsweeps', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -302,7 +302,7 @@
     teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
-    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), docsweeps: R('docsweeps'), cardusd: R('cardusd'), issueusd: R('issueusd'),
+    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), cardusd: R('cardusd'), issueusd: R('issueusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
@@ -401,6 +401,20 @@
   // is sent none. Undo sends the days it had (undoOf). Under it, Automatic docs sweeps (the record's rules.docsweeps):
   // On, the loop files a docs sweep card for an area of the Docs list (healssweep(), lib/heals.sh); Off, the default,
   // leaves that to File docs sweep card. A record without the rule is drawn disabled and is sent neither choice.
+  // Follow-up depth: the follow-up depth cap (the record's rules.followupdepth, 1 to 5; fudepthcap(), lib/paths.sh):
+  // the card of an issue at that depth files no deeper follow-up. Buttons 1 to 5, the cap in force pressed; clicking it
+  // sends nothing. A record without the rule (an older engine) is drawn at 3, the engine's default, disabled, and is
+  // sent none. Undo sends the cap it had (undoOf).
+  function rulesFollowupDepth(el, r) {
+    const d = num(r.followupdepth), known = Number.isInteger(d) && d >= 1 && d <= 5, now = known ? d : 3;
+    const name = 'Follow-up depth';
+    el.append(row('followupdepth', name, 'levels of follow-up an issue can have: the card of a follow-up at this level files no new follow-up',
+      seg(name, ...[1, 2, 3, 4, 5].map((n) => {
+        const b = choice(String(n), `followupdepth-${n}`, `${name}: ${n}`, now === n, () => { if (known && d !== n) send('rules', [`followupdepth=${n}`]); });
+        b.disabled = !known;
+        return b;
+      })), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
+  }
   function rulesHeals(el, r) {
     const days = num(r.healsdays), known = days !== null;
     const all = [7, 14, 30, 60, 90].concat(known && ![7, 14, 30, 60, 90].includes(days) ? [days] : []).sort((a, b) => a - b);
@@ -466,6 +480,6 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits };
   });
 })();

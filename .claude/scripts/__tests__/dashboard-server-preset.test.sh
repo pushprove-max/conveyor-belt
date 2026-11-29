@@ -3,7 +3,7 @@
 # The Rules tab's presets go through POST /control action preset: the server takes the shapes `conveyor.sh preset`
 # takes (list, show, diff, apply with --skip, undo, save, export, import, delete) and runs them on the host; an import
 # sends the text of the file the page read, which the host's command reads from a file of its own, removed after.
-# The rule Test step's teststep=on|solo goes through action rules.
+# The rule Test step's teststep=on|solo and the rule Follow-up depth's followupdepth=<1-5> go through action rules.
 # Bug each case catches: a shape that reaches the host's shell unchecked, a preset action the Board sends that the
 # server refuses, or an import whose text the host's command did not get whole, or whose file was left behind.
 set -uo pipefail
@@ -47,6 +47,13 @@ for args in ([], ['list', 'x'], ['show'], ['show', 'Solo'], ['show', '-rf'], ['a
              ['undo', '--at', '2026-11-28 19:19:01'], ['undo', '--at'], ['undo', '--at', '2026-11-28T19:19:01Z;id']):
     check('refuses %s' % args, not ok(args), args)
 check('takes teststep=solo', ok(['teststep=solo'], 'rules'))
+# The rule Follow-up depth: bug it catches, the Rules row's followupdepth=<1-5> refused as no rule, or a value the
+# engine refuses (0, 6, 10, a leading zero, text, a fraction, shell text, a line end) passed to the host.
+for args in (['followupdepth=1'], ['followupdepth=5'], ['followupdepth=3', 'P0=on']):
+    check('takes rules %s' % args, ok(args, 'rules'), args)
+for args in (['followupdepth=0'], ['followupdepth=6'], ['followupdepth=10'], ['followupdepth=03'], ['followupdepth=x'], ['followupdepth='],
+             ['followupdepth=2.5'], ['followupdepth=3;id'], ['followupdepth=3\n']):
+    check('refuses rules %s' % args, not ok(args, 'rules'), args)
 cmd = ds.control_script('preset', ['apply', 'solo', '--skip', 'cap'], '/m', '2026-11-28', '/r', 'u')
 check('runs preset apply', cmd.endswith(" preset apply solo --skip cap") and 'CONVEYOR_MAIN=/r ' in cmd, cmd)
 text = '{"conveyorPreset": 1, "name": "It\'s $(id) `x`", "set": {}}'

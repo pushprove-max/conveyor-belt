@@ -4,7 +4,7 @@
 # flight or stopped mid-card, a blocked one waits on the owner, who gives it back with `retry`. An issue named in the
 # retried file is a retried one: `pick retried` takes only those, and the answer says whether the pick is one
 # ("<card> <issue> <true|false>"), because a retried card does not count toward a run's max-cards. A run limited by --only also takes the follow-ups
-# filed from the issues it lists, and theirs: the landed lines name them, and a chain is at most MAX_DEPTH long.
+# filed from the issues it lists, and theirs: the landed lines name them, the whole chain (ups() of DEPS, lib/prompts.sh).
 # A follow-up Conveyor filed (its body opens "Follow-up to #N (Conveyor card ...") is taken only once a landed line
 # names it. It is filed before its parent lands, and until that landed line is written (or if the parent never
 # lands and the follow-up could not be withdrawn) main does not hold the change it is to be built on. Any other

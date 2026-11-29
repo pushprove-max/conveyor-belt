@@ -427,7 +427,7 @@ Rules tab shows no setup: pick a project first. The setup asks every project rul
 project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
 the Rules tab, with the same name and the rules of that group:
 
-1. **Which issues to build**: Build issues, Never build, Your issues start in, Collaborators' issues start in, Wait
+1. **Which issues to build**: Build issues, Follow-up depth, Never build, Your issues start in, Collaborators' issues start in, Wait
    for the issues it depends on, Split large issues and its limits, Settings by card group, Self-heals expiry,
    Automatic docs sweeps and the dollar limits.
 2. **Landing and push**: Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined
@@ -576,7 +576,10 @@ one control, and the value in force is the selected part.
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.
-3. **Which issues to build**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
+3. **Which issues to build**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5,
+   3 at first: the card of a follow-up at this depth files no new follow-up; `conveyor.sh control rules
+   followupdepth=<1-5>`; a project whose Conveyor does not have the rule shows 3 and the note "needs a newer
+   Conveyor", and its buttons do not work), **Never build** (area labels), **Your issues
    start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
    collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Wait for the issues it depends on**, **Split large issues**, **Settings by card group**, **Self-heals expiry** (the days an
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or

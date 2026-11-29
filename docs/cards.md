@@ -727,11 +727,14 @@ It gets no fix round when another reason above ends the loop at that review, suc
 review or `test-fix` after a fix of failed tests. A finding that the
 judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's
 body says how deep it is, as the line `Follow-up depth: N`: 1 for a follow-up of a first card, 2 for a follow-up of
-a follow-up. Follow-ups go two levels deep. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
+a follow-up, and so on. Follow-ups go as deep as the rule Follow-up depth, 3 at first (1 to 5:
+`conveyor.sh control rules followupdepth=<1-5>`, or the row **Follow-up depth** on the Board's Rules page, in
+**Which issues to build**). When you lower the rule, a chain that is already deeper stays: an issue that depends on its
+first issue still waits for each follow-up in the chain that is open and has not landed. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
 for a `harm` P0 or P1. Its `harm` P2 and P3 findings go on the self-heals list, under the area of its issue, and the
 reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names one of the pack's `pipelineFiles` is
 the exception: it gets a follow-up, filed held unless the standing kind `review-followup` lets it through, as below. If a finding cannot be written to the list, the card does not land. If the depth of the
-issue cannot be read, the card counts as at the cap. A card whose issue is at depth 2 files no
+issue cannot be read, the card counts as at the cap. A card whose issue is at the cap (depth 3 at first) files no
 follow-ups. Each `harm` P0 or P1 that is left gets a card of its own, at once: it has the follow-up label, the type
 label and its priority, and it goes in the queue. It is not on the self-heals list, and the card's filed line does not name it. A finding that names one of the pack's `pipelineFiles` is filed held,
 with its `Cost to every card:` line, as **Move up to harm** files one ([Harm or self-heals](#harm-or-self-heals)).

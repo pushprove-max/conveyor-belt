@@ -132,7 +132,7 @@ t_lastnogounproven() {
 # Bug it catches: a card whose issue is a follow-up at the depth cap (isfu) files nothing, so cardland() blocks a last
 # NO-GO with no finding itself; that block said "named no finding to file" with no word of the reviewer's UNPROVEN line.
 t_capnogounproven() {
-  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 2"')]"
+  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')]"
   fx_wt 'echo two >> a.txt' b.txt base
   printf '%s\n' 'UNPROVEN: b.txt may be read before it is written' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   fx_in 'releasewait() { :; }; landwait() { :; }
@@ -200,7 +200,7 @@ t_nogounproven() {
 }
 
 # Bugs: a leftover finding is not filed, or filed with the wrong mark, depth, labels or milestone; a NEW CARD line is
-# filed as one; a depth-1 follow-up (under the cap, MAX_DEPTH, 2) has its findings declined instead of filed at
+# filed as one; a depth-1 follow-up (under the cap, MAX_DEPTH, 3 by default) has its findings declined instead of filed at
 # depth 2, so a true finding of a follow-up's card is lost. Its P2 goes on the self-heals list (FULOW), not filed.
 t_leftover() {
   setup "[$(issue 7 2026-01-01 area:billing P3 | jq -c '.milestone = {title: "M1"}')]"
@@ -210,8 +210,8 @@ t_leftover() {
   fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json"); fudepth "$i"; followups c1-7 "$i" "$STUB/r.review"
     i=$(jq -c "select(.number == 100101)" "$STUB/filed"); fudepth "$i"; echo "$MAX_DEPTH"; followups c2-100101 "$i" "$STUB/r.review"'
   # Each card's findings share one follow-up (#1893): #7's three, and the P0 and the unmarked P1 of #100101's card.
-  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '0 [100101] 1 2 [100102] ' ] \
-    || fail "the follow-ups of #7, or those of its depth-1 follow-up under the cap of 2, were not filed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '0 [100101] 1 3 [100102] ' ] \
+    || fail "the follow-ups of #7, or those of its depth-1 follow-up under the cap of 3, were not filed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -rs '.[:1][] | [.title, (.labels | map(.name) | join(" ")), .milestone.title] | join(" | ")' "$STUB/filed")" = 'Review follow-ups of #7: 3 findings | conveyor-followup bug P0 area:billing | M1' ] \
     && [ "$(jq -rs '.[0].body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P0] a.txt:1 wrong word|Finding: b.txt:22 no mark here|Finding: [P2] c.txt:3 a nit|' ] \
     || fail "follow-ups filed: $(cat "$STUB/filed")"
@@ -437,14 +437,14 @@ t_privfixthenp1() {
   pagesays_review docs/cards.md 'once more after each fix of a privacy hit on the last review and once more after the fix of a P1 on a last review' "review 4 held a P1 after the privacy fix and got a fix round: $AFTER"
 }
 
-# Bug: a follow-up chain goes past the cap: a card whose issue is a follow-up at the cap (MAX_DEPTH, 2) files another
+# Bug: a follow-up chain goes past the cap: a card whose issue is a follow-up at the cap (MAX_DEPTH, 3 by default) files another
 # level on its last NO-GO, or its leftover finding is on no list, or its reason does not name the cap. Issue 1670: the
 # finding went to the declined list, where nothing builds it; it goes on the self-heals list instead.
 # Its last NO-GO is a P2 back after its one fix round (afterreview(): the last review, as a third NO-GO is), in two
 # reviews; card() puts the findings of a card at the cap (isfu) on the self-heals list with capheals(), as called here.
 # Bug it catches too: the parked finding was written as self-heals, so the list hid a harm finding no judge sorted.
 t_deep() {
-  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 2"')]"
+  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')]"
   # The second review names a.txt:12, where the fix's one appended line moves a.txt:11 (donewhen.sh rounded()), so it is the same
   # finding back; its text differs from the first's, so the listed one is known to come from the last review.
   fx_wt 'echo two >> a.txt' b.txt base
@@ -452,9 +452,9 @@ t_deep() {
   afterrun "$(jq -c '.[0]' "$STUB/issues.json")" 'told 1 "echo two >> a.txt" && cp "$STUB/review.2" "$wt.review" && pass=2' \
     '[ -z "$isfu" ] || leftovers "$wt.review" | capheals c7 7 "$ISSUE"'
   [ "$AFTER" = '{"res":"NO-GO","after":"last","last":"1","stop":"repeat","hard":"","last0":"","isfu":"1","priv":"","why":""}' ] \
-    || fail "a depth-2 card's last review did not land with its findings listed, not filed: $AFTER"
-  [ "$(jq -c '[.issue, .finding, .effect, .why]' "$ST/selfheals.jsonl")" = '[7,"[P2] a.txt:12 wrong word","harm","its issue is a follow-up at the depth cap of 2, so no deeper follow-up is filed"]' ] \
-    && [ ! -e "$ST/declined.jsonl" ] || fail "the depth-2 card's leftover finding is not on the self-heals list once, with why, and off the declined list: $(cat "$ST/selfheals.jsonl" "$ST/declined.jsonl" 2>&1)"
+    || fail "a depth-3 card's last review did not land with its findings listed, not filed: $AFTER"
+  [ "$(jq -c '[.issue, .finding, .effect, .why]' "$ST/selfheals.jsonl")" = '[7,"[P2] a.txt:12 wrong word","harm","its issue is a follow-up at the depth cap of 3, so no deeper follow-up is filed"]' ] \
+    && [ ! -e "$ST/declined.jsonl" ] || fail "the depth-3 card's leftover finding is not on the self-heals list once, with why, and off the declined list: $(cat "$ST/selfheals.jsonl" "$ST/declined.jsonl" 2>&1)"
 }
 
 # Bug: a follow-up is known only by its depth line, so one with the follow-up label and no such line (a slice of a
@@ -489,7 +489,7 @@ t_declinefail() {
 # in cardland() (cardland.sh), which no engine function exposes alone.
 t_declinefailrun() {
   # Its last NO-GO is a P2 back after its one fix round (the last review, as a third NO-GO is), in two reviews.
-  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 2"')]"; provenbug
+  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"')]"; provenbug
   # Review 2 gives the same finding (its id mark, E1) in words of its own, so the review kept is shown to be the last
   # one: with the same words in both, a block that kept review 1 only passed.
   printf '%s\n' '[P2] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"

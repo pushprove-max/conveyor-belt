@@ -737,9 +737,12 @@ healsparked() { # <old cards>
   [ ! -e "$HEALSPARKED" ] && [ "$1" = 0 ] || return 0
   ( flock -n 9 || exit 0
     [ ! -e "$HEALSPARKED" ] || exit 0
-    q='def parked: type == "object" and .batched == null and (.why == $a or .why == $b) and .effect == "self-heals";'
-    n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$FUCAP" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
-    [ "$n" = 0 ] || { jq -c --arg a "$FUCAP" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
+    # FUCAP at any cap ($a, the number, $c): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
+    q='def parked: type == "object" and .batched == null and .effect == "self-heals"
+      and (.why == $b or (.why | type == "string" and startswith($a) and endswith($c) and (ltrimstr($a) | rtrimstr($c) | test("^[0-9]+$"))));'
+    set -- "${FUCAPAT%%"%s"*}" "${FUCAPAT#*"%s"}"
+    n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
+    [ "$n" = 0 ] || { jq -c --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
     : > "$HEALSPARKED" || exit 1
     echo "conveyor: marked $n parked findings on the self-heals list as harm" >&2 ) 9>>"$f.lock" \

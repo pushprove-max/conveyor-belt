@@ -21,6 +21,7 @@
     "releaseissues": true,
     "splitissues": true,
     "healsdays": 30,
+    "followupdepth": 3,
     "cardusd": 10,
     "issueusd": 25,
     "failfast": true,

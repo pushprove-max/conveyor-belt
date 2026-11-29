@@ -409,7 +409,7 @@ conditional() { # <issue json>
   jq -e '.body // "" | split("\n") | any(select(startswith("Visible change approved:")) | test("(^|[^[:alnum:]_])condition:[[:space:]]*[^[:space:]]"; "i"))' <<<"$1" >/dev/null 2>&1
 }
 # A follow-up inherits its parent's yes. A follow-up Conveyor filed (its body opens "Follow-up
-# to #N (Conveyor card ", or, a slice of a split, "Follow-up of #N: slice ") with no approval line of its own reads up its chain, up to MAX_DEPTH + 1 issues, for the
+# to #N (Conveyor card ", or, a slice of a split, "Follow-up of #N: slice ") with no approval line of its own reads up its chain, up to FUDEPTHMAX + 1 issues (lib/paths.sh: the deepest chain any rule Follow-up depth files, never the rule in force), for the
 # first issue whose body has one, and prints {from, line, section, sentence}: that issue, its last approval line (the
 # owner's newest yes: the Board adds one at the end of the body, its condition with it), its section
 # headed `## What customers or staff will see` ("" when none: a split parent's card ends before any review, so it has no review sentence), and the
@@ -419,7 +419,7 @@ inherit() { # <issue json>
   local body p i=0 j l s sec
   body=$(jq -r '.body // ""' <<<"$1")
   ! grep -q '^Visible change approved:' <<<"$body" || return 0
-  while [ $i -le "$MAX_DEPTH" ]; do
+  while [ $i -le "$FUDEPTHMAX" ]; do
     p=$(head -n 1 <<<"$body" | sed -nE 's/^Follow-up to #([0-9]{1,9}) \(Conveyor card .*/\1/p; s/^Follow-up of #([0-9]{1,9}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p')
     [ -n "$p" ] || return 0
     i=$((i + 1))
@@ -746,7 +746,7 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # newest again) has a landed or pushed line clears it too, open or not: the change is on the main a card is built from,
 # so with push off the issues that wait on it are not held until the push (landed($cards)). These read one list of open
 # issues (number and body): needs is an issue's dependencies in this repository; ups($cards; $o) is the issues $o with the follow-ups
-# filed from them and theirs, up to MAX_DEPTH (the card lines name them; a run limited by --only reads its
+# filed from them and theirs, the whole chain, however deep, and never cut at the rule Follow-up depth: a chain filed under a higher rule stays that deep (the card lines name them; a run limited by --only reads its
 # set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of
 # another repository (as "owner/repo#N"; nothing reaches past them, so no cycle goes through one); graph each open issue's
 # open ones (through the follow-ups too), reach every open issue it waits on, through the chain, and cycles($cards)
@@ -760,7 +760,8 @@ DEPS='def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on
     | select((test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub("(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"; "") | test("[0-9#]")))];
   def needs: [deprefs[] | select((.[0] // "") == "") | .[1] | tonumber] | unique;
   def farneeds: [deprefs[] | select((.[0] // "") != "") | "\(.[0])#\(.[1] | tonumber)"] | unique;
-  def ups($cards; $o): reduce range('"$MAX_DEPTH"') as $_ ($o; . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique);
+  def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;
+    def whole: grow as $n | if $n == . then . else $n | whole end; $o | unique | whole;
   def landed($cards): reduce ($cards[] | select(.issue | type == "number")) as $l ({};
       ($l.issue | tostring) as $k | ($l.step | IN("landed", "pushed")) as $d
       | if .[$k].card == $l.card then .[$k].done = (.[$k].done or $d)

@@ -278,8 +278,8 @@ t_stackonce() {
   # stackto() as the engine has it, and what it calls; the pack's landBatch at its default. #7's tests passed
   # (readysince(), which t_readyclaim runs) but where named.
   eval "$(sed -n '/^stackto() {/,/^}/p; /^merge3() {/,/^}/p' "$SRC/lib/claim.sh")"
-  # shellcheck disable=SC2034 # read by DEPS
-  local MAX_DEPTH=2 BRANCH=main b
+  # shellcheck disable=SC2034 # read by stackto()
+  local BRANCH=main b
   eval "$(sed -n '/^DEPS=/,/unique;'"'"'$/p' "$SRC/lib/prompts.sh")"
   packget() { printf -v "$2" 8; }
   readysince() { [ ! -e "$STUB/untested" ] && echo 1; }
