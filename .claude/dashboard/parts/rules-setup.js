@@ -131,7 +131,7 @@
     if (k === 'guard') return [`${GUARD0}%`, [['guard', [String(GUARD0)]]], at({ guard: GUARD0 })];
     return [null, [], at({})];
   }
-  // ---- Copy from a project: another project's values in place of the defaults ----
+  // ---- Start from a preset or a project: another project's values, or a preset's, in place of the defaults ----
   // The rules whose value belongs to the build machine (its accounts, the suite machine it reaches): copied only from
   // a project on the same build machine (the part's host).
   const HOSTBOUND = ['account', 'review-account', 'suite'];
@@ -143,6 +143,14 @@
       && !!p && typeof p === 'object' && !!p.control && typeof p.control === 'object');
   }
   const onbFrom = () => (OB.from === null ? null : onbSources().find(([r]) => r === OB.from) || null);
+  // The Rules presets of the machine (the snapshot's presets.presets[], as the Presets panel reads them), and the one
+  // picked under Start from a preset or a project (OB.preset, its id); null when none is, or it is no longer listed.
+  const onbPresets = () => list(S.d.presets && typeof S.d.presets === 'object' ? S.d.presets.presets : null)
+    .filter((p) => !!p && typeof p.id === 'string' && !!p.set && typeof p.set === 'object' && !Array.isArray(p.set));
+  const onbPreset = () => (OB.preset === null ? null : onbPresets().find((p) => p.id === OB.preset) || null);
+  const presetName = (p) => (typeof p.name === 'string' && p.name ? p.name : p.id);
+  // The name of what the rows start from (a project, or a preset), for the rows' and the confirm's words.
+  const onbFromName = () => { const p = onbPreset(), f = onbFrom(); return p ? presetName(p) : f ? f[0] : null; };
   const sameHost = (p) => typeof p.host === 'string' && p.host === S.d.host;
   const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
   // Changes of the rules action, at most 10 a change, as the server takes them.
@@ -210,19 +218,58 @@
     }
     return tens(args).concat(alone);
   }
-  // Rule k as in the project picked under Copy from a project: [null, the changes that set it, the record c with the
+  // Rule k as in the project picked under Start from a preset or a project: [null, the changes that set it, the record c with the
   // rule at that value, the snapshot d with it], in onbDefault's shape. null (the rule keeps its default) when no
   // project is picked, when that project's record or snapshot lacks the rule (an older engine), or when it belongs to
   // the build machine (HOSTBOUND) and that project is on another one. A value this project holds already sends nothing:
   // the rule is set with no change (a change this user may not send, as Release suite runs on for a member, is not asked).
   // The keys are read in force (onbInForce): a record with lanes and no lending has Lanes. A copied Off with 1 card is
   // null while Only the Test step runs tests is on here and the box does not ask it: the engine refuses the two.
+  // A preset picked in its place: onbPresetCopy.
   function onbCopy(k, c, d = S.d) {
+    const pre = onbPreset();
+    if (pre) return onbPresetCopy(k, pre, c, d);
     const from = onbFrom();
     if (!from || (HOSTBOUND.includes(k) && !sameHost(from[1]))) return null;
     const p = from[1], snap = onbCopySnap(k, p, c, d);
     if (snap !== undefined) return snap;
-    const src = onbInForce(p.control, p), ks = keysOf(k);
+    const out = onbCopyOf(k, onbInForce(p.control, p), c, d);
+    return out && k === 'pick' ? onbCopyPick(out, p, d) : out;
+  }
+  // Rule k as in the preset p picked: each key of its row that p holds (p.set, the record's keys, its rules under
+  // rules) at p's value, and the row's other keys at their default (onbDefault), read in force (onbInForce: a Pack's
+  // setting, null, is the pack's value). null (the rule keeps its default) when p holds no key of the row: a preset
+  // holds no lanes, no Done without asking kind and no Split limit (the snapshot's), and no machine's account. A seat
+  // whose CLI the build machine has not installed (its models' settings) is not held: the host keeps it, as the
+  // Presets panel's diff says, and refuses it.
+  function onbPresetCopy(k, p, c, d) {
+    const set = p.set, r = set.rules && typeof set.rules === 'object' && !Array.isArray(set.rules) ? set.rules : {};
+    const b = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings.builder : null;
+    const clis = b && b.clis && typeof b.clis === 'object' ? b.clis : null;
+    const far = (x) => ['model', 'reviewer', 'judge'].includes(x) && !!set[x] && typeof set[x] === 'object' && !!clis && !own(clis, set[x].cli);
+    const held = (x) => (x.startsWith('rules.') ? own(r, x.slice(6)) : x !== 'rules' && own(set, x) && !far(x));
+    const ks = keysOf(k), pair = onbPresetPair(k, r, c);
+    if (pair === null || /^(standing|split)-/.test(k) || (pair === undefined && !ks.some(held))) return null;
+    const base = onbDefault(k, c)[2], to = Object.assign({}, base, { rules: Object.assign({}, base.rules && typeof base.rules === 'object' ? base.rules : {}) });
+    ks.filter(held).forEach((x) => { if (x.startsWith('rules.')) to.rules[x.slice(6)] = r[x.slice(6)]; else to[x] = set[x]; });
+    if (pair !== undefined) to.rules[k] = pair;
+    return onbCopyOf(k, onbInForce(to, S.d), c, d);
+  }
+  // The engine refuses Test step at Off with 1 card (solo) while Only the Test step runs tests is on (solobad in
+  // lib/control.sh). A preset whose rules (r) hold one of the two and not the other sets the other (rule k) to the
+  // value that goes with it, when its value in the record c does not: Test step 'on', or Only the Test step runs tests
+  // false. null: the preset's On of Only the Test step runs tests is not offered, as the box does not ask Test step
+  // (onbCopyOf does the same for solo). undefined: rule k as the preset holds it.
+  function onbPresetPair(k, r, c) {
+    const now = onbInForce(c, S.d).rules, has = (x) => own(r, x);
+    const only = has('teststeponly') && !has('teststep') && r.teststeponly === true && now.teststep === 'solo';
+    const solo = has('teststep') && !has('teststeponly') && r.teststep === 'solo' && now.teststeponly === true;
+    if (k === 'teststeponly' && only) return OB.keys.includes('teststep') && !OB.set.has('teststep') ? undefined : null;
+    return k === 'teststep' && only ? 'on' : k === 'teststeponly' && solo ? false : undefined;
+  }
+  // Rule k at its value in the record src (a project's in force, or a preset's): onbCopy's shape, or null.
+  function onbCopyOf(k, src, c, d) {
+    const ks = keysOf(k);
     if (!ks.length || !ks.every((x) => hasKey(src, x))) return null;
     const steps = onbCopySteps(k, src, c);
     if (!steps) return null;
@@ -233,7 +280,7 @@
     // engine refuses solo with it on (solobad in lib/control.sh), and a rule confirmed before is not changed.
     const asked = OB.keys.includes('teststeponly') && !OB.set.has('teststeponly');
     if (k === 'teststep' && r.teststep === 'solo' && valOf(now, 'rules.teststeponly') === true && !asked) return null;
-    return k === 'pick' ? onbCopyPick(out, p, d) : out;
+    return out;
   }
   // onbCopy of Pick settings: its switch (out, as onbCopy has it), and each seat's list of models (packPick.lists,
   // pickShown()) as in the project p, with only the models this project's pack allows that seat, each bound kept when
@@ -306,23 +353,32 @@
     const only = solo && OB.keys.includes('teststeponly') && !OB.set.has('teststeponly') && onbCopy('teststeponly', c);
     return (only && only[2].rules.teststeponly === false ? only[1] : []).concat(out);
   }
-  // Copy from a project, at the top of the box: a pick list of the other projects (none: the defaults). It is made
-  // again only when the projects change, so a redraw does not close the list while it is open.
+  // Start from a preset or a project, at the top of the setup: a pick list of None: the defaults, the other projects
+  // (each by its name) and the presets (each by its name; its value is preset: and its id, a name no repository has).
+  // It is made again only when the projects or the presets change, so a redraw does not close the list while it is open.
+  const PRESET_AT = 'preset:';
   function onbCopyDraw(dlg) {
-    const h = S.ctx.h, lab = dlg.querySelector('.onboard-copy'), from = onbSources(), want = JSON.stringify(from.map(([r]) => r));
+    const h = S.ctx.h, lab = dlg.querySelector('.onboard-copy'), from = onbSources(), pre = onbPresets();
+    const opts = [['', 'None: the defaults']].concat(from.map(([r]) => [r, r]), pre.map((p) => [PRESET_AT + p.id, presetName(p)]));
+    const want = JSON.stringify(opts);
     if (OB.from !== null && !from.some(([r]) => r === OB.from)) OB.from = null;
-    lab.hidden = !from.length;
+    if (OB.preset !== null && !pre.some((p) => p.id === OB.preset)) OB.preset = null;
     let sel = lab.querySelector('select');
     if (!sel || sel.dataset.repos !== want) {
       sel = h('select', 'field board-select');
       sel.dataset.act = 'onboard-copy'; sel.dataset.repos = want;
-      sel.setAttribute('aria-label', 'Copy the rules from a project');
-      [['', 'None: the defaults']].concat(from.map(([r]) => [r, r])).forEach(([v, text]) => { const o = h('option', null, text); o.value = v; sel.append(o); });
-      // Nothing is sent: the rows show the project's values, and Next (or a click) sets them.
-      sel.addEventListener('change', () => { OB.from = sel.value || null; onbDraw(); });
-      lab.replaceChildren(h('span', 'board-from', 'Copy from a project'), sel);
+      sel.setAttribute('aria-label', 'Start from a preset or a project');
+      opts.forEach(([v, text]) => { const o = h('option', null, text); o.value = v; sel.append(o); });
+      // Nothing is sent: the rows show the project's or the preset's values, and Next (or a click) sets them.
+      sel.addEventListener('change', () => {
+        const v = sel.value, isPreset = v.startsWith(PRESET_AT);
+        OB.preset = isPreset ? v.slice(PRESET_AT.length) : null;
+        OB.from = !isPreset && v ? v : null;
+        onbDraw();
+      });
+      lab.replaceChildren(h('span', 'board-from', 'Start from a preset or a project'), sel);
     }
-    sel.value = OB.from || '';
+    sel.value = OB.preset !== null ? PRESET_AT + OB.preset : OB.from || '';
     sel.disabled = S.busy;
   }
   // Rule k is set (run(), once the host saved a change on its row; or kept as shown). Lanes sets Cards at once too: the
@@ -345,7 +401,7 @@
     const copy = dflt ? null : onbCopy(k, ctl()), [, steps] = copy || onbDefault(k, ctl());
     if (!steps.length && (dflt || !onbLead(k, []).length)) { if (!onbDrafted(k)) { onbSet(k); onbDraw(); } return; }
     S.from = ONB; OB.rule = k; OB.plain = !!dflt;
-    run(steps, copy ? `${name}: as in ${OB.from}` : `${name}: the default`);
+    run(steps, copy ? `${name}: as in ${onbFromName()}` : `${name}: the default`);
     OB.rule = null; OB.plain = false;
   }
   // Shuts the setup; later: Later pressed, which shuts it for this visit and moves the focus to the first panel's heading.
@@ -383,12 +439,15 @@
   // A lane cut that has kinds would be lost (an open one loses nothing, listed or not): Next waits, and says so, until
   // Lanes is kept as shown (onbSet sets both). The box names only that way out: the Cards at once row shows the
   // default, so its default button or the first step of its stepper saves a cap below the lanes and cuts them too.
+  // A Cards at once copied with no Lanes copied (a preset holds no lanes) cuts them the same way, at the copied count:
+  // Next waits for it too. A Cards at once copied with its project's Lanes sends those lanes, and cuts nothing kept.
   function onbCut() {
-    const c = ctl(), todo = onbSteps()[OB.step][1].filter((k) => !OB.set.has(k));
-    if (!todo.includes('lanes') || !todo.includes('cap') || onbCopy('cap', c)) return false;
-    const n = Number(onbDefault('cap', c)[0]);
+    const c = ctl(), todo = onbSteps()[OB.step][1].filter((k) => !OB.set.has(k)), cp = onbCopy('cap', c);
+    if (!todo.includes('lanes') || !todo.includes('cap') || (cp && onbCopy('lanes', c))) return false;
+    const v = cp ? num(cp[2].cap) : null, n = v === null ? Number(onbDefault('cap', c)[0]) : v;
+    const what = cp ? `Cards at once as in ${onbFromName()}` : 'the default of Cards at once';
     const cut = list(onbValue('lanes', c)[2].lanes).map((l, i) => (list(l).length ? `Card ${i + 1}` : null)).slice(n).filter(Boolean);
-    if (cut.length) say(`Lanes: the default of Cards at once, ${n}, cuts the kinds of ${cut.join(', ')}. Click Keep this value on Lanes first.`, null, ONB);
+    if (cut.length) say(`Lanes: ${what}, ${n}, cuts the kinds of ${cut.join(', ')}. Click Keep this value on Lanes first.`, null, ONB);
     return cut.length > 0;
   }
   // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
@@ -448,7 +507,7 @@
       row.querySelector('.rules-key').append(text === null
         ? button('Keep this value', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep this value`, () => onbConfirm(k, name))
         : button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name, true)),
-        set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${from[0]}: click a choice to change it` : 'Click a choice to set it'));
+        set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${onbFromName()}: click a choice to change it` : 'Click a choice to set it'));
       // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
       // tab, comes with it, as part of that one rule.
       const always = k === 'judge' && rows.get('judge-always');
@@ -511,7 +570,7 @@
     // Another project: the box of the one before is shut (its controls would send to this one), then asked anew. A
     // project whose setup Later shut stays shut for the visit (OB.later keeps each one).
     if (OB.repo !== S.d.repo) {
-      Object.assign(OB, { repo: S.d.repo, open: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null });
+      Object.assign(OB, { repo: S.d.repo, open: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, preset: null });
       OB.box.hidden = true;
     }
     // On the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.

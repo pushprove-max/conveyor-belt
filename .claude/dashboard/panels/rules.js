@@ -71,7 +71,7 @@
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
-// the default); Next sets each rule of its step not set yet to its default, or to the value Copy from a project shows
+// the default); Next sets each rule of its step not set yet to its default, or to the value Start from a preset or a project shows
 // (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
@@ -129,9 +129,10 @@
   // later (the projects whose setup Later shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
   // out, the rule whose change is out; step, the step shown; act, the control of the
-  // box focused last, focused again when a redraw replaced it; from, the project picked under Copy from a project; plain, a default button sends.
+  // box focused last, focused again when a redraw replaced it; from, the project picked under Start from a preset or a
+  // project; preset, the id of the preset picked there (from and preset: one at most); plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, plain: false };
+  const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, preset: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices

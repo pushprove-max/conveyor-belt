@@ -439,7 +439,13 @@ A step shows only the rules that your Conveyor has. Each rule shows its name, wh
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
-**Copy from a project**, at the top of the setup, lists the other projects on the Board. Pick one, and each step shows
+**Start from a preset or a project**, at the top of the setup, lists **None: the defaults**, the other projects on
+this machine and each preset of the **Presets** panel. With no other project and no preset, it lists **None: the
+defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. Each other rule shows the
+same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
+preset holds only one of **Test step** and **Only the Test step runs tests**, and the other has a value now that the
+engine does not accept with it, the other shows the value that it accepts: **Test step** On, or **Only the Test step
+runs tests** Off. Pick a project, and each step shows
 that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
 Test step runs tests** is already On in this project, and the setup does not ask that rule, **Test step** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
@@ -453,13 +459,14 @@ another build machine, a line in the step says that these rules keep their defau
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
 A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
-of the step that is not set yet to the value shown: the value of the project picked under **Copy from a project**,
-else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+of the step that is not set yet to the value shown: the value of the preset or the project picked under **Start from
+a preset or a project**, else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
-If Lanes and Cards at once are both not set, no Cards at once is copied from a project, and a lane past the default of
-Cards at once has kinds, **Next** does not set them. The default would remove that lane. The setup names the lane. Click
-**Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
+If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
+them. This occurs when Cards at once shows its default, or a value from a preset, which holds no lanes. That value
+would remove that lane. The setup names the lane. Click
+**Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
@@ -483,6 +490,9 @@ choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
+
+Until you set up the project, the setup is part of the Rules tab, above its panels
+([Set up a new repository](#set-up-a-new-repository)).
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**.
