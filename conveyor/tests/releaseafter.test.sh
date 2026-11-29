@@ -13,13 +13,16 @@
 # is given, the commit origin's tag v<version> is on as it runs (empty before the push) and origin's main as it runs
 # (main before the release, when only the tag was pushed). It notes the run record's
 # main in $STUB/after-main, commits a record on main and pushes it, as a project's deploy record would, prints two
-# lines and a blank one, and exits <exit>.
+# lines and a blank one, and exits <exit>. Its last nonblank line is `recorded <commit> $AFTERPAD`, over 300
+# characters. Bug: the release's last line and the run's reason kept only the first 300 characters of that line
+# (`cut -c1-300`), and the guide says they show the command's whole last line.
 aftersetup() {
+  AFTERPAD=$(printf '%0300d' 0)
   runsetup "$1"
   printf '%s\n' "printf '%s\n' \"\$(pwd -P) \$CONVEYOR_RELEASE_VERSION \$CONVEYOR_RELEASE_COMMIT \$CONVEYOR_RELEASE_SUITE \$CONVEYOR_RELEASE_TESTED \$(git -C $(printf %q "$T/$CASE/origin") rev-parse -q --verify \"refs/tags/v\$CONVEYOR_RELEASE_VERSION^{commit}\") \$(git -C $(printf %q "$T/$CASE/origin") rev-parse -q --verify refs/heads/main)\" >> \"\$STUB/after-calls\"" \
     "jq -r .main $(printf %q "$RUN") > \"\$STUB/after-main\"" \
     "git commit -q --allow-empty -m 'the deploy record' && git push -q origin main" \
-    'echo "some output"' 'echo "recorded $CONVEYOR_RELEASE_COMMIT"' 'echo' "exit $2" > "$STUB/after-cmd"
+    'echo "some output"' "echo \"recorded \$CONVEYOR_RELEASE_COMMIT $AFTERPAD\"" 'echo' "exit $2" > "$STUB/after-cmd"
   tune '.release.after = ". \"$STUB/after-cmd\""' || fail "the fixture could not be made"
 }
 # plainsetup <path>...: after cutsetup, a commit on main that untracks <path> (git rm -r), pushed; O is that commit.
@@ -67,10 +70,10 @@ t_relafterpass() {
   [ "$(cat "$STUB/after-calls" 2>/dev/null)" = "$(cd "$R" && pwd -P) 1.1.0 $t success $O $t $m" ] \
     || fail "release.after did not run once in the main checkout, after the push of the tag and of main, told the tagged commit $t, the suite's success and the tested commit $O (release 1.1.0): $(cat "$STUB/after-calls" 2>&1); $out"
   [ "$(cat "$STUB/after-main")" = null ] || fail "the run's record named main $(cat "$STUB/after-main") while release.after ran (release 1.1.0)"
-  [ "$(tail -n 1 <<<"$out")" = "conveyor: release: v1.1.0 is released at ${t:0:12}; release.after: recorded $t" ] \
+  [ "$(tail -n 1 <<<"$out")" = "conveyor: release: v1.1.0 is released at ${t:0:12}; release.after: recorded $t $AFTERPAD" ] \
     || fail "the release's last line does not end with release.after's last line (release 1.1.0): $out"
   # Bug: the Foreman's report of the release (suiteline(), from the record's reasons) leaves out release.after's line.
-  jq -e --arg r "release.after: recorded $t" '.reasons | index($r)' "$RUN" > /dev/null \
+  jq -e --arg r "release.after: recorded $t $AFTERPAD" '.reasons | index($r)' "$RUN" > /dev/null \
     || fail "the run's record has no reason with release.after's last line, for the Foreman's report (release 1.1.0): $(cat "$RUN")"
   [ "$(git -C "$T/$CASE/origin" log -1 --format=%s main)" = 'the deploy record' ] && grep -q '^release create v1.1.0 ' "$STUB/gh-calls" \
     && jq -e '.state == "released"' "$RUN" > /dev/null \
@@ -87,10 +90,10 @@ t_relafterfail() {
   t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') && grep -q '^release create v1.1.0 ' "$STUB/gh-calls" \
     || fail "a failing release.after undid the tag or the GitHub release (release 1.1.0): $out"
   [ "$(wc -l < "$STUB/after-calls")" = 1 ] || fail "release.after did not run once (release 1.1.0): $(cat "$STUB/after-calls")"
-  [ "$(tail -n 1 <<<"$out")" = "conveyor: release: v1.1.0 is released at ${t:0:12}; release.after failed (exit 3; the release stays made): recorded $t" ] \
+  [ "$(tail -n 1 <<<"$out")" = "conveyor: release: v1.1.0 is released at ${t:0:12}; release.after failed (exit 3; the release stays made): recorded $t $AFTERPAD" ] \
     || fail "the release's last line does not say release.after failed, with its last line (release 1.1.0): $out"
   # Bug: the Foreman's report of the release says it went out and leaves out that release.after failed.
-  jq -e --arg r "release.after failed (exit 3; the release stays made): recorded $t" '.reasons | index($r)' "$RUN" > /dev/null \
+  jq -e --arg r "release.after failed (exit 3; the release stays made): recorded $t $AFTERPAD" '.reasons | index($r)' "$RUN" > /dev/null \
     || fail "the run's record has no reason that release.after failed, for the Foreman's report (release 1.1.0): $(cat "$RUN")"
 }
 # Bug: a release over a failed suite (--anyway) runs the command, which tells it the suite passed, so a project's deploy
