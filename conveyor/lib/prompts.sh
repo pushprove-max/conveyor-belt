@@ -71,7 +71,8 @@ names() {
 RUNNERFIX='the test runner, not a test'
 # runnerfiles()'s words, in one awk pass (#1650: a bash loop over each word took about 5 s of every snapshot): each word
 # a line, once. Reads the commands from ENVIRON (RF_W1 to RF_W4), main's checkout (RF_MAIN), whether it has a package.json
-# (RF_PJ), the test files' expression (RF_TX, TESTRX: testpaths()), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";".
+# (RF_PJ), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";", and main's
+# tracked test files (testpaths() decides them: #137, one place says which paths are tests), "\t<path>" a line.
 RUNNERAWK='
 function qadd(m, t) { nq++; qm[nq] = m; qt[nq] = t }
 # A shell script <w> names, read once, whose commands start files too: a .sh file, or one whose first line names sh or bash.
@@ -104,7 +105,7 @@ function words(m, c,   ns, sg, k, s, ws, n, i, j, w, r, nr) {
       if (w == "" || w ~ "^[-/]" || w ~ /[$*?]/) continue
       # A test file that a runner shell script starts is a test: neither listed nor read. The words of a package
       # script stay runners, as scripts/run-tests.mjs in "test": "node scripts/run-tests.mjs" (#350).
-      if (m == "F" && ENVIRON["RF_TX"] != "" && w ~ ENVIRON["RF_TX"] && w !~ /\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$/) continue
+      if (m == "F" && (w in tf)) continue
       if (!(w in said)) { said[w] = 1; print w }
       script(w)
     }
@@ -117,7 +118,8 @@ function words(m, c,   ns, sg, k, s, ws, n, i, j, w, r, nr) {
     if (w != "" && ENVIRON["RF_PJ"] != "") { pscript("pre" w); pscript(w); pscript("post" w) }
   }
 }
-{ i = index($0, "\t"); if (i) ps[substr($0, 1, i - 1)] = substr($0, i + 1) }
+# A script name is never empty, so a line that starts with a tab is a test file.
+{ i = index($0, "\t"); if (i == 1) tf[substr($0, 2)] = 1; else if (i) ps[substr($0, 1, i - 1)] = substr($0, i + 1) }
 END {
   split("exec env command nohup time timeout then do else ! bash sh zsh dash node python python3", l, " ")
   for (i in l) wrap[l[i]] = 1
@@ -134,11 +136,12 @@ runnerfiles() {
   # The schema's default, [], names none: no jq for it.
   [ "${e:-[]}" = '[]' ] || while IFS= read -r w; do [ -z "$w" ] || cs+=("${w#./}"); done < <(jq -r '.[]? | strings' <<<"$e" 2>/dev/null)
   [ ! -f "$pj" ] || p=1
-  # names() sets TESTRX before it runs this; run alone, this reads it there.
-  [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
-  mapfile -t -O "${#cs[@]}" cs < <(if [ -n "$p" ]; then jq -r '.scripts | objects | to_entries[]
-      | select((.value | type) == "string" and (.key | test("^[^\t\n]+$"))) | "\(.key)\t\(.value | gsub("\n"; ";"))"' "$pj" 2>/dev/null; fi \
-    | LC_ALL=C RF_MAIN=$MAIN RF_PJ=$p RF_TX=${TESTRX:-} RF_W1=$c RF_W2=$a RF_W3=$mc RF_W4=$b awk "$RUNNERAWK")
+  # Main's test files, by testpaths() with no runner list (names() clears it before it runs this; run alone, testpaths()
+  # runs names()): this list is part of what makes that list.
+  mapfile -t -O "${#cs[@]}" cs < <({ if [ -n "$p" ]; then jq -r '.scripts | objects | to_entries[]
+      | select((.value | type) == "string" and (.key | test("^[^\t\n]+$"))) | "\(.key)\t\(.value | gsub("\n"; ";"))"' "$pj" 2>/dev/null; fi
+      git -C "$MAIN" -c core.quotePath=false ls-files 2>/dev/null | { TESTRUNNERS='' testpaths 2>/dev/null || :; } | awk '{ print "\t" $0 }'; } \
+    | LC_ALL=C RF_MAIN=$MAIN RF_PJ=$p RF_W1=$c RF_W2=$a RF_W3=$mc RF_W4=$b awk "$RUNNERAWK")
   [ ${#cs[@]} != 0 ] || return 0
   # Each tracked file a word names, once, in git's order (by bytes, as LC_ALL=C sort's); a word that names a folder
   # lists the files under it, which are no file a word names. By the shell, not sort and grep: names() runs this in
