@@ -93,6 +93,8 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 # Bug (review E2): a `{` touching a redirection (`{>/dev/null :`) was not read as a group, so its cd counted.
 # Bug (review E4): a cd after a line break or `;` inside a backquote substitution (``: "`:<newline>cd $M<newline>`"``)
 # counted, though it runs in a subshell; the parentheses check saw no backquote.
+# Bug (review E4, again): a comment in an earlier backquote part outside a quote (``: `: # note` ``) hid that part's
+# closing backquote, so the count before the cd came out even and the cd counted.
 t_unsure() {
 case_ unsure
 local c
@@ -108,14 +110,29 @@ for c in "(cd $M) && gh issue create --title x --label bug --body-file body.md" 
   "gh issue create --title a --label bug --body-file $M/body.md; if false; then :; cd $M; fi; gh issue create --title b --label bug --body-file body.md" \
   "gh issue create --title a --label bug --body-file $M/body.md; if false; then gh issue create --title b --label bug --body-file $M/body.md; :; cd $M; fi; gh issue create --title c --label bug --body-file body.md" \
   "gh issue create --title a --label bug --body-file $M/body.md; if false; then gh issue create --title b --label bug --body-file $M/body.md; :; cd $M; fi; gh issue create --title c --label bug --body \"\$(cat body.md)\"" \
-  "false && {>/dev/null :; cd $M; }; gh issue create --title x --label bug --body-file body.md" \
-  ": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
-  ": \"\`:; cd $M\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
-  "gh issue create --title a --label bug --body-file $M/body.md; : \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md"; do
+  "false && {>/dev/null :; cd $M; }; gh issue create --title x --label bug --body-file body.md"; do
+  # Refused with the folder unknown, never only for the Done-when section: a hook that read $M/body.md passes the Cause
+  # check, and $M/body.md has no Done-when section either.
   out=$(hook "$c" "$O")
-  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null && ! lastonly \
     || fail "a cd that may not move the filing shell let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
 done
+# A cd in a backquote part that closes before the filing leaves the folder known as $O.
+for c in ": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
+  ": \"\`:; cd $M\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; : \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md" \
+  ": \`: # note\`"$'\n'": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
+  ": \`: # note\`"$'\n'": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; : \`: # note\`"$'\n'": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md"; do
+  # The Cause refusal for $O/body.md, not any refusal (review E2): a hook that read $M/body.md passes the Cause check
+  # and is refused only for its missing Done-when section.
+  refused "$c" "$O"
+done
+# Bug: the same hidden backquote made the rest of the line a comment, so the hook saw no filing at all and let it run.
+refused ": \`: # note\`; gh issue create --title x --label bug --body-file body.md" "$O"
+# Bug (review E1): a `#` touching the closing backquote (`` `...`#tag ``) is part of that word, not a comment, but the
+# hook read it as one and so saw no filing after it.
+refused ": \`: # note\`#tag; gh issue create --title x --label bug --body-file body.md" "$O"
 # A cd after a backquote substitution that has closed still moves the filing shell: the check counts backquotes.
 filed ": \"\`:\`\"; cd $M; gh issue create --title x --label bug --body-file body.md" "$O"
 }

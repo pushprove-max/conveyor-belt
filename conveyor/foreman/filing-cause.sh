@@ -159,9 +159,8 @@ breaks() {
 # comment then opens no quote, so the quote that opens the body is found after it. A `$(` or a backquote in a double
 # quote starts shell text again, as in unquoted (the stack m, depth d; c[d] the open ( in a $(...) part, st[d] where its
 # text starts: FC_CASE, read by masked with each character made x that was read in a quote opened inside the part, qd
-# the depth of the last quote open at it), so a `#` line in
-# `"$(cat <<EOF` ... `)"` is a comment; a comment there hides its `)`, but not the backquote that ends a backquote part,
-# as Bash finds that end before it reads the comments.
+# the depth of the last quote open at it), so a `#` line in `"$(cat <<EOF` ... `)"` is a comment; a comment there hides
+# its `)`, but not the backquote that ends a backquote part (one in a quote or not), as Bash finds that end first.
 uncommented() {
   awk "$FC_CASE"'function masked(p, a, z,  r, j) { for (j = a; j <= z; j++) r = r (qd[j] > p ? "x" : substr(o, j, 1)); return r }
     { s = s (NR > 1 ? "\n" : "") $0 }
@@ -170,7 +169,7 @@ uncommented() {
       for (i = 1; i <= length(s); i++) {
         ch = substr(s, i, 1); nx = substr(s, i + 1, 1); t = m[d]
         for (qd[i] = d; qd[i] && m[qd[i]] !~ /^[sad]$/; qd[i]--) ;
-        if (t == "c" && ch == "`" && m[d - 1] == "b") { d -= 2; o = o ch; continue }
+        if (t == "c" && ch == "`" && m[d - 1] == "b") { d -= 2; o = o ch; ws = 0; continue }
         if (t == "c") { if (ch == "\n") { d--; ws = 1 } else ch = " "; o = o ch; continue }
         # ws: the character before ends a word (a blank or an operator outside a quote, with no backslash before it); a
         # line continuation (a backslash before a newline) is no character, so it keeps ws.
@@ -184,6 +183,7 @@ uncommented() {
           ws = ch ~ /[ \t\n;&|()<>]/
           if (ch == "\"") m[++d] = "d"; else if (ch == q) m[++d] = (substr(s, i - 1, 1) == "$" ? "a" : "s")
           else if (t == "b" && ch == "`") d--
+          else if (ch == "`") { m[++d] = "b"; ws = 1 }
           else if (t == "p" && ch == "(") c[d]++
           else if (t == "p" && ch == ")") { if (c[d]) c[d]--; else if (!opencase(masked(d, st[d], i - 1))) d-- } }
         else if ((t == "d" && ch == "\"") || (t != "d" && ch == q)) { d--; ws = 0 } }
@@ -543,9 +543,11 @@ cd_dir() {
     # A line break in nl ends the command before the cd, unless an operator comes before it (`a &&<newline>cd x`).
     r=${q:p}; n=${r%%[$';&|\n)']*}; tail=${r:${#n}}
     case $b in '' | *';') cond=0 ;; *'&&') cond=1 ;; *'|') cond=2 ;; *'&') cond=0 ;; *) cond=2; [[ $nl != *$'\n'* ]] || cond=0 ;; esac
-    # A cd inside a backquote part (an odd count of unescaped backquotes before it) runs in that part's subshell. A
-    # part that closes before the text end leaves the folder as it was. A part still open at the end holds the end too
-    # (`` u=`cd x; gh issue create --body-file y` ``): its cd moves the folder there, and its backquote starts a command.
+    # A cd inside a backquote part (an odd count of unescaped backquotes before it, a `\`` one left out, counted after
+    # uncommented, which keeps the backquote that ends a part even in a comment) runs in that part's subshell. A part
+    # that closes before the text end (``: "`:<newline>cd x<newline>`"``) leaves the folder as it was. A part still
+    # open at the end holds the end too (`` u=`cd x; gh issue create --body-file y` ``): its cd moves the folder there,
+    # and its backquote starts a command.
     c=${b//\\?/}; c=${c//[^\`]/}; e=${q:p}; e=${e//\\?/}
     if [ $((${#c} % 2)) = 1 ]; then
       [[ $e != *\`* ]] || continue
@@ -556,9 +558,6 @@ cd_dir() {
     # text after it runs: `if false; then :; cd x; fi` has `;` before the cd, yet Bash never runs that cd.
     [[ ! $b =~ $kw ]] || cond=2
     o=${b//[^(]/} c=${b//[^)]/}; [ "${#o}" = "${#c}" ] || cond=2
-    # An odd count of backquotes before the cd (a `\`` one left out) puts it in a backquote substitution, a subshell:
-    # ``: "`:<newline>cd x<newline>`"`` moves no folder of the shell that files.
-    c=${b//\\?/}; c=${c//[^\`]/}; [ $((${#c} % 2)) = 0 ] || cond=2
     case $tail in '||'* | '&&'*) ;; '|'* | '&'*) cond=2 ;; esac
     [ "$cond" != 1 ] || [[ ${tail//&&/} != *[$';&|\n']* ]] || cond=2
     if [ "$cond" = 2 ]; then d=''; continue; fi
