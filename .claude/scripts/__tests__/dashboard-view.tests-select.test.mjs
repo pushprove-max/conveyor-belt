@@ -174,6 +174,26 @@ test('Tests select: "File N issues" with a title cleared posts nothing and the b
   assert.ok(bar(w).querySelector('.tests-selbar-preview'), 'the preview stays open to fix it');
 });
 
+// Bug it guards: the Optimize title field a refresh keeps (it has the focus) lost its input handler, so a title typed
+// after the refresh was not the one "File N issues" posted.
+test('Tests select: an Optimize title typed after a refresh kept its field is the title "File 1 issue" posts', async () => {
+  const w = boot({ tab: 'tests' }), d = four();
+  deliver(w, d);
+  pick(w, MERGE);
+  act(bar(w), 'bulk-optimize').click();
+  const title = () => act(bar(w).querySelector('.tests-selbar-preview [data-file]'), 'many-title'), el = title();
+  el.focus();
+  const d2 = clone(d);
+  d2.panels.tests.data.tests.files.forEach((f) => { f.cpu += 1; });
+  next(w, d2);
+  assert.equal(title(), el, 'the focused title field is the node it was after a refresh of the CPU figures');
+  type(el, 'Merge the setup of the merge cases');
+  const body = act(bar(w).querySelector('.tests-selbar-preview [data-file]'), 'many-body').value;
+  act(bar(w), 'bulk-file').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'test-issue', repo: 'sample', args: [MERGE, 'Merge the setup of the merge cases', body.trim()] } }]);
+});
+
 // Bug it guards: a figure that counted the files of a status, with no way to see which ones. No figure counts files
 // over a CPU budget, which no test file has (#349).
 test('Tests select: a figure that counts files is a button that shows them alone, as its chip does', () => {
