@@ -1630,6 +1630,19 @@ mapcases() {
   [ -n "$COVCASES" ] && [ -f "$1" ] \
     && [ -z "$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s\n' "$COVCASES"))" ]
 }
+# addedsrc <file>: whether spdx.test.sh is here and the file is a source file the change adds (none at HEAD), of the
+# kinds spdx.test.sh checks; pick() then selects spdx.test.sh and puts it in DOCALSO, which the list mode hands the
+# loop (CONVEYOR_TEST_ALSO), as no map or link gives it the loop. Bug: only a traced pass of it named the folders as
+# inputs; a full-suite run traces nothing, so with no such pass no map, link or name selected it, and a new
+# hooks/new.sh with no SPDX line ran no test that fails on it.
+addedsrc() {
+  [ -f spdx.test.sh ] && [ -f "$1" ] && ! git cat-file -e "HEAD:$1" 2>/dev/null || return 1
+  case $1 in
+    .claude/dashboard/vendor/*) return 1 ;;
+    *.sh | *.py | *.js | *.mjs | *.cjs | *.ts | *.tsx | *.css | *.html | .github/*.yml | .github/*.yaml) return 0 ;;
+    *) [[ ${1##*/} != *.* ]] && [ "$(head -c 2 "$1")" = '#!' ] ;;
+  esac
+}
 # The tests of the changed files <file>...: into run (test files), area (engine case files) and all (the whole engine
 # test), then (but in textonly's pick) pick's cases (the engine runner's cases, none for all of them) and run[the runner].
 pick() {
@@ -1659,6 +1672,7 @@ for f; do
     case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
+  [ -n "$NOTEXT" ] || ! addedsrc "$f" || { run[spdx.test.sh]=1; DOCALSO+=spdx.test.sh$'\n'; }
   [ -z "$co" ] || continue
   # A page: the tests that name its path (doctests), whatever else selects.
   [ -n "$NOTEXT" ] || case $f in *.md) doctests "$f" ;; esac
@@ -2339,8 +2353,9 @@ else TRACE=(); fi
 # only the tracked paths (lists(): its options -z, -c, --cached, --full-name, --error-unmatch and --exclude-standard,
 # and paths) reads the list of tracked files alone: its inputs name every folder that holds a tracked file, so a file
 # added or deleted anywhere changes them, and the engine runs the test for it. Bug: spdx.test.sh lists the tracked
-# files so and named no inputs, and no map, link or name selects it for a new file, so a new hooks/new.sh with no SPDX
-# line ran no test that fails on it. A trace that read a path here that is not tracked and was there (a dependency
+# files so and named no inputs, so a new hooks/new.sh with no SPDX line ran no test that fails on it after a traced
+# pass (pick() also selects it for a source file the change adds, and hands it the loop, so it runs with no traced
+# pass too). A trace that read a path here that is not tracked and was there (a dependency
 # folder linked from main, such as node_modules, or a file a test left) gives the same list as a `TESTRUN reads` line:
 # no input names that path's content, so the engine keeps no pass on it (a pass kept could stand after a file in it
 # changed or was deleted), but it still picks the file for a change to one of its inputs (conveyor/lib/testcache.sh
