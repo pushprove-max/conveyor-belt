@@ -598,9 +598,10 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
     # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line names
     # the slices it files in place of, on disk (replaces, RECSYNC: growgone() reads it after a stop): those it closes, and
     # those a stopped card closed (open false) for the files its slices take, as growafter() hands them (bugs: a stop
-    # before growafter() left the replacement unheld; an edited slice of other files took the hold). A split part's line
-    # has none, and is written all the same (shutopen(), lib/run.sh). Bug: stop left a part's first slice card queued.
-    elif ! RECSYNC=1 began "$1" "$2" file "$(if [ -n "$part" ]; then echo '{"replaces":[]}'; else jq -c --argjson s "$(jq -c '[.slices[].files[]]' <<<"$g")" '{replaces: map(if .open then {n, files} else {n, files: [.files[] | select(IN($s[]))]} | select(.files != []) end)}' <<<"$u"; fi)"; then
+    # before growafter() left the replacement unheld; an edited slice of other files took the hold), and the files of
+    # each slice it files (slices: growopen(), growleft()). A split part's line has none, and is written all the same
+    # (shutopen(), lib/run.sh). Bug: stop left a part's first slice card queued.
+    elif ! RECSYNC=1 began "$1" "$2" file "$(if [ -n "$part" ]; then echo '{"replaces":[]}'; else jq -c --argjson s "$(jq -c '[.slices[].files[]]' <<<"$g")" --argjson l "$(jq -c '.slices | map({files})' <<<"$g")" '{replaces: map(if .open then {n, files} else {n, files: [.files[] | select(IN($s[]))]} | select(.files != []) end), slices: $l}' <<<"$u"; fi)"; then
       g=$(jq -c '.why += "; no slice is filed, so the change is kept whole: the start of the filing could not be recorded"' <<<"$g")
     elif [ -z "$part" ] && ! nums=$(growclose "$1" "$2" "$o"); then
       g=$(jq -c --arg r "${nums%%$'\n'*}" --argjson c "${nums#*$'\n'}" '.why += "; no slice is filed, so the change is kept whole: \($r)" | if $c == [] then . else . + {withdrawn: $c} end' <<<"$g")
@@ -638,28 +639,27 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   checked "$1" "$2" "$3" "$4" "$5" fix "$(jq -c --arg r "split for its size: $k files, $(jq -r .after <<<"$g") after; its slices are $sn" '. + {reason: $r}' <<<"$t")" || return 1
   return 2
 }
-# The slices that cards of <issue> filed for their grown changes and that are still open: a JSON list of {n, by, files}.
+# The slices that cards of <issue> filed for their grown changes and that are still open: a JSON list of {n, by, at, files}.
 # One is an open issue that a grown line of <issue> names as filed, or whose body is that of a grown slice of <issue>
 # (splitfile(): a line that starts "Follow-up of #<issue>: slice ", and the note that the part was moved out of its
 # change or the heading of its files, each on a line of its own text, BODYLINES, not in a quote or a code block; a
-# slice filed just before a restart has no grown line), with or without the follow-up label. Its files are those its
-# body lists now (the owner may have edited them; a path in backticks is the path), else those of its grown line. by
-# is the card its note names as the one that filed it (growresume()), null when no such note is left.
-# Bugs: an owner's edit hid an open slice (a heading or a note above its first line, a reworded note, the label taken
-# off, backticks round a path), so its part was filed again; a blank line under its file heading hid its files. A blank
-# line in the list is skipped; the list ends at the first other line that does not start "- ". Fails when the open issues or the records cannot be read.
+# slice filed just before a restart has no grown line), with or without the follow-up label. at: [i, k] of "slice <i>
+# of <k>", or null. files: the "- " lines under its heading now (owner edits count; blank lines skipped), else its grown
+# line's, else slice i of the k card by planned at its filing's start (growcheck()). by: the card its note names, else
+# null (growresume()). Bugs: an owner's edit hid an open slice, so it was filed again; a blank line or a renamed heading
+# hid its files. Fails when the open issues or the records cannot be read.
 growopen() { # <issue>
   local l r
-  r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects
-      | select(.issue == $n and .step == "grown" and (.grown.filed | type) == "array") | [.grown.filed, .grown.slices // []] | transpose[]
-      | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
-  l=$(openissues number,body) && l=$(jq -c --argjson n "$1" --argjson r "$r" "$BODYLINES"'[.[]
-      | (.body | bodylines) as $b | ($b | index("## The files of that change this slice builds again")) as $i
-      | select($r[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice "))
-          and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")))))
-      | (.number | tostring) as $k | {n: .number, by: (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) moved this part out of its change for #\($n)([^0-9]|$)")?.c) // null), files: ((if $i == null then [] else $b[$i + 1:] | map(select(. != "")) | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
-          | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end) | if . == [] then $r[$k] // [] else . end)}]' <<<"$l" 2>/dev/null) \
-    && [ -n "$l" ] && printf '%s\n' "$l"
+  r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects | select(.issue == $n)] | {filed: ([.[] | select(.step == "grown" and (.grown.filed | type) == "array")
+      | [.grown.filed, .grown.slices // []] | transpose[] | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries), plan: ([.[] | select(.step == "start" and (.replaces | type) == "array"
+      and (.slices | type) == "array" and all(.slices[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string"))) | {key: .card, value: .slices}] | from_entries)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
+  l=$(openissues number,body) && l=$(jq -c --argjson n "$1" --argjson r "$r" "$BODYLINES"'[.[] | (.body | bodylines) as $b | ($b | index("## The files of that change this slice builds again")) as $i
+      | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")))))
+      | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at
+      | (.number | tostring) as $k | (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) moved this part out of its change for #\($n)([^0-9]|$)")?.c) // null) as $by
+      | {n: .number, by: $by, at: $at, files: ((if $i == null then [] else $b[$i + 1:] | map(select(. != "")) | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
+          | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end) | if . != [] then . elif $r.filed[$k] then $r.filed[$k]
+          elif $by != null and $at != null and $at[0] <= $at[1] and ($r.plan[$by] | length) == $at[1] then $r.plan[$by][$at[0] - 1].files else [] end)}]' <<<"$l" 2>/dev/null) && [ -n "$l" ] && printf '%s\n' "$l"
 }
 # The earlier slices <prior> (growprior()) of <issue> closed, before card <card> files the slices of its grown change
 # in their place. Each file of <prior> is in the card's change (growprior()), and the change drops none of them before
