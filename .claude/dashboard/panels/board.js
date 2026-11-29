@@ -73,7 +73,7 @@
   const KINDS = ['you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other'];
   const S = { d: null, ctl: null, at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, busy: false, keep: null, ctlAt: null, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
-    dep: null, depText: '', depSaid: new Map(),
+    dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(),  // the parents whose row of parts is open
@@ -701,8 +701,10 @@
   }
 
   // A new snapshot is the loop as it stands: it replaces the answers sent, and the record the host answered with
-  // once the collector began that snapshot at or after the answer (both times are the page host's clock).
-  // One begun before it would take back the change, however late it arrives: a cap raised 3 to 4 would show 3
+  // once that snapshot was begun at or after the answer (both times are the page host's clock): the record's own
+  // readAt (readOf), as the live feed can date the page after a record it read before the change; with none, when the
+  // collector began. A part that differs from the one drawn only in readAt draws nothing while no answer, turned-away
+  // snapshot, merge or dependency waits on that time: drawing it again closed an open select. One begun before it would take back the change, however late it arrives: a cap raised 3 to 4 would show 3
   // again, and the next raise would send 4. An answer that came with no time is replaced by the next snapshot.
   // Once a snapshot has replaced that answer, the answer's time stays the floor: a snapshot begun before it that
   // arrives later still would bring the old record back, so the Board keeps what it shows and redraws it.
@@ -710,14 +712,19 @@
   // what was answered for the last one.
   // Every panel of the tab is drawn from the same part: the first of them to get a snapshot takes it and draws them
   // all; the others, given the same snapshot for the same project, draw only themselves.
+  const readOf = (view, ctx) => { const at = view && typeof view.readAt === 'string' ? Date.parse(view.readAt) : NaN; return Number.isFinite(at) ? at : (typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null); };
+  const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
+  const bareOf = (d) => { if (!S.bareFor || S.bareFor[0] !== d) S.bareFor = [d, JSON.stringify(Object.assign(noRead(d) || {}, d && d.others && typeof d.others === 'object' ? { others: Object.fromEntries(Object.entries(d.others).map(([k, v]) => [k, noRead(v)])) } : {}))]; return S.bareFor[1]; };
   const render = (id) => (el, d, ctx) => {
+    const drawn = !ctx.whole && S.at.has(id) && S.at.get(id).el === el && el.childElementCount > 0;  // it shows S.d already
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
-    const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
-    const view = ctx.project(d);
-    if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { draw(id, true); return; }
+    const view = ctx.project(d), read = readOf(view, ctx), key = bareOf(d);
+    if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { if (!(drawn && S.idle === d)) draw(id, true); return; }
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
+    if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged || S.depSaid.size)) { S.idle = d; return; }
+    S.idle = null; S.bare = key;
     if (S.d && view.repo !== S.d.repo) { S.ctl = null; S.ctlAt = null; S.moved.clear(); S.floor = null; S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear(); }
     d = view;
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
@@ -732,9 +739,9 @@
     }
     if (S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor) { S.turned = true; draw(undefined, true); return; }
     // An answer shows until a snapshot begun at or after it has its mode, or, after CTL_HOLD_MS, until one begun at or
-    // after it (a change made elsewhere). The page's read time is when this machine's collector began, which the live
-    // feed can date after a record snapshot begun before the change: such a read, with the old mode, does not bring
-    // that mode back (#1865).
+    // after it (a change made elsewhere). A part with no readAt is read at the page's time, which the live feed can
+    // date after a record snapshot begun before the change: such a read, with the old mode, does not bring that mode
+    // back (#1865). A pin keeps the mode, so only the record's readAt keeps a pin from such a read.
     const after = S.ctlAt !== null && read !== null && read >= S.ctlAt;
     if (S.ctl && (S.ctlAt === null || (after && ((d.control || {}).mode === S.ctl.mode || Date.now() - S.ctlAt >= CTL_HOLD_MS)))) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); S.unlabeled.clear(); }
     S.d = d; S.turned = false;
@@ -778,7 +785,7 @@
     // next raise sends 4. The same snapshot read again changes nothing. So is one while a merged pull request is held
     // off (S.merged): one begun after the hold still listing it brings it back.
     same(el, d, ctx) {
-      const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
+      const read = readOf(ctx.project(d), ctx);
       if ((S.ctl || S.turned || S.merged) && read !== S.read) render(id)(el, d, ctx);
     },
     // Each second, whether or not a new snapshot came: a running check run's elapsed time and its running lanes'

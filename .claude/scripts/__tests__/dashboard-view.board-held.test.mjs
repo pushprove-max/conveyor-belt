@@ -381,3 +381,46 @@ test('the Board: a page shown while a change is out has its controls off', async
     assert.equal(on.length, 0, `${k}: no card control is on after Show 100 more while the change is out`);
   }
 });
+
+// Bug it catches: the Board dated a part by data.js (the page's time), and a pin keeps the loop's mode, so a live
+// update built after the answer but still carrying the record read before it took the pin back: Held and queued
+// issues showed the old order, and the next move sent an order without #22.
+test('the Board: a live update that still carries the record read before a pin keeps the pin', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, full());
+  w.reply = record({ order: [22] });
+  dragTo(w, bcard(w, 22), bcard(w, 20));
+  await settle();
+  w.posts.splice(0);
+  const pinned = inCol(w, 'queue');
+  assert.equal(pinned[0], 22, `the answer shows #22 first: ${pinned}`);
+  // Built 40 s after the answer, its record read 3 s before it: the old order, the same mode; then the same part again.
+  const stale = full(T0 + 60000); stale.panels.board.data.readAt = iso(T0 - 3000);
+  next(w, stale);
+  assert.deepEqual(inCol(w, 'queue'), pinned, 'a part whose record was read before the pin keeps it');
+  next(w, Object.assign(clone(stale), { updatedAt: iso(T0 + 90000) }));
+  assert.deepEqual(inCol(w, 'queue'), pinned, 'the same part at a later page time keeps it too');
+  w.reply = record({ order: [21, 22] });
+  dragTo(w, bcard(w, 21), bcard(w, 22));
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['21', '22']], 'the next move keeps #22 pinned');
+  // A readAt the Board cannot read is no time: the page's time (after the answer) dates the part, as with none.
+  const odd = full(T0 + 120000); odd.panels.board.data.readAt = 'soon';
+  next(w, odd);
+  assert.notEqual(inCol(w, 'queue')[0], 21, 'the record of a part dated by the page\'s time replaces the answer');
+});
+
+// Bug it catches: each live update gives the Board part a new readAt; drawn again for it, Held and queued issues
+// replaced its filters, and a select the user had open closed, for the same content.
+test('the Board: a part that differs only in readAt draws nothing while no answer waits', () => {
+  const w = boot({ tab: 'control' });
+  const d = full(); d.panels.board.data.readAt = iso(T0 - 25000);
+  deliver(w, d);
+  const sel = board(w).querySelector('.board-viewbar select');
+  const again = clone(d); again.updatedAt = iso(T0); again.panels.board.data.readAt = iso(T0 - 5000);
+  next(w, again);
+  assert.equal(board(w).querySelector('.board-viewbar select'), sel, 'the same select, not one drawn again');
+  const changed = clone(again); changed.panels.board.data.readAt = iso(T0 - 1000); changed.panels.board.data.queue.pop();
+  next(w, changed);
+  assert.notEqual(board(w).querySelector('.board-viewbar select'), sel, 'a part with other content is drawn');
+});
