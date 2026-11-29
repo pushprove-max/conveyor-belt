@@ -50,6 +50,12 @@ step 1, and add `--lean-settings yes` or `--lean-settings no`, as answered, to e
 Show setup's lines for it: the settings it wrote or took away, the answer it saved, and a `Claude settings not
 changed` line when the user's settings file is not valid JSON. Do not edit either file yourself.
 
+When step 1's setup command says it needs `--matt-skills` (the plugin `mattpocock-skills` is not installed), ask the
+user "Install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them." with AskUserQuestion
+("Install (Recommended)" / "Not now"), and add `--matt-skills yes` for Install or `--matt-skills no` for Not now to each
+run of step 1's setup command. Show setup's line for it. A failed install does not stop setup: its line names the
+command that installs the plugin. Do not run the install yourself.
+
 First install the requirements, then sign in, before step 1:
 
 - Run `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" install` and show its output. It installs each requirement
@@ -71,7 +77,7 @@ First install the requirements, then sign in, before step 1:
 1. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup`.
    - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--survey`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
      `--research-lane`, `--link`, `--lint-ready`, `--lint-shared`, `--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`,
-     `--codex-proxy`, `--claude-key`, `--codex-key`, `--claude-proxy-key`, `--codex-proxy-key`), ask
+     `--codex-proxy`, `--claude-key`, `--codex-key`, `--claude-proxy-key`, `--codex-proxy-key`, `--matt-skills`), ask
      the user for exactly those, and nothing else: whose yes a change customers or staff will
      see needs; the path prefixes of product code; the command that runs a change's tests; "Run a first test-speed
      survey now?" (yes / no); "Write these test-file patterns in the pack?" (yes / no), with the patterns and the count
@@ -134,7 +140,8 @@ First install the requirements, then sign in, before step 1:
    default branch, in that folder: `git -C <that folder> add CLAUDE.md AGENTS.md && git -C <that folder> commit -m
    "Add the agent instruction files" -- CLAUDE.md AGENTS.md` (naming only the files you wrote, both times; the paths
    after `--` keep out anything else staged in that folder). Do not run it yourself.
-5. When doctor printed no `missing:` line other than the `CLAUDE.md` and `AGENTS.md` ones, ask the user "Start Conveyor now as this machine's service?" (yes / no)
+5. When doctor printed no `missing:` line other than the `CLAUDE.md` and `AGENTS.md` ones and the
+   `missing: the plugin mattpocock-skills@claude-plugins-official` one (the user said Not now, or its install failed), ask the user "Start Conveyor now as this machine's service?" (yes / no)
    and, beside it, when doctor printed the `warning: the Board is not running` line, "Start the Board now?" (yes / no).
    But when doctor printed an `ok: the project <name> is served on the build machine <host>` line, do not ask the
    first question and do not run `install-service`, as a service here would be a second Conveyor on the same

@@ -64,9 +64,10 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
 # Its last line says that landed cards wait for the Board's Push landed: the control record's push rule is off by
 # default (lib/control-defaults.json). A pack with no test.full (one setup did not write) has no Push landed: the line
 # says to add one.
-# Matt Pocock's skills, the plugin /conveyor-belt:plan reads (MPS, from the official marketplace), are a requirement:
-# setup installs them for the user when Claude Code's record of installed plugins (in CLAUDE_CONFIG_DIR, default
-# ~/.claude) has none, and doctor names them missing until it has.
+# Matt Pocock's skills, the plugin /conveyor-belt:plan reads (MPS, from the official marketplace): while Claude Code's
+# record of installed plugins (in CLAUDE_CONFIG_DIR, default ~/.claude) has none, setup asks for --matt-skills yes|no
+# before it changes anything (commands/setup.md asks the user). Yes installs them; an install that fails prints its line
+# and setup goes on. No skips the install. Doctor names them missing until the record has them.
 # The question "Turn off Claude Code's prompt suggestions and away summaries, ...?" (commands/setup.md): answered by
 # --lean-settings yes|no, for this machine, not the project; the answer is saved and the settings written or taken
 # away (leanset(), lib/lean.sh). With no answer, nothing changes.
@@ -87,9 +88,9 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
 LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   local ask='--survey <yes or no: run a first test-speed survey now?>'
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
@@ -110,6 +111,7 @@ setup() { # as SETUP_USAGE
       --link) lk=${2-}; [[ $lk == yes || $lk == no ]] || { set -- x; break; } ;;
       --serena) se=${2-}; [[ $se == yes || $se == no ]] || { set -- x; break; } ;;
       --lean-settings) lns=${2-}; [[ $lns == yes || $lns == no ]] || { set -- x; break; } ;;
+      --matt-skills) mts=${2-}; [[ $mts == yes || $mts == no ]] || { set -- x; break; } ;;
       --worktree-setup) ws=${2-}; [ -n "$ws" ] || { set -- x; break; } ;;
       --lint) lc=${2-}; [ -n "$lc" ] || { set -- x; break; } ;;
       --lint-files) lfs+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
@@ -140,6 +142,8 @@ setup() { # as SETUP_USAGE
   # The two lanes are asked on every run, before anything is changed: there is no saved answer.
   [ -n "$fl" ] || need+=("--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>")
   [ -n "$rl" ] || need+=("--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>")
+  # Asked only while the plugin is missing: once it is installed, setup does not ask, and a given answer changes nothing.
+  [ -n "$mts" ] || mpsinstalled || need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>")
   # So are the two roles' routes, while a CLI with none set has a second route.
   routeask || return
   # The dependency folders, while the pack neither links nor installs them.
@@ -295,8 +299,13 @@ setup() { # as SETUP_USAGE
   fi
   # After test.fileCommand is written (above): the reporters go into the command a card runs its test files with.
   progresswire "$p" "$tpg" || return 1
-  mpsinstalled || { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
-    || { echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2; return 1; }
+  # A failed install is not a failed setup: doctor names the plugin missing, with its install command, until it is there.
+  if [ "$mts" = yes ] && ! mpsinstalled; then
+    { timeout 300 claude plugin install "$MPS" && mpsinstalled && echo "conveyor: installed the plugin $MPS, for /conveyor-belt:plan"; } \
+      || echo "conveyor: the plugin $MPS could not be installed (claude plugin install $MPS)" >&2
+  elif [ "$mts" = no ] && ! mpsinstalled; then
+    echo "conveyor: the plugin $MPS was not installed; /conveyor-belt:plan needs it (claude plugin install $MPS)"
+  fi
   # A virtualenv with no pip is what python3 -m venv leaves when ensurepip fails (no python3-venv): it is made again.
   { "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null || python3 -m venv --clear "$BOARD_VENV"; } \
     && "$BOARD_VENV/bin/python3" -m pip install -q --require-hashes -r "$BOARD_REQ" \

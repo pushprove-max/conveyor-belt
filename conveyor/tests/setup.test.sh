@@ -17,7 +17,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # (samplemake, lib.sh template) and copied.
 sample() {
   coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
-  # CLAUDE_CONFIG_DIR: Claude Code's folder, where its record of installed plugins is, the case's own (empty).
+  # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own, whose record of installed plugins has Matt Pocock's skills,
+  # so setup does not ask --matt-skills (a case of that question, setupskills.test.sh, takes the record out).
   export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
   # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
   export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json
@@ -33,6 +34,7 @@ sample() {
   # of the route questions (t_setupproxy, t_apisetup) takes them out.
   echo 'case:Zed' > "$T/$CASE/terms"
   jq -n --arg t "$T/$CASE/terms" '{terms: $t, claudeProxy: {kind: "subscription"}, codexProxy: {kind: "subscription"}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  mkdir -p "$CLAUDE_CONFIG_DIR/plugins" && echo '{"version": 2, "plugins": {"mattpocock-skills@claude-plugins-official": [{"scope": "user"}]}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
 }
 samplemake() { # <folder>: what sample copies, in <folder>: sample, origin.git, gh (G) and board-venv
   local S=$1/sample G=$1/gh
@@ -140,11 +142,10 @@ t_setup() {
   mkdir -p "$S/conveyor/state" && echo '{}' > "$S/conveyor/state/cards.jsonl" \
     && [ -z "$(git -C "$S" status --porcelain --untracked-files=all -- conveyor/state)" ] || fail "git status lists the state folder after setup: $(git -C "$S" status --porcelain -- conveyor/state)"
   rm "$S/conveyor/state/cards.jsonl"
-  # Bug: Matt Pocock's skills, which /conveyor-belt:plan reads, were left uninstalled: setup installs them from the
-  # official marketplace once, and a rerun, finding them installed, does not install them again.
-  [ "$(cat "$G/claude-installs" 2>&1)" = mattpocock-skills@claude-plugins-official ] || fail "setup did not install mattpocock-skills: $(cat "$G/claude-installs" 2>&1)"
+  # With Matt Pocock's skills installed (sample), setup neither asked --matt-skills nor installed them again.
+  [ ! -e "$G/claude-installs" ] && ! grep -q -- --matt-skills <<<"$out" || fail "setup with the plugin installed asked or installed it: $out $(cat "$G/claude-installs" 2>&1)"
   was=$(setupstate); out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no 2>&1) || fail "setup run again exited non-zero: $out"
-  [ "$(setupstate)" = "$was" ] && [ "$(wc -l < "$G/created")" = 5 ] && [ "$(wc -l < "$G/claude-installs")" = 1 ] || fail "setup run again changed something: $(diff <(echo "$was") <(setupstate)) $(cat "$G/claude-installs")"
+  [ "$(setupstate)" = "$was" ] && [ "$(wc -l < "$G/created")" = 5 ] && [ ! -e "$G/claude-installs" ] || fail "setup run again changed something: $(diff <(echo "$was") <(setupstate)) $(cat "$G/claude-installs" 2>&1)"
   ! grep -qE 'wrote|pinned|follows|created' <<<"$out" || fail "setup run again says it changed something: $out"
 }
 # The cases below go on from a project setup made (setupdone): one after another, they and the case above made one case of 5 s.

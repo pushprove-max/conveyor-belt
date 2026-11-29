@@ -30,7 +30,7 @@ t_leansetup() {
   local X out f b; sample; X=$D/conveyor/conveyor.sh; leanhome; mkdir -p "$T/$CASE/dots" "$SERENA_HOME"
   echo '{"theme": "dark", "env": {"FOO": "1"}}' > "$T/$CASE/dots/settings.json" && ln -s "$T/$CASE/dots/settings.json" "$CLAUDE_CONFIG_DIR/settings.json"
   printf '%s\n' 'gui_log_window: false' 'web_dashboard: true # the dashboard' 'log_level: 20' > "$SERENA_HOME/serena_config.yml"
-  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no --pin --lean-settings yes 2>&1) \
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no --pin --lean-settings yes --matt-skills no 2>&1) \
     || fail "setup --lean-settings yes exited non-zero: $out"
   f=$T/$CASE/dots/settings.json
   [ -L "$CLAUDE_CONFIG_DIR/settings.json" ] && [ "$(jq -cS . "$f")" = "$LEANSET" ] \
