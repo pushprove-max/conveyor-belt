@@ -57,7 +57,10 @@ la_land() { # <n> [<fix rounds>]
 }
 # gh's pull requests, in front of the shared stub (its issues): each one a file $STUB/pr.<n>, numbered from 7 (one with
 # .cross true is a fork's: listed by its branch name, as GitHub lists it, with isCrossRepository true); a list is
-# newest first (highest number first), at most --limit of them (30 when none is given), as gh lists them; a view gives its state, with a mergedAt once merged; every
+# newest first (highest number first), at most --limit of them (30 when none is given), of the --state asked (open when
+# none is), as gh lists them, each with a mergedAt once merged (a list of merged ones exits 124, as timeout does, while
+# $STUB/merged-fail is there); a view gives its state, with its mergedAt and closedAt (or exits 124 while
+# $STUB/view-fail is there); every
 # pr call is logged in $STUB/pr-calls. A merge (gh pr merge <n> --merge) makes GitHub's merge commit on origin's
 # main, of it and the head branch, unless $STUB/merge-refuse holds the reason GitHub gives (gh then exits with the
 # status $STUB/merge-exit holds, or 1); $STUB/merge-first, when there is one, is sourced before a merge, and
@@ -69,9 +72,10 @@ la_prstub() {
 #!/usr/bin/env bash
 [ "$1" = pr ] || exec "$STUB/gh.issues" "$@"
 echo "$*" >> "$STUB/pr-calls"; c=$2; n=''; [ "$c" != edit ] && [ "$c" != merge ] && [ "$c" != view ] || { n=$3; shift; }; shift 2
-l=30; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) y=$2 ;; --limit) l=$2 ;; --merge) shift; continue ;; esac; shift 2; done
+l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) y=$2 ;; --limit) l=$2 ;; --state) s=$2 ;; --merge) shift; continue ;; esac; shift 2; done
 case $c in
-  list) cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" '[.[] | select(.head == $h and .base == $b and .state == "OPEN")] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false)}]' ;;
+  list) [ "$s" != merged ] || [ ! -e "$STUB/merged-fail" ] || exit 124
+    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end))}]' ;;
   merge) [ ! -e "$STUB/merge-first" ] || . "$STUB/merge-first"
     [ ! -e "$STUB/merge-refuse" ] || { cat "$STUB/merge-refuse" >&2; exit "$(cat "$STUB/merge-exit" 2>/dev/null || echo 1)"; }
     o=$(cat "$STUB/origin"); export GIT_AUTHOR_NAME=gh GIT_AUTHOR_EMAIL=gh@example.com GIT_COMMITTER_NAME=gh GIT_COMMITTER_EMAIL=gh@example.com
@@ -82,7 +86,8 @@ case $c in
   create) n=$((7 + $(cat "$STUB"/pr.* 2>/dev/null | jq -s length)))
     jq -n --argjson n "$n" --arg h "$h" --arg b "$b" --arg t "$t" --arg y "$y" '{number: $n, head: $h, base: $b, title: $t, body: $y, state: "OPEN"}' > "$STUB/pr.$n"
     echo "https://github.com/o/r/pull/$n" ;;
-  view) jq -c '{state, mergedAt: (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)}' "$STUB/pr.$n" ;;
+  view) [ ! -e "$STUB/view-fail" ] || exit 124
+    jq -c '{state, mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), closedAt: (.closedAt // null)}' "$STUB/pr.$n" ;;
   edit) jq --arg t "$t" --arg y "$y" '.title = $t | .body = $y' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n" ;;
 esac
 EOF
@@ -255,9 +260,11 @@ t_prreopen() {
   out=$(loop pr merge 2>&1) || fail "pr merge of #7, reopened, failed: $out"
   grep -qx 2 "$STUB/closed" 2>/dev/null || fail "the merge of #7, reopened with no sync, left issue 2, carried from #8, open: $(cat "$STUB/closed" 2>&1)"
 }
-# Pull request <n> of the gh stub set to <state> (OPEN or CLOSED), as when it is closed or reopened on GitHub.
-la_prset() { # <n> <state>
-  jq --arg s "$2" '.state = $s' "$STUB/pr.$1" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$1" || fail "#$1 could not be set $2"
+# Pull request <n> of the gh stub set to <state> (OPEN, CLOSED or MERGED), as when it is closed, reopened or merged on
+# GitHub; with <time>, GitHub's closedAt (CLOSED) or mergedAt (MERGED) for it.
+la_prset() { # <n> <state> [<time>]
+  jq --arg s "$2" --arg at "${3:-}" '.state = $s | if $at == "" then . elif $s == "MERGED" then .mergedAt = $at else .closedAt = $at end' "$STUB/pr.$1" > "$STUB/pr.new" \
+    && mv "$STUB/pr.new" "$STUB/pr.$1" || fail "#$1 could not be set $2"
 }
 # Bug it catches: with #7 closed unmerged and #8 opened on GitHub before Conveyor's next push, that push (into #8)
 # found no carried cards, as it opened no pull request, and dropped card 1, pushed into #7.
