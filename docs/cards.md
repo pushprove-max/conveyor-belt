@@ -654,7 +654,8 @@ list as something to do.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
-none: no test can fail on main for them. Only a batch card that holds only `cleanup` entries has a `Cleanup:` line,
+none: no test can fail on main for them. A batch card that holds a `self-heals` or `harm` entry has the bug label.
+Only a batch card that holds only `cleanup` entries has a `Cleanup:` line,
 so its review reports a change to what the code does.
 
 The docs list is fixed in the same way, one docs sweep card for each area, so that the docs match what users see. An

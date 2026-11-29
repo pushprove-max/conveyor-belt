@@ -37,7 +37,7 @@ healslocks() {
 # list in <area>. With the control record's rules.followupissues false it is a card with no GitHub issue (tcput(),
 # lib/testaction.sh, under the cards lock, taken before the list's), as a review follow-up is; else an issue. Either way
 # it has the pack's last priority and the area's label, and no follow-up depth: it is a first card, whose own review
-# fixes its findings. A batch card with a self-heals entry has the pack's type label (a bug card: its fix has a test
+# fixes its findings. A batch card with a self-heals or harm entry has the pack's type label (a bug card: its fix has a test
 # that fails on main); one of cleanup and already guarded entries alone, and a docs sweep card, has none, as a cleanup
 # follow-up has none (followups()): no test can fail on main for them. The card's text tells it to check that the guard
 # each already-guarded entry names still holds, and to fix one whose guard no longer does with a test; only a card of
@@ -142,8 +142,8 @@ healsgroups() { # <entries json>
 healsbatchone() { # <said>
     if [ "$n" -gt 1 ]; then title=${name:+"$name ($i of $n)"}; title=${title:-"$kind: ${a:-no area} ($i of $n, $k finding$([ "$k" = 1 ] || echo s))"}
     else title=${name:-"$kind: $k finding$([ "$k" = 1 ] || echo s) of ${a:-no area}"}; fi
-    # The type label only for a batch with a self-heals entry (above); an entry with no effect was written as self-heals.
-    t=''; [ "$lf" = "$DOCSDRIFT" ] || ! jq -e 'any(.[]; (.effect // "self-heals") == "self-heals")' <<<"$es" >/dev/null || t=$TYPE
+    # The type label only for a batch with a self-heals or harm entry (above); an entry with no effect was written as self-heals.
+    t=''; [ "$lf" = "$DOCSDRIFT" ] || ! jq -e 'any(.[]; (.effect // "self-heals") | IN("self-heals", "harm"))' <<<"$es" >/dev/null || t=$TYPE
     # The Done-when bullet (gh_write files no issue without one, lib/issueform.sh) asks only what the batch's kind asks.
     local dw='- The fault each self-heals finding above names cannot come back, and a test shows it.'
     if [ "$lf" = "$DOCSDRIFT" ]; then
