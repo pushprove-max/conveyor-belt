@@ -665,7 +665,7 @@ filing_part() {
   local rs=''; [ -z "$sf" ] || rs=$(stdin_redirs "$h2" "$q2" "${sp% *}" "$se"); if [[ $rs == *$'\n'* ]]; then FT_TEXT='' FT_TI=$ti FT_O=$o FT_UNREAD='' FT_DW='' FT_DWODD='' FT_STDIN=${rs//$'\n'/, }; return 0; fi
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the inline bodies read as Bash reads them (dw_bodies) and a body file whole,
   # each with its fenced blocks kept. Only the here-documents gh reads as the body are read (heredoc_span: not a title's `--title "$(cat <<EOF ...)"`). With none (a here-document of the filing command itself that gh does not read, own_heredoc `no`), the inline bodies are read in h2, where the bodies are spaces (`--body "It breaks." <<EOF` files `It breaks.`).
-  local dw='' dl='' hs; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f"); hs=$(heredoc_span "$q2" "${sp% *}" "$se" "$oh" "$ps" "$f") || oh=no
+  local dw='' dl='' dc='' hs; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f"); hs=$(heredoc_span "$q2" "${sp% *}" "$se" "$oh" "$ps" "$f") || oh=no
   if [ "$oh" != no ] && [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 "${hs% *}" "${hs#* }"); hc=$(unfenced 0 "" "$dw")
   else
     if [ "$oh" = no ]; then bcut "$h2" "$ps" $((se - ps)); else bcut "$u" "$ps" $((se - ps)); fi; us=$BCUT
@@ -706,8 +706,8 @@ filing_part() {
     inline_bodies "$us" "$pre" "$ask" "$w"; hc+=$IB_TEXT
     dw_part "$us" "$pre" "$ask" "$w" "$cv" "$k" "$f" "$d" "$bo" "$ja${jc:0:FT_NCAT ? cpos[FT_NCAT - 1] : 0}" "${cats[@]: -1}"
   fi
-  hc=${hc//$'\002'/\\n} # A `"$(cat <file>)"` body's file is in dw only when it is the last body (dl), as gh files the last.
-  [ -z "$fc" ] ||{ hc+=$'\n'$(unfenced 0 "" "$fc"); { [ "$k" -lt "$FT_NCAT" ] && { [ -z "$dl" ] || [ "$k" -lt $((FT_NCAT - 1)) ]; }; } || dw+=$'\n'$fc; }
+  hc=${hc//$'\002'/\\n} # A `"$(cat <file>)"` body's file is in dw and hc only when it is the last body (dl), as gh files the last: after a later inline body an earlier one's file is in neither (dc is empty), and after a later `"$(cat <file>)"` body the last file (dc, which dw_part adds to dw) is read in its place.
+  if [ "$k" -lt "$FT_NCAT" ] && { [ -z "$dl" ] || [ "$k" -lt $((FT_NCAT - 1)) ]; }; then fc=$dc; elif [ -n "$fc" ]; then dw+=$'\n'$fc; fi; [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc")
   # A curl or wget post of a body written in the part gives GitHub its JSON `body` only: the checks read it (rest_body).
   # It is read in j, not jc: filing_cmd takes a later `gh api` read (`curl ... --json ...; gh api .../issues`) over the
   # curl, and a curl or a `gh api` to an issues list starts its own part (filing_parts), so j has no other post to one.

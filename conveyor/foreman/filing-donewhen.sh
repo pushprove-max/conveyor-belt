@@ -115,7 +115,8 @@ dw_catend() {
 }
 # dw_part <text> <pre> <ask> <word> <cat body> <k> <file> <dir> <before> <before in part> <last cat word>: dw_bodies for
 # filing_part (filing-cause.sh), with its k, f, d, bo, ja and jc up to the last `"$(cat <file>)"` word, and that word
-# (cats). It sets filing_part's dw and dl (1 for a last `"$(cat <file>)"` body) and FT_DWODD. A body option word
+# (cats). It sets filing_part's dw, dl (1 for a last `"$(cat <file>)"` body), dc (the last file's text, for an earlier
+# entry, which the heading checks read in place of its own file) and FT_DWODD. A body option word
 # dw_bodies cannot read (exit 4) leaves no body to check: FT_DWODD names it for the refusal; with a `--body-file`
 # (<file>, and no `"$(cat <file>)"` word) the file is the body, so such a word is no body option of gh's. Each entry k
 # of a part with a last `"$(cat <file>)"` body checks the file gh files, the last one, not its own: an earlier
@@ -127,7 +128,7 @@ dw_part() {
   if [ "$rc" = 4 ]; then { [ "$FT_NCAT" -gt 0 ] || [ -z "$f" ]; } && FT_DWODD=$dw; dw=''; fi
   if [ -n "$dl" ] && [ "$k" -lt $((FT_NCAT - 1)) ]; then
     lw=$(shell_word "${11-}") lb=$(cd_dir "$8" "${10}" '' "$9")
-    if lf=$(at_dir "$lb" "$lw") && [ -f "$lf" ] && lc=$(cat "$lf" 2>/dev/null); then dw+=$'\n'$lc; fi
+    if lf=$(at_dir "$lb" "$lw") && [ -f "$lf" ] && lc=$(cat "$lf" 2>/dev/null); then dc=$lc; dw+=$'\n'$dc; fi
   fi
   return 0
 }

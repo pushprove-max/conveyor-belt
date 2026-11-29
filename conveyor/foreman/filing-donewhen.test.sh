@@ -42,6 +42,13 @@ emptydw() { # <command>: the body text the Done-when check reads for it (filing_
   out=$(source "$SRC/filing-cause.sh" && filing_part "$1" && printf '%s' "$FT_DW")
   [[ $out != *[![:space:]]* ]] || fail "the Done-when check read a body gh does not file; command: $1; body read: $out"
 }
+refused() { # <reason start> <what> <command>: the hook refuses the command with the reason that starts so
+  out=$(hook "$3")
+  jq -e --arg w "$1" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith($w))' <<<"$out" >/dev/null \
+    || fail "an issue with no $2 in the body gh files was not refused for it; command: $3; output: $out"
+}
+nobenefit() { refused 'Not run: each issue you file needs a line "Benefit:' 'Benefit: line' "$1"; }
+nocause() { refused "$(source "$SRC/filing-cause.sh" && printf '%s' "${NO_CAUSE:0:40}")" '## Cause section' "$1"; }
 filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with a Done-when section was refused; command: $1; output: $out"; }
 
 t_hook() {
@@ -151,7 +158,8 @@ nodonewhen 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md)"'
 nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body "$(cat good.md)" --body "$(cat old.md)"'
 # Bug caught (review E1): dw_bodies took any last `"$(cat ` body for the file filing_part reads, which reads only a cat of
 # one plain file name, so `"$(cat old.md old.md)"` was checked as the earlier good.md; such a body is refused by name.
-oddbody 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md old.md)"' '-b"$(cat old.md old.md)"'
+# The overridden good.md gives no check its text, so the joined text holds the line the benefit check reads.
+oddbody 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md old.md)"$'\''\nBenefit: a row.'\' '-b"$(cat old.md old.md)"$'\''\nBenefit: a row.'\'
 # Bug caught (review E1): a `"$(cat good.md)"` body with more text joined to its word was checked as good.md alone, but
 # gh files both, here with a second Done-when heading; a cat body that is no whole word is refused by name. Its file is
 # then not read for any check, so the joined text holds the line the benefit check reads (a title's is none of the body).
@@ -182,6 +190,15 @@ oddbody "gh issue create --body \$'Benefit: a row.\n## Done when\n- The row show
 # so its value `'-b is a flag'` was refused as a body option.
 oddbody "gh issue create --title x -b\$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
 filed "gh issue create -b'Benefit: a row.' --title '-b is a flag' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
+# Bug caught: filing_part added an overridden `"$(cat <file>)"` body's file to the text the Benefit and heading checks
+# read, so good.md's `Benefit:` line or cause.md's `## Cause` passed a later inline body without one, though gh files
+# only the last body.
+nobenefit 'gh issue create --title x --body "$(cat good.md)" -b$'\''Details\n\n## Done when\n- The row shows.'\'
+printf '## Cause\nThe cache is stale.\nBenefit: a row.\n## Done when\n- The row shows.\n' > "$M/cause.md"
+nocause 'gh issue create --title x --label bug --body "$(cat cause.md)" --body '\''Benefit: a row.'\'
+# Bug caught: an earlier `"$(cat <file>)"` body's entry read its own file for those checks, so good.md, which has no
+# `## Cause`, refused a last cause.md gh files whole; the entry reads the last file in its place.
+filed 'gh issue create --title x --label bug --body "$(cat good.md)" -b"$(cat cause.md)"'
 }
 
 # askd <ask arguments>: foreman/lib.sh ask alpha M <arguments> with the real ask (no seam), where M's engine is a stub
