@@ -92,7 +92,7 @@
     const add = (c) => { const k = keyOf(c); if (seen.has(k)) return; seen.add(k); cards.push(Object.assign(c, { key: k, from: c.card && num(c.issue) && c.issue > 0 ? `${c.repo}#${c.issue}` : null })); };
     const landed = arr(d.landed), landedKeys = new Set(landed.map((c) => `${c.repo}:${c.card}`));
     const reviews = (v) => arr(v).map((r, i) => ({ round: num(r.round) ? r.round : i + 1, verdict: str(r.verdict), counts: r.counts && typeof r.counts === 'object' ? r.counts : null }));
-    const base = (x, kind) => ({ repo: str(x.repo), card: str(x.card), issue: x.issue, name: str(x.name), title: str(x.title), url: x.url, kind, reviews: reviews(x.reviews), usd: num(x.usd) ? x.usd : null, estimate: x.estimate === true });
+    const base = (x, kind) => ({ repo: str(x.repo), card: str(x.card), issue: x.issue, name: str(x.name), title: str(x.title), url: x.url, kind, reviews: reviews(x.reviews), usd: num(x.usd) ? x.usd : null, estimate: x.estimate === true, testSkip: x.testSkip === true });
     arr(d.belt).forEach((x) => {
       // A card landed today is in the Just-landed bay; one landed on an earlier day, its push or the close of its issue
       // still to go through, keeps its lane.
@@ -450,7 +450,10 @@
     const chip = h('p', `b3-chip b3-c-${c.kind}`);
     chip.append(h('i'), say(c));
     const six = h('ol', 'b3-six');
+    // A card of a project that skips the Test step (testSkip) lists no Test step, as its track on the belt does, but
+    // a Test step that failed or is in work stays: it is the step the card stopped in.
     c.steps.forEach((s, i) => {
+      if (c.testSkip && i === 3 && s.state !== 'failed' && s.state !== 'now') return;
       const li = h('li', `s-${s.state}`), when = s.state === 'done' && num(s.sec) ? ctx.took(s.sec) : s.state === 'now' ? `${time(c)} so far${runs(c, s)}` : s.state === 'todo' ? '' : s.state;
       li.append(h('span', null, MARK[s.state]), i === c.at && c.kind === 'run' ? stepName(c) : i === 0 && s.state === 'done' && s.replyFix === 'done' ? 'Build · reply check fixed' : i === 0 && s.state === 'done' && s.lintFix === 'done' ? 'Build · lint fixed' : s.name, h('em', null, when));
       six.append(li);

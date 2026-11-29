@@ -278,7 +278,7 @@ window.DASH_APP.panel({
       if (steps) {
         const sec = at >= 0 && typeof steps[at].sec === 'number' && Number.isFinite(steps[at].sec) ? ctx.took(steps[at].sec) : '';
         if (at >= 0) out.push(h('p', 'stopped', `Failed at ${steps[at].name} (step ${at + 1} of ${steps.length})${sec ? ` after ${sec}` : ''}`));
-        out.push(track, ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo));
+        out.push(track, ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip));
       }
       const done = Array.isArray(c.reviews) ? c.reviews : [];
       if (done.length) {

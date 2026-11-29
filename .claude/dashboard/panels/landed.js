@@ -152,7 +152,7 @@ window.DASH_APP.panel({
       if (line) parts.push(line);
       // A changed card's row is drawn anew: its "Every step" drawn before (still in the panel) keeps it open.
       const was = Array.from(el.querySelectorAll('details.track-detail')).find((x) => x.dataset.card === c.card);
-      if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) parts.push(ctx.trackDetail(c.track, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo));
+      if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) parts.push(ctx.trackDetail(c.track, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip));
       redrawKeeping(li, parts, ctx);
       // The card's own lines from the Board: its Done-when check, stalls, split and the seats the Judge picked
       // (panels/board.js, cardFoot).

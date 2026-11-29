@@ -32,14 +32,14 @@
 #   belt3d  the Belt 3D panel, cut from the parts above and nothing else: repos, belt (each belt card's repo, card,
 #           issue, title, url, step, stepAt, landed, waitsOn, usd, turns (its live record's), its reviews (round,
 #           verdict, counts) and its track's steps, at, since, tests and files, and its records' name and at, and
-#           replyCheck on a fix the Done-when check on a reply started), queue
+#           replyCheck on a fix the Done-when check on a reply started, and testSkip, as belt's), queue
 #           ({next, held: the issues the
 #           control record holds and those a rule or the owner's yes keeps from the pick while they wait (keptWaits),
 #           each with waitsFor (what it waits on, [] for none), waiting: the snapshot's queue.waiting, which holds none
 #           of them, each with waitsFor}, each issue's repo, issue, title, url; null when GitHub
 #           did not list the issues), needs (every card of needs: kind waiting (its reason the visible change) or
-#           blocked, with its reason, since, reviews, track and its metrics' usd) and landed (today's: repo, card,
-#           issue, title, url, time, usd, its reviews' rounds and its track, as belt's but no records), and deck (what the deck behind
+#           blocked, with its reason, since, reviews, track, testSkip and its metrics' usd) and landed (today's: repo, card,
+#           issue, title, url, time, usd, its reviews' rounds, its track, as belt's but no records, and testSkip), and deck (what the deck behind
 #           the floor reads out: host, state (the machine's, as machine's), used (the belt cards holding a slot, every
 #           project's) and cap (the slots in force, as machine's); the page's project filter leaves it whole, as the head).
 #   The lists that grow with landed cards (landed's cards, declined's rest, metrics' cards, cost's perCard and
@@ -47,7 +47,7 @@
 #   parts again from every entry, for the page server's GET /history.
 #   landed  cards: the cards that landed today, each with its review count, time, its start and tookSec (from the first
 #           pick-up of its work to the landing, the snapshot's totalSec), usd, its reviews in order (rounds, each with judge:
-#           what the judge made of it, as the snapshot gives it), its fixes (fix rounds) and its track.
+#           what the judge made of it, as the snapshot gives it), its fixes (fix rounds), its track and testSkip (as belt's).
 #   release records: each record's repo, url (its repository's https address, else null), release (main's newest tag,
 #           the commits since it, the next version, whether main holds its notes, main's head, whether it releases
 #           with Conveyor), suites (its whole-suite runs) and suiteMachine (its control record's rule for where a release's suite
@@ -350,7 +350,7 @@ PANELS_JQ='
     | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   $conv.records as $R | $conv.error as $cerr
   | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
-  | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed
+  | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed
   # A record whose snapshot is behind its card records (recordsNewer, with recordsNow: conveyor.sh snapshot) has its
   # cards stopped for the owner from the records now, which stay current while a new snapshot takes minutes (#1101): its
   # waiting, the cards they hold stopped for the owner'"'"'s yes, and its blocked, those they hold blocked otherwise. A card
@@ -476,14 +476,14 @@ PANELS_JQ='
         # shows when it went back a step; a fix the Done-when check on a reply started is marked (replyCheck), as it is
         # part of the step of the session it checks, not a step back from Fix (track.jq).
         belt: [$belt[] | {repo, card, issue, name: (.name // null), title, url, step, stepAt, landed: (.landed == true), waitsOn: (.waitsOn // null), usd, estimate: (.estimate == true),
-          turns: (.live.turns? // null), reviews: (.reviews | rounds),
+          turns: (.live.turns? // null), reviews: (.reviews | rounds), testSkip,
           track: (.track | if type == "object" then track3 + {records: [.records | arrays | .[] | objects | {name, at: (.at // null)}
             + (if (.reason | type) == "string" and (.reason | startswith("the Done-when check failed")) then {replyCheck: true} else {} end)]} else null end)}],
         queue: (if any($R[]; .snap.queue.next == null) then null
           else $R | map(. as $r | .snap | queue3($r)) | {next: map(.next[]), held: map(.held[]), waiting: map(.waiting[])} end),
         needs: ([$waiting[] | . + {kind: "waiting", reason: "Visible change: \(.sentence // "no sentence")"}] + [$blocked[] | . + {kind: "blocked"}]
-          | map({repo, card, issue, name: (.name // null), title, url, kind, reason, since, reviews: (.reviews | rounds), usd: (.metrics.usd // null), estimate: (.metrics.estimate == true), track: (.track | track3)})),
-        landed: [$landed[] | {repo, card, issue, name: (.name // null), title, url, time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3)}],
+          | map({repo, card, issue, name: (.name // null), title, url, kind, reason, since, reviews: (.reviews | rounds), usd: (.metrics.usd // null), estimate: (.metrics.estimate == true), track: (.track | track3), testSkip})),
+        landed: [$landed[] | {repo, card, issue, name: (.name // null), title, url, time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3), testSkip}],
         # What the deck behind the floor reads out: the host, its machine state (as the machine part has it) and the
         # slots as the machine bar has them: the cards holding one of the machine'"'"'s (a landing card does; a card landed and
         # waiting for its push holds none, nor does a card that only waits: idle) and the slots in force.

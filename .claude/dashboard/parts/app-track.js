@@ -251,7 +251,9 @@
   // record, whose findings' places open the lines the review read (output). filed: the follow-ups filed for the findings
   // the judge found outside a card's change (filedOf); an earlier attempt's line is given its later cards' too, as a
   // card that lands from a kept patch files the findings of the review it kept, with no review of its own.
-  function trackDetail(t, card, was, earlier, repoUrl, repo, filed) {
+  // testSkip: the card's project skips the Test step (as track() reads it): only true leaves out the test run that
+  // was skipped (its `tests skipped` record, or a `tests` slot skipped), in this card's steps and its earlier attempts'.
+  function trackDetail(t, card, was, earlier, repoUrl, repo, filed, testSkip) {
     const det = h('details', 'track-detail'), sum = h('summary', null, 'Show the time of every step');
     if (typeof card === 'string') det.dataset.card = card;
     const total = h('p', 'tl-total'), ol = h('ol', 'timeline');
@@ -262,8 +264,8 @@
     // The earlier attempts first and this card last: a later filing of a finding replaces an earlier one, as the
     // engine withdraws the follow-up it filed for a landing it then refused, and the retry files its replacement.
     const ups = filed || filedOf([...(Array.isArray(earlier) ? earlier : []).map((e) => e && e.track), t]);
-    const before = earlierLines(was, earlier, repoUrl, repo, ups);
-    const all = stepsOf(t);
+    const before = earlierLines(was, earlier, repoUrl, repo, ups, testSkip);
+    const all = stepsOf(t).filter((s) => !(testSkip === true && (s.name === 'tests skipped' || (s.name === 'tests' && s.state === 'skipped'))));
     const { bars, wait } = barsOf(t, all);
     bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups })));
     placeBars(det, total, bars, t, wait);
@@ -272,16 +274,16 @@
     det.hidden = !ol.children.length && !before.length;
     det.open = Boolean(was && was.open);
     det.dataset.form = form();
-    det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed);
+    det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip);
     return det;
   }
   // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Show the time of every step" drawn over the one
   // was had for it, with filed, the follow-ups of every attempt.
-  function earlierLines(was, earlier, repoUrl, repo, filed) {
+  function earlierLines(was, earlier, repoUrl, repo, filed, testSkip) {
     return (Array.isArray(earlier) ? earlier : []).filter((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object').map((e) => {
       const prior = Boolean(was && was.dataset.card === e.card);
       const old = prior ? was : was ? Array.from(was.querySelectorAll(':scope > details.tl-earlier')).find((x) => x.dataset.card === e.card) : null;
-      const d = trackDetail(e.track, e.card, old, null, repoUrl, repo, filed);
+      const d = trackDetail(e.track, e.card, old, null, repoUrl, repo, filed, testSkip);
       // The earlier card's "Show the time of every step" was the whole box, never this line: the line starts closed.
       if (prior) d.open = false;
       d.classList.add('tl-earlier');

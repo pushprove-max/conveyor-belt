@@ -99,7 +99,7 @@
     const t = c.track && typeof c.track === 'object' ? c.track : null;
     const drawn = cur && cur.querySelector(':scope > ol.timeline') ? cur : (cur && cur.held) || null;
     let det;
-    if (cur && cur.open) { det = ctx.trackDetail(t, c.card, drawn || cur, c.earlier, ctx.text.repoOf(c), c.repo); det.open = true; }
+    if (cur && cur.open) { det = ctx.trackDetail(t, c.card, drawn || cur, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip); det.open = true; }
     else { det = ctx.trackShell(t, c.card, c.earlier); det.held = drawn; }
     more.replaceChildren(det);
     const back = at >= 0 ? det.querySelectorAll(keys)[at] : null;
