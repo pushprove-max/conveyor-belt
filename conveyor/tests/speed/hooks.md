@@ -1,8 +1,8 @@
 # The hooks' time per call
 
 Each `.claude/hooks/*.sh` runs once per tool call it is registered for: in a card's session
-(`conveyor/card-settings.json`) `git-safety.sh`, `bash-guardrails.sh`, `adversarial-review-gate.sh` and
-`dependency-addition-guard.sh` before every Bash call, `dependency-addition-guard.sh` and `ruling-cite-gate.sh` before
+(`conveyor/card-settings.json`) `git-safety.sh`, `bash-guardrails.sh`, `adversarial-review-gate.sh`,
+`dependency-addition-guard.sh` and `machine-service-guard.sh` before every Bash call, `dependency-addition-guard.sh` and `ruling-cite-gate.sh` before
 every Edit or Write, `worker-ask-guard.sh` before every question. The others are measured too, on the same inputs.
 
 ## How it was measured

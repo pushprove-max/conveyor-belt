@@ -1188,6 +1188,7 @@
     ".claude/hooks/__tests__/git-safety-quoted-options.refute.test.sh",
     ".claude/hooks/__tests__/git-safety.test.sh",
     ".claude/hooks/__tests__/literal-secret-warning.test.sh",
+    ".claude/hooks/__tests__/machine-service-guard.test.sh",
     ".claude/hooks/__tests__/new-test-file-guard.test.sh",
     ".claude/hooks/__tests__/plugin-hooks.test.sh",
     ".claude/hooks/__tests__/ruling-cite-gate.test.sh",
@@ -1226,7 +1227,8 @@
     ".claude/hooks/__tests__/bash-guardrails-writes.test.sh",
     ".claude/hooks/__tests__/bash-guardrails.test.sh",
     ".claude/hooks/__tests__/dependency-addition-guard.test.sh",
-    ".claude/hooks/__tests__/git-safety.test.sh"
+    ".claude/hooks/__tests__/git-safety.test.sh",
+    ".claude/hooks/__tests__/machine-service-guard.test.sh"
   ],
   ".claude/hooks/lib/strip-quoted.sh": [
     ".claude/hooks/__tests__/adversarial-review-gate.test.sh",

@@ -80,17 +80,17 @@ t_packrules() {
     || fail "#7 names web/src/a.tsx, the root file package.json and the top-level directory tools/: its rules are not the core rules, the pack's, then web.md, npm.md and tools.md"
   [ "$(cat "$T/$CASE/rules.8")" = "$(printf '%s\n\n%s' "$(cat "$SRC/rules/card-core.md")" "$(cat "$SRC/lib/test-card-rules.md")")" ] || fail "#8 names no area path and was given an area rule"
   # Bug: a blocking hook that fails to run refuses with no word of which hook or why (guardrun.t_guardrun). Each hook
-  # marked blocking (the generic seven) runs behind this checkout's guard runner at its own timeout, which Claude Code
+  # marked blocking (the generic eight) runs behind this checkout's guard runner at its own timeout, which Claude Code
   # is given 10 s more of; the pack's, not marked blocking, run as written. $u: the settings with those unwrapped,
   # a hook not wrapped so left out of them.
   u=$T/$CASE/unwrapped
   jq --arg run "$SRC/guardrun.sh" --arg q "'" '.hooks.PreToolUse |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
       | select(.command | startswith($p)) | .command |= (ltrimstr($p) | .[1:-1] | gsub($q + "\\\\" + $q + $q; $q)) | .timeout -= 10 else . end))' "$s" > "$u" \
-    && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,60,30,30,null,null,null]' ] \
+    && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,30,60,30,30,null,null,null]' ] \
     || fail "a blocking hook of the card's settings does not run behind the guard runner at its own timeout: $(jq -c '.hooks.PreToolUse' "$s")"
   s=$u
   [ "$(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | "\($m) \(.command | split("/")[-1])"]' "$s")" \
-    = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
+    = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Bash machine-service-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
     && [ "$(jq -cS 'del(.hooks)' "$s")" = "$(jq -cS 'del(.hooks)' "$SRC/card-settings.json")" ] \
     || fail "the card's settings are not the generic ones with the pack's hooks after them: $(jq -c . "$s")"
   # The pack's entries whole, not only their commands (#1435): one that lost its `type: "command"` is a hook Claude Code
@@ -105,7 +105,7 @@ t_packrules() {
   # The generic hooks by their pinned path (the engine's checkout, quoted), each a file there; the pack's as written.
   r=$(cd "$SRC/.." && pwd -P)
   [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cvF -e "'$r'/.claude/hooks/" -e '"$CLAUDE_PROJECT_DIR"/.claude/hooks/')" = 0 ] \
-    && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 7 ] \
+    && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 8 ] \
     && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -F '"$CLAUDE_PROJECT_DIR"' | sed 's|.*/||' | tr '\n' ' ')" = "pack-bash-guard.sh pack-test-guard.sh pack-edit-guard.sh " ] \
     || fail "the generic hooks are not named by their pinned path, or the pack's not as written: $(jq -c '[.hooks[][] | .hooks[].command]' "$s")"
   for x in $(jq -r '.hooks[][] | .hooks[].command' "$s" | sed -n "s|^'$r'||p"); do [ -f "$r$x" ] || fail "the pinned generic hook $r$x is not a file"; done

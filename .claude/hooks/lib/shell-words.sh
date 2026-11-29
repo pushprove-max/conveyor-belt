@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shell-text readers shared by bash-guardrails.sh and mac-test-refusal.sh: split_search_segments, seg_words,
-# load_words and shq. Sourced, never run; nothing here expands or runs the text it reads.
+# Shell-text readers shared by bash-guardrails.sh, machine-service-guard.sh and mac-test-refusal.sh:
+# split_search_segments, seg_words, load_words and shq. Sourced, never run; nothing here expands or runs the text it
+# reads.
 
 # Split a command line into segments at `;`, `&`, `|` and newlines, one per
 # line, each prefixed 1 when it reads a pipe, 2 when it is the `||` alternative
