@@ -245,6 +245,28 @@ test('belt3d scene: the host\'s ResizeObserver keeps the canvas for a window-hei
   } finally { window.innerHeight = winH; }
 });
 
+// Issue 1929, review E1 again. Bug it catches: a desktop window made shorter, width as it was, with lane depth setting
+// the stage's height, so the host kept its size and its ResizeObserver never ran; the window height it held went
+// stale, and a card started later (a lane more, the stage taller) read as that window change: the canvas kept its old
+// height and part of the stage stayed blank.
+test('belt3d scene: a lane added after a window-height change that left the host as it was fits the canvas', () => {
+  const seen = [], winH = window.innerHeight;
+  window.ResizeObserver = class { constructor(fn) { this.fn = fn; seen.push(this); } observe() {} };
+  let s;
+  try { s = open(1200, 700); } finally { delete window.ResizeObserver; }
+  const observed = () => seen.forEach((o) => o.fn([]));
+  try {
+    s.frame(state([row('sample:c1-1', false)], []), 0.016);
+    assert.deepEqual(globalThis.sized, [1200, 700], 'drawn at the host\'s size');
+    globalThis.sized = null;
+    window.innerHeight = winH - 120;
+    window.dispatchEvent(new window.Event('resize'));
+    s.host.size = { clientWidth: 1200, clientHeight: 760 };
+    observed();
+    assert.deepEqual(globalThis.sized, [1200, 760], 'window height -120 with host 1200x700 kept, then host 1200x700 -> 1200x760 (a lane more): the canvas is fitted');
+  } finally { window.innerHeight = winH; }
+});
+
 // Bug it catches (issue 381): on an iPad, lanes' card labels and statuses blank while the column and bay heads stayed.
 // A lanes' rebuild takes every lane's words off the page and only the label step puts them back; that step ran after
 // the WebGL draw, so a draw that threw (three.js on a context Safari lost while the page was in the background) left
