@@ -1085,7 +1085,13 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
-  it, as does `conveyor.sh control rules flakyheld=on|off`.
+  it, as does `conveyor.sh control rules flakyheld=on|off`,
+- `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
+  `rules.docsweeps` reads as off. When it is on, the loop files one docs sweep card for each area of the docs list that
+  has entries and no open docs sweep card, at most one card for each area in 24 hours. When it is off, only
+  `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
+  `conveyor.sh control rules docsweeps=on|off` sets it
+  ([Harm or self-heals](cards.md#harm-or-self-heals)).
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or

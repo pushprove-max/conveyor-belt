@@ -346,7 +346,9 @@ the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals ba
 card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
 with that card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
-list. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
+list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
+off at first and in a record with no such key) decides if the loop files a docs sweep card for each area with open
+entries and no open sweep card, at most one for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
 it lands gives its entries back, and `retry` of it takes them again, or is refused when another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to

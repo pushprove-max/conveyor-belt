@@ -589,11 +589,13 @@ so its review reports a change to what the code does.
 
 The docs list is fixed in the same way, one docs sweep card for each area, so that the docs match what users see. An
 entry of the docs list never expires. On the Board's Self-heals tab, the Docs list shows each area with its entries,
-and "File docs sweep card" opens the batch sheet, which files one card that has the area's entries as its scope. While
-the loop runs, it also files one docs sweep card for an area that has entries and no open docs sweep card, at most one
-card for each area in 24 hours. When that card lands or closes and 24 hours have gone since it was filed, all the open
-entries of the area get a new card. This limit does not apply to "File docs sweep card" on the Board. `conveyor.sh
-release-prep` files no docs sweep
+and "File docs sweep card" opens the batch sheet, which files one card that has the area's entries as its scope.
+`conveyor.sh heals docs <area>` does the same from the command line. While the loop runs with the rule
+`rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`), it also files one docs sweep card for an area that
+has entries and no open docs sweep card, at most one card for each area in 24 hours. When that card lands or closes
+and 24 hours have gone since it was filed, all the open entries of the area get a new card. The rule is off at first:
+then the loop files no docs sweep card, and you file them. The rule and this limit do not apply to "File docs sweep
+card" on the Board or to `conveyor.sh heals docs`. `conveyor.sh release-prep` files no docs sweep
 card: it only shows the number of open entries in each area. A docs sweep card has no bug
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
 

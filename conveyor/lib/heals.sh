@@ -262,18 +262,20 @@ healsholdnow() { # <n>...
   exit "$rc"
 }
 # The loop's docs sweeps (turnask(), lib/run.sh, at each turn while it runs, at most once a minute: HEALSSWEPT, this
-# process's): for each area of the docs list with an open entry, no docs sweep card of that area open
+# process's), only while the control record's rules.docsweeps is true (`control rules docsweeps=on`; false at first
+# and in a record with no such key): for each area of the docs list with an open entry, no docs sweep card of that area open
 # (healssweepopen()) and none filed in the last HEALSSWEEPGAP seconds (healssweptnow()), one docs sweep card
 # (healsbatch() docs) with all the area's open entries, so docs drift is fixed between releases, never all at once by
 # release-prep, and an area gets at most one sweep card a day. An area whose entries all wait for their card (exit 2)
 # files none. Prints what it filed; a card that could not be filed is said on stderr, and a later turn tries again.
-# The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so this limit does not hold it.
+# The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
 declare -gA HEALSENDED=() # the docs sweep cards seen ended (closed, or landed or closed in the card records), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || return 0
   HEALSSWEPT=$SECONDS
+  [ "$(ctl 2>/dev/null | jq -r '.rules.docsweeps' 2>/dev/null)" = true ] || return 0 # the rule is off, or the record cannot be read: no card
   local a out recent
   recent=$(healssweptnow) || { echo "conveyor: the docs list could not be read; no docs sweep card was filed" >&2; return 0; }
   while IFS= read -r a; do
@@ -288,13 +290,17 @@ healssweep() {
 # The areas ("" for no area), as a JSON list, with a docs sweep card filed in the last HEALSSWEEPGAP seconds: the area
 # and time each entry of the docs list keeps of the last sweep card that took it (swept, healsbatch()), so a restart
 # of the loop does not reset the limit, nor does a sweep shut before it lands (healsfree() keeps swept), a sweep issue
-# closed before its pick, or an entry the Board's sweep added from another area. Fails when the list cannot be read,
-# so no card is filed on no answer.
+# closed before its pick, or an entry the Board's sweep added from another area. An entry with no swept that a card
+# with no GitHub issue holds (batched: its id in TACARDS) counts with its own area at that card's time there (when it was filed), so the
+# card stops a second sweep of the area for the day too. The Tests page's cards go to jq as a file, as they grow
+# (healsbatch()). Fails when the list or a TACARDS that is there cannot be read, so no card is filed on no answer.
 healssweptnow() {
-  local now
+  local now tc='{}'
   now=$(clock) || return 1
-  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
-    ($now | sec) as $n | [.[] | objects | .swept | objects | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
+  [ ! -e "$TACARDS" ] || tc=$(jq -c '[.cards[]? | select(.id | type == "string") | {key: .id, value: .time}] | from_entries' "$TACARDS") || return 1
+  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" --slurpfile tc <(printf '%s' "$tc") 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
+    ($now | sec) as $n | $tc[0] as $tc | [.[] | objects | if (.swept | type) == "object" then .swept elif (.batched | type) == "string" then {area, time: $tc[.batched]} else empty end
+      | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
 # issue GitHub does not say is closed, or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or

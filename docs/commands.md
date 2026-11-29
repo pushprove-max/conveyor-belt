@@ -237,8 +237,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   priority in place of the pack's last one. `--title <text>`
   gives it its title. Entry ids after them put only those entries in the card, also entries of other areas; the card
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2.
-- `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way.
-  `release-prep` files one for each area that has entries, before it runs the suite.
+- `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
+  also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
+  (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
   file is held until you release it. The card gets the area of its parent. When the parent has no area label, the

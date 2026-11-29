@@ -18,7 +18,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    and `LONG_PRICES` in `.claude/scripts/dashboard_limit.py`) to match them, with the date you read them in the
    comment above the table. Commit the change on `main`.
 2. On the build machine, run `conveyor.sh release-prep <version>`. First it shows the number of open entries of the
-   docs list in each area. It files no docs sweep card: the loop files those between releases
+   docs list in each area. It files no docs sweep card. Between releases, you file those with
+   `conveyor.sh heals docs <area>`, or the loop files them while the rule `rules.docsweeps` is on
    ([Harm or self-heals](cards.md#harm-or-self-heals)). A model writes a draft of the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their
    titles and text, and the commit subjects. When the project has no release tag yet, the draft lists no changes:

@@ -43,6 +43,7 @@
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project',
+    'rules.docsweeps': 'no row sets it: conveyor.sh control rules docsweeps=on|off turns the loop\'s docs sweep cards on or off',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
