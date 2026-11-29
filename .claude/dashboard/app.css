@@ -923,9 +923,10 @@ strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight
 .rules-menu > summary::-webkit-details-marker { display: none; }
 .rules-menu-acts { position: absolute; right: 0; z-index: 2; display: grid; gap: var(--sp-1); padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .rules-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; }
-/* Pick settings: the row's parts one under another (title, switch, the setting's text, the seats), the three seats side by
-   side in a box each, one under another in a narrow panel. */
-.rules-row[data-rule="pick"] { grid-template-columns: minmax(0, 1fr); align-items: start; }
+/* Pick settings: its label and help on the left as in each row (stacked in a narrow panel, .rules-row), its controls one
+   under another on the right (switch, the setting's text, the seats), the three seats side by side in a box each, one
+   under another in a narrow panel. */
+.rules-row[data-rule="pick"] { align-items: start; }
 .rules-row[data-rule="pick"] .rules-ctl { display: grid; justify-items: start; }
 .rules-row[data-rule="pick"] .rules-ctl > .rules-off { max-width: 80ch; }
 .rules-pick-box { justify-self: stretch; display: grid; gap: var(--sp-2); }

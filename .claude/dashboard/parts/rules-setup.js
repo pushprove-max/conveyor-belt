@@ -354,7 +354,7 @@
   function onbClose(later) {
     OB.open = false;
     OB.box.hidden = true;
-    if (later) { OB.later = true; onbToPanels(); }
+    if (later) { OB.later.add(OB.repo); onbToPanels(); }
   }
   // The first control of the step shown takes the focus.
   function onbFocusStep() {
@@ -498,9 +498,10 @@
   function drawOnboard(ask) {
     if (!S.ctx || !S.d) return;
     if (!OB.box) onbMake();
-    // Another project: the box of the one before is shut (its controls would send to this one), then asked anew.
+    // Another project: the box of the one before is shut (its controls would send to this one), then asked anew. A
+    // project whose setup Later shut stays shut for the visit (OB.later keeps each one).
     if (OB.repo !== S.d.repo) {
-      Object.assign(OB, { repo: S.d.repo, open: false, later: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null });
+      Object.assign(OB, { repo: S.d.repo, open: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null });
       OB.box.hidden = true;
     }
     // On the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
@@ -514,7 +515,7 @@
     open.textContent = setUp ? 'Review' : 'Set up';
     open.setAttribute('aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
     if (OB.open) { OB.box.hidden = false; onbDraw(); return; }
-    if (OB.later || (setUp && !ask)) return;
+    if (OB.later.has(S.d.repo) || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false;
     onbDraw();
   }

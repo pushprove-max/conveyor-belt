@@ -126,12 +126,12 @@
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
-  // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
+  // later (the projects whose setup Later shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
   // out, the rule whose change is out; step, the step shown; act, the control of the
   // box focused last, focused again when a redraw replaced it; from, the project picked under Copy from a project; plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, plain: false };
+  const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
@@ -515,7 +515,7 @@
     OB.line.id = 'onboard-line';
     OB.line.append(h('span', null, 'Conveyor is not set up for this repository yet.'),
       button('Set up', 'btn-primary', 'onboard-open', 'Set up Conveyor for this repository', () => {
-        OB.later = false; drawOnboard(true);
+        OB.later.delete(OB.repo); drawOnboard(true);
         if (OB.open) OB.box.querySelector('.onboard-title').focus({ preventScroll: true });
       }));
     const grid = document.getElementById('grid');

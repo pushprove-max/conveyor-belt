@@ -323,8 +323,8 @@
           since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
           // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
           // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
-          // as parts at the end of each draw (lock, panels/rules.js).
-          copyActs: (...a) => app.copyActs(...a), textParts,
+          // as parts at the end of each draw (lock, panels/rules.js), and a raw text as rows with Copy (Check the box's refusal, parts/rules-suite.js).
+          copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts,
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }
     });

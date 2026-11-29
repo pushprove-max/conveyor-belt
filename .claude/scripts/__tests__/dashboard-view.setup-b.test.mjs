@@ -193,6 +193,62 @@ test('Setup B: Check the box in the setup shows a refused reply as rows, its raw
   assert.ok(!Array.from(box(w).querySelectorAll('p, span')).some((x) => x.textContent.includes(said)), 'the raw reply is in no paragraph or span');
 });
 
+// Bug it catches: the page loaded on 3D View took the Rules part with the overlay's ctx, which had no textRows; Rules
+// opened before the next snapshot kept that ctx, so a refused Check the box threw before it drew the reply or Copy.
+test('Setup B: loaded on 3D View, then Rules, a refused Check the box still shows the reply as rows with Copy', async () => {
+  const w = boot({ tab: 'belt3d' });
+  const d = snap(null);
+  d.panels.rules.data.control.suiteMachine = SSH;
+  deliver(w, d);
+  tabBtn(w, 'rules').click();
+  await settle();
+  for (let i = 0; i < 10 && !box(w).querySelector('[data-rule="suite"]'); i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  const row = box(w).querySelector('[data-rule="suite"]');
+  assert.ok(row, 'the setup asks Release suite runs on');
+  w.reply = { ok: false, status: 502, text: () => Promise.resolve('ssh: connect to host box.example.com port 22: Connection refused') };
+  act(row, 'suite-check').click();
+  await settle(); await settle();
+  const no = box(w).querySelector('[data-rule="suite"] .rules-refused');
+  assert.ok(no, 'the setup shows why the check did not run');
+  assert.deepEqual(Array.from(no.querySelectorAll('.text-row'), (x) => x.textContent), ['ssh: connect to host box.example.com port 22: Connection refused'], 'the reply as a row');
+  assert.ok(no.querySelector('.output-copy'), 'a Copy button for the raw text');
+});
+
+// Bug it catches: a change under Show reset Later, so a switch away and back opened the setup again in the same visit.
+test('Setup B: Set up later stays for the visit after a switch under Show to another project and back', () => {
+  const w = boot({ query: '?tab=rules&project=sample&repo=sample' });
+  const d = snap(null), r = d.panels.rules.data;
+  const other = { ...clone(r), repo: 'widgetshop', control: { ...clone(r.control), onboarded: null } };
+  Object.assign(r, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  deliver(w, d);
+  assert.ok(shown(w), 'sample is not set up: the setup is shown');
+  act(box(w), 'onboard-later').click();
+  assert.ok(!shown(w), 'Later hides the setup');
+  pickProject(w, 'widgetshop');
+  assert.ok(shown(w), 'widgetshop is not set up and Later was not pressed for it: its setup is shown');
+  pickProject(w, 'sample');
+  assert.ok(!shown(w), 'back to sample: Later still hides its setup');
+  assert.equal(line(w).hidden, false, 'back to sample: the line stays, with Set up');
+  act(line(w), 'onboard-open').click();
+  assert.ok(shown(w), 'Set up shows the setup again');
+});
+
+// Bug it catches: the pick row's own rule set one column at every width, so Settings by card group stacked its label
+// above its controls on a desktop and a tablet. jsdom lays nothing out, so the rule is read from app.css: outside any
+// @media or @container block, no rule for the pick row sets the row's columns (the base .rules-row's two stay).
+test('Setup B: app.css keeps the Settings by card group row in two columns on a desktop and a tablet', () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, ''), blocks = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '{') depth += 1;
+    else if (text[i] === '}' && --depth === 0) { blocks.push(text.slice(start, i + 1).trim()); start = i + 1; }
+  }
+  const own = blocks.filter((b) => !b.startsWith('@') && /^\.rules-row\[data-rule="pick"\]\s*\{/.test(b));
+  assert.ok(own.length > 0, 'app.css has the pick row\'s own rule');
+  assert.deepEqual(own.filter((x) => /grid-template-columns/.test(x)), [], 'no top-level pick-row rule sets its columns');
+});
+
 // Bug it catches: a change under Show from a project set up to one that is not drew the setup and its line, but left
 // the Rules tab's mark blank until another event drew the tabs.
 test('Setup B: a change under Show to a project not set up marks the Rules tab', () => {
