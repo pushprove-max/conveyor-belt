@@ -18,9 +18,10 @@ Usage: state.py <state folder> <command> ...
   append <table>            the lines on stdin, appended to the file and the table. The caller holds the file's lock,
                             as before. Exit 1 only when the file could not be written; a database that could not
                             take them takes them from the file at its next call.
-  rewrite <table>           the file holds the lines on stdin alone, rewritten in place (a lock held on the file
+  rewrite <table> [sync]    the file holds the lines on stdin alone, rewritten in place (a lock held on the file
                             itself finds the same file), and the table is made from it anew. The caller holds the
-                            file's lock. Exit 1 when the file could not be written whole.
+                            file's lock. Exit 1 when the file could not be written whole. With sync, the file and its
+                            folder are on disk before it returns, and exit 3 when that sync failed.
   keep <table> <over> <n>   when the table holds more than <over> lines, the file and the table keep the last <n>
   vacuum                    the database file made anew at its size now (after the archive run's rewrite)
   ask [-o <file>] <question> [<arg>...] [-- [-o <file>] <question> ...]
@@ -49,6 +50,7 @@ Questions (cards is the card records, retried the lines `retry` took out of them
   limit <account>           the readings of the last 4000 lines with a percent and a time, of that account ("" the
                             default login's)
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -163,6 +165,37 @@ def opened(folder, tables):
                     pass
 
 
+def flushed(fd):
+    """fd's data written by the drive, not only handed to it. On macOS os.fsync leaves it in the drive's own cache, which
+    a power cut loses; F_FULLFSYNC asks the drive to write that cache. Where F_FULLFSYNC is there, its error is the
+    sync's error (OSError), never an os.fsync after it: a drive or file system that refuses it may still hold the data
+    in its cache, so an os.fsync that then succeeds proves nothing. Where it is not there (Linux), os.fsync writes the
+    drive's cache. Bugs: on macOS, a synced line of the retried file could be lost in a power cut after the records'
+    rewrite reached the drive, and a split's plan was in neither file; then a refused F_FULLFSYNC fell back to os.fsync
+    and `retry` took the plan out of the records on that sync alone."""
+    full = getattr(fcntl, "F_FULLFSYNC", None)
+    if full is None:
+        os.fsync(fd)
+    else:
+        fcntl.fcntl(fd, full)
+
+
+def ondisk(f, folder, path):
+    """Whether the open file f, then its folder, could be written to disk (flushed()); a failure is said on stderr."""
+    f.flush()
+    try:
+        flushed(f.fileno())
+        d = os.open(folder, os.O_RDONLY)
+        try:
+            flushed(d)
+        finally:
+            os.close(d)
+    except OSError as e:
+        print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
+        return False
+    return True
+
+
 def append(folder, t, durable=False):
     data = sys.stdin.buffer.read()
     if not data:
@@ -191,17 +224,7 @@ def append(folder, t, durable=False):
             # it. Bug: a retry synced the new retried file alone, and a power cut that kept the records' rewrite lost
             # the split's plan from both files.
             if durable:
-                f.flush()
-                try:
-                    os.fsync(f.fileno())
-                    d = os.open(folder, os.O_RDONLY)
-                    try:
-                        os.fsync(d)
-                    finally:
-                        os.close(d)
-                except OSError as e:
-                    print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
-                    synced = False
+                synced = ondisk(f, folder, path)
     except OSError as e:
         print(f"state.py: cannot write {path}: {e}", file=sys.stderr)
         if db:
@@ -216,9 +239,12 @@ def append(folder, t, durable=False):
     return 0 if synced else 3
 
 
-def rewrite(folder, t, data):
+def rewrite(folder, t, data, durable=False):
     """The file of t holds data (whole lines) alone, written in place (a lock held on the file itself must find the
-    same file), and the table is made from it anew. Exit 1 when the file could not be written whole."""
+    same file), and the table is made from it anew. Exit 1 when the file could not be written whole. With durable, the
+    file is on disk after its truncation (ondisk()), and exit 3 when that sync failed: a retry's rollback of the retried
+    file (moveout(), lib/issues.sh) that a power cut lost would keep the moved lines there, and review-retry would see
+    the blocked card as given back. Bug: the rollback's truncation was left in the page cache."""
     if data and not data.endswith(b"\n"):
         data += b"\n"
     db = None
@@ -226,11 +252,13 @@ def rewrite(folder, t, data):
         db = opened(folder, [])
     except (sqlite3.Error, OSError) as e:
         print(f"state.py: the database could not be read ({e}); the file alone is rewritten", file=sys.stderr)
-    path = os.path.join(folder, TABLES[t])
+    path, synced = os.path.join(folder, TABLES[t]), True
     try:
         with open(path, "r+b" if os.path.exists(path) else "wb") as f:
             f.write(data)
             f.truncate()
+            if durable:
+                synced = ondisk(f, folder, path)
     except OSError as e:
         print(f"state.py: cannot write {path} whole: {e}", file=sys.stderr)
         if db:
@@ -243,7 +271,7 @@ def rewrite(folder, t, data):
             db.commit()
         except sqlite3.Error as e:
             print(f"state.py: the database did not take the file ({e}); it takes it from the file next", file=sys.stderr)
-    return 0
+    return 0 if synced else 3
 
 
 def keep(folder, t, over, n):
@@ -404,8 +432,8 @@ def main(argv):
     folder, cmd = argv[1], argv[2]
     if cmd == "append" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
         return append(folder, argv[3], argv[4:] == ["sync"])
-    if cmd == "rewrite" and len(argv) == 4 and argv[3] in TABLES:
-        return rewrite(folder, argv[3], sys.stdin.buffer.read())
+    if cmd == "rewrite" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
+        return rewrite(folder, argv[3], sys.stdin.buffer.read(), argv[4:] == ["sync"])
     if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
         return keep(folder, argv[3], int(argv[4]), int(argv[5]))
     if cmd == "vacuum" and len(argv) == 3:
