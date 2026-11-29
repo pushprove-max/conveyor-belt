@@ -157,7 +157,19 @@ t_benefithold() {
 # (#17), or a leading space and a double space inside the line (#19); when the owner adds a line under the
 # collaborator's line in the opened text and then takes out only their own (#18); when the owner quotes the
 # collaborator's line as `> Benefit approved: ...` (#22), or fixes a typo in the words of the collaborator's approval
-# line with no new line (#23). And the owner's line does not
+# line with no new line (#23), also when the same save trims a leading space from the collaborator's other approval
+# line (#24: the space fix raised the count of approval lines that let the typo fix through), or the same save trims
+# the leading space of that line itself, so the line before was no approval line (#27). And the owner's line
+# does not lose its yes when the owner puts a new date in place of the date of their only approval line (#25), nor
+# does the read of every open issue fail on a later owner save after that (#26: a typo fix of the title line); two
+# new lines the owner puts in place of a collaborator's line give a yes (#28), as does one in place of a
+# collaborator's `Benefit: No live case known.` (#30), and taking out one of two copies the owner and the account gh
+# is signed in as each added leaves the other its yes (#31); a fix of two typos in one save, one of them in the word
+# `Benefit` of a line that so was no approval line before, gives no yes (#29), nor does a fix of a typo in a line
+# whose first two words a collaborator wrote as one (#34); an approval line the owner puts in place of a
+# collaborator's `Benefit not approved:` line gives a yes, as a word taken out is no typo fix (#32), and a new line
+# the owner adds in the save that fixes a collaborator's line keeps its yes when the owner takes the fixed line out
+# (#33). And the owner's line does not
 # release the issue: when it takes the place of a collaborator's note that only names the approval (#20), or when the
 # owner takes out the collaborator's line and keeps their own (#21); the line of
 # the account gh is signed in
@@ -202,6 +214,27 @@ t_benefitowner() {
      {number: 22, held: true, author: "c", edits: [v("c"; $b), v("o"; "\($b)\n\n> Benefit approved: 2026-11-27\n\nThat line is not my yes.")],
       body: "\($b)\n\n> Benefit approved: 2026-11-27\n\nThat line is not my yes."},
      {number: 23, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 24, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27\n Benefit approved: 2026-11-28"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"},
+     {number: 25, held: false, author: "o", edits: [v("o"; $b), v("o"; "\($a)\n\nBenefit approved: 2026-11-28")], body: "\($a)\n\nBenefit approved: 2026-11-28"},
+     {number: 26, held: false, author: "o", edits: [v("o"; $b), v("o"; "\($a)\n\nBenefit approved: 2026-11-28"), v("o"; "Speed up teh cache.\n\nNot measured.\n\nBenefit approved: 2026-11-28")],
+      body: "Speed up teh cache.\n\nNot measured.\n\nBenefit approved: 2026-11-28"},
+     {number: 27, held: true, author: "c", edits: [v("c"; "\($a)\n\n Benefit approved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 28, held: false, author: "c", edits: [v("c"; $b), v("o"; "\($a)\n\nBenefit approved: 2026-11-28\nBenefit approved: 2026-11-29")],
+      body: "\($a)\n\nBenefit approved: 2026-11-28\nBenefit approved: 2026-11-29"},
+     {number: 29, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27\nBenfeit approved: 2026-11-28"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"},
+     {number: 30, held: false, author: "c", edits: [v("c"; "\($a)\nBenefit: No live case known."), v("o"; "\($a)\nBenefit approved: 2026-11-28")],
+      body: "\($a)\nBenefit approved: 2026-11-28"},
+     {number: 31, held: false, author: "c", edits: [v("c"; $a), v("o"; $b), v("m"; "\($b)\nBenefit approved: 2026-11-27"), v("o"; $b)]},
+     {number: 32, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit not approved: 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: 2026-11-27"},
+     {number: 33, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: Production measurements confirm the gain."),
+      v("o"; "\($a)\n\nBenefit approved: Production measurements confirm the gain.")], body: "\($a)\n\nBenefit approved: Production measurements confirm the gain."},
+     {number: 34, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefitapproved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
       body: "\($a)\n\nBenefit approved: owner, 2026-11-27"}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"

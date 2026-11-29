@@ -105,7 +105,11 @@ skipped by the rule `no live benefit`, a rule of Conveyor's own: you cannot queu
 Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the repository's owner, or with the
 GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
 line releases the issue only when one of these two accounts added it. A line that another person added does not
-release the issue, also when the owner saves the text later. If another person edits the text after the line is
+release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
+new line counts as a correction of a line that another person wrote when each word differs by at most one letter
+or digit, or by two letters that changed places. A word that is added or removed makes a new line, so a
+`Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
+edits the text after the line is
 added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
 release it again, one of these two accounts adds a new `Benefit approved:` line. The old line can stay. If the edit history is not
 complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
