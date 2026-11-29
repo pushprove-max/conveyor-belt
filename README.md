@@ -79,7 +79,7 @@ change. At the last review, only a `harm` finding in the change stops the card. 
 becomes a follow-up card at once. A finding of another kind outside the change, in a follow-up card, or still open at
 the last review goes to the self-heals list, or to the docs list for `docs drift`. On the Board, you file one card for
 an area, and that card fixes all of the area's entries. While the loop runs, it files one docs sweep card for each
-area of the docs list that has entries and no open docs sweep card
+area of the docs list that has entries and no open docs sweep card, at most one card for each area in 24 hours
 ([Harm or self-heals](docs/cards.md#harm-or-self-heals)).
 
 ## The Board

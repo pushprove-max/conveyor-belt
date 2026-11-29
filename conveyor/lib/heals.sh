@@ -131,7 +131,10 @@ healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <t
         && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: the $kind card was not filed: ${out:0:400}" >&2; exit 1; }
       [ -z "$held" ] || hold+=("$num"); [ -z "$queued" ] || queue+=("$num")
     fi
-    jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --arg b "$num" 'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) else . end' "$lf" > "$lf.new" \
+    # A docs sweep's entries also keep the sweep's area and time (swept), which healssweptnow() reads: a shut card's
+    # give-back (healsfree()) and a closed issue leave it, and an entry added from another area keeps the card's area.
+    jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
+      'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | if $sw == "" then . else .swept = {area: $a, time: $sw} end else . end' "$lf" > "$lf.new" \
       && mv -f "$lf.new" "$lf" || { rm -f "$lf.new"; echo "conveyor: the $kind card $num is filed, but the list could not mark its entries" >&2; exit 1; }
     echo "conveyor: filed $num with $k finding$([ "$k" = 1 ] || echo s) of ${a:-no area}$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")" ) 9>>"$lf.lock"
   rc=$?; [ -z "$tl" ] || exec {tl}>&-
@@ -259,23 +262,39 @@ healsholdnow() { # <n>...
   exit "$rc"
 }
 # The loop's docs sweeps (turnask(), lib/run.sh, at each turn while it runs, at most once a minute: HEALSSWEPT, this
-# process's): for each area of the docs list with an open entry and no docs sweep card of that area open
-# (healssweepopen()), one docs sweep card (healsbatch() docs), so docs drift is fixed between releases, never all at
-# once by release-prep. An area whose entries all wait for their card (exit 2) files none. Prints what it filed; a card
-# that could not be filed is said on stderr, and a later turn tries again.
+# process's): for each area of the docs list with an open entry, no docs sweep card of that area open
+# (healssweepopen()) and none filed in the last HEALSSWEEPGAP seconds (healssweptnow()), one docs sweep card
+# (healsbatch() docs) with all the area's open entries, so docs drift is fixed between releases, never all at once by
+# release-prep, and an area gets at most one sweep card a day. An area whose entries all wait for their card (exit 2)
+# files none. Prints what it filed; a card that could not be filed is said on stderr, and a later turn tries again.
+# The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so this limit does not hold it.
 HEALSSWEPT=-1000000
+HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
 declare -gA HEALSENDED=() # the docs sweep cards seen ended (closed, or landed or closed in the card records), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || return 0
   HEALSSWEPT=$SECONDS
-  local a out
+  local a out recent
+  recent=$(healssweptnow) || { echo "conveyor: the docs list could not be read; no docs sweep card was filed" >&2; return 0; }
   while IFS= read -r a; do
+    ! jq -e --arg a "$a" 'any(.[]; . == $a)' <<<"$recent" >/dev/null || continue
     ! healssweepopen "$a" || continue
     out=$(healsbatch "${a:--}" docs 2>&1); case $? in
       0) printf '%s\n' "$out" ;; 2) ;;
       *) echo "conveyor: no docs sweep card of ${a:-no area} was filed: ${out:0:400}" >&2 ;; esac
   done < <(jq -r 'objects | select(.batched == null) | .area // ""' "$DOCSDRIFT" 2>/dev/null | sort -u)
   return 0
+}
+# The areas ("" for no area), as a JSON list, with a docs sweep card filed in the last HEALSSWEEPGAP seconds: the area
+# and time each entry of the docs list keeps of the last sweep card that took it (swept, healsbatch()), so a restart
+# of the loop does not reset the limit, nor does a sweep shut before it lands (healsfree() keeps swept), a sweep issue
+# closed before its pick, or an entry the Board's sweep added from another area. Fails when the list cannot be read,
+# so no card is filed on no answer.
+healssweptnow() {
+  local now
+  now=$(clock) || return 1
+  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
+    ($now | sec) as $n | [.[] | objects | .swept | objects | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
 # issue GitHub does not say is closed, or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or

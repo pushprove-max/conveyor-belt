@@ -256,10 +256,12 @@ t_kindsrelease() {
 # The loop's turn (turnask(), called whole, as t_healsexpireturn calls it) must file one docs sweep card for each area
 # with an open entry, each with its own area's entry alone and no bug label; must file no second card of an area
 # while that area's card is open (here queued, not picked), so the same text is not swept twice at once; and once that
-# card has landed, must file the next one for the area's new entry, so the open check is not "never again".
+# card has landed and a day has gone since it was filed, must file the next one with all the area's new entries, so
+# the open check is not "never again".
 kturn() { fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
     turnask >/dev/null 2>&1'; }
 kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
+kage() { jq -c --argjson s "$1" 'if .swept then .swept.time = (now - $s | todate) else . end' "$ST/docsdrift.jsonl" > "$STUB/docs.new" && mv "$STUB/docs.new" "$ST/docsdrift.jsonl"; } # <seconds>: each sweep the docs list keeps was filed that long ago
 t_kindssweep() {
   local b='- [P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9' e='- [P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3' c
   judging '[]'
@@ -275,22 +277,30 @@ t_kindssweep() {
   [ "$(kdocs '[.id, .batched] | tojson' | jq -cs .)" = "$(jq -c '[.cards[].id] as $c | [["d00000000000a", $c[0]], ["d00000000000b", $c[1]]]' "$ST/testactions/cards.json")" ] \
     || fail "the docs list does not mark each entry with its docs sweep card: $(cat "$ST/docsdrift.jsonl")"
   jq -cn '{id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  kage 90000 # past the day's limit, so only the open check can hold this turn back
   kturn
   [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = null ] \
     || fail "a turn filed a second docs sweep card of area:board while its first one is queued: $(kswept) $(cat "$ST/docsdrift.jsonl")"
   c=$(jq -r '.cards[0].id' "$ST/testactions/cards.json")
   jq --arg c "$c" '.cards[0].card = $c' "$ST/testactions/cards.json" > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/testactions/cards.json"
   landed 0 | jq -c --arg c "$c" '.card = $c' >> "$ST/cards.jsonl"
+  # Bug (issue 1878): the next sweep was filed as soon as the last one ended, 7 cards in an hour; at most one a day.
+  jq -cn '{id: "d00000000000e", time: "2026-11-23T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:6 one more word. Proof: docs/board.md:6", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  kage 7200
   kturn
-  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine","Docs sweep: 1 finding of area:board"]' ] \
-    && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = "$(jq -r '.cards[2].id' "$ST/testactions/cards.json")" ] \
-    || fail "a turn after area:board's docs sweep card $c landed did not file one for the area's new entry: $(kswept) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
+  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] && [ "$(kdocs 'select(.batched == null) | .id' | sort | tr '\n' ' ')" = 'd00000000000d d00000000000e ' ] \
+    || fail "a turn filed a docs sweep card of area:board 2 hours after its last one $c was filed: $(kswept) $(cat "$ST/docsdrift.jsonl")"
+  kage 90000
+  kturn
+  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine","Docs sweep: 2 findings of area:board"]' ] \
+    && [ "$(kdocs 'select(.id == "d00000000000d" or .id == "d00000000000e") | .batched' | sort -u)" = "$(jq -r '.cards[2].id' "$ST/testactions/cards.json")" ] \
+    || fail "a turn 25 hours after area:board's docs sweep card $c was filed, once it landed, did not file one with both the area's open entries: $(kswept) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
 }
 # Bug (issue 1870): the same for a docs sweep card that is a GitHub issue (#41): a turn filed a second issue of the
 # area while #41 was open, or, once GitHub says #41 is closed, filed none for the area's new entry.
 t_kindssweepissue() {
   judging '[]'
-  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41},
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: "2026-11-21T00:00:00Z"}},
     {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   kturn
   [ ! -s "$STUB/filed" ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = null ] && grep -qx 41 "$STUB/closed-viewed" \
@@ -299,6 +309,34 @@ t_kindssweepissue() {
   kturn
   [ "$(jq -r .title "$STUB/filed")" = 'Docs sweep: 1 finding of area:board' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = 100101 ] \
     || fail "a turn after the sweep #41 closed did not file #100101 for area:board's new entry: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug (issue 1878): the day between an area's docs sweeps was not kept past the loop's process. Each kturn is a new
+# shell, as a restarted loop is, so only the docs list can hold the turn back: here the Board's area:board sweep #41,
+# filed 2 hours ago with an area:engine entry added from another area, and closed on GitHub before any pick, so no
+# card record names it. area:board gets no loop sweep, area:engine gets its own, and the Board's sweep (heals docs) is
+# the owner's own action and still files one for area:board in that day.
+t_kindssweepday() {
+  judging '[]'
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:4 a held word. Proof: docs/cards.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: (now - 7200 | todate)}},
+    {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"},
+    {id: "d00000000000e", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:5 a new word. Proof: docs/cards.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
+  echo '[{"number": 41}]' > "$STUB/closed-issues.json"
+  kturn
+  [ "$(jq -r .title "$STUB/filed" 2>&1)" = 'Docs sweep: 1 finding of area:engine' ] && [ "$(kdocs '[.id, .batched] | tojson' | tr '\n' ' ')" = '["d00000000000c",41] ["d00000000000d",null] ["d00000000000e",100101] ' ] \
+    || fail "a new loop's turn, 2 hours after area:board's sweep #41 (closed, never picked, with an area:engine entry), did not file area:engine's sweep alone: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
+  out=$(loop heals docs area:board 2>&1) && [ "$(jq -r .title "$STUB/filed" | tail -n 1)" = 'Docs sweep: 1 finding of area:board' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = 100102 ] \
+    || fail "heals docs area:board did not file #100102 within the day after the sweep #41: $out $(cat "$ST/docsdrift.jsonl")"
+}
+# Bug (issue 1878): a docs sweep shut before it lands (shut() gives its entries back: healsfree()) let the next turn
+# file another sweep of the area at once: the give-back took the only mark of when the sweep was filed.
+t_kindssweepfreed() {
+  judging '[]'
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: (now - 7200 | todate)}}' > "$ST/docsdrift.jsonl"
+  fx_in 'healsfree "" 41'; [ "$RC" = 0 ] || fail "healsfree \"\" 41 failed: $(cat "$T/$CASE/run.out")"
+  [ "$(kdocs '[.batched, .freed] | tojson')" = '[null,[41]]' ] || fail "healsfree did not give back the entry of #41: $(cat "$ST/docsdrift.jsonl")"
+  kturn
+  [ ! -s "$STUB/filed" ] && [ "$(kdocs '.batched')" = null ] \
+    || fail "a turn filed a docs sweep of area:board 2 hours after its sweep #41, shut before it landed: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Bugs (issue 1563): a docs sweep card shut before it lands keeps its entries, so the Board and every later docs
