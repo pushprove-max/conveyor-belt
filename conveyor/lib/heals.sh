@@ -695,11 +695,13 @@ healsexpiry() {
   # list locked by another writer (healsbatch() holds it across its GitHub calls) is left to the next turn: the loop never waits on it.
   ( flock -n 9 || exit 0
     days=$(ctl 2>/dev/null | jq -r '.rules.healsdays // empty') && [ -n "$days" ] && t=$(clock) || exit 1
-    q='def lastat: try ((.seen // .time) | fromdateiso8601) catch null; def open: type == "object" and .batched == null;'
-    jq -c --arg t "$t" --argjson days "$days" "$q"'select(open and lastat != null and lastat + $days * 86400 <= ($t | fromdateiso8601))
+    # An entry of effect harm is a real bug: it never expires, however long nobody sees it.
+    q='def lastat: try ((.seen // .time) | fromdateiso8601) catch null; def open: type == "object" and .batched == null;
+      def expires: open and .effect != "harm" and lastat != null and lastat + $days * 86400 <= ($t | fromdateiso8601);'
+    jq -c --arg t "$t" --argjson days "$days" "$q"'select(expires)
       | . + {dropped: {time: $t, why: "expired"}} | if .expired.why == "harm" then . else del(.expired) end' "$f" > "$f.drop" \
       && jq -c --arg t "$t" --argjson days "$days" "$q"'if open and lastat == null then .seen = $t
-        elif open and lastat + $days * 86400 <= ($t | fromdateiso8601) then empty else . end' "$f" > "$f.new" \
+        elif expires then empty else . end' "$f" > "$f.new" \
       && { [ ! -s "$f.drop" ] || cat "$f.drop" >> "$HEALSDROPPED"; } && { cmp -s "$f" "$f.new" || mv -f "$f.new" "$f"; }
     rc=$?; rm -f "$f.new" "$f.drop"; exit $rc ) 9>>"$f.lock"
 }

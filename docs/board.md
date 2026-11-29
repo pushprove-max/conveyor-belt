@@ -1704,7 +1704,8 @@ does not build them one by one. A batch card fixes the entries of an area togeth
 the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Under them,
+  days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of
+  kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
   has not run yet. The page shows this line also when the lists are empty.

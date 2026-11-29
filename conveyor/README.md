@@ -368,7 +368,7 @@ When the judge fails, the review stays as the reviewer wrote it, and its finding
 `healssort.jsonl` of the state folder logs a sort. That file logs each run with each item, its kind and the judge's
 reason. A sort that cannot read the open issues logs nothing, so the loop tries again.
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
-(`conveyor.sh control rules healsdays=<1-3650>`). A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
+(`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
 

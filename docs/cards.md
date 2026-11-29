@@ -646,7 +646,7 @@ them. A later review that rules an entry of a batch card `harm` files no second 
 When the sort moves findings of an audit issue to the self-heals list or the docs list, the issue's body still names them. The card of that issue
 is told that they are out of its scope, also after they expire (below).
 An entry that no batch card holds and that nobody fixes or sees again leaves the self-heals list after the days of the rule
-`healsdays` (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](configuration.md#self-heals-expiry)). A finding is seen again when the judge rules the same
+`healsdays` (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](configuration.md#self-heals-expiry)). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same
 finding on a later card (its Proof aside), or rules it `harm` because its Proof names the logs: that starts the days over, and
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
