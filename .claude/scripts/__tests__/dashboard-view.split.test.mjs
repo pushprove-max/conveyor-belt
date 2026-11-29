@@ -98,4 +98,7 @@ test('Health: the split check row gives kept and would-split cards with their fi
   const dd = panel(w, 'health').querySelector('dt[data-check="Split check"]').nextElementSibling;
   assert.match(dd.textContent, /11 checked/);
   assert.match(dd.textContent, /kept 8 \(first-review GO 88%, 0\.25 fix rounds\); would split 2 \(first-review GO 50%, 1\.50 fix rounds\); split into slices 1/);
+  // Bug this guards: its GO rate counts a NO-GO the judge accepted no finding of as a pass (as Metrics does), with no tip to say so.
+  assert.equal(dd.previousElementSibling.title, 'A first review counts as a pass when the judge accepted none of its findings.',
+    `the Split check row's tip, split ${JSON.stringify(d.panels.health.data.records[0].split)}`);
 });

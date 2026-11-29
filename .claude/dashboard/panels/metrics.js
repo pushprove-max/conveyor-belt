@@ -72,6 +72,8 @@
       const left = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} not priced, left out)` : '');
       // Tokens are those of the steps whose usage was read: one whose usage was not is counted out, never as 0.
       const unreadOut = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} with usage not read, left out)` : '');
+      // The tip of the first-review rate (firstReviewPass reads firstReviewOwn, conveyor/jq/metrics.jq).
+      const FIRST_TIP = 'A first review counts as a pass when the judge accepted none of its findings.';
       const blocks = (t) => {
         const e = Object.entries((t && t.blocks) || {});
         return e.length ? e.map(([k, n]) => `${n} ${k}`).join(', ') : 'none';
@@ -84,7 +86,7 @@
         ['Cards ended', (t) => (t ? `${t.cards} (${t.landed} landed, ${t.blocked} blocked)` : NONE)],
         ['Lead time (opened to landed)', (t) => spread(t && t.leadSec)],
         ['Cycle time (picked to landed)', (t) => spread(t && t.cycleSec)],
-        ['Passed first review', (t) => pct(t && t.firstReviewPass)],
+        ['Passed first review', (t) => pct(t && t.firstReviewPass), FIRST_TIP],
         ['Findings per card', (t) => (t && num(t.findingsPerCard) ? String(t.findingsPerCard) : NONE)],
         ['Follow-up rate', (t) => pct(t && t.followupRate)],
         ['Block rate', (t) => (t && num(t.blockRate) ? `${pct(t.blockRate)}: ${blocks(t)}` : NONE)],
@@ -168,8 +170,8 @@
             spark(col('landed'), 'Landed', String), change(w.landed, p.landed, 'up', String)),
           tile('cycle', 'Card picked to landed (median)', cyc ? ctx.dur(cyc.p50) : null, cyc ? `90th: ${ctx.dur(cyc.p90)}` : null,
             spark(col('cycleSec'), 'Cycle time', ctx.dur), change(cyc && cyc.p50, p.cycleSec && p.cycleSec.p50, 'down', ctx.dur)),
-          tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
-            spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)),
+          Object.assign(tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
+            spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)), { title: FIRST_TIP }),
           // An estimate is no exact cost either: it has `~`, and no change is drawn from it (as the days' perLandedUsd).
           tile('cost', 'Cost per landed card', usd ? ctx.money(usd.usd, usd.estimate > 0) : null, usd && usd.leftOut > 0 ? left(usd.leftOut).trim() : null,
             spark(col('perLandedUsd'), 'Cost per landed card', ctx.money), change(usd && !(usd.leftOut > 0) && !(usd.estimate > 0) ? usd.usd : null,
@@ -284,10 +286,12 @@
         head.append(h('th', null, ''), h('th', null, 'Today'), h('th', null, 'Last 7 days'));
         const thead = h('thead'); thead.append(head);
         const body = h('tbody');
-        ROWS.forEach(([label, f]) => {
+        ROWS.forEach(([label, f, tip]) => {
           const tr = h('tr');
           const a = f(r.today), b = f(r.week);
-          tr.append(h('th', null, label), h('td', a === NONE ? 'unknown' : null, a), h('td', b === NONE ? 'unknown' : null, b));
+          const th = h('th', null, label);
+          if (tip) th.title = tip;
+          tr.append(th, h('td', a === NONE ? 'unknown' : null, a), h('td', b === NONE ? 'unknown' : null, b));
           body.append(tr);
         });
         t.append(thead, body);

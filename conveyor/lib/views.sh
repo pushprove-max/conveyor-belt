@@ -399,11 +399,13 @@ UNTIMED='def untimed: [.[] | select(.step == "test" and (.result | IN("pass", "f
 # split (on the records and the retried lines): the cards the rule Split large issues checked (a split line, while it
 # was shadow or on), for the Health view: kept (result kept) and wouldSplit (result split, built whole: in shadow, or
 # slices that could not be filed), each {cards, reviewed (with a first review that said GO or NO-GO), go (that first
-# review said GO), fixes (the fix lines of the reviewed ones)}, and split: the issues split into slices and not built
+# review said GO, or NO-GO with none of its findings accepted by the judge: ownverdict() of jq/metrics.jq, loaded here,
+# on a review line's accepted, HEALTHLINE), fixes (the fix lines of the reviewed ones)}, and split: the issues split into slices and not built
 # (On). null when no card was checked.
-SPLITM='def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
+SPLITM=$(<"$HERE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
     | {r: (map(select(.step == "split")) | last | .result), built: any(.step == "worktree"),
-       first: (map(select(.step == "review" and (.result | IN("GO", "NO-GO")))) | first | .result), fixes: (map(select(.step == "fix")) | length)}]
+       first: (map(select(.step == "review" and (.result | IN("GO", "NO-GO")))) | first
+         | .accepted as $a | .result | ownverdict($a)), fixes: (map(select(.step == "fix")) | length)}]
   | def m: {cards: length, reviewed: (map(select(.first != null)) | length), go: (map(select(.first == "GO")) | length), fixes: (map(select(.first != null) | .fixes) | add // 0)};
     if . == [] then null else {kept: (map(select(.r == "kept")) | m), wouldSplit: (map(select(.r == "split" and .built)) | m),
       split: (map(select(.r == "split" and (.built | not))) | length)} end;'
@@ -412,7 +414,7 @@ SPLITM='def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split
 # were most of the bytes it read. A test line's times only as whether they are an object (untimed).
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
-    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "start" and .replaces then {replaces} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
+    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's

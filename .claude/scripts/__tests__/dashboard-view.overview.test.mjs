@@ -59,6 +59,18 @@ test('metrics: headline tiles, each with its sparkline and its change on the 7 d
   assert.match(tileOf(w, 'cycle').textContent, /90th: 36 min/);
 });
 
+// Bug caught: the first-review rate counts a NO-GO whose findings the judge accepted none of as a pass
+// (conveyor/jq/metrics.jq firstReviewOwn), and nothing on the Board said so, on the tile or in All numbers.
+test('metrics: Passed first review says, as its tip, that a review the judge accepted no finding of passes', () => {
+  const w = boot();
+  deliver(w, full());
+  const tip = 'A first review counts as a pass when the judge accepted none of its findings.';
+  assert.equal(tileOf(w, 'go').title, tip);
+  const row = Array.from(panel(w, 'metrics').querySelectorAll('details.metrics-all th')).find((th) => th.textContent === 'Passed first review');
+  assert.ok(row, 'All numbers has its Passed first review row');
+  assert.equal(row.title, tip);
+});
+
 test('metrics: a cost with unpriced steps in either period shows no change, so a partial cost never reads as cheaper', () => {
   const w = boot();
   [[{ usd: 0, leftOut: 1 }, { usd: 5, leftOut: 0 }], [{ usd: 4.5, leftOut: 0 }, { usd: 5, leftOut: 2 }]].forEach(([week, prev], i) => {

@@ -89,6 +89,10 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
+  - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
+    a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
+    declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
+    Split check row of Health counts its first-review GO rate the same way.
   - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats

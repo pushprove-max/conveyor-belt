@@ -5,6 +5,11 @@
     def r3: if . == null then null else . * 1000 | round / 1000 end;
     def share(f): if length == 0 then null else (map(select(f)) | length) / length | r3 end;
     def pos($a; $x): $a | bsearch($x) | if . < 0 then -1 - . else . end;
+    # A first review's verdict (.) on the card's own change, given $accepted, how many of its findings the judge accepted:
+    # a NO-GO whose judge accepted none (each declined or outside) is GO, one with one or more stays NO-GO; with no count
+    # ($accepted not a number: no judge, or one that failed or is off), the verdict. The one reader of this rule:
+    # firstReviewOwn below and Health's split rate (SPLITM, lib/views.sh, which loads this file) call it.
+    def ownverdict($accepted): if . == "NO-GO" and ($accepted | type) == "number" then (if $accepted == 0 then "GO" else "NO-GO" end) else . end;
     # The class a blocked line names (block()'s BLOCKCLASS: "proof check" for a check that proves the change, whose
     # reason starts as a failed session's does; api error, stall or timeout for a failed build session, lib/push.sh
     # failclass()) comes first; else the class is read from the reason.
@@ -45,6 +50,10 @@
          runSec: ([(($c.x.endAt | if . == null then $now else fromdate end) - $pk), 0] | max),
          fixes: ([$log[] | select(.step == "fix")] | length), testRuns: ([$log[] | select(.step == "test" and .result != "skipped")] | length),
          reviews: ($rv | length), firstReview: ($rv[0].result // null),
+         # firstReviewOwn: the first review's verdict on the card's own change (ownverdict), from the count of findings the
+         # log's judge accepted (jq/rows.jq logline), none when it did not rule (ran false: no judge, failed or off).
+         firstReviewOwn: (($rv[0].result // null) | ownverdict([$log[] | select(.step == "review" and (.result | IN("fail", "stopped") | not))][0].judge
+           | if type == "object" and .ran == true then .accepted else null end)),
          findings: (if ($rv | length) == 0 or any($rv[]; .counts == null) then null
            else reduce $rv[].counts as $k ({P0: 0, P1: 0, P2: 0, P3: 0}; with_entries(.value += $k[.key])) end),
          rebuilds: ([$log[] | select(.step == "rebase")] | length), retries: ($before | length),
@@ -84,7 +93,7 @@
       | def tok: (.tokens.claude // 0) + (.tokens.codex // 0);
       {cards: ($cs | length), landed: ($l | length), blocked: ($b | length),
        leadSec: ([$l[].metrics.leadSec | numbers] | spread), cycleSec: ([$l[].metrics.cycleSec | numbers] | spread),
-       firstReviewPass: ([$cs[].metrics.firstReview | strings] | share(. == "GO")),
+       firstReviewPass: ([$cs[].metrics.firstReviewOwn | strings] | share(. == "GO")),
        findingsPerCard: ([$cs[].metrics.findings | objects | add] | if length == 0 then null else add / length | r3 end),
        followupRate: ($l | share(.metrics.followups > 0)), blockRate: ($cs | share(.step == "blocked")),
        blocks: ($b | group_by(.metrics.blockClass) | map({key: .[0].metrics.blockClass, value: length}) | from_entries),

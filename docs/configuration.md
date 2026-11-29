@@ -556,7 +556,8 @@ already took one of them. Conveyor also blocks a card when a slice of its split 
 confirm that it closed the slices filed before it.
 
 The Health panel shows the cards that Conveyor checked while the rule was Shadow or On: how many it kept and how many
-would split, and the first-review GO rate and the fix rounds of each group.
+would split, and the first-review GO rate and the fix rounds of each group. A first review whose findings the judge
+all declined or found outside the card's change counts as a GO.
 
 ### A change that grows while it is built
 
