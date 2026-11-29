@@ -200,16 +200,16 @@ failline() { # <worktree> <exit> <seconds> <failures json, or null> <verdicts js
 # What card() does after a review, decided from its verdict (res) and the loop's state, with nothing done but the drop of P3 own-line drift (own): after is priv (a last
 # NO-GO still holds a privacy hit of its own after PRIVFIXES fix rounds: the card is shut, its work kept, the hit on the self-heals list),
 # go (land), last (a last review: land with follow-ups, whatever the level of its findings, issue 1670), nofinding (a NO-GO with no
-# finding to fix: block), own (a last NO-GO that still holds P0 to P2 drift on a docs sweep card's own lines: block) or fix (a fix round). It reads card()'s wt, issue, res, fin, finrev, finend, pass, rounds (the rounds a retried card carries), rebased, tfix, lfix, mode, privfix and p1fix, and sets card()'s after, last, earlier, earlyend, fin, rep, hard, priv, p1, stop, last0, ended, isfu and why, and res to GO when the drop of P3 own-line drift leaves the review a GO (bash's dynamic scope).
+# finding to fix: block), own (a last NO-GO that still holds P0 to P2 drift on the card's own lines: block) or fix (a fix round). It reads card()'s wt, issue, res, fin, finrev, finend, pass, rounds (the rounds a retried card carries), rebased, tfix, lfix, mode, privfix and p1fix, and sets card()'s after, last, earlier, earlyend, fin, rep, hard, priv, p1, stop, last0, ended, isfu and why, and res to GO when the drop of P3 own-line drift leaves the review a GO (bash's dynamic scope).
 afterreview() {
-  local d own # own: the docs drift findings on a docs sweep card's own lines (judged(), lib/review.sh: own in <worktree>.effects) the review still holds: they get its fix rounds, never new-p2, and at the last review the card blocks (after own) when one is P0, P1 or P2, and when all are P3 it drops them (issue 1879); it files none of them, as a follow-up or a list entry would file the next sweep (issue 1876)
+  local d own # own: the docs drift findings on the card's own lines, on any card (judged(), lib/review.sh: own in <worktree>.effects) the review still holds: they get its fix rounds, never new-p2, and at the last review the card blocks (after own) when one is P0, P1 or P2, and when all are P3 it drops them (issue 1879); it files none of them, as a follow-up or a list entry would file a later sweep (issues 1876, 1881)
   # The review of a port carries the earlier loop's last NO-GO: its findings are filed again as the card lands, whatever later reviews say. A NO-GO on
   # it is fixed and goes round the loop as any card's. Bug: only a GO on it carried them, so a GO after a fix of the port's own finding filed none.
   last=''; [ "$fin" != NO-GO ] || { earlier=$finrev; earlyend=$finend; }; fin=''
   [ -z "${rlrev:-}" ] || [ "$mode" = land ] || [ -n "$earlier" ] || earlier=$rlrev # A retry by review-land files its kept review's findings (rlrev, resumeplan()) whatever a later review says: each review after that one (mode no longer land) carries it as the earlier loop's last NO-GO. Bug: a GO after a test fix, or after the fix of a port's own finding, dropped the finding that blocked the card. An earlier already set is kept: after the port of a last NO-GO it is that review (finrev), which cardland() made of rlrev's findings and the review's own. Bug: rlrev replaced it, and a P2 that review added was filed nowhere.
   # A NO-GO that repeats a finding a fix round was told to fix (donewhen.sh repeats()) spends no more rounds on it: when every
   # P0 or P1 finding of the review is such a repeat this is the last review (loopstop()); so is one where a repeated harm one
-  # is P0 or P1 (hard: that finding), whatever else it holds. A review finding never blocks a card (issue 1670), save P0 to P2 drift on a docs sweep card's own lines (own): at the last review the card lands, each
+  # is P0 or P1 (hard: that finding), whatever else it holds. A review finding never blocks a card (issue 1670), save P0 to P2 drift on the card's own lines (own): at the last review the card lands, each
   # harm finding filed as a follow-up and each of a kind kept off the belt (harmonly(), lib/followups.sh) sent to its list. The kept review of a retry by review-land (rland) or of a Test-step block (tland), in mode land with no fix rounds carried, gives its P1 no fix round (p1, below).
   rep=''; [ "$res" != NO-GO ] || rep=$(repeats "$wt"); own=''; [ "$res" != NO-GO ] || own=$(leftovers "$wt.review" | grep -xF -f <(jq -r 'select(.own == true) | .finding' "$wt.effects" 2>/dev/null) || :)
   hard=$(harmonly "$wt" <<<"$rep" | jq -rs 'map(select(.level == "P0" or .level == "P1")) | first // empty | .line[:300]')
@@ -601,12 +601,12 @@ cardreview() {
   go=''
 }
 # What follows the review (afterreview()): its line is written (with why the loop ended: ended), then the card is shut (privshut(), lib/cardland.sh),
-# blocks on a NO-GO with no finding or with P0 to P2 drift still on a docs sweep card's own lines (own), goes to a fix round (go: next) or goes on to land (go: '').
+# blocks on a NO-GO with no finding or with P0 to P2 drift still on the card's own lines (own), goes to a fix round (go: next) or goes on to land (go: '').
 cardfix() {
   # rl: this review's line, whose judge's reasons go with the fix round's findings (rounded()).
   afterreview; local rl=$rline; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
   [ "$after" != priv ] || { privshut "$c" "$n" "$wt" "$issue" "$priv" "$pass"; return; }
-  [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }; [ "$after" != own ] || { block "$c" "$n" "$wt" "review $pass is NO-GO and still holds docs drift on the lines this docs sweep card changed: ${why:0:200}"; return; }
+  [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }; [ "$after" != own ] || { block "$c" "$n" "$wt" "review $pass is NO-GO and still holds docs drift on the lines this card changed: ${why:0:200}"; return; }
   if [ "$after" != fix ]; then mode=''
   else
     # A card stacked on this one (stackto()) that passed its tests goes on during this round, fitted onto main alone

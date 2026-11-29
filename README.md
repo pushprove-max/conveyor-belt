@@ -77,7 +77,8 @@ does. An `already guarded` finding names a second guard, and another check alrea
 or records is `harm`, also when it heals itself. A card's fix rounds fix the findings in its
 change. At the last review, only a `harm` finding in the change stops the card. A `harm` finding outside the change
 becomes a follow-up card at once. A finding of another kind outside the change, in a follow-up card, or still open at
-the last review goes to the self-heals list, or to the docs list for `docs drift`. On the Board, you file one card for
+the last review goes to the self-heals list, or to the docs list for `docs drift`. A `docs drift` finding on a line
+that the card changed does not go to the docs list: the card's fix rounds fix it. On the Board, you file one card for
 an area, and that card fixes all of the area's entries. While the loop runs, it files one docs sweep card for each
 area of the docs list that has entries and no open docs sweep card, at most one card for each area in 24 hours
 ([Harm or self-heals](docs/cards.md#harm-or-self-heals)).

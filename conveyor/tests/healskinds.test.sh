@@ -31,7 +31,9 @@ kgate() { # <pass> <rounds>
 t_kindsjudge() {
   local clean='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' guard='[P2] a.txt:2 no second check of the slot count. Proof: a.txt:2'
   local noguard='[P2] a.txt:2 no check of the card id. Proof: a.txt:2' farguard='[P2] a.txt:2 no check of the lock. Proof: a.txt:2'
-  local drift='[P3] a.txt:2 the guide omits the docs list. Proof: a.txt:2' is
+  # drift is in the change by its proof alone: its own line, b.txt:1, is not one the card changed, so it goes to the
+  # docs list (t_owndrift: drift on a changed line gets the card's fix round instead).
+  local drift='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(hissue 7 "[P2] a.txt:1 a follow-up" "$(fubody '[P2] a.txt:1 a follow-up')" conveyor-followup bug P2 area:engine)
   judging "[$is]"
   printf '%s\n' "$clean" "$guard" "$noguard" "$farguard" "$drift" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -107,22 +109,41 @@ t_kindsgate() {
 
 # Bug (issue 1576): the first review of a card that is no follow-up, whose one accepted finding inside the change the
 # judge sorts as <kind>, gives NO-GO and a fix round for it, though the finding harms nothing: it must give GO and put
-# the finding on its list (selfheals or docsdrift, in the state folder) with its kind.
-kinside() { # <kind> <the judge's reason> <the list: selfheals | docsdrift>
+# the finding on its list (selfheals, in the state folder) with its kind. Docs drift on a changed line is t_owndrift's.
+kinside() { # <kind> <the judge's reason>
   local f='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' is l
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; l=$ST/$3.jsonl
+  judging "[$is]"; l=$ST/selfheals.jsonl
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' "F1 ACCEPT: $1: $2. Cost to every card: none" > "$STUB/judge.1"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
   [ "$(jf 8 .verdict)" = GO ] && [ ! -e "$T/$CASE/cards/c8.fix" ] && grep -qxF "SELFHEALS: $f (judge: $1: $2)" <(jr 8) \
     && [ "$(jq -cs 'map([.card, .finding, .effect, .from])' "$l" 2>&1)" = "$(jq -cn --arg f "$f" --arg k "$1" '[["c8", $f, $k, "review"]]')" ] \
-    || fail "the first review with one accepted finding '$f' the judge answered 'F1 ACCEPT: $1: $2' did not give GO with the finding on the $3 list alone: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" "$l" 2>&1)"
+    || fail "the first review with one accepted finding '$f' the judge answered 'F1 ACCEPT: $1: $2' did not give GO with the finding on the self-heals list alone: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" "$l" 2>&1)"
 }
-t_insideselfheals() { kinside self-heals 'the next turn picks it up' selfheals; }
-t_insidecleanup() { kinside cleanup 'the name changes nothing the code does' selfheals; }
-t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the outcome' selfheals; }
-t_insidedocs() { kinside 'docs drift' 'the guide says less than the code does' docsdrift; }
+t_insideselfheals() { kinside self-heals 'the next turn picks it up'; }
+t_insidecleanup() { kinside cleanup 'the name changes nothing the code does'; }
+t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the outcome'; }
+
+# Bug (issue 1881): a card that is no docs sweep put the docs drift its review found on the lines it wrote itself on
+# the docs list, which came back as a later docs sweep card in place of the card's own fix. That finding must get the
+# card's fix round and add nothing to the docs list; drift the same review finds outside the diff still goes to the
+# docs list. Its first review, all P3, must not end the loop as new-p2 (which lands the card and files a follow-up).
+t_owndrift() {
+  local own='[P3] a.txt:2 the new release note claims the wrong format. Proof: a.txt:2' far='[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' is
+  is=$(issue 8 2026-01-01 P1 area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  printf '%s\n' "$own" "$far" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: docs drift: the line says more than the code does. Cost to every card: none' \
+    'F2 OUTSIDE: docs drift: the guide was stale before this card' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && grep -qxF "E1 $own" "$T/$CASE/cards/c8.fix" && ! grep -qF 'b.txt:1' "$T/$CASE/cards/c8.fix" \
+    || fail "the card's review (F1 '$own' docs drift accepted inside its diff, F2 '$far' outside it) did not give NO-GO with F1 alone in its fix round: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" 2>&1)"
+  [ "$(kdocs '.finding' | jq -Rcs 'split("\n") | map(select(. != ""))')" = "$(jq -cn --arg f "$far" '[$f]')" ] \
+    || fail "the docs list does not hold the card's outside-diff drift '$far' alone (its own-line drift '$own' must go to its fix round): $(cat "$ST/docsdrift.jsonl" 2>&1)"
+  [ "$(kgate 1 0 | cut -f1,2)" = "$(printf 'fix\t')" ] \
+    || fail "the card's first review, all P3 with own-line drift '$own', did not give a fix round (new-p2 would land it and file a follow-up): $(kgate 1 0)"
+}
 
 # Bug (issue 1876): a docs sweep card's review that finds docs drift on the lines the sweep itself wrote put that
 # finding on the docs list, so the next sweep card was filed from it, and the next, with no end. The finding inside
@@ -193,7 +214,7 @@ t_sweepownp3() {
 t_sweepownp2() {
   local f='[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2'
   kownlast "$f"; [ "$KOWN" = "$(printf 'own\tunset\tNO-GO')" ] \
-    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this docs sweep card changed: $f" ]] \
+    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this card changed: $f" ]] \
     || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$f') did not block the card with that drift as its reason: $KOWN $(st 'select(.card == "c8")' 2>&1)"
 }
 
@@ -201,8 +222,10 @@ t_sweepownp2() {
 # cannot be written, beside a self-heals one, lets the review give GO, or leaves the self-heals one on its list while
 # the fix round fixes it too; a list entry that cannot be written fails the whole judge (healsput() handed jq its file
 # as an argument), so no finding is judged. Each gives NO-GO from a judged review, and both findings go to the fix round alone.
+# F2 is in the change by its proof alone: its own line (b.txt:1) is not one the card changed, so as docs drift it is
+# sent to the docs list (t_owndrift: drift on a changed line never is) and the list's failure is what is tested.
 kblock() { # <the judge's answer for F2> [docs: the docs list cannot be written]
-  local slow='[P3] a.txt:2 the poll waits one turn more. Proof: a.txt:2' other='[P3] a.txt:2 the guide omits the docs list. Proof: a.txt:2' is
+  local slow='[P3] a.txt:2 the poll waits one turn more. Proof: a.txt:2' other='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"
   [ -z "${2:-}" ] || mkdir -p "$ST/docsdrift.jsonl"
@@ -456,18 +479,20 @@ kgoafterfix() { # <fix> [<fix 2> [<between>]]
 }
 KHARM='[P0] a.txt:2 the change drops the first line. Proof: a.txt:2'
 KCLEAN='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2'
-KDRIFT='[P3] a.txt:2 the guide omits the docs list. Proof: a.txt:2'
-# The fix replaces a.txt:2, the line all three findings cite: neither list keeps an entry of c0.
+# KDRIFT is in the change by its proof alone: its own line, b.txt:1, which its entry follows, is not one the card
+# changed, so it goes to the docs list (t_owndrift: drift on a changed line gets the card's fix round instead).
+KDRIFT='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2'
+# The fix replaces a.txt:2 and b.txt:1, the lines the findings are about: neither list keeps an entry of c0.
 t_kindsgoafterfix() {
-  kgoafterfix "printf 'one\nthree\n' > a.txt"
+  kgoafterfix "printf 'one\nthree\n' > a.txt; echo B > b.txt"
   [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
-    || fail "after fix round 1 replaced a.txt:2 and the GO review, a list still holds an entry of c0's earlier round: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 replaced a.txt:2 and b.txt:1 and the GO review, a list still holds an entry of c0's earlier round: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
-# The fix changes only b.txt, so the cleanup and docs drift findings at a.txt:2 still stand: both entries stay.
+# The fix changes only c.txt, so the cleanup finding at a.txt:2 and the docs drift one at b.txt:1 still stand: both entries stay.
 t_kindsgoafterotherfix() {
-  kgoafterfix 'echo b > b.txt'
+  kgoafterfix 'echo c > c.txt'
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
-    || fail "after fix round 1 changed only b.txt and the GO review, the entries of c0's findings at a.txt:2 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 changed only c.txt and the GO review, the entries of c0's findings at a.txt:2 and b.txt:1 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of 1686): fixedheals() checked the entry's line in the last round's diff alone. Round 1 puts a line above
 # a.txt:2 (its line is a.txt:3 now) and round 2 replaces the new a.txt:2: both entries stood, yet both left their lists.
@@ -479,9 +504,9 @@ t_kindsgoaftershift() {
 # Bug (review of card 0): no case showed a GO takes off an entry whose line round 1 moved and round 2 replaced, so
 # fixedheals() could keep every entry after two rounds. Round 1 moves a.txt:2 to a.txt:3, round 2 replaces it.
 t_kindsgoaftershiftfix() {
-  kgoafterfix "printf 'zero\none\ntwo\n' > a.txt" "printf 'zero\none\nTWO\n' > a.txt"
+  kgoafterfix "printf 'zero\none\ntwo\n' > a.txt" "printf 'zero\none\nTWO\n' > a.txt; echo B > b.txt"
   [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
-    || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced a.txt:3 and the GO review, an entry of c0 stayed on its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced a.txt:3 and b.txt:1 and the GO review, an entry of c0 stayed on its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of card 0): fixedheals() followed the line through the rounds' diffs alone, so a lint fix between them
 # was lost. Round 1 puts zero above a.txt:2 and three below it, the lint fix takes zero off again (a.txt:2 is back at
