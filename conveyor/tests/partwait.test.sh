@@ -183,6 +183,10 @@ t_pwrestoredep() {
   RC=0; loop retry "$PWB" --fresh > "$T/$CASE/run.out" 2>&1 || RC=$?
   [ "$RC" = 0 ] && [ "$(jq -c --arg b "$PWB" '[.cards[] | select(.id == $b) | .depBlocks]' "$ST/testactions/cards.json")" = "[[\"$PWB\"]]" ] \
     || fail "retry $PWB --fresh did not put B's entry back with its dependency block in depBlocks: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+  # Bug it catches: the restored entry lost its `Depends on:` line, so B no longer waited on A (the pick and partshut()
+  # read the dependency from that line of the body alone).
+  [ "$(jq -c --arg b "$PWB" '[.cards[] | select(.id == $b) | .body | splits("\n") | select(startswith("Depends on:"))]' "$ST/testactions/cards.json")" = "[\"Depends on: $PWA\"]" ] \
+    || fail "retry $PWB --fresh put B's entry back without the line Depends on: $PWA: $(cat "$ST/testactions/cards.json")"
 }
 
 # D4. Bug it catches: the part waited out of sight. Needs you (needsYou.blocked) and `foreman status`
