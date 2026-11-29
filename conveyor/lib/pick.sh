@@ -216,9 +216,14 @@ cardheld() { # <control record> <issue>
 # itself (one at a time), or with --only.
 redtests() { # <the loop's own cards in progress, card ids one a line>
   [ -z "${ONLY:-}" ] && [ -s "$TACARDS" ] || return 0
-  jq -c --slurpfile lv <(live) --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '([$own[] | $lv[0][.].mainWait.cases[]? | strings
+  # Not picked is as testpick() reads it: no card yet, or a card given back (retry() moved its lines out: no line in the
+  # card records or the ended list). Those lines unread: only an entry with no card, as testpick() then takes only those.
+  local had h=true; had=$(stdb ask issue cards 0 && echo && endedrecs) || { had=''; h=false; }
+  jq -c --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '([$own[] | $lv[0][.].mainWait.cases[]? | strings
     | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.file | strings | IN($f[]))] as $tc
-    | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null)) | select(any($tc[]; (.held | not) and .card == null)) | $f' "$TACARDS" 2>/dev/null
+    | ([$had | splits("\n") | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
+    | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null))
+    | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
 }
 # The release limit (docs/releases.md): while a release run is under way (its record, $CARDS/release/run.json, has not
 # ended, or makes its coverage map, coverage: "running", and its process runs conveyor.sh) or a red one waits on a fix
