@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the push step's test slot (lib/push.sh pushone, lib/slots.sh slot_first): a push takes the next free
-# slot of the machine's pool ahead of the test units that wait for one, and runs its pre-push hook in the loop's own cgroup.
+# slot of the machine's pool ahead of the test units that wait for one, and runs its pre-push hook in the loop's own cgroup;
+# a push killed in its side-by-side run (lib/pushrun.sh pushside) leaves no watcher that holds its slot.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -90,4 +91,29 @@ t_pushslotload() {
   [ "$(git -C "$T/$CASE/origin" rev-parse main 2>/dev/null)" != "$sha" ] || fail "the 4.5 s hook ran to its end and the push landed: its limit was over the scaled 4 s"
   st 'select(.step == "push" and .result == "fail") | .reason' | grep -qF 'exit 124 (124 is the 4s timeout)' \
     || fail "the push line does not say the push was cut at the scaled 4 s limit: $(st 'select(.step == "push")' | tail -c 600)"
+}
+
+# Follow-up of #1709. Bug it catches: the watcher that pushside() starts to keep the push record's files up to date
+# inherited the test slot's lock (SLOT_FD) and polled with no end of its own, so a push killed with SIGKILL left it
+# holding the slot until a person killed it. The push's shell takes slot 1 of a pool of 1 and runs pushside() on two
+# files, whose run (fileeach(), here a stand-in) notes that it began and ends once $d/end is there; the shell is
+# killed with SIGKILL, the run then ends, and the slot must come free. The watcher (the shell that calls the stand-in
+# pushprog(), which notes its PID) must also end: a watcher that only closes the slot's descriptor still polls.
+t_pushsidekill() {
+  local d=$T/$CASE/run P=$T/$CASE/slots pid
+  export XDG_CONFIG_HOME=$T/$CASE/config
+  mkdir -p "$d/wt" "$P" "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$P\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
+  # shellcheck disable=SC2034 # HERE, LOADSCALE, hit, bad and fat are pushside()'s caller's (pushtests())
+  ( HERE=$SRC; . "$SRC/lib/slots.sh"; . "$SRC/lib/pushrun.sh"; slot_pool || exit 1; slot_try || exit 1
+    LOADSCALE='BEGIN { print n }'; declare -A hit=() fat=(); bad=()
+    loadfactor() { echo 1; }; pushprog() { echo "$BASHPID" > "$d/watcher"; }; slot_mine() { :; }
+    fileeach() { : > "$d/began"; wait_until '[ -e "$d/end" ]'; }
+    pushside "$d/wt" true a.test.sh b.test.sh ) > "$d/out" 2>&1 & pid=$!
+  wait_until '[ -e "$d/began" ] && [ -s "$d/watcher" ]' "cat '$d/out'" \
+    || fail "pushside() did not start its run and its watcher: $(cat "$d/out" "$d/wt.log" 2>&1)"
+  kill -9 "$pid"; wait "$pid" 2>/dev/null; : > "$d/end"
+  wait_until 'flock -n "$P/1" true' \
+    || fail "pushside()'s shell was killed with SIGKILL and its run then ended, but test slot 1 is still locked (by its watcher): $(cat "$d/out")"
+  wait_until '! kill -0 "$(cat "$d/watcher")" 2>/dev/null' \
+    || fail "pushside()'s shell was killed with SIGKILL, but its watcher, PID $(cat "$d/watcher"), still polls: $(cat "$d/out")"
 }
