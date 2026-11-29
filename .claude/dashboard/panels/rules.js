@@ -191,11 +191,9 @@
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
     return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
   }
-  function lastWrite(what, undo, repo) {
-    const all = lastAll();
-    all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo };
-    try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ }
-  }
+  const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
+  // pins: those an Undo that sends a whole order was made for (control.pins); left out (undefined) for any other Undo.
+  const lastWrite = (what, undo, repo, pins) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, pins }; lastPut(all); };
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
   // that is not one setting (release, order, unpin...) or a role the record names by its model alone.
   function undoOf(c, action, a) {
@@ -255,20 +253,21 @@
     if (!Object.keys(one).length) delete all[repo];
     draftsKeep();
   };
-  // S.said: the Undo the line shows and its panel, which a refused change keeps (wait).
+  // S.said: the text and the Undo the line shows and its panel, which a refused change keeps (wait).
   function say(text, undo, where = S.from) {
-    S.said = { undo: undo || null, where };
+    S.said = { text, undo: undo || null, where };
     S.at.forEach(({ el }, id) => { const n = el.querySelector('.rules-note'); if (n && id !== where) n.replaceChildren(); });
     const n = tabLine(where);
     if (n) n.replaceChildren(undo ? S.ctx.undoLine(text, undo) : text);
   }
   const wait = () => { say('Wait: the build machine did not answer the last change yet.', S.said && S.said.where === S.from ? S.said.undo : null); return Promise.resolve(false); };
-  // A record the Board was answered with stands as this panel's own answer (render), in its project's state; a guess
-  // shown while a change of this panel is out is left to that change's answer.
+  // A record the Board was answered with stands as this panel's own answer (render), in its project's state, unless a
+  // guess of this panel is out. One that moved a pin takes an Undo sending a whole order off the note and Last change here.
   const hear = (repo, rec, at) => {
+    if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) say(S.said.text, null, S.said.where);
+    const all = lastAll(); if (all[repo] && all[repo].undo && window.DASH_APP.control.stale(all[repo], repo, rec)) { all[repo] = Object.assign({}, all[repo], { undo: null }); lastPut(all); }
     if (!S.d || S.guessed) return;
-    const o = { ctl: rec, ctlAt: at };
-    if (repo === S.d.repo) { Object.assign(S, o); draw(); } else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), o);
+    if (repo === S.d.repo) { Object.assign(S, { ctl: rec, ctlAt: at }); draw(); } else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), { ctl: rec, ctlAt: at });
   };
   window.DASH_APP.control.hear(hear);
   // Actions to the page's host, one after another and one batch at a time (as the Board's): while they are out the
@@ -296,7 +295,7 @@
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
     // its answer comes after another project was picked.
     const sentFrom = repo === S.d.repo ? { d: S.d, read: S.read } : null;
-    let i = 0;
+    let i = 0, left = null;  // left: the last record the host answered with (control.undo)
     const next = () => {
       if (i >= steps.length) return Promise.resolve(true);
       const [action, args, saved] = steps[i];
@@ -359,7 +358,7 @@
         }
         // The host's record, else the guess: it stands until a snapshot begun at or after the answer (render).
         if (res.rec || guess) put(Object.assign(res.rec ? { ctl: res.rec } : {}, { ctlAt: res.rec ? res.at : null }));
-        if (res.rec) window.DASH_APP.control.answered(hear, repo, res.rec, res.at);
+        if (res.rec) { left = res.rec; window.DASH_APP.control.answered(hear, repo, res.rec, res.at); }
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
     };
@@ -367,9 +366,10 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
-        lastWrite(what, undo || null, repo);
+        const pins = isUndo(undo) && undo.some((x) => x[0] === 'order'), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo), repo) : null;
+        lastWrite(what, undo || null, repo, pins ? window.DASH_APP.control.pins(left) : undefined);
         if (done && repo === S.d.repo) done();
-        tell('Done. Queue forecast updates in about a minute.', undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo), repo) : null);
+        tell('Done. Queue forecast updates in about a minute.', u && pins ? window.DASH_APP.control.undo(u, repo, left, () => (repo === S.d.repo ? ctl() : (S.kept.get(repo) || {}).ctl || null), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u);
       }
       return free(ok);
     }, () => { tell('Not done: the host did not answer.'); return free(false); });
@@ -493,12 +493,13 @@
     return p;
   }
   // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
-  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>".
+  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>". One
+  // that sends a whole order shows only while the pins are those its change left (none kept: no Undo), as it drops a pin.
   function lastLine(act = 'undo') {
     const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
     line.append(h('span', 'rules-last-what', mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet'));
-    if (mine && mine.undo && ctl()) {
+    if (mine && mine.undo && ctl() && (!mine.undo.some((x) => x[0] === 'order') || (typeof mine.pins === 'string' && mine.pins === window.DASH_APP.control.pins(ctl())))) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
         () => undoAsk(u, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));

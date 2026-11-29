@@ -781,11 +781,15 @@
     return panelParts.get(name)(shared);
   }
   // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
-  // the Rules'), so a whole `control order` sent from either starts from the newest pins, not from its own older
-  // record. While a change of one is out, an order from another waits for it: both would start from the same pins.
-  const ctlHear = new Set();
+  // the Rules'), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
+  // order from another waits: both would start from the same pins. undo(f, repo, rec, now, no) marks f, an Undo that
+  // sends a whole order, with rec's pins; clicked while now() (or a later rec: stale) holds others, it calls no().
+  const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
   let ctlOut = 0;
   const control = {
+    pins: pinsText,
+    undo(f, repo, rec, now, no) { const g = () => (control.stale(g, repo, now()) ? no() : f()); return Object.assign(g, { repo, pins: pinsText(rec) }); },
+    stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
     answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },
     sending(by) { ctlOut += by; },
