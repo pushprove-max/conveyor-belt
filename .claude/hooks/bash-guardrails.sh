@@ -360,6 +360,54 @@ env_split() {
   for w in "${WORDS[@]}"; do [[ $w != *[\$\`\"\'\\]* ]] || bad=1; done
   [ "$bad" = 0 ]
 }
+# One option word of GNU or macOS env, read as getopt reads it: $1 = the word, $2 = the word after it. EO_N = the words
+# it takes (2 when its value is the next word); EO_I = 1 when it clears the environment (-i, or a bare `-`); EO_K = the
+# option that takes a value (u, C, S, a or P; a long name as its letter), '' for none; EO_V = that value. GNU takes a
+# unique start of a long name for the name (`--split` is --split-string) and joins short options (`-iS TEXT`). An
+# allowlist: it fails on any other word (an unknown or ambiguous option, a value on an option that takes none), as an
+# option the reader does not know can carry the command env runs.
+env_opt() {
+  local o=$1 n f m='' c
+  EO_N=1 EO_I=0 EO_K='' EO_V=''
+  case "$o" in
+    -) EO_I=1 ;;
+    --) ;;
+    --*)
+      o=${o#--} n=${o%%=*}
+      [ -n "$n" ] || return 1
+      for f in ignore-environment null unset chdir split-string argv0 block-signal default-signal ignore-signal \
+        list-signal-handling debug help version; do
+        if [ "$f" = "$n" ]; then m=$f; break; fi
+        [[ $f == "$n"* ]] && m+=" $f"
+      done
+      m=${m# }
+      [ -n "$m" ] && [[ $m != *' '* ]] || return 1
+      case "$m" in
+        unset|chdir|split-string|argv0)
+          case "$m" in unset) EO_K=u ;; chdir) EO_K=C ;; split-string) EO_K=S ;; argv0) EO_K=a ;; esac
+          if [[ $o == *=* ]]; then EO_V=${o#*=}; else EO_V=$2 EO_N=2; fi ;;
+        block-signal|default-signal|ignore-signal) ;;
+        *) [[ $o != *=* ]] || return 1; [ "$m" != ignore-environment ] || EO_I=1 ;;
+      esac ;;
+    -?*)
+      o=${o#-}
+      while [ -n "$o" ]; do
+        c=${o:0:1} o=${o:1}
+        case "$c" in
+          i) EO_I=1 ;;
+          0|v) ;;
+          u|C|S|a|P) EO_K=$c; if [ -n "$o" ]; then EO_V=$o; else EO_V=$2 EO_N=2; fi; return 0 ;;
+          *) return 1 ;;
+        esac
+      done ;;
+    *) return 1 ;;
+  esac
+}
+env_opt_refuse() { # $1 = the env option word env_opt refused
+  echo "BLOCKED: the guard does not know the env option \`$1\` (an unknown or ambiguous option, or a value on an option that takes none), so it cannot see the command env runs.
+Instead: write env's options as -i, -0, -v, -u NAME, -C DIR, -S TEXT, -a NAME or -P DIR, or a long name of one." >&2
+  exit 2
+}
 # WRAP = the words less the command-prefix wrappers in front that run the rest as a command: env (its NAME=value
 # words, and its -S string split into words), command, exec, nice, nohup, timeout and its duration, time, stdbuf,
 # each with its options. `env sed -i` writes as `sed -i` does. A wrapper not listed is left as the command.
@@ -1001,29 +1049,24 @@ done
 # the first word: in `tail -f x.log | env LC_ALL=C grep -q DONE` the first word
 # of the consumer is `env`. Stripping repeats, because `env -i env -u LC_ALL cmd` is one prefix
 # written twice, and a segment left with no command at all starts no job.
-# STRIP_BAD = an env -S text env_split cannot read, '' for none.
+# STRIP_BAD = an env -S text env_split cannot read, '' for none; STRIP_OPT = an env option word env_opt refuses, ''
+# for none (the words from it on are left as they are).
 strip_prefix() { # reduces WORDS to the real command word and its arguments
-  local s rest
-  STRIP_BAD=''
+  local rest
+  STRIP_BAD='' STRIP_OPT=''
   while [ ${#WORDS[@]} -gt 0 ]; do
     case "${WORDS[0]}" in
       env|*/env)
         WORDS=("${WORDS[@]:1}")
-        while [ ${#WORDS[@]} -gt 0 ]; do
-          case "${WORDS[0]}" in
-            # `-u NAME` and `-C DIR` take the word after them; `-S` carries the
-            # whole command line inside one word, so it is split back out as GNU env splits it.
-            -u|-C|--unset|--chdir) WORDS=("${WORDS[@]:2}") ;;
-            -S|--split-string|-S?*|--split-string=*)
-              case "${WORDS[0]}" in
-                -S|--split-string) s=${WORDS[1]-}; rest=("${WORDS[@]:2}") ;;
-                *) s=${WORDS[0]#-S}; s=${s#--split-string=}; rest=("${WORDS[@]:1}") ;;
-              esac
-              env_split "$s" || STRIP_BAD=$s
-              WORDS=("${WORDS[@]}" "${rest[@]}") ;;
-            -*) WORDS=("${WORDS[@]:1}") ;;
-            *) break ;;
-          esac
+        # An option that takes a value takes the rest of its word or the word after it; `-S` carries the
+        # whole command line inside one word, so it is split back out as GNU env splits it.
+        while [[ ${WORDS[0]-} == -* ]]; do
+          env_opt "${WORDS[0]}" "${WORDS[1]-}" || { STRIP_OPT=${WORDS[0]}; return 0; }
+          rest=("${WORDS[@]:EO_N}")
+          if [ "$EO_K" = S ]; then
+            env_split "$EO_V" || STRIP_BAD=$EO_V
+            WORDS=("${WORDS[@]}" "${rest[@]}")
+          else WORDS=("${rest[@]}"); fi
         done ;;
       bash|sh) WORDS=("${WORDS[@]:1}") ;;
       *=*)
@@ -1073,6 +1116,7 @@ mapfile -d '' -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
 for AWS_SEG in "${AWS_SEGS[@]}"; do
   AWS_SEG=${AWS_SEG:1}
   load_words "$AWS_SEG"; AWS_HEAD=("${WORDS[@]}"); strip_prefix; set -- "${WORDS[@]}"
+  [ -z "$STRIP_OPT" ] || env_opt_refuse "$STRIP_OPT"
   # An env -S text the guard cannot split as GNU env does can hide an aws call, so it is refused.
   [ -z "$STRIP_BAD" ] || { echo "BLOCKED: the guard cannot read the env -S text \`$STRIP_BAD\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
 Instead: write the command's words after env without -S." >&2; exit 2; }
@@ -1199,18 +1243,19 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
       WR_X=${WR_W[WR_I]}; WR_V=${WR_W[WR_I + 1]:-}
       case "$WR_WRAP:$WR_X" in
         *:CONVEYOR_SHELL_TEST_CASE=*) WR_NAMED=${WR_X#*=} ;;
-        env:-i|env:--ignore-environment) WR_NAMED='' ;;
-        env:-u|env:--unset) [ "$WR_V" != CONVEYOR_SHELL_TEST_CASE ] || WR_NAMED=''; WR_I=$((WR_I + 1)) ;;
-        env:-uCONVEYOR_SHELL_TEST_CASE|env:--unset=CONVEYOR_SHELL_TEST_CASE) WR_NAMED='' ;;
-        env:-C|env:--chdir) WR_P=$(wr_real "$WR_CWD" "$WR_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P; WR_I=$((WR_I + 1)) ;;
-        env:-C?*|env:--chdir=*) WR_V=${WR_X#-C}; WR_V=${WR_V#--chdir=}
-          WR_P=$(wr_real "$WR_CWD" "$WR_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P ;;
-        env:-S|env:--split-string|env:-S?*|env:--split-string=*)
-          case "$WR_X" in -S|--split-string) WR_N=2 ;; *) WR_N=1; WR_V=${WR_X#-S}; WR_V=${WR_V#--split-string=} ;; esac
-          env_split "$WR_V" || { echo "BLOCKED: the guard cannot read the env -S text \`$WR_V\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
+        # Each env option as env_opt reads it (an allowlist: an option it does not know is refused).
+        env:-*)
+          env_opt "$WR_X" "$WR_V" || env_opt_refuse "$WR_X"
+          [ "$EO_I" = 0 ] || WR_NAMED=''
+          case "$EO_K" in
+            u) [ "$EO_V" != CONVEYOR_SHELL_TEST_CASE ] || WR_NAMED='' ;;
+            C) WR_P=$(wr_real "$WR_CWD" "$EO_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P ;;
+            S) env_split "$EO_V" || { echo "BLOCKED: the guard cannot read the env -S text \`$EO_V\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
 Instead: write the command's words after env without -S." >&2; exit 2; }
-          WR_SPLIT=("${WORDS[@]}")
-          WR_W=("${WR_W[@]:0:WR_I}" "${WR_SPLIT[@]}" "${WR_W[@]:WR_I+WR_N}"); continue ;;
+              WR_SPLIT=("${WORDS[@]}")
+              WR_W=("${WR_W[@]:0:WR_I}" "${WR_SPLIT[@]}" "${WR_W[@]:WR_I+EO_N}"); continue ;;
+          esac
+          WR_I=$((WR_I + EO_N - 1)) ;;
         timeout:-k|timeout:--kill-after|timeout:-s|timeout:--signal|nice:-n|nice:--adjustment|exec:-a|time:-f|time:--format|time:-o|time:--output|bash:-o|bash:-O|bash:+o|bash:+O|bash:--rcfile|bash:--init-file|sh:-o|sh:+o|stdbuf:-i|stdbuf:-o|stdbuf:-e)
           WR_I=$((WR_I + 1)) ;;
         *:[A-Za-z_]*=*|*:-*|*:+*) ;;

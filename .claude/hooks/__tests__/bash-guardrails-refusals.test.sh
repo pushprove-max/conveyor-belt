@@ -306,6 +306,15 @@ check "P='--profile sample-dev'; env -S 'aws ... --key \\\$P' blocks" 2 \
   "$(aws_hook '' "P='--profile sample-dev'; env -S 'aws s3api head-object --bucket example-bucket --key \\\$P'")"
 check "P='--profile sample-dev'; env -S \"aws ... --key '\$P'\" blocks" 2 \
   "$(aws_hook '' "P='--profile sample-dev'; env -S \"aws s3api head-object --bucket example-bucket --key '\$P'\"")"
+# Bug: the reader knew -S only by its exact spellings, so GNU env's `--split` (a unique start of --split-string) and a
+# joined `-iS` were skipped as options: their text was never split and the aws call in it passed with no profile.
+check "env --split 'aws\\_s3 ls' with no profile blocks" 2 "$(aws_hook '' "env --split 'aws\\_s3 ls'")"
+check "env -v -iS'aws\\_s3 ls' with no profile blocks" 2 "$(aws_hook '' "env -v -iS'aws\\_s3 ls'")"
+check "env -u A --spl='aws\\_--profile\\_sample-dev s3 ls' passes" 0 "$(aws_hook '' "env -u A --spl='aws\\_--profile\\_sample-dev s3 ls'")"
+# The reader is an allowlist: an env option it does not know, or an ambiguous start of one, may hide the command.
+check "env -X 'aws s3 ls' blocks" 2 "$(aws_hook sample-dev "env -X 'aws s3 ls'")"
+check "env --d aws s3 ls (debug or default-signal) blocks" 2 "$(aws_hook sample-dev 'env --d aws s3 ls')"
+check "env --null=x aws s3 ls (a value on a flag) blocks" 2 "$(aws_hook sample-dev 'env --null=x aws s3 ls')"
 
 [ "$ON" = 1 ] && rm -rf "$WORKER_TMP"
 
