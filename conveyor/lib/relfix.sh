@@ -91,15 +91,17 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
 }
 # relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
-# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
-# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
-# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). A version deleted from the history has no
-# text, so the line was last added somewhere after the last version with text that has fewer of it than the next
-# version with text. Each version after the first of the two that may have added it (a deleted version, a version with
-# the line right after a deleted one, a version with more of it than the one before) must be saved by one of the two; a
-# deleted version before it (an outsider's old edit, with a version of fewer lines after it) leaves the yes. History
+# now that the release text has fewer of, as many more as it has, but no more than the owner's copies of it: those
+# saved by the account gh is signed in as (the Board's) or by the repository's owner, as who opened or last saved the
+# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). The owner's copies are counted, from the
+# last version with the released text, in each step to the next version with text: the owner's
+# save adds each copy it adds and takes off each copy it removes (theirs first, as it cannot be told which copy went);
+# an outsider's adds none, and its removal leaves the owner's copies while the text has that many. A version deleted
+# from the history has no text: a step over one is taken as one save, and when an outsider saved in it, it leaves no
+# owner's copy (it may have removed them and written its own); a deleted version before it leaves the yes. History
 # that cannot be read (more than 100 versions, a version with no text that is not deleted, a newest version that is
-# not the text, a first not saved by the author) adds no line, nor does gh failing (said on stderr): the card then
+# not the text, a first not saved by the author, no version with the released text, as when it was deleted: the
+# owner's copies before the release would count again) adds no line, nor does gh failing (said on stderr): the card then
 # waits for the yes, and the next turn reads again.
 relyes() { # <issue> <the issue json>
   local q
@@ -116,14 +118,15 @@ relyes() { # <issue> <the issue json>
       else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end) as $v
     | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; if .gone == true then .text == null else .text | type == "string" end)
         and $v[-1].text == $now and $v[0].by == $i.author.login?
-      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
-        | select(def c($j): if $j < 0 then 0 elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
-            [-1, (range($v | length) | select(c(.) != null))] as $k
-            | ([range(1; $k | length) | select(c($k[.]) > c($k[. - 1]))] | last) as $r
-            | $r != null and ([range($k[$r - 1] + 1; $v | length)
-                | select(c(.) == null or (c(. - 1) == null and c(.) > 0) or (c(. - 1) != null and c(.) > c(. - 1)))]
-              | all(.[]; $v[.].by | IN($who[]))))
-        | range($more) as $_ | $a]
+      then ([range($v | length) | select($v[.].gone != true and $v[.].text == $b)] | last) as $s | if $s == null then [] else
+        [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        | (def c($j): if $v[$j].gone == true then null else $v[$j].text | times($a) end;
+            [$s, (range($s + 1; $v | length) | select(c(.) != null))] as $k
+            | reduce range(1; $k | length) as $i (0; $v[$k[$i - 1] + 1:$k[$i] + 1] as $r | (c($k[$i]) - c($k[$i - 1])) as $d
+              | all($r[]; .by | IN($who[])) as $own
+              | (if $own then (if $d > 0 then . + $d else [. + $d, 0] | max end) elif any($r[]; .gone == true) then 0 else . end)
+              | [., c($k[$i])] | min)) as $t
+        | range([$more, $t] | min) as $_ | $a] end
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
 }

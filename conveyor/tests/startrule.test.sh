@@ -336,6 +336,24 @@ t_startoutyes() {
   edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
   [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
     || fail "cardissueof c1-5 5 (exit $RC), released with n5's approval line and then o's same line, did not give o's line after the released text: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
+  # Released with o's line; then n5 writes a copy, o another, and o takes out one: the copy o added after the release
+  # is gone, so no new yes. Bugs: o's last add counted (main), or o's copies were counted from the first version, so
+  # o's line in the released text kept a yes.
+  edits5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null
+  noyes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"body of 5$l$l\"],[\"o\",\"body of 5$l$l$l\"],[\"o\",\"body of 5$l$l\"]]" \
+    "released with o's line, then n5's copy, o's copy, and o took out one"
+  # The same, with the released version deleted from the history and o's text changed: where the count starts is not
+  # known, so no line counts. Bug: the count started from the first version, so o's line from before the release
+  # counted again.
+  noyes5 "[[\"n5\",\"body of 5\"],[\"o\",null,true],[\"o\",\"new body$l\"],[\"n5\",\"new body$l$l\"],[\"o\",\"new body$l$l$l\"],[\"o\",\"new body$l$l\"]]" \
+    "released with o's line, the released version deleted, then n5's copy, o's copy, and o took out one"
+}
+# cardissueof() of #5, released as 'body of 5' and one approval line, after <edits> (edits5()), gives the released
+# text and no line more.
+noyes5() { # <edits> <what the edits are>
+  edits5 "$1"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
+  [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = '"body of 5\nVisible change approved: yes"' ] \
+    || fail "cardissueof c1-5 5 (exit $RC) after $2 (edits $1) counted a line as a new yes: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
 }
 # The owner's yes after the release of #5, with a version deleted from its history. Bug: n5's old edit deleted after
 # the pick (GitHub keeps it with no text) made the whole history unread, so the Board's later yes was lost and the
