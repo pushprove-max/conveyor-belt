@@ -19,7 +19,8 @@
 # each file its list (CONVEYOR_TEST_RERUN) does not name as passed alone, through test.fileCommand, which writes
 # `<card> <file>` to $STUB/ran for each, and both pass. Card c7, whose change is d.txt (which neither file reads), runs
 # them both once, on main as it was then; main then moves (c.txt, which neither reads either), and the second card's
-# run is made on main as it is now. Given `binputs`, the command also names e2.txt as b.test.sh's input.
+# run is made on main as it is now. Given `binputs`, the command also names e2.txt as b.test.sh's input; given
+# `bflaky`, b.test.sh fails in c7's first run, and its run again passes.
 cachesetup() {
   setup "$(jq -cs . <(issue 7 2026-01-01))"
   echo 'a' > "$R/a.test.sh"; echo 'b' > "$R/b.test.sh"; echo e > "$R/e.txt"; echo e > "$R/e2.txt"; ln -s e.txt "$R/ln.txt"
@@ -32,8 +33,9 @@ cachesetup() {
 f=$CONVEYOR_TEST_FILE; echo "${PWD##*/} $f" >> "$STUB/ran"
 [ "$f" != a.test.sh ] || printf 'TESTRUN inputs\ta.test.sh\ta.txt\te.txt\tln.txt\tlst/\n' >> "$CONVEYOR_TEST_LOG/run.log"
 [ "$f" != b.test.sh ] || [ ! -f "$STUB/binputs" ] || printf 'TESTRUN inputs\tb.test.sh\te2.txt\n' >> "$CONVEYOR_TEST_LOG/run.log"
+[ "$f" != b.test.sh ] || ! rm "$STUB/bflaky" 2>/dev/null || exit 1
 EOF
-  [ "${1:-}" != binputs ] || touch "$STUB/binputs"
+  [ "${1:-}" != binputs ] || touch "$STUB/binputs"; [ "${1:-}" != bflaky ] || touch "$STUB/bflaky"
   cachestep c7 'echo d > d.txt' || fail "the first card's test step failed: $(cat "$T/$CASE/c7.out" "$T/$CASE/cards/c7.test" 2>&1)"
   echo moved > "$R/c.txt"; git -C "$R" add c.txt && git -C "$R" commit -qm moved || fail "main could not move"
 }
@@ -130,6 +132,14 @@ t_testcachenone() {
   [ -z "$(sed -n 's/^c8 //p' "$STUB/ran")" ] || fail "a change to c.txt, which no test read, ran tests: $(cat "$STUB/ran" "$T/$CASE/cards/c8.testlog/cache" 2>&1)"
   [ "$(grep -c "^TESTRUN why"$'\t'"[ab].test.sh"$'\t'"kept from the run at $(git -C "$T/$CASE/cards/c7" rev-parse HEAD)\$" "$T/$CASE/cards/c8.testlog/cache" 2>/dev/null)" = 2 ] \
     || fail "the run's log does not name the passes of a.test.sh and b.test.sh it used: $(cat "$T/$CASE/cards/c8.testlog/cache" 2>&1)"
+}
+# #1698 D4: with no pass on record, c7's b.test.sh fails once; its run again (testagain()) runs b.test.sh alone. Bug it
+# catches: the run again's log kept the first run's "the test runs" for a.test.sh, so the line named no commit for it.
+t_testcacheflakykept() {
+  cachesetup bflaky; local w=$T/$CASE/cards/c7
+  [ "$(sed -n 's/^c7 //p' "$STUB/ran" | tr '\n' ' ')" = "a.test.sh b.test.sh b.test.sh " ] || fail "c7 did not run b.test.sh alone again: $(cat "$STUB/ran")"
+  [ "$(jq -c '.why["a.test.sh"]' "$w.rec")" = "[\"kept from the run at $(git -C "$w" rev-parse HEAD)\"]" ] \
+    || fail "after a.test.sh passed and b.test.sh passed on its run again, the line does not name a.test.sh's run: $(cat "$w.rec" "$w.testlog/cache" 2>&1)"
 }
 
 # #1619: card c8 adds lst/two.txt to the folder a.test.sh listed: a.test.sh runs, its pass not used. Bugs it catches: a

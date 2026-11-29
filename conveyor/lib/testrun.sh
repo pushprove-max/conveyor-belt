@@ -197,7 +197,8 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 # the run's total once its live record is gone (jq/track.jq), never a log's count of the cases it selected; and ended: "passed", "failed" (a case failed), "killed" (by a
 # signal: an exit over 128), "timed out" (124) or "nothing selected" (a run that passed and selected no file); and
 # why, why each file ran, {file: [reasons]}, from its log lines `TESTRUN why<TAB><file><TAB><reason>`, when it gives
-# any (a first run and a run again alike); wholeSuite (true), when a log says the runner ran every case file of the
+# any (a first run and a run again alike), and of each file the run did not run that an earlier run of the card passed (<worktree>.keptat, keptadd(): its list kept the pass),
+# that run's "kept from the run at <sha>" (no other value), in place of log reasons that name no kept run (testagain() copies the first run's "the test runs"); wholeSuite (true), when a log says the runner ran every case file of the
 # engine (`TESTRUN whole-suite`); ran, the files the logs name as begun (`== <file>`), sorted: the files it ran (why
 # also names files it kept off, such as those the test cache skipped: testcache.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
 # from its log lines `TESTRUN case<TAB><file><TAB><case>` (mainred.sh brokeby()); refused, "refused full run: <why>", when
@@ -218,18 +219,20 @@ testrec() { # <worktree> <exit> <seconds>
     | def sum($k): [$l[] | select(.k == $k) | .n] | if . == [] then null else add end;
       def of($k): [$l[] | select(.k == $k) | .of] | if . == [] or any(. == null) then null else add end;
     {files: (sum("files") // $k.files), filesOf: of("files"), cases: sum("cases"), casesOf: of("cases"), kept: sum("kept")} as $sel
+    | [$in[] | capture("^== (?<f>.*\\S.*)$") | .f] as $ran | ($why | group_by(.f) | map({key: .[0].f, value: (map(.w) | unique)}) | from_entries) as $wm
+    | ($wm + ($ka[0] // {} | with_entries(select(.key | IN($ran[]) | not) | select($wm[.key] // [] | any(startswith("kept from the run at ")) | not) | .value |= (if type == "array" then map(select(type == "string" and startswith("kept from the run at "))) else [] end) | select(.value != [])))) as $whys
     | {sec: $s, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}, tests: $k,
        wait: ($w | tonumber? // null), run: ($r | tonumber? // null), slotsFree: ($f | tonumber? // null), selected: $sel,
        ended: (if $rc == 0 then (if $sel.files == 0 then "nothing selected" else "passed" end) elif $rc == 124 then "timed out"
          elif $rc > 128 then "killed" else "failed" end)}
     + if $oc == null then {} else {caseTotal: $oc} end
-    + if $why == [] then {} else {why: ($why | group_by(.f) | map({key: .[0].f, value: (map(.w) | unique)}) | from_entries)} end
+    + if $whys == {} then {} else {why: $whys} end
     + if any($in[]; . == "TESTRUN whole-suite") then {wholeSuite: true} else {} end
-    + ([$in[] | capture("^== (?<f>.*\\S.*)$") | .f] | unique | if . == [] then {} else {ran: .} end)
+    + ($ran | unique | if . == [] then {} else {ran: .} end)
     + if $cs == [] then {} else {ranCases: ($cs | group_by(.f) | map({key: .[0].f, value: (map(.c) | unique)}) | from_entries)} end
     + if $z == "" then {} else {refused: $z} end
     + if $tl[0] | type == "object" then {list: $tl[0]} else {} end
-    + if $cv[0] | type == "object" then {coverage: $cv[0]} else {} end' --slurpfile tl <(cat "$1.testlist" 2>/dev/null) --slurpfile cv <(cat "$1.uncovered" 2>/dev/null)
+    + if $cv[0] | type == "object" then {coverage: $cv[0]} else {} end' --slurpfile tl <(cat "$1.testlist" 2>/dev/null) --slurpfile cv <(cat "$1.uncovered" 2>/dev/null) --slurpfile ka <(jq -c objects "$1.keptat" 2>/dev/null)
 }
 # The card's changed tests, run by the loop itself, never by a session: the pack's test.command in the worktree, under
 # the timeout, with CONVEYOR_TEST_LOG naming an empty folder for its progress logs (README.md, the live record).

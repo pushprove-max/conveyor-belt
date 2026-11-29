@@ -1168,7 +1168,9 @@ main, keeps off a file whose hash in its worktree matches a kept one: its list g
 only the files on the card's own test list: a file kept off that the card did not select gets no such line. When a card's
 tests run again after main moved, a test file that read a file that main changed runs again, and the cache keeps off
 each test file whose inputs did not change. A file with
-no `TESTRUN inputs` line is never kept off in this way.
+no `TESTRUN inputs` line is never kept off in this way. When the card's test list keeps a file that an earlier run of
+the card passed, and the run does not run that file again, the test line's `why` names it in the same way, with the
+commit of that earlier run.
 A runner can give `TESTRUN reads<TAB><file><TAB><input file>...` in place of the inputs line, when the test file also
 read a path that is not tracked (such as a file in `node_modules`). Conveyor keeps that line too, but never keeps the
 test file off with it. A change to one of its inputs still adds the test file to a card's test list.

@@ -242,3 +242,27 @@ t_testreckeptpart() {
   jq -e --arg h "$h" '. == {"a.test.sh": ["kept from the run at \($h)"], "b.test.sh": (["kept from the run at 0123abc", "kept from the run at \($h)"] | sort)}' <<<"$l" >/dev/null \
     || fail "after a run at $h of a.test.sh whole and b.test.sh's case one, its case two kept, both passed at 0123abc before: the commits kept are not $h for a.test.sh, 0123abc and $h for b.test.sh: $l"
 }
+
+# #1698 D4: a run again's step line names each file it did not run that an earlier run of the card passed
+# (<w>.keptat, keptadd()), with that run's commit. The run ran a.test.sh and its log kept c.test.sh off from the cache.
+# Of .keptat: a.test.sh (it ran) and c.test.sh (the log names it) keep the run's own why; b.test.sh and f.test.sh are
+# named; d.test.sh's reason, e.test.sh's string and f.test.sh's number are of no kept shape and left out. Bug it
+# catches: the line named only the files the run ran or the cache kept, so a pass its list carried showed nowhere.
+# With no .keptat, an empty one or one that is no object, the line is the run's own.
+t_testreckeptline() {
+  local w=$T/$CASE/wt l k e want; mkdir -p "$T/$CASE"
+  printf '%s\n' 'printf "== a.test.sh\nok one\n-- ok a.test.sh\nTESTRUN why\tc.test.sh\tkept from the run at 0123abc\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
+  echo '{"a.test.sh": ["kept from the run at 9999999"], "b.test.sh": ["kept from the run at 1111111"], "c.test.sh": ["kept from the run at 2222222"],
+    "d.test.sh": ["main changed d.txt"], "e.test.sh": "kept from the run at 3333333", "f.test.sh": ["kept from the run at 4444444", 5]}' > "$w.keptat"
+  l=$(recline pass) || fail "the test line could not be made"
+  want='{"b.test.sh":["kept from the run at 1111111"],"c.test.sh":["kept from the run at 0123abc"],"f.test.sh":["kept from the run at 4444444"]}'
+  [ "$(jq -cS '.why' <<<"$l")" = "$want" ] && [ "$(jq -c .ran <<<"$l")" = '["a.test.sh"]' ] \
+    || fail "given .keptat $(jq -c . "$w.keptat"), the line's why is not $want with ran [a.test.sh]: $l"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+  for k in none '' '[]'; do
+    if [ "$k" = none ]; then rm -f "$w.keptat"; else printf '%s' "$k" > "$w.keptat"; fi
+    l=$(recline pass) || fail "the test line could not be made with .keptat '$k'"
+    [ "$(jq -c '.why' <<<"$l")" = '{"c.test.sh":["kept from the run at 0123abc"]}' ] \
+      || fail "with .keptat '$k', the line's why is not the run's own: $l"
+  done
+}
