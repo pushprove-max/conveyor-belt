@@ -351,26 +351,46 @@ shell_word() {
 }
 # filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, gh's `issue`
 # with a subcommand set at run time, as `gh issue "$sub"`, which issue_files reads by its body options, or a
-# `testissue`; with none, gh's `api`), printed; the text whole when no command does. A command ends at an unquoted `;`,
+# `testissue`; with none, gh's `api`), printed; with neither at a command's start, the one command that names one in a
+# later word, and nothing when more than one does; the text whole when no command does. A command ends at an unquoted `;`,
 # `&`, `|`, newline or backquote, or at the `)` that closes the `(` it is in; a `$(...)` in it (`--body "$(cat x.md)"`)
 # is part of it. The words of a nested `(...)` are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
-# `$(...)` is not. The words are read as Bash reads them: the quote marks are dropped, and a quoted or \-escaped blank
+# `$(...)` is not. A match starts its command (after `NAME=value` words and wrappers such as `command` or `env`): `gh issue create` in a
+# later word (`printf '%s\n' gh issue create`) is an argument, no command. The words are read as Bash reads them: the quote marks are dropped, and a quoted or \-escaped blank
 # or character that ends a word is x, so `printf '%s' 'gh issue create'` files nothing and `gh issue 'create'` does.
 # The body options are read in this command only: a `--body-file`, a `$(cat <file>)` or a `< file` in a later
 # command (`; printf '%s' --body-file good.md`) is no body of the issue. The text has its comments made spaces and its
 # line continuations taken out (j of filing_part); the ends are found outside quotes (unquoted, which keeps the length).
 filing_cmd() {
   local -x LC_ALL=C
-  local s=$1 a l w best='' api='' v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
-  local f="(^|[[:space:]])(gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|(ask[[:space:]]+[^[:space:]]+|[^[:space:]]*conveyor\\.sh)[[:space:]]+testissue)([[:space:]]|\$)"
-  local g="(^|[[:space:]])gh(-write)?${v}[[:space:]]+api([[:space:]]|\$)"
+  local s=$1 a l w best='' api='' any='' n=0 v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+  # c: the start of a simple command: its `NAME=value` words, then any wrappers that run the next word as the program,
+  # each maybe with a path, with only the options that keep it so: `command -p`, `exec -c -l -a <name>`, `nohup`,
+  # `time -p`, `env -i -u <name>`, `sudo -E -H -n -u <user> -g <group>`, `bash` or `sh` with no option (`bash -c ':'
+  # gh ...` and `bash -s gh ...` run no gh: the words are the script's arguments), `timeout` with `-k`, `-s`, `-v` and
+  # `--foreground` or `--preserve-status` before its duration. `command -v gh ...` runs no gh. A `gh issue create` or
+  # `gh api` in a later word (`printf '%s\n' gh issue create --body-file x`) is an argument. G: gh or gh-write, maybe
+  # with a path, or `conveyor.sh gh-write`.
+  local p='([^[:space:]]*/)?' e='[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+' o='[[:space:]]+[^[:space:]]+'
+  local r="command([[:space:]]+-p)*|exec([[:space:]]+(-[cl]+|-a${o}))*|nohup|time([[:space:]]+-p)*|env([[:space:]]+(-i|-u${o}))*"
+  r+="|sudo([[:space:]]+(-[EHn]+|-[ug]${o}))*|bash|sh"
+  r+="|timeout([[:space:]]+(--foreground|--preserve-status|-v|-[ks]${o}))*[[:space:]]+[0-9][^[:space:]]*"
+  local c="^[[:space:]]*(${e})*(${p}(${r})[[:space:]]+(${e})*)*"
+  local G="(${p}gh(-write)?|[^[:space:]]*conveyor\\.sh[[:space:]]+gh-write)"
+  local f="(${G}${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|([^[:space:]]*foreman\\.sh[[:space:]]+)?ask[[:space:]]+[^[:space:]]+[[:space:]]+testissue|[^[:space:]]*conveyor\\.sh[[:space:]]+testissue)([[:space:]]|\$)"
+  local g="${G}${v}[[:space:]]+api([[:space:]]|\$)"
   # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue,
   # and the one that starts first of it and f's matches is taken; a written subcommand (`gh issue view 7`) files none.
-  local gi="(^|[[:space:]])gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+[^[:space:]]*\\\$"
+  local gi="${G}${v}[[:space:]]+issue${v}[[:space:]]+[^[:space:]]*\\\$"
   while read -r a l w; do
-    if [[ $w =~ $f || $w =~ $gi ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
-    if [[ $w =~ $g ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
+    if [[ $w =~ ${c}${f} || $w =~ ${c}${gi} ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
+    if [[ $w =~ ${c}${g} ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
+    # any: with no match at a command's start (a wrapper c does not know, `xargs gh api ...`), the one command that
+    # names either anywhere in its words, so a later command's body options are still not read for it. n: how many
+    # commands do: of two (`printf '%s\n' gh api -F body=@x.md; ... | xargs gh api ...`), which one runs gh cannot be
+    # told, so neither one's body options are read.
+    if [[ $w =~ (^|[[:space:]])($f|$gi|$g) ]]; then n=$((n + 1)) any="$a $l"; fi
   done < <(unquoted "$s" | FC_S=$s awk '{ q = q (NR > 1 ? "\n" : "") $0 }
     END {
       s = ENVIRON["FC_S"]; n = length(q); d = 0; b[0] = 1; t[0] = ""; e = "[ \t\n;&|()`<>]"
@@ -385,7 +405,9 @@ filing_cmd() {
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
   [ -n "$best" ] || best=$api
-  if [ -n "$best" ]; then printf '%s' "${s:${best% *}:${best#* }}"; else printf '%s' "$s"; fi
+  [ -n "$best" ] || [ "$n" -ne 1 ] || best=$any
+  if [ -z "$best" ] && [ "$n" -gt 1 ]; then return 0
+  elif [ -n "$best" ]; then printf '%s' "${s:${best% *}:${best#* }}"; else printf '%s' "$s"; fi
 }
 # toplevel <command>: the command with each character inside a `(...)` outside quotes (a `$(...)`, also one in a double
 # quote: unquoted) made x, which keeps its length: a `--body-file` or a `< file` written in a title's `$(printf ...)` is
