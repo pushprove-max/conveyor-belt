@@ -12,18 +12,37 @@
 # A map kept of another tree is removed. While the command runs, the run's record says so (coverage: "running"), so the
 # Release panel shows the suite's result, not a suite that runs; relsuite() may write that mark before (relcovon()),
 # and relcov() takes it out however it ends.
+# The command's form (issue 1847): it runs with CONVEYOR_COVERAGE_SINCE=<the commit of the last release tag,
+# lasttag() of commands/release-prep.sh>, and on this machine CONVEYOR_COVERAGE_INPUTS=<the test results cache,
+# $TESTCACHE: the files each test file read, lib/testcache.sh>, so it traces again only the units a change since that
+# tag's map can affect and keeps that map's other rows (.conveyor/coverage.sh --since). A box over ssh or a devbox has
+# no such cache, so there each unit is traced again. It runs with neither, and makes the whole map, when no release tag
+# holds <file>, or when this release's number (the vX.Y.Z tags, lasttag()'s, and this one) is a multiple of
+# RELCOVFULL. The tags count it, not $SUITERUNS: a release that reuses a green run (suitereuse()) writes no release
+# line there. A command that reads neither makes the whole map each time.
+RELCOVFULL=5
 # relcovon: whether the pack names the map's command and its file, so relcov() runs the command.
 relcovon() { local cmd f; packget coverageMap.command cmd coverageMap.file f 2>/dev/null && [ -n "$cmd" ] && [ -n "$f" ]; }
 relcov() {
-  local n=$1 wt=$2 cmd f k rc
+  local n=$1 wt=$2 cmd f k rc t c run
   packget coverageMap.command cmd coverageMap.file f 2>/dev/null && [ -n "$cmd" ] && [ -n "$f" ] || return 0
   k=$(git -C "$wt" rev-parse -q --verify "$3^{tree}") || { relrec 'del(.coverage)'; return 0; }
   k=$CARDS/release/coverage.$k
   rm -f "$CARDS/release/coverage."* "$wt/$f"
   relrec '.coverage = "running"'
+  t=$(lasttag) run=$cmd
+  c=$(($(git tag -l 'v*' | grep -cE '^v[0-9]+\.[0-9]+\.[0-9]+$') + 1))
+  if [ -z "$t" ] || ! t=$(git -C "$wt" rev-parse -q --verify "refs/tags/$t^{commit}") || ! git -C "$wt" cat-file -e "$t:$f" 2>/dev/null; then
+    echo "conveyor: $n: no release tag holds a $f, so the whole map is made"
+  elif [ $((c % RELCOVFULL)) = 0 ]; then
+    echo "conveyor: $n: the whole map is made, as each ${RELCOVFULL}th release does (release $c, by its release tags)"
+  else
+    run="export CONVEYOR_COVERAGE_SINCE=$t$([ "$SH_KIND" != local ] || [ -z "${TESTCACHE:-}" ] || printf ' CONVEYOR_COVERAGE_INPUTS=%q' "$TESTCACHE"); $cmd"
+    echo "conveyor: $n: the map keeps the rows of $(lasttag)'s map that no change since can affect"
+  fi
   echo "conveyor: $n: makes the coverage map, $f, again on ${3:0:12}, on $SH_NAME: $cmd"
-  if [ "$SH_KIND" != local ]; then hostmap "$wt" "$cmd" "$f" "$wt.coverage"; rc=$?
-  else (cd "$wt" && unset CONVEYOR_SUITE_MODE CONVEYOR_SUITE_RECORD CONVEYOR_SUITE_AT_ONCE CONVEYOR_SUITE_FILES && bash -c "$cmd") > "$wt.coverage" 2>&1 < /dev/null; rc=$?; fi
+  if [ "$SH_KIND" != local ]; then hostmap "$wt" "$run" "$f" "$wt.coverage"; rc=$?
+  else (cd "$wt" && unset CONVEYOR_SUITE_MODE CONVEYOR_SUITE_RECORD CONVEYOR_SUITE_AT_ONCE CONVEYOR_SUITE_FILES CONVEYOR_COVERAGE_SINCE CONVEYOR_COVERAGE_INPUTS && bash -c "$run") > "$wt.coverage" 2>&1 < /dev/null; rc=$?; fi
   [ $rc = 0 ] || { echo "conveyor: $n: the coverage map's command failed (exit $rc); the end of its output:"; tail -n 20 "$wt.coverage"; } >&2
   if [ -s "$wt/$f" ] && cp "$wt/$f" "$k.new" && mv "$k.new" "$k"; then echo "conveyor: $n: the coverage map of ${3:0:12} is kept for its release to commit"
   else rm -f "$k.new"; echo "conveyor: $n: the coverage map's command wrote no $f; the release commits none" >&2; fi

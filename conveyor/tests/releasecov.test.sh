@@ -244,3 +244,48 @@ t_relcovprivacy() {
   grep -qF 'the privacy check finds something in the coverage map' <<<"$out" && ! git -C "$R" cat-file -e "$t:cov.jsonl" 2>/dev/null && [ ! -e "$R/cov.jsonl" ] \
     || fail "the release committed a map the privacy check finds a hit in, or did not say why it left it out: $(git -C "$R" show --stat "$t" 2>&1): $out"
 }
+# sincesetup <earlier tags> <passed release suites>: covsetup with a command that notes the form it was given
+# ($STUB/cov-env, `<CONVEYOR_COVERAGE_SINCE> <CONVEYOR_COVERAGE_INPUTS>`, `-` for one not set); that many tags v1.0.1
+# and up on main's head, after covsetup's v1.0.0; a tag v1.0.5, the last one, on a commit that holds a cov.jsonl; and that many passed release
+# suites in the suite record. TAG is that commit.
+sincesetup() {
+  local b
+  covsetup 'echo "${CONVEYOR_COVERAGE_SINCE:--} ${CONVEYOR_COVERAGE_INPUTS:--}" >> "$STUB/cov-env"' 'echo map > cov.jsonl'
+  for ((b = 1; b <= $1; b++)); do git -C "$R" tag "v1.0.$b" HEAD && git -C "$R" push -q origin "v1.0.$b" || fail "the tag v1.0.$b could not be made"; done
+  b=$(echo old | git -C "$R" hash-object -w --stdin) && GIT_INDEX_FILE=$T/$CASE/idx git -C "$R" read-tree HEAD \
+    && GIT_INDEX_FILE=$T/$CASE/idx git -C "$R" update-index --add --cacheinfo "100644,$b,cov.jsonl" \
+    && TAG=$(git -C "$R" commit-tree "$(GIT_INDEX_FILE=$T/$CASE/idx git -C "$R" write-tree)" -p HEAD -m 'Release 1.0.5') \
+    && git -C "$R" tag v1.0.5 "$TAG" && git -C "$R" push -q origin v1.0.5 || fail "the fixture could not be made"
+  for ((b = 0; b < $2; b++)); do
+    jq -cn --arg s "s$b" '{time: "2026-11-01T00:00:00Z", how: "release", sha: $s, files: {"a.test.sh": {result: "ok", sec: 1, cpu: 1}}}' >> "$ST/suiteruns.jsonl"
+  done
+}
+# Issue 1847. Bug: each release traced every unit again (about 50 minutes) though most rows had not changed. A release
+# after one whose tag holds the map runs the command with that tag's commit, and the test results cache as the inputs
+# record, so coverage.sh keeps the rows no change since can affect. Four passed release suites in the record make it no
+# 5th release: two tags (v1.0.0, v1.0.5), so this is the 3rd.
+t_relcovsince() {
+  local O out TAG
+  sincesetup 0 4
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  [ "$(cat "$STUB/cov-env" 2>&1)" = "$TAG $ST/testpasses.tsv" ] && grep -qF "keeps the rows of v1.0.5's map" <<<"$out" \
+    || fail "the coverage command was not given v1.0.5's commit $TAG and the test results cache: '$(cat "$STUB/cov-env" 2>&1)': $out"
+}
+# Issue 1847: a release whose last tag holds no map, and every RELCOVFULL-th release (counted by the release tags, this
+# one too), makes the whole map. Bug it catches: a map kept from release to release forever keeps a row a change could
+# not show stale; and a count of the release suites in the record missed each release that reused a green run (it
+# writes no such line), so the fifth, with no release suite in the record, kept the map.
+t_relcovwhole() {
+  local O out TAG
+  covsetup 'echo "${CONVEYOR_COVERAGE_SINCE:--} ${CONVEYOR_COVERAGE_INPUTS:--}" >> "$STUB/cov-env"' 'echo map > cov.jsonl'
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  [ "$(cat "$STUB/cov-env" 2>&1)" = "- -" ] && grep -qF 'no release tag holds a cov.jsonl, so the whole map is made' <<<"$out" \
+    || fail "with no tag that holds a map, the command was given a form: '$(cat "$STUB/cov-env" 2>&1)': $out"
+}
+t_relcovfifth() {
+  local O out TAG
+  sincesetup 2 0
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  [ "$(cat "$STUB/cov-env" 2>&1)" = "- -" ] && grep -qF 'as each 5th release does (release 5, by its release tags)' <<<"$out" \
+    || fail "the 5th release (4 tags, no release suite in the record) did not make the whole map: '$(cat "$STUB/cov-env" 2>&1)': $out"
+}
