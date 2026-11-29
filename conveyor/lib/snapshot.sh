@@ -656,12 +656,13 @@ ROWLINE='.[] | "\(.[1].k | tojson)\t\(.[0] | tojson)\t\(.[1] | tojson)"'
 # [the archived cards' rows, the live rows] as one array, the archived ones first. A split part shut as done on main
 # once the archive run moved its lines (partdone(), lib/partwait.sh) has only its landed line live (done "main", sha
 # ""): its live row has no title and no reviews. That row's end (step, result, sha, reason, and the end's x fields)
-# goes on the part's archived row, and the live row is dropped, so the part shows as one row, with its title and reviews.
+# goes on the part's archived row, its log after the archived log (so the track reads the landing after the old shut),
+# and the live row is dropped, so the part shows as one row, with its title and reviews.
 # shellcheck disable=SC2016 # jq's own variables
 ARCHJOIN='(.[1] | map(select(.step == "landed" and .sha == "") | {key: .card, value: .}) | from_entries) as $dm
   | (.[0] | map({key: .card, value: true}) | from_entries) as $ac
   | (.[0] | map($dm[.card] as $v | if $v == null then . else . + ($v | {step, result, sha, reason, tail, kept})
-      | .x += ($v.x | {endAt, retriedAt, retriedWhy, blockedAt, followups, rollout, diff, paths, batch}) end))
+      | .x += ($v.x | {endAt, retriedAt, retriedWhy, blockedAt, followups, rollout, diff, paths, batch}) | .x.log += ($v.x.log // []) end))
     + (.[1] | map(select(.step == "landed" and .sha == "" and $ac[.card] | not)))'
 # The rows of the archived cards (archrecs(), lib/records.sh), written to <to> as one JSON array ([] with no archive):
 # the snapshot's cards are those of allrecs, so its cost, tokens, metrics and history count a card whose lines went to

@@ -255,6 +255,10 @@ t_pwdonearch() {
   out=$(loop snapshot --fresh) || fail "the snapshot failed"
   [ "$(jq -c --arg a "$PWA" '[.landed[] | select(.card == $a) | [.title, .step, .sha, .pushed]]' <<<"$out")" = '[["Part one","landed","",null]]' ] \
     || fail "the snapshot's Landed today does not show A, archived and then shut as done, as one row titled Part one: $(jq -c .landed <<<"$out")"
+  # E6. Bug it catches: the join kept the archived step history of A, which ends at the old shut, so the row's track
+  # drew Land as skipped and had no landed record while its chip said Already on main. The landing follows the shut.
+  [ "$(jq -c --arg a "$PWA" '[.landed[] | select(.card == $a) | .track | [(.steps[] | select(.name == "Land") | .state), (.records | map(.name) | .[-2:])]]' <<<"$out")" = '[["done",["landing (issue closed)","landing"]]]' ] \
+    || fail "the snapshot's Landed today track of A, archived and then shut as done, does not draw Land as done: $(jq -c --arg a "$PWA" '.landed[] | select(.card == $a) | .track | [.steps, .records]' <<<"$out")"
 }
 
 # E3. Bug it catches: the archive run took a card that landed as finished only once it was pushed, so A, shut as done
