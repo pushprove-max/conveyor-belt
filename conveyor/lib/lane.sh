@@ -216,7 +216,9 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
 # card, the branch there or gone (<tip now> ""): the branch can have been amended or renamed since, before or after the
 # pick, so neither its tip now nor its reflog tells which tip the patch was made from, and the wrong one, or none, can
 # lose a `Depends on:` line the patch needs. `retry --fresh` lands the branch's tip now instead; with the branch gone,
-# once it is back. A tip of any other shape is refused with a line that names it. Nothing changes on a refusal.
+# once it is back. A body with no commit messages drops every `Depends on:` line the patch needs, and the next card
+# could be picked while that issue is open. A tip of any other shape is refused with a line that names it. Nothing
+# changes on a refusal.
 branchkepttip() { # <card> <its lines> <tip now>
   local t fresh="\`retry $1 --fresh\` lands the branch's tip now"
   [ -n "$3" ] || fresh="its branch is gone: put the branch back, then \`retry $1 --fresh\` lands its tip, or shut the card"

@@ -164,8 +164,8 @@ Cards:
   next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
   later commit's `Depends on:` line does not hold it. When `land-branch` landed the card before it kept that tip, or git
   no longer has that tip, `retry <card id>` and Approve refuse the card and name `retry <card id> --fresh`, which lands
-  the branch's tip now. When the branch is gone too, put the branch back before `--fresh`, or shut the card. With no
-  kept patch, the card starts from the branch's tip. A card that lands
+  the branch's tip now. When the branch is gone too, they still refuse the card: put the branch back before `--fresh`,
+  or shut the card. With no kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
   change is already on main, Needs you says so.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
