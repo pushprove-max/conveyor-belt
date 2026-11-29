@@ -260,7 +260,8 @@ t_startoutedit() {
 # text, and pick() does not hold it; the card's issue (cardissueof(), lib/card.sh, as cardopen() reads it for the
 # brief) has the text the owner said yes to. Once #5 closes, the pick keeps its kept text while the release keeps its
 # sum (the release limit reads a closed fix by it: relfixtexts(), lib/relfix.sh), and removes it once a hold takes the release
-# out. Bugs: an issue already being built held again; n9's change, made after the pick read the text (as while the
+# out and the card has ended (while it is open, its split check and brief need the kept text: slicesrelbody.test.sh).
+# Bugs: an issue already being built held again; n9's change, made after the pick read the text (as while the
 # same-file check runs), given to the builder with no new release; the text of the yes of a closed fix removed, so a
 # landed fix with an edit since was no fix; the kept text of a closed issue with no release left behind.
 t_startoutpicked() {
@@ -278,6 +279,7 @@ t_startoutpicked() {
   fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/5.md")" = 'body of 5' ] \
     || fail "pick (exit $RC) removed the kept text of the closed #5, released with its sum: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
+  jq -cn --arg t "$(date -u +%FT%TZ)" '{card: "c1-5", issue: 5, step: "closed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
   ctl hold 5 > /dev/null; fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5 after its hold: $(cat "$C"); $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }

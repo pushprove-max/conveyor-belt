@@ -396,15 +396,22 @@ edited() { # <control record> <open issues json>
     | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
 }
 # The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) removed of issues no longer open
-# whose released entry has no sum now (a hold took it out). A closed issue's is kept while its entry has the sum: the
-# release limit reads a closed fix with the text of the yes (relfixtexts(), lib/relfix.sh).
+# whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
+# or blocked line). A closed issue's is kept while its entry has the sum: the release limit reads a closed fix with the
+# text of the yes (relfixtexts(), lib/relfix.sh). It is kept while a card of it is open: that card's split check and
+# brief (relbody()) refuse the issue's text while the body is kept with no sum, and would read the edited text as
+# approved once the body is gone.
 rehold() { # <open issues json>
-  local c new f n o
+  local c new f n o r
   c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
-    n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
+    n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f"; continue; }
+    r=$(stdb ask issue cards "$n") || return 1
+    jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
+    case $? in 0) ;; 1) rm -f "$f" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
   done
 }
 # The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
