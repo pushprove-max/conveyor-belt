@@ -186,12 +186,21 @@ def append(folder, t, durable=False):
             # A move to the retried file is synced too (moveout(), lib/issues.sh): the records lose the moved lines
             # next, and those can be synced ones. Other lines are not synced: their callers (a pick) act on the append's 0,
             # and a sync error that failed them would leave a line with nothing done for it.
+            # The state folder is synced after the file: a file made just now (a retried file that was not there) is
+            # reached through the folder's entry, and a power cut that lost that entry would lose the synced lines with
+            # it. Bug: a retry synced the new retried file alone, and a power cut that kept the records' rewrite lost
+            # the split's plan from both files.
             if durable:
                 f.flush()
                 try:
                     os.fsync(f.fileno())
+                    d = os.open(folder, os.O_RDONLY)
+                    try:
+                        os.fsync(d)
+                    finally:
+                        os.close(d)
                 except OSError as e:
-                    print(f"state.py: {path} could not be synced to disk: {e}", file=sys.stderr)
+                    print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
                     synced = False
     except OSError as e:
         print(f"state.py: cannot write {path}: {e}", file=sys.stderr)

@@ -108,17 +108,20 @@ t_statedbappend() {
 
 # state.py's append of c5's line to cards.jsonl in <state folder> (`append cards sync` with <sync> "sync", else
 # `append cards`), with os.fsync watched: prints "synced" when a sync of that file found c5's line in the file, else
-# "not synced", then the append's exit. With <fail>, each sync fails as a failing disk's does (EIO). A power cut cannot
-# be made here: the cases ask what the append synced, and when.
-fsyncappend() { # <state folder> <sync or ""> [fail]
+# "not synced", then the append's exit. With <fail>, each sync fails as a failing disk's does (EIO). With <folder>,
+# it prints "folder" between them when a sync of the state folder came after that sync of the file, else "no folder".
+# A power cut cannot be made here: the cases ask what the append synced, and when.
+fsyncappend() { # <state folder> <sync or ""> [fail] [folder]
   mkdir -p "$1"
   printf '%s\n' '{"card":"c5","issue":5,"step":"picked","time":"2026-03-02T00:00:00Z"}' | python3 -c 'import errno, os, runpy, sys
-p, s, y, f = sys.argv[1:5]
-path, seen, real = os.path.join(s, "cards.jsonl"), [], os.fsync
+p, s, y, f, d = sys.argv[1:6]
+path, seen, dirs, real = os.path.join(s, "cards.jsonl"), [], [], os.fsync
 def fsync(fd):
-    a, b = os.fstat(fd), os.stat(path)
+    a, b, c = os.fstat(fd), os.stat(path), os.stat(s)
     if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) and b"\"card\":\"c5\"" in open(path, "rb").read():
         seen.append(fd)
+    if (a.st_dev, a.st_ino) == (c.st_dev, c.st_ino) and seen:
+        dirs.append(fd)
     if f:
         raise OSError(errno.EIO, "Input/output error")
     real(fd)
@@ -129,7 +132,17 @@ try:
     rc = 0
 except SystemExit as e:
     rc = e.code or 0
-print("synced" if seen else "not synced", rc)' "$SRC/state.py" "$1" "$2" "${3:-}" 2>/dev/null
+print(*(["synced" if seen else "not synced"] + (["folder" if dirs else "no folder"] if d else []) + [rc]))' \
+    "$SRC/state.py" "$1" "$2" "${3:-}" "${4:-}" 2>/dev/null
+}
+
+# Bug caught: an append asked on disk synced the file and not the state folder, so a file it had just made (the
+# retried file, which a retry's move makes when it is not there: moveout(), lib/issues.sh) could lose its entry in a
+# power cut that kept the records' rewrite, and the split's plan was in neither file. Here cards.jsonl is new too.
+t_statedbfsyncdir() {
+  local out; out=$(fsyncappend "$T/$CASE/st" sync '' folder)
+  [ "$out" = 'synced folder 0' ] \
+    || fail "state.py append cards sync of c5's line to a new cards.jsonl did not sync the state folder after the file before it returned 0: $out"
 }
 
 # Bugs caught (review of #1684): an appended line asked on disk (a split's plan, then its slices filed on GitHub) was
