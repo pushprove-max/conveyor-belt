@@ -2300,7 +2300,9 @@ When this machine has no `loop.json`, the loop does not run here, and `recordsNo
 has it. When `recordsNewer` is true, `conveyor.sh foreman status`, and the Board's Needs you and On the belt, say "as
 of <time>, the belt has changed since" and take their blocked and waiting cards from `recordsNow`, and the Board takes
 its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.
-When no loop runs, the Board counts no card building. When a record line, the control record, a card's live record or the
+When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
+time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
+/units and on the Board before the next snapshot is made. When a record line, the control record, a card's live record or the
 list of issues changes, one process makes a new snapshot in the background and puts it in place whole. It also does
 this when the snapshot is more than 30 seconds old. But while no card runs and GitHub gives the same answers, it does
 not make a new snapshot for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and

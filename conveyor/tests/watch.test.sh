@@ -249,3 +249,57 @@ t_watchloop() {
   come '.type == "snapshot" and .why == "refresh"' "a snapshot in a quiet stream"
   kill $pid; wait $pid 2>/dev/null; :
 }
+
+# Bug (#1933): a change to loop.json alone (a loop that starts) and the end of the loop's process (no file changes)
+# each ran `conveyor.sh snapshot --fresh`, a whole build of the snapshot, a minute on a long history. The reader's
+# print now sets health.loop from loop.json (snapprint, t_snaploopnow), so the stream asks for no fresh build: the
+# loop.json change is a record change, and the end of the process still gets its own snapshot (why loop).
+# The stream's run() goes in a thread, with conveyor.sh a stub that logs its arguments: the file poll, the loop
+# check and the snapshot thread act together there, and a call of one of them alone does not show which call goes out.
+t_watchnofresh() {
+  local d=$T/$CASE/nofresh
+  mkdir -p "$d/state" "$d/cards" "$d/main" || fail "the case's folders could not be made"
+  CONVEYOR_WATCH_GITHUB_FIRST=0 CONVEYOR_WATCH_GITHUB=600 CONVEYOR_WATCH_REFRESH=600 CONVEYOR_WATCH_BEAT=600 \
+    python3 -I - "$SRC" "$d" "$(loadlimit 60)" <<'PY' || fail "the stream ran conveyor.sh snapshot --fresh, or a snapshot did not come (above)"
+import io, json, os, shlex, shutil, subprocess, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+import watch
+d, limit = sys.argv[2], float(sys.argv[3])
+log, state = os.path.join(d, 'sh.log'), os.path.join(d, 'state')
+watch.SH = os.path.join(d, 'conveyor.sh')
+with open(watch.SH, 'w') as f:
+    f.write('printf "%%s\\n" "$*" >> %s\n[ "$1" != snapshot ] || echo \'{"snapshotAge":0,"belt":[]}\'\n' % shlex.quote(log))
+out = io.StringIO()
+sys.stdout = out
+def calls():
+    try:
+        with open(log) as f:
+            return [line.split() for line in f if line.startswith('snapshot')]
+    except FileNotFoundError:
+        return []
+def whys():
+    return [json.loads(line).get('why') for line in out.getvalue().splitlines() if '"type":"snapshot"' in line]
+def until(what, n):
+    # Polls the stream's own threads: each step is a change it must find by itself.
+    end = time.monotonic() + limit
+    while len(whys()) < n:
+        if time.monotonic() > end:
+            sys.exit('%s did not come in %d s: snapshot calls %s, lines %s' % (what, limit, calls(), whys()))
+        time.sleep(0.05)
+s = watch.Stream(state, os.path.join(d, 'cards'), os.path.join(d, 'main'))
+threading.Thread(target=s.run, daemon=True).start()
+until('the first snapshot', 1)
+p = subprocess.Popen(['sleep', '600'])  # sleep: a stand-in for the loop's process, ended below
+with open(os.path.join(state, 'loop.json.new'), 'w') as f:
+    json.dump({'pid': p.pid, 'started': watch.started(p.pid), 'state': 'running'}, f)
+os.replace(os.path.join(state, 'loop.json.new'), os.path.join(state, 'loop.json'))
+until('the snapshot after loop.json was written', 2)
+p.kill(); p.wait()
+until('the snapshot after the loop process ended', 3)
+shutil.rmtree(s.github, ignore_errors=True)
+got = (calls(), whys())
+want = ([['snapshot']] * 3, ['start', 'record', 'loop'])
+if got != want:
+    sys.exit('loop.json written with a live pid, then that process killed: the snapshot calls and lines were %s, not %s' % (got, want))
+PY
+}

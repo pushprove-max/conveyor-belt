@@ -11,8 +11,9 @@ ends). Every line has `type` and `at` (when it was printed):
             lastPushAt (when the last push that worked was recorded, null for none)}. The first line is one; a new one
             follows a new kept snapshot put in place by its writer when the last line's was built too early to read
             the change it was asked for (as that change), a new record line, a retry, a push, a new guard reading, the
-            test map's run or map (record), a control change (control), the loop's
-            process starting or ending (loop), and a new answer from GitHub (github).
+            test map's run or map, a change to loop.json, as the loop starts (record), a control change (control), the
+            loop's process ending, which changes no file (loop), and a new answer from GitHub (github). None is
+            built fresh: the snapshot's health.loop is read from loop.json and its process at each print (snapprint).
             Changes that come while one is built give one more after it, not one each. With no other for REFRESH
             seconds, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
             today's totals at midnight, a loop that ended in a way no notification shows) never stands still.
@@ -76,7 +77,7 @@ PROOF_LIVE = '.unfixed.live'  # mainrun/<card>.unfixed.live: the live record of 
 POLL = 0.5
 SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
-               'issues.json': 'record', 'loop.json': 'loop', 'snapshot.json': 'kept'}
+               'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath()): a run's progress, rewritten at each
 # test file, and the map it makes. Each change asks for a snapshot (record), so the snapshot's testMap, which /units
 # reads from the live feed, follows the run.
@@ -236,9 +237,9 @@ class Stream:
                 why, self.pending = self.pending, None
                 self.snapped = began = time.monotonic()
             try:
-                # The loop's process starting or ending changes no file the kept snapshot is made from, so no writer
-                # would make a new one for it: that one is built fresh.
-                run = subprocess.run(['bash', SH, 'snapshot'] + (['--fresh'] if why == 'loop' else []), capture_output=True, text=True, env=self.env, timeout=SNAPSHOT_LIMIT,
+                # Never --fresh: the reader's print sets health.loop from loop.json and its process (snapprint), so
+                # the loop's process ending, which changes no file, shows without a build of the whole snapshot.
+                run = subprocess.run(['bash', SH, 'snapshot'], check=False, capture_output=True, text=True, env=self.env, timeout=SNAPSHOT_LIMIT,
                                      stdin=subprocess.DEVNULL)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
             except (OSError, subprocess.TimeoutExpired, ValueError) as e:
