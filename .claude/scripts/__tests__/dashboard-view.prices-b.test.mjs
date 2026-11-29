@@ -163,6 +163,20 @@ test('Model prices B: a seat on a fast mode keeps its model\'s standard run unde
   (r) => { r.modelSettings.reviewer.model = alias; });
   assert.equal(tileOf(w, 'reviewer').dataset.model, 'gpt-6.1-sol:fast');
   assert.deepEqual([linesIn(also(w)), linesIn(fold(w)).includes('gpt-6.1-sol')], [['gpt-6.1-sol'], false]);
+  // The seat's own fast run alone: a seated() that let it through would show it as gpt-6.1-sol under Also ran, which
+  // the standard run above hides, as both are one row.
+  next(w, data({ overrides: { 'gpt-6.1-sol:fast': { input: 4, output: 20, cacheRead: 0.2, aliases: [alias] } },
+    seen: [{ model: alias, sessions: 1, routes: [], as: 'gpt-6.1-sol:fast' }] }, (r) => { r.modelSettings.reviewer.model = alias; }));
+  assert.deepEqual([tileOf(w, 'reviewer').dataset.model, linesIn(also(w))], ['gpt-6.1-sol:fast', []]);
+});
+
+// Bug (F1): a run recorded as opus[1m], an alias of claude-opus-5-5, showed under Also ran at claude-opus-5's price,
+// as the Board cut [1m] before it looked up the alias and so took the opus alias; known() looks up opus[1m] first.
+test('Model prices B: a run on an alias with [1m] in it is priced at that alias\'s model, not at the alias with no [1m]', () => {
+  const w = open({ builtIn: [...PRICES.builtIn, row('claude-opus-5', 5, 25, 0.5)], aliases: { 'opus[1m]': 'claude-opus-5-5', opus: 'claude-opus-5' },
+    seen: [{ model: 'opus[1m]', sessions: 2, routes: [], as: 'claude-opus-5-5' }] },
+  (r) => { r.modelSettings.builder.model = 'claude-sonnet-5-5'; r.modelSettings.judge.model = 'claude-sonnet-5-5'; });
+  assert.deepEqual([linesIn(also(w)), also(w).querySelector('.rules-price-lineprice').textContent], [['claude-opus-5-5'], '$4 / $20']);
 });
 
 // Bug (E7): Remove of a price an alias was given (gpt-daybreak-blue-latest as its :fast entry) kept the snapshot's
