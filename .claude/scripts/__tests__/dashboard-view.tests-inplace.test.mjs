@@ -3,13 +3,13 @@
 // of rows (Recent actions, the files not mapped, an opened file's details, the Auto-file guards and rules) keeps its
 // node at a refresh, so it stays open, and a list's rows keep their nodes by the data they show, never by their place.
 // A button keeps its node and takes its new copy's handler. Each refresh here also checks that nothing in either panel
-// is drawn again with replaceChildren (spy). The file table and Test limits rows are in dashboard-inplace.test.mjs.
+// is drawn again with replaceChildren (spy); a kept control keeps the focus. The file table and Test limits rows are in dashboard-inplace.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs (TA).
 import assert from 'node:assert/strict';
 import { boot, deliver, next, clone, iso, cases, act, fail, P, T0, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-const { MERGE, ID1, RULES, rec, snap, tp, sp, results, resultRow, open, opened, auto } = TA;
+const { MERGE, X, ID1, RULES, rec, snap, tp, sp, results, resultRow, open, opened, auto } = TA;
 // Each call of replaceChildren from now on on a node on the page in the Tests or Test settings panel: its class.
 function spy(w) {
   const own = w.Element.prototype.replaceChildren, on = [];
@@ -45,7 +45,9 @@ test('Tests in place: the open fold of the files not mapped stays open, the same
   deliver(w, map(['a.test.sh', 'b.test.sh']));
   const fold = tp(w).querySelector('.tests-map-not'), b = fold.querySelector('li:nth-child(2)');
   fold.open = true;
+  const calls = spy(w);
   next(w, map(['new.test.sh', 'a.test.sh', 'b.test.sh']));
+  assert.deepEqual(calls, [], 'no replaceChildren in the panels, the fold of the files not mapped among them');
   assert.equal(tp(w).querySelector('.tests-map-not'), fold, 'the fold is the node it was');
   assert.ok(fold.open, 'the fold is still open');
   assert.equal(fold.querySelector('li:nth-child(3)'), b, 'b.test.sh keeps its row node when a file comes above it');
@@ -60,7 +62,9 @@ test('Tests in place: an opened file\'s details and Overview stay the nodes they
   const more = open(w, MERGE).querySelector('.tests-more'), ov = more.querySelector('.tests-overview');
   const d2 = clone(d);
   d2.panels.tests.data.tests.files.forEach((f) => { f.cpu += 1; });
+  const calls = spy(w);
   next(w, d2);
+  assert.deepEqual(calls, [], 'no replaceChildren in the panels, the kept details and Overview among them');
   assert.equal(opened(w, MERGE).querySelector('.tests-more'), more, 'the details are the node they were');
   assert.equal(more.querySelector('.tests-overview'), ov, 'the Overview is the node it was');
 });
@@ -74,7 +78,9 @@ test('Tests in place: a test edit keeps its row by its card and file when a newe
   const older = edit('c-1', 41, '2026-11-09T10:00:00Z');
   deliver(w, withEdits([older]));
   const row = tp(w).querySelector('.tests-edits .tests-edit');
+  const calls = spy(w);
   next(w, withEdits([edit('c-5', 45, '2026-11-12T10:00:00Z'), older]));
+  assert.deepEqual(calls, [], 'no replaceChildren in the panels, the edit rows among them');
   const rows = Array.from(tp(w).querySelectorAll('.tests-edits .tests-edit'));
   assert.equal(rows.length, 2);
   assert.equal(rows[1], row, 'the older edit is the node it was');
@@ -171,16 +177,21 @@ test('Tests in place: the judge\'s verdict line and its Full report button keep 
 
 // Bug it catches: an event was keyed by the time it shows, so an Optimize that landed (its time now the landing's)
 // lost its row; hollow cases and causes were keyed by their place, so one that came above took the next one's node.
-test('Tests in place: an Optimize row keeps its node when its issue lands, and a hollow case keeps its row when one comes above it', () => {
+test('Tests in place: an Optimize row keeps its node when its issue lands, and a hollow case and a cause keep their rows when one comes above', () => {
   const w = boot({ tab: 'tests' });
-  const d = snap(), merge = fileOf(d, MERGE);
+  const judge = (causes) => rec({ state: 'done', end: iso(T0 - 60000), verdict: 'keep', text: 'VERDICT: keep\n', causes });
+  const cause = { case: 'mergeclean', kind: 'shared state', reason: 'two cases write the same lock file' };
+  const d = snap({ acts: [judge([cause])] }), merge = fileOf(d, MERGE);
   merge.optimize = [{ issue: 610, url: `${P}/610`, time: iso(T0 - 1800000), state: 'open', reason: null, sha: null, landed: null, fix: null, into: [], before: null, after: null, since: null, sinceRuns: 0 }];
   merge.hollow = [{ case: 'loads', kind: 'no-assert', reason: 'no expect or assert call' }];
   deliver(w, d);
   const opt = open(w, MERGE).querySelector('.tests-tl .tests-opt[data-issue="610"]'), hollow = opened(w, MERGE).querySelector('.tests-hollow-case');
+  const causeRow = opened(w, MERGE).querySelector('.tests-cause');
+  assert.ok(causeRow, 'the judge\'s cause shows');
   const d2 = clone(d), m2 = fileOf(d2, MERGE);
   Object.assign(m2.optimize[0], { state: 'landed', sha: 'abc1234def5678', landed: iso(T0 - 600000), fix: 'sped up', before: 11, after: 6 });
   m2.hollow.unshift({ case: 'has a value', kind: 'defined-only', reason: 'its only assertions are toBeDefined or toBeTruthy' });
+  d2.panels.tests.data.testActions.actions[0].causes.unshift({ case: 'mergeorder', kind: 'order', reason: 'a card changed the order' });
   const calls = spy(w);
   next(w, d2);
   assert.deepEqual(calls, [], 'no replaceChildren in the panels');
@@ -190,4 +201,33 @@ test('Tests in place: an Optimize row keeps its node when its issue lands, and a
   assert.equal(cases.length, 2);
   assert.equal(cases[1], hollow, 'the hollow case of before is the node it was, below the one that came');
   assert.match(hollow.textContent, /^loads /);
+  const causes = Array.from(opened(w, MERGE).querySelectorAll('.tests-cause'));
+  assert.equal(causes.length, 2);
+  assert.equal(causes[1], causeRow, 'the cause of before is the node it was, below the one that came');
+  assert.match(causeRow.textContent, /^mergeclean \| shared state/, `it shows its own cause: ${causeRow.textContent}`);
+});
+
+// Bug it catches: a refresh focused the first control with the focused control's action: the last filter chip (Waits)
+// gave the focus to All, the second Recent actions row's file button to the first row's, and the second rule's field
+// to the first rule's.
+test('Tests in place: a refresh leaves the focus on the control that had it, not on the first control with its action', () => {
+  const w = boot({ tab: 'tests' });
+  const d = snap({ acts: [rec(), rec({ id: 'fedcba987654', file: X, start: iso(Date.now() - 200000) })] });
+  d.panels.tests.data.tests.rules.list.push({ name: 'flaky often', on: true, measure: 'flaky', limit: 2, runs: 1, minRuns: 0, days: 7 });
+  deliver(w, d);
+  results(w).open = true;
+  const chips = Array.from(tp(w).querySelectorAll('.tests-filters [data-act="filter"]')), last = chips.at(-1).dataset.filter;
+  assert.ok(chips.length >= 2 && results(w).querySelectorAll('[data-act="goto"]').length === 2, 'two filter chips and two action rows with a file button show');
+  // The rule's field is drawn anew at each refresh, so it is found again by its rule; the chip and the button are kept.
+  [[`the last filter chip (${last})`, () => tp(w).querySelector(`.tests-filters [data-filter="${last}"]`)],
+    ['the second action row\'s file button', () => act(resultRow(w, 'fedcba987654'), 'goto')],
+    ['the second rule\'s limit field', () => auto(w).querySelector('.tests-rule[data-rule="flaky often"] [data-act="rule-limit-field"]')]].forEach(([name, find], i) => {
+    const el = find();
+    el.focus();
+    const d2 = clone(d);
+    d2.panels.tests.data.tests.files.forEach((f) => { f.cpu += i + 1; });
+    next(w, d2);
+    assert.equal(w.document.activeElement, find(), `${name} has the focus after a refresh that changed only the CPU figures`);
+    if (i < 2) assert.equal(find(), el, `${name} is the node it was`);
+  });
 });

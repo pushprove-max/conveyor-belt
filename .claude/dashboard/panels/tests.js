@@ -663,23 +663,23 @@
     return el.childNodes.length ? el : null;
   }
   const anyIssueUrl = (files) => files.flatMap((x) => list(x.runs)).map((r) => obj(r) && r.url).find((u) => typeof u === 'string' && ISSUE_URL.test(u)) || null;
-  // The action and file of the control that has the focus in one of the panels, or null.
+  // A control's key: the keys of it and each node above it (a chip, row or rule), or ''; the focused control's action, file, key and node.
+  const near = (n) => { const ks = []; for (let x = n; x && x.dataset; x = x.parentElement) ['item', 'rule', 'id', 'filter', 'limit', 'issue', 'figure', 'pane'].forEach((k) => { if (x.dataset[k] !== undefined) ks.push(`${k}=${x.dataset[k]}`); }); return ks.join(' '); };
   function focusedAction(els) {
     const a = document.activeElement && els.some((x) => x.contains(document.activeElement)) && document.activeElement.dataset ? document.activeElement : null;
-    return a && a.dataset.act ? { act: a.dataset.act, file: (a.closest('[data-file]') || { dataset: {} }).dataset.file } : null;
+    return a && a.dataset.act ? { act: a.dataset.act, file: (a.closest('[data-file]') || { dataset: {} }).dataset.file, near: near(a), node: a } : null;
   }
-  // Both panels, each that is drawn (only: tests or set, the one panel); then the control focused before, or the one
-  // asked for (S.keep), has the focus again.
+  // Both panels, each that is drawn (only: tests or set, the one panel); then the control focused before (that node if kept,
+  // else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
   function draw(only) {
     if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     const els = [S.el, S.setEl].filter(Boolean);
-    const keep = S.keep || focusedAction(els);
-    S.keep = null;
+    const keep = S.keep || focusedAction(els); S.keep = null;
     if (S.el && only !== 'set') drawTests();
     if (S.setEl && only !== 'tests') drawSet();
     if (!keep) return;
     const scope = keep.file ? els.flatMap((x) => Array.from(x.querySelectorAll('[data-file]'))).filter((x) => x.dataset.file === keep.file) : els;
-    const again = scope.map((x) => x.querySelector(`[data-act="${keep.act}"]`)).find(Boolean);
+    const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`))), again = all.find((x) => x === keep.node) || all.find((x) => keep.near && near(x) === keep.near) || all[0];
     if (again && !again.disabled) {
       again.focus({ preventScroll: true });
       // Asked (Optimize with this verdict, #130): the page scrolls to the preview, and the cursor is at the start of its body.
