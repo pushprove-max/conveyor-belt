@@ -26,6 +26,26 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   assert.equal(steps[2].getAttribute('aria-label'), 'Fix: failed', 'a state is never colour alone');
   assert.equal(steps[2].querySelector('.step-time').textContent, '12 min');
   assert.equal(steps[4].getAttribute('aria-label'), 'Land: to come');
+  // In a panel set small, and at phone width, the steps keep their marks and names and hide their times, drawn
+  // through jsdom's cascade with app.css (a done step's label keeps its time: dashboard-view.cards-track). The sheets
+  // are app.css's one-line rules that name a step's time, mark or name: the whole file costs jsdom far more to parse
+  // and match. jsdom applies no @media rule, so the phone sheet is the rules of the 700px blocks, unwrapped.
+  const stepRules = (lines) => lines.filter((l) => /^(?![@\s]).*\.step-(time|mark|name)\b.*\{.*\}$/.test(l)).join('\n');
+  const phoneBlocks = Array.from(css.matchAll(/^@media \(max-width: 700px\) \{\n([\s\S]*?)^\}/gm), (m) => m[1]).join('\n');
+  const addSheet = (text) => { const s = w.document.createElement('style'); s.textContent = text; w.document.head.append(s); };
+  const shown = (el) => w.getComputedStyle(el).display !== 'none';
+  const time = steps[2].querySelector('.step-time');
+  const marksAndNames = () => shown(steps[2].querySelector('.step-mark')) && shown(steps[2].querySelector('.step-name'));
+  addSheet(stepRules(css.split('\n')));
+  assert.ok(shown(time), 'a panel at its usual size, on a wide window, shows the step times');
+  panel(w, 'needs').dataset.size = 'small';
+  assert.ok(!shown(time), 'a panel set small hides the step times');
+  assert.ok(marksAndNames(), 'a panel set small keeps the marks and names');
+  delete panel(w, 'needs').dataset.size;
+  addSheet(stepRules(phoneBlocks.split('\n').map((l) => l.trim())));
+  assert.ok(!shown(time), 'at phone width the step times are hidden');
+  assert.ok(marksAndNames(), 'at phone width the steps keep their marks and names');
+  assert.doesNotMatch(css, /\.track-short|\.progress \{/, 'no 17-step line and no bar against a usual time');
   assert.ok(blocked.querySelector('details.track-detail'), 'every recorded step, on demand');
   assert.match(blocked.querySelector('.reviews').textContent, /R1\s*NO-GO\s*1 P1, 2 P2/);
   // A card that waits for a yes failed no step: its track and its review, and no "Failed at" line.
@@ -33,10 +53,7 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   assert.equal(waiting.querySelector('.stopped'), null);
   assert.equal(waiting.querySelectorAll('ol.track6 > li.step6').length, 6);
   assert.match(waiting.querySelector('.reviews').textContent, /R1\s*GO/);
-  // A record that gives a blocked card no track (an older loop) shows its reason alone.
-  const old = boot();
-  deliver(old, full());
-  assert.equal(panel(old, 'needs').querySelector('.track6, .stopped, .reviews'), null);
+  // A record that gives a blocked card no track (an older loop): the case 'a new "Needs you" item is marked once'.
 });
 
 // Bug: a blocked card showed its whole reason as one paragraph: the test output's line breaks lost, the worktree's
@@ -76,12 +93,7 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   await settle();
   assert.deepEqual(copied, [shown.join('\n')], 'Copy takes the output as shown, as plain text');
   assert.equal(out.querySelector('button.output-copy').textContent, 'Copied');
-  // A reason with no output shows its sentence alone.
-  const plain = boot();
-  deliver(plain, full());
-  const p = panel(plain, 'needs').querySelector('li[data-key="blocked:c2-13"]');
-  assert.equal(p.querySelector('.reason').textContent, 'tests failed twice');
-  assert.equal(p.querySelector('.output'), null);
+  // A reason with no output shows its sentence alone: the case 'a new "Needs you" item is marked once'.
   const pc = boot({ tab: 'control' });
   deliver(pc, full());
   assert.equal(panel(pc, 'board').querySelector('.bcard[data-issue="13"] .output'), null);
@@ -230,13 +242,6 @@ test("a URL that names the card is not shortened as its worktree, so different U
     'each URL kept whole and on its own line; a worktree path is still ./');
 });
 
-test('at phone width, and in a panel set small, the six steps keep their marks and names; the times are in their labels', () => {
-  const phone = css.slice(css.indexOf('@media (max-width: 700px)'));
-  assert.match(phone, /\.step-time \{ display: none; \}/);
-  assert.match(css, /\.panel\[data-size="small"\] \.step-time \{ display: none; \}/);
-  assert.doesNotMatch(css, /\.track-short|\.progress \{/, 'no 17-step line and no bar against a usual time');
-});
-
 test('a number counts from the value shown to the new one', () => {
   const w = boot();
   deliver(w, full());
@@ -265,6 +270,11 @@ test('a new "Needs you" item is marked once, in this browser', () => {
   const w = boot();
   deliver(w, full());
   assert.equal(panel(w, 'needs').querySelectorAll('.is-new').length, 0, 'what is there on a first visit is not new');
+  // full()'s cards have no track (a record of an older loop) and its blocked card no output: the reason shows alone.
+  assert.equal(panel(w, 'needs').querySelector('.track6, .stopped, .reviews'), null, 'a card with no track shows no steps');
+  const plain = panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"]');
+  assert.equal(plain.querySelector('.reason').textContent, 'tests failed twice');
+  assert.equal(plain.querySelector('.output'), null, 'a reason with no output shows its sentence alone');
   const data = full();
   data.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c8-14', issue: 14, title: 'Second break', reason: 'landing conflict twice', since: iso(T0), url: `${P}/14` });
   next(w, data);
