@@ -136,6 +136,46 @@ test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut t
   assert.deepEqual(nexts.filter((p) => p.action === 'cap'), [], `Next after the lanes drop sends no cap change: ${JSON.stringify(nexts)}`);
 });
 
+// Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap).
+async function limits(cap, lanes) {
+  const d = snap(null);
+  Object.assign(d.panels.rules.data.control, { cap, lanes });
+  const w = boot();
+  deliver(w, d);
+  await toLimits(w);
+  return w;
+}
+const clickNext = (w) => sent(w, () => act(box(w), 'onboard-next').click());
+const capSent = (posts) => posts.filter((p) => p.action === 'cap').map((p) => p.args);
+
+// Bugs: Next with Lanes not set sent the default of Cards at once (cap off), which cut the eight lanes shown to six,
+// and then marked Lanes as set: Card 8's Test fixes was lost. A fix that kept 8 instead confirmed a Cards at once the
+// row did not show (its default, 6). Next now sends nothing and stays, and says which lane it would cut; Keep as shown
+// on Lanes then sets both, and Next sends no cap change. The box once also said to set Cards at once, whose row shows
+// 6: its first step up saves 7 and cuts Card 8 too, so the box names Keep as shown on Lanes alone.
+test('Setup: Next on Limits does not cut a lane with kinds past the default cap', async () => {
+  const w = await limits(8, [[], [], [], [], [], [], [], ['test']]);
+  assert.deepEqual(await clickNext(w), [], 'onboard-next with cap 8 and Card 8 at Test fixes sends nothing');
+  assert.match(step(w), /Limits/, 'onboard-next with cap 8 and Card 8 at Test fixes stays on Limits');
+  assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next with cap 8 and Card 8 at Test fixes does not set Lanes');
+  assert.equal(box(w).querySelector('.rules-note').textContent,
+    'Lanes: the default of Cards at once, 6, cuts the kinds of Card 8. Click keep as shown on Lanes first.',
+    'onboard-next with cap 8 and Card 8 at Test fixes names Keep as shown on Lanes as the only way on');
+  act(box(w), 'onboard-keep-lanes').click();
+  const nexts = await clickNext(w);
+  assert.ok(nexts.length && !capSent(nexts).length && !step(w).includes('Limits'),
+    `onboard-next after onboard-keep-lanes moves on and sends no cap change: ${JSON.stringify(nexts)}`);
+});
+
+// Open lanes past the default's count lose nothing to cap off, listed or not: Next sends the default of Cards at once
+// whether the record stores no lanes or eight open ones (a fix that counted the list kept 8 for the second alone).
+for (const [shape, lanes] of [['no lanes listed', []], ['eight open lanes', [[], [], [], [], [], [], [], []]], ['two lanes', [['test'], []]]]) {
+  test(`Setup: Next on Limits sends the default cap with ${shape} at cap 8`, async () => {
+    const w = await limits(8, lanes);
+    assert.deepEqual(capSent(await clickNext(w)), [['off']], `onboard-next with cap 8 and lanes ${JSON.stringify(lanes)} sends cap off`);
+  });
+}
+
 // Bugs: Keep as shown on a row with a change not saved (an ssh box for the Release suite, a model added in Pick
 // settings) set the rule with the saved value, and Next did the same; Keep as shown on Lanes left Cards at once unset,
 // so Next sent cap off and cut the lanes kept.

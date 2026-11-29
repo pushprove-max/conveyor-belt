@@ -371,11 +371,24 @@
     const only = ks.includes('teststeponly') && ks.includes('teststep') ? onbValue('teststeponly', ctl())[2].rules.teststeponly : true;
     return only !== false ? ks : ks.filter((k) => k !== 'teststeponly').flatMap((k) => (k === 'teststep' ? ['teststeponly', k] : [k]));
   }
+  // Next on a step with Lanes and Cards at once both not set, and no Cards at once copied, sends the default of Cards
+  // at once (cap off), which cuts the lanes past the default's count, while the Lanes row shows them at the value now.
+  // A lane cut that has kinds would be lost (an open one loses nothing, listed or not): Next waits, and says so, until
+  // Lanes is kept as shown (onbSet sets both). The box names only that way out: the Cards at once row shows the
+  // default, so its default button or the first step of its stepper saves a cap below the lanes and cuts them too.
+  function onbCut() {
+    const c = ctl(), todo = onbSteps()[OB.step][1].filter((k) => !OB.set.has(k));
+    if (!todo.includes('lanes') || !todo.includes('cap') || onbCopy('cap', c)) return false;
+    const n = Number(onbDefault('cap', c)[0]);
+    const cut = list(onbValue('lanes', c)[2].lanes).map((l, i) => (list(l).length ? `Card ${i + 1}` : null)).slice(n).filter(Boolean);
+    if (cut.length) say(`Lanes: the default of Cards at once, ${n}, cuts the kinds of ${cut.join(', ')}. Click keep as shown on Lanes first.`, null, ONB);
+    return cut.length > 0;
+  }
   // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
   // from a project or its default (onbValue), in one batch; the step moves on only once the host saved them all, and
-  // not while a row of it shows a draft (onbDrafted).
+  // not while a row of it shows a draft (onbDrafted) nor while Next would cut the lanes shown (onbCut).
   function onbNext() {
-    if (onbDrafted(null)) return;
+    if (onbDrafted(null) || onbCut()) return;
     const steps = onbSteps(), [name, ks] = steps[OB.step], repo = S.d.repo;
     const todo = ks.filter((k) => !OB.set.has(k)), sends = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
     const copied = todo.some((k) => onbCopy(k, ctl()));

@@ -415,6 +415,10 @@ of the step that is not set yet to the value shown: the value of the project pic
 else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
+If Lanes and Cards at once are both not set, no Cards at once is copied from a project, and a lane past the default of
+Cards at once has kinds, **Next** does not set them. The default would remove that lane. The box names the lane. Click
+**keep as shown** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
+and each change there removes the lanes past the value it saves.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Pick settings**, **keep as shown** and **Next** do not set it. The box tells you to save or cancel that change
 first.
