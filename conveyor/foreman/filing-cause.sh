@@ -404,13 +404,13 @@ filing_cmd() {
   # `time -p`, `env -i -u <name>`, `sudo -E -H -n -u <user> -g <group>`, `timeout` with `-k`, `-s`, `-v` and
   # `--foreground` or `--preserve-status` before its duration. `command -v gh ...` runs no gh. A `gh issue create` or
   # `gh api` in a later word (`printf '%s\n' gh issue create --body-file x`) is an argument. b: `bash` with no option, only
-  # before a bash script `conveyor.sh` or `foreman.sh`, q: the rest of its word, only with a letter, digit, `_`, `.`, `/`, `~`, `$name/` or `${name}/` first; any other start can be an option bash refuses
-  # (`bash /usr/bin/gh`, `bash -c ':' gh`, `bash --conveyor.sh`, `bash $'--conveyor.sh'`, `bash +Zconveyor.sh` and `bash "${opt}conveyor.sh"` run no gh; dash as `sh` stops in them). G: gh or gh-write, maybe with a path, or `conveyor.sh gh-write`.
+  # before a bash script `conveyor.sh` or `foreman.sh`, q: the rest of its word, only with a letter, digit, `_`, `.`, `/` or `~` first; any other start, a `$` too (its value is not known), can be an option bash refuses
+  # (`bash /usr/bin/gh`, `bash -c ':' gh`, `bash --conveyor.sh`, `bash $'--conveyor.sh'`, `bash +Zconveyor.sh` and `bash "${opt}/conveyor.sh"` run no gh; dash as `sh` stops in them). G: gh or gh-write, maybe with a path, or `conveyor.sh gh-write`.
   local p='([^[:space:]]*/)?' e='[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+' o='[[:space:]]+[^[:space:]]+'
   local r="command([[:space:]]+-p)*|exec([[:space:]]+(-[cl]+|-a${o}))*|nohup|time([[:space:]]+-p)*|env([[:space:]]+(-i|-u${o}))*"
   r+="|sudo([[:space:]]+(-[EHn]+|-[ug]${o}))*"
   r+="|timeout([[:space:]]+(--foreground|--preserve-status|-v|-[ks]${o}))*[[:space:]]+[0-9][^[:space:]]*"
-  local c="^[[:space:]]*(${e})*(${p}(${r})[[:space:]]+(${e})*)*" b="(${p}bash[[:space:]]+)?" q='(([A-Za-z0-9_./~]|\$[A-Za-z_][A-Za-z0-9_]*/|\$\{[A-Za-z_][A-Za-z0-9_]*\}/)[^[:space:]]*)?'
+  local c="^[[:space:]]*(${e})*(${p}(${r})[[:space:]]+(${e})*)*" b="(${p}bash[[:space:]]+)?" q='([A-Za-z0-9_./~][^[:space:]]*)?'
   local G="(${p}gh(-write)?|${b}${q}conveyor\\.sh[[:space:]]+gh-write)"
   # I: gh's `issue`, or a word with a `$` or a backquote that can be `issue` (`gh "$noun" "$sub"`, as filing_parts reads it).
   local I='(issue|[^-[:space:]]*[$`][^[:space:]]*)'

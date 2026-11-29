@@ -473,7 +473,12 @@ done
 # refused for its Cause section, not its Benefit line. Bug (E2, round 3): `bash $'--conveyor.sh'` (or `$"--…"`, or
 # `$'\x2d-…'`) is the same refused option, but the read kept the `$` and took the word for a script. Bug (E1, round
 # 4): `bash +Zconveyor.sh` and `opt=--; bash "${opt}conveyor.sh"` are refused options too, but were read as scripts.
+# Bug (F1, round 5): `opt=--; bash "${opt}/conveyor.sh"` (or `$opt/`) is `--/conveyor.sh`, refused too, but a `$name/` or
+# `${name}/` start was still read as a script directory, so its body file gave the PATCH the Benefit line.
 for c in "gh $u; bash --conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; opt=--; bash \"\${opt}/conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; opt=--; bash \$opt/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; opt=--; bash \"\${opt}/foreman.sh\" ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
   "gh $u; bash \$'--conveyor.sh' gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; bash \$\"--conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; bash \$'\\x2d-conveyor.sh' gh-write issue create --body-file \"$T/good.md\"" \
