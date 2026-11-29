@@ -585,8 +585,8 @@ def control_script(action, args, main, today, record=None, user=None):
     the record holds it no more either; the reply is the record. close ("Close" on a blocked card of Needs you, or on a pipeline change
     held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). build files a declined finding of the record's list
     as an ordinary issue (conveyor.sh declined build: once, however often it is asked); dismiss marks lines of that list
-    dismissed by the Board user, so they leave the Declined panel (conveyor.sh declined dismiss); heals batch files one
-    card with an area's entries of the self-heals list as its scope (conveyor.sh heals batch), and heals docs one docs
+    dismissed by the Board user, so they leave the Declined panel (conveyor.sh declined dismiss); heals batch files
+    cards of at most 10 entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
     sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
     harm, heals drop). record is the checkout of the record the action

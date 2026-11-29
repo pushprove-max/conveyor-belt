@@ -204,7 +204,7 @@
   function headEl(m) {
     const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side'), days = daysSaid(m);
     const title = h('div', 'sh-head-main');
-    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in a batch card for each area, or move one up to harm when it shows up in real logs.'));
+    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards of at most 10 entries for each area, or move one up to harm when it shows up in real logs.'));
     title.append(aboutEl(days));
     const pill = h('span', 'sh-pill', days ? `An entry leaves after ${days} days unseen` : `Days an entry stays: ${NOT_READ}`);
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
@@ -791,7 +791,7 @@
     empty(el, ctx, d) {
       // An open sheet ends with the list: a later entry must not open it again.
       S.sheet = null; S.ctx = ctx;
-      el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: a batch card fixes an area\'s entries together. When a review sorts a finding so, it shows here.'));
+      el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards of at most 10 entries fix an area\'s entries together. When a review sorts a finding so, it shows here.'));
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,

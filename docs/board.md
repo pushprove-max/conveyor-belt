@@ -1731,10 +1731,12 @@ the bar says to check the entries of one project only.
   label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
   says when an entry is done, and a note says what happens when the card lands or you shut it.
 
-**File and queue** files the card with only the entries you keep, and the loop builds it in its turn, also when new
-issues start in Held. **File held**
-files it held: the loop does not build it until you release it. Click the button, then click it again. With
-`followupissues` off in Rules, the card has no GitHub issue. Filed entries leave the list with the next read. An
+**File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
+also when new issues start in Held. **File held**
+files them held: the loop does not build them until you release them. Click the button, then click it again. With
+`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than 10 entries files cards of
+at most 10 entries. The entries of one file go in one card when they fit. Each card gets the title with "(1 of 2)" and the
+next number at its end, and the answer gives a line for each card. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 

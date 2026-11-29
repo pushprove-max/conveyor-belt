@@ -262,12 +262,16 @@ Declined findings:
 
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 
-- `heals batch <area | ->` files one card with the area's open entries of the self-heals list as its scope. `-` takes
-  the entries with no area. An entry whose card has not landed or closed waits. With no entry ready in the area, it
-  files nothing and exits 2. After the area, these options are optional: `--held` files the card held until you
-  release it. `--queue` puts it in the queue, also when new issues start held. `--prio P2` (or `P3`) gives it that
+- `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
+  the entries with no area. A card holds at most 10 entries. The entries of one file go in one card when they fit,
+  and the entries that leave the list first go in the first card. A file with more than 10 entries is cut into cards
+  of 10. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
+  "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An
+  entry whose card has not landed or closed waits. With no entry ready in the area, it
+  files nothing and exits 2. After the area, these options are optional: `--held` files each card held until you
+  release it. `--queue` puts each in the queue, also when new issues start held. `--prio P2` (or `P3`) gives each that
   priority in place of the pack's last one. `--title <text>`
-  gives it its title. Entry ids after them put only those entries in the card, also entries of other areas; the card
+  gives each its title. Entry ids after them put only those entries in the cards, also entries of other areas; each card
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2.
 - `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
