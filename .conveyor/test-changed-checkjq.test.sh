@@ -3,11 +3,14 @@
 # A card's Test step runs at most test.cardFiles (.conveyor/project.json) of the test files the area map and
 # .conveyor/test-links.json give its change: with no failure history, the first that many of a test-changed.sh listing
 # (CONVEYOR_TEST_LIST, which runs no test), as conveyor/lib/testlist.sh selfirst() keeps its order and testrun.sh
-# testcap() keeps its first ones. The testfails and testtimeout cases of conveyor/tests/testruns.test.sh read the fails
-# records through recok and loop snapshot, and both pass them through conveyor/jq/check.jq. Bug it catches: the link
-# from check.jq to testruns.test.sh was listed by name among the record area's case files, so those that sort before it
-# filled the card's few, and a card that changed check.jq alone ran neither case. This test asks the listing itself, as
-# selfirst() does: a whole card run would pay for the loop to prove the same order.
+# testcap() keeps its first ones. This test asks the listing itself, with this checkout's real area map and links, as
+# selfirst() does: a whole card run would pay for the loop to prove the same order. Bugs it catches:
+# - The testfails and testtimeout cases of conveyor/tests/testruns.test.sh read the fails records through recok and
+#   loop snapshot, which pass them through conveyor/jq/check.jq. In the large record area, the case files that sort
+#   before testruns.test.sh filled the card's few, and a card that changed check.jq alone ran neither case.
+# - A fix that listed linked files first pushed the area's own case files out of the few for other files: a card that
+#   changed conveyor/jq/upnext.jq alone ran metrics.test.sh (its link) in place of deps.test.sh, whose t_dependsforms
+#   calls upnext() directly.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -17,25 +20,45 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t
 unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILE CONVEYOR_TEST_FILELIST CONVEYOR_TEST_RERUN CONVEYOR_TEST_CASES BASH_ENV
 n=$(jq -er '.test.cardFiles' "$HERE/project.json") || { echo "not ok - test.cardFiles could not be read from .conveyor/project.json"; exit 1; }
 
-# A scratch repo: the real script and this checkout's real links, and an area map that gives check.jq one more case
-# file than a card runs (a0.test.sh ...), each sorting before testruns.test.sh, so testruns.test.sh comes only from the
-# links. Each case file is a stub of one empty case.
+# A scratch repo: the real script, this checkout's real area map and links, and a stub of one empty case for each
+# case file the map names and each test file a link names, so the listing orders the real names.
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests" "$R/conveyor/jq"
-cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-links.json" "$R/.conveyor/"
+cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-links.json" "$HERE/engine-areas.json" "$R/.conveyor/"
 : > "$R/.conveyor/test-lint.sh"; : > "$R/.conveyor/no-browser-tests.sh"; : > "$R/.conveyor/no-records-split.sh"
-echo '{"area": "a", "file": "conveyor/jq/check.jq"}' > "$R/.conveyor/engine-areas.json"
-for i in $(seq 0 "$n"); do
-  echo "{\"area\": \"a\", \"test\": \"a$i.test.sh\"}" >> "$R/.conveyor/engine-areas.json"; printf 't_a%s() {\n  :\n}\n' "$i" > "$R/conveyor/tests/a$i.test.sh"
-done
-printf 't_testruns() {\n  :\n}\n' > "$R/conveyor/tests/testruns.test.sh"
-echo one > "$R/conveyor/jq/check.jq"
+{ jq -r 'select(has("test")) | "conveyor/tests/" + .test' "$HERE/engine-areas.json"; jq -r '.[][]' "$HERE/test-links.json"; } | LC_ALL=C sort -u > "$T/stubs"
+while IFS= read -r f; do
+  [[ $f != */* ]] || mkdir -p "$R/${f%/*}"
+  case $f in conveyor/tests/*.test.sh) n0=${f##*/}; printf 't_%s() {\n  :\n}\n' "${n0%.test.sh}" > "$R/$f" ;; *) : > "$R/$f" ;; esac
+done < "$T/stubs"
+echo one > "$R/conveyor/jq/check.jq"; echo one > "$R/conveyor/jq/upnext.jq"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - the scratch repo could not be made"; exit 1; }
+areas=$(cd "$R" && bash .conveyor/test-changed.sh --map) || { echo "not ok - the area map could not be read"; exit 1; }
 
-# The change, and the linked files the engine gives the listing (CONVEYOR_TEST_FILELIST), by name as testsel() gives them.
-echo two >> "$R/conveyor/jq/check.jq"
-(cd "$R" && ls conveyor/tests/*.test.sh) > "$T/files"
-(cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_FILELIST=$T/files bash .conveyor/test-changed.sh) > "$T/out" 2>&1 \
-  || { echo "not ok - the listing of a change to conveyor/jq/check.jq, given '$(paste -sd' ' "$T/files")', failed: $(cat "$T/out")"; exit 1; }
-head -n "$n" "$T/list" | grep -qxF conveyor/tests/testruns.test.sh \
-  || { echo "not ok - a change to conveyor/jq/check.jq, given '$(paste -sd' ' "$T/files")', does not list conveyor/tests/testruns.test.sh in its first $n: '$(paste -sd' ' "$T/list" 2>&1)'"; exit 1; }
-echo "ok - a change to conveyor/jq/check.jq lists conveyor/tests/testruns.test.sh in the first $n (test.cardFiles) a card runs"
+# listing <changed file>: change the file alone and list ($T/list). The loop gives the listing the files the engine
+# chose (CONVEYOR_TEST_FILELIST, $T/files; testsel()): the case files of the file's areas and the files its links name.
+listing() {
+  echo two >> "$R/$1"
+  jq -rn --arg f "$1" --argjson a "$areas" --slurpfile l "$HERE/test-links.json" \
+    '($a.areas[] | select(.files | index($f)) | .tests | arrays[] | "conveyor/tests/" + .), ($l[0][$f] // [])[]' \
+    | LC_ALL=C sort -u > "$T/files"
+  (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_FILELIST=$T/files bash .conveyor/test-changed.sh) > "$T/out" 2>&1 \
+    || { echo "not ok - the listing of a change to $1 alone failed: $(cat "$T/out")"; return 1; }
+  git -C "$R" commit -qam "$1" || { echo "not ok - the change to $1 could not be committed"; return 1; }
+}
+rc=0
+# check.jq: every file its area and links give (batch.test.sh and its four links, testruns.test.sh among them) fits
+# in the first n: a selector that drops any one of them fails here, not only one that drops testruns.test.sh.
+if listing conveyor/jq/check.jq; then
+  missing=$(head -n "$n" "$T/list" | LC_ALL=C sort -u | LC_ALL=C comm -23 "$T/files" -)
+  if [ -z "$missing" ] && grep -qxF conveyor/tests/batch.test.sh "$T/files" && grep -qxF conveyor/tests/testruns.test.sh "$T/files"; then
+    echo "ok - a change to conveyor/jq/check.jq alone lists all $(wc -l < "$T/files") of its test files in the first $n (test.cardFiles) a card runs"
+  else echo "not ok - a change to conveyor/jq/check.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', missing '$(paste -sd' ' <<< "$missing")' (batch.test.sh and testruns.test.sh must both be given)"; rc=1; fi
+else rc=1; fi
+# upnext.jq: its area's case files and its link (metrics.test.sh) come by name, so a linked file does not push a case
+# file of the area out of the first n.
+if listing conveyor/jq/upnext.jq; then
+  if [ "$(head -n "$n" "$T/list")" = "$(head -n "$n" "$T/files")" ]; then
+    echo "ok - a change to conveyor/jq/upnext.jq alone lists its first $n test files by name, the linked one not first"
+  else echo "not ok - a change to conveyor/jq/upnext.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', not by name"; rc=1; fi
+else rc=1; fi
+exit "$rc"
