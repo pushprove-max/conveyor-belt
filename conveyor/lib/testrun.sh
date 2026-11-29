@@ -491,7 +491,7 @@ TESTSKIPPED=$TESTSKIPON
 # bugproof.sh bugproof()), the ones a card runs, in CAPFILES: all of them up to the
 # pack's test.cardFiles (CAPMAX when set: listcmd()'s CARDLINKED); of more, that many: first those that failed most recently in a test step on record (the card
 # records' test lines: FAILURE and failedrun, lib/testfiles.sh), newest first, then the rest in the order given (the
-# test map's; listcmd()'s, after selfirst()); with CAPFIRST <k>, the first k (those the changed-tests command selects: selfirst()) before the rest, each part so ordered (#1723: bug, a file that failed most recently, of which the command runs no case, took the place of the file of the cases it selected). CAPLEFT is how many it left out, CAPNOTE says so (CAPPED), empty when none: the release's run covers them.
+# test map's; listcmd()'s, after selfirst()); with CAPFIRST <k>, the first k (those the changed-tests command selects: selfirst()) in the command's order before the rest, so ordered (the command lists first the files it ranks first: bug, a failure on record of the other files it selected put such a file past the cap; and #1723: bug, a file that failed most recently, of which the command runs no case, took the place of the file of the cases it selected). CAPLEFT is how many it left out, CAPNOTE says so (CAPPED), empty when none: the release's run covers them.
 testcap() { # <file>...
   local n=${CAPMAX:-} fl ks=() defs refs
   CAPFILES=("$@"); CAPLEFT=0; CAPNOTE=''
@@ -505,7 +505,7 @@ testcap() { # <file>...
   CAPFILES=("${@:1:n}")
   fl=$(printf '%s\n' "$@" | jq -cRn --slurpfile fl <(printf '%s' "$fl") --argjson n "$n" --argjson k "${CAPFIRST:-0}" '$fl[0] as $fl
     | def byfail: . as $all | ($all | map({key: ., value: true}) | from_entries) as $have | [$fl[] | select($have[.])] as $f
-      | ($f | map({key: ., value: true}) | from_entries) as $first | $f + [$all[] | select($first[.] | not)]; [inputs] as $all | (($all[:$k] | byfail) + ($all[$k:] | byfail))[:$n]') \
+      | ($f | map({key: ., value: true}) | from_entries) as $first | $f + [$all[] | select($first[.] | not)]; [inputs] as $all | ($all[:$k] + ($all[$k:] | byfail))[:$n]') \
     && mapfile -t ks < <(jq -r '.[]' <<<"$fl") && [ ${#ks[@]} = "$n" ] && CAPFILES=("${ks[@]}")
   CAPLEFT=$(($# - ${#CAPFILES[@]}))
   CAPNOTE=${CAPPED//'<left>'/$CAPLEFT}; CAPNOTE=${CAPNOTE//'<all>'/$#}; CAPNOTE=${CAPNOTE//'<max>'/$n}

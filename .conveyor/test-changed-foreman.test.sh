@@ -73,8 +73,9 @@ One more line.'; names conveyor/foreman/procedures.md
 # Bug: askfiling() (foreman/lib.sh, outside the map) is tested only by conveyor/tests/askfiling.test.sh, whose area,
 # testaction, holds none of the Foreman's files: a change to the filing ask alone ran none of its cases. It was linked
 # then, but sorted last of the files linked to lib.sh, and the card's cap of them kept the first by name. The engine's
-# own cap (lib/testlist.sh selfirst(), which asks this script, then lib/testrun.sh testcap(), as listcmd() calls them),
-# with no failure on record, must keep it.
+# own cap (lib/testlist.sh selfirst(), which asks this script, then lib/testrun.sh testcap(), as listcmd() calls them)
+# must keep it, though each other linked file failed on record and it did not: bug, testcap() sorted the files this
+# script selected (all of them) by their last failure, and five of the others put it past the cap.
 sed '/^askfiling() {/,/^}/s/^\( *\)return 0$/\1return 1/' "$R/conveyor/foreman/lib.sh" > "$T/e" && cat "$T/e" > "$R/conveyor/foreman/lib.sh"
 if git -C "$R" diff --quiet -- conveyor/foreman/lib.sh; then no "the sed script changed no 'return 0' line of askfiling()"
 else
@@ -82,7 +83,11 @@ else
   kept=$(cd "$R" && set +u && eval "$(grep '^CARDLINKED=' "$ROOT/conveyor/lib/prompts.sh")" && . "$ROOT/conveyor/lib/testfiles.sh" \
     && . "$ROOT/conveyor/lib/testlist.sh" && . "$ROOT/conveyor/lib/testrun.sh" && [ -n "$CARDLINKED" ] || exit 1
     packget() { case $1 in test.changed) printf -v "$2" %s .conveyor/test-changed.sh ;; test.command) printf -v "$2" %s 'bash .conveyor/test-changed.sh' ;; *) return 1 ;; esac; }
-    testowners() { defs='{}' refs='{}'; : "$defs$refs"; } # testcap() reads defs and refs: no case names on record; olds() { :; }; recs() { :; }
+    testowners() { defs='{}' refs='{}'; : "$defs$refs"; } # testcap() reads defs and refs: no case names on record
+    # The card records: a failed test step for each linked file but askfiling.test.sh, as the project's records hold.
+    olds() { :; }
+    recs() { local t; for t in "${LIBLINKED[@]}"; do [ "$t" = conveyor/tests/askfiling.test.sh ] \
+      || jq -cn --arg f "$t" '{card: "c1", issue: 1, step: "test", time: "2026-11-20T12:00:00Z", result: "fail", failures: {of: 1, files: [{file: $f, cases: []}], timeout: null}}'; done; }
     fs=("${LIBLINKED[@]}"); selfirst "$R" "$CARDLINKED"; CAPMAX=$CARDLINKED CAPFIRST=$SELN testcap "${fs[@]}"
     echo "$CARDLINKED of ${#LIBLINKED[@]}:"; printf '%s\n' "${CAPFILES[@]}") 2>&1
   [ "${#LIBLINKED[@]}" -gt "$(sed -n 's/^\([0-9]*\) of .*/\1/p' <<<"$kept")" ] \
