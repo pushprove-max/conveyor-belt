@@ -353,8 +353,8 @@ shell_word() {
 # with a subcommand set at run time, as `gh issue "$sub"`, which issue_files reads by its body options, or a
 # `testissue`; with none, gh's `api`), printed; with neither at a command's start, the one command that names one in a
 # later word, and nothing when more than one does; the text whole when no command does. A command ends at an unquoted `;`,
-# `&`, `|`, newline or backquote, or at the `)` that closes the `(` it is in; a `$(...)` in it (`--body "$(cat x.md)"`)
-# is part of it. The words of a nested `(...)` are not read when a command is matched, so `u=$(gh issue create ...)` is
+# `&`, `|` or newline, or at the `)` or backquote that closes the `(` or backquote it is in; a `$(...)` or a backquote
+# part in it (`--body "$(cat x.md)"`, `--title "`printf x`"`) is part of it. The words of a nested part are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
 # `$(...)` is not. A match starts its command (after `NAME=value` words and wrappers such as `command` or `env`): `gh issue create` in a
 # later word (`printf '%s\n' gh issue create`) is an argument, no command. The words are read as Bash reads them: the quote marks are dropped, and a quoted or \-escaped blank
@@ -399,9 +399,10 @@ filing_cmd() {
         if (ch == "\\") { x = substr(s, ++i, 1); if (x ~ e) x = "x"; t[d] = t[d] x; continue }
         if (ch == "\"" || ch == "\047") continue
         if (ch == "x" && c ~ e) c = "x"
-        if (ch == "(") { t[d] = t[d] c; b[++d] = i + 1; t[d] = ""; continue }
-        if (ch == ")" && d > 0) { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
-        if (ch ~ /[;&|\n`)]/) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
+        if (ch == "`" && k[d] == "`") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
+        if (ch == "(" || ch == "`") { t[d] = t[d] c; b[++d] = i + 1; t[d] = ""; k[d] = ch; continue }
+        if (ch == ")" && k[d] == "(") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
+        if (ch ~ /[;&|\n)]/) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
   [ -n "$best" ] || best=$api
@@ -409,9 +410,9 @@ filing_cmd() {
   if [ -z "$best" ] && [ "$n" -gt 1 ]; then return 0
   elif [ -n "$best" ]; then printf '%s' "${s:${best% *}:${best#* }}"; else printf '%s' "$s"; fi
 }
-# toplevel <command>: the command with each character inside a `(...)` outside quotes (a `$(...)`, also one in a double
-# quote: unquoted) made x, which keeps its length: a `--body-file` or a `< file` written in a title's `$(printf ...)` is
-# none of the command's own.
+# toplevel <command>: the command with each character inside a `(...)` or a backquote part outside quotes (a `$(...)`,
+# also one in a double quote: unquoted) made x, which keeps its length: a `--body-file` or a `< file` written in a
+# title's `$(printf ...)` or `` `printf ...` `` is none of the command's own.
 toplevel() {
   local -x LC_ALL=C
   unquoted "$1" | TL_S=$1 awk '{ q = q (NR > 1 ? "\n" : "") $0 }
@@ -420,9 +421,9 @@ toplevel() {
       for (i = 1; i <= length(q); i++) {
         ch = substr(q, i, 1)
         if (ch == "\\") { o = o (d ? "xx" : substr(s, i, 2)); i++; continue }
-        if (ch == ")" && d) d--
+        if ((ch == ")" && k[d] == "(") || (ch == "`" && k[d] == "`")) { d--; o = o (d ? "x" : ch); continue }
         o = o (d ? "x" : substr(s, i, 1))
-        if (ch == "(") d++ }
+        if (ch == "(" || ch == "`") k[++d] = ch }
       printf "%s", o }'
 }
 # nested <toplevel> <prefix>: 0 when the place after <prefix> (counted in bytes, as toplevel counts) is inside a
@@ -464,17 +465,19 @@ body_file() {
 # first <bytes> bytes when given and not empty: an offset body_file counts in bytes is cut in bytes, as a character such
 # as `é` is more than one), the command text <before> it read first, printed, as a relative body file is read from
 # there. A `cd` that surely runs in the hook's shell before the end moves it: one outside quotes and comments, outside
-# parentheses (a subshell, or a `$(...)`) and backquotes, at the text start or after `;`, a lone `&` or a line break, or after `&&`
+# parentheses (a subshell, or a `$(...)`), at the text start or after `;`, a lone `&` or a line break, or after `&&`
 # with only `&&` after it to the end (else it may be skipped while the rest runs), with no compound command word before
 # it (`if`, `then`, `do`, `case`, `{`, `}`, `function` or their ends, also one a redirection touches, as in `{>x`: the
 # cd may be in a branch, a loop or a body that never runs), and not in a pipe or sent to the background. Its folder must
 # exist (a `cd` that fails moves nothing): a relative one from the one before it, and a bare `cd`, `~` or `~/<path>`
-# from $HOME. Any other `cd`, `pushd` or `popd` word (`(cd x)`, `a || cd x`, `cd x | y`, `then :; cd x`), or a folder
+# from $HOME. A `cd` inside a backquote part that closes before the text end (`` --title "`cd x; printf y`" ``) runs in
+# a subshell and leaves the folder as it was; one in a part still open at the end runs in the shell the end is in, after
+# the backquote as after a `;`. Any other `cd`, `pushd` or `popd` word (`(cd x)`, `a || cd x`, `cd x | y`, `then :; cd x`), or a folder
 # that cannot be known from the text (`cd -`, an option, an expansion, a redirection before it), prints nothing, and a
 # later relative `cd` keeps it unknown.
 cd_dir() {
   local -x LC_ALL=C
-  local d=$1 s q p=0 at a b r n o c tail cond nl re='(^|[[:space:];&|({])(cd|pushd|popd)([[:space:];&|)<>]|$)'
+  local d=$1 s q p=0 at a b r n o c e tail cond nl re='(^|[[:space:];&|({`])(cd|pushd|popd)([[:space:];&|)<>`]|$)'
   local kw='(^|[[:space:];&|()])(if|then|else|elif|fi|while|until|for|select|do|done|case|esac|function|\{|\})([[:space:];&|()<>]|$)'
   s=${4-}${2:0:${3:-${#2}}}
   s=$(uncommented "$s"); s=${s//$'\\\n'/}
@@ -490,6 +493,14 @@ cd_dir() {
     # A line break in nl ends the command before the cd, unless an operator comes before it (`a &&<newline>cd x`).
     r=${q:p}; n=${r%%[$';&|\n)']*}; tail=${r:${#n}}
     case $b in '' | *';') cond=0 ;; *'&&') cond=1 ;; *'|') cond=2 ;; *'&') cond=0 ;; *) cond=2; [[ $nl != *$'\n'* ]] || cond=0 ;; esac
+    # A cd inside a backquote part (an odd count of unescaped backquotes before it) runs in that part's subshell. A
+    # part that closes before the text end leaves the folder as it was. A part still open at the end holds the end too
+    # (`` u=`cd x; gh issue create --body-file y` ``): its cd moves the folder there, and its backquote starts a command.
+    c=${b//\\?/}; c=${c//[^\`]/}; e=${q:p}; e=${e//\\?/}
+    if [ $((${#c} % 2)) = 1 ]; then
+      [[ $e != *\`* ]] || continue
+      [[ $b != *\` ]] || cond=0
+    fi
     [ "${BASH_REMATCH[2]}" = cd ] || cond=2
     # A compound command (`if`, a loop, `case`, a `{ }` group or a function body) before the cd may skip it while the
     # text after it runs: `if false; then :; cd x; fi` has `;` before the cd, yet Bash never runs that cd.

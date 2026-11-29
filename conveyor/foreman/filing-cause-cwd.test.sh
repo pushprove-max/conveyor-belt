@@ -55,6 +55,17 @@ t_cwd() {
 case_ cwd
 refused "gh issue create --title x --label bug --body-file body.md" "$O"
 filed "cd $M && gh issue create --title x --label bug --body-file body.md" "$O"
+# Bug (review E1): a `cd` in a title's backquote part runs in a subshell, yet it moved the folder the hook read, both
+# for this issue's body file and for the next issue's: $M/body.md was checked while gh filed $O/body.md.
+refused "gh issue create --title \"\`true; cd $M; printf x\`\" --label bug --body-file body.md" "$O"
+refused "gh issue create --title \"\`true; cd $M; printf x\`\" --label bug --body-file $M/body.md; gh issue create --title b --label bug --body-file body.md" "$O"
+# Bug (review E2): such a `cd` made the folder unknown, so a good relative body file in the cwd was refused as unread.
+filed "gh issue create --title \"\`true; cd $O; printf x\`\" --label bug --body-file body.md" "$M"
+# Bug (review E3): a `cd` in the backquote part that holds the filing command too was skipped, so $M/body.md was
+# checked while gh filed $O/body.md; both the `--body-file` and the `"$(cat ...)"` body are read from that folder, and a
+# `cd` right after the opening backquote was not seen as a cd at all.
+refused "u=\`true; cd $O; gh issue create --repo OWNER/REPO --title x --label bug --body-file body.md\`" "$M"
+refused "u=\`cd $O; gh issue create --title x --label bug --body \"\$(cat body.md)\"\`" "$M"
 }
 # `--body-file` (and its `< file` for `-`) is read from the folder of the `cd` before it.
 t_cdfile() {

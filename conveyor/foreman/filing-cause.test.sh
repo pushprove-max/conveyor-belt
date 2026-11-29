@@ -579,6 +579,10 @@ filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good
 refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
 refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
 refused "gh issue create --title \"\$(printf '%s ' --body-file \"$T/good.md\")\" --label bug --body 'It breaks.'"
+# Bug: a backquote in a title ended the filing command, so the `--body-file` after it was not read and a good body was
+# refused; the backquote part is nested as a `$(...)` is, so a `--body-file` inside it is no body of the issue.
+filed "gh issue create --title \"\`printf x\`\" --label bug --body-file \"$T/good.md\""
+refused "gh issue create --title \"\`printf '%s ' --body-file $T/good.md\`\" --label bug --body 'It breaks.'"
 refused "printf 'It breaks.' | gh issue create --title \$(head -c 3 < $T/good.md) --label bug --body-file -"
 # A `--body "$(cat <file>)"` in a title's `$(...)` is no body of the issue (E2): its file neither supplies nor lacks one.
 refused "gh issue create --title \$(printf %s --body \"\$(cat $T/good.md)\" | wc -c) --label bug --body 'It breaks.'"
