@@ -632,7 +632,8 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
 # body lists now (the owner may have edited them; a path in backticks is the path), else those of its grown line. by
 # is the card its note names as the one that filed it (growresume()), null when no such note is left.
 # Bugs: an owner's edit hid an open slice (a heading or a note above its first line, a reworded note, the label taken
-# off, backticks round a path), so its part was filed again. Fails when the open issues or the records cannot be read.
+# off, backticks round a path), so its part was filed again; a blank line under its file heading hid its files. A blank
+# line in the list is skipped; the list ends at the first other line that does not start "- ". Fails when the open issues or the records cannot be read.
 growopen() { # <issue>
   local l r
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects
@@ -642,7 +643,7 @@ growopen() { # <issue>
       | (.body | bodylines) as $b | ($b | index("## The files of that change this slice builds again")) as $i
       | select($r[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice "))
           and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")))))
-      | (.number | tostring) as $k | {n: .number, by: (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) moved this part out of its change for #\($n)([^0-9]|$)")?.c) // null), files: ((if $i == null then [] else $b[$i + 1:] | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
+      | (.number | tostring) as $k | {n: .number, by: (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) moved this part out of its change for #\($n)([^0-9]|$)")?.c) // null), files: ((if $i == null then [] else $b[$i + 1:] | map(select(. != "")) | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
           | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end) | if . == [] then $r[$k] // [] else . end)}]' <<<"$l" 2>/dev/null) \
     && [ -n "$l" ] && printf '%s\n' "$l"
 }

@@ -39,6 +39,15 @@ t_slicesgrownedited() {
     || fail "the edited open slice #100101 was not closed before #100102 was filed in its place (exit $RC): $(jq -r 'select(.number == 100101) | .body' "$STUB/filed") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
+# The owner puts a blank line between the file heading of the open slice #100101 (no grown line names it, as after a
+# restart) and its first file, and one between its two files. Bug caught: growopen() stopped at the first blank line
+# and found no files for #100101, so the later card filed its part again beside it. #100101 is closed, #100102 filed.
+t_slicesgrownblank() {
+  grownagain '' 'editfiled 100101 '\''sub("builds again\n- "; "builds again\n\n- ") | sub("\n- src/s2"; "\n   \n- src/s2")'\''; ' '["src/s1.sh","src/s2.sh"]'
+  [ "$RC" = 2 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(grownwhy)" = '["split",[100102],[100101],"the tests apart"]' ] \
+    || fail "the open slice #100101 with blank lines in its file list was not closed before #100102 was filed (exit $RC): $(jq -r 'select(.number == 100101) | .body' "$STUB/filed") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
 # #100101 is no slice: an issue with no follow-up label that quotes a grown slice's body (src/s1.sh and src/s2.sh) in a
 # code block. Bug caught (review of #1684): growopen() read the quoted lines as #100101's own, and the later card closed
 # #100101. It stays open, and #100102 is filed with nothing withdrawn.
