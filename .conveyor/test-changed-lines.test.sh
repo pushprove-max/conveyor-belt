@@ -24,8 +24,8 @@ no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 # h.sh and by b.test.sh's case alone; g.sh's area also lists d.test.sh, which names none of them.
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/lib" "$R/conveyor/tests"
 cp "$HERE/coverage.sh" "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"
-cp "$ROOT/conveyor/lib/portable.sh" "$R/conveyor/lib/"
-printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' \
+cp "$ROOT/conveyor/lib/portable.sh" "$ROOT/conveyor/lib/loadfactor.sh" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' \
   '{"area": "g", "file": "conveyor/lib/g.sh"}' '{"area": "g", "file": "conveyor/lib/h.sh"}' '{"area": "g", "test": "b.test.sh"}' \
   '{"area": "g", "test": "d.test.sh"}' '{"area": "g", "file": "conveyor/conveyor.sh"}' > "$R/.conveyor/engine-areas.json"
 # callersof reads conveyor.sh's start-up lines (a changed function they name runs the area).
@@ -305,13 +305,32 @@ head -n 50 "$F/runs" | grep -v small > "$F/runs50"
 bash "$HERE/coverage.sh" --write 2026-11-27T00:00:00Z "$F/sums" "$F/runs50" "$F/lines" "$SHA" > "$F/few"
 [ -z "$(jq -c 'select(has("line"))' "$F/few")" ] && [ "$(jq -r 'select(has("traced")) | .sha' "$F/few")" = "$SHA" ] \
   && ok "a function 50 units ran has no line rows, and the map names the commit it traced" || no "50 units: $(grep line "$F/few" | head -n 3)"
+# A unit whose lines are not known (`*`: it ran the function from another text) is in each line row of the function,
+# once; a function only such units ran has no line rows. Bug: fileeach()'s rows held only the script lines of the units
+# that ran it from filecmd()'s script, so a change to its line 61 skipped them.
+{ printf 'conveyor/lib/f.sh\tbig\t2\tconveyor/conveyor.test.sh\tc01\n'
+  for i in $(seq -w 1 60); do printf 'conveyor/lib/f.sh\t%s\t*\tconveyor/conveyor.test.sh\tc%s\n' big "$i" small "$i"; done; } > "$F/slines"
+bash "$HERE/coverage.sh" --write 2026-11-27T00:00:00Z "$F/sums" "$F/runs" "$F/slines" "$SHA" > "$F/star"
+got=$(jq -c 'select(has("line")) | [.fn, .line, (.units | length), (.units | unique | length)]' "$F/star" | paste -sd ' ' -)
+[ "$got" = '["big",2,60,60]' ] && ok "a unit of unknown lines is in each line row of its function once, and alone makes no row" \
+  || no "lines '$(tr '\n' ' ' < "$F/slines" | cut -c1-200)...': rows '$got', want big's line 2 with its 60 units"
 
 # The trace itself (coverage.sh run on the scratch checkout): bash's line of each command goes into the line rows.
-git -C "$R" checkout -q "$SHA" -- conveyor/lib/f.sh && git -C "$R" commit -qam "f back" || no "f.sh could not be put back"
+# The trace runs the real tracer because only its per-unit read of bash's trace lines shows which text a line is of.
+# e.test.sh's t_gen runs big() from a text of its own (eval), as the runner's keeper reads each function from
+# `declare -f`: 30 lines before big's, so bash's lines of it are past the end of f.sh. Bug: those lines became rows
+# of big() (fileeach()'s went to line 213 of 156), and its rows of f.sh lacked t_gen, so a change to a line it ran
+# (line 6) skipped it. t_gen is in each row, and adds none.
+cat > "$R/conveyor/tests/e.test.sh" <<'EOF'
+t_gen() {
+  eval "$(printf '%.0s:\n' $(seq 30))"$'\n'"$(declare -f big)"; big y > /dev/null
+}
+EOF
+git -C "$R" checkout -q "$SHA" -- conveyor/lib/f.sh && git -C "$R" add -A && git -C "$R" commit -qm "f back, t_gen" || no "f.sh could not be put back"
 (cd "$R" && bash .conveyor/coverage.sh) > "$F/trace.out" 2>&1
 l4=$(jq -rn '[inputs] as $m | (reduce ($m[] | select(has("unit"))) as $x ({}; .[$x.unit | tostring] = $x.case)) as $u
   | $m[] | select(.fn == "big" and .line == 4) | [.units[] | $u[tostring]] | sort | join(" ")' "$M" 2>/dev/null)
-[ "$l4" = "c01 c02" ] && [ "$(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | sort -n | paste -sd ' ' -)" = "2 3 4 6 8" ] \
+[ "$l4" = "c01 c02 gen" ] && [ "$(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | sort -n | paste -sd ' ' -)" = "2 3 4 6 8" ] \
   && ok "a traced run keeps, of a function 60 cases ran, the cases that ran each of its lines" \
   || no "traced line rows of big(): line 4 '$l4', lines $(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | paste -sd ' ' -): $(tail -n 20 "$F/trace.out")"
 exit $bad

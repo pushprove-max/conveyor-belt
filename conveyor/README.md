@@ -981,7 +981,9 @@ It uses three rules, in this order:
 
 1. The coverage map (`.conveyor/coverage.jsonl`): the cases that ran each changed function when the map was made.
    For a function that more than 50 cases ran, the map also keeps the cases that ran each of its lines. A change to
-   such a function runs only the cases that ran a changed line (the rule `lines`). A changed line that ran in no
+   such a function runs only the cases that ran a changed line (the rule `lines`). A case that ran the function from
+   a copy of its text, such as the text that `declare -f` or `eval` gives, counts as a case that ran each of its
+   lines. A changed line that ran in no
    case, as `else` or `fi`, counts as the nearest line before it and after it in the function that ran. A comment
    line or a blank line that changes is not a changed line, and a function in which only such lines change selects
    no case. A changed

@@ -40,6 +40,10 @@
 #   {"file": <file>, "fn": <function>, "line": <n>, "units": [<n>, ...]}   issue 1830: of each function more than
 #        LINEUNITS (50) units ran, each of its lines (as the file was at "sha") and the units that ran it, so a change
 #        to one line of a function most cases run (testrun.sh tests()) runs only the cases that ran that line (covof).
+#        A unit that ran the function from a text other than a traced file (its body from `declare -f`, eval or the
+#        environment: bash's lines are that text's, not the file's) is in each of the function's line rows, as any of
+#        its lines it may have run. Bug: fileeach() run from the script filecmd() makes gave rows past the end of
+#        fileeach.sh, and a change to one of its lines skipped the units that ran it so.
 #        The map stays at most COVMAX bytes (20 MB): over that, the line rows of the functions with the most lines go
 #        first, each named in the output, and those functions select by their units alone.
 # The trace's line of a command is the line it starts on (bash's LINENO): a line no command starts on (`else`, `fi`, a
@@ -54,7 +58,7 @@ COV=.conveyor/coverage.jsonl
 LINEUNITS=50 COVMAX=${COVERAGE_MAX_BYTES:-20971520}
 # covwrite <traced> <sums> <runs> [<lines> <sha>]: the map, from the traced files' functions
 # (<file><TAB><function><TAB><sum>), the functions each unit ran (<file><TAB><function><TAB><test file><TAB><case, or
-# nothing>) and the lines each unit ran (<file><TAB><function><TAB><line><TAB><test file><TAB><case, or nothing>). A
+# nothing>) and the lines each unit ran (<file><TAB><function><TAB><line, or * when not known><TAB><test file><TAB><case, or nothing>). A
 # line of <runs> or <lines> that is not such a fact is dropped: of another shape (a line of a unit's output), of a
 # function no traced file defines, or with no test file or an absolute one. It fails when jq or sort does, so a failed
 # write is never an empty map. The facts, sorted by test file and case, are numbered in that order: a T line for each
@@ -75,14 +79,19 @@ covwrite() (
         { x = $1 FS $2; if (x in u) u[x] = u[x] "," un; else u[x] = un }
         END { for (i = 1; i <= n; i++) { split(fns[i], a, FS); x = a[1] FS a[2]; print "F\t" fns[i] "\t" ((x in u) ? u[x] : "") } }' "$2" - \
     > "$w/facts" || exit 1
-  # The L lines: each line of a function of more than LINEUNITS units, with the units (by test file and case) that ran it.
+  # The L lines: each line of a function of more than LINEUNITS units, with the units (by test file and case) that ran
+  # it. A unit whose line is `*` (its lines are of another text) is in each L line of the function.
   : > "$w/lines"
   [ -z "${4:-}" ] || awk -F'\t' -v max="$LINEUNITS" '
       FILENAME == ARGV[1] { if ($1 == "T") tp[$2] = $3; else if ($1 == "U") un[tp[$3] FS $4] = $2
         else if ($1 == "F" && split($5, x, ",") > max) big[$2 FS $3] = 1; next }
+      NF == 5 && ($1 FS $2) in big && $3 == "*" && (($4 FS $5) in un) { k = $1 FS $2; v = un[$4 FS $5]
+        if (!((k FS v) in sw)) { sw[k FS v] = 1; if (k in st) st[k] = st[k] "," v; else st[k] = v } }
       NF == 5 && ($1 FS $2) in big && $3 ~ /^[0-9]+$/ && (($4 FS $5) in un) { k = $1 FS $2 FS $3; v = un[$4 FS $5]
         if (!((k FS v) in seen)) { seen[k FS v] = 1; if (k in l) l[k] = l[k] "," v; else l[k] = v } }
-      END { for (k in l) print "L\t" k "\t" l[k] }' "$w/facts" "$4" > "$w/lines" || exit 1
+      END { for (k in l) { split(k, p, FS); f = p[1] FS p[2]; o = l[k]
+          if (f in st) { m = split(st[f], s, ","); for (i = 1; i <= m; i++) if (!((k FS s[i]) in seen)) o = o "," s[i] }
+          print "L\t" k "\t" o } }' "$w/facts" "$4" > "$w/lines" || exit 1
   { jq -cn --arg t "$1" --arg s "${5:-}" '{traced: $t} + (if $s != "" then {sha: $s} else {} end)' \
     && jq -cR 'split("\t") | if .[0] == "T" then {testfile: (.[1] | tonumber), path: .[2]}
         elif .[0] == "U" then {unit: (.[1] | tonumber), testfile: (.[2] | tonumber)} + (if .[3] != "" then {case: .[3]} else {} end)
@@ -257,7 +266,8 @@ while IFS=$'\t' read -r t c; do
   fi
   ! grep -qxF -- "$t" "$TR/whole" || c=
   # The case through ENVIRON: a check's text may hold a backslash, which awk -v would read as an escape. Each line it
-  # ran goes to $TR/lines too (LF), for the line rows (issue 1830).
+  # ran goes to $TR/lines too (LF), for the line rows (issue 1830): its line when bash read the function from a file
+  # whose path ends as the traced file's, else `*` (bash's line is of a descriptor, an eval or a script's own text).
   LF=$TR/lines T=$t C=$c CF=$cf awk -F'\t' '
     BEGIN { t = ENVIRON["T"]; c = ENVIRON["C"]; cf = ENVIRON["CF"] }
     function score(a, b, x, y, i, j, k) {
@@ -297,7 +307,7 @@ while IFS=$'\t' read -r t c; do
       m = split(got, fs, " ")
       for (i = 1; i <= m; i++) if ((fs[i], $2) in has) {
         if (!((fs[i], $2) in done)) { done[fs[i], $2] = 1; print fs[i] "\t" $2 "\t" t "\t" c }
-        print fs[i] "\t" $2 "\t" $3 "\t" t "\t" c >> ENVIRON["LF"]
+        print fs[i] "\t" $2 "\t" (best ? $3 : "*") "\t" t "\t" c >> ENVIRON["LF"]
       }
     }' "$TR/sums" "$TR/$n.fn" >> "$TR/runs"
 done < "$TR/units"
