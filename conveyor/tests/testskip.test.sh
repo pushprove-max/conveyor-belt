@@ -66,6 +66,28 @@ t_testskipoff() {
   [ -n "$(st 'select(.issue == 7 and .step == "landed") | .sha')" ] || fail "with the rule off, the card did not land: $out"
 }
 
+# Bug it catches: with the rule on, the build and fix brief's header (header(), lib/prompts.sh) still said the loop
+# runs the changed tests before the card lands, so a session left its tests to a Test step that never runs; or, with
+# the rule off or not in the card's record, the header lost today's text. The card's record (CARDCTL) wins over the live one.
+t_testskipbrief() {
+  local on off bare live
+  setup '[]'
+  on=$(engine_once '( CARDCTL='"'"'{"rules": {"testskip": true, "teststeponly": false}}'"'"'; header )') || fail "header with testskip on failed: $on"
+  off=$(engine_once '( CARDCTL='"'"'{"rules": {"testskip": false}}'"'"'; header )') || fail "header with testskip off failed: $off"
+  bare=$(engine_once '( CARDCTL='"'"'{"rules": {}}'"'"'; header )') || fail "header with no testskip in the record failed: $bare"
+  loop control rules testskip=on > /dev/null || fail "control rules testskip=on was refused"
+  live=$(engine_once '( CARDCTL='"'"'{"rules": {"testskip": false}}'"'"'; header )') || fail "header with the live record on failed: $live"
+  [[ $off == *$'the loop runs the changed tests itself\nbefore the card lands. Never wait'* ]] \
+    || fail "with testskip off, the header does not say the loop runs the changed tests before the card lands: $off"
+  [ "$bare" = "$off" ] && [ "$live" = "$off" ] || fail "with testskip missing from the card's record, or on only in the live record, the header is not today's: $bare / $live"
+  # The project's checks and a main-red fix card's check on main still run tests with the rule on, so the header
+  # says only that the Test step skips the changed tests, never that the session's tests are the card's only ones.
+  [[ $on == *$'the rule Skip the Test step is on, so\nthe Test step does not run the changed tests before the card lands. Never wait'* && $on != *"runs the changed tests"* && $on != *"only tests"* ]] \
+    || fail "with testskip on, the header does not say the Test step skips the changed tests, or claims they are the only tests: $on"
+  [ "${on/$'the rule Skip the Test step is on, so\nthe Test step does not run the changed tests before the card lands.'/$'the loop runs the changed tests itself\nbefore the card lands.'}" = "$off" ] \
+    || fail "with testskip on, the header changed more than its sentence on the loop's tests: $on"
+}
+
 # The owner's order (2026-11-28): the rule does not keep a build or fix session from running tests as it works. Bug it
 # catches: the rule wired into a session's card rules (cardrules(), lib/prompts.sh), which then left out the session's
 # own test runs, or into what the builder gives the card's command guard (builder(), lib/session.sh: CONVEYOR_TESTSTEPONLY),

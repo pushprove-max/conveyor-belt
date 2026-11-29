@@ -85,10 +85,11 @@ its own, and the Board's Rules tab sets them in its Judge row.
   waits to land, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
   The card's test line has the result `skipped` and the reason `the rule Skip the Test step is on: no test ran`, and
   the card goes on to land. Lint, the product checks, the project's checks, the reviews, the landing, the run before
-  a push and a release's suite do not change. A card's sessions do not read the rule: a build or fix session keeps
-  its own test runs, its card rules and its command guard as they are, and only `teststeponly` changes them. The
-  check of a Tests page card on its test file still runs, and so does the run of a main-red fix card's cases on main
-  when its session made no change.
+  a push and a release's suite do not change. A build or fix session keeps its own test runs, its card rules and its
+  command guard as they are, and only `teststeponly` changes them; its brief says that the Test step does not run the
+  changed tests before the card lands. The project's checks still run, as do the check of a Tests page card on its
+  test file and the run of a main-red fix card's cases on main when its session made no change. `testskip` on with `teststeponly` on is refused,
+  in either order; a preset apply keeps the rule that would make the pair as it is.
 - `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), a card has no
   Test step while Cards at once is one, as with `testskip` on, and its test line's reason is `the rule Test step is
   Off with 1 card and Cards at once is 1: no test ran`. When Cards at once is more than one, or off, the Test step

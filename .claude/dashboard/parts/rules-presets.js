@@ -143,12 +143,13 @@
   }
   // What a preset would change in a record: [{key, now, after, kept}], and the rules already the same. kept: why Apply
   // leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose CLI is not installed,
-  // or the change that would leave teststep solo with teststeponly on, given the rules <skips> leaves as they are.
+  // or the change that would leave teststep solo or testskip on with teststeponly on, given the rules <skips> leaves as they are.
   // Whether a rule's value now is the preset's, by content: a stored seat reads back {model, effort, cli} while the
   // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
   const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
   const alike = (a, b) => same(keyed(a), keyed(b));
   const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
+  const TESTSKIPKEPT = 'kept: refused, testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   function diff(rec, p, skips = new Set()) {
     const has = installed(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
@@ -158,9 +159,10 @@
       changes.push({ key: k, now, after: v, kept });
     });
     const after = (k) => { const x = changes.find((y) => y.key === k && !y.kept && !skips.has(k)); return x ? x.after : at(rec, k); };
-    if (after('teststep') === 'solo' && after('teststeponly') === true) {
-      changes.forEach((x) => { if (!x.kept && !skips.has(x.key) && ((x.key === 'teststep' && x.after === 'solo') || (x.key === 'teststeponly' && x.after === true))) x.kept = SOLOKEPT; });
-    }
+    [['teststep', 'solo', SOLOKEPT], ['testskip', true, TESTSKIPKEPT]].forEach(([k, v, why]) => {
+      if (after(k) !== v || after('teststeponly') !== true) return;
+      changes.forEach((x) => { if (!x.kept && !skips.has(x.key) && ((x.key === k && x.after === v) || (x.key === 'teststeponly' && x.after === true))) x.kept = why; });
+    });
     return { changes, same: sameKeys };
   }
   // A project's preset in force: {p (null: none of that id now), field, set: the values it applied (the field's set,

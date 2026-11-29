@@ -326,8 +326,14 @@ product checks, the project's checks, the reviews, the landing and the push run 
 release's suite do not change. The rule leaves the test runs of the build and fix sessions as they are: a session
 runs the tests of its change while it works, unless the rule **Only the Test step runs tests** is on. Two checks
 still run tests with the rule on: the check of a Tests page card on its test file, and the run of a main-red fix
-card's cases on main when its session made no change. The Rules tab's row in Capacity sets the rule, as do
-`conveyor.sh control rules testskip=on` and `testskip=off`.
+card's cases on main when its session made no change. The rule is refused while **Only the Test step runs tests** is
+on, and that rule is refused while this one is on: neither the Test step nor the session would run the card's
+tests. The refusal names the
+other rule. When a preset would turn on one of the two while the other is on, its preview marks that rule `kept:
+refused`, and Apply leaves it as it is and applies the others. When the rule is on, the brief of a build or fix
+session says that the Test step does not run the changed tests before the card lands. [Push](cards.md#push)
+tells when tests run before a push. The Rules tab's row in Capacity sets the
+rule, as do `conveyor.sh control rules testskip=on` and `testskip=off`.
 
 The rule **Test step** is On in a new project. Its other choice is **Off with 1 card** (`teststep=solo`). With it, a
 card has no Test step while Cards at once is one. With one card on the belt, no other card lands between the card's

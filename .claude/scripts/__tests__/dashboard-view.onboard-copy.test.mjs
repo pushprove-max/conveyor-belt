@@ -305,3 +305,73 @@ test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards 
   assert.deepEqual(args(keep, 'cap'), [['4']], `Keep as shown on Lanes sets Cards at once to the copied 4: ${JSON.stringify(keep)}`);
   assert.equal(args(keep, 'lanes').length, 0, `and sends no lanes, the same here: ${JSON.stringify(keep)}`);
 });
+
+// Bug: with Skip the Test step on here and widgetshop holding Only the Test step runs tests on and Skip the Test step
+// off (a pair the engine takes), Next on Limits sent teststeponly=on before testskip=off, and the engine refused the
+// first (testskip=on with teststeponly=on): the setup stopped at Limits. The rule that turns off goes first.
+test('Setup: Copy from a project sends Skip the Test step off before Only the Test step runs tests on', async () => {
+  const w = boot({ query: RULES_SAMPLE });
+  const d = snap('buildhost'), r = d.panels.rules.data;
+  Object.assign(r.control.rules, { testskip: true, teststeponly: false });
+  Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: true, testskip: false });
+  deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  copy(w);
+  const lim = rulesArgs((await walk(w, 'What needs your yes')).Limits);
+  assert.ok(lim.indexOf('testskip=off') !== -1 && lim.indexOf('testskip=off') < lim.indexOf('teststeponly=on'),
+    `Skip the Test step goes off before Only the Test step runs tests goes on: ${JSON.stringify(lim)}`);
+});
+
+// Bug: the same pair, but Keep this value on Only the Test step runs tests: it sent teststeponly=on with no copied
+// testskip=off before it (onbLead led only The Test step's solo), and the engine refused it, so Set up stopped there.
+test('Setup: Copy from a project: Keep as shown on Only the Test step runs tests sends Skip the Test step off first', async () => {
+  const w = boot({ query: RULES_SAMPLE });
+  const d = snap('buildhost'), r = d.panels.rules.data;
+  Object.assign(r.control.rules, { testskip: true, teststeponly: false });
+  Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: true, testskip: false });
+  deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  copy(w);
+  await walk(w, 'Limits');
+  const keep = await sent(w, () => act(box(w), 'onboard-keep-teststeponly').click());
+  assert.deepEqual(args(keep, 'rules'), [['testskip=off'], ['teststeponly=on']],
+    `Keep as shown sends the copied Skip the Test step off, then Only the Test step runs tests on: ${JSON.stringify(keep)}`);
+});
+
+// Bug (review E9): with Only the Test step runs tests confirmed On before, a Review of new rules copied Skip the Test
+// step On from widgetshop, and Next sent testskip=on alone, which the engine refuses (testskip=on with
+// teststeponly=on), so Setup stopped at Limits. onbCopy kept back only a copied solo.
+test('Setup: Copy from a project in a Review offers no Skip the Test step On refused by a rule confirmed before', async () => {
+  const w = boot({ query: RULES_SAMPLE });
+  const d = snap('buildhost'), r = d.panels.rules.data;
+  Object.assign(r.control.rules, { teststep: 'on', teststeponly: true, testskip: false });
+  r.control.onboarded = { at: '2026-11-01T00:00:00Z', rules: ['teststeponly'] };
+  Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: false, testskip: true });
+  deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  copy(w);
+  await walk(w, 'Limits');
+  assert.equal(pressed(w, 'testskip-on'), 'false', 'Skip the Test step does not show the copied On, refused with Only the Test step runs tests on');
+  const next = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(!rulesArgs(next).includes('testskip=on') && !rulesArgs(next).includes('teststeponly=off'),
+    `Next sends neither the refused testskip=on nor a change of the confirmed Only the Test step runs tests: ${JSON.stringify(next)}`);
+});
+
+// Bug (review E1): widgetshop holds Skip the Test step and Only the Test step runs tests both on (saved by an older
+// engine), and both are off here. Both rows showed the copied On, Next on Limits saved teststeponly=on first, then the
+// engine refused testskip=on and Setup stayed on Limits. Neither of the refused pair is offered.
+test('Setup: Copy from a project offers neither of a copied pair the engine refuses', async () => {
+  const w = boot({ query: RULES_SAMPLE });
+  const d = snap('buildhost'), r = d.panels.rules.data;
+  Object.assign(r.control.rules, { teststep: 'on', testskip: false, teststeponly: false });
+  Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', testskip: true, teststeponly: true });
+  deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  copy(w);
+  await walk(w, 'Limits');
+  assert.equal(pressed(w, 'testskip-on'), 'false', 'Skip the Test step does not show the copied On, refused with the copied Only the Test step runs tests On');
+  assert.equal(pressed(w, 'teststeponly-on'), 'false', 'Only the Test step runs tests does not show the copied On, refused with the copied Skip the Test step On');
+  const next = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(!rulesArgs(next).includes('testskip=on') && !rulesArgs(next).includes('teststeponly=on'),
+    `Next sends neither half of the refused pair: ${JSON.stringify(next)}`);
+});

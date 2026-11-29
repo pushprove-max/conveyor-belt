@@ -1273,6 +1273,20 @@ pickcall() { # <issue json> <control record> [<seats' models>]
 # test would run before a card lands, so control() and a preset's apply (lib/preset.sh) refuse a record that has both.
 SOLOBAD='teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back'
 solobad() { jq -e '.rules.teststep == "solo" and .rules.teststeponly == true' <<<"$1" >/dev/null 2>&1; }
+# The rule Skip the Test step with the rule Only the Test step runs tests on: the same, in either order.
+TESTSKIPBAD='testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two off first'
+testskipbad() { jq -e '.rules.testskip == true and .rules.teststeponly == true' <<<"$1" >/dev/null 2>&1; }
+# Why the record <new> is refused for its test rules: TESTSKIPBAD and SOLOBAD, each that holds, on one line; nothing
+# when neither holds. With <old>, a record whose teststep, teststeponly and testskip are as in <old> passes: an action
+# that changes none of them (a read, stop) is not refused for a pair an older engine saved. control() leaves <old>
+# out for a rules command that names one of the three, so that command is checked whole.
+testrulesbad() { # <new record> [<old record>]
+  local w=''
+  [ -z "${2:-}" ] || ! jq -en --argjson a "$1" --argjson b "$2" '[$a.rules | .teststep, .teststeponly, .testskip] == [$b.rules | .teststep, .teststeponly, .testskip]' >/dev/null 2>&1 || return 0
+  ! testskipbad "$1" || w=$TESTSKIPBAD
+  ! solobad "$1" || w=${w:+$w; }$SOLOBAD
+  printf '%s' "$w"
+}
 # The cap in force: the control record's, else the seed's (CAP0); nothing when the record does not read.
 capnow() { # [the control record, when the caller has read it]
   local c=${1:-}; [ -n "$c" ] || c=$(ctl 2>/dev/null) || c=null
@@ -1281,7 +1295,7 @@ capnow() { # [the control record, when the caller has read it]
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x ag es bx sz top=0 p='' open=''
+  local c a=${1:-} f=. new x o ag es bx sz top=0 p='' open=''
   c=$(ctl) || return 1
   [ $# = 0 ] || shift
   bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
@@ -1435,7 +1449,8 @@ control() { # [action [arguments]]
       # a change customers or staff will see needs the owner's yes, lint the rule Lint check (lintgate(), lib/lint.sh),
       # failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), teststeponly the rule Only
       # the Test step runs tests (teststeponly(), lib/prompts.sh), testskip the rule Skip the Test step (testskip(),
-      # lib/testrun.sh), teststep the rule Test step (on, or solo: none while Cards at once is 1, testskip(); solo with
+      # lib/testrun.sh; on with teststeponly on is refused, in either order: testrulesbad()), teststep the rule Test
+      # step (on, or solo: none while Cards at once is 1, testskip(); solo with
       # teststeponly on is refused, in either order: no test would run before a card lands), pushbatch the rule Push after a combined test run
       # (pushbatch(), lib/push.sh), pushbatchwhen when its run starts (a number of landings, 1 to 100, kept as a number, or
       # a UTC time of day, HH:MM, kept as that text: batchdue()) and pushbatchtests which tests it runs (linked or all,
@@ -1570,7 +1585,10 @@ control() { # [action [arguments]]
     *) bad; return ;;
   esac
   new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" --argjson c0 "$CAP0" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
-  ! solobad "$new" || { echo "conveyor: control $a: $SOLOBAD; nothing changed" >&2; return 2; }
+  # A rules command that names a test rule is checked whole, so `testskip=on` onto a pair an older engine saved is
+  # refused too; any other command passes that pair (testrulesbad() with the record as read).
+  o=$c; [ "$a" != rules ] || for x; do [[ ! $x =~ ^(teststep|teststeponly|testskip)= ]] || o=''; done
+  x=$(testrulesbad "$new" "$o"); [ -z "$x" ] || { echo "conveyor: control $a: $x; nothing changed" >&2; return 2; }
   # The span a Queue of the hooks closed (none of a collaborator's: ownstart, lib/paths.sh), and the issues opened
   # since the mark it or `filing off` clears.
   [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s

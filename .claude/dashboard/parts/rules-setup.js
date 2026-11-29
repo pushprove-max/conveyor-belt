@@ -223,8 +223,9 @@
   // project is picked, when that project's record or snapshot lacks the rule (an older engine), or when it belongs to
   // the build machine (HOSTBOUND) and that project is on another one. A value this project holds already sends nothing:
   // the rule is set with no change (a change this user may not send, as Release suite runs on for a member, is not asked).
-  // The keys are read in force (onbInForce): a record with lanes and no lending has Lanes. A copied Off with 1 card is
-  // null while Only the Test step runs tests is on here and the box does not ask it: the engine refuses the two.
+  // The keys are read in force (onbInForce): a record with lanes and no lending has Lanes. A copied Off with 1 card or
+  // Skip the Test step On is null while Only the Test step runs tests is on here and the box does not ask it, and a
+  // copied Only the Test step runs tests On while either of those is: the engine refuses each pair.
   // A preset picked in its place: onbPresetCopy.
   function onbCopy(k, c, d = S.d) {
     const pre = onbPreset();
@@ -276,10 +277,13 @@
     const r = Object.assign({}, c.rules && typeof c.rules === 'object' ? c.rules : {}), rec = Object.assign({}, c, { rules: r });
     ks.forEach((x) => { if (x.startsWith('rules.')) r[x.slice(6)] = src.rules[x.slice(6)]; else rec[x] = src[x]; });
     const now = onbInForce(c, S.d), out = [null, ks.every((x) => same(valOf(rec, x), valOf(now, x))) ? [] : steps, rec, d];
-    // A copied solo is not offered while Only the Test step runs tests is on here and the box does not ask it: the
-    // engine refuses solo with it on (solobad in lib/control.sh), and a rule confirmed before is not changed.
-    const asked = OB.keys.includes('teststeponly') && !OB.set.has('teststeponly');
-    if (k === 'teststep' && r.teststep === 'solo' && valOf(now, 'rules.teststeponly') === true && !asked) return null;
+    // A copied test rule the engine refuses with one that is on here and the box does not ask is not offered: a
+    // copied solo or Skip the Test step On with Only the Test step runs tests on, or a copied Only the Test step runs
+    // tests On with either on (ONB_PAIR; solobad and testskipbad in lib/control.sh). A rule confirmed before is not changed.
+    // Neither of a pair the project picked holds on together (saved by an older engine) is offered when the box asks
+    // both: Next would save the first and the engine would refuse the second.
+    const asked = (x) => OB.keys.includes(x) && !OB.set.has(x), nowr = (now && now.rules) || {}, srcr = src.rules || {};
+    if (ONB_ON[k] && ONB_ON[k](r) && ONB_PAIR[ONB_SEND[k]].some((x) => (ONB_ON[x](nowr) && !asked(x)) || (ONB_ON[x](srcr) && asked(x)))) return null;
     return out;
   }
   // onbCopy of Pick settings: its switch (out, as onbCopy has it), and each seat's list of models (packPick.lists,
@@ -336,9 +340,18 @@
   // not set: its row shows them, so a click on one choice keeps the others. A copied rule the click sets itself is left
   // out of the lead: a click on The Test step's On sends no copied Off with 1 card before it. Lanes leads with Cards at
   // once's too, which it sets (onbSet). The Test step at Off with 1 card leads with Only the Test step runs tests as
-  // shown when that is Off: the engine refuses solo while it is on (onbOrder). The copied changes themselves
-  // (onbConfirm) are not sent twice, and a default button (OB.plain) sends its default alone. A rule the box does not
-  // ask (confirmed before) leads with nothing.
+  // shown when that is Off: the engine refuses solo while it is on (onbOrder). In the same way, Skip the Test step On
+  // leads with Only the Test step runs tests as shown when that is Off, and Only the Test step runs tests On leads with
+  // Skip the Test step as shown when that is Off and The Test step as shown when that is On (ONB_PAIR). The copied
+  // changes themselves (onbConfirm) are not sent twice, and a default button (OB.plain) sends its default alone. A rule
+  // the box does not ask (confirmed before) leads with nothing.
+  // Of the test rules: whether rule k is at its value the engine takes with any other (ONB_OFF), and the rules a sent
+  // change is refused with while they are not at that value (ONB_PAIR: SOLOBAD and TESTSKIPBAD, lib/control.sh).
+  const ONB_OFF = { teststep: (r) => r.teststep !== 'solo', teststeponly: (r) => r.teststeponly === false, testskip: (r) => r.testskip === false };
+  const ONB_PAIR = { 'teststep=solo': ['teststeponly'], 'testskip=on': ['teststeponly'], 'teststeponly=on': ['testskip', 'teststep'] };
+  // Whether rule k is at the value of ONB_PAIR's change for it (ONB_SEND), the one the engine refuses with another.
+  const ONB_ON = { teststep: (r) => r.teststep === 'solo', teststeponly: (r) => r.teststeponly === true, testskip: (r) => r.testskip === true };
+  const ONB_SEND = { teststep: 'teststep=solo', teststeponly: 'teststeponly=on', testskip: 'testskip=on' };
   function onbLead(k, steps) {
     if (OB.plain) return steps;
     const c = ctl(), word = (a) => String(a).split('=')[0];
@@ -349,9 +362,9 @@
       return cp[1].map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
     };
     const out = (k === 'lanes' ? lead('cap') : []).concat(lead(k), steps);
-    const solo = k !== 'teststeponly' && out.some(([a, as]) => a === 'rules' && list(as).includes('teststep=solo'));
-    const only = solo && OB.keys.includes('teststeponly') && !OB.set.has('teststeponly') && onbCopy('teststeponly', c);
-    return (only && only[2].rules.teststeponly === false ? only[1] : []).concat(out);
+    const sent = out.flatMap(([a, as]) => (a === 'rules' ? list(as) : []));
+    const pre = [...new Set(sent.flatMap((s) => ONB_PAIR[s] || []))].filter((x) => x !== k && !mine.has(x) && OB.keys.includes(x) && !OB.set.has(x));
+    return pre.flatMap((x) => { const cp = onbCopy(x, c); return cp && ONB_OFF[x](cp[2].rules) ? cp[1] : []; }).concat(out);
   }
   // Start from a preset or a project, at the top of the setup: a pick list of None: the defaults, the other projects
   // (each by its name) and the presets (each by its name; its value is preset: and its id, a name no repository has).
@@ -422,17 +435,19 @@
   // first when it turns off: Send landed cards to saved as Main, or Push after a combined test run saved off, while
   // it is still on could push a landing held for a combined test run to the default branch. The two start rules go
   // last at Held too: each start command wakes the loop (control(), lib/control.sh), so sent before the dependency
-  // guard is saved on, the woken pick could take an issue with an open dependency. Only the Test step runs tests goes before The
-  // Test step when it turns off, and after it when it turns on, in whichever order the step has them. The engine
-  // refuses teststep=solo with teststeponly=on after each change: a copy of solo and off into a project at on and on
-  // is refused when solo goes first, and a copy of on and on into a project at solo and off when teststeponly goes first.
+  // guard is saved on, the woken pick could take an issue with an open dependency. Then, of The Test step, Only the
+  // Test step runs tests and Skip the Test step, each that turns off (teststep on, the others off) goes first, in the
+  // places of the three. The engine refuses teststeponly=on with teststep=solo or testskip=on after each change: a copy
+  // of teststeponly on and testskip off into a project with testskip on is refused when teststeponly goes first.
   const STARTS = ['push', 'start', 'start-collaborator'];
   function onbOrder(ks) {
     const v = ks.includes('push') && onbValue('push', ctl()), first = v && v[2].rules.push === false ? ['push'] : [];
     ks = first.concat(ks.filter((k) => !STARTS.includes(k)), ks.filter((k) => STARTS.includes(k) && !first.includes(k)));
-    if (!ks.includes('teststeponly') || !ks.includes('teststep')) return ks;
-    const off = onbValue('teststeponly', ctl())[2].rules.teststeponly === false;
-    return ks.filter((k) => k !== 'teststeponly').flatMap((k) => (k !== 'teststep' ? [k] : off ? ['teststeponly', k] : [k, 'teststeponly']));
+    const slots = ks.filter((k) => ONB_OFF[k]);
+    if (slots.length < 2) return ks;
+    const off = slots.filter((k) => ONB_OFF[k](onbValue(k, ctl())[2].rules)), order = off.concat(slots.filter((k) => !off.includes(k)));
+    let i = 0;
+    return ks.map((k) => (ONB_OFF[k] ? order[i++] : k));
   }
   // Next on a step with Lanes and Cards at once both not set, and no Cards at once copied, sends the default of Cards
   // at once (cap off), which cuts the lanes past the default's count, while the Lanes row shows them at the value now.

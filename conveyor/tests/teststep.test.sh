@@ -3,7 +3,8 @@
 # timeout: 300
 # Engine cases: the rule Test step (rules.teststep, lib/testrun.sh testskip()). solo, a card has no Test step while
 # Cards at once is 1; above 1 the step runs again; a main-red fix card keeps its step always; and solo with the rule
-# Only the Test step runs tests on is refused, so some test always runs before a card lands.
+# Only the Test step runs tests on is refused, so some test always runs before a card lands; so is the rule Skip the
+# Test step (rules.testskip) on with it.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -126,4 +127,51 @@ t_teststeprefuse() {
   loop control rules teststep=on > /dev/null || fail "control rules teststep=on was refused"
   out=$(loop control rules teststep=solo teststeponly=on 2>&1); [ $? = 2 ] || fail "control rules teststep=solo teststeponly=on in one command was not refused: $out"
   out=$(loop control rules teststep=off 2>&1); [ $? = 2 ] || fail "control rules teststep=off was taken; the rule is on or solo: $out"
+}
+
+# Bug it catches: testskip=on (Skip the Test step) was taken with teststeponly=on, in either order or in one command,
+# so neither the Test step nor the sessions ran a test before a card landed; or the refusal changed the record, or its
+# reason did not name the rule that was already on.
+t_testskiprefuse() {
+  local out before
+  setup '[]'
+  loop control rules teststeponly=on > /dev/null || fail "control rules teststeponly=on was refused"
+  before=$(loop control | jq -c .)
+  out=$(loop control rules testskip=on 2>&1); [ $? = 2 ] && [[ $out == *"testskip=on with teststeponly=on is refused"* ]] \
+    || fail "control rules testskip=on with teststeponly on was not refused naming teststeponly: $out"
+  [ "$(loop control | jq -c .)" = "$before" ] || fail "the refused control rules testskip=on changed the record: $(loop control | jq -c .)"
+  loop control rules teststeponly=off > /dev/null && loop control rules testskip=on > /dev/null || fail "control rules testskip=on with teststeponly off was refused"
+  before=$(loop control | jq -c .)
+  out=$(loop control rules teststeponly=on 2>&1); [ $? = 2 ] && [[ $out == *"testskip=on with teststeponly=on is refused"* ]] \
+    || fail "control rules teststeponly=on with testskip on was not refused naming testskip: $out"
+  [ "$(loop control | jq -c .)" = "$before" ] || fail "the refused control rules teststeponly=on changed the record: $(loop control | jq -c .)"
+  # With teststep solo too, the refusal names both rules that are on, not only the Solo pair.
+  loop control rules teststep=solo > /dev/null || fail "control rules teststep=solo with testskip on was refused"
+  out=$(loop control rules teststeponly=on 2>&1); [ $? = 2 ] && [[ $out == *"testskip=on with teststeponly=on is refused"* && $out == *"teststep=solo with teststeponly=on is refused"* ]] \
+    || fail "control rules teststeponly=on with testskip on and teststep solo did not name both refusals: $out"
+  loop control rules testskip=off teststep=on > /dev/null || fail "control rules testskip=off teststep=on was refused"
+  out=$(loop control rules testskip=on teststeponly=on 2>&1); [ $? = 2 ] || fail "control rules testskip=on teststeponly=on in one command was not refused: $out"
+}
+
+# Bug it catches: a record an older engine saved with testskip and teststeponly both on made every control command
+# exit 2, a read and stop too, as each was checked for the pair; only a change to the test rules is checked.
+t_testskipsaved() {
+  local out before x
+  setup '[]'
+  loop control > /dev/null || fail "control (a read) failed before the pair was saved"
+  jq -c '.rules.testskip = true | .rules.teststeponly = true' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"
+  out=$(loop control 2>&1) || fail "control (a read) of a saved testskip and teststeponly on was refused: $out"
+  out=$(loop control stop 2>&1) && [ "$(jq -r .mode <<<"$out")" = stop ] || fail "control stop with a saved testskip and teststeponly on was refused: $out"
+  out=$(loop control rules teststep=solo 2>&1); [ $? = 2 ] || fail "control rules teststep=solo onto the saved pair was taken: $out"
+  # Bug it catches too (review E8): an explicit testskip=on or teststeponly=on onto the saved pair stores the same
+  # values, and was taken as no change to the test rules.
+  before=$(loop control | jq -c .)
+  for x in testskip=on teststeponly=on; do
+    out=$(loop control rules "$x" 2>&1); [ $? = 2 ] && [[ $out == *"testskip=on with teststeponly=on is refused"* ]] \
+      || fail "control rules $x onto the saved testskip and teststeponly on was not refused naming the other rule: $out"
+  done
+  [ "$(loop control | jq -c .)" = "$before" ] || fail "a refused control rules testskip=on or teststeponly=on changed the record: $(loop control | jq -c .)"
+  out=$(loop control rules pushbatch=on 2>&1) || fail "control rules pushbatch=on (no test rule) with the saved pair was refused: $out"
+  out=$(loop control rules testskip=off 2>&1) && [ "$(jq -c '.rules | [.testskip, .teststeponly]' <<<"$out")" = '[false,true]' ] \
+    || fail "control rules testskip=off did not clear the saved pair: $out"
 }

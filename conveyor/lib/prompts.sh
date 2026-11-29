@@ -184,12 +184,16 @@ yesrule() { # [the control record, when the caller has read it]
 # The fixed header of a brief; its dependencies sentence names the pack's linkFromMain, and is left out when that is
 # empty. Its last lines, on the owner's yes to a visible change, are left out with "off" (yesrule()).
 header() { # [off]
-  local l
+  local l t='the loop runs the changed tests itself
+before the card lands.'
   packget linkFromMain l && l=$(jq -r 'join(", ")' <<<"$l") || return 1
+  # The rule Skip the Test step on in the record the card started on (CARDCTL, else the live one, as teststeponly()
+  # reads it): the Test step runs none of the card's tests (testskip(), lib/testrun.sh).
+  [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" != true ] || t='the rule Skip the Test step is on, so
+the Test step does not run the changed tests before the card lands.'
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
-Run only the tests your change touches, once, each under `timeout 600`; the loop runs the changed tests itself
-before the card lands. Never wait on one command for more than 4 minutes. Start anything longer in the background,
+Run only the tests your change touches, once, each under `timeout 600`; '"$t"' Never wait on one command for more than 4 minutes. Start anything longer in the background,
 still under its own `timeout`, with its output in a file under /tmp and its exit status written to a second file
 when it ends, removing any status file an earlier run left first:
 `rm -f /tmp/<name>.rc; (timeout 600 <command> > /tmp/<name>.out 2>&1; echo $? > /tmp/<name>.rc) &`. Check it every 3 to 4
