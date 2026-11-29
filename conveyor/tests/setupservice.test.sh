@@ -46,8 +46,18 @@ t_setuprestart() {
   out=$(cd "$S" && bash "$X" take 2>&1 7>&-) && fail "take while shop's release run holds $lock exited 0: $out"
   [ ! -s "$STUB/svc" ] && grep -qF "the machine's Conveyor runs Conveyor commit $N, older than this project's $N2, but a release run of shop is under way and a restart would end it: once it ends, run conveyor.sh install-service in $S to start it on $N2" <<<"$out" \
     || fail "take while shop's release run holds $lock restarted the machine's service, or did not say why: $out $(cat "$STUB/svc")"
-  # With the lock free again, the same take restarts the loop on the project's commit.
+  # Bug guarded: a release run of the project take updates, under its own cards folder's lock (relanywhere()'s
+  # relunder), is ended by the restart too; the shop leg above passes with that check gone.
   exec 7>&-; cp "$T/$CASE/host.keep" "$hf" || fail "the host file was not put back"
+  local st own
+  st=$(cd "$S" && bash "$X" state-dir 2>/dev/null) && own=$(dirname "$S")/$(cat "$st/cards-folder" 2>/dev/null || echo conveyor-cards)/release/lock \
+    && mkdir -p "${own%/*}" && exec 7>>"$own" && flock -n 7 || fail "the project's own release lock $own could not be held"
+  : > "$STUB/svc"
+  out=$(cd "$S" && bash "$X" take 2>&1 7>&-) && fail "take while the project's own release run holds $own exited 0: $out"
+  [ ! -s "$STUB/svc" ] && grep -qF "older than this project's $N2, but a release run of " <<<"$out" \
+    || fail "take while the project's own release run holds $own restarted the machine's service, or did not say why: $out $(cat "$STUB/svc")"
+  # With the locks free again, the same take restarts the loop on the project's commit.
+  exec 7>&-
   out=$(cd "$S" && bash "$X" take 2>&1) || fail "take exited non-zero: $out"
   grep -qx "systemctl --user restart conveyor-machine.service" "$STUB/svc" && grep -qF "the machine's Conveyor runs Conveyor commit $N2 now (pid " <<<"$out" \
     || fail "take left the machine's loop on the commit before, or did not check it: $out $(cat "$STUB/svc")"

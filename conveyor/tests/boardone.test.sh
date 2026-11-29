@@ -40,6 +40,18 @@ heldboard() {
     || fail "setup while shop's release run holds $lock restarted the Board or stopped its loop, or did not say why: $out $(cat "$T/$CASE/svc" 2>&1)"
   exec 7>&-
   if [ -n "$had" ]; then cp "$T/$CASE/host.keep" "$hf"; else rm -f "$hf"; fi || fail "the host file was not put back"
+  # Bug guarded: a release run of the project setup updates, under its own cards folder's lock (relanywhere()'s
+  # relunder), is ended by the restart too; the shop leg above passes with that check gone.
+  local st own
+  # The cards folder is conveyor-cards beside the checkout until a name is kept in the state folder (paths.sh CARDS).
+  st=$(cd "$S" && bash "$X" state-dir 2>/dev/null) && own=$(dirname "$S")/$(cat "$st/cards-folder" 2>/dev/null || echo conveyor-cards)/release/lock \
+    && mkdir -p "${own%/*}" && exec 7>>"$own" && flock -n 7 || fail "the project's own release lock $own could not be held"
+  out=$(cd "$S" && HOME=$h PATH=$T/$CASE/bin:$PATH CONVEYOR_HOST_OS=Linux \
+    bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no --pin 2>&1 7>&-) || fail "setup while the project's own release run holds $own failed: $out"
+  grep -qF "conveyor: the Board runs Conveyor commit $A, older than this project's $B, but a release run of " <<<"$out" \
+    && ! grep -q 'dashboard' "$T/$CASE/svc" 2>/dev/null && kill -0 "$OLDB" 2>/dev/null \
+    || fail "setup while the project's own release run holds $own restarted the Board or stopped its loop, or did not say why: $out $(cat "$T/$CASE/svc" 2>&1)"
+  exec 7>&-
 }
 
 t_boardone() {

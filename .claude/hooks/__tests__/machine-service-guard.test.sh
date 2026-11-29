@@ -46,6 +46,19 @@ check "a restart after a \$'...' quote with an escaped quote is refused" rc=2 \
 # A look at the service stops no card, so the guard must not cost a session that check.
 check "is-active passes" rc=0 "$(run "systemctl --user is-active conveyor-machine.service")"
 # Bug: a search for the restart command, its text one quoted argument that no shell runs, was refused as a restart.
+# Bug: a backtick or $( that bash passes as data (escaped in double quotes, or in single quotes) made the guard read
+# the search text as a command and refuse the search. A live one still runs, so it is still refused.
+check "a search for the restart command in escaped backticks passes" rc=0 \
+  "$(run 'git grep -nF "\`systemctl --user '"'restart'"' conveyor-machine\`" -- .claude/hooks/machine-service-guard.sh' | tail -n 1)"
+check "a search for the restart command in backticks in single quotes passes" rc=0 \
+  "$(run "git grep -F '\`systemctl restart conveyor-machine\`'" | tail -n 1)"
+check "a search for the restart command in \$( ) in single quotes passes" rc=0 \
+  "$(run "git grep -F '\$(systemctl restart conveyor-machine)'" | tail -n 1)"
+check "a restart in backticks is refused" rc=2 "$(run 'echo `systemctl --user restart conveyor-machine`' | tail -n 1)"
+check "a restart in backticks in double quotes is refused" rc=2 \
+  "$(run 'echo "`systemctl --user restart conveyor-machine`"' | tail -n 1)"
+check "a restart in backticks after a single-quoted word is refused" rc=2 \
+  "$(run "echo 'x' \`systemctl --user restart conveyor-machine\`" | tail -n 1)"
 check "a search for the restart command passes" rc=0 \
   "$(run "git grep -nF 'systemctl --user restart conveyor-machine.service' -- conveyor/lib/machine.sh" | tail -n 1)"
 # Bug: an input redirect against the unit (bash passes only the unit to systemctl) stayed in the word the guard read,

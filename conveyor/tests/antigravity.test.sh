@@ -205,6 +205,9 @@ t_agyreview() {
 paste -sd ' ' "$STUB/agy-args" >> "$STUB/agy-calls"; pwd >> "$STUB/agy-dirs"; m=$(sed -n '/^--model$/{n;p;}' "$STUB/agy-args")
 p=$(jq -r .message.content "$STUB/agy-in")
 if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" > "$STUB/agy-judged"; r='F1 DECLINE: the proof needs a stub built to misbehave'
+  cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command // empty' .agents/hooks.json 2>/dev/null)
+  jq -cn --arg d "$PWD" '{conversationId: "c2", workspacePaths: [$d], toolCall: {name: "write_to_file", args: {TargetFile: "a.txt", CodeContent: "x"}}}' \
+    | { [ -z "$cmd" ] || bash -c "$cmd"; } > "$STUB/agy-judge-guard" 2>/dev/null
 else
   cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/hooks.json)
   for c in "[\"view_file\", {\"AbsolutePath\": \"$PWD.rv/staged.diff\"}]" '["grep_search", {"Query": "two", "SearchPath": "."}]' '["view_file", {"AbsolutePath": "/etc/hostname"}]' \
@@ -212,6 +215,8 @@ else
     jq -c --arg d "$PWD" '{conversationId: "c1", workspacePaths: [$d], toolCall: {name: .[0], args: .[1]}}' <<<"$c" | bash -c "$cmd" > "$STUB/o" 2>/dev/null
     printf '%s\t%s\n' "$c" "$(cat "$STUB/o")" >> "$STUB/agy-guard"
   done
+  # The reviewer's hooks file is not the judge's: gone here, the judge has a guard only when agyjudge() writes its own.
+  rm -f .agents/hooks.json
   r=$'[P1] a.txt:2 wrong word. Proof: the line says two\nUSER-VISIBLE: no\nVERDICT: NO-GO'
 fi
 jq -cn --arg m "$m-0427" '{event: "init", init: {model: $m}}'
@@ -233,6 +238,9 @@ EOF
   grep -qF '["write_to_file", {"TargetFile": "a.txt", "CodeContent": "x"}]	{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' <<<"$g" \
     && grep -qF '["run_command", {"CommandLine": "cat a.txt"}]	{"decision":"deny","reason":"conveyor: this session only reads: the tool run_command is refused' <<<"$g" \
     || fail "the calls write_to_file {TargetFile: a.txt} or run_command {CommandLine: cat a.txt} were let through: $g"
+  # Bug guarded: a judge started with no read-only guard of its own (agyjudge() with no agyready()) could write.
+  grep -qF '{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' "$STUB/agy-judge-guard" \
+    || fail "the agy judge's call write_to_file {TargetFile: a.txt} was let through: $(cat "$STUB/agy-judge-guard" 2>&1)"
   grep -qF 'F1 [inside the diff' "$STUB/agy-judged" && grep -qx 'body of 7' "$STUB/agy-judged" || fail "the agy judge was not given the review's finding and the issue: $(head -c 600 "$STUB/agy-judged")"
   [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
     || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"

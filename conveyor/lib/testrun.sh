@@ -201,16 +201,16 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 # that run's "kept from the run at <sha>" (no other value), in place of log reasons that name no kept run (testagain() copies the first run's "the test runs"); wholeSuite (true), when a log says the runner ran every case file of the
 # engine (`TESTRUN whole-suite`); ran, the files the logs name as begun (`== <file>`), sorted: the files it ran (why
 # also names files it kept off, such as those the test cache skipped: testcache.sh cacheoff()); ranCases, the cases it selected of each file it ran only part of, {file: [cases]},
-# from its log lines `TESTRUN case<TAB><file><TAB><case>` (mainred.sh brokeby()); refused, "refused full run: <why>", when
-# tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the command was given (listcmd():
-# {mode: "changed", files} or {mode: "whole", why}), when the pack sets test.list; and coverage, the changed lines no
-# test reached ({uncovered: [{file, lines}], count, checked} or {unknown: why}: testlist.sh uncovered()), when the pack sets
-# test.coverage.
+# from its log lines `TESTRUN case<TAB><file><TAB><case>` (mainred.sh brokeby()); ranWhole, those files whose case lines name each `t_<case>() {` case the file holds in the worktree
+# (as cachekeep() reads them), so run whole (track.jq); refused, "refused full run: <why>", when tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the
+# command was given (listcmd(): {mode: "changed", files} or {mode: "whole", why}), when the pack sets test.list; and coverage, the changed lines no test reached
+# ({uncovered: [{file, lines}], count, checked} or {unknown: why}: testlist.sh uncovered()), when the pack sets test.coverage.
 testrec() { # <worktree> <exit> <seconds>
-  local k l logs=() oc
+  local k l logs=() oc dc
   k=$(testcounts "$1.test"); mapfile -t logs < <(testlogs "$1")
   oc=$(sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null | awk '/^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); n += $1 } END { print (n > 0 ? n + 0 : "null") }') || oc=null
-  for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" \
+  dc=$(cat "${logs[@]}" /dev/null 2>/dev/null | awk -F'\t' '$1 == "TESTRUN case" && $2 !~ /^\// && $2 !~ /(^|\/)\.\.(\/|$)/ { print $2 }' | sort -u | while IFS= read -r l; do [ ! -f "$1/$l" ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1/$l" | jq -cR --arg f "$l" '{f: $f, c: .}'; done | jq -cs 'group_by(.f) | map({key: .[0].f, value: map(.c)}) | from_entries') || dc='{}'
+  for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" --argjson dc "${dc:-"{}"}" \
     --arg w "${TEST_WAIT:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" '
     [inputs] as $in
     | [$in[] | capture("^TESTRUN why\t(?<f>[^\t]+)\t(?<w>.+)$")] as $why
@@ -229,7 +229,7 @@ testrec() { # <worktree> <exit> <seconds>
     + if $whys == {} then {} else {why: $whys} end
     + if any($in[]; . == "TESTRUN whole-suite") then {wholeSuite: true} else {} end
     + ($ran | unique | if . == [] then {} else {ran: .} end)
-    + if $cs == [] then {} else {ranCases: ($cs | group_by(.f) | map({key: .[0].f, value: (map(.c) | unique)}) | from_entries)} end
+    + if $cs == [] then {} else {ranCases: ($cs | group_by(.f) | map({key: .[0].f, value: (map(.c) | unique)}) | from_entries)} + ([$cs | group_by(.f)[] | .[0].f as $f | select(($dc[$f] // []) != [] and ($dc[$f] - map(.c)) == []) | $f] | if . == [] then {} else {ranWhole: .} end) end
     + if $z == "" then {} else {refused: $z} end
     + if $tl[0] | type == "object" then {list: $tl[0]} else {} end
     + if $cv[0] | type == "object" then {coverage: $cv[0]} else {} end' --slurpfile tl <(cat "$1.testlist" 2>/dev/null) --slurpfile cv <(cat "$1.uncovered" 2>/dev/null) --slurpfile ka <(jq -c objects "$1.keptat" 2>/dev/null)

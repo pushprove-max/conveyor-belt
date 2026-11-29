@@ -130,6 +130,23 @@ t_testrecwhy() {
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
 }
 
+# Bug: a runner logs `TESTRUN case` for each case of a file it runs whole, so the track could not tell that run from a
+# run of some cases, and a case a review fix renamed (one, in no case line now) kept the re-run badge (track.jq).
+# ranWhole names a file whose case lines name every `t_<case>() {` case it holds in the worktree; a run of fewer, a
+# file with no such cases and a file the worktree no longer has are not in it.
+t_testrecwhole() {
+  local l e w=$T/$CASE/wt; mkdir -p "$w"
+  printf 't_two() {\n  :\n}\nt_three() {\n  :\n}\n' > "$w/r.test.sh"; printf 't_x() {\n  :\n}\nt_y() {\n  :\n}\n' > "$w/s.test.sh"; echo 'test(1)' > "$w/u.test.mjs"
+  printf '%s\n' 'printf "TESTRUN case\tr.test.sh\ttwo\nTESTRUN case\tr.test.sh\tthree\nTESTRUN case\ts.test.sh\tx\nTESTRUN case\tu.test.mjs\tone\nTESTRUN case\tgone.test.sh\tone\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
+  l=$(recline pass) || fail "the test line could not be made"
+  jq -e '.ranWhole == ["r.test.sh"]' <<<"$l" >/dev/null \
+    || fail "a run whose case lines name both cases of r.test.sh, x alone of s.test.sh's x and y, a case of a file with no t_ cases and one of a file not in the worktree does not have ranWhole [r.test.sh]: $l"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+  printf '%s\n' 'printf "TESTRUN case\ts.test.sh\tx\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
+  l=$(recline pass) || fail "the test line could not be made"
+  jq -e 'has("ranWhole") == false' <<<"$l" >/dev/null || fail "a run of x alone of s.test.sh's x and y has ranWhole: $l"
+}
+
 # The case total of a finished run (testrec() caseTotal). Jest and node:test print `TESTRUN cases=` to the output only
 # as a file ends, so a one-file run could end before its live record showed the total, and the Board never showed it
 # (E1); and a run's log count of the cases it selected (`TESTRUN cases=8 of=8`, a count of its source's test lines) is

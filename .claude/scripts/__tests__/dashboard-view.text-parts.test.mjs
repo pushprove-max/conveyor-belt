@@ -53,6 +53,13 @@ test("Health: a 'Next:' text drawn again keeps its one list of items, with one N
   deliver(w, data);
   assert.deepEqual(items(next()), want, 'drawn again, the same items, none twice');
   assert.equal(next().querySelectorAll('.board-label').length, 1, 'one Next: label');
+  // The redraw above replaced the rows (the snapshot changed), so the pass also runs again on the same rows as drawn.
+  const before = next();
+  passOf(w)(panel(w, 'health'));
+  assert.equal(next(), before, 'the pass again on the same rows replaces no row');
+  assert.deepEqual(items(next()), want, `the pass again on the same rows, the same items, none twice: ${next().innerHTML}`);
+  assert.equal(next().querySelectorAll('.board-label').length, 1, `the pass again on the same rows, one Next: label: ${next().innerHTML}`);
+  assert.equal(next().querySelectorAll('ul').length, 1, `the pass again on the same rows, one list: ${next().innerHTML}`);
 });
 
 // The pass (app-parts.js textParts), as app.js hands it to its parts: called on rows drawn here, as a panel's draw
@@ -150,6 +157,21 @@ test('a code span of more than 56 characters in these parts is its own code bloc
   assert.ok(place.length > 56);
   assert.equal(t.querySelector(':scope > code').className, 'finding-code title-at', `the place of ${t.textContent}`);
   assert.equal(t.querySelector(':scope > code').textContent, place);
+});
+
+// Bug it catches: a finding title whose place fill linked to GitHub (the Lanes preview, a held follow-up) kept a place
+// of more than 56 characters in the line, as the pass left each code span in a link inline.
+test('a linked place of more than 56 characters in a finding title is its own code block, its link kept', () => {
+  const w = boot({ list: ['health'] }), d = w.document, root = d.createElement('div');
+  const place = '.claude/scripts/__tests__/dashboard-view.text-parts.test.mjs:71';
+  root.innerHTML = '<div class="row-main"><span class="title">[P2] <a href="https://github.com/example/sample-project/blob/HEAD/x"><code class="why-code"></code></a> The case misses a pass.</span></div>';
+  root.querySelector('code').textContent = place;
+  panel(w, 'health').append(root);
+  passOf(w)(root);
+  const t = root.querySelector('.title'), code = t.querySelector(':scope > a > code');
+  assert.ok(place.length > 56);
+  assert.equal(code && code.className, 'finding-code title-at', `the linked place of ${t.textContent}`);
+  assert.equal(code.textContent, place);
 });
 
 // Bug it catches: a Metrics step line joined ten readings with " · " in one run of text. Each is its own small item,

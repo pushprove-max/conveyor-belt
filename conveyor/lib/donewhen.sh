@@ -174,7 +174,8 @@ addedmarks() { # <worktree>
 # adds nowhere (renamed when the same hunk adds another function, else removed), a command whose `cmd <name>` line of
 # conveyor/conveyor.sh it removes, renames or adds, a pack setting whose `"<name>": {` property of
 # conveyor/schema/pack.schema.json it removes, renames or adds, and a control rule key `rules.<key>` its removed lines
-# name and its added lines do not. A removed function or setting the index still defines (in another file or place),
+# name and its added lines do not. A removed function or setting the index still defines (in another file or place), a
+# removed command another `cmd <name>` line of the index's conveyor/conveyor.sh still dispatches (one usage line of three),
 # and a removed rule key that a file of the index other than a Markdown page still names (as `rules["<key>"]`, or
 # where the rule is set), is not removed. The pages are README.md, */README.md and docs/**/*.md of the index, so a
 # file it leaves out (precheck's draft reply) is no page. Each line of a page the change does not change that names a
@@ -219,6 +220,7 @@ docdrift() { # <worktree> [<reply file>]
       *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh'; r=$? ;;
       *:s) git -C "$1" grep --cached -qE "^[[:space:]]*\"$n\"[[:space:]]*:[[:space:]]*\{" -- conveyor/schema/pack.schema.json; r=$? ;;
       *:r) git -C "$1" grep --cached -qwF -- "${n#rules.}" -- . ':(exclude)*.md'; r=$? ;;
+      *:c) git -C "$1" grep --cached -qE "^cmd[[:space:]]+${n}[[:space:]]" -- conveyor/conveyor.sh; r=$? ;;
       *) r=1 ;;
     esac
     [ $r = 1 ] || { [ $r = 0 ] && continue; return 1; }

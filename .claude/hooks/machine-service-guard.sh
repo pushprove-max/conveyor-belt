@@ -21,15 +21,17 @@ Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command aga
 # units) the unit, with or without .service. Each command is cut at ; & | and line ends, and read as bash reads its
 # words, quotes removed: `systemctl --user 'restart' conveyor-machine` runs a restart. A word that is a command line of
 # its own is read the same way: one given to ssh, to a shell's -c or to eval (run there), and one with $( ) or
-# backticks (run here). Any other word is data, so a search for the text (git grep 'systemctl restart ...') passes.
+# backticks (run here) when the command has a live one (live_sub). Any other word is data, so a search for the text
+# (git grep 'systemctl restart ...', or git grep -F '`systemctl restart ...`') passes.
 runs() {
-  local seg w sys verb shell
+  local seg w sys verb shell live
   local -a words
   while IFS= read -r -d '' seg; do
     mapfile -t words < <(seg_words "${seg:1}")
-    sys=0 verb=0 shell=0
+    sys=0 verb=0 shell=0 live=0
+    live_sub "${seg:1}" && live=1
     for w in "${words[@]}"; do
-      if [[ $w == *[[:space:]]* ]] && { [ "$shell" = 1 ] || [[ $w == *'$('* || $w == *'`'* ]]; }; then
+      if [[ $w == *[[:space:]]* ]] && { [ "$shell" = 1 ] || { [ "$live" = 1 ] && [[ $w == *'$('* || $w == *'`'* ]]; }; }; then
         runs "$w" && return 0
       fi
       case ${w##*/} in ssh|bash|sh|dash|zsh|ksh|eval|su) shell=1 ;; esac
@@ -41,6 +43,25 @@ runs() {
       fi
     done
   done < <(split_search_segments "$1" '\0')
+  return 1
+}
+# live_sub <command>: 0 when bash runs a $( ) or backtick substitution of the command as written: one outside single
+# quotes and $'...' with no backslash before it (one in double quotes runs). seg_words takes the quotes off, so a word
+# alone cannot tell `\`` or '`' (data that bash passes on) from a live backtick.
+live_sub() {
+  local t=$1 q="" i c n
+  for ((i = 0; i < ${#t}; i++)); do
+    c=${t:i:1} n=${t:i+1:1}
+    if [ "$q" = "'" ]; then [ "$c" != "'" ] || q=""; continue; fi
+    if [ "$q" = "\$'" ]; then if [ "$c" = '\' ]; then i=$((i + 1)); elif [ "$c" = "'" ]; then q=""; fi; continue; fi
+    case $c in
+      '\') i=$((i + 1)) ;;
+      '`') return 0 ;;
+      '$') if [ "$n" = '(' ]; then return 0; elif [ "$n" = "'" ] && [ -z "$q" ]; then q="\$'" i=$((i + 1)); fi ;;
+      '"') if [ "$q" = '"' ]; then q=""; else q='"'; fi ;;
+      "'") [ -n "$q" ] || q="'" ;;
+    esac
+  done
   return 1
 }
 runs "$CMD" || exit 0

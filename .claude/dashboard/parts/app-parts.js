@@ -20,10 +20,10 @@
   // A card's title that is a review finding: "[P1] <path>:<line> <sentence>", the fix review's ids and a "[cleanup]"
   // mark after the level not drawn (as app-text.js FINDING reads them).
   const TITLE = /^\[(P[0-3])\]\s*(?:\[(?:E\d+|F\d+|cleanup)\]\s*)*((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?)[:,]?\s+(\S[\s\S]*)$/;
-  // Each code span in el of more than CODE_MAX characters, and not a link to a file's line, as its own code block.
+  // Each code span in el of more than CODE_MAX characters, a link to a file's line too, as its own code block.
   function codeBlocks(el) {
     el.querySelectorAll('code.why-code').forEach((c) => {
-      if (c.textContent.length > CODE_MAX && !c.closest('a')) c.classList.replace('why-code', 'finding-code');
+      if (c.textContent.length > CODE_MAX) c.classList.replace('why-code', 'finding-code');
     });
     return el;
   }
