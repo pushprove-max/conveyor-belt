@@ -369,8 +369,8 @@ The first time the Board opens for a repository, a box asks you to set each proj
 that the Rules tab shows for the project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names
 each step:
 
-1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings and Self-heals
-   expiry.
+1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings, Self-heals
+   expiry and Automatic docs sweeps.
 2. **Landing**: Land as, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
    Dependency guard, Your issues start in and Collaborators' issues start in.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
@@ -489,7 +489,8 @@ one control, and the value in force is the selected part.
 3. **Picking**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
    start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
    collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Dependency guard**, **Split large issues**, **Pick settings**, **Self-heals expiry** (the days an
-   entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Card dollar limit** and **Issue
+   entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
+   Off: `conveyor.sh control rules docsweeps=on|off`), **Card dollar limit** and **Issue
    dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
    $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
    whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
@@ -1575,7 +1576,10 @@ the list is for.
   **File a batch card**, **Move up to harm** and **Clear**.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
-  area opens the batch sheet for a docs sweep card of its entries.
+  area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Automatic docs sweeps**, in
+  the group Picking, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
+  Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
+  open, the loop files no other card for that area. Off, the loop files none.
 
 ### Batch sheet
 

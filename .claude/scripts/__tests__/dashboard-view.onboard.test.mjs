@@ -310,6 +310,21 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
 });
 
+// Bug: rules.docsweeps was in NOT_ASKED, so neither a new project's setup nor a project set up before it asked it. A
+// record with rules.docsweeps, onboarded with every other rule, is asked it in What to build, at Off.
+test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic docs sweeps in What to build, its default Off', async () => {
+  const w = boot();
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
+  d.panels.rules.data.control.rules.docsweeps = false;
+  deliver(w, d);
+  assert.match(line(w).textContent, /1 new rule to review\./, 'the line counts docsweeps as a new rule');
+  review(w);
+  assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build']);
+  assert.deepEqual(asked(w), ['docsweeps']);
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-docsweeps').click()), [{ action: 'rules', args: ['docsweeps=off'], repo: 'sample' }]);
+});
+
 // Bug guarded: a project on an engine with no onboarding was asked to set up, and its Finish had nowhere to go.
 test('Setup: a record with no onboarded key is never asked', () => {
   const w = boot();
