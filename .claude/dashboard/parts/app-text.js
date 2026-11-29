@@ -220,16 +220,18 @@
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
   // codeEl draws them (links of class `${cls}-at`), the rest as text.
   function fill(el, s, repoUrl, known, cls) {
-    for (const parts of sentences(s)) {
-      const line = h('span', `${cls}-line`);
-      const code = (q) => line.append(codeEl(repoUrl, q, known, `${cls}-at`).el);
-      for (const p of parts) {
-        if ('code' in p) eachPlace(p.code, code, (q) => line.append(q));
-        else barePaths(p.text, code, (q) => line.append(q));
-      }
-      el.append(line);
-    }
+    for (const parts of sentences(s)) el.append(sentenceEl(parts, repoUrl, known, cls));
     return el;
+  }
+  // One sentence of sentences() as fill draws it: a span of class `${cls}-line`.
+  function sentenceEl(parts, repoUrl, known, cls) {
+    const line = h('span', `${cls}-line`);
+    const code = (q) => line.append(codeEl(repoUrl, q, known, `${cls}-at`).el);
+    for (const p of parts) {
+      if ('code' in p) eachPlace(p.code, code, (q) => line.append(q));
+      else barePaths(p.text, code, (q) => line.append(q));
+    }
+    return line;
   }
   // Where a finding's proof starts: its "Proof:" outside code spans, else -1; label: the "Proof:" and the space after it.
   const PROOF = new RegExp(`${CODE.source}|\\bProof:\\s*`, 'g');
@@ -263,17 +265,19 @@
     const why = heal ? `Why the judge sorted it as ${healKind(heal)}` : out ? 'Why the judge found it outside the change' : 'Why the judge declined it';
     return { heal, out, no, judged: heal || out || no, why };
   }
-  // A review's findings as rows, in their order: the priority chip (P0 and P1 warn, P2 and P3 quiet) and the sentence
-  // in bold on one line, the place (path:line) under it as a link to that line, and the part after "Proof:" folded
-  // under a closed "Proof:" toggle. Code spans and file paths in the sentence and proof are drawn as fill draws them,
-  // linked in the repository repoUrl (none: no links). A line that is not a finding is a row of its whole text.
+  // A review's findings as rows, in their order, each a closed fold (finding-fold). Its summary is one line: the
+  // priority chip (P0 and P1 warn, P2 and P3 quiet), the chip of the kind the judge gave it, "Declined", "Outside the
+  // change" or the list the judge sent it to (findingChips), the first sentence (cut with an ellipsis when there is
+  // more) and the place (path:line) as a link to that line. Opened, it has the labelled parts of findingParts. Code
+  // spans and file paths are drawn as fill draws them, linked in the repository repoUrl (none: no links). A line that
+  // is not a finding is a row of its whole text.
   // With the card, its repository (repo, the record's name) and the review the findings are from (review, the time of
   // its record), the place has a closed "Reviewed lines" toggle under it: opened, it shows the lines the place cites as
   // that review read them (reviewedLines). filed: the follow-up of each finding the judge found outside the change, a
   // Map from the finding (as the card's filed line has it) to its issue number or follow-up card id; a finding it does
   // not hold is still to be filed. judge: the review's judge as the snapshot gives it (rows.jq): each finding of its
   // kinds (one it accepted or found outside the change, with its kind: KINDS) has a chip of that kind, and
-  // an accepted one the judge's reason under it as well (an outside one has its reason in its line).
+  // an accepted one the judge's reason as well (an outside one has its reason in its line).
   function findingRows(folded, repoUrl, card, repo, review, filed, judge) {
     const list = h('ol', 'output-findings');
     const known = new Set(folded.flatMap((x) => pathsIn(x.text)));
@@ -286,41 +290,80 @@
     const accepted = kinds(false), outside = kinds(true);
     folded.forEach((x) => {
       if (!x.text.trim()) return;
-      const { heal, out, no, judged, why } = judgedLine(x.text);
+      const mark = judgedLine(x.text), { out, no, judged } = mark;
       const row = h('li', 'output-finding'), m = FINDING.exec(judged ? judged[1] : x.text), times = x.n > 1 ? ` ×${x.n}` : '';
       if (!m) { row.append(h('p', 'finding-text', x.text + times)); list.append(row); return; }
       let rest = m[2];
       const at = /^(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S)/.exec(rest);
       if (at) rest = rest.slice(at[0].length);
       const { at: cut, label } = proofAt(rest);
-      const sentence = (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof = cut < 0 ? '' : rest.slice(cut + label.length);
-      const head = h('div', 'finding-head'), said = h('p', 'finding-text');
-      said.append(fill(h('strong', 'finding-claim'), sentence, repoUrl, known, 'finding'));
-      if (times) said.append(times);
+      const sentence = (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof = cut < 0 ? '' : rest.slice(cut + label.length).trim();
       const kind = judged ? (out ? outside.get(out[1].trim()) : null) : accepted.get(x.text.trim());
-      head.append(...findingChips(m[1], heal, no, out, kind, ups, repoUrl), said);
-      row.append(head);
-      if (at) { const p = h('p', 'finding-at'); p.append(codeEl(repoUrl, at[1], known, 'finding-at-link').el); row.append(p); }
-      if (at && lines) row.append(lines(at[1]));
-      if (proof) {
-        const fold = h('details', 'finding-proof');
-        fold.append(h('summary', 'finding-proof-label', 'Proof:'), fill(h('div', 'finding-proof-text'), proof, repoUrl, known, 'finding'));
-        row.append(fold);
-      }
+      const fold = h('details', 'finding-fold'), head = h('summary', 'finding-head');
+      head.append(...findingChips(m[1], mark, kind), firstSentence(sentence, times, repoUrl, known));
+      if (at) { const place = h('span', 'finding-at'); place.append(codeEl(repoUrl, at[1], known, 'finding-at-link').el); head.append(place); }
+      fold.append(head, findingParts({ sentence, times, at: at && at[1], lines, proof, mark, kind, ups }, repoUrl, known));
+      row.append(fold);
       if (no) row.classList.add('is-declined');
-      const reason = judged ? judgeWhy(why, judged[2], repoUrl, known) : kindWhy(kind, repoUrl, known);
-      if (reason) row.append(reason);
       list.append(row);
     });
     return list;
   }
-  // A finding's chips before its sentence (findingRows): its priority (P0 and P1 warn, P2 and P3 quiet), "Self-heals
-  // list" or "Docs list" for one the judge wrote to that list (heal) or else its judgeChips, and the kind the judge
-  // gave it, if any (KINDS).
-  function findingChips(p, heal, no, out, kind, ups, repoUrl) {
-    const marks = heal ? [chip(healKind(heal) === 'docs drift' ? 'Docs list' : 'Self-heals list', 'quiet')] : judgeChips(no, out, ups, repoUrl);
-    const kinds = kind ? [chip(KINDS[kind.effect], 'quiet')] : [];
-    return [chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet'), ...marks, ...kinds];
+  // A finding's first sentence for its summary (findingRows), with "…" when the sentence has more after it, and its
+  // count (times, " ×N" for a line said N times in a row).
+  function firstSentence(sentence, times, repoUrl, known) {
+    const all = sentences(sentence).filter((p) => p.length), one = all.length ? all[0].slice() : [];
+    const last = one[one.length - 1];
+    if (all.length > 1 && last && 'text' in last) one[one.length - 1] = { text: last.text.trimEnd() };
+    const el = sentenceEl(one, repoUrl, known, 'finding');
+    el.className = 'finding-text';
+    if (all.length > 1) el.append('…');
+    if (times) el.append(times);
+    return el;
+  }
+  // A proof's "At <path>:<line>: `<code>`" parts (prompts.sh REVIEWT), each {at, code}, and the proof without them (said).
+  const ATCODE = /\bAt ((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?): (`+)(?!`)([\s\S]*?[^`])\2(?!`)\s*/g;
+  function proofParts(proof) {
+    const code = Array.from(proof.matchAll(ATCODE), (c) => ({ at: c[1], code: unpad(c[3]) }));
+    return { said: proof.replace(ATCODE, '').trim(), code };
+  }
+  // An opened finding's labelled parts (findingRows), in this order: Finding (the whole sentence), Where (the place and
+  // its "Reviewed lines" toggle), Proof (one list item a sentence), Code (each At part's place, and its code as a block
+  // of its own) and Judge's reason (how the judge sorted it, then its words: judgeWhy). A part with nothing to say is
+  // not drawn: no place, no Where; no proof, no Proof and no Code.
+  function findingParts(f, repoUrl, known) {
+    const box = h('div', 'finding-parts');
+    const part = (name, ...value) => {
+      const p = h('div', 'finding-part'), v = h('div', 'finding-part-value');
+      p.dataset.part = name;
+      v.append(...value);
+      p.append(h('span', 'finding-part-label', name), v);
+      box.append(p);
+    };
+    part('Finding', fill(h('strong', 'finding-claim'), f.sentence, repoUrl, known, 'finding'), ...(f.times ? [f.times] : []));
+    if (f.at) part('Where', codeEl(repoUrl, f.at, known, 'finding-at-link').el, ...(f.lines ? [f.lines(f.at)] : []));
+    const { said, code } = proofParts(f.proof);
+    if (said) {
+      const ul = h('ul', 'finding-proof-text');
+      ul.append(...Array.from(fill(h('div'), said, repoUrl, known, 'finding').children).map((s) => { const li = h('li'); li.append(s); return li; }));
+      part('Proof', ul);
+    }
+    if (code.length) part('Code', ...code.map((c) => {
+      const block = h('div', 'finding-code-block');
+      block.append(codeEl(repoUrl, c.at, known, 'finding-at-link').el, h('code', 'finding-code', c.code));
+      return block;
+    }));
+    const sorted = judgeSorted(f.mark, f.kind, f.ups, repoUrl);
+    const why = f.mark.judged ? judgeWhy(f.mark.why, f.mark.judged[2], repoUrl, known) : kindWhy(f.kind, repoUrl, known);
+    if (sorted || why) part("Judge's reason", ...(sorted ? [sorted] : []), ...(why ? [why] : []));
+    return box;
+  }
+  // A finding's chips before its sentence (findingRows): its priority (P0 and P1 warn, P2 and P3 quiet), the kind the
+  // judge gave it, if any (KINDS), and how the judge sorted it (mark, judgedLine's): "Declined", "Outside the change",
+  // or "Self-heals list" or "Docs list" for one it wrote to that list.
+  function findingChips(p, { heal, no, out }, kind) {
+    const sort = heal ? (healKind(heal) === 'docs drift' ? 'Docs list' : 'Self-heals list') : no ? 'Declined' : out ? 'Outside the change' : '';
+    return [chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet'), ...(kind ? [chip(KINDS[kind.effect], 'quiet')] : []), ...(sort ? [chip(sort, 'quiet')] : [])];
   }
   // The judge's reason for the kind it gave a finding with no judge mark in its line (findingRows), or null when the
   // judge gave it no kind or no reason.
@@ -328,16 +371,21 @@
     if (!kind || typeof kind.reason !== 'string' || !kind.reason.trim()) return null;
     return judgeWhy(`Why the judge sorted it as ${kind.effect}`, kind.reason, repoUrl, known);
   }
-  // The chips after a finding's priority (findingRows): "Declined" for a declined finding (no); for one the judge found
-  // outside the change (out, its OUTSIDE match), "Filed as a follow-up" and its follow-up (from ups: an issue number,
-  // linked, or a card id), or "To be filed as a follow-up" while ups holds none for it.
-  function judgeChips(no, out, ups, repoUrl) {
-    if (no) return [chip('Declined', 'quiet')];
-    if (!out) return [];
-    const up = ups.get(out[1]);
-    if (up === undefined) return [chip('To be filed as a follow-up', 'quiet')];
-    const upEl = typeof up === 'number' ? issueLink({ issue: up, url: repoUrl ? `${repoUrl}/issues/${up}` : null }) : h('span', 'issue', String(up));
-    return [chip('Filed as a follow-up', 'quiet'), upEl];
+  // How the judge sorted a finding, one line (findingParts), or null when it did not: declined (no); sent to the
+  // self-heals or docs list (heal); found outside the change (out), "filed as a follow-up" and its follow-up (from ups:
+  // an issue number, linked, or a card id), or "to be filed as a follow-up" while ups holds none for it; accepted with
+  // a kind (kind).
+  function judgeSorted({ heal, no, out }, kind, ups, repoUrl) {
+    const p = h('p', 'finding-sorted');
+    if (no) p.append('The judge declined it.');
+    else if (heal) p.append(`The judge sent it to the ${healKind(heal) === 'docs drift' ? 'docs' : 'self-heals'} list.`);
+    else if (out) {
+      const up = ups.get(out[1]);
+      if (up === undefined) p.append('The judge found it outside the change. To be filed as a follow-up.');
+      else p.append('The judge found it outside the change. Filed as a follow-up: ', typeof up === 'number' ? issueLink({ issue: up, url: repoUrl ? `${repoUrl}/issues/${up}` : null }) : h('span', 'issue', String(up)));
+    } else if (kind) p.append(`The judge accepted it as ${kind.effect}.`);
+    else return null;
+    return p;
   }
   // The judge's reason under a finding (findingRows), in its own block as the Declined panel draws it (panels/declined.js).
   function judgeWhy(label, reason, repoUrl, known) {
@@ -467,13 +515,13 @@
   // repoUrl: the card's repository on GitHub (repoOf), in which a review finding's file paths link to their lines; none,
   // and they are code with no link. repo: the card's record (its repo), whose findings' places open the lines the review
   // read (findingRows) in the review whose record has the time reviewAt; none, and they do not.
-  function output(tail, card, label, was, repoUrl, repo, reviewAt, raw) {
+  function output(tail, card, label, was, repoUrl, repo, reviewAt) {
     if (typeof tail !== 'string' || !tail.trim()) return null;
-    const same = JSON.stringify([tail, typeof card === 'string' ? card : '', label || '', raw === true]);
+    const same = JSON.stringify([tail, typeof card === 'string' ? card : '', label || '']);
     if (was && was.outputText === same) return keptOutput(was, was);
     const folded = foldLines(tail, card);
-    const review = raw !== true && folded.some((x) => FINDING.test(x.text));
-    const det = h('details', 'output'), fails = review || raw === true || folded.length < 2 ? [] : folded.filter((x) => FAILLINE.test(x.text));
+    const review = folded.some((x) => FINDING.test(x.text));
+    const det = h('details', 'output'), fails = review || folded.length < 2 ? [] : folded.filter((x) => FAILLINE.test(x.text));
     det.append(h('summary', null, label || 'Show output'));
     det.dataset.card = typeof card === 'string' ? card : '';
     det.open = Boolean(was && was.open && was.dataset.card === det.dataset.card);
@@ -491,10 +539,12 @@
     det.outputText = same;
     return keptOutput(det, was);
   }
-  // A review's findings as one list of rows, accepted and declined alike (findingRows), for the step that shows its
-  // output as plain text (output with raw); null when the output holds no finding. was: the list this one replaces in a
+  // A review's findings as one list of rows, accepted and declined alike (findingRows), for a review step of "Every
+  // step" (its raw text then has only a copy button: rawCopy); null when the output holds no finding. was: the list this one replaces in a
   // redraw: the same output, with the same follow-ups filed (filed, as findingRows takes it) and the same judge's record
-  // (judge, as findingRows takes it), keeps it, so its open toggles stay open.
+  // (judge, as findingRows takes it), keeps it, so its open toggles stay open. The same output with another filing or
+  // judge's record draws the list again (its chips and judge's reasons change), and each finding fold and Reviewed
+  // lines fold the owner opened in was is open in the new one: the same text gives the same rows in the same order.
   function reviewList(tail, card, was, repoUrl, repo, reviewAt, filed, judge) {
     if (typeof tail !== 'string' || !tail.trim()) return null;
     const ups = JSON.stringify(filed instanceof Map ? Array.from(filed) : []), judged = JSON.stringify(judge ?? null);
@@ -503,11 +553,55 @@
     if (!folded.some((x) => FINDING.test(x.text) || DECLINED.test(x.text) || OUTSIDE.test(x.text) || SELFHEALS.test(x.text))) return null;
     const list = findingRows(folded, repoUrl, card, repo, reviewAt, filed, judge);
     list.classList.add('review-findings');
+    if (was && was.dataset.text === tail && was.dataset.card === String(card)) {
+      ['details.finding-fold', 'details.finding-lines'].forEach((sel) => {
+        const old = was.querySelectorAll(sel), now = list.querySelectorAll(sel);
+        if (old.length === now.length) now.forEach((x, i) => { if (old[i].open) x.open = true; });
+      });
+    }
     list.dataset.text = tail;
     list.dataset.filed = ups;
     list.dataset.judge = judged;
     list.dataset.card = String(card);
     return list;
+  }
+  // A review step's one closed fold under its row ("Every step"): its summary is the review's line (line, the p.tl-review
+  // of its verdict, counts and judge, its nodes moved in), and opened it holds parts (the step's reviewList and its
+  // rawCopy). mine: the timeline this one is drawn over: the fold of the same step (step) there that the owner opened
+  // stays open.
+  function reviewFold(line, parts, mine, step) {
+    const det = h('details', 'tl-review-fold'), sum = h('summary', 'tl-review');
+    sum.append(...Array.from(line.childNodes));
+    if (!sum.childNodes.length) sum.append('Findings');
+    det.dataset.step = step;
+    const old = mine ? Array.from(mine.querySelectorAll('details.tl-review-fold')).find((x) => x.dataset.step === step) : null;
+    det.open = Boolean(old && old.open);
+    det.append(sum, ...parts);
+    return det;
+  }
+  // In place of a review's "Show output", whose findings are the rows above it: a line that says so, and the button
+  // "Copy the raw review text", which copies the text output() holds for it (tail as foldLines folds it for the card,
+  // each line as Copy output gives it). It reads "Copied" for 2 seconds, and says so when the browser gives no
+  // clipboard or refuses the copy. null when there is no output.
+  const RAW_COPY = 'Copy the raw review text';
+  function rawCopy(tail, card) {
+    if (typeof tail !== 'string' || !tail.trim()) return null;
+    const box = h('div', 'review-raw'), copy = h('button', 'btn btn-quiet review-copy', RAW_COPY), text = foldLines(tail, card).map(shownLine).join('\n');
+    let timer = null;
+    copy.type = 'button';
+    copy.setAttribute('aria-live', 'polite');
+    const none = () => { window.clearTimeout(timer); copy.textContent = 'Copy is not available in this browser'; };
+    copy.addEventListener('click', () => {
+      const clip = window.navigator.clipboard;
+      if (!clip || typeof clip.writeText !== 'function') { none(); return; }
+      Promise.resolve().then(() => clip.writeText(text)).then(() => {
+        copy.textContent = 'Copied';
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => { copy.textContent = RAW_COPY; }, 2000);
+      }, none);
+    });
+    box.append(h('p', 'review-raw-note', 'Each finding of this review is a row above.'), copy);
+    return box;
   }
   // A time that keeps counting between refreshes: the ticker rewrites its text, so no panel is redrawn for it.
   // offset (seconds) is added: a card's overall time is the earlier cards' seconds and the time since its pick-up.
@@ -651,7 +745,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { keep, PAGE, pageOf, rowsAbove, took, since, list, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows,
+    return { keep, PAGE, pageOf, rowsAbove, took, since, list, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
       codeEl, fill, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

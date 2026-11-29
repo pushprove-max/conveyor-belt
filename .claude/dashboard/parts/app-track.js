@@ -6,9 +6,9 @@
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, list, now, num, output, parse,
-    pathsIn, proofAt, repoOf, reviewList, since, tip, took, verdictSaid, when;
+    pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, tip, took, verdictSaid, when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, list, now, num,
-    output, parse, pathsIn, reviewList, proofAt, repoOf, since, tip, took, verdictSaid, when } = app);
+    output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, tip, took, verdictSaid, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
   const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
@@ -447,15 +447,14 @@
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
     li.append(label, state, b.dur, lane, b.tip);
     // A review's verdict, findings count and what the judge made of it (its declined count opening the card's lines in
-    // the Declined panel) are one line under the bar: the label is too narrow for them.
-    const f = findings({ counts: b.counts }), jd = judged(b, at.card);
-    if (b.verdict || f || jd) {
-      const line = h('p', 'tl-review');
-      if (b.verdict) line.append(chip(verdictSaid(b.verdict), b.verdict === 'GO' ? 'ok' : 'warn'));
-      if (f) line.append(h('span', 'tl-findings', f));
-      if (jd) line.append(jd);
-      li.append(line);
-    }
+    // the Declined panel) are one line under the bar: the label is too narrow for them. A review with findings has that
+    // line as the summary of one closed fold that holds its findings and the copy of its raw text (reviewFold).
+    const f = findings({ counts: b.counts }), jd = judged(b, at.card), line = h('p', 'tl-review');
+    if (b.verdict) line.append(chip(verdictSaid(b.verdict), b.verdict === 'GO' ? 'ok' : 'warn'));
+    if (f) line.append(h('span', 'tl-findings', f));
+    if (jd) line.append(jd);
+    const said = b.parts.flatMap((s) => stepSaid(b, s, at)), held = said.filter((e) => e.matches('.review-findings, .review-raw'));
+    if (held.length) li.append(reviewFold(line, held, at.mine, held[0].dataset.step)); else if (line.childNodes.length) li.append(line);
     // The test run in progress says how far it has got.
     const prog = b.state === 'now' ? testProgress(at.t) : null;
     if (prog) li.append(h('p', 'tl-tests', prog));
@@ -467,7 +466,7 @@
       parts.open = Boolean(at.mine && at.mine.querySelector('.tl-parts[open]'));
       li.append(parts);
     }
-    b.parts.forEach((s) => li.append(...stepSaid(b, s, at)));
+    li.append(...said.filter((e) => !held.includes(e)));
     return li;
   }
   // What step s of bar b says under the bar. A blocked step's sentence and the output it failed on, and a NO-GO review's
@@ -491,12 +490,12 @@
     const cov = testCoverage(s.coverage);
     if (cov) els.push(cov);
     const old = at.mine ? Array.from(at.mine.querySelectorAll('details.output')).find((x) => x.dataset.step === step) : null;
-    // A review's findings are one list of rows under the bar; its Show output keeps the review's text as written.
+    // A review's findings are one list of rows under the bar; in place of its Show output, a button copies its raw text.
     const review = /^review \d/.test(s.name);
     const was = review && at.mine ? Array.from(at.mine.querySelectorAll('.review-findings')).find((x) => x.dataset.step === step) : null;
     const rows = review ? reviewList(s.output, at.card, was, at.repoUrl, at.repo, s.at, at.filed, s.judge) : null;
     if (rows) { rows.dataset.step = step; els.push(rows); }
-    const out = output(s.output, at.card, s.name === 'tests failed' ? 'Show full output' : null, old, at.repoUrl, at.repo, review ? s.at : null, Boolean(rows));
+    const out = rows ? rawCopy(s.output, at.card) : output(s.output, at.card, s.name === 'tests failed' ? 'Show full output' : null, old, at.repoUrl, at.repo, review ? s.at : null);
     if (out) { out.dataset.step = step; els.push(out); }
     return els;
   }

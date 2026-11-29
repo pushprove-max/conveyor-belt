@@ -435,7 +435,8 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .output-text { max-height: 24em; overflow: auto; white-space: pre-wrap; }
 .output-line.is-fail { color: var(--bad); font-weight: 700; }
 .output-times { color: var(--muted); font-weight: 700; }
-/* A review's output: one row per finding, the chip and sentence on a line, its place and folded proof under it. Health's
+/* A review's output: one row per finding, a closed fold whose summary has the chips, the first sentence and the place,
+   and whose labelled parts (.finding-parts) show when it is opened. Health's
    Flaky tests list uses the same rows: a name, its count chip and its issue. */
 .output-findings { margin: var(--sp-1) 0 0; padding: 0; list-style: none; color: var(--text); }
 .output-finding { padding: var(--sp-2) 0; border-top: 1px solid var(--border); min-width: 0; }
@@ -447,10 +448,37 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .finding-line { display: block; }
 .finding-claim .finding-line, .output-finding .detail .finding-line { display: inline; }
 .finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.finding-proof { margin-top: 2px; font-size: var(--fs-xs); }
-.finding-proof > summary { cursor: pointer; color: var(--muted); }
 .finding-proof-label { font-weight: 600; }
 .finding-proof-text { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
+/* A review finding (app-text.js findingRows) is a closed fold: its summary is one line (chips, first sentence cut
+   with an ellipsis, the place), and opened it has labelled parts, label and value in two columns. */
+.finding-fold > summary.finding-head { flex-wrap: nowrap; align-items: center; cursor: pointer; list-style: none; }
+.finding-fold > summary.finding-head::-webkit-details-marker { display: none; }
+.finding-fold > summary.finding-head::before { content: "▸"; color: var(--muted); flex: none; }
+.finding-fold[open] > summary.finding-head::before { content: "▾"; }
+.finding-head > .chip { flex: none; }
+.finding-head > .finding-text { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding-head > .finding-at { flex: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finding-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; }
+.finding-part { display: contents; }
+.finding-part-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.finding-part-value { min-width: 0; overflow-wrap: anywhere; }
+.finding-part-value > .finding-proof-text { margin: 0; padding-left: var(--sp-4); list-style: disc; }
+.finding-sorted { margin: 0; }
+.finding-code-block + .finding-code-block { margin-top: var(--sp-2); }
+/* A code block: its line breaks kept, at most 9.5em high, then it scrolls in its place. */
+.finding-code { display: block; margin-top: 2px; padding: var(--sp-1) var(--sp-2); max-height: 9.5em; overflow: auto; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Phone: a finding's place is the second line of its summary, each summary is a 44px tap target, and each part is its
+   label over its value. */
+@media (max-width: 700px) {
+  .finding-fold > summary.finding-head, summary.tl-review { min-height: 44px; }
+  .finding-fold > summary.finding-head { flex-wrap: wrap; }
+  .finding-head > .finding-text { flex-basis: 0; }
+  .finding-head > .finding-at { flex-basis: 100%; max-width: none; }
+  .finding-parts { grid-template-columns: minmax(0, 1fr); }
+  .finding-part:not(:first-child) > .finding-part-label { margin-top: var(--sp-1); }
+}
 /* The lines a finding's place cites, as the review read them (app.js reviewedLines): each with its number, muted. */
 .finding-lines { margin-top: 2px; font-size: var(--fs-xs); }
 .finding-lines > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
@@ -534,7 +562,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
   font-style: italic; font-weight: 500; color: var(--accent); }
 /* A declined finding: a head line (the level as a coloured badge, the file and line), the claim in bold on its own
    line, then the proof under a small label, a sentence a line. Its own class names: the review rows of Show output
-   and Health use .finding-head, .finding-at and .finding-proof. */
+   and Health use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text. */
 .declined-finding { font-weight: 400; }
 .declined-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .declined-level { padding: 0 6px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); background: var(--surface-2); }
@@ -564,11 +592,15 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
   padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); box-shadow: 0 4px 12px rgb(0 0 0 / .15); }
 .tl-item[data-state="failed"] > .tl-tip { color: var(--bad); }
 .tl-item > .tl-parts, .tl-item > .detail-why, .tl-item > .test-fails, .tl-item > .lint-cmds, .tl-item > .output,
-.tl-item > .tl-review, .tl-item > .review-findings { grid-column: 1 / -1; }
-/* A review's verdict, findings count and judge's counts: one line under the bar, wrapping at the panel's edge. */
+.tl-item > .tl-review, .tl-item > .tl-review-fold { grid-column: 1 / -1; }
+/* A review's verdict, findings count and judge's counts: one line under the bar, wrapping at the panel's edge. With
+   findings it is the summary of the review's closed fold (app-text.js reviewFold). */
 .tl-review { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); margin: 0; }
-/* A declined finding is dimmed; the judge's reason under it is not. */
-.output-finding.is-declined > :not(.why-block) { opacity: 0.65; }
+summary.tl-review { cursor: pointer; }
+.review-raw { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
+.review-raw-note { margin: 0; }
+/* A declined finding is dimmed; the judge's reason in it is not. */
+.output-finding.is-declined > .finding-fold > summary, .output-finding.is-declined .finding-part:not([data-part="Judge's reason"]) > * { opacity: 0.65; }
 .tl-parts > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs); }
 .tl-parts ol { margin: 2px 0 0; padding-left: var(--sp-5); }
 .track-detail .detail-todo { color: var(--muted); }

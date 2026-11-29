@@ -2,7 +2,7 @@
 // A card's review step shows one findings list (#1374), from the record's review text. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, counts, outText } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, counts, outText, settle } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -32,10 +32,10 @@ test('a review with one accepted and one declined finding: name only in the labe
   const { w, d } = shown({ output: TEXT, counts: counts(0, 0, 0, 1), judge: { ran: true, accepted: 1, declined: 1, go: false } });
   const item = Array.from(d.querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
   assert.equal(item.querySelector('.tl-label').textContent, 'Review 1', 'the label holds the name only');
-  const line = item.querySelector(':scope > .tl-review');
+  const line = item.querySelector(':scope > details.tl-review-fold > summary.tl-review');
   assert.deepEqual(Array.from(line.children, (c) => c.textContent), ['changes asked', '1 P3', 'judge: 1 accepted, 1 declined']);
   assert.equal(line.querySelector('button.judged-open').textContent, '1 declined', 'the declined count is the link');
-  const rows = Array.from(item.querySelectorAll(':scope > .review-findings > .output-finding'));
+  const rows = Array.from(item.querySelectorAll(':scope > details.tl-review-fold > .review-findings > .output-finding'));
   assert.equal(rows.length, 2, 'one row each, accepted and declined');
   assert.deepEqual(rows.map((r) => r.querySelector('.finding-head > .chip').textContent), ['P3', 'P2']);
   assert.equal(rows[0].classList.contains('is-declined'), false);
@@ -44,27 +44,96 @@ test('a review with one accepted and one declined finding: name only in the labe
   assert.equal(rows[0].querySelector('.finding-at').textContent, '.claude/dashboard/panels/belt.js:76');
   assert.ok(rows[0].querySelector('details.finding-lines'), 'Reviewed lines is kept');
   assert.equal(rows[1].classList.contains('is-declined'), true, 'the declined row is dimmed');
-  assert.deepEqual(Array.from(rows[1].querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P2', 'Declined']);
   assert.equal(rows[1].querySelector('.finding-text').textContent, 'The retired-workflow check is too wide.');
-  assert.equal(rows[1].querySelector('details.finding-proof').open, false, 'its proof is under a toggle');
   const why = rows[1].querySelector('.why-block');
   assert.equal(why.querySelector('.why-label').textContent, 'Why the judge declined it');
   assert.equal(why.querySelector('.why-text').textContent, REASON.replaceAll('`', ''), 'the reason, its code span drawn without backticks');
   assert.equal(why.querySelector('code.why-code').textContent, 'one');
-  // The raw text is under Show output, closed, in monospace; no DECLINED: paragraph is anywhere else.
-  const out = item.querySelector(':scope > details.output');
-  assert.equal(out.open, false);
-  // E2 of the #1883 follow-up: the lines showed `tl-label` and `one` with their backticks, as plain text. Each code span
-  // and file path is the shared code span now; Copy output still gives the text with its backticks.
-  assert.equal(outText(out), TEXT.replaceAll('`', ''), 'the review text, its code spans drawn without backticks');
-  assert.deepEqual(Array.from(out.querySelectorAll('.output-line code.why-code'), (c) => c.textContent),
-    ['.claude/dashboard/panels/belt.js:76', 'tl-label', '.claude/scripts/__tests__/dashboard-local.test.sh:501', 'one'], `code spans of ${TEXT}`);
-  const copied = [];
-  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
-  out.querySelector('button.output-copy').click();
-  assert.deepEqual(copied, [TEXT], 'Copy output gives the text as it is, backticks kept');
-  const outside = Array.from(item.querySelectorAll('*')).filter((el) => !out.contains(el) && el.children.length === 0 && el.textContent.includes('DECLINED:'));
-  assert.deepEqual(outside, [], 'no DECLINED: text outside Show output');
+  // Bug it guards (#1884): a raw text block sat under the findings. The raw text is reached only through Copy, and no
+  // DECLINED: paragraph is anywhere.
+  assert.equal(item.querySelector('details.output, pre'), null, 'no Show output and no raw text block');
+  assert.equal(item.querySelector('.review-raw-note').textContent, 'Each finding of this review is a row above.');
+  const raw = Array.from(item.querySelectorAll('*')).filter((el) => el.children.length === 0 && el.textContent.includes('DECLINED:'));
+  assert.deepEqual(raw, [], 'no DECLINED: text');
+});
+
+// A review of six findings (#1884): one with an At line, more sentences and a kind; one with no At line; a declined
+// one; one with no proof; one with two At parts; one whose At part quotes no code.
+const HARM = '[P1] conveyor/lib/a.sh:12 The loop skips the last card. It reads one line short. Proof: Run two cards. The second waits. At conveyor/lib/a.sh:12: `for i in $(seq 1 $((n - 1)))`';
+const SIX = [HARM, '[P2] b.sh:3 The scan is slow. Proof: it reads each file twice.', 'DECLINED: [P3] c.sh:1 The name is odd. Proof: x (judge: a name only.)',
+  '[P3] d.sh:2 The help line is long.', '[P2] e.sh:4 One. Proof: y. At e.sh:4: `a=1` At e.sh:5: `b=2`', '[P2] f.sh:5 Two. Proof: At f.sh:5: no quote.'].join('\n');
+const sixShown = () => shown({ output: SIX, counts: counts(0, 1, 3, 2), judge: { ran: true, accepted: 5, declined: 1, go: false,
+  kinds: [{ finding: HARM, effect: 'harm', reason: 'a card is lost.' }] } });
+const reviewItem = (d) => Array.from(d.querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
+
+// Bug it guards (#1884 D2): a review's findings were an open wall of rows under the bar. They are one closed fold whose
+// summary is the review's line (verdict, counts, judge), and each finding in it is a closed fold of its own.
+test('a review of 6 findings is one closed fold with the counts and the judge line; opened, 6 closed folds', () => {
+  const item = reviewItem(sixShown().d);
+  const folds = item.querySelectorAll(':scope > details.tl-review-fold');
+  assert.equal(folds.length, 1, 'one fold for the review');
+  assert.equal(folds[0].open, false, 'closed until asked for');
+  assert.equal(item.querySelector(':scope > p.tl-review'), null, 'the line is the summary, not a second line');
+  assert.deepEqual(Array.from(folds[0].querySelector(':scope > summary.tl-review').children, (c) => c.textContent), ['changes asked', '1 P1, 3 P2, 2 P3', 'judge: 5 accepted, 1 declined']);
+  folds[0].open = true;
+  const rows = folds[0].querySelectorAll('.review-findings > li.output-finding');
+  assert.equal(rows.length, 6);
+  assert.deepEqual(Array.from(rows, (r) => r.querySelector(':scope > details.finding-fold').open), Array(6).fill(false), 'each finding is closed');
+});
+
+// Bug it guards (#1884 D3): a finding showed its sentence, place, proof and code as one run of text. Its summary is one
+// line, and opened it has its labelled parts in order; a part with nothing to show is not drawn.
+test('an opened finding has Finding, Where, Proof, Code and Judge\'s reason in order; no At line, no Code; a declined one\'s summary says Declined', () => {
+  const rows = reviewItem(sixShown().d).querySelectorAll('.review-findings > li.output-finding');
+  // The parts are read from inside the finding's own fold, opened, so parts drawn beside the fold fail this test.
+  rows.forEach((r) => { r.querySelector(':scope > details.finding-fold').open = true; });
+  const parts = (r) => Array.from(r.querySelectorAll(':scope > details.finding-fold[open] > .finding-parts > .finding-part'), (p) => p.querySelector('.finding-part-label').textContent);
+  const chips = (r) => Array.from(r.querySelectorAll('summary.finding-head > .chip'), (c) => c.textContent);
+  const [harm, slow, declined, bare, two, unquoted] = rows;
+  assert.deepEqual(parts(harm), ['Finding', 'Where', 'Proof', 'Code', "Judge's reason"], `the parts of ${HARM}`);
+  assert.deepEqual(chips(harm), ['P1', 'Harm'], 'the level chip, then the kind chip');
+  const head = harm.querySelector('summary.finding-head');
+  assert.equal(head.querySelector('.finding-text').textContent, 'The loop skips the last card.…', 'the first sentence, cut with an ellipsis');
+  assert.equal(head.querySelector('.finding-at a > code.why-code').textContent, 'conveyor/lib/a.sh:12', 'the place is a linked code span');
+  const part = (r, name) => r.querySelector(`:scope > details.finding-fold > .finding-parts > .finding-part[data-part="${name}"] > .finding-part-value`);
+  assert.equal(part(harm, 'Finding').textContent, 'The loop skips the last card. It reads one line short.', 'the whole sentence');
+  assert.ok(part(harm, 'Where').querySelector('details.finding-lines'), 'Where keeps the Reviewed lines fold');
+  assert.deepEqual(Array.from(part(harm, 'Proof').querySelectorAll('li'), (li) => li.textContent.trim()), ['Run two cards.', 'The second waits.'], 'one list item a sentence, the At part not among them');
+  const code = part(harm, 'Code').querySelectorAll('.finding-code-block');
+  assert.equal(code.length, 1);
+  assert.equal(code[0].querySelector('code.finding-code').textContent, 'for i in $(seq 1 $((n - 1)))', 'the quoted code is a block of its own, with no backticks');
+  assert.equal(part(harm, "Judge's reason").querySelector('.finding-sorted').textContent, 'The judge accepted it as harm.', 'how the judge sorted it first');
+  assert.equal(part(harm, "Judge's reason").querySelector('.why-block .why-text').textContent, 'a card is lost.', "then the judge's words");
+  assert.deepEqual(parts(slow), ['Finding', 'Where', 'Proof'], 'a finding with no At line has no Code part');
+  assert.deepEqual(chips(declined), ['P3', 'Declined'], "a declined finding's summary has the Declined chip");
+  assert.equal(part(declined, "Judge's reason").querySelector('.finding-sorted').textContent, 'The judge declined it.');
+  assert.deepEqual(parts(bare), ['Finding', 'Where'], 'a finding with no proof has no Proof and no Code part');
+  assert.deepEqual(Array.from(part(two, 'Code').querySelectorAll('.finding-code-block'), (b) => [b.querySelector('code.why-code').textContent, b.querySelector('code.finding-code').textContent]),
+    [['e.sh:4', 'a=1'], ['e.sh:5', 'b=2']], 'each At part is a block of its own, in order');
+  assert.deepEqual(parts(unquoted), ['Finding', 'Where', 'Proof'], 'an At part that quotes no code stays in the proof');
+  assert.equal(part(unquoted, 'Proof').textContent, 'At f.sh:5: no quote.');
+  assert.equal(harm.querySelector('pre'), null, 'no raw text block in a finding');
+});
+
+// Bug it guards (#1884 D5): with the raw text block gone, the review's whole text must still be reachable: Copy gives
+// it to the clipboard, says Copied for 2 seconds, and says so when the browser has no clipboard.
+test('"Copy the raw review text" gives the whole raw text to a stub clipboard and says Copied for 2 seconds', async () => {
+  const { w, d } = sixShown();
+  const button = reviewItem(d).querySelector('.tl-review-fold > .review-raw > button.review-copy');
+  assert.equal(button.textContent, 'Copy the raw review text');
+  button.click();
+  await settle();
+  assert.equal(button.textContent, 'Copy is not available in this browser', 'with no clipboard');
+  const copied = [], timers = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  w.setTimeout = (fn, ms) => { timers.push([fn, ms]); return timers.length; };
+  button.click();
+  await settle();
+  assert.deepEqual(copied, [SIX], "the review's whole raw text");
+  assert.equal(button.textContent, 'Copied');
+  assert.deepEqual(timers.map((t) => t[1]), [2000], 'for 2 seconds');
+  timers[0][0]();
+  assert.equal(button.textContent, 'Copy the raw review text', 'then its label again');
 });
 
 // Bug it guards (#1374): a review whose text holds no finding must keep showing its text under Show output.
@@ -72,22 +141,25 @@ test('a review with no parsed findings shows its text under Show output, and no 
   const { d } = shown({ output: 'The change looks right.\nNothing to report.' });
   const item = Array.from(d.querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
   assert.equal(item.querySelector('.review-findings'), null);
-  assert.equal(item.querySelector('.tl-review').textContent, 'changes asked', 'the verdict still shows under the bar');
+  assert.equal(item.querySelector('details.tl-review-fold'), null, 'a review with no findings has no fold, only its line');
+  assert.equal(item.querySelector(':scope > p.tl-review').textContent, 'changes asked', 'the verdict still shows under the bar');
   const out = item.querySelector(':scope > details.output');
   assert.equal(out.open, false);
   assert.equal(outText(out), 'The change looks right.\nNothing to report.');
 });
 
-// Bug it guards (#1374): a redraw of the card (a live update) drew the list again and closed a Proof the reader had opened.
-test('an open Proof stays open when the card is drawn again', () => {
+// Bug it guards (#1374, #1884 D9): a redraw of the card (the same snapshot again, or a live update) drew the list again
+// and closed the review fold and the finding the reader had opened.
+test('an opened review fold and finding stay open when the card is drawn again', () => {
   const { w, d, row, data } = shown({ output: TEXT });
-  const proof = d.querySelectorAll('.review-findings details.finding-proof')[1];
-  proof.open = true;
-  const card = data.panels.belt.data.cards[0];
-  card.track.records.push({ name: 'fix 1', state: 'now', sec: null });
+  d.querySelector('details.tl-review-fold').open = true;
+  d.querySelectorAll('.review-findings details.finding-fold')[1].open = true;
+  const opened = () => [row().querySelector('details.tl-review-fold').open, ...Array.from(row().querySelectorAll('.review-findings details.finding-fold'), (x) => x.open)];
   next(w, data);
-  const again = row().querySelectorAll('.review-findings details.finding-proof');
-  assert.deepEqual(Array.from(again, (x) => x.open), [false, true]);
+  assert.deepEqual(opened(), [true, false, true], 'after a second draw of the same snapshot');
+  data.panels.belt.data.cards[0].track.records.push({ name: 'fix 1', state: 'now', sec: null });
+  next(w, data);
+  assert.deepEqual(opened(), [true, false, true], 'after a live update of the card');
 });
 
 // Bug it guards (#1424): a real finding the judge found outside the card's change (an OUTSIDE: line) showed as no
@@ -99,16 +171,23 @@ test('a finding the judge found outside the change shows as filed as a follow-up
   const why = 'real: the count is wrong on main; the card did not change belt.js.';
   const { w, row, data } = shown({ name: 'review 1 (GO)', output: `OUTSIDE: ${OUT} (judge: ${why})`, judge: { ran: true, accepted: 0, declined: 0, outside: 1, go: true } });
   const item = () => Array.from(row().querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
-  const finding = () => item().querySelector(':scope > .review-findings > .output-finding');
-  assert.equal(item().querySelector(':scope > .tl-review .judged').textContent, 'judge: 0 accepted, 0 declined, 1 outside the change', 'the judge line counts it apart from the declined, and not as filed before any filing');
+  const finding = () => item().querySelector(':scope > .tl-review-fold > .review-findings > .output-finding');
+  assert.equal(item().querySelector(':scope > .tl-review-fold > .tl-review .judged').textContent, 'judge: 0 accepted, 0 declined, 1 outside the change', 'the judge line counts it apart from the declined, and not as filed before any filing');
   assert.equal(finding().classList.contains('is-declined'), false, 'it is not drawn as declined');
-  assert.deepEqual(Array.from(finding().querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P1', 'To be filed as a follow-up'], 'before the card lands');
+  assert.deepEqual(Array.from(finding().querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P1', 'Outside the change'], 'its summary says how the judge sorted it');
+  assert.equal(finding().querySelector('.finding-sorted').textContent, 'The judge found it outside the change. To be filed as a follow-up.', 'before the card lands');
   assert.equal(finding().querySelector('.why-block .why-label').textContent, 'Why the judge found it outside the change', 'the reason does not say it was filed before any filing');
   // The card lands: its filed line names the follow-up of the finding, and the redraw shows it.
+  // Bug it guards (#1884 D9): the filing draws the list again, and that closed the finding and Reviewed lines folds the owner had opened.
+  item().querySelector(':scope > .tl-review-fold').open = true;
+  finding().querySelector('details.finding-fold').open = true;
+  finding().querySelector('details.finding-lines').open = true;
   data.panels.belt.data.cards[0].track.records.push({ name: 'follow-ups filed', state: 'done', sec: 2, n: 1, outside: [{ finding: OUT, issue: 100101 }] });
   next(w, data);
-  assert.deepEqual(Array.from(finding().querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P1', 'Filed as a follow-up']);
-  const link = finding().querySelector('.finding-head > .issue');
+  assert.deepEqual(['.tl-review-fold', 'details.finding-fold', 'details.finding-lines'].map((s) => item().querySelector(s).open), [true, true, true],
+    'the review, the finding and its Reviewed lines folds stay open after the follow-ups filed update');
+  assert.match(finding().querySelector('.finding-sorted').textContent, /^The judge found it outside the change\. Filed as a follow-up: #100101$/);
+  const link = finding().querySelector('.finding-sorted > .issue');
   assert.equal(link && link.textContent, '#100101', 'the row names the follow-up issue');
   assert.match(link.getAttribute('href') || '', /\/issues\/100101$/, 'and links it');
 });
@@ -119,8 +198,8 @@ test('a finding the judge wrote to the self-heals list shows its chip and the ju
   const HEAL = '[P2] .claude/dashboard/panels/belt.js:12 The count is one turn late. Proof: open the Belt as a card lands.';
   const { row } = shown({ name: 'review 1 (GO)', output: `SELFHEALS: ${HEAL} (judge: self-heals: the next poll corrects it.)`, judge: { ran: true, accepted: 0, declined: 0, selfheals: 1, go: true } });
   const item = Array.from(row().querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
-  const finding = item.querySelector(':scope > .review-findings > .output-finding');
-  assert.equal(item.querySelector(':scope > .tl-review .judged').textContent, 'judge: 0 accepted, 0 declined, 1 to the self-heals or docs list');
+  const finding = item.querySelector(':scope > .tl-review-fold > .review-findings > .output-finding');
+  assert.equal(item.querySelector(':scope > .tl-review-fold > .tl-review .judged').textContent, 'judge: 0 accepted, 0 declined, 1 to the self-heals or docs list');
   assert.deepEqual(Array.from(finding.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P2', 'Self-heals list']);
   assert.equal(finding.classList.contains('is-declined'), false, 'it is not drawn as declined');
   assert.equal(finding.querySelector('.why-block .why-label').textContent, 'Why the judge sorted it as self-heals');
@@ -136,7 +215,7 @@ test('a finding the judge wrote to the docs list shows the Docs list chip and it
   const { row } = shown({ name: 'review 1 (NO-GO)', output: `SELFHEALS: ${DOC} (judge: docs drift: the page says less than the code does.)\n${CLEAN}`,
     judge: { ran: true, accepted: 1, declined: 0, selfheals: 1, kinds: [{ finding: CLEAN, effect: 'cleanup', reason: 'a name, no behaviour' }] } });
   const item = Array.from(row().querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
-  const [doc, clean] = item.querySelectorAll(':scope > .review-findings > .output-finding');
+  const [doc, clean] = item.querySelectorAll(':scope > .tl-review-fold > .review-findings > .output-finding');
   assert.deepEqual(Array.from(doc.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P3', 'Docs list']);
   assert.equal(doc.querySelector('.why-block .why-label').textContent, 'Why the judge sorted it as docs drift');
   assert.deepEqual(Array.from(clean.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P3', 'Cleanup']);
@@ -153,11 +232,11 @@ test('an accepted finding shows the judge\'s kind and reason, and an outside one
     judge: { ran: true, accepted: 1, declined: 0, outside: 1, go: false, kinds: [{ finding: ACC, effect: 'harm', reason: 'a card record line is lost.' },
       { finding: OUT, effect: 'harm', reason: 'the record is written wrong; the card did not change belt.js.', outside: true }] } });
   const item = Array.from(row().querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
-  const [acc, out] = item.querySelectorAll(':scope > .review-findings > .output-finding');
+  const [acc, out] = item.querySelectorAll(':scope > .tl-review-fold > .review-findings > .output-finding');
   assert.deepEqual(Array.from(acc.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P1', 'Harm'], "the accepted finding's kind");
   assert.equal(acc.querySelector('.why-block .why-label').textContent, 'Why the judge sorted it as harm');
   assert.equal(acc.querySelector('.why-block .why-text').textContent, 'a card record line is lost.', "the judge's reason");
-  assert.deepEqual(Array.from(out.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P2', 'To be filed as a follow-up', 'Harm'], "the outside finding's kind");
+  assert.deepEqual(Array.from(out.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P2', 'Harm', 'Outside the change'], "the outside finding's kind");
 });
 
 // Bug it guards (#1424): a retry that lands from a kept patch (after a yes) writes no review of its own and files the
@@ -180,7 +259,7 @@ test('an earlier attempt\'s outside finding names the follow-up the retry filed'
   deliver(w, data);
   const det = openEvery(w, panel(w, 'belt').querySelector(`li[data-key="sample:${card.card}"] details.track-detail`));
   const finding = det.querySelector(':scope > details.tl-earlier .review-findings > .output-finding');
-  assert.deepEqual(Array.from(finding.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P2', 'Filed as a follow-up'], 'the earlier attempt\'s review row');
-  const link = finding.querySelector('.finding-head > .issue');
+  assert.match(finding.querySelector('.finding-sorted').textContent, /Filed as a follow-up: #100102$/, 'the earlier attempt\'s review row');
+  const link = finding.querySelector('.finding-sorted > .issue');
   assert.equal(link && link.textContent, '#100102', 'it names the issue the retry filed, not the one the earlier attempt filed and the engine withdrew');
 });

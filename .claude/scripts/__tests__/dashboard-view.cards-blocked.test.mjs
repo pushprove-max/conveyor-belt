@@ -102,11 +102,12 @@ test("a card's steps show a NO-GO review's findings and the blocked step's sente
   const items = panel(w, 'needs').querySelectorAll('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
   assert.equal(items.length, 2);
   const [review, stopped] = items;
-  assert.equal(review.querySelector('details.output').open, false, 'the review text is closed until asked for');
+  assert.equal(review.querySelector('details.tl-review-fold').open, false, 'the review is closed until asked for');
   // A review's findings are rows (dashboard-view.output-review), on a card's steps too.
   assert.deepEqual(Array.from(review.querySelectorAll('.output-finding'), (x) => [x.querySelector('.chip').textContent, x.querySelector('.finding-text').textContent,
     x.querySelector('.finding-at').textContent]), [['P1', 'wrong', 'a.sh:1'], ['P2', 'slow', 'b.sh:2']]);
-  assert.ok(review.querySelector('button.output-copy'));
+  assert.ok(review.querySelector('button.review-copy'), 'its raw text is reached through its Copy button');
+  assert.equal(review.querySelector('details.output'), null, 'no Show output for a review whose findings are rows');
   assert.equal(stopped.querySelector('.detail-why').textContent, 'the changed tests failed; nothing landed.');
   assert.equal(outText(stopped), "cp: cannot stat './hooks.json' ×2\nFAIL x.test\nERROR:./hooks.json\nPATH=/usr/bin:./bin ran",
     'the whole quoted worktree path is ./; what stands before an unquoted one stays');

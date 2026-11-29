@@ -33,7 +33,7 @@ const draw = () => {
   return { out, copied, rows: Array.from(out.querySelectorAll('.output-findings > li.output-finding')) };
 };
 
-test('a review output draws one row per finding, in order: chip, bold sentence, place, closed Proof:; code spans and line links; a plain line whole; Copy copies the raw lines', async () => {
+test('a review output draws one closed fold per finding, in order: chip, sentence, place; opened, a bold Finding and a Proof part; code spans and line links; a plain line whole; Copy copies the raw lines', async () => {
   const { out, copied, rows: r } = draw();
   assert.equal(out.querySelector('.output-text'), null, 'no line rows for a review: its findings are the rows');
   assert.equal(out.querySelector('.output-fails'), null, 'no failures list for a review');
@@ -50,12 +50,12 @@ test('a review output draws one row per finding, in order: chip, bold sentence, 
     const row = r[i], c = row.querySelector('.finding-head > .chip');
     assert.equal(c.textContent, p, `row ${i + 1} is the ${p} finding`);
     assert.ok(c.classList.contains(tone), `${p} is ${tone}`);
-    assert.equal(row.querySelector('.finding-text').textContent, sentence, 'the sentence without its place or proof');
-    assert.equal(row.querySelector('.finding-at').textContent, at, 'the place on its own line');
-    const fold = row.querySelector('details.finding-proof');
-    assert.equal(fold.open, false, 'the proof is closed');
-    assert.equal(fold.querySelector('summary.finding-proof-label').textContent, 'Proof:', '"Proof:" is the label of the toggle');
-    assert.ok(row.querySelector('.finding-text > strong.finding-claim'), 'the sentence is in bold');
+    assert.equal(row.querySelector('summary.finding-head > .finding-text').textContent, sentence, 'the sentence without its place or proof');
+    assert.equal(row.querySelector('summary.finding-head > .finding-at').textContent, at, 'the place in the summary');
+    assert.equal(row.querySelector('details.finding-fold').open, false, 'the finding is closed');
+    assert.equal(row.querySelector('.finding-part[data-part="Finding"] strong.finding-claim').textContent, sentence, 'the sentence is in bold');
+    const fold = row.querySelector('.finding-part[data-part="Proof"]');
+    assert.equal(fold.querySelector('.finding-part-label').textContent, 'Proof', '"Proof" is the label of its part');
     assert.equal(fold.querySelector('.finding-proof-text').textContent, proof);
   });
   // Bug #437: a finding's code spans showed their raw backticks and its file paths were plain text, unlike a declined

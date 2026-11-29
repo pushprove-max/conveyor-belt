@@ -995,20 +995,27 @@ issue number, as a link, and the issue title.
   accepted, M declined". The bar of a review step is named only "Review 2". The verdict, the count of findings and the
   judge's counts are on one line under the bar. Each finding has an id, E1, E2 and so on, that it keeps from one review
   to the next. A finding that came back after its fix says so, for example "E2 came back after 2 fix rounds".
-- Under a review's bar, its findings are one list, one row each, in the order the reviewer gave them. A finding that
-  the judge declined is in the list too: its row is dimmed and has a **Declined** mark, and under it a block, **Why the
-  judge declined it**, gives the judge's reason. A row shows the
-  priority (P0 to P3), the finding, and under it the file and line. Click **Proof** to read the reviewer's proof. Click
+- A review with findings is closed under its bar. Its line (verdict, counts and judge) is what you click to open it.
+  Open it to see its findings, one row each, in the order the reviewer gave them. A review with no findings shows
+  only its line.
+- Each finding is closed too, on one line: the priority (P0 to P3), the judge's kind (for example **Harm**),
+  **Declined**, **Outside the change** or the list the judge sent it to, the first sentence, and the file and line. On a
+  phone the file and line are on a second line. A declined finding is dimmed.
+- Open a finding to see its parts, each with its label: **Finding** (the whole text), **Where** (the file and line, and
+  **Reviewed lines**), **Proof** (one item a sentence), **Code** (each line the proof quotes, with its code in a box)
+  and **Judge's reason** (how the judge sorted it, then why). A part with nothing to show is not there. Click
   **Reviewed lines** to read the lines that the finding names, as that review read them. When the finding names lines
   that the change or a fix round deleted, you also see the deleted lines. These lines stay after the card's worktree is removed. The
-  file link goes to main, which can show different code. **Show output** on a review step shows the review's text
-  one row for each line, closed until you open it. Each other step's output also shows one row for each line, with its
-  failures first. In these rows, code and a file path with a line number show as code. A file path with no line
-  number shows as text. The Board shows no output as a raw text block:
-  **Copy output** copies the output as plain text, for a review too. This is the same in On the belt, Landed today and
-  Needs you. In Needs you, the section of an issue that waits for your yes, and the `Depends on:` line of an issue that
-  waits on another repository, also show one row for each line that has text, with **Copy the section** or **Copy the
-  line**.
+  file link goes to main, which can show different code.
+- An open review or finding stays open when the Board updates.
+- Under a review's findings, **Copy the raw review text** copies the review's text. It reads **Copied** for 2 s. When
+  the browser gives no clipboard, it reads **Copy is not available in this browser**.
+- Each other step's output shows under **Show output** one row for each line, with its failures first. In these rows,
+  code and a file path with a line number show as code. A file path with no line number shows as text. The Board shows
+  no output as a raw text block: **Copy output** copies it as plain text. This is the same in On the belt, Landed today
+  and Needs you. In Needs you, the section of an issue that waits for your yes, and the `Depends on:` line of an issue
+  that waits on another repository, also show one row for each line that has text, with **Copy the section** or
+  **Copy the line**.
 - A fix session shows what started it: **Fix 2: review findings**, **Fix 1: reply check**, **Fix 3: main changed under it**,
   **Fix 4: tests failed** or **Fix 5: lint findings**. Hover over the label for the full reason. The number is the
   Fix round that the Fix step shows. A fix and the lint fix before the review after it have the same number. A lint fix

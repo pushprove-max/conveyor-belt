@@ -564,8 +564,8 @@ reviewer's list of findings not to raise holds only lines of those three kinds.
 A real defect that the card's change did not cause is never declined for that. The judge marks it `OUTSIDE`. The card
 gets no fix round for it and lands as its other findings let it. When the card lands, the finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last `NO-GO` is. The
-Board shows such a finding as "Filed as a follow-up" with its issue, and as "To be filed as a follow-up" until the card
-lands. An `OUTSIDE` finding that the judge sorts as another kind than `harm` is not filed. It goes to the self-heals
+Board shows such a finding with the mark "Outside the change". Its **Judge's reason** says "Filed as a follow-up" with
+its issue, and "To be filed as a follow-up" until the card lands. An `OUTSIDE` finding that the judge sorts as another kind than `harm` is not filed. It goes to the self-heals
 list or the docs list (Harm or self-heals, below).
 
 ### Harm or self-heals
