@@ -138,6 +138,20 @@ CASE=indented-design-heading
 body $'Notes are kept in notes.json.\n- Exceptions: none, checked in conveyor/lib/x.sh:f()' '- docs/x.md says no tests run'
 sed -i.bak 's/^## Design$/  ## Design/' "$M/body.md"
 filed
+# Bug caught (review F1 of #1942): filing_part added an earlier, overridden `"$(cat old.md)"` body's file to FT_DW, so
+# its `## Design` with an Exceptions line passed a last body, the one gh files, that has none.
+CASE=superseded-file-body
+printf '## Design\nExceptions: none.\n' > "$M/old.md"
+body 'Notes are kept in notes.json.' '- docs/x.md says no tests run'
+CMD='gh issue create --title x --body "$(cat old.md)" --body "$(cat body.md)"'
+refused '- docs/x.md says no tests run'
+CMD="gh issue create --title x --body \"\$(< old.md)\" -b \$'## What to build\nA check.\n## Design\nKept.\nBenefit: a.\n## Done when\n- docs/x.md says no tests run'"
+refused '- docs/x.md says no tests run'
+# The same file as the last body is the one gh files, so its Exceptions line counts.
+body $'Notes are kept in notes.json.\nExceptions: none.' '- docs/x.md says no tests run'
+printf 'Benefit: a.\n' > "$M/old.md"
+CMD='gh issue create --title x --body "$(cat old.md)" --body "$(cat body.md)"'
+filed
 CASE=two-issues
 CMD="gh issue create --title a --body \$'## Design\nExceptions: none.\nBenefit: a.\n## Done when\n- docs/a.md says no tests run'; gh issue create --title b --body \$'## Design\nKept.\nBenefit: b.\n## Done when\n- docs/b.md says no tests run'"
 out=$(hook "$CMD")
