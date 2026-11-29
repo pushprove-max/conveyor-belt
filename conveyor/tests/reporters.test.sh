@@ -13,7 +13,8 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # rpcheck <what ran> <cases> <done> <failed> <file> <case name>: the run's output ($T/$CASE/w.test) and marks
-# ($T/$CASE/w.testlog) read as a card's test step reads them: testprogress()'s cases is <cases>, testdone() is
+# ($T/$CASE/w.testlog) read as a card's test step reads them, alone and beside a `files` log of <file> as fileeach()
+# writes it: testprogress()'s cases is <cases> both times, testdone() is
 # {done, failed}, and an ok mark is named by the sha1 of "<file>\t<case name>". The same run with CONVEYOR_TEST_LOG
 # unset (its output $T/$CASE/hand.test) printed no TESTRUN line and wrote no mark.
 rpcheck() {
@@ -21,6 +22,11 @@ rpcheck() {
   eval "$(for f in testdone testprogress; do sed -n "/^$f() {/,/^}/p" "$SRC/lib/session.sh"; done)"
   p=$(testprogress "$w.test") && d=$(testdone "$w") || fail "$1: testprogress or testdone failed"
   [ "$(jq -r .cases <<<"$p")" = "$2" ] || fail "$1: the TESTRUN cases= sum is not $2: $p; output: $(cat "$w.test")"
+  # Bug it catches: a card's run through test.fileCommand has the `files` log that fileeach() writes, and beside a log
+  # testprogress() read nothing of the output, so the reporter's count was lost and the Board had no case total.
+  printf 'TESTRUN files=1\n== %s\n-- ok %s\n' "$5" "$5" > "$T/$CASE/files"
+  p=$(testprogress "$w.test" "$T/$CASE/files") || fail "$1: testprogress with a files log failed"
+  [ "$(jq -r .cases <<<"$p")" = "$2" ] || fail "$1: beside a files log, the TESTRUN cases= sum is not $2: $p; output: $(cat "$w.test")"
   [ "$d" = "{\"done\":$3,\"failed\":$4}" ] || fail "$1: the marks are not $3 done, $4 failed: $d; $(find "$w.testlog" -type f | sort)"
   id=$(python3 -c 'import hashlib, sys; print(hashlib.sha1(("%s\t%s" % (sys.argv[1], sys.argv[2])).encode()).hexdigest())' "$5" "$6")
   [ -f "$w.testlog/cases/ok/$id" ] && [ ! -s "$w.testlog/cases/ok/$id" ] || fail "$1: no empty ok mark named by the sha1 of \"$5<tab>$6\": $(find "$w.testlog" -type f | sort)"

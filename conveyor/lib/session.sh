@@ -53,42 +53,41 @@ endall() { # <pid>
   done
   kill -KILL -- "-$1" 2>/dev/null; kill -KILL "${ps[@]}" 2>/dev/null; :
 }
-# The files of a test run so far, as watch() counts them below: {run, of, cases}, from its output and the logs it wrote
-# (cases null when its `TESTRUN cases=` lines add up to 0), and now, the file that runs now: the last a `== <file>` line
-# began that no `-- ok|FAIL <file>` line has ended since (left out when none);
-# run is never above of: a run that ran more test files than it selected has over too, how many more.
-# Each test file counts once, by its name (a file run again, or named in two logs, is one). A runner that prints both
-# a `-- ok|FAIL <file>` line and vitest's line for each file names it in two ways (web/src/a.test.ts and
-# src/a.test.ts, #360): of a file whose `-- ok|FAIL` lines name its test files, the vitest lines are left out.
+# The files of a test run so far, as watch() counts them below: {run, of, cases}, from its output and the logs it wrote (cases null when its `TESTRUN cases=` lines add up to 0;
+# beside logs, only the output's count and that of the output a run on slots still holds, used when the logs' is 0), and now, the file that runs now: the last a `== <file>` line
+# began that no `-- ok|FAIL <file>` line ended (or none); run is never above of: a run that ran more test files than it selected has over too, how many more.
+# Each test file counts once, by its name (a file run again, or named in two logs, is one). A runner that prints both a `-- ok|FAIL <file>` line and vitest's line for each file names it in two ways (web/src/a.test.ts and src/a.test.ts, #360): of a file whose `-- ok|FAIL` lines name its test files, the vitest lines are left out.
 testprogress() { # <output file> [log...]
-  local f=$1 x; shift
-  # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart.
-  for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done | awk -v logs="$#" '
+  local f=$1 x o i=1; shift
+  # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart; then, after a line `\037 <n> <k>`, the output a run on slots still holds of log n's k-th begun file (<log>.out/<k>, fileeach()): its `TESTRUN cases=` lines count while the output, read first, has no `== ` line of that file, so a file's count shows while it runs, and once. The group ends with `:`: a log with no held output (test-changed.log has no .out) ends its loop on a false test, and with pipefail (conveyor.sh) that failed the call, so watch() kept no live record.
+  { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
+    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | awk -v logs="$#" '
     $0 == "\036" { n++; next }
+    substr($0, 1, 1) == "\037" { split($0, q, " "); pk = q[2] SUBSEP q[3]; next }
+    pk != "" { if (/^TESTRUN cases=[0-9]+/) { sub(/^TESTRUN cases=/, ""); pc[pk] += $1 } next }
     /^test-changed: [0-9]+ web test file\(s\) selected/ { of += $2; seen = 1; next }
-    n == 1 && logs > 0 { next }
+    n == 1 && logs > 0 { if (/^TESTRUN cases=[0-9]+/) { sub(/^TESTRUN cases=/, ""); oc += $1 } else if (sub(/^== +/, "")) { sub(/[ \r]+$/, ""); shown[$0] = 1 } next }
     /^-- (ok|FAIL) / { # the name without the padding and the times a runner may put around it (`-- ok   a.test.ts 0s`)
       k = $0; sub(/^-- (ok|FAIL) +/, "", k); sub(/[ \r]+$/, "", k); while (sub(/ +[0-9][0-9.]*m?s$/, "", k)) ;
       if (k != "") { named[n, k] = 1; names[n] = 1; delete open[k] } }
-    /^== / { k = $0; sub(/^== +/, "", k); sub(/[ \r]+$/, "", k); if (k != "") open[k] = ++began }
+    /^== / { k = $0; sub(/^== +/, "", k); sub(/[ \r]+$/, "", k); if (k != "") { open[k] = ++began; bg[n, ++bc[n]] = k } }
     /^ (✓|❯|×|↓) [^ ]+ \([0-9]+ tests?[ |)]/ { vitest[n, $2] = 1 }
     /^TESTRUN files=[0-9]+/ { sub(/^TESTRUN files=/, ""); of += $1; seen = 1 }
     /^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); cof += $1 }
     END {
+      for (i in pc) if (!((i in bg) && (bg[i] in shown))) oc += pc[i]
       for (i in named) { split(i, p, SUBSEP); if (!(p[2] in ran)) { ran[p[2]] = 1; run++ } }
       for (i in vitest) { split(i, p, SUBSEP); if (!(p[1] in names) && !(p[2] in ran)) { ran[p[2]] = 1; run++ } }
       over = seen && run > of ? run - of : 0
       # now: the file begun last that has not ended (the backslash doubled by "&&", as each awk reads it alike).
       last = 0; for (k in open) if (open[k] > last) { last = open[k]; cur = k }
       if (last) { gsub(/\\/, "&&", cur); gsub(/"/, "\\\"", cur); cur = ",\"now\":\"" cur "\"" }
-      printf "{\"run\":%d,\"of\":%s,\"cases\":%s%s%s}\n", (over ? of : run), (seen ? of + 0 : "null"), (cof > 0 ? cof + 0 : "null"), (over ? ",\"over\":" over : ""), cur }'
+      printf "{\"run\":%d,\"of\":%s,\"cases\":%s%s%s}\n", (over ? of : run), (seen ? of + 0 : "null"), (cof > 0 ? cof + 0 : oc > 0 ? oc + 0 : "null"), (over ? ",\"over\":" over : ""), cur }'
 }
 
-# Waits for a running step and keeps its live record (README.md) while it runs; returns the step's exit. Only
-# the whole lines the output file has gained since the last look are read, so a long session costs no more each
-# time. A session's tokens are those of each answer of the model, counted once (an answer is several events with one
-# id, the same usage on each); its output tokens are reported in full only when the session ends, so the reading
-# runs a little low. A test run is counted whole each time, from its output and the logs it wrote (testlogs): files
+# Waits for a running step and keeps its live record (README.md) while it runs; returns the step's exit. Only the whole lines the output file has gained since the last look are read,
+# so a long session costs no more each time. A session's tokens are those of each answer of the model, counted once (an answer is several events with one id, the same usage on each);
+# its output tokens are reported in full only when the session ends, so the reading runs a little low. A test run is counted whole each time, from its output and the logs it wrote (testlogs): files
 # selected are the `TESTRUN files=N` lines and the web half's `N web test file(s) selected`, files run the distinct
 # files the `-- ok|FAIL <file>` lines and vitest's line a file name, never more than those selected (over: how many
 # more ran; testprogress()). A runner that also prints its log's lines is counted once. A run that names no files
@@ -125,7 +124,7 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
     | awk -v n="$EPOCHSECONDS" '{t = int($1)} t <= n && t > m {m = t} END {print m + 0}' # a time after now is a wrong clock, not progress
 }
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at]
-  local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false wn wb wk=0 gk='' cpu=0 cpt=0
+  local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false wn wb wk=0 gk='' cpu=0 cpt=0
   [ "${6:-}" != codex ] || cx=true
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }
@@ -150,7 +149,8 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     [ "$4" = test ] || [ ! -s "$wt.guardfail" ] || ! awk -F'\t' '++n[$1] == 2 { f = 1 } END { exit !f }' "$wt.guardfail" || { [ -z "$gk" ] && gk=1 || { kill "$pid" 2>/dev/null; wait "$pid"; rc=$?; break; }; }
     if [ "$4" = test ]; then
       mapfile -t logs < <(testlogs "${f%.test}")
-      now=$(p_stat "$f" "${logs[@]}" | awk '{s = s "," $1; if ($2 > t) t = $2} END {if (NR) print s " " t}')
+      mapfile -t outs < <(find "${f%.test}.testlog" -mindepth 2 -maxdepth 2 -type f -path '*.out/*' 2>/dev/null) # the output a run on slots holds of each file (fileeach()), so a count it prints shows live
+      now=$(p_stat "$f" "${logs[@]}" "${outs[@]}" | awk '{s = s "," $1; if ($2 > t) t = $2} END {if (NR) print s " " t}')
       cs=$(testcases "${f%.test}"); dn=$(testdone "${f%.test}")
       [ -n "$now" ] && [ "${now% *} $cs $dn" != "$size" ] || continue
       # A case that began or ended (its runner's cases folder) is progress, though nothing was printed.
