@@ -150,7 +150,9 @@ test('All open issues: a refresh that changes only readAt keeps the search field
   const moved = clone(again);
   moved.panels.rules.data.cap = 7;
   next(w, moved);
-  assert.notEqual(act(issuesP(w), 'iq'), q, 'a real change still draws the panels again');
+  // A real change draws the panels again in place (parts/rules-place.js): the field and its focus stay.
+  assert.equal(act(issuesP(w), 'iq'), q, 'a real change keeps the field the user is in as the node it was');
+  assert.equal(w.document.activeElement, q, 'a real change keeps the focus in the field');
 });
 
 // Bug (review of issue 294): a refresh that changed only readAt drew nothing and left the part drawn before it as the

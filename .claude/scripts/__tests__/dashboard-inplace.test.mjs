@@ -56,6 +56,15 @@ const SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { return /w
   window.DASH_BELT3D_SCENE = { createScene() { return { frame() { return true; }, resize() {} }; } };`;
 const byKey = (nodes, keyOf) => new Map(Array.from(nodes, (n) => [keyOf(n), n]));
 const newCard = (c, card, issue) => Object.assign(clone(c), { card, issue, title: `New card ${issue}`, url: `${P}/${issue}` });
+// The Rules tab's presets and model prices: a saved preset, and the built-in prices with two models that also ran
+// (one priced, one with no price).
+const PRESET = (id, what) => ({ id, name: `Preset ${id}`, from: null, version: 1, what, builtin: false, set: { cap: 1 } });
+const price = (model, input, output) => ({ model, input, output, cacheRead: input / 10, cacheWrite: input * 1.25 });
+const PRICES = {
+  builtIn: [price('claude-opus-5-5', 4, 20), price('claude-sonnet-5-5', 2, 10), price('gpt-6.1-sol', 2, 10), price('gpt-6-astra', 10, 50)],
+  overrides: {}, names: { 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'gpt-6.1-sol': 'GPT-6.1 Sol', 'gpt-6-astra': 'GPT-6 Astra' },
+  seen: [{ model: 'claude-sonnet-4.6', sessions: 3, routes: [], as: null }, { model: 'claude-sonnet-5-5', sessions: 2, routes: [], as: null }],
+};
 const PANELS = [
   { id: 'belt', opts: {},
     rows: (body) => byKey(body.querySelectorAll('ul.belt > li'), (n) => n.dataset.key),
@@ -195,12 +204,53 @@ const PANELS = [
       b.open.umbrellas[0].parts = ['#22', '#30'];
     },
     gone: ['queue:20', 'held:23', 'part:#21'], came: ['queue:30', 'part:#30'] },
+  // #1937, the Rules tab's three panels (panels/rules.js, put in place by parts/rules-place.js).
+  // Presets: a row a preset, by its id; its title is what it does, and its pick button stays.
+  { id: 'rules-presets', opts: { tab: 'rules' },
+    base: (d) => { d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [PRESET('solo', 'One card at a time.'), PRESET('night', 'At night.')], skipped: [], here: null }; },
+    rows: (body) => byKey(body.querySelectorAll('tr.pre-prow'), (n) => `preset:${n.dataset.preset}`),
+    title: (row) => row.querySelector(':scope > .pre-sum'),
+    // Bug it catches: each refresh drew the list anew, so it lost its scroll place and the button the owner was on.
+    rename: (d) => d.panels.rules.data.presets.presets.forEach((x) => { x.what += RENAMED; }),
+    parts: (row) => [row.querySelector('.pre-pick')],
+    churn: (d) => { const ps = d.panels.rules.data.presets.presets; ps.pop(); ps.push(PRESET('day', 'By day.')); },
+    gone: ['preset:night'], came: ['preset:day'] },
+  // Rules: a row a rule, by its key. Its label and help are the rule's own words, not the record's: a changed value
+  // shows in its controls, and the row, its label and its help stay the nodes they were (bug: each refresh drew every
+  // row anew, so an open pick list closed and the focus left the row). A dollar limit has a row only when the record
+  // sets it.
+  { id: 'rules', opts: { tab: 'rules' },
+    base: (d) => { const c = d.panels.rules.data.control; c.rules = { ...c.rules, cardusd: 20 }; },
+    rows: (body) => byKey(body.querySelectorAll('.rules-row'), (n) => `rule:${n.dataset.rule}`),
+    title: () => null,
+    untitled: () => true,
+    rename: (d) => { d.panels.rules.data.control.cap = 5; },
+    renamed: (body) => [[body.querySelector('[data-rule="cap"] .board-stepper'), /5/]],
+    parts: (row) => [row.querySelector(':scope > .rules-key'), row.querySelector(':scope > .rules-key > .board-label')],
+    churn: (d) => { const r = d.panels.rules.data.control.rules; delete r.cardusd; r.issueusd = 50; },
+    gone: ['rule:cardusd'], came: ['rule:issueusd'] },
+  // Model prices: a tile a seat and a line a model that also ran, by seat and by model. A tile's model name is its
+  // title; a line's name is in its button, which comes anew when it changed (its press reads the line it was drawn for).
+  { id: 'rules-prices', opts: { tab: 'rules' },
+    base: (d) => { d.panels.rules.data.prices = clone(PRICES); },
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.rules-price-seat'), (n) => `seat:${n.dataset.seat}`),
+      ...byKey(body.querySelectorAll('.rules-prices > ul.rules-price-lines > li'), (n) => `model:${n.dataset.model}`)]),
+    title: (row) => row.querySelector(':scope > .rules-price-seatname'),
+    untitled: (row) => row.matches('li'),
+    // Bug it catches: a new price or name drew every tile and line anew.
+    rename: (d) => { const n = d.panels.rules.data.prices.names; Object.keys(n).forEach((k) => { n[k] += RENAMED; }); },
+    renamed: (body) => [[body.querySelector('[data-model="claude-sonnet-5-5"] .rules-price-linename'), `Sonnet 5.5${RENAMED}`]],
+    parts: (row) => [row.querySelector(':scope > .rules-price-seathead > .board-label'), row.querySelector(':scope > .rules-price-pair')].filter(Boolean),
+    churn: (d) => { const p = d.panels.rules.data.prices; p.seen = [p.seen[1], { model: 'gpt-6-astra', sessions: 1, routes: [], as: null }]; },
+    gone: ['model:claude-sonnet-4.6'], came: ['model:gpt-6-astra'] },
 ];
 
-// Each call of replaceChildren from now on: the node it was called on.
+// Each call of replaceChildren from now on on a node on the page: the node it was called on. A node the draw is still
+// making (off the page: the Rules part sets its long texts as parts before it puts a part that changed in) is not
+// drawn again by the call, and may then be put in a kept row as that row's new part.
 function spy(w) {
   const own = w.Element.prototype.replaceChildren, on = [];
-  w.Element.prototype.replaceChildren = function (...a) { on.push(this); return own.apply(this, a); };
+  w.Element.prototype.replaceChildren = function (...a) { if (this.isConnected) on.push(this); return own.apply(this, a); };
   return on;
 }
 const where = (n) => (n.dataset && n.dataset.key) || n.className || n.tagName;

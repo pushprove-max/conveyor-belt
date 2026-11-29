@@ -410,9 +410,12 @@
     li.dataset.model = id; li.dataset.group = `price:${id}`;
     b.type = 'button'; b.dataset.act = 'price-line'; b.setAttribute('aria-expanded', String(open));
     b.append(h('span', 'rules-price-linename', nameIn(P, id, kind)), h('span', 'rules-price-lineprice', `${usd(r && r.input)} / ${usd(r && r.output)}`), source(from));
+    // Read at the press: a line drawn the same is kept through a draw (parts/rules-place.js), and its edit may have
+    // opened since.
     b.addEventListener('click', () => {
-      if (!open) S.priceOpen.add(key);
-      else { S.priceOpen.delete(key); if (ed) S.priceEdit = null; }
+      const now = editIn('line', id);
+      if (!now && !S.priceOpen.has(key)) S.priceOpen.add(key);
+      else { S.priceOpen.delete(key); if (now) S.priceEdit = null; }
       draw();
     });
     li.append(b);

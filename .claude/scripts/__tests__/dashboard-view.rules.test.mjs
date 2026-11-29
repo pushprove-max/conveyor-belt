@@ -91,8 +91,8 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
 });
 
 test('Rules: a new snapshot keeps where "What these rules produce" was scrolled to', () => {
-  // The box, its own panel, scrolls inside when taller than the window (app.css .rules-produce); a snapshot rebuilds it,
-  // and without carrying its place over every live update threw it back to its top.
+  // The box, its own panel, scrolls inside when taller than the window (app.css .rules-produce); a snapshot that drew
+  // it anew threw it back to its top at every live update. A snapshot now keeps it in place (parts/rules-place.js).
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   const was = produced(w);
@@ -102,7 +102,7 @@ test('Rules: a new snapshot keeps where "What these rules produce" was scrolled 
   const after = full(T0 + 60000);
   after.panels.rules.data.queue = after.panels.rules.data.queue.filter((x) => x.issue !== 20);
   next(w, after);
-  assert.notEqual(produced(w), was, 'the snapshot rebuilt the box');
+  assert.equal(produced(w), was, 'the snapshot keeps the box as the node it was');
   assert.equal(produced(w).scrollTop, 120);
 });
 

@@ -416,10 +416,10 @@
       const was = filtersOf(S.ctx);
       S.ctx.params({ iq: search.value });
       S.shown.forEach((f, id) => { if (f === was) S.shown.set(id, filtersOf(S.ctx)); });
-      const fresh = issuesSection();
-      el.replaceWith(fresh);
-      const again = fresh.querySelector('[data-act="iq"]');
-      again.focus();
+      // Drawn again in place: not el, which a field kept through a later draw no longer finds on the page.
+      draw(`${PART}-issues`);
+      const again = document.querySelector('#rules-issues [data-act="iq"]');
+      if (again && again !== document.activeElement) again.focus();
       relength();
     });
     const sel = (act, name, opts, cur) => {
@@ -619,7 +619,7 @@
     const keep = (from && a.dataset.act ? { panel: from[0], act: a.dataset.act, issue: item ? item.dataset.issue : null, group: grp ? grp.dataset.group : null } : null) || S.keep;
     S.keep = null;
     const all = held();
-    at.forEach(([id, { el }]) => {
+    at.forEach(([id, { el, ctx }]) => {
       if (!el.querySelector('.rules')) {
         const note = h('p', 'board-note rules-note');
         note.setAttribute('aria-live', 'polite');
@@ -627,9 +627,9 @@
       }
       // Queue forecast and the Presets list scroll inside (app.css): a snapshot or a redraw keeps their place.
       const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
-      el.querySelector('.rules').replaceChildren(...PANELS.find((x) => x[0] === id)[3](all));
+      // Its sections are put in place (parts/rules-place.js): a kept row stays the node it is, with its new text.
+      placed(el.querySelector('.rules'), PANELS.find((x) => x[0] === id)[3](all), lock, ctx);
       tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
-      lock(el.querySelector('.rules'));
       S.shown.set(id, filtersOf(S.ctx));
     });
     refocus(at, keep, from);
@@ -664,8 +664,8 @@
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
-  Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
+  Object.assign(shared, window.DASH_APP.use('rules-setup', shared), window.DASH_APP.use('rules-place', shared));
+  const { placed, MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,

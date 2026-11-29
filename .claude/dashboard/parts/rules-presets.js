@@ -270,10 +270,11 @@
   function presetsPanel() {
     const h = S.ctx.h, el = h('section', 'pre-area'), bk = book(), rec = ctlNow(), left = h('div', 'pre-listbox'), two = h('div', 'pre-two');
     // The panel's own line (what an action here did, with its Undo: say()) is moved above the list; it is the same
-    // element on every draw, so its text and Undo stay. With no presets it stays in the panel, under the words.
+    // element on every draw, so its text and Undo stay. With no presets it stays in the panel, under the words. Once
+    // above the list it stays there: the draw puts the list in place around it (parts/rules-place.js).
     const note = S.at.has(ID) ? S.at.get(ID).el.querySelector('.rules-note') : null;
     if (!bk) { el.append(h('p', 'board-from', 'This Conveyor gives no presets: update it on the build machine.')); if (note) el.append(note); return el; }
-    if (note) left.append(note);
+    if (note && !note.parentElement.matches('.pre-listbox')) left.append(note);
     // Also apply to is of the project on screen when it was checked: on another project's view it is dropped.
     if (P.also && P.also.on !== S.d.repo) P.also = null;
     // After a change sent from here, or the Undo of one, the line Last change here says what it was, with its Undo.
@@ -320,7 +321,8 @@
     ['Preset', 'Kind', 'What it does', 'Against the rules now', 'Used by'].forEach((t) => head.append(h('th', null, t)));
     thead.append(head); tbl.append(thead, body);
     const empty = (text) => { const tr = h('tr'), c = h('td', 'board-from', text); c.colSpan = 5; tr.append(c); return tr; };
-    // Drawn again in place as Find is typed in: the field keeps its focus and its caret.
+    // As Find is typed in, the panel is drawn again in place (parts/rules-place.js): the field keeps its focus and its
+    // caret. Not this draw's list: a field kept through a later draw would fill a list no longer on the page.
     const fill = () => {
       const q = P.q.trim().toLowerCase(), of = (SHOW.find(([k]) => k === P.f) || SHOW[0])[2];
       const shown = all.filter(of).filter((p) => !q || `${p.name} ${p.what || ''}`.toLowerCase().includes(q));
@@ -329,7 +331,7 @@
       else if (!shown.length) body.append(empty('No preset has these words. Clear Find, or pick All.'));
       count.textContent = `${shown.length} of ${all.length}`;
     };
-    find.addEventListener('input', () => { P.q = find.value; fill(); relength(); });
+    find.addEventListener('input', () => { P.q = find.value; draw(ID); relength(); });
     fill();
     const scroll = h('div', 'pre-tscroll'); scroll.append(tbl);
     return [tools, scroll];
