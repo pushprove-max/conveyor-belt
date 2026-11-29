@@ -1467,10 +1467,12 @@ cannot run, lands nothing and removes the card's `<worktree>.ready`, and `cardla
 gate; the same refusal at its next landing (`cland`) blocks it. Each check (`contractrange`) reads every range a push of
 the range's tip can check: from the checker's `--base-only <tip>` answer, and from its `--base-only <tip> <from>`
 answer for each commit of main's reflog between that answer and the range's base (the base of a push made after that
-commit was pushed). An answer that is not a commit under the range's base is the range's base, and an answer from
-`<from>` that is not at or after `<from>` (a checker that has no `<from>`) is `<from>`. When the commit just after an
-answer is a card of the same batch whose landed line the checker reads as reviewed (`contractcovered`), the answer is
-the checker's answer from that commit, as a push reads it once the batch has landed. All of them must pass.
+commit was pushed). An answer from the range's base to its tip stays: a docs-only card can get its own tip back, and
+then a push checks nothing. Another answer that is not a commit under the range's base is the range's base, and an
+answer from `<from>` that is not at or after `<from>` (a checker that has no `<from>`) is `<from>`. When the commit
+just after an answer is a landed card, or a card of the same batch, whose landed line the checker reads as reviewed
+(`contractcovered`), or a commit whose own change the checker's `--class-range` calls `docs` or `tooling`, the answer
+is the checker's answer from that commit, as a push reads it. All of them must pass.
 So with pushes not made on landing, a landed card that no review record covers is checked with the cards after it, and
 a card after it is also checked without it, as a push that starts after it checks the card. A commit inside a batch,
 where main never was, starts no check unless the checker's answer from a commit of main is that commit.
