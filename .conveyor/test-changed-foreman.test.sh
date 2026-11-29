@@ -88,7 +88,7 @@ else
     olds() { :; }
     recs() { local t; for t in "${LIBLINKED[@]}"; do [ "$t" = conveyor/tests/askfiling.test.sh ] \
       || jq -cn --arg f "$t" '{card: "c1", issue: 1, step: "test", time: "2026-11-20T12:00:00Z", result: "fail", failures: {of: 1, files: [{file: $f, cases: []}], timeout: null}}'; done; }
-    fs=("${LIBLINKED[@]}"); selfirst "$R" "$CARDLINKED"; CAPMAX=$CARDLINKED CAPFIRST=$SELN testcap "${fs[@]}"
+    fs=("${LIBLINKED[@]}"); selfirst "$R"; CAPMAX=$CARDLINKED CAPFIRST=$SELN testcap "${fs[@]}"
     echo "$CARDLINKED of ${#LIBLINKED[@]}:"; printf '%s\n' "${CAPFILES[@]}") 2>&1
   [ "${#LIBLINKED[@]}" -gt "$(sed -n 's/^\([0-9]*\) of .*/\1/p' <<<"$kept")" ] \
     || no "the links give foreman/lib.sh no more files than a card's cap keeps, so the check below proves nothing: $kept"

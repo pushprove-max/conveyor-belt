@@ -493,9 +493,11 @@ runfiles() { # <worktree>
   rl=$(find "$1.runlog" -maxdepth 1 -type f -exec cat {} + 2>/dev/null); [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
   rm -rf "$1.runsel" "$1.runsel.out" "$1.runfiles" "$1.runlog"; return 0
 }
-# Of more test files linked to a card's change (fs, listcmd()) than the cap keeps (<max>: testcap()), those the
-# changed-tests command (test.command) selects a case of go first, in the order of its list, then the rest, in theirs
-# (#1723); SELN is how many it selected, for testcap()'s CAPFIRST. The command can narrow a linked file to none of its
+# Of the test files linked to a card's change (fs, listcmd()), those the changed-tests command (test.command) selects a
+# case of go first, in the order of its list, then the rest, in theirs (#1723); SELN is how many it selected, for
+# testcap()'s CAPFIRST. It is asked when the linked files fit under the cap (testcap()) too: bug, it was asked only
+# past the cap, so a change to one function's body (machinedown() of lib/machine.sh, its area 3 files) never ran the
+# case files outside them that the command's coverage map selects (serviceown.test.sh's servicereboot). The command can narrow a linked file to none of its
 # cases (.conveyor/test-changed.sh, by its coverage map), so a cap that kept the first linked files by name ran files
 # that ran no case, and left out the file of the cases it selected; and it lists first the files it ranks first (a hook
 # library's tests that run the most of its users, test-changed.sh hooklibtests()), so a cap keeps those.
@@ -503,10 +505,10 @@ runfiles() { # <worktree>
 # CONVEYOR_TEST_NARROWED, a file it makes when its list is a narrowed choice (the cases its coverage map selects);
 # only a pack that sets test.changed is asked. With none, or when the command fails or writes no list, the order stays.
 # shellcheck disable=SC2034 # SELN and SELALL are read by listcmd() (lib/testrun.sh)
-selfirst() { # <worktree> <max>
+selfirst() { # <worktree>
   local cmd tc o=() l r=0 ks=() off
   SELN=0; SELALL=0
-  [ ${#fs[@]} -gt "$2" ] && packget test.changed tc && [ -n "$tc" ] && packget test.command cmd && [ -n "$cmd" ] || return 0
+  [ ${#fs[@]} != 0 ] && packget test.changed tc && [ -n "$tc" ] && packget test.command cmd && [ -n "$cmd" ] || return 0
   rm -f "$1.capsel" "$1.capnarrow"; printf '%s\n' "${fs[@]}" > "$1.capfiles" \
     && (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NARROWED=$1.capnarrow CONVEYOR_TEST_RERUN='' CONVEYOR_TEST_FILELIST=$1.capfiles CONVEYOR_TEST_CASES='' CONVEYOR_TEST_LOG='' \
       timeout 300 bash -c "$cmd" > /dev/null 2>&1 < /dev/null 8>&-) && [ -f "$1.capsel" ] \

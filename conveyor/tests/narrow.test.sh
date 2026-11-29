@@ -419,6 +419,17 @@ t_narrowcapselall() {
     || fail "the note does not say the command chose 8 and 113 were left out: $(cat "$T/$CASE/cards/c7.rec")"
 }
 
+# Bug it catches: the changed-tests command was asked only when more files were linked than the cap keeps, so a change
+# to one function's body whose area gives 3 files (machinedown() of lib/machine.sh) never ran the case file outside
+# them that its coverage map selects (serviceown.test.sh). Of 3 linked files, the command lists t002.test.js and
+# x001.test.js, which is not linked: the card runs the 3 linked files and x001.test.js.
+t_narrowcapselunder() {
+  CAPEXTRA=x001.test.js CAPTUNE='.test.changed = "sel.sh" | .test.command = "{ echo t002.test.js; echo x001.test.js; } > \"${CONVEYOR_TEST_LIST:?}\""' \
+    caprun 3 lib/cartsum.js
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sort "$STUB/got" 2>&1)" = "$(printf 'one:t%03d.test.js\n' 1 2 3; echo one:x001.test.js)" ] \
+    || fail "3 linked files, the command listing t002.test.js and x001.test.js: the card did not run the 3 and x001.test.js (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
+}
+
 # Bug it catches: when the changed-tests command narrows nothing (it lists every linked file, as a change that is not
 # one function's body lists a whole area), the cap still keeps CARDLINKED (5) of them: a fix that ran each file the
 # command lists ran all 88 case files of the testrun area. Of 8 linked files, the command lists all 8 and x001.test.js,

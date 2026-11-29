@@ -39,7 +39,7 @@ listcmd() { # <worktree> [report args]
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
     by=${s%%$'\n'*}; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
-    lk=("${fs[@]}"); nocaseout lk; selfirst "$1" "$CARDLINKED"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}"); capd=$CAPLEFT
+    lk=("${fs[@]}"); nocaseout lk; selfirst "$1"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}"); capd=$CAPLEFT
     # Past the cap, each linked file .conveyor/test-links.json links to a changed file (testlist.sh linkskept(), KEPTLINKS).
     linkskept "$1"; CAPLEFT=$((CAPLEFT - KEPTLINKS))
     # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619): a linked one (READLINKS) is not left out: bug, the list said 5 of 10 were left out with 6 on it.
@@ -127,7 +127,7 @@ listown() { # <worktree>
     fs=(); [[ $s != *$'\n'* ]] || mapfile -t fs < <(printf '%s\n' "${s#*$'\n'}" | grep -vxF -f <(printf '%s\n' "${own[@]}"; NOCASEOFF='' changelinks "$1"))
     runnersout
     if [ ${#fs[@]} != 0 ]; then
-      selfirst "$1" "$CARDLINKED"; nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
+      selfirst "$1"; nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
       mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT; capd=$CAPLEFT
     fi
     fs=("${own[@]}" "${ms[@]}"); CAPLEFT=0; CAPNOTE=''
