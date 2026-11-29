@@ -502,6 +502,16 @@
     S.from = ONB; OB.rule = null;
     run(sends, copied ? `${name}: the values shown` : `${name}: the defaults`).then((ok) => { if (ok && repo === OB.repo && repo === S.d.repo) go(); });
   }
+  // The copied Cards at once the Lanes row is drawn at, or null for the cap in force. A copied cap that would cut a lane
+  // with kinds of the lanes drawn (a preset's 2 with Card 3 given Test fixes) is not drawn: a change on Lanes would send
+  // only its lanes and drop the others. Lanes is then drawn at the cap in force, and Next still stays until the lanes
+  // are kept (onbCut).
+  function onbLaneCap(keys, set, c, lanes, base) {
+    const cap = keys.includes('lanes') && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes ? lanes[2] : c) : null;
+    if (!cap) return null;
+    const n = num(cap[2].cap);
+    return list(base && base.lanes).slice(n === null ? Number(onbDefault('cap', c)[0]) : n).some((l) => list(l).length > 0) ? null : cap;
+  }
   // The step shown: each rule's row as the Rules tab draws it, with its default; the steps, the count and the buttons.
   function onbDraw() {
     const h = S.ctx.h, c = ctl(), steps = onbSteps(), dlg = OB.box;
@@ -523,13 +533,13 @@
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
     // A copied Cards at once with no copied lanes (a preset's) is not drawn in: a click there keeps Cards at once at
     // its value now (onbLead), so lanes drawn for the copied count would send a list that drops the cards past it.
-    const cap = lanes && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes[2]) : null;
+    const base = lanes ? lanes[2] : keep, cap = lanes ? onbLaneCap(keys, set, c, lanes, base) : null;
     let rows, real;
     S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
     try {
       S.ctl = drawn; S.d = shown;
       rows = new Map(Array.from(rules().querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
-      S.ctl = cap ? cap[2] : lanes ? lanes[2] : keep; S.d = keepD;
+      S.ctl = cap ? cap[2] : base; S.d = keepD;
       if (keys.includes('lanes')) real = rules().querySelector('.rules-row[data-rule="lanes"]');
     } finally { S.ctl = keep; S.d = keepD; S.probe = false; }
     if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }

@@ -474,7 +474,9 @@ a preset or a project**, else its default, else its value now. Then it shows the
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. If the copied
+value would remove a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that
+lane. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
 them. This occurs when Cards at once shows its default, or a value from a preset, which holds no lanes. That value
