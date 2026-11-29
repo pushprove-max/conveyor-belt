@@ -1050,10 +1050,13 @@ done
 # of the consumer is `env`. Stripping repeats, because `env -i env -u LC_ALL cmd` is one prefix
 # written twice, and a segment left with no command at all starts no job.
 # STRIP_BAD = an env -S text env_split cannot read, '' for none; STRIP_OPT = an env option word env_opt refuses, ''
-# for none (the words from it on are left as they are).
+# for none (the words from it on are left as they are). STRIP_CLEAR = 1 when an env option clears the environment;
+# STRIP_UNSET = the names env options unset, each with a space either side (' ' for none; `?` for an option value
+# the guard cannot read, as it can expand to any name or to more options). Both count the options
+# read from -S text and from every env of the prefix.
 strip_prefix() { # reduces WORDS to the real command word and its arguments
   local rest
-  STRIP_BAD='' STRIP_OPT=''
+  STRIP_BAD='' STRIP_OPT='' STRIP_CLEAR=0 STRIP_UNSET=' '
   while [ ${#WORDS[@]} -gt 0 ]; do
     case "${WORDS[0]}" in
       env|*/env)
@@ -1062,6 +1065,14 @@ strip_prefix() { # reduces WORDS to the real command word and its arguments
         # whole command line inside one word, so it is split back out as GNU env splits it.
         while [[ ${WORDS[0]-} == -* ]]; do
           env_opt "${WORDS[0]}" "${WORDS[1]-}" || { STRIP_OPT=${WORDS[0]}; return 0; }
+          [ "$EO_I" = 0 ] || STRIP_CLEAR=1
+          # Bash can split or expand an option value with a `$`, a backtick, a glob or a brace into more words (`-C $D`
+          # with D='/tmp -u AWS_PROFILE'), so the options env gets are unknown: kept as `?`. Of -u, only a plain
+          # name is known; any other value can name any variable, so it is kept as `?` too.
+          if [ -n "$EO_K" ] && [[ $EO_V =~ [\`\$*?[{] ]]; then STRIP_UNSET+="? "
+          elif [ "$EO_K" = u ]; then
+            if [[ $EO_V =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then STRIP_UNSET+="$EO_V "; else STRIP_UNSET+="? "; fi
+          fi
           rest=("${WORDS[@]:EO_N}")
           if [ "$EO_K" = S ]; then
             env_split "$EO_V" || STRIP_BAD=$EO_V
@@ -1163,7 +1174,11 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
   done
   if [ "$AWS_KEEP" = 1 ] && [ "$AWS_OWN_SET" = 1 ]; then
     aws_profile_name "$AWS_OWN" && continue
-  elif [ "$AWS_PRE_OK" = 1 ] && [ "$AWS_KEEP" = 1 ]; then
+  # An env option that clears the environment or unsets AWS_PROFILE, or a name the guard cannot read (`?`), as
+  # strip_prefix read it (in -S text, a long name's start or a short option group too), can drop the profile set
+  # before the call.
+  elif [ "$AWS_PRE_OK" = 1 ] && [ "$AWS_KEEP" = 1 ] && [ "$STRIP_CLEAR" = 0 ] \
+    && [[ $STRIP_UNSET != *" AWS_PROFILE "* ]] && [[ $STRIP_UNSET != *" ? "* ]]; then
     # The sequence's last AWS_PROFILE reaches aws when exported there or already in the session; with none, the
     # hook's own AWS_PROFILE does.
     if aws_last AWS_PROFILE; then
