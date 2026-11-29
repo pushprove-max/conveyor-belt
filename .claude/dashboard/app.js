@@ -758,6 +758,17 @@
     if (!panelParts.has(name)) throw new Error(`parts/${name}.js did not load`);
     return panelParts.get(name)(shared);
   }
-  window.DASH_APP = { panel, head, start, core, part, use, parts: PARTS, stamp, form, get overlay() { return overlay; },
+  // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
+  // the Rules'), so a whole `control order` sent from either starts from the newest pins, not from its own older
+  // record. While a change of one is out, an order from another waits for it: both would start from the same pins.
+  const ctlHear = new Set();
+  let ctlOut = 0;
+  const control = {
+    hear(fn) { ctlHear.add(fn); },
+    answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },
+    sending(by) { ctlOut += by; },
+    get out() { return ctlOut > 0; },
+  };
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, get overlay() { return overlay; },
     get pack() { return pack; }, get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; } };
 }());

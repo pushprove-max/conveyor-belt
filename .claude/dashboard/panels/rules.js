@@ -254,20 +254,33 @@
     if (!Object.keys(one).length) delete all[repo];
     draftsKeep();
   };
+  // S.said: the Undo the line shows and its panel, which a refused change keeps (wait).
   function say(text, undo, where = S.from) {
+    S.said = { undo: undo || null, where };
     S.at.forEach(({ el }, id) => { const n = el.querySelector('.rules-note'); if (n && id !== where) n.replaceChildren(); });
     const n = tabLine(where);
     if (n) n.replaceChildren(undo ? S.ctx.undoLine(text, undo) : text);
   }
+  const wait = () => { say('Wait: the build machine did not answer the last change yet.', S.said && S.said.where === S.from ? S.said.undo : null); return Promise.resolve(false); };
+  // A record the Board was answered with stands as this panel's own answer (render), in its project's state; a guess
+  // shown while a change of this panel is out is left to that change's answer.
+  const hear = (repo, rec, at) => {
+    if (!S.d || S.guessed) return;
+    const o = { ctl: rec, ctlAt: at };
+    if (repo === S.d.repo) { Object.assign(S, o); draw(); } else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), o);
+  };
+  window.DASH_APP.control.hear(hear);
   // Actions to the page's host, one after another and one batch at a time (as the Board's): while they are out the
   // controls are off. The first one refused stops the rest. what: the change in words, for the head. Every one names
   // the project on screen when they were asked for; an answer that comes after another project was picked is not shown.
   // A step is [action, args], or [action, args, saved]: saved(res) is called with the host's answer (post()) once the
   // host saved that step, whatever the later steps' answers and whichever project is on screen then. undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
   // last change here. to: the project they are for when it is not the one on screen: an Undo pressed after another
-  // project was picked goes to the project the change was made in, never to the one picked since.
+  // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
+  // built from the pins shown: while a change from another panel (the Board) is out, it waits (DASH_APP.control).
   function run(steps, what, done, undo, to) {
-    if (S.busy) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
+    // Refused, its Wait keeps the Undo that line had, as nothing was undone.
+    if (S.busy || (steps.some((x) => x[0] === 'order') && window.DASH_APP.control.out)) return wait();
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = S.from, tell = (text, u) => say(text, u, where);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
@@ -276,7 +289,7 @@
     const rule = where === ONB ? OB.rule : null;
     if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     OB.out = rule;
-    S.busy = true; S.refused = null; draw();
+    S.busy = true; S.refused = null; window.DASH_APP.control.sending(1); draw();
     tell('Sending…');
     const repo = to || S.d.repo;
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
@@ -345,10 +358,11 @@
         }
         // The host's record, else the guess: it stands until a snapshot begun at or after the answer (render).
         if (res.rec || guess) put(Object.assign(res.rec ? { ctl: res.rec } : {}, { ctlAt: res.rec ? res.at : null }));
+        if (res.rec) window.DASH_APP.control.answered(hear, repo, res.rec, res.at);
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
     };
-    const free = (ok) => { S.busy = false; OB.out = null; draw(); return ok; };
+    const free = (ok) => { S.busy = false; OB.out = null; window.DASH_APP.control.sending(-1); draw(); return ok; };
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);

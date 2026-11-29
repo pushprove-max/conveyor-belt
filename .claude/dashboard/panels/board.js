@@ -182,25 +182,35 @@
   // the tab's panels has its own (in Board, over the columns): the line shows in the panel the action came from (where,
   // by default S.from: the panel last clicked, typed or dropped in), so a panel folded away never holds what another
   // panel's action said, and the other panels' lines are emptied.
+  // S.said: the Undo the line shows and its panel, which a refused change keeps (wait).
   function say(text, undo, where = S.from) {
+    S.said = { undo: undo || null, where };
     S.at.forEach(({ el }, id) => {
       const n = el.querySelector('.board-note');
       if (n) n.replaceChildren(...(id !== where ? [] : [undo ? S.ctx.undoLine(text, undo) : text]));
     });
   }
+  // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
+  const wait = () => {
+    const u = S.said && S.said.where === S.from ? S.said.undo : null;
+    say('Wait: the build machine did not answer the last change yet.', u);
+    return Promise.resolve(false);
+  };
   // A panel's line, empty until an action there says something.
   const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time: while an
   // action is out, the board's controls are off and no other is sent, so a second click cannot resend what the first
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
   // it is called with the project this change went to, and sends to that one even after another project is picked.
+  // A whole order is built from the pins shown: while a change from another panel (Rules) is out, it waits, as that
+  // answer can move a pin (DASH_APP.control).
   function send(action, args, done, repo, undo) {
-    if (S.busy) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
+    if (S.busy || (action === 'order' && window.DASH_APP.control.out)) return wait();
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = S.from, tell = (text, u) => say(text, u, where);
-    S.busy = true; draw();
+    S.busy = true; window.DASH_APP.control.sending(1); draw();
     tell('Sending…');
-    const free = (ok) => { S.busy = false; draw(); return ok; };
+    const free = (ok) => { S.busy = false; window.DASH_APP.control.sending(-1); draw(); return ok; };
     // Every action names the project it is for: the one on screen when it was asked for, or the card's own (Needs
     // you). An answer that comes after another project was picked is that project's record: it is not shown.
     const to = repo || S.d.repo;
@@ -213,13 +223,10 @@
       // When the page's host had the answer (X-Answered-At: its clock, in whole seconds rounded up). A snapshot the
       // collector began at or after it read the record, and the issues, after this change.
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-      if (here && rec && typeof rec === 'object' && typeof rec.mode === 'string') {
-        // Each card this answer moves into or out of Held came to its column then; the others keep their time.
-        const inHeld = () => new Set(issues(lanes().held).map((x) => x.issue));
-        const was = inHeld();
-        S.ctl = rec; S.ctlAt = Number.isFinite(at) && at > 0 ? at * 1000 : null;
-        const now = inHeld(), when = S.ctlAt ? new Date(S.ctlAt).toISOString() : null;
-        new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) S.moved.set(n, when); });
+      if (rec && typeof rec === 'object' && typeof rec.mode === 'string') {
+        const ms = Number.isFinite(at) && at > 0 ? at * 1000 : null;
+        if (here) heard(rec, ms);
+        window.DASH_APP.control.answered(hear, to, rec, ms);
       }
       // The build machine's own reply is shown only when the action failed.
       tell('Done. The Board shows it in about a minute.', here && undo ? () => undo(to) : null);
@@ -227,6 +234,20 @@
       return true;
     })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
   }
+
+  // The record a control answer brought (ms: when the host had it, or null) stands as the one in force here, as long
+  // as the Board's own answer does (render). Each card it moves into or out of Held came to its column then; the
+  // others keep their time.
+  function heard(rec, ms) {
+    const inHeld = () => new Set(issues(lanes().held).map((x) => x.issue));
+    const was = inHeld();
+    S.ctl = rec; S.ctlAt = ms;
+    const now = inHeld(), when = S.ctlAt ? new Date(S.ctlAt).toISOString() : null;
+    new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) S.moved.set(n, when); });
+  }
+  // One the Rules panel was answered with, for the project shown, is drawn as the Board's own.
+  const hear = (repo, rec, ms) => { if (S.d && repo === S.d.repo) { heard(rec, ms); draw(); } };
+  window.DASH_APP.control.hear(hear);
 
   // ---- moving cards between Held and Queue ----
   // Hold and Queue undo each other.
