@@ -641,6 +641,28 @@ healsexpiry() {
       && { [ ! -s "$f.drop" ] || cat "$f.drop" >> "$HEALSDROPPED"; } && { cmp -s "$f" "$f.new" || mv -f "$f.new" "$f"; }
     rc=$?; rm -f "$f.new" "$f.drop"; exit $rc ) 9>>"$f.lock"
 }
+# Once: each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh)
+# and whose effect is self-heals, as such a parked finding was written before capheals() and followups() wrote it as
+# harm, gets effect harm; no other entry changes. Under the list's lock, as healsadd() takes it; a turn that finds the
+# lock held changes nothing and tries at the next. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
+# leaves the fix to run again at the next turn, and the fix then finds none it already marked. It does not run while
+# <old cards> is not 0: the cards the loop adopted from the loop before it (took, run(), lib/run.sh) run the code they
+# started on, which can write a parked finding as self-heals after the fix ran. turnask() (lib/run.sh) calls it at each
+# turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
+healsparked() { # <old cards>
+  local f=$SELFHEALS
+  [[ ${1:-} =~ ^[0-9]+$ ]] || { echo "conveyor: healsparked was given '${1:-}', not a count of adopted cards" >&2; return 2; }
+  [ ! -e "$HEALSPARKED" ] && [ "$1" = 0 ] || return 0
+  ( flock -n 9 || exit 0
+    [ ! -e "$HEALSPARKED" ] || exit 0
+    q='def parked: type == "object" and .batched == null and (.why == $a or .why == $b) and .effect == "self-heals";'
+    n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$FUCAP" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
+    [ "$n" = 0 ] || { jq -c --arg a "$FUCAP" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
+      || { rm -f "$f.new"; exit 1; }
+    : > "$HEALSPARKED" || exit 1
+    echo "conveyor: marked $n parked findings on the self-heals list as harm" >&2 ) 9>>"$f.lock" \
+    || { echo "conveyor: the self-heals list could not be checked for parked findings to mark as harm" >&2; return 1; }
+}
 healsonce() {
   [ ! -s "$HEALSSORT" ] || return 0
   { [ -n "${sorter:-}" ] && jobs -rp | grep -qx "$sorter"; } || [ $((SECONDS - HEALSTRIED)) -lt 60 ] \

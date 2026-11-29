@@ -159,13 +159,17 @@ SAYS=${STATE%/*}/loop.json
 # declineddismiss()).
 DECLINED=${STATE%/*}/declined.jsonl
 # The self-heals list: every finding the judge sorted as self-heals, cleanup or already guarded that is not built on
-# its own (healsadd(), lib/followups.sh), one line each: {id, time, card (the card it came from, or #<issue> for an
-# issue with no card named), issue, repo, area (the area label, or null), finding, why (the judge's reason), effect
-# (its kind: self-heals, cleanup or already guarded), from: review or sort}, and batched (the issue number or card id of
+# its own, and each harm finding parked there by FUCAP or FULOW (healsadd(), lib/followups.sh), one line each: {id,
+# time, card (the card it came from, or #<issue> for an issue with no card named), issue, repo, area (the area label,
+# or null), finding, why (the judge's reason, or FUCAP or FULOW), effect (its kind: self-heals, cleanup, already
+# guarded or harm), from: review or sort}, and batched (the issue number or card id of
 # the batch card filed for it: healsbatch(), lib/heals.sh), and seen (when the finding was last seen again, healsadd())
 # and sightings (how many times it was seen again, healsagain(), lib/healslist.sh).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 SELFHEALS=${STATE%/*}/selfheals.jsonl
+# Its mark, an empty file: the one-time fix that marks the list's parked findings as harm ran (healsparked(), lib/heals.sh).
+# shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
+HEALSPARKED=${STATE%/*}/selfheals.parked
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. Kept, not erased: the same

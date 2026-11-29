@@ -442,6 +442,7 @@ t_privfixthenp1() {
 # finding went to the declined list, where nothing builds it; it goes on the self-heals list instead.
 # Its last NO-GO is a P2 back after its one fix round (afterreview(): the last review, as a third NO-GO is), in two
 # reviews; card() puts the findings of a card at the cap (isfu) on the self-heals list with capheals(), as called here.
+# Bug it catches too: the parked finding was written as self-heals, so the list hid a harm finding no judge sorted.
 t_deep() {
   setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 2"')]"
   # The second review names a.txt:12, where the fix's one appended line moves a.txt:11 (donewhen.sh rounded()), so it is the same
@@ -452,7 +453,7 @@ t_deep() {
     '[ -z "$isfu" ] || leftovers "$wt.review" | capheals c7 7 "$ISSUE"'
   [ "$AFTER" = '{"res":"NO-GO","after":"last","last":"1","stop":"repeat","hard":"","last0":"","isfu":"1","priv":"","why":""}' ] \
     || fail "a depth-2 card's last review did not land with its findings listed, not filed: $AFTER"
-  [ "$(jq -c '[.issue, .finding, .effect, .why]' "$ST/selfheals.jsonl")" = '[7,"[P2] a.txt:12 wrong word","self-heals","its issue is a follow-up at the depth cap of 2, so no deeper follow-up is filed"]' ] \
+  [ "$(jq -c '[.issue, .finding, .effect, .why]' "$ST/selfheals.jsonl")" = '[7,"[P2] a.txt:12 wrong word","harm","its issue is a follow-up at the depth cap of 2, so no deeper follow-up is filed"]' ] \
     && [ ! -e "$ST/declined.jsonl" ] || fail "the depth-2 card's leftover finding is not on the self-heals list once, with why, and off the declined list: $(cat "$ST/selfheals.jsonl" "$ST/declined.jsonl" 2>&1)"
 }
 

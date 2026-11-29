@@ -604,7 +604,8 @@ whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
   instead, unless it names one of the pack's `pipelineFiles` and the card is below the follow-up depth cap (Declined
-  findings and follow-ups, below). At the cap, each finding goes to the self-heals list.
+  findings and follow-ups, below). At the cap, each finding goes to the self-heals list. Such a finding keeps the
+  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, except on a line that the card changed (below). No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
