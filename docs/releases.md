@@ -276,7 +276,9 @@ fix card that was closed with no landed card stops this. Then run step 4 again y
 While `release-prep` or `release` runs, also while it makes the coverage map, the loop starts no new card, except the
 fix card for a red `main`. This is also true between `release-prep` and `release` when `release-run` runs the two.
 While a failed run has a fix card or fix issue that is open, the loop starts only the cards below. A fix issue that
-the control record holds, such as one that someone outside the project opened, does not turn this limit on.
+the control record holds, such as one that someone outside the project opened, does not turn this limit on. When each
+fix card of the failed run has landed or closed, the loop starts only the fix card for a red `main`. This continues
+until the run starts again, or until you stop its wait with `conveyor.sh release-run stop`.
 
 While the limit is on, the loop starts only these cards:
 

@@ -206,7 +206,8 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # the follow-up label, that follow up one of them or depend on its card; and the GitHub sub-issues of an issue among
 # them, as upnext() never takes the parent itself), at any depth, after the main-red fix card, which it always takes.
 # Prints {issues, cards}: the issues and card ids pick may take (none while a run is under way, also between the
-# release-prep and the release of one `release-run`, while it holds the release hold);
+# release-prep and the release of one `release-run`, while it holds the release hold, and while a red one whose fixes
+# have all landed or closed waits to run again: until its record says restarted or waitStopped);
 # nothing while the limit is off: no release, a run that ended or was stopped (`release-run stop`), or a record that
 # does not read. Whether a fix is open is read now (relfixlist(), lib/fulltest.sh), from the open issues the pick was
 # given, the Tests page's cards and the card records: a fix filed since relfixes() last wrote the record's fixes holds
@@ -280,14 +281,20 @@ rellimit() { # <the open issues json, as the pick was given them>
             | (if .fixes | type == "array" then .fixes else [] end
               | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
             | (if $n != "" then [] else $is[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
-            | select(any($now[]; .state == "open" and (.issue | IN($held[]) | not))) | $old + $now
-            | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow' "$f") \
+            | if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $old + $now
+              | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
+            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and any($lines[]; .issue == $i))) then "wait" else empty end' "$f") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
-      [ -z "$set" ] || k=fix
+      # Each fix landed or closed, and the run neither started again (restarted, relfixes()) nor its wait stopped: the
+      # run is about to start again, so the limit stays on (issue 1846: the queue started between the two). Only a fix
+      # the loop built counts: a Tests page card, or an issue a card record names (the owner let it start), so an
+      # outsider's issue that says `Release fix: <version>` and closed before adopted() held it holds nothing.
+      case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
     fi
     case $k in
       run) set='{"issues": [], "cards": []}'; why="the release limit is on: $v is under way; pick takes only a main-red fix card until it ends" ;;
       held) set='{"issues": [], "cards": []}'; why="the release limit is on: a release run holds the release hold ($v $r, the next command not yet started); pick takes only a main-red fix card until it ends" ;;
+      wait) set='{"issues": [], "cards": []}'; why="the release limit is on: $v waits to run again after its fix cards; pick takes only a main-red fix card" ;;
       fix) why="the release limit is on: $v waits on its fix cards; pick takes only them, their review follow-ups and a main-red fix card" ;;
       *) why="the release limit is off: $v ${r:-ended}; pick takes the queue in its order" ;;
     esac
