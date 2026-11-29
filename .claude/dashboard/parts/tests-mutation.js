@@ -313,9 +313,12 @@
   // The action a row's box shows: the one started here until the snapshot lists it, else the file's newest.
   // A debugger shows in the file's Debug run box (parts/tests-debug.js), not here.
   const rowAction = (file) => S.started.get(dk(file)) || actions().find((a) => a.file === file && a.action !== 'debug') || null;
+  // A text as quoted lines ('> '), so that no fence or heading in it, or in a part of it cut from its end (a closing
+  // fence with its opener cut off), opens a block or ends a section: the Done-when section after it is read (issueform.sh).
+  const quoted = (text) => text.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
   // An Optimize issue's draft: the title the engine knows it by (OPTIMIZE, lib/speedproof.sh), the measured numbers, and
   // a judge's verdict (the one given, else the file's newest kept) with as much of the end of its text as the body
-  // holds. Each line is printable (the server refuses a body with a tab or another control character in a line).
+  // holds, quoted. Each line is printable (the server refuses a body with a tab or another control character in a line).
   function draftIssue(f, given) {
     const file = f.file, v = given || verdictOf(file), runs = list(f.runs).filter(obj), last = obj(f.lastRun) || {};
     const lines = ['Optimize this test file: speed it up, split it, merge it into another test file, or delete it. Keep what it tests.', '', 'What the Board measured:',
@@ -324,11 +327,15 @@
       `- Clock / CPU in its last run: ${num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`}`,
       `- Runs on record: ${num(f.timedRuns) || 0}. Test steps that failed in it: ${num(f.failedSteps) || 0}. Flaky entries: ${num(f.flaky) || 0}.`,
       `- Last runs, newest first: ${runs.map((r) => `${one(r.cpu)} CPU s (${runBy(r)})`).join(', ') || 'none'}`];
+    // The '## Done when' section the engine's GitHub write asks of every issue it files (issueform.sh), last, with room
+    // kept for it: the parts before it are cut to fit. It sets no run count and no time target.
+    const done = ['', '## Done when', '- The test file is sped up, split, merged into another or deleted, and what it tested is still tested.'];
+    const used = () => lines.concat(done).join('\n').length;
     // A list of items under its heading: as many as the body holds with room for a line that counts the rest.
     const add = (head, items, said) => {
       if (!items.length) return;
       lines.push('', head);
-      const at = items.findIndex((x) => { const l = `- ${said(x)}`.replace(/\p{C}/gu, ' '); if (lines.join('\n').length + l.length + 40 > BODY_MAX) return true; lines.push(l); return false; });
+      const at = items.findIndex((x) => { const l = `- ${said(x)}`.replace(/\p{C}/gu, ' '); if (used() + l.length + 40 > BODY_MAX) return true; lines.push(l); return false; });
       if (at >= 0) lines.push(`- and ${items.length - at} more`);
     };
     // Its hollow cases, and the mutants its tests did not catch (#79), so the card fixes them too.
@@ -337,14 +344,14 @@
     if (v) {
       lines.push('', `The judge's verdict (${v.end || v.start}, ${v.cli} · ${v.model} · ${v.effort}): ${v.verdict}.`);
       const text = (S.texts.get(v.id) || '').split('\n').map((l) => l.replace(/[\p{C}\p{Z}]/gu, ' ').trimEnd()).join('\n').trim();
-      const room = BODY_MAX - lines.join('\n').length - 40, chars = Array.from(text);
-      if (text && room > 0) lines.push('', 'The end of its text:', chars.length > room ? `…${chars.slice(-room).join('')}` : text);
+      const room = BODY_MAX - used() - 40, chars = Array.from(quoted(text));
+      if (text && room > 0) lines.push('', 'The end of its text:', chars.length > room ? `…${chars.slice(-room).join('')}` : chars.join(''));
     }
-    return { kind: 'issue', repo: S.d.repo, file, title: `Optimize the test file ${file}`, body: lines.join('\n'), verdict: v ? v.verdict : null };
+    return { kind: 'issue', repo: S.d.repo, file, title: `Optimize the test file ${file}`, body: lines.concat(done).join('\n'), verdict: v ? v.verdict : null };
   }
   // A Fix failures issue's draft (#188): the title the engine knows it by (FIXFAILS, lib/speedproof.sh), what to do, its
   // failures that no card's change caused (flaky or main) with their failing cases, the cause lines of a judge (the one
-  // given, else the file's newest with a verdict), the end of each failure's output as far as the body holds, and the
+  // given, else the file's newest with a verdict), the end of each failure's output as far as the body holds (quoted), and the
   // Done-when that the card's check (speedproof.sh steadyproof()) holds it to. Each line is printable, as in draftIssue().
   function draftFix(f, given) {
     const file = f.file, v = given || verdictOf(file), xs = fixable(f), line = (l) => l.replace(/\p{C}/gu, ' ').trimEnd();
@@ -371,7 +378,7 @@
     const tails = [];
     let room = BODY_MAX - head.concat(done).join('\n').length - 40;
     for (const x of xs.filter((y) => typeof y.tail === 'string' && y.tail.trim())) {
-      const top = `The end of the output of card ${num(x.issue) ? `#${x.issue}` : x.card} (${x.time}):`, text = x.tail.split('\n').map(line).join('\n').trim();
+      const top = `The end of the output of card ${num(x.issue) ? `#${x.issue}` : x.card} (${x.time}):`, text = quoted(x.tail.split('\n').map(line).join('\n').trim());
       const need = top.length + text.length + 2;
       if (room < top.length + 40) break;
       if (need <= room) { tails.push('', top, text); room -= need; continue; }

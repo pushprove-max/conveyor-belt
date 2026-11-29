@@ -5,6 +5,8 @@
 // dashboard-view.helpers.mjs (TA.snap(): the three files of TESTS, with the Tests model and the actions).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { boot, deliver, settle, act, cases, iso, T0, P, TA } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -19,6 +21,8 @@ const JUDGED = '**What it tests**\nIt checks the merge of two cards.\n\n1. The f
   + '2. The second case <script>window.ran = 1</script> waits.\n\n- one\n- two\n\nVERDICT: delete\n';
 const judged = (verdict, text = JUDGED) => rec({ state: 'done', end: iso(Date.now()), verdict, text });
 const show = (d) => { const w = boot({ tab: 'tests' }); deliver(w, d); return w; };
+// The engine's own check of an issue's form (issueform(), conveyor/lib/issueform.sh), as gh_write reads the body.
+const issueform = (body) => spawnSync('bash', ['-c', '. "$1" && issueform "$2"', '_', fileURLToPath(new URL('../../../conveyor/lib/issueform.sh', import.meta.url)), body], { encoding: 'utf8' });
 
 // Bug it guards (D1): a judge's result shown as raw markdown in a monospace box, `**` and backticks as typed; or a
 // formatter that set HTML from the text, so a <script> in it became an element. Copy still copies the raw text.
@@ -54,6 +58,22 @@ test('Tests results: a delete verdict shows "Verdict: delete" and Optimize with 
   assert.equal(act(opened(w, MERGE), 'issue-title').value, `Optimize the test file ${MERGE}`);
   assert.match(body, /The judge's verdict \(.+\): delete\./);
   assert.ok(body.includes('It checks the merge of two cards.') && body.includes('VERDICT: delete'), body);
+  // Bug it guards: the draft had no Done-when section, so File the issue unedited was refused by gh_write. The engine's
+  // own check reads the body, as gh_write does.
+  const form = issueform(body);
+  assert.equal(form.status, 0, `issueform refused the Optimize draft: ${form.stdout}${form.stderr}\n${body}`);
+});
+
+// Bug it guards: a judge's text with a code block longer than the body was cut from its end, so the draft kept the
+// block's closing fence and lost its opener: the fence left opened a block that hid the Done-when section after it.
+test('Tests results: Optimize with a verdict whose long code block is cut keeps a Done-when section issueform reads', () => {
+  const text = `What it tests\n\`\`\`\n${Array.from({ length: 60 }, (_, i) => `line ${i} ${'x'.repeat(70)}`).join('\n')}\n\`\`\`\nVERDICT: delete\n`;
+  const w = show(snap({ acts: [judged('delete', text)] }));
+  act(open(w, MERGE).querySelector('.tests-verdict'), 'optimize-verdict').click();
+  const body = act(opened(w, MERGE), 'issue-body').value;
+  assert.ok(body.includes('The end of its text:\n…') && !body.includes('What it tests'), `the text is cut from its end: ${body}`);
+  const form = issueform(body);
+  assert.equal(form.status, 0, `issueform refused the Optimize draft: ${form.stdout}${form.stderr}\n${body}`);
 });
 
 // Bug it guards (D2): a keep verdict, which asks for no change, offered to file an Optimize issue.

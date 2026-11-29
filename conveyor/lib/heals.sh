@@ -108,16 +108,21 @@ healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <t
     title=${name:-"$kind: $k finding$([ "$k" = 1 ] || echo s) of ${a:-no area}"}
     # The type label only for a batch with a self-heals entry (above); an entry with no effect was written as self-heals.
     t=''; [ "$lf" = "$DOCSDRIFT" ] || ! jq -e 'any(.[]; (.effect // "self-heals") == "self-heals")' <<<"$es" >/dev/null || t=$TYPE
+    # The Done-when bullet (gh_write files no issue without one, lib/issueform.sh) asks only what the batch's kind asks.
+    local dw='- The fault each self-heals finding above names cannot come back, and a test shows it.'
     if [ "$lf" = "$DOCSDRIFT" ]; then
+      dw='- Each finding above that still holds is fixed: the docs say what the code does.'
       body="Conveyor's docs list holds the findings below, of ${a:-no area}. The judge sorted each as docs drift: a guide or README omits or misdescribes what the code does correctly. Make the docs match what users see, in this card. Check each one against main first: fix one that still holds; name in the reply one that is already fixed or no longer true, and why. Change no code."
     else
       body="Conveyor's self-heals list holds the findings below, of ${a:-no area}. The judge sorted each by what its failure does, its kind under it: self-heals (its failure heals itself: a card waits longer, a step runs again, text the next poll corrects, extra work with no wrong result), cleanup (its fix changes no behaviour) or already guarded (another check, which its reason names as file:line, already stops the bad outcome). Fix them together in this card. Check each one against main first: fix one that still holds, a self-heals one with a test that fails without the fix; name in the reply one that is already fixed or no longer true, and why. For an already-guarded one, check first that the check its reason names still stops the outcome: when it no longer does, the finding is harm, so fix it here with a test that fails without the fix."
       # The Cleanup: line (a change to what the code does is a finding: REVIEWER, lib/prompts.sh) only when every entry is
       # cleanup: an already-guarded entry whose guard no longer holds asks for such a change.
       ! jq -e 'all(.[]; .effect == "cleanup")' <<<"$es" >/dev/null \
-        || body+=$'\nCleanup: each finding here is cleanup, so no test has to fail on main for it. The change must keep what the code does: the review judges that it does.'
+        || { body+=$'\nCleanup: each finding here is cleanup, so no test has to fail on main for it. The change must keep what the code does: the review judges that it does.'
+          dw='- Each finding above that still holds is fixed, and the code does what it did before.'; }
     fi
     body+=$'\n\n## Findings\n'$(jq -r 'map("- \(.finding)\n  - Kind: \(.effect // "self-heals"). From: card \(.card), issue #\(.issue). The judge: \(.why) (list entry \(.id))") | join("\n")' <<<"$es")
+    body+=$'\n\n## Done when\n'"$dw"
     if [ -z "$lvl" ]; then prio=$(jq -r '.[-1] // empty' <<<"$PRIOS")
     else prio=$(jq -r --argjson i "$lvl" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] // "" end' <<<"$PRIOS"); fi
     # Its area label: the area's, else (a batch of no area) that of the file its first finding names, else the map's other (lib/areas.sh).
@@ -226,6 +231,9 @@ healsharm() { # <id>...
         || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
       [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
       [ -z "$cost" ] || body+=$'\nCost to every card: not assessed'
+      # Its Done-when item (gh_write files no issue without one): a cleanup entry (no type label, above) has no fault to test.
+      if [ -n "$t" ]; then body+=$'\n\n## Done when\n- The fault this self-heal mended cannot come back, and a test shows it.'
+      else body+=$'\n\n## Done when\n- The finding no longer holds, and the code does what it did before.'; fi
       if [ "$noissue" = 1 ]; then
         num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "Self-heals moved up to harm" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
       else

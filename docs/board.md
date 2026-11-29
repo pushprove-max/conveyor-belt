@@ -329,7 +329,8 @@ is.
   pane goes away.
 - To file a note, click **File on GitHub** in its row. A preview opens below the note. The title is the first clause
   of the note. A note made only of an unchecked cause takes its title from the first clause of the cause. The body holds
-  the note, the plugin version, the engine commit and the system. The cause, when the note has one, is the last line of
+  the note, the plugin version, the engine commit and the system, then a "## Done when" section with one bullet. Keep
+  that section when you change the body: Conveyor files no issue without it. The cause, when the note has one, is the last line of
   the note in the body, as "Cause (not checked):". The card name names your project, so the body shows it as `<card>`.
   You can change the
   title and the body. Nothing is filed until you click **File the issue**. The issue goes to the repository that
@@ -1101,7 +1102,7 @@ as several rows, for example one case as "failed on main too" and another as "ca
 
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
 main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
-<file>". The issue lists the failing cases, their kinds and the end of their output, and the causes that Judge found.
+<file>". The issue lists the failing cases, their kinds and the end of their output (as a quote), and the causes that Judge found.
 It asks a card to make the file pass every time and keep what it tests. Its Done-when asks that the failing cases
 pass in 10 runs in a row of the file alone on a test slot, and in a run with the other files of the suite. Before
 the card goes to review, Conveyor runs the file alone 10 times in a row with the change. When one run fails, the card
@@ -1214,7 +1215,9 @@ one scrolls inside its tab.
 Judge (Judge this test) and Run (Run this file now) start at once.
 Optimize shows the issue first, with the title "Optimize the test file <file>", the file's numbers, its hollow cases,
 its surviving mutants (so that the card adds the assertions that catch them) and the newest verdict of Judge, with
-the end of its text. Edit it, then click "File this issue". Cancel files nothing. More holds Explain the slowdown,
+the end of its text as a quote. It ends with a "## Done when" section with no run count and no time target: the file is sped up,
+split, merged into another or deleted, and what it tested is still tested. Keep that section when you edit: Conveyor files no
+issue without it. Edit it, then click "File this issue". Cancel files nothing. More holds Explain the slowdown,
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
@@ -1281,7 +1284,9 @@ before its text. The box compares again each minute while it shows.
 When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does
 not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the report has no <heading>". Stop stops one
 debugger, and Stop all stops all of them. Full report shows the whole report and the diff. File this fix files an
-issue with the title "Fix <case> in <file>" and the Cause, Evidence, Fault, Runs and diff of the report. The list
+issue with the title "Fix <case> in <file>". Its body starts with a "## Done when" section: the case fails no more
+for the cause found, and a test forces that cause. Under the heading "## The debug report" come the Cause, Evidence,
+Fault, Runs and diff of the report. The list
 under the reports shows the earlier debug runs of the file. Click one to show it.
 
 The Timeline lists each Optimize issue filed for the file, each older "Speed up the test file" issue, and each card

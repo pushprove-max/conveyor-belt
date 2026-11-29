@@ -198,7 +198,7 @@ t_leftover() {
     || fail "follow-ups filed: $(cat "$STUB/filed")"
   [ "$(jq -rs --arg c c1-7 '.[:1] | map(select((.body | contains("#7")) and (.body | contains($c)) and (.body | test("(^|\n)Follow-up depth: 1(\n|$)")))) | length' "$STUB/filed")" = 1 ] \
     && jq -rs '.[0].body' "$STUB/filed" | grep -qx 'Where: b.txt:22' || fail "a follow-up's body lacks the parent, the card, the file:line or the depth line: $(cat "$STUB/filed")"
-  [ "$(jq -rs --arg c c2-100101 '.[1:] | map(select((.body | contains("Follow-up to #100101 (Conveyor card \($c))")) and (.body | test("(^|\n)Follow-up depth: 2$")) and (.body | [scan("(?:^|\n)Finding: ")] | length == 2))) | length' "$STUB/filed")" = 1 ] \
+  [ "$(jq -rs --arg c c2-100101 '.[1:] | map(select((.body | contains("Follow-up to #100101 (Conveyor card \($c))")) and (.body | test("(^|\n)Follow-up depth: 2(\n|$)")) and (.body | [scan("(?:^|\n)Finding: ")] | length == 2))) | length' "$STUB/filed")" = 1 ] \
     || fail "a depth-1 follow-up's follow-up does not name its parent, hold its two findings, or carry depth 2: $(tail -n 1 "$STUB/filed")"
   [ ! -e "$ST/declined.jsonl" ] || fail "a follow-up's card declined a finding: $(cat "$ST/declined.jsonl")"
 }

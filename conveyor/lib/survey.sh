@@ -60,7 +60,7 @@ surveybody() { # <survey hour> [first]
 2. Rewrite the project's slowest lists (the files its runners start first) from these times.
 3. Rewrite the project's survey report: a table of every test file, slowest first, with its clock seconds and CPU seconds.$step4
 
-Done when:
+## Done when
 - The survey report lists each test file's clock and CPU seconds, measured alone by this card$end.
 - The slowest lists and .conveyor/test-times.json are rewritten from the same times."
 }

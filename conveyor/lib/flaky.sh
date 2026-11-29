@@ -135,7 +135,7 @@ flakyfile() { # <case> <now>, under flaky()'s lock
     "The test case `\($c)` failed and then passed (when run again with nothing changed, or on the code of main, in a file the card did not change), from \($k) or more different sources within \($d) days. Until this issue is closed, card test steps are told to keep the case off: it runs only in the full test suite and the whole test on main.\n\nIts entries in the flaky-test record of Conveyor:\n"
     + ([counted
         | "- \(.time) \(.source)" + (if .issue != null then ", issue #\(.issue)" else "" end) + (if (.note // "") != "" then ": \(.note)" else "" end)] | join("\n"))
-    + "\n\nMake the test reliable, or remove it.\n\nDone when: the case passes alone and in the whole test."' <<<"$rec") || return 1
+    + "\n\nMake the test reliable, or remove it.\n\n## Done when\n- The case fails no more for the cause found, and a case forces that cause."' <<<"$rec") || return 1
   mapfile -t labels < <(flakylabels "$1")
   out=$(gh_write issue create --title "$title" "${labels[@]}" --body "$body" 2>&1); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
   [ -n "$n" ] || { echo "conveyor: flaky test $1: its issue could not be filed: $out" >&2; return 1; }
@@ -231,7 +231,8 @@ $(printf -- '- `%s`\n' "${new[@]}")
 $q
 Make each file pass in the pre-push hook on a busy machine, or remove it.
 
-Done when: each file passes in the pre-push hook and alone." 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
+## Done when
+- The case fails no more for the cause found, and a case forces that cause." 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
     if [ -n "$n" ]; then
       hold+=("$n"); iss+=("$n"); put=1
       rec=$(jq -c --argjson n "$n" --arg t "$now" '.filed = [.filed[] | select(IN(.case; $ARGS.positional[]) | not)] + [$ARGS.positional[] | {case: ., issue: $n, time: $t}]' --args "${new[@]}" <<<"$rec")

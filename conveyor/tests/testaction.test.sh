@@ -11,6 +11,8 @@
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # The helpers are named ta*: every case file is sourced into one shell, so a name another file uses would replace its.
+# The Done-when section every issue filed needs (issueform(), lib/issueform.sh): a body these cases give ends with it.
+TADW=$'\n\n## Done when\n- x'
 # The setup of a test-action case: main holds the test file tests/x.test.sh, and claude is a Tests session that keeps
 # its arguments ($STUB/ta-args) and prompt ($STUB/ta-prompt.<pid>), writes its first words, tries to file an issue
 # and to write a file of the repo it runs in (each try's exit status in $STUB/ta-tries), waits for $STUB/ta-go, then
@@ -274,7 +276,7 @@ t_taissue() {
   tasetup; local out
   # #1330 D2: the rule Tests page issues is on unless the owner turns it off, and on, the action files its issue (below).
   [ "$(loop control | jq -c .rules.testissues)" = true ] || fail "the rule Tests page issues is not on by default: $(loop control | jq -c .rules)"
-  out=$(loop testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s.") || fail "testissue failed: $out"
+  out=$(loop testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s.$TADW") || fail "testissue failed: $out"
   [ "$out" = https://github.com/o/r/issues/100101 ] || fail "testissue does not print the issue's address: $out"
   [ "$(jq -c '[.title, (.labels | map(.name))]' "$STUB/filed")" = '["Speed up tests/x.test.sh",["bug","P2"]]' ] || fail "the issue filed: $(cat "$STUB/filed")"
   [ "$(jq -c '[.event, .file, .issue]' "$ST/testactions/filed.jsonl")" = '["filed","tests/x.test.sh",100101]' ] || fail "the issue is not kept for the file: $(cat "$ST/testactions/filed.jsonl" 2>&1)"
@@ -288,12 +290,12 @@ t_taissue() {
 t_taissuefm() {
   tasetup; local out
   mkdir -p "$ST/foreman" && echo "fm-1 2026-11-20T00:00:00Z" > "$ST/foreman/session"
-  out=$(CLAUDE_CODE_SESSION_ID=fm-1 loop testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s." 2> "$STUB/ti.err") || fail "testissue failed: $out"
+  out=$(CLAUDE_CODE_SESSION_ID=fm-1 loop testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s.$TADW" 2> "$STUB/ti.err") || fail "testissue failed: $out"
   [ "$out" = https://github.com/o/r/issues/100101 ] || fail "testissue does not print the issue's address alone: $out"
   [ "$(loop control | jq -c .held)" = '[100101]' ] || fail "the issue the marked Foreman session filed is not held: $(loop control)"
   grep -q '#100101 is held, as it was filed for a Foreman session' "$STUB/ti.err" || fail "testissue did not say it held the issue: $(cat "$STUB/ti.err")"
   loop control release 100101 > /dev/null || fail "the release was refused"
-  CONVEYOR_FOREMAN=1 loop testissue tests/x.test.sh t b > /dev/null 2>&1 || fail "testissue with CONVEYOR_FOREMAN=1 failed"
+  CONVEYOR_FOREMAN=1 loop testissue tests/x.test.sh t "b$TADW" > /dev/null 2>&1 || fail "testissue with CONVEYOR_FOREMAN=1 failed"
   [ "$(loop control | jq -c .held)" = "[$(jq -s '.[-1].issue' "$ST/testactions/filed.jsonl")]" ] || fail "the issue filed with CONVEYOR_FOREMAN=1 is not held: $(loop control)"
 }
 # Bug this guards (#961): with New issues start in set to Held, an issue filed from the Tests page was queued and
@@ -301,7 +303,7 @@ t_taissuefm() {
 t_taissueheld() {
   tasetup
   loop control start held > /dev/null 2>&1 || fail "start held was refused"
-  loop testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s." > /dev/null 2> "$STUB/ti.err" || fail "testissue failed: $(cat "$STUB/ti.err")"
+  loop testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s.$TADW" > /dev/null 2> "$STUB/ti.err" || fail "testissue failed: $(cat "$STUB/ti.err")"
   [ "$(loop control | jq -c .held)" = '[100101]' ] || fail "the issue filed while new issues start held is not held: $(loop control)"
   grep -q '#100101 is held, as new issues start held' "$STUB/ti.err" || fail "testissue did not say it held the issue: $(cat "$STUB/ti.err")"
 }
@@ -535,7 +537,7 @@ t_taissuerace() {
   # A function stands in for `locked` to run the pick at the moment the hold is asked for; the real one does the rest.
   fx_in 'export CONVEYOR_FOREMAN=1; eval "$(declare -f locked | sed "1s/^locked/reallocked/")"
     locked() { if [ "$1 $2" = "control hold" ]; then reallocked pick "" "" "$(jq -cs "map(. + {authorAssociation: \"OWNER\"})" "$STUB/filed")" > "$STUB/between" 2>&1; fi; reallocked "$@"; }
-    testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s."'
+    testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s.$TADW"'
   [ "$RC" = 0 ] && [ -e "$STUB/between" ] || fail "testissue for a Foreman session did not file and reach the hold (exit $RC): $(cat "$T/$CASE/run.out")"
   [ ! -s "$STUB/between" ] || fail "a pick between the issue's filing and its hold took the Foreman's issue: $(cat "$STUB/between")"
   [ "$(loop control | jq -c .held)" = '[100101]' ] || fail "the Foreman's issue is not held: $(loop control)"
@@ -547,7 +549,7 @@ t_cardnewrace() {
   tasetup
   fx_in 'eval "$(declare -f locked | sed "1s/^locked/reallocked/")"
     locked() { if [ "$1 $2" = "control hold" ]; then reallocked pick "" "" "$(jq -cs "map(. + {authorAssociation: \"OWNER\"})" "$STUB/filed")" > "$STUB/between" 2>&1; fi; reallocked "$@"; }
-    cardnew "Add a Rules row" "$(printf "Make it so.\n## Cause\nNo row exists.")"'
+    cardnew "Add a Rules row" "$(printf "Make it so.\n## Cause\nNo row exists.\n\n## Done when\n- x")"'
   [ "$RC" = 0 ] && [ -e "$STUB/between" ] || fail "card 'Add a Rules row' did not file and reach the hold (exit $RC): $(cat "$T/$CASE/run.out")"
   [ ! -s "$STUB/between" ] || fail "a pick between the filing of card 'Add a Rules row' and its hold took it: $(cat "$STUB/between")"
   [ "$(loop control | jq -c .held)" = '[100101]' ] || fail "the issue of card 'Add a Rules row' is not held: $(loop control)"
@@ -559,14 +561,14 @@ t_cardnewrace() {
 t_cardghstop() {
   tasetup
   echo 'exit 124' > "$STUB/create-cmd" # stands for gh_write()'s timeout, which ends gh with 124
-  fx_in 'cardnew "Add a Rules row" "$(printf "Make it so.\n## Cause\nNo row exists.")"'
+  fx_in 'cardnew "Add a Rules row" "$(printf "Make it so.\n## Cause\nNo row exists.\n\n## Done when\n- x")"'
   [ "$RC" = 1 ] && grep -qF 'look for it in GitHub before you file it again' "$T/$CASE/run.out" \
     || fail "card 'Add a Rules row' with gh stopped at its limit does not say the issue may be filed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 t_taissueghstop() {
   tasetup
   echo 'exit 124' > "$STUB/create-cmd" # stands for gh_write()'s timeout, which ends gh with 124
-  fx_in 'testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s."'
+  fx_in 'testissue tests/x.test.sh "Speed up tests/x.test.sh" "Measured: 12 CPU s.$TADW"'
   [ "$RC" = 1 ] && grep -qF 'look for it in GitHub before you file it again' "$T/$CASE/run.out" \
     || fail "testissue tests/x.test.sh with gh stopped at its limit does not say the issue may be filed (exit $RC): $(cat "$T/$CASE/run.out")"
 }

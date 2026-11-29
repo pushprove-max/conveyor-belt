@@ -4,16 +4,18 @@
 // previews an issue that asks a card to make the file succeed reliably. Shared setup: dashboard-view.helpers.mjs (TA.snap():
 // the three files of TESTS with the Tests model; fail(): one failed test step).
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { boot, deliver, next, settle, act, cases, iso, P, TA, fail, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, rec, snap, tp, rowOf, opened, open } = TA;
 const TAIL = 'ok one\nnot ok mergeclean: the lock file was left by another case';
 // merge.test.sh failed on main once and flaked once, and caught one card change; x.test.mjs caught three card changes
-// and nothing else. The acts given are the actions of the snapshot.
-function show(acts = []) {
+// and nothing else. The acts given are the actions of the snapshot; tail is the output end of its main failure.
+function show(acts = [], tail = TAIL) {
   const d = snap({ acts }), files = d.panels.tests.data.tests.files, of = (f) => files.find((x) => x.file === f);
-  of(MERGE).failures = [fail(509, 1, 'main', ['mergeclean'], TAIL), fail(451, 2, 'card', ['mergeorder']), fail(435, 3, 'flaky', ['mergeclean', 'mergewait'])];
+  of(MERGE).failures = [fail(509, 1, 'main', ['mergeclean'], tail), fail(451, 2, 'card', ['mergeorder']), fail(435, 3, 'flaky', ['mergeclean', 'mergewait'])];
   of(X).failures = [fail(601, 1, 'card', ['one']), fail(602, 2, 'card', ['two']), fail(603, 3, 'card', ['one'])];
   of(X).failedSteps = 3;
   const w = boot({ tab: 'tests' });
@@ -70,6 +72,18 @@ test('Tests failures: a failure with no verdict on record counts for Fails often
   assert.equal(act(more, 'fix-failures'), null);
 });
 
+// Bug it guards: an output end longer than the body was cut from its end, so the draft kept a code block's closing
+// fence and lost its opener: the fence left opened a block that hid the Done-when section, and gh_write refused the
+// issue. The engine's own check (issueform(), conveyor/lib/issueform.sh) reads the body, as gh_write does.
+test('Tests failures: Fix failures with a long fenced output end keeps a Done-when section issueform reads', () => {
+  const w = show([], `\`\`\`\n${Array.from({ length: 60 }, (_, i) => `not ok ${i} ${'x'.repeat(70)}`).join('\n')}\n\`\`\``);
+  act(open(w, MERGE), 'fix-failures').click();
+  const body = act(opened(w, MERGE), 'issue-body').value;
+  assert.match(body, /The end of the output of card #509 \(.+\):\n…/, `the output end is cut: ${body}`);
+  const form = spawnSync('bash', ['-c', '. "$1" && issueform "$2"', '_', fileURLToPath(new URL('../../../conveyor/lib/issueform.sh', import.meta.url)), body], { encoding: 'utf8' });
+  assert.equal(form.status, 0, `issueform refused the Fix failures draft: ${form.stdout}${form.stderr}\n${body}`);
+});
+
 // Bug it guards (#188): "Fails often" had no means to resolve it. Fix failures opens the issue preview with the failing
 // cases, their kinds and output ends, the judge's causes and the Done-when the card's check holds; filing it posts one
 // test-issue with the title the engine knows. A file whose every failure is a card's has no Fix failures.
@@ -87,7 +101,7 @@ test('Tests failures: Fix failures previews the issue with cases, kinds, output,
   assert.match(body, /- .+, card #509: failed on main too\. Failing cases: mergeclean\.\n- .+, card #435: flaky\. Failing cases: mergeclean, mergewait\./);
   assert.doesNotMatch(body, /#451|mergeorder/, 'the failure a card caused is not one to fix');
   assert.match(body, /The causes the judge named:\n- CAUSE: mergeclean \| shared state \| two cases write the same lock file/);
-  assert.match(body, /\nThe end of the output of card #509 \(.+\):\nok one\nnot ok mergeclean: the lock file was left by another case\n/);
+  assert.match(body, /\nThe end of the output of card #509 \(.+\):\n> ok one\n> not ok mergeclean: the lock file was left by another case\n/);
   // Bug it guards (issue 1430): the section was plain "Done when:", and the engine's Done-when check (donewhen.sh sect())
   // reads only a "#" or "##" Done when heading, so a card built from the issue had no item checked.
   assert.match(body, /^#{1,2}\s+Done when\s*$/m, 'the heading donewhen.sh reads');

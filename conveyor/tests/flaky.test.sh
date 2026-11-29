@@ -142,8 +142,7 @@ t_flakyfile() {
   b=$(jq -r .body "$STUB/filed")
   for s in one:first two:second three:third; do grep -q "^- .* ${s%%:*}: ${s#*:}$" <<<"$b" || fail "the body does not list the entry of $s: $b"; done
   ! grep -q '^- .* \(week\|old\):' <<<"$b" || fail "the body lists an entry older than seven days: $b"
-  grep -q 'Make the test reliable, or remove it\.' <<<"$b" && grep -qx 'Done when: the case passes alone and in the whole test\.' <<<"$b" \
-    || fail "the body does not ask for the test to be made reliable or removed, with its Done when: $b"
+  grep -q 'Make the test reliable, or remove it\.' <<<"$b" || fail "the body does not ask for the test to be made reliable or removed: $b"
   ! grep -q 'Follow-up to' <<<"$b" || fail "the issue reads as a review follow-up: $b"
   # The body says what the record now does to card runs (flakyoff()), not that the case must still pass on them.
   grep -q 'card test steps are told to keep the case off' <<<"$b" && ! grep -q 'still has to pass' <<<"$b" \
@@ -176,7 +175,7 @@ t_flakyclosed() {
   flakyat $((3 * hour)) "$k" five "fifth" > /dev/null && loop flaky add "$k" six "sixth" > /dev/null || fail "flaky add failed"
   [ "$(flakyfiled)" = 2 ] || fail "three sources after the close did not file one issue: $(cat "$STUB/filed")"
   b=$(jq -rs '.[-1].body' "$STUB/filed")
-  [ "$(grep -c '^- ' <<<"$b")" = 3 ] && for s in four:fourth five:fifth six:sixth; do grep -q "^- .* ${s%%:*}: ${s#*:}$" <<<"$b" || fail "the new issue does not list the entry of $s: $b"; done \
+  [ "$(grep -c '^- [0-9]' <<<"$b")" = 3 ] && for s in four:fourth five:fifth six:sixth; do grep -q "^- .* ${s%%:*}: ${s#*:}$" <<<"$b" || fail "the new issue does not list the entry of $s: $b"; done \
     || fail "the new issue does not list exactly the three entries after the close: $b"
 }
 

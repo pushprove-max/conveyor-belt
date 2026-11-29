@@ -209,6 +209,9 @@ t_healsdocssheet() {
     && ! jq -r .body "$STUB/filed" | grep -qF 'list entry d00000000d1' \
     && [ "$(jq -rs 'map("\(.id)=\(.batched)") | join(" ")' "$ST/docsdrift.jsonl")" = 'd00000000d1=null d00000000d2=100101' ] \
     || fail "heals docs area:docs ... d00000000d2 did not file d2 alone, or a1 left the docs list: $out $(cat "$STUB/filed" "$ST/docsdrift.jsonl")"
+  # Bug: a docs sweep's Done-when item asked for a test of a self-heal it does not name.
+  jq -r .body "$STUB/filed" | grep -qxF -- '- Each finding above that still holds is fixed: the docs say what the code does.' \
+    || fail "heals docs area:docs ... d00000000d2 filed no Done-when item about the docs: $(cat "$STUB/filed")"
 }
 
 # Bugs: "Drop now" erased the entry (no trace of it), left it on the list, or dropped some entries of an ask that named

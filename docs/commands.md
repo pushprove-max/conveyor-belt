@@ -71,7 +71,8 @@
   in the order given, also when the rule **Cards with no GitHub issue** is on for Foreman orders. Each part after the
   first gets a line `Depends on: #<the part before it>`, and all of them are attached to the parent. Each body needs a
   `## Cause` section, as a Foreman order's does, and a body with a `## What to build` section needs a `## Design`
-  section. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
+  section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
+  before it files a part, so a body that fails a check files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control.
@@ -330,7 +331,9 @@ Reading the belt:
 
 GitHub and releases:
 
-- `gh-write <gh arguments>` runs a `gh` write through the privacy check.
+- `gh-write <gh arguments>` runs a `gh` write through the privacy check. Before that check, it refuses an
+  `issue create` whose body has no `## Done when` section with a `- <item>` bullet, or has two such sections, and
+  posts nothing ([Privacy](configuration.md#privacy)).
 - `release-prep <version> [--parallel | --serial]` prepares a release ([Releases](releases.md)). `--parallel` runs
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless
   set. `release-run [prep] <version>` takes the same choice at the end.

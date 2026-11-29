@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which gh_write() asks of each issue it files
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
 # neither: retry names one that holds a card of the issue it is asked for, and doctor names each.
 strays() {
-  local s
-  for s in "$MAIN/conveyor/state" /conveyor/state; do
+  local s; for s in "$MAIN/conveyor/state" /conveyor/state; do
     [ -s "$s/cards.jsonl" ] && [ "$(realpath -m -- "$s")" != "$(realpath -m -- "$ST")" ] && printf '%s\n' "$s"
   done
   return 0
@@ -511,21 +511,21 @@ UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if 
 # Every GitHub write the engine and the Board make (`gh-write`) goes through here (plan section 8, P5): a test fails on
 # a gh write anywhere else. The state and cards folders are written as <state> and <cards>, and kept work as
 # <state>/kept, never as absolute paths. The text (every argument, and every file gh would read: --body-file, -F,
-# --input, release's --notes-file, or api's -F/--field <key>=@<file>, in each of their forms: -F <x>, -F<x>, -F=<x>, -wF <x>, --field=<x>,
-# --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes decoded) is checked by
-# privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a file that cannot be read
-# posts nothing. The terms file is optional: with no host file, or one that names none, the check runs with no word
-# list. With the pack's
-# privacy.mode public, a hit, or a terms file named and not readable (or a host file that does not read, which may
-# name one), posts nothing: the text is kept in <state>/privacy/, the
-# reason goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a
-# caller's redirection does not hide), and the text is posted.
-# The argument after one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a
-# flag. GHVALUE holds the options that take a value in every gh write command; ghvalue adds those whose name
-# is a switch in another command (pr review's --comment, -c, -a; pr merge's -m). A switch named as a value option would
-# hide a real -F after it from the check, so an option goes in only for the commands where gh says it takes a value.
-# A group of short options is read as gh reads it: letter by letter, the first F or value option takes the rest of
-# the group (an = first is dropped), or the next argument when the group ends with it (-cb <text>, -wF <file>).
+# --input, release's --notes-file, or api's -F/--field <key>=@<file>, in each of their forms: -F <x>, -F<x>, -F=<x>, -wF
+# <x>, --field=<x>, --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes
+# decoded) is checked by privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a
+# file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
+# check runs with no word list. With the pack's privacy.mode public, a hit, or a terms file named and not readable (or a
+# host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
+# goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a caller's
+# redirection does not hide), and the text is posted. Before that check, an `issue create` whose last --body, -b or
+# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1. The argument after
+# one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
+# options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
+# review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
+# check, so an option goes in only for the commands where gh says it takes a value. A group of short options is read as
+# gh reads it: letter by letter, the first F or value option takes the rest of the group (an = first is dropped), or the
+# next argument when the group ends with it (-cb <text>, -wF <file>).
 GHVALUE='--body --title --label --reason --assignee --milestone --project --repo --template --base --head
   --reviewer --add-label --remove-label --add-assignee --remove-assignee --add-project --remove-project --add-reviewer
   --remove-reviewer --method --raw-field --header --jq --subject --duplicate-of -b -t -l -R -T -B -H -X -q'
@@ -568,7 +568,7 @@ termsfile() {
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
-  local a st d h mode terms hits rc pre src v fld i c w want='' n=0 args=() val cmd ended='' GHGATEFD=''
+  local a st d h mode terms hits rc pre src v fld i c w want='' n=0 args=() val cmd ended='' GHGATEFD='' body=''
   val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
   st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
   mkdir -p "$d" && : > "$h" && packget privacy.mode mode || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
@@ -578,20 +578,20 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
       src) src=$a ;;
       F) v=$a ;;
       field) v=$a fld=1 ;;
-      text) ;; # literal text, though it starts with -F or --body-file=
+      text|body) [ "$w" = text ] || body=$a ;; # literal text, though it starts with -F or --body-file= (body: --body's)
       *) if [ "$a" = -- ]; then ended=text # as gh reads it: every argument after -- is literal text, not an option
          elif [[ $a == --body-file || $a == --input || $a == --notes-file ]]; then want=src
          elif [ "$a" = --field ]; then want=field
          elif [[ $a == --body-file=* || $a == --input=* || $a == --notes-file=* ]]; then pre=${a%%=*}=; src=${a#*=}
          elif [[ $a == --field=* ]]; then pre=--field=; v=${a#--field=} fld=1
-         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text
+         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [ "$a" != --body ] || want=body; [[ $a != --body=* ]] || body=${a#--body=}
          elif [[ $a =~ ^-[[:alpha:]] ]]; then
            for ((i = 1; i < ${#a}; i++)); do
              c=${a:i:1}; [[ $c == [[:alpha:]] ]] || break
              if [ "$c" = F ]; then
                pre=${a:0:i+1}; v=${a:i+1}; [[ $v != =* ]] || { pre+='='; v=${v#=}; }
                [ "$pre" != "$a" ] || want=F; break
-             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; break; fi
+             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; [ "$c" != b ] || if [ -n "$want" ]; then want=body; else body=${a:i+1}; body=${body#=}; fi; break; fi
            done
          fi ;;
     esac
@@ -602,11 +602,11 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
     if [ -n "$src" ]; then
       if [ "$src" = - ]; then a=$(cat; echo .); else a=$(cat -- "$src" && echo .); fi \
         || { echo "conveyor: privacy: $src cannot be read; nothing posted" >&2; rm -f "$h".body.*; return 3; }
-      a=${a%.}; a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}
+      a=${a%.}; body=$a; a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}
       printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
     else a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}; args+=("$a"); fi
     printf '%s\n' "$a" >> "$h"
-  done
+  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && ! issueform "$body" >&2; then rm -f "$h" "$h".body.*; return 1; fi
   # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and
   # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \

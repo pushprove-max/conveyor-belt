@@ -12,6 +12,7 @@
 
 # The map of these cases: lib/ is the engine, lib/tests/ (longer, so it wins) the tests, docs/ the docs, else plugin.
 AMAP='{"paths": {"lib/": "area:engine", "lib/tests/": "area:tests", "docs/": "area:docs"}, "other": "area:plugin"}'
+AREADW=$'\n\n## Done when\n- x' # the section every issue filed needs (issueform(), lib/issueform.sh): a body given by the caller ends with it
 amap() { setup "${1:-[]}"; tune --argjson m "$AMAP" '.labels.areaPaths = $m'; } # [issues json]: a case's main whose pack has the map
 # One judge decision marked for its list (healsput(), lib/review.sh, as judged() writes it), in $STUB/said.
 said() { jq -cn --arg f "$1" '{d: [{n: 1, accept: true, heals: true, effect: "self-heals", reason: "it heals", finding: $f}]}' > "$STUB/said"; } # <finding>
@@ -59,7 +60,7 @@ t_areanomap() {
   # Two findings: one finding listed again moves its entry to the later card (healsagain(), lib/healslist.sh).
   setup '[]'; mainfile
   said '[P2] lib/a.sh:1 a late line'; fx_in 'healsput c1-7 7 area:board "$STUB/said" "$STUB/wt"'
-  said '[P2] lib/b.sh:1 a slow poll'; fx_in 'healsput c2-8 8 "" "$STUB/said" "$STUB/wt"; testissue lib/tests/x.test.sh "Speed up x" "Measured."'
+  said '[P2] lib/b.sh:1 a slow poll'; fx_in 'healsput c2-8 8 "" "$STUB/said" "$STUB/wt"; testissue lib/tests/x.test.sh "Speed up x" "Measured.$AREADW"'
   [ "$(area c1-7)" = '"area:board"' ] && [ "$(area c2-8)" = null ] \
     || fail "with no map, healsput of '[P2] lib/a.sh:1 ...' (issue label area:board) and '[P2] lib/b.sh:1 ...' (no label) wrote areas $(area c1-7) and $(area c2-8), not area:board and null"
   [ "$(labels 1 | jq 'map(select(startswith("area:"))) | length')" = 0 ] || fail "with no map, testissue lib/tests/x.test.sh filed the labels $(labels 1)"
@@ -77,7 +78,7 @@ t_areadoctor() {
 
 # Bug (#1693): the Foreman's testissue, and its card with no GitHub issue, had no area label.
 t_areatestissue() {
-  amap; mainfile; fx_in 'testissue lib/tests/x.test.sh "Speed up x" "Measured."'
+  amap; mainfile; fx_in 'testissue lib/tests/x.test.sh "Speed up x" "Measured.$AREADW"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:tests")' > /dev/null || fail "testissue lib/tests/x.test.sh filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 t_areatestcard() {
@@ -87,7 +88,7 @@ t_areatestcard() {
     || fail "testissue lib/tests/x.test.sh with testissues off made a card with the labels $(jq -c '.cards[0].labels' "$ST/testactions/cards.json" 2>&1)"
 }
 # The Foreman's card: the area of the file its body ($STUB/body) names.
-cardbody() { printf '%s\n' 'Fix `docs/a.md`.' '' '## Cause' 'It is old.' > "$STUB/body"; }
+cardbody() { printf '%s\n' 'Fix `docs/a.md`.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"; }
 t_areacard() {
   amap; cardbody; fx_in 'cardnew "Fix the page" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:docs")' > /dev/null || fail "cardnew of a body naming \`docs/a.md\` filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -136,7 +137,7 @@ t_areamainred() {
 # `<file>: <case>` that no file defines, <file>. Bug (review of #1693): a runner's case (`lib/run.test.sh: one`, as
 # `conveyor/conveyor.test.sh: slotcaseterm`) took the runner's area, not that of lib/tests/x.test.sh, which defines it.
 t_areafullfix() {
-  amap; mainfile; fx_in 'fullfix "lib/run.test.sh: one" "It fails." && fullfix "docs/y.test.sh: two" "It fails."'
+  amap; mainfile; fx_in 'fullfix "lib/run.test.sh: one" "It fails.$AREADW" && fullfix "docs/y.test.sh: two" "It fails.$AREADW"'
   [ "$(labels 1)" = '["bug","P1","area:tests"]' ] && [ "$(labels 2)" = '["bug","P1","area:docs"]' ] \
     || fail "fullfix of 'lib/run.test.sh: one' (t_one of lib/tests/x.test.sh) and of 'docs/y.test.sh: two' filed the labels $(labels 1) and $(labels 2): $(cat "$T/$CASE/run.out")"
 }
@@ -148,7 +149,7 @@ t_areacardrelease() {
 # Bug (review of #1693): a release or Foreman card that names its file only in its title (`Fix a.test.sh.`) got the
 # map's other, as only the body was read: so did the issue filed and the card with no GitHub issue (releaseissues off).
 t_areacardtitle() {
-  amap; tune '.labels.areaPaths.paths["a.test.sh"] = "area:tests"'; printf '%s\n' 'Make it pass.' '' '## Cause' 'It fails.' > "$STUB/body"
+  amap; tune '.labels.areaPaths.paths["a.test.sh"] = "area:tests"'; printf '%s\n' 'Make it pass.' '' '## Cause' 'It fails.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew --release 1.2.0 "Fix a.test.sh." "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:tests")' > /dev/null \
     || fail "cardnew --release 1.2.0 'Fix a.test.sh.' (a.test.sh mapped to area:tests, the body names no file) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -160,7 +161,7 @@ t_areacardtitle() {
 # Bug (review of #1693): a card whose body names only a file at the root (README.md, no / and no line), written plain
 # in a sentence, got the map's other, though the map has a line for that file: each scan of a path in prose needed a /.
 t_areacardroot() {
-  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Update README.md.' '' '## Cause' 'It is old.' > "$STUB/body"
+  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Update README.md.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew "Fix the page" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:docs")' > /dev/null \
     || fail "cardnew 'Fix the page' with a body 'Update README.md.' (README.md mapped to area:docs) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -180,7 +181,7 @@ t_areacardrootplain() { rootfirst 'README.md'; }
 # had a file of the map's other and cardarea() never read the title's README.md. A root name counts only when the map
 # has a line for it.
 t_areacardsetting() {
-  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Name `labels.areaPaths` in it.' '' '## Cause' 'It is old.' > "$STUB/body"
+  amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'; printf '%s\n' 'Name `labels.areaPaths` in it.' '' '## Cause' 'It is old.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew "Update README.md" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && labels 1 | jq -e 'index("area:docs")' > /dev/null \
     || fail "cardnew 'Update README.md' with a body 'Name \`labels.areaPaths\` in it.' (README.md mapped to area:docs) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"

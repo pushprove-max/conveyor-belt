@@ -5,15 +5,19 @@
 # One follow-up of followups() (it reads that function's locals): the card or issue for the findings at <index>... of
 # its lists (ff, fx and the others), all of group <group>: held (filed held), rl (released) or plain. One finding has its
 # own title; more have "Review follow-ups of <parent>: <N> findings". The type label when one of them is no cleanup, the
-# Cleanup: line when each is; the level label of the highest. Each finding has a line in .fucards (the card, or
+# Cleanup: line when each is; the level label of the highest. One "## Done when" section with an item for each finding
+# (F<n>: before it when there are more), as the Done-when check reads only the first section (DONEWHEN, lib/donewhen.sh). Each finding has a line in .fucards (the card, or
 # #<issue>) and, with a why, in .outfiled, so unfile() withdraws each card and issue filed so far, once, when a later one fails.
 # <from> is the line that names the parent's author (fromtext(), lib/paths.sh), or empty.
 # shellcheck disable=SC2154 # ff, fx, ft, fz, fl, fb, fw, fr, fm, pn, pm, n, depth, nocard, more, fc and ofc are followups()'s
 fufile() { # <card> <issue json> <review file> <group> <from> <index>...
   local c=$1 j=$2 r=$3 grp=$4 from=$5 k i=0 lv=3 bug='' msk='' wy='' fre=0 frf='' hold='' kind mark fa title body out num id lines='' ia=--argjson; shift 5
-  local sec='' w=findings them=them
+  local sec='' w=findings them=them dw='' d
   for k; do
     i=$((i + 1)); sec+=$'\n\n'"### F$i"$'\n'"${fx[k]}"; [ "${fl[k]}" -ge "$lv" ] || lv=${fl[k]}; bug+=${fb[k]}; msk+=${fm[k]}; wy+=${fw[k]}
+    # Its Done-when item (gh_write files no issue without one): a bug's asks for a test, a cleanup one's (no type label) for none.
+    d="The finding's proof input no longer shows the problem, and a test runs that input."; [ -n "${fb[k]}" ] || d='The finding no longer holds, and the code does what it did before.'
+    dw+=$'\n- '"$([ $# = 1 ] || echo "F$i: ")$d"
     [ -z "${fr[k]}" ] || { fre=$((fre + 1)); frf=${frf:-${ff[k]}}; }
   done
   [ $# != 1 ] || w=finding them=it; title="Review follow-ups of $pn: $# findings"; [ $# != 1 ] || title=$(futitle "${ft[$1]}")
@@ -23,6 +27,8 @@ fufile() { # <card> <issue json> <review file> <group> <from> <index>...
   body="Follow-up to $pn (Conveyor card $c).$ng The card landed without a fix for the $w below. Fix $them in this issue.${wy:+" A finding with a Why line is one the judge of that card's review found real, but not caused by that card's change."}
 
 ## Findings$sec$cl${msk:+$'\n\n'"Conveyor masked the parts of the $w that the privacy check flags."}
+
+## Done when$dw
 
 Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$from}"
   [ "$grp" != held ] || hold=1

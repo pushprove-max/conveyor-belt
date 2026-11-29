@@ -428,7 +428,9 @@ NOTE_CARDS = globals()['re'].compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-
 def note_issue(line):
     """The issue a Plugin problems note proposes, as (title, body): the title is the note's first clause (its text before
     the first ' · ', cut at the first , ; : or . that ends a clause); the body is the note, then the plugin's version,
-    the engine commit and the system of the checkout this Board runs from. Card ids stay out: one names a project, so
+    the engine commit and the system of the checkout this Board runs from, then the "## Done when" section with one
+    bullet that the engine's GitHub write asks of every issue it files (issueform(), conveyor/lib/issueform.sh).
+    Card ids stay out: one names a project, so
     each card id the note's text or evidence says (its own card's, another card it compares, a card's evidence file
     name), whatever its card field is, is <card> in the body. An issue number names no project and stays.
     The note's ' · evidence: <path>' part (the last one, as foreman/stop.sh reads it) is not in the body as it is: the
@@ -467,7 +469,7 @@ def note_issue(line):
     body = '%s\n\n%sPlugin version: %s\nEngine commit: %s\nSystem: %s %s %s\n' % (
         text, 'Noted: %s\n' % m.group('at') if m else '', version if isinstance(version, str) and version else 'not known',
         commit or 'not known', platform.system(), platform.release(), platform.machine())
-    return title, body
+    return title, body + '\n## Done when\n- The problem this note names does not occur, and a test shows it.\n'
 
 
 def plugin_repo():

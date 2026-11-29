@@ -1508,7 +1508,9 @@ looks for email addresses, home paths, access tokens and keys, and every word of
 file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
 are not hits: they are names kept for examples. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
 `private` mode, a hit is only a warning and Conveyor posts the text. `gh-write <gh arguments>` runs a `gh` write
-through the same check.
+through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
+line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
+says what the body needs. A section in a fenced code block does not count.
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

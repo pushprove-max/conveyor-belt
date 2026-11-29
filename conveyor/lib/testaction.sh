@@ -340,7 +340,7 @@ tcparent() { # <card>
 # issue is kept on the entry (filed, filedUrl), which Landed today links; a second ask files none and prints it again.
 # One ask at a time (a lock of its own). Prints the issue's address.
 cardissue() { # <card id>
-  local lock fl rec e sha out n u a
+  local lock fl rec e sha out n u a b
   [ $# = 1 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "usage: conveyor.sh cardissue <card id>" >&2; return 2; }
   { exec {fl}>>"$TACARDS.file.lock"; } 2>/dev/null && flock "$fl" || { echo "conveyor: the File on GitHub lock could not be taken; nothing filed" >&2; return 1; }
   e=$(jq -ce --arg c "$1" 'first(.cards[]? | select(.card == $c))' "$TACARDS" 2>/dev/null) \
@@ -349,8 +349,8 @@ cardissue() { # <card id>
   [ -n "$sha" ] || { exec {fl}>&-; echo "conveyor: card $1 has not landed; nothing filed" >&2; return 2; }
   u=$(jq -r '.filedUrl // empty' <<<"$e")
   [ -z "$u" ] || { exec {fl}>&-; echo "conveyor: card $1 was filed before, as $u" >&2; echo "$u"; return 0; }
-  # With the built label from the start (the belt skips an open issue with it), and the entry's area label, else its file's.
-  a=$(jq -r --arg p "${AREA:-}" 'first(select($p != "") | .labels[]? | strings | select(startswith($p))) // empty' <<<"$e"); a=$(filearea "$a" "$(jq -r '.file // .body' <<<"$e")") || a=''; out=$(gh_write issue create --title "$(jq -r .title <<<"$e")" ${a:+--label "$a"} --label "$BUILT" --body "$(jq -r .body <<<"$e")" 2>&1); u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
+  # With the built label from the start (the belt skips an open issue with it), and the entry's area label, else its file's. A body with no Done-when section, which gh_write() refuses (issueform()), gets one that names the landing.
+  b=$(jq -r .body <<<"$e"); issueform "$b" > /dev/null || b+=$'\n\n## Done when\n'"- Conveyor card $1 landed this change on main as ${sha:0:12}."; a=$(jq -r --arg p "${AREA:-}" 'first(select($p != "") | .labels[]? | strings | select(startswith($p))) // empty' <<<"$e"); a=$(filearea "$a" "$(jq -r '.file // .body' <<<"$e")") || a=''; out=$(gh_write issue create --title "$(jq -r .title <<<"$e")" ${a:+--label "$a"} --label "$BUILT" --body "$b" 2>&1); u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
   [ -n "$n" ] || { exec {fl}>&-; echo "conveyor: the issue of card $1 could not be filed: $out" >&2; return 1; }
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     && jq -c --arg c "$1" --argjson n "$n" --arg u "$u" '{cards: map(if .card == $c then .filed = $n | .filedUrl = $u else . end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \

@@ -481,7 +481,8 @@ Failure: $(jq -r '.line // "the file failed naming no case"' <<<"$u")
 Runs alone at ${sha:0:12}: $(printf '%s\n' "${runs[@]}" | paste -sd, - | sed 's/,/, /g')
 Cause: $cause
 
-Done when: the case passes alone and in the full test suite."
+## Done when
+- The cases named above pass on main, and a test covers their cause."
       x=$(fullfix "$name" "$body"); issue=$(jq -c '.issue' <<<"$x"); reused=$(jq -c '.reused' <<<"$x"); why=$(jq -r '.why // ""' <<<"$x")
     fi
     out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" --argjson tg "$([ "$together" = 1 ] && echo true || echo false)" \

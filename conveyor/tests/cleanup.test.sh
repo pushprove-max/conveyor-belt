@@ -23,6 +23,10 @@ t_cleanup() {
     || fail "the cleanup finding was filed with the bug label: $(cat "$STUB/filed")"
   [ "$(jq -rs 'map(.body | test("\nCleanup: the finding changes no behaviour")) | tojson' "$STUB/filed")" = '[true]' ] \
     || fail "the cleanup follow-up's body does not say it changes no behaviour: $(cat "$STUB/filed")"
+  # Bug: the cleanup follow-up's Done-when item asked for a test of a finding whose proof is only a source line.
+  [ "$(jq -rs 'map(.body | [splits("\n")] | .[(index("## Done when") + 1):] | first) | join("|")' "$STUB/filed")" \
+    = "- The finding above no longer holds, and the code does what it did before." ] \
+    || fail "the cleanup follow-up's Done-when item asks for a test: $(cat "$STUB/filed")"
   # The cleanup follow-up's card, its parent landed: it changes one line of a.txt and holds no test file (as a bug, the
   # check would find no test file and block it). The reviewer's prompt is kept in $STUB/asked.
   jq -cs '[.[0] + {authorAssociation: "OWNER"}]' "$STUB/filed" > "$STUB/issues.json" && landed 7 '[100101]' >> "$ST/cards.jsonl" \
@@ -30,6 +34,8 @@ t_cleanup() {
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt' > "$STUB/build"
   echo 'pwd >> "$STUB/mainran"' > "$STUB/mainrun-cmd"
+  # The follow-up's issue has a Done-when section (its one item): the build's reply answers it, as a builder's must.
+  jq -cn '{type: "result", is_error: false, result: "Done.\n\n## Done when\nD1 met: a.txt:1 holds the one check", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
   loop run --only 100101 >/dev/null || fail "run of #100101 exited non-zero"
   [ "$(st 'select(.issue == 100101 and .step == "build") | .result' | wc -l)" = 1 ] && [ ! -e "$STUB/mainran" ] \
     && [ -z "$(st 'select(.issue == 100101 and .step == "blocked")')" ] && [ -n "$(st 'select(.issue == 100101 and .step == "landed") | .sha')" ] \

@@ -182,6 +182,13 @@ check('preview_title', prev.get('title') == 'setup never sets linkFromMain' and 
 check('preview_body', prev['body'].startswith('setup never sets linkFromMain, so card <card> has no packages\nEvidence: ~/cards/<card>/test.log\n\n')
       and 'Plugin version: %s\n' % PLUGIN['version'] in prev['body'] and re.search(r'Engine commit: [0-9a-f]{40}\n', prev['body'])
       and re.search(r'System: \S', prev['body']) and 'sample' not in prev['body'], prev['body'])
+# Bug caught: the proposed body had no "## Done when" section, so the engine's GitHub write refused every note filed
+# as the Board proposed it. The body passes the engine's own check (issueform(), conveyor/lib/issueform.sh).
+import subprocess
+form = subprocess.run(['bash', '-c', '. "$1" && issueform "$2"', '_', os.path.join(sys.argv[1], '..', '..', 'conveyor', 'lib', 'issueform.sh'),
+                       prev['body']], capture_output=True, text=True)
+check('preview_done_when', form.returncode == 0, 'issueform of the preview body %r: %r' % (prev['body'], form.stdout + form.stderr))
+DW = '\n## Done when\n- x\n'  # the section every issue filed needs: a body these cases file ends with it
 # Bug (#1350): a note written with an issue number as its card field had that number hidden as <card> in the body; an
 # issue number names no project, so it stays, and a card id in the field is still <card>.
 _, issue_body = ds.note_issue('- 2026-11-22T09:00:00Z · card #12 · the fix covers #12 and #13 · evidence: -')
@@ -241,11 +248,11 @@ check('privacy_refused', got == 422 and 'the title' not in said and 'body line 2
       and HOMEPATH not in said and PRIVATE not in said, (got, said))
 check('privacy_before_gh', not os.path.exists(os.path.join(T, 'gh-ran')) and text(NOTES) == WHOLE, text(NOTES))
 open(os.path.join(T, 'gh-fail'), 'w').close()
-got, said = call('/plugin-file', {'file': NOTES, 'line': B, 'title': 'npm ci runs twice', 'body': 'b\n'})
+got, said = call('/plugin-file', {'file': NOTES, 'line': B, 'title': 'npm ci runs twice', 'body': 'b\n' + DW})
 check('gh_failed_keeps_note', got == 502 and 'HTTP 401: Bad credentials' in said and text(NOTES) == WHOLE, (got, said, text(NOTES)))
 os.remove(os.path.join(T, 'gh-fail'))
 os.remove(os.path.join(T, 'gh-ran'))
-got, said = call('/plugin-file', {'file': NOTES, 'line': B, 'title': 'npm ci runs twice in setup on ' + PRIVATE, 'body': 'edited body\n'})
+got, said = call('/plugin-file', {'file': NOTES, 'line': B, 'title': 'npm ci runs twice in setup on ' + PRIVATE, 'body': 'edited body\n' + DW})
 URL = 'https://github.com/%s/issues/77' % REPO
 check('files_the_edits', got == 200 and said == URL, (got, said))
 with open(os.path.join(T, 'gh-args')) as f:
@@ -254,7 +261,7 @@ with open(os.path.join(T, 'gh-args')) as f:
 # keeps under <state>/privacy, never the Board's standard input.
 check('gh_issue_create', args[:-1] == ['issue', 'create', '--repo', REPO, '--title', 'npm ci runs twice in setup on ' + PRIVATE, '--body-file']
       and args[-1].startswith(os.path.join(T, 'conveyor', 'state', 'privacy') + os.sep), args)
-check('gh_body', text(os.path.join(T, 'gh-body')) == 'edited body\n', text(os.path.join(T, 'gh-body')))
+check('gh_body', text(os.path.join(T, 'gh-body')) == 'edited body\n' + DW, text(os.path.join(T, 'gh-body')))
 check('removes_that_note_alone', text(NOTES) == HEAD + A + '\n', text(NOTES))
 check('other_note_unfiled', text(os.path.join(T, 'gh-calls')) == 'call\n', text(os.path.join(T, 'gh-calls')))
 # Bug (E2): a note the Foreman marked "filed as #<n>" could be previewed and filed again.
@@ -337,7 +344,7 @@ def until(ok):
 
 
 ds.note_hold, tabs = hold_seen, {}
-two = [threading.Thread(target=lambda k: tabs.__setitem__(k, call('/plugin-file', {'file': NOTES, 'line': D, 'title': 'a note filed from two tabs', 'body': 'd\n'})), args=(k,)) for k in (1, 2)]
+two = [threading.Thread(target=lambda k: tabs.__setitem__(k, call('/plugin-file', {'file': NOTES, 'line': D, 'title': 'a note filed from two tabs', 'body': 'd\n' + DW})), args=(k,)) for k in (1, 2)]
 err, sys.stderr = sys.stderr, io.StringIO()
 two[0].start()
 first = until(lambda: started() == 1)

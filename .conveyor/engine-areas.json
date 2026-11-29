@@ -312,6 +312,7 @@
 {"area": "issues", "test": "review.test.sh"}
 {"area": "issues", "test": "reviewback.test.sh"}
 {"area": "issues", "test": "donewhen.test.sh"}
+{"area": "issues", "test": "issueform.test.sh"}
 {"area": "issues", "test": "pick.test.sh"}
 {"area": "issues", "test": "deps.test.sh"}
 {"area": "issues", "test": "startrule.test.sh"}

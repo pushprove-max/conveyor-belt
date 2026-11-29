@@ -152,7 +152,7 @@ testrulefile() { # <match>
   local out n a
   a=$(filearea "" "$(jq -r .file <<<"$1")") || a='' # the area label of its test file (lib/areas.sh)
   out=$(gh_write issue create --title "$(jq -r '"Test rule \(.rule): \(.file)"[:200]' <<<"$1")" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} \
-    --body "$(jq -r "$TESTRULES_SAID"'"The test rule `\(.rule)` (\(.measure)) matched the test file `\(.file)`: \(said).\n\nThe cards of those figures: \(if .cards == [] then "none on record" else .cards | join(", ") end).\n\nConveyor'"'"'s test rules filed this issue. Find why the file matches, and change the file or the rule."' <<<"$1")" 2>&1)
+    --body "$(jq -r "$TESTRULES_SAID"'"The test rule `\(.rule)` (\(.measure)) matched the test file `\(.file)`: \(said).\n\nThe cards of those figures: \(if .cards == [] then "none on record" else .cards | join(", ") end).\n\nConveyor'"'"'s test rules filed this issue. Find why the file matches, and change the file or the rule.\n\n## Done when\n- The test file named above meets its rule, and its cases pass."' <<<"$1")" 2>&1)
   n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
   [ -n "$n" ] || { echo "conveyor: test rule $(jq -r '"\(.rule): \(.file)"' <<<"$1"): its issue could not be filed: $out" >&2; return 1; }
   echo "conveyor: test rule $(jq -r '"\(.rule) matched \(.file)"' <<<"$1"): filed #$n" >&2
