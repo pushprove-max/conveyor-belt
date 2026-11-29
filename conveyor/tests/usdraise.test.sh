@@ -93,15 +93,32 @@ t_usdraiseopen() {
 
 # Bug: the spend `retry <issue> --usd` checks left out the ended list, so a raise below what an archived card shut by
 # the owner spent was kept and that card given back (retry() gives it back from the ended list), to be stopped again
-# at its first session.
+# at its first session. Then (#1905's follow-up): the check read the ended list alone, but the real archive run
+# (archiverun(), lib/archive.sh) puts a shut card's build and rebase lines in cards-YYYY-MM.jsonl.gz and
+# retried-YYYY-MM.jsonl.gz, not in it, so `retry 7 --usd 10` was kept after $12 of archived builds. The lines go
+# through the real archive run here. Its blocked line, which keeps a failed session's $1 (spent), is in both the archive
+# and the ended list: counted twice, the total is $16, not $15, and `--usd 16` is refused.
 t_usdraiseended() {
-  setup '[]'; mkdir -p "$ST/archive"
+  setup '[]'
   loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
-  local f=$ST/archive/ended.jsonl out
-  landed 7 | jq -c '.card = "c5-7" | .step = "picked"' >> "$f"; usdline c5-7 7 build 12 "$f"
-  landed 7 | jq -c --arg r 'shut by the owner' '.card = "c5-7" | (.step = "blocked"), (.step = "closed" | .reason = $r)' >> "$f"
-  out=$(loop retry 7 --usd 10 2>&1) && fail "retry 7 --usd 10, below the \$12 the archived card c5-7 of #7 spent, exited 0: $out"
-  grep -qF 'the cards of issue #7 spent $12 already, so a dollar limit of $10 lets none of them go on' <<<"$out" \
+  local out
+  landed 7 | jq -c '.card = "c5-7" | .step = "picked"' >> "$ST/cards.jsonl"; usdline c5-7 7 build 11; usdline c5-7 7 review 2
+  usdline c5-7 7 fix 1 "$T/$CASE/spent"
+  landed 7 | jq -c --arg r 'shut by the owner' --arg repo "${R##*/}" --slurpfile s "$T/$CASE/spent" '.card = "c5-7" | .repo = $repo | (.step = "blocked" | .spent = $s[0]), (.step = "closed" | .reason = $r)' >> "$ST/cards.jsonl"
+  usdline c5-7 7 rebase 1 "$ST/retried.jsonl"
+  fx_in archiverun
+  ! grep -qF '"card":"c5-7"' "$ST/cards.jsonl" "$ST/retried.jsonl" && ! grep -qF '"step":"build"' "$ST/archive/ended.jsonl" \
+    && gzip -dc "$ST"/archive/cards-*.jsonl.gz | grep -qF '"step":"build"' && gzip -dc "$ST"/archive/retried-*.jsonl.gz | grep -qF '"step":"rebase"' \
+    || fail "the archive run did not move card c5-7's build line to cards-*.jsonl.gz and its rebase line to retried-*.jsonl.gz alone, so the case proves nothing: $(cat "$T/$CASE/run.out")"
+  out=$(loop retry 7 --usd 15 2>&1) && fail "retry 7 --usd 15, at the \$15 the archived card c5-7 of #7 spent, exited 0: $out"
+  grep -qF 'the cards of issue #7 spent $15 already, so a dollar limit of $15 lets none of them go on' <<<"$out" \
     && [ ! -s "$ST/retried.jsonl" ] && [ "$(jq -c '.usdraise // {}' "$ST/control.json")" = '{}' ] \
-    || fail "retry 7 --usd 10 did not refuse with the archived card's \$12, or gave it back or kept the raise: $out $(cat "$ST/retried.jsonl" 2>/dev/null)"
+    || fail "retry 7 --usd 15 did not refuse with the archived card's \$15, or gave it back or kept the raise: $out $(cat "$ST/retried.jsonl" 2>/dev/null)"
+  out=$(loop retry 7 --usd 16 2>&1) && [ "$(jq -c .usdraise "$ST/control.json")" = '{"7":16}' ] \
+    || fail "retry 7 --usd 16, over the \$15 the archived card c5-7 of #7 spent, was refused or kept no raise: $out"
+  # An archive file that cannot be read leaves the spend not known: refused, never checked against the live lines alone.
+  echo 'not gzip' > "$ST/archive/cards-2000-01.jsonl.gz"
+  out=$(loop retry 7 --usd 50 2>&1) && fail "retry 7 --usd 50, with an archive file of #7's lines that cannot be read, exited 0: $out"
+  grep -qF 'what the cards of issue #7 spent is not known' <<<"$out" && [ "$(jq -c .usdraise "$ST/control.json")" = '{"7":16}' ] \
+    || fail "retry 7 --usd 50, with an archive file that cannot be read, did not refuse as not known, or changed the raise: $out"
 }

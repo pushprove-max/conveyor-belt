@@ -39,13 +39,23 @@ else
 fi
 # The check before a raise, which writes nothing: refused when the issue's cards have spent <dollars> or more, or when
 # what they spent is not known: then no card of it could go on. What they spent is spent()'s issue total (live and
-# given-back lines) with the ended list's lines too (endedrecs(), lib/records.sh): an archived card that was shut is
-# given back by retry(), and its cost counts. Bug: the archived card's spend was left out, so a raise below it was kept.
+# given-back lines) with the lines of archived cards too: an archived card that was shut is given back by retry(), and
+# its cost counts. The archive run keeps a moved card's end lines in the ended list (endedrecs(), lib/records.sh) and
+# all its lines, its build, fix and rebase lines too, in cards-YYYY-MM.jsonl.gz and retried-YYYY-MM.jsonl.gz
+# (archrecs(), lib/records.sh; archwrite(), lib/archive.sh). A line of the archive files is read from them; its copy
+# (the same card, step and time) in the ended list, or in the retried file once retry() moved it there, is not read
+# again. An archive file that cannot be read leaves the spend not known. Bugs: the archived card's spend was left
+# out, so a raise below it was kept; then its build lines, which go to the archive files alone, were still left out.
 usdcheck() { # <issue> <dollars>
-  local l s
+  local l s f
   l=$({ stdb ask issue cards "$1" && stdb ask issue retried "$1" && endedrecs; } 2>/dev/null) \
-    && s=$(jq -Rcs --argjson n "$1" --arg repo "$REPO" "[split(\"\n\")[] | fromjson? | objects | select(.issue == \$n and .repo == \$repo)] | $SPENTSTEPS" <<<"$l" | stepsusd | jq -er 'numbers | (. * 100 | round) / 100') \
-    || { echo "conveyor: what the cards of issue #$1 spent is not known (the cost of one of its steps is not known), so the raise cannot be checked; nothing changed" >&2; return 1; }
+    && s=$(jq -Rcs --argjson n "$1" --arg repo "$REPO" --slurpfile a <(set -o pipefail
+      { archrecs && for f in "$ARCHIVE"/retried-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || exit 1; done; } 2>/dev/null \
+        | jq -cR --argjson n "$1" --arg repo "$REPO" 'fromjson? | objects | select(.issue == $n and .repo == $repo)' || echo '"unreadable"') \
+      "if \$a | any(type != \"object\") then error(\"an archive file cannot be read\") else (\$a | map(\"\(.card)\t\(.step)\t\(.time)\") | INDEX(.)) as \$k
+        | [split(\"\n\")[] | fromjson? | objects | select(.issue == \$n and .repo == \$repo and \$k[\"\(.card)\t\(.step)\t\(.time)\"] == null)] + \$a | $SPENTSTEPS end" <<<"$l" \
+      | stepsusd | jq -er 'numbers | (. * 100 | round) / 100') \
+    || { echo "conveyor: what the cards of issue #$1 spent is not known (the cost of one of its steps is not known, or its lines could not be read), so the raise cannot be checked; nothing changed" >&2; return 1; }
   jq -en --argjson s "$s" --argjson u "$2" '$u > $s' >/dev/null \
     || { echo "conveyor: the cards of issue #$1 spent $(jq -rn --argjson s "$s" "$USDFMT"'$s | usd') already, so a dollar limit of \$$2 lets none of them go on: give more than that; nothing changed" >&2; return 1; }
 }
