@@ -41,9 +41,20 @@ refused "gh issue create --title x --label bug --body 'It breaks.'; printf '%s\n
 }
 # Bug caught (E1): with its subcommand made by an expansion, no `issue create` matched, so the whole line was read as the
 # filing command and the later `printf`'s Cause passed. The same command with its own Cause still passes.
+# Bug caught (E1): with a later `gh issue create` on the line, filing_parts started a part only at that one, so the first
+# issue was read in one part with the `printf` and the second issue, and the `printf` gave it its Cause. The second
+# issue has its own Cause, so only the first issue can be the one refused. filing_cmd's pick of the first filing
+# command in a part also hides that cut, so filing_parts is checked alone too: two parts, the second at the later issue.
 t_subvar() {
 case_ subvar
 refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; printf '%s\n' \$'## Cause\nThe cache is stale.\nBenefit: The form works.'"
+local two="gh issue create --title second --label bug --body \$'## Cause\nThe file is old.\nBenefit: The second form works.'"
+local one="sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; printf '%s\n' \$'## Cause\nThe cache is stale.\nBenefit: The form works.'; "
+refused "$one$two"
+local parts=()
+mapfile -d '' parts < <(source "$SRC/filing-cause.sh" && filing_parts "$one$two")
+[ "${#parts[@]}" -eq 2 ] && [ "${parts[0]}" = "$one" ] && [ "${parts[1]}" = "$two" ] \
+  || fail "filing_parts did not cut the command into one part per issue; command: $one$two; parts: $(printf '[%s] ' "${parts[@]}")"
 filed "sub=create; gh issue \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.\nBenefit: The form works.'; printf '%s\n' done"
 }
 # A later command's here-document (on the next line, or on the filing command's line after a `;`) is no body.
