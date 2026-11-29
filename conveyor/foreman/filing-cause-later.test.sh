@@ -166,6 +166,23 @@ stdinref "$G --body-file - < good.md < bad.md" '< good.md, < bad.md'
 stdinref "$G --body-file - < good.md < good.md" '< good.md, < good.md'
 stdinref "$G --body-file - < good.md 2>&1 < bad.md" '< good.md, < bad.md'
 stdinref "$G --body-file - < good.md &>/dev/null 0<&3" '< good.md, 0<&3'
+# Bug caught (F1): a line continuation between `>` and `&` (`2>\`, a newline, `&1`) hid the redirection, so its `&`
+# ended the filing command and `< bad.md` was not counted. Bug caught (F2): `0>&3` copies fd 3 to stdin, yet only `<`
+# was counted. Bug caught (F3): the escaped blank of `--title Fix\ 3` was read as a word end, so `3< bad.md` was taken
+# as fd 3, when Bash gives `< bad.md` to stdin.
+stdinref "$G --body-file - < good.md 2>\\"$'\n''&1 < bad.md' '< good.md, < bad.md'
+stdinref "$G --body-file - < good.md 3< bad.md 0>&3" '< good.md, 0>&3'
+stdinref "gh issue create --label bug --body-file - < good.md --title Fix\\ 3< bad.md" '< good.md, < bad.md'
+# Bug caught (F4): the body was read from the first `<` (stdin_file) and the first `<<<` (inline_bodies, dw_bodies),
+# even after an fd number (`3< good.md`, `3<<<'...'`), when gh reads the one of stdin: `bad.md`, `It breaks.`.
+refused "$G --body-file - 3< good.md < bad.md"
+refused "$G --body-file - <<< 'It breaks.' 3<<<'$C'"
+filed "$G --body-file - 3< bad.md < good.md"
+filed "$G --body-file - 3<<< 'It breaks.' <<<'$C'"
+# Bug caught (E1): a piped body was read when the filing command copies another fd to stdin (`0>&3`), as only a `<<`
+# there was looked for; gh reads `bad.md`. A redirection of another fd (`3< bad.md 2>&1`) keeps the piped body.
+refused "cat <<GOOD | $G --body-file - 3< bad.md 0>&3"$'\n'"$C"$'\nGOOD'
+filed "cat <<GOOD | $G --body-file - 3< bad.md 2>&1"$'\n'"$C"$'\nGOOD'
 filed "$G --body-file - < good.md 2>&1"
 filed "$G --body-file - < good.md"
 # A `3<<A` beside the here-string is no stdin, yet stdin_reds cannot tell what Bash gives stdin there, so the body is

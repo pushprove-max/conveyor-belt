@@ -208,6 +208,9 @@ nocause 'gh issue create --title x --label bug --body "$(cat cause.md)" --body '
 # Bug caught: an earlier `"$(cat <file>)"` body's entry read its own file for those checks, so good.md, which has no
 # `## Cause`, refused a last cause.md gh files whole; the entry reads the last file in its place.
 filed 'gh issue create --title x --label bug --body "$(cat good.md)" -b"$(cat cause.md)"'
+# Bug caught: dw_bodies read the last `<<<` here-string, also one of fd 3 (`3<<<`), when gh reads the one of stdin.
+nodonewhen "gh issue create --title x --body-file - <<< 'Benefit: a row.' 3<<<\$'Benefit: a row.\n## Done when\n- The row shows.'"
+filed "gh issue create --title x --body-file - 3<<< 'Benefit: a row.' <<<\$'Benefit: a row.\n## Done when\n- The row shows.'"
 }
 
 # askd <ask arguments>: foreman/lib.sh ask alpha M <arguments> with the real ask (no seam), where M's engine is a stub

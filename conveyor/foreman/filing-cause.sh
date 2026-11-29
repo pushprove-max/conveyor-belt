@@ -446,7 +446,7 @@ filing_cmd() {
         if (ch == "`" && k[d] == "`") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
         if (ch == "(" || ch == "`") { t[d] = t[d] c; b[++d] = i + 1; p[d] = i + 1; t[d] = ""; k[d] = ch; continue }
         if (ch == ")" && k[d] == "(" && !opencase(substr(q, p[d], i - p[d]))) { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
-        if (ch ~ /[;&|\n)]/ && !(ch == "&" && (substr(q, i - 1, 1) ~ /[<>]/ || (substr(q, i + 1, 1) == ">" && substr(q, i - 1, 1) != "&")))) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
+        if (ch ~ /[;&|\n)]/ && !(ch == "&" && substr(q, i - 1, 1) != "&" && redirand(q, i))) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
   [ -n "$best" ] || best=$ex
@@ -591,8 +591,8 @@ at_dir() {
 # parser does (`--body <v>`, `--body=<v>`, `-b <v>`, `-b<v>`: `-bText$'\n...'` too), and one that is the value of the
 # option before it (owned: `--title -b'x'`) is none. at: where the body word starts in the text, as rest has no line
 # continuations (each is two characters fewer in rest). A `<<<` here-string opens a body too when <here> is 1
-# (filing_part hs), as it is the stdin of `--body-file -`. Bash needs no space before `<<<` (`-<<<'...'`), so a word
-# may touch it.
+# (filing_part hs), as it is the stdin of `--body-file -`; one of another fd (`3<<<`: otherfd) opens none. Bash needs
+# no space before `<<<` (`-<<<'...'`), so a word may touch it.
 IB_TEXT=''
 inline_bodies() {
   local s=$1 pre=$2 ask=$3 w=$4 rest n at r i ats=() hr=''
@@ -601,7 +601,7 @@ inline_bodies() {
   while [[ $rest =~ ${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=${hr}) ]]; do
     n=${#BASH_REMATCH[0]} i=${#BASH_REMATCH[1]}; at=$n; r=${s:0:at}; r=${r//$'\\\n'/}
     while [ "${#r}" -lt "$n" ]; do at=$((at + n - ${#r})); r=${s:0:at}; r=${r//$'\\\n'/}; done
-    owned "${rest:0:i}" "${rest:i:n-i}" "$w" || ats=("$at" "${ats[@]}"); rest=${rest:0:i}
+    owned "${rest:0:i}" "${rest:i:n-i}" "$w" || otherfd "${rest:i:n-i}" || ats=("$at" "${ats[@]}"); rest=${rest:0:i}
   done
   # The body is the last body word alone, as gh files the last of a repeated `--body` (an earlier one with a line never
   # stands in), and as Bash joins its quotes (`'-'$'\t~~~'` is `-`, a tab and `~~~`): the text around it (a title's

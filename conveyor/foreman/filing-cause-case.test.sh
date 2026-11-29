@@ -149,6 +149,12 @@ from 'cat <<A | gh x --title "$(cat <<T)" --body-file -' 10 - 0
 from 'cat <<A | gh x --title "`cat <<T`" --body-file -' 10 - 0
 # Bug caught: two `< file` redirections on the filing command (no `<<`) replace the piped here-document too.
 from 'cat <<A | gh x < a < b' 10 - 10
+# Bug caught (E1): a stdin redirection on the filing command other than `<<` (`0>&3`, `<&3`, `0<x`) replaces the piped
+# here-document; one of another fd (`3<x`, `2>&1`) does not.
+from 'cat <<A | gh x 3<y 0>&3' 10 - 10
+from 'cat <<A | gh x <&3' 10 - 10
+from 'cat <<A | gh x 0<y' 10 - 10
+from 'cat <<A | gh x 3<y 2>&1' 10 - 0
 }
 
 # stdin_reds, called directly on odd text (as piped_from is given it: quoted text made x): none, each form it reads,
@@ -248,6 +254,10 @@ redirs 'gh x --body-file - 0<y -3<z <&4 <>w;' $'0<y\n<z\n<&4\n<>w'
 redirs 'gh x --body-file - <\'$'\n''<<y' '<<<y'
 redirs "gh x --body-file - <<<'$(printf 'a%.0s' {1..50})'" "<<<'$(printf 'a%.0s' {1..36})..."
 redirs 'gh x --title "$(cat <<T)" --body-file - <<A' '<<A'
+# Bug caught: a `>` of fd 0 (`0>&3` copies fd 3 to stdin) was no stdin redirection; one of another fd, or of none, is not.
+redirs 'gh x --body-file - 0>&3 00>y 0>>z 0>|v 2>&1 >w 1>u &>t >&2 10>&3 0>(a)' $'0>&3\n00>y\n0>>z\n0>|v'
+# Bug caught: an escaped blank (`Fix\ 3<x`) ended the word before `<`, so `<x` was taken as fd 3; `\\ 3<x` is fd 3.
+redirs 'gh x --title Fix\ 3<x --body-file - \\ 3<y' '<x'
 # Bug caught: every `<<WORD` in the filing command was read as the body, also a title's `$(cat <<T)`.
 # span <text> <own> <from> <body file> <want>: heredoc_span of the text from 0 to its end prints want (`-`: fails).
 span() { local got; got=$(heredoc_span "$1" 0 "${#1}" "$2" "$3" "$4") || got=-; [ "$got" = "$5" ] || fail "heredoc_span of '$1' with own '$2', from '$3' and body file '$4' printed '$got', not $5"; }

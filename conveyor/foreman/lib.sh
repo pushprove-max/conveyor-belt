@@ -703,11 +703,11 @@ refused_put() { # <key>
   { mkdir -p "$FD" && printf '%s\n' "$1" >> "$REFUSED" && tail -n 20 "$REFUSED" > "$REFUSED.$$" && mv -f "$REFUSED.$$" "$REFUSED"; } 2>/dev/null
 }
 # stdin_file <command>: the file the command's first `< file` redirect names, as the shell reads the name, printed; 1 when
-# there is none. A `<` inside quotes (a title) is no redirect, nor is `<<`, `<<<`, `<(`, `<&` or `<>`. The name is any run
-# of unquoted, quoted and backslash-escaped parts (`./'fix notes.md'`, `fix\ notes.md`), and ends at an unquoted space
-# or one of `<>|;&(`.
+# there is none. A `<` inside quotes (a title) is no redirect, nor is `<<`, `<<<`, `<(`, `<&`, `<>` or one after an fd
+# number that is not 0 (`3< x.md`: a word of digits alone, not `Fix\ 3< x.md`). The name is any run of unquoted, quoted
+# and backslash-escaped parts (`./'fix notes.md'`, `fix\ notes.md`), and ends at an unquoted space or one of `<>|;&(`.
 stdin_file() {
-  local s=$1 n=${#1} i=0 c d q='' w='' st=scan # st: scan (no redirect yet), gap (after `<`), word (the name is being read)
+  local s=$1 n=${#1} i=0 c d q='' w='' pw='' st=scan # st: scan (no redirect yet), gap (after `<`), word (the name is being read); pw: the word scan is in, a quoted or escaped part as x
   while ((i < n)); do
     c=${s:i:1}
     i=$((i + 1))
@@ -719,7 +719,7 @@ stdin_file() {
       d=${s:i:1}
       i=$((i + 1))
       [ "$d" != $'\n' ] || continue # a backslash and newline is a line continuation: bash removes both
-      if [ $st = word ]; then
+      pw+=x; if [ $st = word ]; then
         if [ "$q" = '"' ]; then case $d in '$' | '`' | '"' | '\') ;; *) w+=$c ;; esac; fi
         w+=$d
       fi
@@ -730,21 +730,21 @@ stdin_file() {
       continue
     fi
     case $c in "'" | '"')
-      q=$c
+      q=$c pw+=x
       [ $st != gap ] || st=word
       continue
       ;;
     esac
     case $st in
       scan)
-        [ "$c" = '<' ] || continue
+        case $c in '<') [[ $pw =~ ^[0-9]+$ && ! $pw =~ ^0+$ ]] && c=fd; pw='' ;; [[:space:]] | [\>\|\;\&\(\)]) pw=''; continue ;; *) pw+=$c; continue ;; esac
         d=${s:i:1}
         while [ "$d" = '<' ]; do # `<<` and `<<<` read no file
           i=$((i + 1))
           d=${s:i:1}
           c='<<'
         done
-        case $c$d in '<&' | '<>' | '<(' | '<<'*) ;; *) st=gap ;; esac
+        case $c$d in fd* | '<&' | '<>' | '<(' | '<<'*) ;; *) st=gap ;; esac
         continue
         ;;
       gap)

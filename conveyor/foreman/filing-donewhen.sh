@@ -5,8 +5,8 @@
 # lib/issueform.sh. Its name selects its tests (filing-donewhen.test.sh) by its stem.
 # dw_bodies <text> <pre> <ask> <word> <cat body> <here>: prints the inline body of the text (us of filing_part: u up to the end of its
 # filing command) as gh is given it, for the Done-when check (issue_no_donewhen). A body is the word after `--body`,
-# `-b`, the title of `ask <project> testissue` or a `<<<` (only when <here> is 1: gh reads the here-string, filing_part
-# hs), or the word `body=<text>` after `-f`, `-F`, `--field` or
+# `-b`, the title of `ask <project> testissue` or a `<<<` of stdin (not `3<<<`: otherfd; only when <here> is 1: gh
+# reads the here-string, filing_part hs), or the word `body=<text>` after `-f`, `-F`, `--field` or
 # `--raw-field`, read as Bash reads it (shell_word): the text after the quote that closes it (`' --title x`) is none of
 # it. Only the last body counts, as gh files the last of a repeated `--body` or `body=` field: an earlier one with a
 # section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text;
@@ -51,7 +51,7 @@ dw_bodies() {
     # failed one unsets it, which set -u makes an error).
     at=${#BASH_REMATCH[0]} n=${#BASH_REMATCH[1]}; v=$(shell_word "${rest:at}")
     # An option word that is the value of the option before it (`--title -b'x'`) is no option: search before it.
-    if owned "${rest:0:n}" "${rest:n:at-n}" "$w"; then rest=${rest:0:n}; continue; fi
+    if owned "${rest:0:n}" "${rest:n:at-n}" "$w" || otherfd "${rest:n:at-n}"; then rest=${rest:0:n}; continue; fi
     if ! [[ ${rest:0:at} =~ ${fo}$ ]]; then
       # A last body `"$(cat <file>)"` or `"$(< <file>)"` is the file's text, which filing_part reads (exit 3, no text).
       # Only the shape filing_part reads (cv) is one: any other (`"$(cat a.md b.md)"`) prints its option word, exit 4.
@@ -105,6 +105,9 @@ dw_word() {
   [[ $r == '&>'* || $r == [\<\>]* ]] && [[ $r != [\<\>]'('* ]] && DW_WORD=$p
   return 0
 }
+# otherfd <option>: 0 when the option word a body reader found (inline_bodies, dw_bodies) is the `<<<` here-string of
+# an fd that is not stdin (`3<<<'x'`: a word of digits alone that is not 0), which gh does not read as its body.
+otherfd() { [[ $1 =~ ^([0-9]+)'<<<' && ! ${BASH_REMATCH[1]} =~ ^0+$ ]]; }
 # dw_redir <word>: 0 when the word, as the word walks of owned and dw_bodies cut it, is a Bash redirect with its target
 # (`2>/dev/null`, `>>x`, `2>&1`, `&>x`, `{fd}<x`, `<<EOF`), 2 when it is a redirect operator whose target is the next
 # word (`2>`, `>`), 1 when it is no redirect (`<(cmd)` is a process substitution, an argument).

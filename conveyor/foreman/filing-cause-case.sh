@@ -13,7 +13,9 @@
 # (`z|case)`) opens no case. A line continuation is taken out, as Bash joins the word (`ca\<newline>se` is `case`);
 # another backslash pair is xx: in no keyword or operator. A substitution in a word (unsub: a `(` right after a word
 # character, as in `$(printf x)` or `$((1 + 2))`, up to its own `)`: subend; or a backquote part) is made x, as it is
-# part of one word, so `case $(printf x) in` has its word and then `in`.
+# part of one word, so `case $(printf x) in` has its word and then `in`. redirand(q, i): 1 when the `&` at i of q is
+# part of a redirection (`2>&1`, `<&0`, `&>x`): the character after it is `>` or the one before it is `<` or `>`, with
+# line continuations taken out, as Bash joins `2>\<newline>&1` into `2>&1`.
 # shellcheck disable=SC2034 # read by the awk programs of filing-cause.sh
 FC_CASE='function subend(t, i,  j, n, ch, dp, z) {
   n = length(t); dp = 0
@@ -49,7 +51,10 @@ function opencase(t,  a, i, n, k, s, x, pv) {
     else if (s == "c" && x == "esac" && k) { k--; s = "w" }
     else if (s != "c" || x !~ /^(if|then|else|elif|do|while|until|!|[{])$/) s = "w"
     pv = x }
-  return k }'
+  return k }
+function redirand(q, i,  j) {
+  for (j = i + 1; substr(q, j, 2) == "\\\n"; j += 2); if (substr(q, j, 1) == ">") return 1
+  for (j = i - 1; j > 2 && substr(q, j - 1, 2) == "\\\n"; j -= 2); return substr(q, j, 1) ~ /[<>]/ }'
 # pipe_start <text> <at>: the place (in bytes) where the command that gives the command at <at> its stdin starts, printed:
 # the command right before it in its pipeline, or the command at <at> itself when no command does. The text
 # is the command with its here-document bodies and comments made spaces and its quoted text made x (unquoted of
@@ -78,7 +83,7 @@ pipe_start() {
         else { bad[d] = ev[d] = 1; if (nx == ">" || nx == "|") i++ }
         nb = ch; continue }
       if (ch == "|" && nx != "|") { if (nx == "&") i++; pp[d] = ps[d]; pb[d] = bad[d]; ps[d] = i; bad[d] = 0; nb = "|"; continue }
-      if (ch == "&" && (nx == ">" || substr(q, i - 1, 1) ~ /[<>]/)) { nb = ch; continue }
+      if (ch == "&" && redirand(q, i)) { nb = ch; continue }
       if (ch == "\n" && nb == "|") continue
       if (ch == "|" || ch == "&" || ch == ";" || ch == "\n") { if (nx == ch && ch != "\n") i++; ps[d] = pp[d] = i; bad[d] = pb[d] = 0; nb = ch; continue }
       if (ch !~ /[ \t]/) nb = ch }
@@ -87,9 +92,9 @@ pipe_start() {
 # piped_from <text> <at> <body file> [<end>]: where the filing command's text is read from, printed: pipe_start's place
 # when the command there gives the body as written, else <at>. That command's text is the body only when the filing
 # command reads stdin as its body (<body file> is `-`: a `--body-file -` with no `< file`) and has no stdin redirection
-# of its own (stdin_reds 0: no `<`, `<<` or `<<<`, nor one it cannot read; its text from <at> to <end>, the text's end by
-# default, outside its `$(...)` and backquote parts: a title's `--title "$(cat <<EOF ...)"` gives gh no stdin), and the
-# command is a bare `cat` whose words are all `-`,
+# of its own (stdin_reds 0: no `<`, `<<` or `<<<`, nor one it cannot read; stdin_redirs none: `0>&3`, `<&3`, `0<x`; its
+# text from <at> to <end>, the text's end by default, outside its `$(...)` and backquote parts: a title's
+# `--title "$(cat <<EOF ...)"` gives gh no stdin), and the command is a bare `cat` whose words are all `-`,
 # `2>file`, `2>>file`, `2>&1` and at most one here-document or here-string, in a `( )` or not: Bash gives stdin only
 # the last one (`cat <<A <<B |` and `cat <<A | gh ... <<B` give B). Any other command (`wc -l <<EOF |`, `cat x.md
 # <<EOF |`) or an inline body (`cat <<EOF | gh ... --body "It breaks."`) files other text.
@@ -99,7 +104,7 @@ piped_from() {
   o="([[:space:]]+(-|2>>?[[:space:]]*$w|2>&1))*" i="([[:space:]]+(<<-?[[:space:]]*$w|<<<[[:space:]]*$w)$o)?"
   local c="^[[:space:]]*[(]?[[:space:]]*cat$o$i"'[[:space:]]*[)]?[[:space:]]*[|]&?[[:space:]]*$' e=${4:-${#1}}
   ps=$(pipe_start "$q" "$at"); q=${q:ps:at-ps}; q=${q//$'\\\n'/}
-  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [ "$(stdin_reds "$1" "$at" "$e")" = 0 ] && [[ $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
+  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [ "$(stdin_reds "$1" "$at" "$e")" = 0 ] && [[ $q =~ $c && -z $(stdin_redirs "$1" "$1" "$at" "$e") ]]; }; then echo "$ps"; else echo "$at"; fi
 }
 # own_heredoc <text> <at> <end> <body file>: whether gh reads the here-document of the filing command itself (its text
 # from <at> to <end>, outside its `$(...)` and backquote parts; the text as piped_from is given it) as its body,
@@ -122,26 +127,36 @@ own_heredoc() {
 # stdin_redirs <text> <unquoted text> <at> <end>: the redirections of stdin the command from <at> to <end> of the text
 # has (outside its `$(...)` and backquote parts; the text with its here-document bodies made spaces, and its unquoted
 # form, as own_heredoc is given it), printed one a line, each as written with up to 40 bytes of its word: each `<`,
-# `<&`, `<>`, `<<WORD` and `<<<` with no fd number before it, or fd 0. A `<(...)` and a `\<` are no redirection, and
-# one after another fd number (`3<<A`) is not stdin; one after a word that is not all digits (`-3<x`, `'3'<x`) is. A
-# line continuation is no character (`<\` and `<<` on the next line are one `<<<`). filing_part refuses a body read
-# from stdin when this prints two or more (FT_STDIN, unread_refusal).
+# `<&`, `<>`, `<<WORD` and `<<<` with no fd number before it, or fd 0, and each `>`, `>>`, `>|` and `>&` of fd 0
+# (`0>&3` copies fd 3 to stdin). A `<(...)`, a `>(...)` and a `\<` are no redirection, and one after another fd number
+# (`3<<A`) is not stdin; one after a word that is not all digits (`-3<x`, `'3'<x`, `Fix\ 3<x`: an escaped blank is
+# part of the word) is. A line continuation is no character (`<\` and `<<` on the next line are one `<<<`).
+# filing_part refuses a body read from stdin when this prints two or more (FT_STDIN, unread_refusal).
 stdin_redirs() {
   local -x LC_ALL=C
-  local h=${1:$3:$4-$3} t i=0 n c k a w p fd='(^|[[:space:];&|()])([0-9]+)$' wd='^[[:blank:]]*[^[:space:];&|()<>]*'
-  t=$(toplevel "${2:$3:$4-$3}"); n=${#t}
+  local h=${1:$3:$4-$3} t m i=0 n c k a w p fd='(^|[[:space:];&|()])([0-9]+)$' wd='^[[:blank:]]*[^[:space:];&|()<>]*'
+  t=$(toplevel "${2:$3:$4-$3}"); n=${#t} m=$t
+  # m: t with each backslash pair but a line continuation made xx, so an escaped blank ends no word before an fd number.
+  if [[ $t == *\\* ]]; then
+    m=''
+    while [ "$i" -lt "$n" ]; do
+      c=${t:i:1}
+      if [ "$c" != '\' ]; then m+=$c i=$((i + 1)); elif [ "${t:i+1:1}" = $'\n' ]; then m+=$'\\\n' i=$((i + 2)); else m+=xx i=$((i + 2)); fi
+    done
+    i=0
+  fi
   while [ "$i" -lt "$n" ]; do
     c=${t:i:1}
     if [ "$c" = '\' ]; then i=$((i + 2)); continue; fi
-    [ "$c" = '<' ] || { i=$((i + 1)); continue; }
-    p=${t:0:i}; p=${p//$'\\\n'/} a=$i k=''
+    [[ $c == [\<\>] ]] || { i=$((i + 1)); continue; }
+    p=${m:0:i}; p=${p//$'\\\n'/} a=$i k=''
     while [ "$i" -lt "$n" ]; do
-      if [ "${t:i:1}" = '<' ]; then k+='<' i=$((i + 1)); elif [ "${t:i:2}" = $'\\\n' ]; then i=$((i + 2)); else break; fi
+      if [ "${t:i:1}" = "$c" ]; then k+=$c i=$((i + 1)); elif [ "${t:i:2}" = $'\\\n' ]; then i=$((i + 2)); else break; fi
     done
-    [[ $k == '<' && ${t:i:1} == '(' ]] && continue
-    if [[ $p =~ $fd ]]; then w=${BASH_REMATCH[2]}; [[ $w =~ ^0+$ ]] || continue; a=$((a - ${#w})); fi
-    # The word: after the `&` or `>` of `<&` or `<>` and blanks, up to a blank or a character that ends a word; it is printed from <text>, with its quotes.
-    [[ $k == '<' && ${t:i:1} == [\&\>] ]] && i=$((i + 1)); [[ ${t:i} =~ $wd ]]
+    [[ ${#k} == 1 && ${t:i:1} == '(' ]] && continue
+    if [[ $p =~ $fd ]]; then w=${BASH_REMATCH[2]}; [[ $w =~ ^0+$ ]] || continue; a=$((a - ${#w})); elif [ "$c" = '>' ]; then continue; fi
+    # The word: after the `&` or `>` of `<&` or `<>` (the `&` or `|` of `>&` or `>|`) and blanks, up to a blank or a character that ends a word; it is printed from <text>, with its quotes.
+    [[ $k == '<' && ${t:i:1} == [\&\>] || $k == '>' && ${t:i:1} == [\&\|] ]] && i=$((i + 1)); [[ ${t:i} =~ $wd ]]
     i=$((i + ${#BASH_REMATCH[0]})); w=${h:a:i-a}; w=${w//$'\\\n'/}; w=${w//$'\n'/ }
     [ "${#w}" -le 40 ] || w="${w:0:40}..."
     printf '%s\n' "$w"
