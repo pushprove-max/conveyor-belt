@@ -268,8 +268,11 @@ heredocs() {
 # FT_UNREADS, each as filing_part reads it; 1 when it files none (the four are then not set).
 FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=()
 filing_read() {
-  local cmd t p k n parts=()
+  local cmd t p k n d parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
+  # d: the folder the command runs in, the hook input's cwd (the hook's own folder when it gives none); each part
+  # starts in the folder the one before it ended in (FT_DIR).
+  d=$(jq -r '.cwd // empty | strings' <<<"$1" 2>/dev/null); [ -n "$d" ] || d=$PWD
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
   FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=()
@@ -278,11 +281,12 @@ filing_read() {
   for p in "${parts[@]}"; do
     k=0
     while :; do
-      filing_part "$p" "$k"
+      filing_part "$p" "$k" "$d"
       FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD")
       n=$FT_NCAT k=$((k + 1))
       [ "$k" -lt "$n" ] || break
     done
+    d=$FT_DIR
   done
 }
 # filing_parts <command>: the command cut into one part for each issue it files, each part ended by a NUL byte. A part
@@ -342,39 +346,92 @@ shell_word() {
   done
   printf '%s' "$w"
 }
-# body_file <command>: the body file the command names, printed; 1 when it names none. `--body-file` (and the `-F` of
+# body_file <command>: BF the body file the command names, and BF_AT the place in the command where its option starts
+# (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
 # `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
 # one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
 # `--raw-field` send `@<file>` as text. The options are found outside quotes (unquoted), so one written in a quoted body
 # (`--body 'Use -F body=@x.md'`) is text; a value is read as one shell word, so `-F body=@"$f"` and `-Fbody=@x.md` name
 # their files. Bash and awk both count bytes (LC_ALL=C): an offset in the unquoted text is the same in the command, as
 # mawk counts bytes in any locale, and Bash counts a character such as `é` as one.
+BF='' BF_AT=0
 body_file() {
   local -x LC_ALL=C
-  local s=$1 q p=0 at f re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
+  local s=$1 q p=0 at o f re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
   q=$(unquoted "$s")
   while [[ ${q:p} =~ $re ]]; do
     at=${q:p}
     at=${at%%"${BASH_REMATCH[0]}"*}
-    p=$((p + ${#at} + ${#BASH_REMATCH[0]}))
+    o=$((p + ${#at}))
+    p=$((o + ${#BASH_REMATCH[0]}))
     f=$(shell_word "${s:p}")
     [ -n "$f" ] || continue
     if [ "${BASH_REMATCH[3]}" != --body-file ] && [[ $f == *=* ]]; then
       [[ $f == body=@?* ]] || continue
       f=${f#body=@}
     fi
-    printf '%s' "$f"
+    BF=$f BF_AT=$o
     return 0
   done
   return 1
 }
+# cd_dir <dir> <text> [<bytes>]: the folder that a command started in <dir> is in at the end of the text (its first
+# <bytes> bytes when given: an offset body_file counts in bytes is cut in bytes, as a character such as `é` is more than
+# one), printed, as a relative body file is read from there. A `cd` that surely runs in the hook's shell before the end
+# moves it: one outside quotes and comments, outside parentheses (a subshell, or a `$(...)`), at the text start or after
+# `;`, a lone `&` or a line break, or after `&&` with only `&&` after it to the end (else it may be skipped while the
+# rest runs), and not in a pipe or sent to the background. Its folder must exist (a `cd` that fails moves nothing): a
+# relative one from the one before it, and a bare `cd`, `~` or `~/<path>` from $HOME. Any other `cd`, `pushd` or
+# `popd` word (`(cd x)`, `a || cd x`, `cd x | y`, `then cd x`), or a folder that cannot be known from the text (`cd -`,
+# an option, an expansion), prints nothing, and a later relative `cd` keeps it unknown.
+cd_dir() {
+  local -x LC_ALL=C
+  local d=$1 s q p=0 at a b r n o c tail cond re='(^|[[:space:];&|({])(cd|pushd|popd)([[:space:];&|)]|$)'
+  s=${2:0:${3:-${#2}}}
+  s=$(uncommented "$s"); s=${s//$'\\\n'/}
+  q=$(unquoted "$s")
+  while [[ ${q:p} =~ $re ]]; do
+    at=${q:p}
+    at=${at%%"${BASH_REMATCH[0]}"*}
+    b=${q:0:p + ${#at} + ${#BASH_REMATCH[1]}}
+    p=$((${#b} + ${#BASH_REMATCH[2]}))
+    # b: the text before the word, its blanks at the end taken off; tail: the text from the operator that ends the cd.
+    b=${b%"${b##*[![:space:]]}"}
+    # cond: 0 the cd surely runs, 1 it runs after an `&&`, 2 it may not run in this shell (the folder is then unknown).
+    r=${q:p}; n=${r%%[$';&|\n)']*}; tail=${r:${#n}}
+    case $b in '' | *[$';\n']) cond=0 ;; *'&&') cond=1 ;; *'|') cond=2 ;; *'&') cond=0 ;; *) cond=2 ;; esac
+    [ "${BASH_REMATCH[2]}" = cd ] || cond=2
+    o=${b//[^(]/} c=${b//[^)]/}; [ "${#o}" = "${#c}" ] || cond=2
+    case $tail in '||'* | '&&'*) ;; '|'* | '&'*) cond=2 ;; esac
+    [ "$cond" != 1 ] || [[ ${tail//&&/} != *[$';&|\n']* ]] || cond=2
+    if [ "$cond" = 2 ]; then d=''; continue; fi
+    r=${r%%[!$' \t']*}
+    a=$(shell_word "${s:p + ${#r}}")
+    case $a in
+      '' | '~') d=$HOME ;;
+      *[\$\`]* | -*) d='' ;;
+      \~/*) d=$HOME/${a#\~/} ;;
+      /*) d=$a ;;
+      *) [ -z "$d" ] || d=$d/$a ;;
+    esac
+    [ -z "$d" ] || [ -d "$d" ] || d=''
+  done
+  printf '%s' "$d"
+}
+# at_dir <dir> <file>: the file as read from the folder (cd_dir), printed; 1 when it is relative and the folder is not
+# known.
+at_dir() {
+  case $2 in /*) printf '%s' "$2" ;; *) [ -n "$1" ] || return 1; printf '%s/%s' "$1" "$2" ;; esac
+}
 # filing_part <part> [<k>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
 # path of the body file it names when that file cannot be read (else empty). FT_NCAT: how many `"$(cat <file>)"` body
-# words the part has; the text read carries the file of the one numbered k (from 0, the default).
-FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0
+# words the part has; the text read carries the file of the one numbered k (from 0, the default). A relative body file
+# is read from <dir> (the folder the part starts in, the current one by default) moved by the part's `cd` commands
+# before it (cd_dir); FT_DIR is the folder the part ends in, where the next part starts.
+FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DIR=''
 filing_part() {
-  local cmd=$1 k=${2:-0} f t ti=0 fc=
+  local cmd=$1 k=${2:-0} d=${3-$PWD} f t ti=0 fc='' bd r=''
   # u: the command with its shell comments made spaces (uncommented), as bash reads no word in them. o: u with its
   # here-document bodies left out (heredocs), so a quote in a body (`It's`) opens no quote that hides a comment after the
   # body. The options (`ask ... testissue`, `--body-file`, its `< file`, `--label`) are read in o: one written in a
@@ -387,12 +444,15 @@ filing_part() {
   local j=${o//$'\\\n'/}
   t=${j//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] && ti=1
-  FT_UNREAD='' FT_NCAT=0
-  if f=$(body_file "$j"); then
+  FT_UNREAD='' FT_NCAT=0 f=''
+  # A relative body file is read from the folder the command is in where it names the file (cd_dir), not from the
+  # hook's own folder: `cd /tmp/x && gh issue create --body-file body.md` files /tmp/x/body.md.
+  if body_file "$j"; then
+    f=$BF bd=$(cd_dir "$d" "$j" "$BF_AT")
     # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads j, with
     # its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
     [ "$f" != - ] || f=$(stdin_file "$j") || f=-
-    if [ -f "$f" ] && fc=$(cat "$f" 2>/dev/null); then :; elif [ "$f" != - ]; then FT_UNREAD=$f; fi
+    if [ "$f" != - ] && { ! r=$(at_dir "$bd" "$f") || [ ! -f "$r" ] || ! fc=$(cat "$r" 2>/dev/null); }; then FT_UNREAD=${r:-$f}; fi
   fi
   # A line inside a fenced code block (``` or ~~~) is no heading: the headings are read from the text without its fences.
   local hc='' hd=$'(^|[^<])<<-?[ ]*[\'"]?[A-Za-z_][A-Za-z_0-9]*[\'"]?[ ]*\\)*[ ]*\n'
@@ -428,14 +488,18 @@ filing_part() {
     # one (a later `--body "$(cat good.md)"`, or one in a later command) never stands in for the body that lacks a section.
     local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
     local cb="${pre}(${ask}|(--body|-b)[[:space:]=]+)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
-    local cats=() cr=$rest
+    # cpos: where each one's `ask` or `--body` word starts in rest, as its file is read from the folder of the `cd`
+    # commands before it.
+    local cats=() cpos=() cr=$rest cf
     if [ -z "$f" ]; then
-      while [[ $cr =~ $cb ]]; do cats=("${BASH_REMATCH[-4]}" "${cats[@]}"); cr=${cr:0:${#BASH_REMATCH[1]}}; done
+      while [[ $cr =~ $cb ]]; do
+        cats=("${BASH_REMATCH[-4]}" "${cats[@]}") cpos=("${#BASH_REMATCH[1]}" "${cpos[@]}"); cr=${cr:0:${#BASH_REMATCH[1]}}
+      done
     fi
     FT_NCAT=${#cats[@]}
     if [ "$k" -lt "$FT_NCAT" ]; then
-      f=$(shell_word "${cats[k]}")
-      if [ -f "$f" ] && fc=$(cat "$f" 2>/dev/null); then :; else FT_UNREAD=$f; fi
+      f=$(shell_word "${cats[k]}") bd=$(cd_dir "$d" "${rest:0:cpos[k]}")
+      if cf=$(at_dir "$bd" "$f") && [ -f "$cf" ] && fc=$(cat "$cf" 2>/dev/null); then :; else FT_UNREAD=${cf:-$f}; fi
     fi
     # A `<<<` here-string opens a body too, as it is the stdin of `--body-file -`: its quote is the one that closes it.
     # Bash needs no space before `<<<` (`-<<<'...'`), so a word may touch it.
@@ -455,7 +519,7 @@ filing_part() {
   fi
   hc=${hc//$'\002'/\\n}
   [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc")
-  FT_TEXT=$hc FT_TI=$ti FT_O=$o
+  FT_TEXT=$hc FT_TI=$ti FT_O=$o FT_DIR=$(cd_dir "$d" "$o")
 }
 # has_heading <title>: 0 when FT_TEXT has a `## <title>` heading: the line whole, exactly two hashes, at a line start (up
 # to three spaces before them, as Markdown allows), after a newline or the quote that opens the body, so '### Cause' and
