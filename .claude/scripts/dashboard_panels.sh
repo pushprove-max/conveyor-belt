@@ -588,10 +588,13 @@ PANELS_JQ='
    # What Conveyor measured: the totals of each record for today, the 7 days and the 7 before them, each of the 7
    # days and the slots of today by hour, and every card of the 7 days with its own measurements; cards null when the
    # snapshot of a record is from before it carried them (and prev, days and slots null from one before those).
+   # rates and projection: the sums by running hour of the snapshot (metrics.rates, metrics.projection), for the
+   # sections of the panel; null from a snapshot from before them.
    # toReset: the cards and dollars of each record to the limit reset, at its h24 rates (null where one is null).
    metrics: (if $R == null then {error: $cerr, data: null} else limproj($R; $lim.limit; $at | fromdate) as $lp | {error: null, data: {
         records: [$R[] | {repo, today: (.snap.metrics.today // null), week: (.snap.metrics.week // null), prev: (.snap.metrics.prev // null),
           days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null),
+          rates: (.snap.metrics.rates | objects // null), projection: (.snap.metrics.projection | objects // null),
           toReset: ((.snap.metrics.rates.h24? // null) as $h | (($h | objects | .cardsPerHour | numbers) // null) as $c
             | (($h | objects | .usdPerHour | numbers) // null) as $d
             | {cards: (if $lp.hoursToReset == null or $c == null then null else $c * $lp.hoursToReset | . * 100 | round / 100 end),

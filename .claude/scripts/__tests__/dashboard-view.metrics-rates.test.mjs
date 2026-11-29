@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Metrics panel against the owner's approved mockup (#1774, slice 3 of 4): given a record with metrics.rates,
+// metrics.projection and toReset and the machine's limit projection, the panel draws the mockup's sections in its
+// order, with its headings and the fixture's figures, for 24 hours and for 7 days (7 days open at first), with All
+// numbers, the side-by-side table and the recent cards under them. An idle hour is a grey band in both trend charts
+// and a grey cell in the grid, and a window with no running hour shows "—" with "no running hour yet". The tests use
+// jsdom only (no browser). Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { T0, iso, boot, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const HOUR = 3600000, DAYMS = 86400000;
+
+// One window of metrics.rates (conveyor/jq/metrics.jq rates()), its buckets n of `step` ms from `from`, the bucket
+// numbers in `idle` with no running hour (null rates, as the snapshot gives them). The step times are those of 7 days
+// times `f`, so each period's figures differ.
+function windowOf({ n, step, from, idle, hours, runningHours, landed, usd, cph, uph, per, totals, byStep, prev, costly, after, f }) {
+  const bk = (i, full) => (idle.includes(i) ? { runningHours: 0, cardsPerHour: null, usdPerHour: null, ...(full ? { perLandedUsd: null, cycleSec: null, firstReviewPass: null, blockRate: null } : {}) }
+    : { runningHours: step / HOUR, cardsPerHour: cph, usdPerHour: uph, ...(full ? { perLandedUsd: per, cycleSec: totals.cycleSec.p50, firstReviewPass: totals.firstReviewPass, blockRate: totals.blockRate } : {}) });
+  const st = (p50, p90) => ({ p50: p50 * f, p90: p90 * f });
+  return {
+    hours, runningHours, landed, usd, leftOut: 0, estimate: 0, cardsPerHour: cph, usdPerHour: uph, perLandedUsd: per, totals, byStep,
+    stepSec: { slotWait: st(240, 780), build: st(960, 1920), review: st(420, 900), fix: st(540, 1680), tests: st(380, 960), landing: st(95, 420), toPush: st(210, 840), queue: st(7800, 9000) },
+    landedAfter: after, costly, cardUsdLimit: 10,
+    buckets: Array.from({ length: n }, (_, i) => ({ start: iso(from + i * step), ...bk(i, true) })),
+    prev: { ...prev, buckets: Array.from({ length: n }, (_, i) => ({ start: iso(from - n * step + i * step), runningHours: step / HOUR, cardsPerHour: prev.cardsPerHour, usdPerHour: prev.usdPerHour })) },
+  };
+}
+const modelsOf = (a, ta, b, tb) => ({ 'claude-opus-4-1': { usd: a, tokens: ta, estimate: 0, leftOut: 0, steps: ['build', 'fix'] }, 'gpt-5-codex': { usd: b, tokens: tb, estimate: 0, leftOut: 0, steps: ['review'] } });
+const COSTLY = [{ card: 'c1-422', issue: 422, title: 'Orders: sort by date', state: 'landed', verdict: 'NO-GO', round: 3, reviews: 3, fixes: 2, rebuilds: 0, runs: 1, usdKnown: 8.91, notPriced: 0, estimate: 0 },
+  { card: 'c1-417', issue: 417, title: 'Import: stream large files', state: 'landed', verdict: 'GO', round: 3, reviews: 1, fixes: 0, rebuilds: 1, runs: 1, usdKnown: 5, notPriced: 0, estimate: 0 }];
+const D7 = () => windowOf({ n: 7, step: DAYMS, from: T0 - 6 * DAYMS, idle: [2], hours: 168, runningHours: 144, landed: 180, usd: 720, cph: 1.25, uph: 5, per: 4,
+  totals: { cards: 200, landed: 180, blocked: 20, cycleSec: { p50: 2580, p90: 5820 }, firstReviewPass: 0.6, blockRate: 0.1, rebuildRate: 0.07, followupRate: 0.34, findingsPerCard: 2,
+    blocks: { 'tests failed': 12, conflict: 8 }, perLanded: { usd: 4, byModel: modelsOf(3, 1.92e6, 1, 6.1e5) } },
+  byStep: { build: { usd: 396, perLandedUsd: 2.2 }, review: { usd: 144, perLandedUsd: 0.8 }, judge: { usd: 36, perLandedUsd: 0.2 }, fix: { usd: 144, perLandedUsd: 0.8 } },
+  prev: { hours: 168, runningHours: 150, landed: 150, usd: 600, leftOut: 0, estimate: 0, cardsPerHour: 1, usdPerHour: 4, perLandedUsd: 5,
+    totals: { cycleSec: { p50: 2880, p90: 6000 }, firstReviewPass: 0.55, blockRate: 0.14, rebuildRate: 0.09, followupRate: 0.33, findingsPerCard: 2.3 },
+    byStep: { build: { usd: 300, perLandedUsd: 2 }, review: { usd: 150, perLandedUsd: 1 }, judge: { usd: 30, perLandedUsd: 0.2 }, fix: { usd: 120, perLandedUsd: 1 } } },
+  costly: COSTLY, after: { 1: 108, 2: 50, 3: 14, more: 8 }, f: 1 });
+const H24 = () => windowOf({ n: 24, step: HOUR, from: T0 - 23 * HOUR, idle: [5, 6], hours: 24, runningHours: 22, landed: 33, usd: 132, cph: 1.5, uph: 6, per: 4,
+  totals: { cards: 36, landed: 33, blocked: 3, cycleSec: { p50: 2460, p90: 5340 }, firstReviewPass: 0.64, blockRate: 0.09, rebuildRate: 0.06, followupRate: 0.31, findingsPerCard: 1.8,
+    blocks: { 'tests failed': 2, 'visible change': 1 }, perLanded: { usd: 4, byModel: modelsOf(3.2, 2.1e6, 0.8, 4.4e5) } },
+  byStep: { build: { usd: 66, perLandedUsd: 2 }, review: { usd: 33, perLandedUsd: 1 }, judge: { usd: 6.6, perLandedUsd: 0.2 }, fix: { usd: 26.4, perLandedUsd: 0.8 } },
+  prev: { hours: 24, runningHours: 24, landed: 28.8, usd: 144, leftOut: 0, estimate: 0, cardsPerHour: 1.2, usdPerHour: 6, perLandedUsd: 5,
+    totals: { cycleSec: { p50: 2640, p90: 6000 }, firstReviewPass: 0.58, blockRate: 0.12, rebuildRate: 0.06, followupRate: 0.36, findingsPerCard: 2.1 },
+    byStep: { build: { usd: 72, perLandedUsd: 2.5 }, review: { usd: 36, perLandedUsd: 1 }, judge: { usd: 7.2, perLandedUsd: 0.2 }, fix: { usd: 28.8, perLandedUsd: 1 } } },
+  // 33 landed, 32 of them after a review: one closed as already fixed landed with none.
+  costly: COSTLY.slice(0, 1), after: { 1: 20, 2: 9, 3: 3, more: 0 }, f: 0.5 });
+// The 7 days by hour, '2026-11-03' to the fixture's today '2026-11-09' (T0 is noon in the helpers' zone): one idle hour
+// (5 Nov, 3:00), the hours after noon of today not come yet, every other hour 1 card landed.
+const HEAT = () => ['03', '04', '05', '06', '07', '08', '09'].flatMap((dd) => Array.from({ length: 24 }, (_, hour) => {
+  const day = `2026-11-${dd}`;
+  if (dd === '09' && hour > 12) return { day, hour, landed: null, running: null };
+  if (dd === '05' && hour === 3) return { day, hour, landed: 0, running: false };
+  return { day, hour, landed: 1, running: true };
+}));
+
+function data() {
+  const d = full(), m = d.panels.metrics.data, r = m.records[0];
+  r.rates = { h24: H24(), d7: D7(), heat: HEAT() };
+  r.projection = { queued: 9, queueEmptyHours: 6, queueEmptyAt: iso(T0 + 6 * HOUR), dayUsd: 84.1, dayUsdAtMidnight: 156.1, yesterdayUsd: 139.6, limitPts24h: 7 };
+  r.toReset = { cards: 114, usd: 456 };
+  m.limitProjection = { ptsPerHour: 0.31, projectedPct: 85.6, hoursToReset: 76 };
+  m.limitHistory = [{ at: iso(T0 - 90 * HOUR), pct: 0 }, { at: iso(T0 - HOUR), pct: 62 }];
+  m.compare = { projects: [{ repo: 'sample', landed: 180, leadSec: 9000, usd: 720, usdLeftOut: 0, usdEstimate: 0 }], machine: { landed: 180, leadSec: 9000, usd: 720, usdLeftOut: 0, usdEstimate: 0 } };
+  return d;
+}
+
+const body = (w) => panel(w, 'metrics').querySelector('.panel-body');
+const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
+const headings = (w) => Array.from(body(w).querySelectorAll('figcaption.group-title, p.group-title'), text);
+const tileOf = (w, k) => { const t = body(w).querySelector(`[data-tile="${k}"]`); return t && [text(t.querySelector('.num')), text(t.querySelector('.tile-sub')), text(t.querySelector('.delta'))]; };
+const chartOf = (w, k) => body(w).querySelector(`[data-chart="${k}"]`);
+const rowsOf = (w, k) => Array.from(chartOf(w, k).querySelectorAll('tbody tr'), (tr) => Array.from(tr.children, text));
+const periodTab = (w, name) => Array.from(panel(w, 'metrics').querySelectorAll('.metrics-period .metrics-tab')).find((b) => b.textContent === name);
+
+const SECTIONS = (bucket) => [`Cards landed, ${bucket}`, `Cost, ${bucket}`, 'Cost by step', 'Time in each step, per landed card', 'Per landed card, by model', 'By project',
+  'Reviews to land', 'Quality and rework', 'Why cards were blocked', 'When cards land, last 7 days by hour (idle hours grey)', 'Slots in use today, by hour',
+  'Projection, at the rate per running hour of the last 24 hours', 'Most costly cards in the period'];
+// The parts that do not follow the period: the projection (at the 24 hours' rates), the grid and today's slots.
+function samePerPeriod(w) {
+  assert.deepEqual(['queue', 'midnight', 'limit', 'reset'].map((k) => tileOf(w, k)), [
+    ['about 6 h 00 min', '9 queued issues at 1.50 cards a running hour', 'around 6:00 PM today'],
+    ['about $156.10', '$84.10 now, at $6.00 a running hour', 'yesterday: $139.60'],
+    ['about 86%', '62% now, +0.31 pts a running hour, reset in 3 d 4 h', 'stays under 90%'],
+    ['about 114', 'at 1.50 cards a running hour for 76 hours', 'about $456.00 at list prices']]);
+  assert.match(text(chartOf(w, 'projection')), /The projection counts every hour to come as a running hour\./);
+  // 7 × 24 hours, less the 11 not come yet and the 1 idle: 156 hours with 1 landed.
+  assert.equal(chartOf(w, 'heat').querySelectorAll('rect.fill-s1').length, 156);
+  assert.equal(chartOf(w, 'heat').querySelectorAll('svg')[1].getAttribute('aria-label'), 'Mean slots in use by hour today, cap 4: 0:00 3, 5:00 0.5, 9:00 2');
+}
+
+// The figures of each section for one period: each differs between the two periods, so a section that draws the
+// other period's window fails here.
+const FIGURES = {
+  d7: {
+    tab: '7 days', sum: '180 landed · $720.00 · last 7 days · 144 of 168 h running', bucket: 'average per running hour, by day', bars: 6, avg: 'avg 1.25',
+    usd: /average \$5\.00, previous 7 days \$4\.00/,
+    tiles: [['1.25', '180 landed in 144 running hours', '▲ up 0.25 (25%) vs previous 7 days'],
+      ['$5.00', '$720.00 in 144 running hours', '▲ up $1.00 (25%) vs previous 7 days'],
+      ['$4.00', '$720.00 over 180 landed cards', '▼ down $1.00 (20%) vs previous 7 days'],
+      ['43 min', '90th: 1 h 37 min', '▼ down 5 min (10%) vs previous 7 days'],
+      ['60%', null, '▲ up 5 pts (9%) vs previous 7 days'],
+      ['10%', '20 cards blocked', '▼ down 4 pts (29%) vs previous 7 days']],
+    steps: [['Build', '$396.00', '55%', '$2.20', '▲ $0.20'], ['Review', '$144.00', '20%', '$0.80', '▼ $0.20'], ['Judge', '$36.00', '5%', '$0.20', '= same'], ['Fix', '$144.00', '20%', '$0.80', '▼ $0.20']],
+    times: ['Slot wait4 min · 13 min', 'Build16 min · 32 min'], queue: /an issue waited 2 h 10 min in the queue \(median\)/,
+    models: [['$3.00', '1.9M', '75%'], ['$1.00', '610k', '25%']], projects: [['sample', '1.25', '$5.00', '$4.00']],
+    after: '60% of the landed cards landed after one review.',
+    quality: [['Passed first review', '60%', '▲ from 55%'], ['Rebuild rate', '7%', '▼ from 9%'], ['Follow-up rate', '34%', '▲ from 33%'], ['Findings per card', '2.0', '▼ from 2.3']],
+    blocks: ['tests failed 12 (60%)', 'conflict 8 (40%)'],
+    costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked r3 · 3 reviews · 2 fixes', '89% of the $10.00 card limit']],
+      [['#417', 'Import: stream large files', '$5.00'], ['passed r3 · 1 rebuild', '50% of the $10.00 card limit']]],
+  },
+  h24: {
+    tab: '24 hours', sum: '33 landed · $132.00 · last 24 hours · 22 of 24 h running', bucket: 'per running hour', bars: 22, avg: 'avg 1.50',
+    usd: /average \$6\.00, previous 24 hours \$6\.00/,
+    tiles: [['1.50', '33 landed in 22 running hours', '▲ up 0.30 (25%) vs previous 24 hours'],
+      ['$6.00', '$132.00 in 22 running hours', '= same as previous 24 hours'],
+      ['$4.00', '$132.00 over 33 landed cards', '▼ down $1.00 (20%) vs previous 24 hours'],
+      ['41 min', '90th: 1 h 29 min', '▼ down 3 min (7%) vs previous 24 hours'],
+      ['64%', null, '▲ up 6 pts (10%) vs previous 24 hours'],
+      ['9%', '3 cards blocked', '▼ down 3 pts (25%) vs previous 24 hours']],
+    steps: [['Build', '$66.00', '50%', '$2.00', '▼ $0.50'], ['Review', '$33.00', '25%', '$1.00', '= same'], ['Judge', '$6.60', '5%', '$0.20', '= same'], ['Fix', '$26.40', '20%', '$0.80', '▼ $0.20']],
+    times: ['Slot wait2 min · 6 min', 'Build8 min · 16 min'], queue: /an issue waited 1 h 05 min in the queue \(median\)/,
+    models: [['$3.20', '2.1M', '80%'], ['$0.80', '440k', '20%']], projects: [['sample', '1.50', '$6.00', '$4.00']],
+    // 20 of the 33 landings: the one with no review counts in the whole.
+    after: '60.6% of the landed cards landed after one review. 1 landed with no review.',
+    quality: [['Passed first review', '64%', '▲ from 58%'], ['Rebuild rate', '6%', '= same'], ['Follow-up rate', '31%', '▼ from 36%'], ['Findings per card', '1.8', '▼ from 2.1']],
+    blocks: ['tests failed 2 (67%)', 'visible change 1 (33%)'],
+    costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked r3 · 3 reviews · 2 fixes', '89% of the $10.00 card limit']]],
+  },
+};
+function figures(w, e) {
+  assert.equal(periodTab(w, e.tab).getAttribute('aria-selected'), 'true', `${e.tab} is open`);
+  assert.equal(text(panel(w, 'metrics').querySelector('.metrics-sum')), e.sum);
+  assert.deepEqual(headings(w), SECTIONS(e.bucket));
+  assert.deepEqual(['rate', 'burn', 'cost', 'cycle', 'go', 'block'].map((k) => tileOf(w, k)), e.tiles);
+  assert.equal(chartOf(w, 'cards').querySelectorAll('g.bar rect.fill-s1').length, e.bars, 'a bar for each running bucket');
+  assert.equal(Array.from(chartOf(w, 'cards').querySelectorAll('text'), text).find((t) => t.startsWith('avg')), e.avg, 'the average as the tile gives it');
+  assert.match(chartOf(w, 'usd').querySelector('svg').getAttribute('aria-label'), e.usd);
+  assert.deepEqual(rowsOf(w, 'steps'), e.steps);
+  assert.equal(chartOf(w, 'steps').querySelectorAll('.segbar span').length, 4);
+  assert.deepEqual(Array.from(chartOf(w, 'times').querySelectorAll('.hbar'), text).slice(0, 2), e.times);
+  assert.match(text(chartOf(w, 'times')), e.queue);
+  assert.deepEqual(rowsOf(w, 'models').map((r) => r.slice(1)), e.models);
+  assert.deepEqual(rowsOf(w, 'projects'), e.projects);
+  assert.equal(text(chartOf(w, 'after').querySelector('.foot')), e.after);
+  assert.deepEqual(rowsOf(w, 'quality'), e.quality);
+  assert.deepEqual(Array.from(chartOf(w, 'quality').querySelectorAll('.legend li'), text), e.blocks);
+  const parts = (el) => Array.from(el.children, text);
+  assert.deepEqual(Array.from(chartOf(w, 'costly').querySelectorAll('li.row'), (li) => [parts(li.querySelector('.row-main')), parts(li.querySelector('.row-meta'))]), e.costly);
+  samePerPeriod(w);
+}
+
+// Bug it catches: the panel kept its four 7-day tiles and charts and drew none of the mockup's sections, or drew them
+// out of the mockup's order, with other headings, figures other than the snapshot's, or the 24 hours' figures under
+// 7 days. 7 days is open at first; 24 hours redraws every section from h24. All numbers, the side-by-side table and
+// the recent cards stay under the sections.
+test('metrics by running hour: the mockup\'s sections in order with the fixture\'s figures, 7 days then 24 hours', () => {
+  const w = boot();
+  deliver(w, data());
+  assert.equal(periodTab(w, '24 hours').getAttribute('aria-selected'), 'false', '7 days is open at first');
+  figures(w, FIGURES.d7);
+  const kids = Array.from(body(w).children), at = (sel) => kids.findIndex((k) => k.matches(sel));
+  assert.ok(at('.metric-tiles') === 0 && at('.metric-tiles') < at('details.metrics-all') && at('details.metrics-all') < at('table.metrics-compare')
+    && at('table.metrics-compare') < at('h3.group-title'), `the tiles first; All numbers, the side-by-side table and Recent cards under the sections: ${kids.map((k) => k.className || k.tagName).join(', ')}`);
+  const tile = (k) => body(w).querySelector(`[data-tile="${k}"]`);
+  assert.ok(tile('rate').classList.contains('lead') && tile('burn').classList.contains('lead'), 'the two rates are the lead tiles');
+  assert.ok(tile('rate').querySelector('.delta').classList.contains('good') && tile('cost').querySelector('.delta').classList.contains('good')
+    && tile('block').querySelector('.delta').classList.contains('good'), 'more cards, a cheaper card and fewer blocks are green');
+  const burn = tile('burn').querySelector('.delta');
+  assert.ok(!burn.classList.contains('good') && !burn.classList.contains('bad'), 'the change of cost per running hour has no colour');
+  const costly = Array.from(chartOf(w, 'costly').querySelectorAll('li.row'));
+  assert.ok(costly[0].querySelector('.meter-fill').classList.contains('hot') && !costly[1].querySelector('.meter-fill').classList.contains('hot'),
+    'the meter turns to the warning colour at 80% of the card limit');
+
+  periodTab(w, '24 hours').click();
+  figures(w, FIGURES.h24);
+});
+
+// Bug it catches: Most costly cards drew its rows as a .rows list, which the panel's length control counts as its own
+// rows: with five recent cards and two costly ones, the panel cut itself at the costly cards and said "5 of 7".
+test('metrics by running hour: Most costly cards are not counted as rows of the panel\'s length', () => {
+  const d = data(), m = d.panels.metrics.data;
+  [11, 12, 13].forEach((n) => m.cards.push({ ...m.cards[0], card: `c6-${n}`, issue: n, title: `Landed ${n}` }));
+  const w = boot();
+  deliver(w, d);
+  assert.equal(chartOf(w, 'costly').querySelectorAll('li.row').length, 2, 'the fixture has two costly cards');
+  assert.equal(body(w).classList.contains('scrolls'), false, 'five recent cards fit the default length of five');
+  assert.equal(panel(w, 'metrics').querySelector('.panel-foot').hidden, true, 'no "5 of 7" foot');
+  assert.equal(body(w).querySelectorAll('.rows > li').length, 5, 'the five recent cards are the rows');
+});
+
+// Bug it catches: an idle hour (no step ran, no card landed) drew as a bar or a point of 0, as if the loop had run and
+// done nothing, or was left out of the grid; and a period with no running hour gave a rate of 0 or NaN in place of
+// "—" with "no running hour yet".
+test('metrics by running hour: an idle hour is a grey band in both trend charts and a grey cell in the grid; no running hour is "—"', () => {
+  const d = data(), r = d.panels.metrics.data.records[0];
+  const w = boot();
+  deliver(w, d);
+  const bands = (k) => Array.from(chartOf(w, k).querySelectorAll('rect.paused'), (b) => Number(b.getAttribute('x')));
+  // 7 days: day 3 of 7 (index 2) idle; the band is the bucket's own column (40 + 2 × 468/7).
+  for (const k of ['cards', 'usd']) assert.deepEqual(bands(k).map((x) => Math.round(x)), [174], `the idle day is the one grey band of ${k}`);
+  assert.match(text(chartOf(w, 'cards').querySelector('g.idle title')), /idle, no step ran and no card landed/);
+  const idle = Array.from(chartOf(w, 'heat').querySelectorAll('rect.paused'), text);
+  assert.deepEqual(idle, ['Thu 3:00: idle, no step ran and no card landed'], 'the one idle hour of the 7 days is the one grey cell');
+  assert.equal(chartOf(w, 'heat').querySelectorAll('rect.heat-later').length, 11, 'the 11 hours of today not come yet have a dashed outline');
+  periodTab(w, '24 hours').click();
+  for (const k of ['cards', 'usd']) assert.equal(bands(k).length, 2, `the two idle hours of the 24 are grey bands of ${k}`);
+
+  // A record with no running hour in the 24 hours.
+  r.rates.h24 = { ...r.rates.h24, runningHours: 0, landed: 0, usd: 0, cardsPerHour: null, usdPerHour: null, perLandedUsd: null,
+    totals: { cards: 0, landed: 0, blocked: 0, cycleSec: { p50: null, p90: null }, firstReviewPass: null, blockRate: null },
+    buckets: r.rates.h24.buckets.map((b) => ({ ...b, runningHours: 0, cardsPerHour: null, usdPerHour: null, perLandedUsd: null, cycleSec: null, firstReviewPass: null, blockRate: null })) };
+  const u = boot();
+  deliver(u, d);
+  Array.from(panel(u, 'metrics').querySelectorAll('.metrics-period .metrics-tab')).find((b) => b.textContent === '24 hours').click();
+  for (const k of ['rate', 'burn', 'cost', 'cycle']) {
+    const t = body(u).querySelector(`[data-tile="${k}"]`);
+    assert.deepEqual([text(t.querySelector('.num')), text(t.querySelector('.tile-sub'))], ['—', 'no running hour yet'], `the ${k} tile with no running hour`);
+  }
+  assert.equal(chartOf(u, 'cards').querySelectorAll('rect.paused').length, 24, 'every hour of the 24 is a grey band');
+  assert.equal(chartOf(u, 'cards').querySelectorAll('g.bar').length, 0, 'no bar is drawn for an idle hour');
+});
+
+// Bug it catches: with two Conveyors, By project left out the one whose snapshot has no rates (or gave it the other's
+// figures), the tab of that one kept the period switch of the other, and a weekly limit not read drew a chart of
+// nothing or "NaN%".
+test('metrics by running hour: two projects, one with no rates, and a weekly limit not read', () => {
+  const d = data(), m = d.panels.metrics.data;
+  m.records.push({ ...m.records[0], repo: 'second', rates: null, projection: null, toReset: { cards: null, usd: null } });
+  m.cards.forEach((c) => { c.repo = 'sample'; });
+  m.limitHistory = [];
+  m.records[0].toReset = { cards: null, usd: null };
+  m.limitProjection = { ptsPerHour: null, projectedPct: null, hoursToReset: null };
+  const w = boot();
+  deliver(w, d);
+  assert.deepEqual(rowsOf(w, 'projects'), [['sample', '1.25', '$5.00', '$4.00'], ['second', '—', '—', '—']]);
+  const limit = body(w).querySelector('[data-tile="limit"]');
+  assert.deepEqual([text(limit.querySelector('.num')), text(limit.querySelector('.tile-sub'))], ['—', 'the weekly limit was not read']);
+  // With cards landing at 1.50 an hour, the reset not read is what leaves Cards before the reset unknown.
+  const reset = body(w).querySelector('[data-tile="reset"]');
+  assert.deepEqual([text(reset.querySelector('.num')), text(reset.querySelector('.tile-sub'))], ['—', 'the weekly limit was not read']);
+  assert.equal(chartOf(w, 'projection').querySelector('.limit-chart svg'), null, 'no limit chart with no reading');
+  Array.from(body(w).querySelectorAll('.metrics-tab')).find((b) => b.dataset.repo === 'second').click();
+  assert.equal(panel(w, 'metrics').querySelector('.metrics-period'), null, 'the project with no rates has no period switch');
+  assert.ok(body(w).querySelector('[data-tile="landed"]') && !body(w).querySelector('[data-chart="steps"]'), 'and its older tiles');
+});
+
+// Bug it catches: a snapshot from an engine with no metrics.rates drew empty sections or a period switch with
+// nothing under it; it keeps the panel's tiles and charts of the 7 days.
+test('metrics by running hour: a record with no rates has no sections and no period switch', () => {
+  const w = boot();
+  deliver(w, full());
+  assert.equal(panel(w, 'metrics').querySelector('.metrics-period'), null);
+  assert.ok(body(w).querySelector('[data-tile="landed"]') && !body(w).querySelector('[data-chart="steps"]'), 'the older tiles, and none of the sections');
+});

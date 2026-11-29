@@ -7,4 +7,4 @@ window.DASH_PARTS = ['parts/board-filters.js', 'parts/board-push.js', 'parts/boa
   'parts/rules-prices.js', 'parts/rules-moves.js', 'parts/rules-suite.js', 'parts/rules-lanes.js', 'parts/rules-presets.js', 'parts/rules-rows.js', 'parts/rules-produce.js', 'parts/rules-setup.js',
   'parts/tests-mutation.js', 'parts/tests-actions.js', 'parts/tests-debug.js', 'parts/tests-rows.js',
   'parts/bench-score.js', 'parts/bench-versions.js', 'parts/bench-run.js', 'parts/bench-plan.js',
-  'parts/heals-cards.js', 'parts/heals-page.js'];
+  'parts/heals-cards.js', 'parts/heals-page.js', 'parts/metrics-rates.js'];

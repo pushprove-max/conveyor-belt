@@ -5,7 +5,9 @@
 # one, so the points of every record are summed and divided by the hours in which any record ran, each hour once.
 # Bugs caught: a projection that takes one record's points or counts an hour two records ran in twice, one that goes
 # past 100, and one that gives a figure when no hour ran (a division by 0 hours). The Metrics part beside it gains
-# each record's toReset and the limit's readings since the reset, for the panel's chart.
+# each record's toReset and the limit's readings since the reset, for the panel's chart, and each record's own
+# metrics.rates and metrics.projection for the panel's sections (null from a snapshot with none: a part that dropped
+# them, or gave one record's to another, drew no section or the wrong project's).
 set -uo pipefail
 SOURCE=$(git rev-parse --show-toplevel)
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
@@ -58,6 +60,9 @@ jq -e '.projection | (.ptsPerHour - 3.3333 | fabs) < 0.001 and (.hoursToReset - 
 v=$(data '.panels.metrics.data | [.records[].toReset | [.cards, (.usd | round)]], (.limitHistory | length), (.limitProjection == null)')
 [ "$v" = "$(printf '%s\n' '[[3,12],[null,9]]' 2 false)" ] \
   || fail "the Metrics part has not each record's toReset (0.5 cards and \$2 an hour; no cards rate and \$1.5 an hour; 6 h) and the limit's 2 readings: $v"
+# The panel's sections draw each record's own rates and projection: the part carries them as the snapshot has them.
+v=$(data '[.panels.metrics.data.records[] | [.rates.h24.usdPerHour, (.rates.h24.buckets | length), .projection.limitPts24h]]')
+[ "$v" = '[[2,3,6],[1.5,3,4]]' ] || fail "the Metrics part has not each record's metrics.rates and metrics.projection (\$2 and \$1.5 an hour, 3 buckets each, 6 and 4 points): $v"
 
 # The same pace at 90%: 90 + 20 points is past the limit, which stops at 100.
 publish 90 "$ONE" "$TWO"
@@ -75,4 +80,10 @@ jq -e '.projection == {ptsPerHour: null, projectedPct: null, hoursToReset: null}
   || fail "with no running hour in the 24 the projection is not null in each figure: $(cat "$OUT/limit.json")"
 v=$(data '[.panels.metrics.data.records[].toReset]')
 [ "$v" = '[{"cards":null,"usd":null},{"cards":null,"usd":null}]' ] || fail "with no running hour toReset is not null: $v"
+
+# A snapshot from an engine with no metrics.rates and no metrics.projection: both null in its record, so the panel
+# keeps its older tiles for it, and the other record keeps its own.
+publish 20 "$ONE" "$(snap 4 null 1.5 "[$(b 1 1)]" | jq -c 'del(.metrics.rates, .metrics.projection)')"
+v=$(data '[.panels.metrics.data.records[] | [(.rates | type), (.projection | type)]]')
+[ "$v" = '[["object","object"],["null","null"]]' ] || fail "a snapshot with no metrics.rates did not give rates and projection null in its record alone: $v"
 echo "PASS: dashboard-limit-projection"

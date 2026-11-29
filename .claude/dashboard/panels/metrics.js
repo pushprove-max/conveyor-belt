@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Metrics: what Conveyor measured, each Conveyor on a tab of its own. Its part: {records: [{repo, today, week, prev,
-// days, slots}] (today, week and prev each the snapshot's totals, of today, the 7 days and the 7 days before those;
+// days, slots, rates, projection, toReset}], limitProjection, limitHistory, compare (today, week and prev each the snapshot's totals, of today, the 7 days and the 7 days before those;
 // days the 7 days oldest first; slots today's by hour; each null from a host whose snapshot has none), cards:
-// [{repo, card, issue, title, url, state, at, metrics}] | null}. A record shows as headline tiles (each with its
-// 7 days as a sparkline and the change on the 7 days before), then charts drawn as inline SVG, then every figure in
-// a table one click away (All numbers), then its recent cards five at a time. A card's row opens (click) to its
-// step timeline. A reading that was not taken shows as "—", never as 0 and never as "missing".
+// [{repo, card, issue, title, url, state, at, metrics}] | null}. A record with metrics.rates (its rates, projection and
+// toReset, with the part's limitProjection and limitHistory) shows the sections by running hour of the period picked
+// in the head, 24 hours or 7 days (7 days at first; parts/metrics-rates.js). One from an engine with no rates shows
+// headline tiles (each with its 7 days as a sparkline and the change on the 7 days before) and charts drawn as inline
+// SVG. Under either: every figure in a table one click away (All numbers), the side-by-side table, then its recent
+// cards five at a time. A card's row opens (click) to its step timeline. A reading that was not taken shows as "—",
+// never as 0 and never as "missing".
 (function () {
   const NONE = '—';
   const SVG = 'http://www.w3.org/2000/svg';
@@ -26,6 +29,19 @@
   const tip = (text) => s('title', null, text);
   const chart = (label, w, hgt) => s('svg', { viewBox: `0 0 ${w} ${hgt}`, role: 'img', 'aria-label': label, class: 'chart-svg' });
   const DAY = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  // The tip of the first-review rate (firstReviewPass reads firstReviewOwn, conveyor/jq/metrics.jq).
+  const FIRST_TIP = 'A first review counts as a pass when the judge accepted none of its findings.';
+  // Why cards were blocked ({reason: count}): a segment a reason, the most first; at most five segments, the last
+  // "other": the snapshot's own "other" reason and the reasons past the fourth together, never two buckets that sound
+  // the same ("other 24" beside "the rest 29", issue 413).
+  function blockSegs(blocks) {
+    const all = Object.entries(blocks && typeof blocks === 'object' ? blocks : {}).filter(([, n]) => num(n) && n > 0).sort((a, b) => b[1] - a[1]);
+    const named = all.filter(([k]) => k !== 'other'), cut = named.length + (named.length < all.length ? 1 : 0) > 5 ? 4 : named.length;
+    const other = all.filter(([k]) => k === 'other').concat(named.slice(cut)).reduce((a, [, n]) => a + n, 0);
+    return other ? [...named.slice(0, cut), ['other', other]] : named;
+  }
+  const rates = window.DASH_APP.use('metrics-rates', { s, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs });
+  let period = 'd7';       // the period of the sections by running hour: 'd7' (open at first) or 'h24'; a redraw keeps it
   window.DASH_APP.panel({
     id: 'metrics',
     title: 'Metrics',
@@ -49,8 +65,9 @@
         ? Object.assign({}, d.compare, { machine: Object.assign({}, d.compare.machine, { leadSec: o.compare.machine.leadSec }) }) : d.compare,
     }),
     isEmpty: (d) => Array.isArray(d.cards) && d.cards.length === 0 && (d.records || []).every((r) => !r.week || r.week.cards === 0),
-    empty(el, ctx) { el.append(ctx.state('empty', 'Nothing measured in the last 7 days', 'Measurements show here when a card runs.')); },
-    error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Metrics', message)); },
+    // Neither has the period switch of the sections by running hour in the head.
+    empty(el, ctx) { ctx.headActs(); el.append(ctx.state('empty', 'Nothing measured in the last 7 days', 'Measurements show here when a card runs.')); },
+    error(el, message, ctx) { ctx.headActs(); el.append(ctx.state('error', 'The Board could not read Metrics', message)); },
     render: function draw(el, d, ctx) {
       const h = ctx.h, out = [];
       const sec = (v) => (num(v) ? ctx.dur(v) : NONE);
@@ -72,8 +89,6 @@
       const left = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} not priced, left out)` : '');
       // Tokens are those of the steps whose usage was read: one whose usage was not is counted out, never as 0.
       const unreadOut = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} with usage not read, left out)` : '');
-      // The tip of the first-review rate (firstReviewPass reads firstReviewOwn, conveyor/jq/metrics.jq).
-      const FIRST_TIP = 'A first review counts as a pass when the judge accepted none of its findings.';
       const blocks = (t) => {
         const e = Object.entries((t && t.blocks) || {});
         return e.length ? e.map(([k, n]) => `${n} ${k}`).join(', ') : 'none';
@@ -205,17 +220,12 @@
         });
         return figure('days', 'Landed and blocked, per day', [svg, legend([['fill-landed', 'Landed'], ['fill-blocked', 'Blocked']])]);
       }
-      // Why cards were blocked in the 7 days: one bar, a segment a reason, the most first; at most five segments, the
-      // last "other": the snapshot's own "other" reason and the reasons past the fourth together, never two buckets
-      // that sound the same ("other 24" beside "the rest 29", issue 413).
+      // Why cards were blocked in the 7 days: one bar, a segment a reason (blockSegs).
       function reasons(r) {
         const w = r.week;
         if (!w || !num(w.blocked)) return figure('blocks', 'Why cards stopped, 7 days', none());
-        const all = Object.entries(w.blocks || {}).filter(([, n]) => num(n) && n > 0).sort((a, b) => b[1] - a[1]);
-        if (!all.length) return figure('blocks', 'Why cards stopped, 7 days', h('p', 'unknown', 'No card blocked in the last 7 days.'));
-        const named = all.filter(([k]) => k !== 'other'), cut = named.length + (named.length < all.length ? 1 : 0) > 5 ? 4 : named.length;
-        const other = all.filter(([k]) => k === 'other').concat(named.slice(cut)).reduce((a, [, n]) => a + n, 0);
-        const segs = other ? [...named.slice(0, cut), ['other', other]] : named;
+        const segs = blockSegs(w.blocks);
+        if (!segs.length) return figure('blocks', 'Why cards stopped, 7 days', h('p', 'unknown', 'No card blocked in the last 7 days.'));
         const total = segs.reduce((a, [, n]) => a + n, 0), W = 300, H = 18, gap = 2;
         const svg = chart(`Why cards stopped:${segs.map(([k, n]) => `${n} ${k}`).join(', ')}`, W, H);
         let x = 0;
@@ -309,6 +319,7 @@
       // one project has that project beside the machine. A figure not measured is a dash.
       const cmp = d.compare && typeof d.compare === 'object' ? d.compare : {};
       const rows = (Array.isArray(cmp.projects) ? cmp.projects.filter((r) => r && typeof r === 'object') : []).map((r) => Object.assign({}, r, { project: String(r.repo) }));
+      let side = null;
       if (rows.length && cmp.machine && typeof cmp.machine === 'object') {
         rows.push(Object.assign({}, cmp.machine, { project: null }));
         const t = h('table', 'metrics-table metrics-compare'), thead = h('thead'), body = h('tbody'), top = h('tr');
@@ -324,10 +335,14 @@
           body.append(tr);
         });
         t.append(thead, body);
-        out.push(t);
+        side = t;
       }
       const recs = d.records || [];
       const rec = recs.find((r) => r.repo === picked) || recs[0];
+      // A record with the sums by running hour shows the sections (parts/metrics-rates.js) and, under them, All numbers
+      // and the side-by-side table; one with none has the side-by-side table first, as before.
+      const byHour = Boolean(rec && (rec.today || rec.week) && rates.has(rec));
+      if (side && !byHour) out.push(side);
       if (recs.length > 1) {
         const bar = h('div', 'metrics-tabs');
         bar.setAttribute('role', 'tablist');
@@ -358,7 +373,17 @@
       }
       // With more than one Conveyor, the cards are those of the one whose tab is open.
       const mine = Array.isArray(d.cards) ? d.cards.filter((c) => recs.length < 2 || c.repo === rec.repo) : null;
+      // The period switch is in the head while the record shown has the sums by running hour.
+      if (byHour) {
+        ctx.headActs(...rates.head(rec, period, (k) => {
+          period = k; draw(el, d, ctx); ctx.relength();
+          // The tab stays where it was in the head: the focus moves to it with no scroll.
+          const again = [...el.closest('.panel').querySelectorAll('.metrics-period .metrics-tab')].find((x) => x.dataset.period === k);
+          if (again) again.focus({ preventScroll: true });
+        }, ctx));
+      } else ctx.headActs();
       if (rec && !rec.today && !rec.week) out.push(h('p', 'warn-note', `${rec.repo}: this host's Conveyor gives no measurements yet.`));
+      else if (byHour) out.push(...rates.sections(rec, recs, d, ctx, period), table(rec), ...(side ? [side] : []));
       else if (rec) {
         const charts = h('div', 'metric-charts');
         charts.append(perDay(rec), reasons(rec), histogram(mine || []), models(rec), slots(rec));

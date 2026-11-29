@@ -93,6 +93,15 @@ the note under **Pause all projects** say what the button does, at each width.
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
     Split check row of Health counts its first-review GO rate the same way.
+  - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
+    hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
+    trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
+    hour yet". The sections are, in this order: six tiles, the two trend charts, **Cost by step**, **Time in each step, per
+    landed card**, **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
+    with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
+    side-by-side table and **Recent cards** come under them. The projection uses the rates of the last 24 hours and
+    counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
+    in their place.
   - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
