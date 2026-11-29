@@ -245,6 +245,29 @@ got=$(sed -n 's/^TESTRUN case	//p' "$F/ob/test-changed.log" | paste -sd ' ' -)
 [ "$(cat "$F/ob.rc")" = 0 ] && [ -z "$got" ] && grep -qF 'selects none of the cases of conveyor/tests/b.test.sh' "$F/ob.out" \
   && ok "a card's one-file run of a listed case file that holds no case the map lists runs none, and passes" \
   || no "--file b.test.sh, fone changed, list a and b.test.sh: exit $(cat "$F/ob.rc"), ran '$got': $(cat "$F/ob.out")"
+# Bug it catches: a change to fone beside a change of g.sh that is not its functions alone (g.sh's whole area c) still
+# narrowed, so the list left out b.test.sh, which holds no chosen case, and the engine, which reads a linked file left
+# out as a narrowed list (conveyor/lib/testlist.sh selfirst() SELALL), ran every file of the list past its cap: a change
+# to busy_cards() beside one of bugproof.sh ran the 88 case files of the testrun area. The list keeps all three files.
+printf 'G=1\n' > "$R/conveyor/lib/g.sh" && printf 't_cee() {\n  :\n}\n' > "$R/conveyor/tests/c.test.sh" \
+  && printf '%s\n' '{"area": "c", "file": "conveyor/lib/g.sh"}' '{"area": "c", "test": "c.test.sh"}' >> "$R/.conveyor/engine-areas.json" \
+  && git -C "$R" add -A && git -C "$R" commit -qm areawhole && cat "$T/e" > "$R/conveyor/lib/f.sh" && echo 'H=2' >> "$R/conveyor/lib/g.sh" \
+  && { cat "$F/list"; echo conveyor/tests/c.test.sh; } > "$F/list3" || no "the whole-area fixture could not be made"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/sel3 CONVEYOR_TEST_FILELIST=$F/list3 bash .conveyor/test-changed.sh) > "$F/sel3.out" 2>&1
+git -C "$R" checkout -q -- conveyor/lib/f.sh conveyor/lib/g.sh
+[ "$(LC_ALL=C sort "$F/sel3" 2>&1 | paste -sd ' ' -)" = "conveyor/tests/a.test.sh conveyor/tests/b.test.sh conveyor/tests/c.test.sh" ] \
+  && ok "beside a change that selects an engine file's whole area, the list leaves out no linked file" \
+  || no "list mode, fone and g.sh's top level changed, files given a, b and c.test.sh: listed '$(paste -sd ' ' "$F/sel3" 2>&1)': $(cat "$F/sel3.out")"
+# Bug it catches: a change to the area map that changes area c's files selects all of c.test.sh in the map's own branch,
+# not through areaof, so beside a change to fone the list still narrowed and left out b.test.sh, which holds no chosen
+# case, and the engine ran every file of the list past its cap (moving a file into the testrun area ran its 88 files).
+cat "$T/e" > "$R/conveyor/lib/f.sh" && echo '{"area": "c", "file": "conveyor/lib/g9.sh"}' >> "$R/.conveyor/engine-areas.json" \
+  || no "the map-change fixture could not be made"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/sel4 CONVEYOR_TEST_FILELIST=$F/list3 bash .conveyor/test-changed.sh) > "$F/sel4.out" 2>&1
+git -C "$R" checkout -q -- conveyor/lib/f.sh .conveyor/engine-areas.json
+[ "$(LC_ALL=C sort "$F/sel4" 2>&1 | paste -sd ' ' -)" = "conveyor/tests/a.test.sh conveyor/tests/b.test.sh conveyor/tests/c.test.sh" ] \
+  && ok "beside a map change that changes an area's files, the list leaves out no linked file" \
+  || no "list mode, fone changed and area c given conveyor/lib/g9.sh in the map, files given a, b and c.test.sh: listed '$(paste -sd ' ' "$F/sel4" 2>&1)': $(cat "$F/sel4.out")"
 # Issue 1593's review. Bug: a change to a hook library the map does not hold ran no test: a library has no test of its own name and no area. It runs the hooks' tests that name
 # it, or name a hook that names it: h.test.sh (h.sh names lib/hl.sh) and l.test.sh (names it), not g, k or m.test.sh.
 mkdir -p "$R/.claude/hooks/lib" && printf 'hlf() {\n  :\n}\n' > "$R/.claude/hooks/lib/hl.sh" && printf '# . lib/hl.sh\n' >> "$R/.claude/hooks/h.sh" \

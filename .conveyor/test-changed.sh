@@ -482,8 +482,9 @@ COVCASES=
 oparts=
 COVTESTS=
 # COVSEL: set when the coverage map chose the tests of a changed file (covof, in pick), for cnarrow (below). COVSTALE:
-# set when a changed function of the file pick reads has a stale row (covof), for callersof in pick.
-COVSEL=; COVSTALE=
+# set when a changed function of the file pick reads has a stale row (covof), for callersof in pick. AREAWHOLE: set
+# when the selection holds an engine file's whole area (areaof, or a change to the map's areas), for cnarrow (below).
+COVSEL=; COVSTALE=; AREAWHOLE=
 # CFN: the changed functions of the file pick reads (covof, callersof); RULES: which rule picked each one's tests
 # (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covlines), COVBRANCH of
 # each of those picked by the code a changed condition line guards.
@@ -1073,6 +1074,7 @@ casesof() {
 # allby: why the runner runs), and into CALLHIT.
 areaof() {
   local a t
+  AREAWHOLE=1
   while IFS=$'\t' read -r a t; do
     if [ "$t" = all ]; then all=1; allby[$a]=1; else area[conveyor/tests/$t]=1; CALLHIT[conveyor/tests/$t]=1; fi; done \
     < <(jq -r --arg f "$1" '.areas | to_entries[] | select(.value.files | index($f)) | .key as $k | .value.tests
@@ -1693,7 +1695,8 @@ for f; do
         | (($n.areas[$k].tests | arrays) - ($o.areas[$k].tests | arrays // []))[],
           (select($o.areas[$k].files != $n.areas[$k].files)
             | ($n.areas[$k] // $o.areas[$k]).tests | if . == "all" then "all\t\($k)" else .[] end)' 2>/dev/null); then
-      while read -r t; do [ -z "$t" ] || if [[ $t == all$'\t'* ]]; then all=1; allby[${t#all$'\t'}]=1; else area[conveyor/tests/$t]=1; fi; done <<<"$named"
+      # A case file of an area: all its cases, as areaof gives them (AREAWHOLE, for cnarrow below).
+      while read -r t; do [ -z "$t" ] || if [[ $t == all$'\t'* ]]; then all=1; allby[${t#all$'\t'}]=1; else area[conveyor/tests/$t]=1; AREAWHOLE=1; fi; done <<<"$named"
     else
       all=1
     fi
@@ -1837,8 +1840,12 @@ else selmake; fi
 # of it (TCASES), and with none of them it runs no case. Else a change to one function ran every case of each case file
 # of the file's area, as the engine lists those (bug: the map's selection never narrowed a card's run). Before its cap
 # of linked files, the engine puts the files this list mode selects of them first (conveyor/lib/testlist.sh selfirst()).
+# Nor when the selection holds an engine file's whole area (AREAWHOLE: areaof, or a map change to an area): the list then leaves out no linked file, so the
+# engine's cap keeps its count of them. Bug: a change to one function of busy.sh beside a change of bugproof.sh that is
+# not its functions alone left out a busy test file that held no chosen case, and the engine, which reads a linked file
+# left out as a narrowed list, ran each of the 88 case files of bugproof.sh's area past its cap.
 # BYLIST: the other files the loop's list brings that the selection above did not choose, which the list names last.
-cnarrow=; [ -z "$COVSEL" ] || { [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -z "$cases" ]; } || cnarrow=1
+cnarrow=; [ -z "$COVSEL" ] || [ -n "$AREAWHOLE" ] || { [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -z "$cases" ]; } || cnarrow=1
 declare -A BYLIST=()
 while IFS= read -r t; do
   case $t in
