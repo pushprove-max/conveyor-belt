@@ -5,7 +5,7 @@
 // next snapshot, was built from the older pins and dropped the pin the other had just set. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, bcard, act, record, panel, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, full, bcard, act, record, panel, dragTo, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const listP = (w) => panel(w, 'rules-issues');
@@ -49,6 +49,40 @@ test('a Move up on the Board after Order first, before the next snapshot, keeps 
   act(bcard(w, 21), 'up').click();
   await settle(); await settle();
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21'], repo: 'sample' }], 'Move up of #21 after Rules answered order [22]: #22 stays first');
+});
+
+// Bug it catches: the Board kept only queued pins and pins above every open issue, so a move in the queue after
+// Order first on held #76 (with #90 open, so #76 is not the newest) sent `control order 21` and dropped #76's pin.
+test('a Move up on the Board after Order first on a held issue keeps that pin', async () => {
+  const w = boot();
+  const d = unpinned();
+  d.panels.rules.data.open.issues.push({ repo: 'sample', issue: 76, title: 'Split the PROD stack', priority: 'P1', labels: ['P1'], created: '2026-11-01T00:00:00Z' });
+  d.panels.board.data.open = { issues: [20, 21, 22, 76, 90].map((issue) => ({ issue })) };
+  deliver(w, d);
+  w.reply = record({ order: [76] });
+  orderFirst(w, 76);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['76'], repo: 'sample' }], 'Order first of held #76 with no pins');
+  act(bcard(w, 21), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['76', '21'], repo: 'sample' }], 'Move up of #21 after Rules answered order [76] with #76 held: #76 stays first');
+});
+
+// Bug it catches: the held issue moved was kept as a pin of its own as well, so a drag of pinned #76 onto #21 sent
+// `control order 76 20 76`, and the host kept the first #76 and released it ahead of #20.
+test('a drag of a held issue pinned by Order first onto the queue puts it where it was dropped, once', async () => {
+  const w = boot();
+  const d = unpinned();
+  d.panels.rules.data.open.issues.push({ repo: 'sample', issue: 76, title: 'Split the PROD stack', priority: 'P1', labels: ['P1'], created: '2026-11-01T00:00:00Z' });
+  deliver(w, d);
+  w.reply = record({ order: [76] });
+  orderFirst(w, 76);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['76'], repo: 'sample' }], 'Order first of held #76 with no pins');
+  w.reply = record({ order: [20, 76] });
+  dragTo(w, bcard(w, 76), bcard(w, 21));
+  await settle(); await settle();
+  assert.deepEqual(bodies(w)[0], { action: 'order', args: ['20', '76'], repo: 'sample' }, 'held #76 pinned by Order first, dragged onto #21 (queue 20, 21, 22): #76 goes after #20 only');
 });
 
 test('Order first waits while a change from the Board is out', async () => {

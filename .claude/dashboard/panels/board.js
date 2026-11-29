@@ -282,8 +282,9 @@
     else say(`Other holds also keep ${t} held: ${chipsOf(item).join(', ')}.`);
   }
   // The issue goes before `before` in the queue: the order sent is the queue up to it, and every issue the record
-  // already put first, so nothing that was ordered loses its place. A pin above every open issue (filed after the
-  // snapshot's list was read, so not in the queue yet) is kept too, as the engine keeps it, and so is a pinned card id
+  // already put first, so nothing that was ordered loses its place. A pin on an open issue that is not queued (held,
+  // as Order first in All open issues can pin one) and a pin above every open issue (filed after the snapshot's list
+  // was read, so not in the queue yet) are kept too, as the engine keeps them, and so is a pinned card id
   // (`control order`), which is in no issue queue: it goes after every pin the
   // record had above it and before every pin the record had below it, so it moves past none of them. The issue moved does
   // not set that place, as it can now be anywhere; but when it was above the newer pin and still is in that place, the
@@ -299,7 +300,10 @@
     // Undo puts the order back as the record had it.
     const was = pinned.map(String);
     const listed = S.d.open && Array.isArray(S.d.open.issues) ? S.d.open.issues.map((x) => x && x.issue) : null;
-    const fresh = pinned.filter((n) => typeof n === 'string' || (listed && n > Math.max(0, ...listed) && !q.some((x) => x.issue === n))).map(String);
+    const heldNow = new Set(issues(lanes().held).map((x) => x.issue));
+    const open = (n) => heldNow.has(n) || (listed && (listed.includes(n) || n > Math.max(0, ...listed)));
+    // The issue moved is placed by the move itself, never kept as a pin of its own as well.
+    const fresh = pinned.filter((n) => n !== item.issue && (typeof n === 'string' || (open(n) && !q.some((x) => x.issue === n)))).map(String);
     const out = rest.slice(0, last + 1).map((x) => String(x.issue));
     const moved = String(item.issue), wasAt = was.indexOf(moved);
     const kept = (m) => m !== moved && out.includes(m), placeOf = (m) => out.indexOf(m);
