@@ -117,6 +117,18 @@ refused "cat <<EOF &>/dev/stderr | $G --body-file -"$'\n'"$C"$'\nEOF'
 refused "cat <<EOF >/tmp/x | $G --body-file -"$'\n'"$C"$'\nEOF'
 refused "(cat <<EOF >&2) | $G --body-file -"$'\n'"$C"$'\nEOF'
 refused "cat <<EOF | wc -l | $G --body-file -"$'\n'"$C"$'\nEOF'
+# Bug caught: a here-document piped in was read as the body, yet gh files the inline body (`--body "It breaks."`), or the
+# piped command's output, not its input (`wc -l`, `cat x.md`, `\cat`); a here-string piped in the same way.
+refused "cat <<EOF | $G --body \"It breaks.\""$'\n'"$C"$'\nEOF'
+refused "wc -l <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
+refused "cat x.md <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
+refused "\\cat <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
+refused "cat <<<\$'${C//$'\n'/\\n}' | $G --body \"It breaks.\""
+refused "wc -l <<<\$'${C//$'\n'/\\n}' | $G --body-file -"
+# Bug caught: Bash gives stdin only the last here-document, so a later `<<BAD` (on `cat` or on the filing command)
+# replaced the piped body that has the sections, yet the hook read that body.
+refused "cat <<'GOOD' <<'BAD' | $G --body-file -"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
+refused "cat <<'GOOD' | $G --body-file - <<'BAD'"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
 }
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.
@@ -129,6 +141,7 @@ filed "cat <<EOF 2>/dev/null | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "cat <<EOF |"$'\n'"$C"$'\nEOF\n'"$G --body-file -"
 filed "(cat <<EOF) | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "cat <<<\$'${C//$'\n'/\\n}' | $G --body-file -"
+filed "cat - <<'EOF' 2>>/tmp/e | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "echo start; cat <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
 }
 

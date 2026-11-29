@@ -115,7 +115,37 @@ starts 'a 2>x 2>>y 2>&1 | gh x' 18 0
 starts 'a 2>&3 | gh x' 9 8
 }
 
-cases=(comment after heredoc bodyfile pipe)
+# piped_from, called directly on odd text: empty, a command at 0, its own command after `;`, a bare `cat` in a `( )`
+# with `-`, a here-document and `2>&1`, and a line break after the pipe. Bug caught: a here-document piped into a filing
+# command that files an inline body (`--body x`, no stdin body) or into stdin through another command (`wc -l`,
+# `cat x.md`, `\cat`) was read as the body; filing-cause-later.test.sh checks that through the hook.
+t_pipedfrom() {
+CASE=pipedfrom
+. "$SRC/filing-cause-case.sh" || fail "filing-cause-case.sh was not sourced"
+# from <text> <at> <body file> <want> [<end>]: piped_from of the text at the place, with that body file (and end), prints want.
+from() { local got; got=$(piped_from "$1" "$2" "$3" "${5-}"); [ "$got" = "$4" ] || fail "piped_from of '$1' at $2 with body file '$3' and end '${5-}' printed '$got', not $4"; }
+from '' 0 - 0
+from 'gh x' 0 '' 0
+from 'a; gh x' 3 '' 2
+from 'cat <<EOF | gh x' 11 - 0
+from '(cat - <<A 2>&1) |'$'\n''gh x' 19 - 0
+from 'cat <<EOF | gh x' 11 '' 11
+from 'cat <<EOF | gh x' 11 b.md 11
+from 'wc -l <<EOF | gh x' 13 - 13
+from 'cat x.md <<EOF | gh x' 16 - 16
+from '\cat <<EOF | gh x' 12 - 12
+from 'cat <<EOF | wc -l | gh x' 19 - 19
+# Bug caught: a second stdin redirection (on `cat`, or `<<` or `<<<` on the filing command up to <end>) replaces the
+# piped here-document, as Bash gives stdin only the last one; a `<<` after <end> is another command's.
+from 'cat <<A <<B | gh x' 14 - 14
+from 'cat <<A <<<x 2>&1 | gh x' 20 - 20
+from '(cat - <<A <<<x) |'$'\n''gh x' 19 - 19
+from 'cat <<A | gh x <<B' 10 - 10
+from 'cat <<A | gh x <<<y' 10 - 10
+from 'cat <<A | gh x; cat <<B' 10 - 0 14
+}
+
+cases=(comment after heredoc bodyfile pipe pipedfrom)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

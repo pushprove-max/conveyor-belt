@@ -292,10 +292,13 @@ a body file, or the JSON `body` of a curl or wget post to an issues list, given 
 `--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
 curl part after `--next` that goes to one issue, not to the list, files no issue. The value of a curl option is only a
 value: in `--user-agent '--next'`, the `--next` does not start a new part. A here-document or here-string is part of the body
-only when it is in the filing command, or in the command that pipes straight into it with no redirection of its
-output other than `2>file`, `2>>file` or `2>&1` (`cat <<EOF | gh issue create --body-file -`). One in an earlier command
-(`cat <<EOF; gh issue create ...`), two steps back in the pipe, or in a command that sends its output away (`>file`,
-`&>file`, `>&2`) is not part of the body. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
+only when it is in the filing command, or in a plain `cat` that pipes straight into a filing command with
+`--body-file -`, with no redirection of its output other than `2>file`, `2>>file` or `2>&1`
+(`cat <<EOF | gh issue create --body-file -`). Bash gives stdin only the last here-document or here-string, so a piped
+one counts only when it is the only one on the `cat` and the filing command has none of its own. One in an earlier command (`cat <<EOF; gh issue create ...`), two steps
+back in the pipe, in a command that sends its output away (`>file`, `&>file`, `>&2`), in a command other than a plain
+`cat` (`wc -l <<EOF |`, `cat notes.md <<EOF |`), or piped into a filing command that has its own `--body` is not part
+of the body. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
 files only that one. When the last one is a `"$(cat <file>)"` body, the hook reads only that file for this section. A body
 option with a quote or a backslash in it (`'-b<text>'`, `"--body"`, `\-b`) is refused, and the Foreman is told that
 option: write it as `--body <text>` or `-b <text>`. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # filing-cause-case.sh: FC_CASE, the awk function the filing hook's scanners (filing-cause.sh: uncommented, unquoted,
-# toplevel and filing_cmd) read a `case` in a `$(...)` part with, and pipe_start, a scanner that reads it too.
+# toplevel and filing_cmd) read a `case` in a `$(...)` part with, and pipe_start, a scanner that reads it too
+# (piped_from, which reads its place).
 # filing-cause.sh sources this file. Its name selects its tests (filing-cause-case.test.sh) by its stem.
 # FC_CASE: the awk function opencase(t): how many `case` words in the shell text t (a part read from its `(`, each quoted
 # character made x) have no `esac` yet. While one is open, a `)` with no `(` ends a pattern (`case x in x) :;; esac`),
@@ -82,4 +83,19 @@ pipe_start() {
       if (ch == "|" || ch == "&" || ch == ";" || ch == "\n") { if (nx == ch && ch != "\n") i++; ps[d] = pp[d] = i; bad[d] = pb[d] = 0; nb = ch; continue }
       if (ch !~ /[ \t]/) nb = ch }
     print (pb[d] ? ps[d] : pp[d]) }'
+}
+# piped_from <text> <at> <body file> [<end>]: where the filing command's text is read from, printed: pipe_start's place
+# when the command there gives the body as written, else <at>. That command's text is the body only when the filing
+# command reads stdin as its body (<body file> is `-`: a `--body-file -` with no `< file`) and has no `<<` of its own
+# (its text from <at> to <end>, the text's end by default), and the command is a bare `cat` whose words are all `-`,
+# `2>file`, `2>>file`, `2>&1` and at most one here-document or here-string, in a `( )` or not: Bash gives stdin only
+# the last one (`cat <<A <<B |` and `cat <<A | gh ... <<B` give B). Any other command (`wc -l <<EOF |`, `cat x.md
+# <<EOF |`) or an inline body (`cat <<EOF | gh ... --body "It breaks."`) files other text.
+piped_from() {
+  local -x LC_ALL=C
+  local q=$1 at=$2 ps w='[^][:space:]|;&()<>]+' o i
+  o="([[:space:]]+(-|2>>?[[:space:]]*$w|2>&1))*" i="([[:space:]]+(<<-?[[:space:]]*$w|<<<[[:space:]]*$w)$o)?"
+  local c="^[[:space:]]*[(]?[[:space:]]*cat$o$i"'[[:space:]]*[)]?[[:space:]]*[|]&?[[:space:]]*$' e=${4:-${#1}}
+  ps=$(pipe_start "$q" "$at"); q=${q:ps:at-ps}; q=${q//$'\\\n'/}
+  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [[ ${1:at:e-at} != *'<<'* && $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
 }
