@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 21 cases waits there for a test
+# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its cases waits there for a test
 # slot of its own. Their own times added up to 154 s (119 s of CPU) on a busy machine, so on a busy step the waits for
 # slots took the file past 120 s (times the load factor: 126 s once) with no case failed: all 3 flaky sightings were
 # that time-out (#1826).
@@ -165,6 +165,20 @@ t_splitresumeunread() {
   [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
     || fail "splitcheck c7-7 7, with c6's slices unread, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   st 'select(.step == "blocked") | .reason' | grep -q 'card c6 planned a split of #7 and stopped before it was recorded, and the issues could not be read' \
+    || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
+}
+
+# Card c6 is killed after its first slice, and its plan moves to the retried records; then those records cannot be read
+# (olds() fails, as a failed read of the state store does). Bug caught: splitplan() failed and splitcheck() returned 0,
+# so c7-7 built #7 whole while #100101 stayed in the queue to build part of it again. c7-7 is blocked and files,
+# closes and records nothing else.
+t_splitresumeplanunread() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  fx_in 'olds() { return 1; }; splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+    || fail "splitcheck c7-7 7, with the retried records unread, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "blocked") | .reason' | grep -q 'split: the records could not be read, so a split that an earlier card planned for #7' \
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
 }
 

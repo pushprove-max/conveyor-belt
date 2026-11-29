@@ -31,7 +31,7 @@
 # line with resumed, with no new judge call. Else (the rule is Shadow, or the issue was edited) it ends the plan: it
 # gives the issue back the slices' place in the pick order, withdraws the slices filed for it, and checks the issue as
 # any other. With the rule Off the plan is ended the same way, with no line, and the issue is built whole. A card whose
-# plan's slices cannot be read, or not all withdrawn (a close GitHub did not confirm, a slice that a card took: a close
+# plan cannot be read from the records, whose plan's slices cannot be read, or not all withdrawn (a close GitHub did not confirm, a slice that a card took: a close
 # does not stop that card), is blocked: built whole, it could build their work twice.
 # In shadow the card goes on and builds the issue whole, as with the rule off. On, with a split verdict, the slices are
 # filed as follow-ups of the issue (splitfile()), held or queued as the issue is, and in its place in the pick order
@@ -154,9 +154,9 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
   # A grown filing that a card of the issue stopped in (growresume()), under each rule; one not finished blocks the card.
   x=$(growresume "$1" "$2") || { block "$1" "$2" "$CARDS/$1" "grown: an earlier card stopped as it filed slices of #$2 in place of others, and $x"; return 1; }; [ -z "$x" ] || record "$1" "$2" start ok "$x"
-  # A split a card of the issue planned and did not record (splitplan()), under each rule. Bug: it was filed twice.
+  # A split a card of the issue planned, not recorded (splitplan()), any rule; records not read block. Bug: filed twice.
   by=$1 res='' gone='' made='[]' sf=splitfile
-  x=$(splitplan "$2") || return 0
+  x=$(splitplan "$2") || { splitstop "$1" "$2" "the records could not be read, so a split that an earlier card planned for #$2 and did not record is not known, and its slices may be queued"; return 1; }
   if [ -n "$x" ]; then
     old=${x%%$'\t'*} x=${x#*$'\t'}
     [ "$(jq -r .cards <<<"$x")" != true ] || sf=splitcards
