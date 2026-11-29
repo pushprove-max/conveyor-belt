@@ -668,8 +668,8 @@ healsunput() { # <card> <the decisions file> [all]
       # An entry a review took back from the dropped record (healsagain(), lib/healslist.sh) goes back to it as it
       # expired, as healsdrop() (lib/heals.sh) does, written before the list is: a failure between the two leaves it
       # in both, never in neither.
-      [ "$f" != "$SELFHEALS" ] || jq -c --arg c "$1" --argjson g "$gone" 'select(type == "object" and .card == $c and .from == "review" and .batched == null
-        and (.finding | IN($g[])) and .expired != null) | .dropped = .expired | del(.expired)' "$f" >> "$HEALSDROPPED" || exit 1
+      [ "$f" != "$SELFHEALS" ] || jq -c --arg c "$1" --argjson g "$gone" "$HEALSBACK"'select(type == "object" and .card == $c and .from == "review" and .batched == null
+        and (.finding | IN($g[])) and .expired != null) | healsback' "$f" >> "$HEALSDROPPED" || exit 1
       jq -c --arg c "$1" --argjson g "$gone" 'select(type != "object" or .card != $c or .from != "review" or .batched != null or (.finding | IN($g[]) | not))' "$f" > "$f.new" \
         && mv -f "$f.new" "$f" || { rm -f "$f.new"; exit 1; } ) 9>>"$f.lock" || return 1
   done

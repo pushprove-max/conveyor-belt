@@ -233,6 +233,20 @@ t_fucapmoved() {
     || fail "$why did not keep the owner's move up to harm, filed as the first card, as the one row of the dropped record, with the sighting that took it back to the list (sightings 1): $(cat "$ST/healsdropped.jsonl" 2>&1)"
 }
 
+# Bug it catches: the owner moved a finding of issue 7 up to harm, then a card of issue 8 at the cap found it again.
+# healsagain() gave the row taken back to the list issue 8, its card and the cap's reason, and the cap filing wrote it
+# back so: the Board's Dropped entries showed "from #8" and the cap reason next to the card filed for the move from #7.
+t_fucapsource() {
+  local p='[P1] a.txt:1 the count is off by one'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 3"'), $(issue 8 2026-01-02 | jq -c '.body = "Follow-up depth: 2"')]"
+  fx_in 'id=$(healsadd c0-7 7 "" "judged" "$p" review harm) && healsharm "$id" >/dev/null && printf "%s\n" "$p" | capheals c1-8 8 "$(jq -c ".[1]" "$STUB/issues.json")"'
+  local why="capheals c1-8 8 with the finding '$p', after the owner moved it up to harm from card c0-7 of issue 7"
+  [ "$RC" = 0 ] && [ "$(jq -s length "$STUB/filed")" = 2 ] || fail "$why did not file it a second time (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
+  jq -e -s --argjson n "$(jq -s '.[0].number' "$STUB/filed")" 'length == 1 and .[0].dropped.why == "harm" and .[0].dropped.filed == $n and .[0].dropped.was == null
+    and .[0].issue == 7 and .[0].card == "c0-7" and .[0].why == "judged" and .[0].expired == null' "$ST/healsdropped.jsonl" > /dev/null \
+    || fail "$why did not keep issue 7, card c0-7 and the reason judged as the source of the move up to harm in the dropped record: $(cat "$ST/healsdropped.jsonl" 2>&1)"
+}
+
 # A P2 of a follow-up that names a pipeline file is filed held, not put on the self-heals list. Bug it catches: on the
 # list it reached a Self-heals batch card, which is never held, so a change to the pipeline was built with no owner asked.
 t_fulowpipe() {

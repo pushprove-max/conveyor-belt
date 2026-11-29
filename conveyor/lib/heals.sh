@@ -338,7 +338,7 @@ healsharm() { # <id>...
       if [ -n "${harmcap:-}" ]; then # no new dropped record: the Board would count it under Moved up to harm and list it in Dropped entries
         # One that healsagain() took back from the dropped record (expired) goes back there with its mark as it was, so an
         # earlier move up to harm stays counted. The dropped line is written first, as healsgone() writes it.
-        jq -c --arg id "$id" 'select(type == "object" and .id == $id and .batched == null and .expired != null) | .dropped = .expired | del(.expired, .freed)' "$SELFHEALS" >> "$HEALSDROPPED" \
+        jq -c --arg id "$id" "$HEALSBACK"'select(type == "object" and .id == $id and .batched == null and .expired != null) | healsback | del(.freed)' "$SELFHEALS" >> "$HEALSDROPPED" \
           && jq -c --arg id "$id" 'select(type != "object" or .id != $id or .batched != null)' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" \
           || { rm -f "$SELFHEALS.new"; echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }
       else healsgone "$(jq -cn '[$ARGS.positional[0]]' --args "$id")" harm "$num" || { echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }; fi
@@ -642,7 +642,7 @@ healsdrop() { # <entry id>
   ( flock 9 || exit 1
     # An entry that came back from the dropped record (healsagain(), lib/followups.sh) goes back to it as it expired, written
     # before the list is, so a failure between the two leaves it in both, never in neither.
-    [ "$f" != "$SELFHEALS" ] || jq -c --arg id "$1" 'select(type == "object" and .id == $id and .from == "sort" and .batched == null and .expired != null) | .dropped = .expired | del(.expired)' "$f" >> "$HEALSDROPPED" || exit 1
+    [ "$f" != "$SELFHEALS" ] || jq -c --arg id "$1" "$HEALSBACK"'select(type == "object" and .id == $id and .from == "sort" and .batched == null and .expired != null) | healsback' "$f" >> "$HEALSDROPPED" || exit 1
     jq -c --arg id "$1" 'select(type != "object" or .id != $id or .from != "sort" or .batched != null)' "$f" > "$f.new" \
       && mv -f "$f.new" "$f" || { rm -f "$f.new"; exit 1; } ) 9>>"$f.lock"
 }
