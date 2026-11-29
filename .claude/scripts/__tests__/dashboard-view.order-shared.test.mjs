@@ -124,6 +124,25 @@ test('Order first answered while another project is shown: back in its project, 
   await settle(); await settle();
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21'], repo: 'sample' }], 'Move up of #21 in sample after Order first was answered while widgetshop was shown: #22 stays first');
 });
+// Bug it catches: a publish made while the other project was shown, after the answer, still carries sample's record
+// read before it; dated by the page's time, it took back the pin, and back in sample a Move up sent `control order 21`.
+test('Order first, then a publish while another project is shown with the record read before it: a Move up keeps the pin', async () => {
+  const w = boot({ query: '?repo=sample&project=sample' });
+  deliver(w, twoProjects());
+  w.reply = record({ order: [22] }, T0);
+  orderFirst(w, 22);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22'], repo: 'sample' }], 'Order first of #22 with no pins');
+  pickProject(w, 'widgetshop'); await settle();
+  const pub = twoProjects([], T0 + 60000), b = pub.panels.board.data, r = pub.panels.rules.data;
+  b.readAt = r.readAt = iso(T0 - 3000);  // sample's record: read before the answer; the page: 40 s after it
+  b.others.widgetshop.readAt = r.others.widgetshop.readAt = iso(T0 + 50000);
+  next(w, pub);
+  pickProject(w, 'sample'); await settle();
+  act(bcard(w, 21), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21'], repo: 'sample' }], 'Move up of #21 in sample after a publish (page after the answer, sample read before it) came while widgetshop was shown: #22 stays first');
+});
 // Bug it catches: back in a project whose kept floor turns away the snapshot on screen (begun before the answer, read
 // while the other project was shown), the Board kept the other project's record, so it still drew and sent to that one.
 test('back in a project, a snapshot older than its kept floor shows that project, and a Move up goes to it', async () => {
