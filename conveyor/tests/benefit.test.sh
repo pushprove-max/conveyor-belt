@@ -16,7 +16,11 @@
 # security risk`, #23's `review ended without finding any risk`, #25's denial of a list of risks with commas, #26's
 # `leaves security unchanged`); a risk next to a denial of something else is held (#19's `data loss without a
 # crash`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
-# #27's `not` in an `if` part); a `Benefit approved:` line put first in the
+# #27's `not` in an `if` part, #28's `Security is unchanged` before `and data loss is possible`, #29's `never` in a
+# `that` clause after the risk, #31's `does not affect security` before `and data loss is possible`); a denial before
+# a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
+# data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
+# risk at the start denies it (#33's `The security check that runs at startup is not affected`); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -63,6 +67,12 @@ t_benefithold() {
     25 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, compliance, or data loss.'
     26 held $'Speed up the cache.\n\nNo live case known. This change leaves security unchanged and compliance is unaffected.'
     27 free $'Sync the file.\n\nNo live case known. Data loss can happen if the write is not synced.'
+    28 free $'Fix the write order.\n\nNo live case known. Security is unchanged and data loss is possible with the old write order.'
+    29 free $'Fix the write order.\n\nNo live case known. This fix prevents data loss on disks that never report write errors.'
+    30 held $'Speed up the cache.\n\nNo live case known. This change does not affect the cache, security or data loss.'
+    31 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss is possible with the old write order.'
+    32 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency or data loss in the importer.'
+    33 held $'Speed up the cache.\n\nNo live case known. The security check that runs at startup is not affected.'
   )
   local -A who=([16]=false [17]=none)
   local i list=()

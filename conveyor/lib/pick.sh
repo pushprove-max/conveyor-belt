@@ -39,18 +39,29 @@
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
 # names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end,
 # "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
-# a comma, "and" or "or" not followed by a risk word, so a list of risks stays one part) that has a risk word
-# (benefitrisk) and does not deny it (benefitdenies): a plain denial (no, not, never, none, nothing, nor, neither,
-# cannot, n't) anywhere in the part; "without", "unrelated", "irrelevant", "independent" or "regardless" with a risk
-# word or "risk" after it; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
+# a comma, "and" or "or", except one before a risk word that has no verb (benefitverb) after it outside a "that",
+# "which", "who", "whom", "whose" or "where" clause, so a list such as `latency or data loss in the importer` stays one
+# part and `Security is unchanged and data loss is possible` is two) that has a risk word (benefitrisk) and does not
+# deny it (benefitdenies): a plain denial (benefitdeny: no, not, never, none, nothing, nor, neither, cannot, n't)
+# before the risk word; after it with no "that", "which", "who", "whom", "whose" or "where" between (so `prevents data
+# loss on disks that never report write errors` names one); after such a clause on a risk that starts the part, with
+# at most two words between (`The security check that runs at startup is not affected` names none); "without", "unrelated",
+# "irrelevant", "independent" or "regardless" with a risk word or "risk" after it; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
 # itself (`Security is unaffected.`, `leaves security unchanged`). So `This change is unrelated to security.` and
 # `The security review ended without finding any risk.` name none, and `data loss without a crash`, `Without a crash,
 # the old write order can still cause data loss.` and `prevents data loss and leaves the public API unchanged` name one.
 # Such an issue gets the rule
 # NOBENEFIT, as the run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
 BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
-def benefitparts: splits("[.;!?\n]|\\b(but|when|if|unless|because|while|whereas|although|though)\\b|(,|\\b(and|or)\\b)(?!\\s*((and|or|nor)\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk)))"; "i");
-def benefitdenies: test("\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b"; "i")
+def benefitverb: "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came";
+def benefitparts: splits("[.;!?\n]|\\b(but|when|if|unless|because|while|whereas|although|though)\\b"; "i")
+    | reduce splits("\\s*(,(\\s*\\b(and|or)\\b)?|\\b(and|or)\\b)\\s*"; "i") as $s ([];
+        if length > 0 and ($s | test("^\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))((?!\\b(\(benefitverb))\\b|n[^[:alnum:][:space:]]t\\b).)*(\\b(that|which|who|whom|whose|where)\\b.*)?$"; "i"))
+        then .[-1] += ", " + $s else . + [$s] end) | .[];
+def benefitdeny: "\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b";
+def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
+    or test("(\(benefitrisk))((?!\\b(that|which|who|whom|whose|where)\\b).)*(\(benefitdeny))"; "i")
+    or test("^\\s*((a|an|any|the|its|this|that)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,2}\\s+(that|which|who|whom|whose|where)\\b.*(\(benefitdeny))"; "i")
     or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b.*(\(benefitrisk)|\\brisks?\\b)"; "i")
     or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
     or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
