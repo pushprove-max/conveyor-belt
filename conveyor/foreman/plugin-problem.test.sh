@@ -72,6 +72,34 @@ t_home() {
   ! grep -q 'running cards keep' <<<"$out" || fail "the start-up text lists an entry filed as #449: $out"
 }
 
+# Bug (2026-11-29, 28 of 45 refusals in a day only led to a reworded reply): the unfinished-work check refused a
+# sentence that says what was not checked (a disclosure the reply owes), a sentence that already gives its reason,
+# and a phrase quoted in a reply about the check itself.
+t_unfinishedscope() {
+  fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
+  local r
+  for r in "I haven't checked which model each session ran." \
+    "I didn't file it, because the rules say no follow-ups for rare cases." \
+    'The hook matches phrases like "want me to" and `not yet sent`.' \
+    $'The hook matches \xe2\x80\x9cwant me to\xe2\x80\x9d and \xe2\x80\x98not filed yet\xe2\x80\x99.' \
+    "The hook matches 'shall I'."; do
+    rm -f "$FD/reply-mark"
+    out=$(turn u2 "$r")
+    ! jq -e '(.reason // "") | contains("Unfinished work")' <<<"$out" >/dev/null \
+      || fail "the unfinished-work check refused a reply that leaves no work undone (reply: $r): $out"
+  done
+  # Each of these leaves work undone: a bare offer, an offer whose words look like a reason ("your decision"), an
+  # offer after a quote that ends the sentence before it, and a deferral whose "since" gives a time, not a reason.
+  for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
+    'Because the queue is held, I logged "No action." Want me to file the issue?' \
+    "I haven't filed it since yesterday."; do
+    rm -f "$FD/reply-mark"
+    out=$(turn u3 "$r")
+    jq -e '.decision == "block" and (.reason | contains("Unfinished work"))' <<<"$out" >/dev/null \
+      || fail "the unfinished-work check let unfinished work pass (reply: $r): $out"
+  done
+}
+
 # Bug (#564): stop.sh exits at once when reply-mark already names the turn, so the plugin check must come before
 # that exit; below it, an unfiled line said after an unfinished-work refusal marked the turn passed unfiled.
 t_mark() {
