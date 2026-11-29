@@ -49,10 +49,24 @@ t_issueformgate() {
 # (DONEWHEN reads the first alone, so the items of the second are never checked).
 t_issueformshapes() {
   local b out
-  for b in $'Fix it.\n\n  ## Done when\n- x' $'Fix it.\n\n## Done when\n- x\n\n## Done when\n- y' $'```\n## Done when\n- an example\n```\n\n## Done when\n- x'; do
+  # Bug caught (tab after a list marker): unfenced() took a list marker only with a space after it, so `-\t~~~` (and
+  # `2.\t~~~`) was read as more text of the item above. The fence under it, indented less than the tabbed item's text,
+  # was then read as in that item and closed at the heading, so the quoted section in it passed. It ends the tabbed
+  # item and is a fence outside the list, as GitHub shows it. The Foreman's filing hook reads through it too.
+  for b in $'Fix it.\n\n  ## Done when\n- x' $'- a\n-\t~~~\n  ```\n## Done when\n- x\n```' $'1. a\n2.\t~~~\n   ```\n## Done when\n- x\n```'; do
     ! out=$(issueform "$b") && [ "$out" = "$ISSUEFORM_WHY" ] || fail "issueform passed the body '$b': $out"
   done
+  # Bug caught: a body with two Done-when headings was told to add a section, which still fails, and not which line to
+  # fix. The refusal names the line of each heading, a fenced one too, and says to take out the extra headings.
+  for b in $'Fix it.\n\n## Done when\n- x\n\n## Done when\n- y|3, 6' $'```\n## Done when\n- an example\n```\n\n## Done when\n- x\n# done when|2, 6, 8'; do
+    ! out=$(issueform "${b%|*}") && [ "$out" = "${ISSUEFORM_TWICE//<lines>/${b##*|}}" ] \
+      && [[ $out == *"at lines ${b##*|} of its body"* && $out == *'take out each other "Done when" heading'* ]] \
+      && [[ $out != *'Add the section'* ]] \
+      || fail "issueform of the body '${b%|*}' did not refuse it naming the lines ${b##*|} and telling to take out the extra headings: $out"
+  done
   b=$'Fix it.\r\n\r\n## DONE WHEN\r\n  - x\r\n' # any case, CRLF and an indented bullet pass, as DONEWHEN reads them
+  out=$(issueform "$b") || fail "issueform refused the body '$b': $out"
+  b=$'-\tA list item with a tab after its marker.\n\n## Done when\n-\tx' # a tab after a marker hides no section of its own
   out=$(issueform "$b") || fail "issueform refused the body '$b': $out"
 }
 

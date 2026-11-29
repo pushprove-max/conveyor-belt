@@ -1526,7 +1526,9 @@ are not hits: they are names kept for examples. In `public` mode, the default, a
 `private` mode, a hit is only a warning and Conveyor posts the text. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
-says what the body needs. A section in a fenced code block does not count.
+says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
+block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
+still counts as a second heading.
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

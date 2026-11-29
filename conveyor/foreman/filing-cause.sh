@@ -32,7 +32,7 @@ NO_BENEFIT='Not run: each issue you file needs a line "Benefit: <the live case i
 # indented at least as far as the item's text (blank lines too), and a line indented less ends it, as it ends the item.
 # Its closing fence is read after that indent. A fence on a later line of the item, indented at least as far as its text,
 # is in the item in the same way, and in the outer item when it is indented less than a nested one. A thematic break
-# (`***`) ends the list. A tab indents to the next multiple of four columns. An ordered marker that
+# (`***`) ends the list. A tab indents to the next multiple of four columns, after a list marker too. An ordered marker that
 # does not start at 1 is no list marker on a line that goes on a paragraph (outside a list), as such a list cannot
 # interrupt the paragraph.
 unfenced() {
@@ -51,11 +51,18 @@ unfenced() {
     # spaces or more after a marker start an indented code block, so only the first of them goes on the marker. With
     # <para> 1 x goes on a paragraph, so a first ordered marker that does not start at 1 is none.
     # M[1..nm] is the width each marker takes with those before it (the indent of each nested item text).
-    function item(x, para,   m, r) {
+    # <b> is the column x starts at in its line, which a tab after a marker is read from.
+    function item(x, para, b,   m, r, i, v, g, s) {
       W = nm = 0
-      while (match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])[ ][ ]?[ ]?[ ]?/)) {
-        m = substr(x, 1, RLENGTH); r = RLENGTH
+      while (match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])[ \t]/)) {
+        r = RLENGTH - 1; m = substr(x, 1, r)
         if (!W && para && m ~ /^[ ]*[0-9]/ && m !~ /^[ ]*0*1[.)]/) break
+        # The gap after the marker is read as the spaces it takes: a tab in it goes to the next multiple of four columns.
+        v = b + W + r
+        for (i = r + 1; substr(x, i, 1) ~ /^[ \t]$/; i++) v = tab(v, substr(x, i, 1))
+        s = ""; for (g = v - b - W - r; g > 0; g--) s = s " "
+        x = m s substr(x, i)
+        match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])[ ][ ]?[ ]?[ ]?/); r = RLENGTH
         if (substr(x, r + 1, 1) == " ") r -= 3
         if (!W) { W1 = r; match(m, /^[ ]*/); I1 = RLENGTH }
         W += r; M[++nm] = W; x = substr(x, r + 1) }
@@ -78,7 +85,7 @@ unfenced() {
         while (k > 0 && S[k] > col(line)) k--
         if (k < ns && !lazy(cut(line, S[k] + 0))) ns = k }
       w = k ? S[k] : 0
-      c = item(w ? cut(line, w) : line, P && !L); W += w
+      c = item(w ? cut(line, w) : line, P && !L, w); W += w
       for (i = 1; i <= nm; i++) S[++ns] = w + M[i]
       w = W; w1 = W1; i1 = I1
       if (c ~ /^[`~]/) return c
