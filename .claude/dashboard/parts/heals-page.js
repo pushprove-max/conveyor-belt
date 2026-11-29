@@ -366,7 +366,7 @@
     li.dataset.key = r.key;
     if (S.sel === r.key) open.setAttribute('aria-current', 'true');
     box.type = 'checkbox'; box.dataset.focus = `check:${r.key}`; open.dataset.focus = `open:${r.key}`; box.checked = S.checked.has(r.key); box.setAttribute('aria-label', `Select: ${r.title}`);
-    box.addEventListener('change', () => { if (box.checked) S.checked.add(r.key); else S.checked.delete(r.key); drawBar(); });
+    box.addEventListener('change', () => { if (box.checked) S.checked.add(r.key); else S.checked.delete(r.key); drawEntries(); });
     open.type = 'button'; open.title = text(r.e).replace(/`/g, '');
     open.append(pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e, true));
     const meta = h('p', 'sh-row-meta');
@@ -408,6 +408,12 @@
       p.filter.append(`Showing: ${said} `, x);
     }
     p.filter.hidden = !S.tile && !S.pill;
+    // Select all shown checks or clears the rows shown now (search, chip and tile); a checked row the filter hides stays.
+    const all = h('input'), lab = h('label', 'rules-check sh-pick');
+    all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = 'pick-all'; all.checked = rs.every((r) => S.checked.has(r.key));
+    all.addEventListener('change', () => { rs.forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
+    lab.append(all, h('span', null, `Select all shown (${rs.length})`));
+    p.pick.replaceChildren(...(rs.length ? [lab] : []));
     p.rows.replaceChildren(...rs.map((r) => rowEl(r, m.many)));
     if (!rs.length) p.rows.append(h('li', 'sh-none', m.es.length || TILES[S.tile] ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.'));
     p.detail.replaceChildren(...detailEl(m.es.find((r) => r.key === S.sel) || null));
@@ -754,8 +760,9 @@
     note.setAttribute('aria-live', 'polite');
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'The entries checked');
     detail.setAttribute('aria-label', 'The entry picked');
-    S.parts = { root: entries, chips: tools.querySelector('.sh-chips'), filter, rows, detail, bar, foot, note };
-    side.append(bar, filter, rows, foot);
+    const pick = h('div');
+    S.parts = { root: entries, chips: tools.querySelector('.sh-chips'), filter, pick, rows, detail, bar, foot, note };
+    side.append(bar, filter, pick, rows, foot);
     split.append(side, detail);
     entries.append(h('h3', 'sh-sub', 'Entries'), tools, note, split);
     const areas = h('section', 'sh-areas'), grid = h('div', 'sh-area-grid');

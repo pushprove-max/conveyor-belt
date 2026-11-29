@@ -1655,7 +1655,9 @@ the list is for.
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm** and **Clear**.
+  **File a batch card**, **Move up to harm** and **Clear**. **Select all shown (N)**, above the rows, checks each
+  row that the search, the kind chip and the tile show now. Clear it to uncheck those rows. Rows that the filter
+  hides keep their checks.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Automatic docs sweeps**, in

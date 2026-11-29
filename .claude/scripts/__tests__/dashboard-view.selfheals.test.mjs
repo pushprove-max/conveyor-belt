@@ -353,6 +353,36 @@ test('Self-heals: checked rows show the "N selected" bar with Move up to harm an
   assert.ok(q(w, '.sh-bar').hidden, 'the bar leaves with the rows');
 });
 
+// Bugs (issue 1916): no control checked every row a filter shows, so each row was ticked by hand; Select all shown
+// must check only the rows shown, clear only those, keep a hidden row's check, and read on only when each shown row is.
+test('Self-heals: Select all shown checks and clears only the rows the kind chip shows', () => {
+  const more = Array.from({ length: 6 }, (_, i) => entry(`h00000000000b${i}`, { time: iso(T0 - DAY), area: null, effect: 'cleanup', why: 'w', finding: `[P3] m.sh:${i + 1} a dead line` }));
+  const { w } = open({ entries: ENTRIES.concat(more) });
+  const all = () => q(w, '.sh-pick [data-act="pick-all"]');
+  const set = (b, on) => { b.checked = on; b.dispatchEvent(new w.Event('change', { bubbles: true })); };
+  const checked = () => qa(w, '.sh-entries .sh-row').filter((r) => r.querySelector('.sh-check').checked).map((r) => r.dataset.key.split(':')[1]);
+  assert.equal(q(w, '.sh-pick').textContent, 'Select all shown (11)');
+  set(q(w, '.sh-row[data-key="sample:h0000000000a3"] .sh-check'), true);
+  q(w, '.sh-chip[data-kind="cleanup"]').click();
+  const cleanup = rowIds(w);
+  assert.equal(cleanup.length, 7);
+  assert.equal(q(w, '.sh-pick').textContent, 'Select all shown (7)', 'N is the rows the chip shows');
+  assert.equal(all().checked, false);
+  set(all(), true);
+  assert.deepEqual(checked(), cleanup, 'every shown row is checked');
+  assert.equal(all().checked, true);
+  assert.equal(q(w, '.sh-bar-n').textContent, '8 selected', 'the seven shown and the row checked before the filter');
+  set(q(w, `.sh-row[data-key="sample:${cleanup[0]}"] .sh-check`), false);
+  assert.equal(all().checked, false, 'off once a shown row is unchecked by hand');
+  set(all(), true); set(all(), false);
+  assert.deepEqual(checked(), [], 'unchecked: the shown rows are cleared');
+  assert.equal(q(w, '.sh-bar-n').textContent, '1 selected', 'the hidden row keeps its check');
+  q(w, '.sh-chip[data-kind="all"]').click();
+  assert.deepEqual(checked(), ['h0000000000a3'], 'no row the chip hid was checked by Select all shown');
+  q(w, '.sh-chip[data-kind="text"]').click();
+  assert.equal(q(w, '.sh-pick'), null, 'not drawn with no row shown');
+});
+
 // Bugs: the empty page did not say what it is for; a failed read emptied the page, or kept it with no time, so the
 // owner could not tell the list was old; the empty page hid when the sort of the queued follow-ups ran (issue 1694: a
 // sort that moved nothing leaves the lists empty).

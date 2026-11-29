@@ -1831,6 +1831,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; }
 .sh-list { min-width: 0; }
 .sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
+/* Select all shown, above the rows; on a phone one line with a 44px tap area. */
+.sh-pick { margin-bottom: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
+@media (max-width: 700px) { .sh-pick { min-height: 44px; white-space: nowrap; } }
 .sh-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; }
 .sh-row.is-selected { border-color: var(--accent); background: var(--info-bg); }
 .sh-row-main { flex: 1; min-width: 0; }
