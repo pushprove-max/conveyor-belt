@@ -549,7 +549,8 @@ la_doc() {
 # `conveyor.sh doctor` in the project's checkout, as setup runs it: the check must be reached through doctor(), once.
 la_merge() { (cd "$R" && loop doctor); }
 # doctormerge() alone, in the shell of doctor's files (commands/doctor.sh): its own exit, which the doctor run cannot
-# show, as the test project fails doctor for other reasons (no host file, no pin).
+# show, as the test project fails doctor for other reasons (no host file, no pin). t_landmergeexit
+# (doctormerge.test.sh) checks doctor's exit on a sample whose doctor otherwise passes.
 la_dm() { la_rec eval 'eval "$(grep "^\. \"\$HERE/lib/" "$SRC/commands/doctor.sh")"; names || exit 1; doctormerge'; }
 # The number of times the doctor run asked GitHub for allow_merge_commit.
 la_asks() { cat "$STUB/api-calls" 2>/dev/null | grep -cxF 'api repos/{owner}/{repo} --jq .allow_merge_commit'; }
