@@ -37,8 +37,14 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   # The case as the file defines it at sha, by its whole name (casenames() of a copy of the file, by its own name, in a
   # new folder): the name a runner takes, t_x() as x, test('x') or a Python def test_x as x. A part of a name is no
   # case: the runner would run none (casesgone() takes one as held). A tab or a line break would break the run list's line.
+  # Of a shell file only the shapes its runner selects are cases: of a bats file its @test cases, of a .sh or .bash file
+  # the t_ functions tadebugsh() reads; a helper (teststep(), testpaths()) or a t_ name the runner does not select names
+  # no case, so the runner would run none or the whole file. A file whose selection tadebugsh() cannot read is refused.
   [[ -n $c && $c != *[$'\t\n\r']* ]] && b=$(mktemp -d) \
-    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}") && p=$(casetemplates "$b" "${f##*/}"); x=$?; rm -rf "$b"; [ "$x" = 0 ]; } \
+    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}") && p=$(casetemplates "$b" "${f##*/}"); x=$?
+      if [ "$x" = 0 ] && [[ $f =~ \.bats$ ]]; then g=$(grep -E '^"' <<<"$g"; :)
+      elif [ "$x" = 0 ] && [[ $f =~ \.(sh|bash)$ ]]; then s=$(tadebugsh "$b/${f##*/}" "$f") && g=$(grep -xF -f <(grep . <<<"$s") <<<"$g"; :) || x=3; fi
+      rm -rf "$b"; [ "$x" != 3 ] || return 2; [ "$x" = 0 ]; } \
     || { echo "conveyor: the cases of $f on $BRANCH cannot be read; no session started" >&2; return 2; }
   # A name a template builds (test(`x (${n})`)) is a case when it is one of the names its loops build. One that fits a
   # template whose names cannot be read (a value its loops do not write: casetemplates()) is refused with that line.
@@ -70,6 +76,36 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   done
   for id in "${ids[@]}"; do taask "$id" || rc=1; done
   return "$rc"
+}
+# tadebugsh <file> <its path in the checkout>: the cases the runner selects of a shell test file, one a line, as
+# t_<name> (tadebug()). A file with no SEL=${CONVEYOR_SHELL_TEST_CASE line runs as an engine case file does
+# (conveyor/conveyor.test.sh): each t_<name>() { at the left edge, <name> of lower-case letters and digits only. A file
+# with one runs the names of its list, and stops at a name the list does not hold, so its cases are the names of the
+# list that have a t_<name>() { at the left edge, and a name may hold a _ (session_claims). The list is the one line
+# of the shape its SEL line reads: ALL="<names>" for $ALL, cases=(<names>) for ${cases[*]}, and
+# cases=$(declare -F | sed -n 's/^declare -f t_//p') for $cases, which is each t_ function. A second SEL line, any
+# other SEL line, or a list that is on no line or on more than one, is refused (exit 1), naming the SEL line.
+tadebugsh() { # <file> <path>
+  local f=$1 p=$2 s n l k=
+  s=$(grep -n '^SEL=\${CONVEYOR_SHELL_TEST_CASE' "$f")
+  if [ -z "$s" ]; then sed -n 's/^\(t_[a-z0-9][a-z0-9]*\)() {.*/\1/p' "$f"; return 0; fi
+  n=${s%%:*}
+  [[ $s != *$'\n'* ]] || { s=${s#*$'\n'}; n=${s%%:*}; s=; }
+  # shellcheck disable=SC2016 # each is the SEL line's text, not code to expand
+  case ${s#*:} in
+    'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }') l='ALL="\([a-z0-9_ ]*\)"' ;;
+    'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }') l='cases=(\([a-z0-9_ ]*\))' ;;
+    'SEL=${CONVEYOR_SHELL_TEST_CASE:-$cases}; SEL=${SEL//,/ }') l=all ;;
+    *) l= ;;
+  esac
+  if [ "$l" = all ]; then
+    [ "$(grep -cxF -- "cases=\$(declare -F | sed -n 's/^declare -f t_//p')" "$f")" = 1 ] && k=1 && l=$(sed -n 's/^t_\([a-z0-9_][a-z0-9_]*\)() {.*/\1/p' "$f")
+  elif [ -n "$l" ]; then
+    [ "$(grep -c "^$l\$" "$f")" = 1 ] && k=1 && l=$(sed -n "s/^$l\$/\\1/p" "$f" | tr ' ' '\n')
+  fi
+  [ -n "$k" ] || { echo "conveyor: the cases of $p cannot be read: $p:$n selects them in a way the debugger does not read; no session started" >&2; return 1; }
+  grep -xF -f <(grep . <<<"$l" | sed 's/^/t_/') <(sed -n 's/^\(t_[a-z0-9_][a-z0-9_]*\)() {.*/\1/p' "$f")
+  return 0
 }
 # The names of the cases a template builds in a JavaScript test file (test(`waits (${name})`, ...)), which casestarts()
 # (lib/speedproof.sh) leaves out, as no line holds such a name whole: one a line, plain (tadebug()), as =<tab><name>.

@@ -9,8 +9,11 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, and a t_three() only in
-# the text of a heredoc, its tests/y.test.mjs with the case "Queue: one", the cases "Queue: a waits" and "Queue: b
+# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, a t_three() only in
+# the text of a heredoc, a helper teststep(), a t_keep_one() and a t_inner() inside a function, its tests/z.test.sh
+# with no t_ case, only a function testalone(), its tests/w.test.bats with the case "bats one" and a helper t_bats(),
+# its tests/f, a and d.test.sh that select their cases from a list of their own, tests/u, m, v and s.test.sh whose
+# selection cannot be read (its SEL line names another list, it has no list, its list is on two lines, it has two SEL lines), its tests/y.test.mjs with the case "Queue: one", the cases "Queue: a waits" and "Queue: b
 # waits" of one template, "Release: a ends" and "Release: b ends" of a loop whose rows hold a regular expression with
 # an apostrophe, "Plan: ${k} works", whose k comes from Object.entries() of a PLANS it never defines, "Row: ${words}
 # shows" of a loop over a const ROW of two rows and a comment line, "Kind: ${kind} plan" of Object.entries() of a
@@ -26,7 +29,18 @@
 # alone; writes fix.txt; waits for $STUB/td-go; and ends with a report in its CLI's output form.
 tdsetup() {
   tasetup
-  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' 'fixture() {' "  cat <<'EOF'" 't_three() { echo three; }' 'EOF' '}' > "$R/tests/x.test.sh" \
+  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' 'fixture() {' "  cat <<'EOF'" 't_three() { echo three; }' 'EOF' '}' \
+    'teststep() { :; }' 't_keep_one() { :; }' 'stand() {' '  t_inner() { :; }' '}' > "$R/tests/x.test.sh" \
+    && printf '%s\n' 'testalone() { :; }' > "$R/tests/z.test.sh" && printf '%s\n' '@test "bats one" {' '  :' '}' 't_bats() { :; }' > "$R/tests/w.test.bats" \
+    && printf '%s\n' 't_keep_one() { :; }' 't_two() { :; }' 't_extra_one() { :; }' 'cases=(keep_one two)' \
+      'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' > "$R/tests/f.test.sh" \
+    && printf '%s\n' 't_one_a() { :; }' 'ALL="one_a"' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' > "$R/tests/a.test.sh" \
+    && printf '%s\n' 't_all_of() { :; }' 'teststep() { :; }' "cases=\$(declare -F | sed -n 's/^declare -f t_//p')" \
+      'SEL=${CONVEYOR_SHELL_TEST_CASE:-$cases}; SEL=${SEL//,/ }' > "$R/tests/d.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-${*:-$ALL}}; SEL=${SEL//,/ }' > "$R/tests/u.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' > "$R/tests/m.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'ALL="one"' 'ALL="one"' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' > "$R/tests/v.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'ALL="one"' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' > "$R/tests/s.test.sh" \
     && printf '%s\n' "test('Queue: one', () => {});" "for (const n of ['a', 'b']) {" '  test(`Queue: ${n} waits`, () => {});' '}' \
       "for (const [n, want] of [['a', /it's/], ['b', /x/]]) {" '  test(`Release: ${n} ends`, () => {});' '}' \
       'for (const [k] of Object.entries(PLANS)) {' '  test(`Plan: ${k} works`, () => {});' '}' \
@@ -44,7 +58,7 @@ tdsetup() {
       "const SET = [{ id: 'a' }];" "SET[0].id = 'b';" 'for (const s of SET) {' '  test(`${s.id}: set`, () => {});' '}' \
       'function maker(name) {' '  return {' "    name, rename() { this.name = 'z'; }," '  };' '}' \
       "const made = maker('made');" 'for (const M of [made]) {' '  test(`${M.name}: made`, () => {});' '}' > "$R/tests/y.test.mjs" \
-    && git -C "$R" add tests/y.test.mjs && git -C "$R" commit -qam 'two cases' \
+    && git -C "$R" add tests/y.test.mjs tests/[zfadumvs].test.sh tests/w.test.bats && git -C "$R" commit -qam 'two cases' \
     || fail "the test files' cases could not be committed"
   # A pass-through timeout that keeps the limit a CLI is started under ($STUB/td-limit.<the worktree's name>).
   local real; real=$(type -P timeout) || fail "no timeout command"
@@ -132,7 +146,7 @@ t_tadebug() {
 }
 
 # Bugs it catches: a 4th debugger started past the limit of 3; a case the file does not define (three, whose t_three()
-# is the text of a heredoc the file does not run), or the first word of one ("Queue" of "Queue: one", "Queue: a" of
+# is the text of a heredoc the file does not run; a shell function the runner does not select), or the first word of one ("Queue" of "Queue: one", "Queue: a" of
 # the template "Queue: ${n} waits"; a runner runs either as no case), or a name that fits the template but that its
 # loop never builds ("Queue: c waits": n is only a or b), sent to debuggers, who would each spend their time on nothing.
 # Each is refused, saying why, before any record, worktree or session. A name the template builds ("Queue: b waits")
@@ -151,6 +165,30 @@ t_tadebugrefuse() {
   tdsetup
   tdrefused '1 to 3 debuggers, not 4' tests/x.test.sh one claude:m:low claude:m:low claude:m:low claude:m:low
   tdrefused 'has no case "three"' tests/x.test.sh three claude:m:low
+  # Of a shell file the runner selects only a bats @test or a left-edge t_ function of lower-case letters and digits;
+  # a helper (teststep(), testalone() of a file with no t_ case, which runs whole), a t_ name with an underscore
+  # (keep_one) or a function inside another (inner) were each taken, so a debugger ran nothing or the whole file.
+  tdrefused 'has no case "teststep"' tests/x.test.sh teststep claude:m:low
+  tdrefused 'has no case "keep_one"' tests/x.test.sh keep_one claude:m:low
+  tdrefused 'has no case "inner"' tests/x.test.sh inner claude:m:low
+  tdrefused 'has no case "testalone"' tests/z.test.sh testalone claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/x.test.sh two opencode:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/w.test.bats 'bats one' opencode:m:low
+  tdrefused 'has no case "bats"' tests/w.test.bats bats claude:m:low
+  # A file that selects its cases from its own list (SEL=${CONVEYOR_SHELL_TEST_CASE:-<list>}, as the Foreman's do)
+  # runs each name of the list, an _ in it too: keep_one of cases=(...), one_a of ALL="...", all_of of every t_
+  # function were refused as cases with an _. A t_ function its list leaves out (extra_one) or a helper stops the run.
+  tdrefused 'runs on claude or codex, not opencode' tests/f.test.sh keep_one opencode:m:low
+  tdrefused 'has no case "extra_one"' tests/f.test.sh extra_one claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/a.test.sh one_a opencode:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/d.test.sh all_of opencode:m:low
+  tdrefused 'has no case "teststep"' tests/d.test.sh teststep claude:m:low
+  # A selection it cannot read (another default, no list, a list on two lines, a second SEL line) is refused, naming
+  # the SEL line.
+  tdrefused 'cannot be read: tests/u.test.sh:2 selects them in a way the debugger does not read' tests/u.test.sh one claude:m:low
+  tdrefused 'cannot be read: tests/m.test.sh:2 selects them' tests/m.test.sh one claude:m:low
+  tdrefused 'cannot be read: tests/v.test.sh:4 selects them' tests/v.test.sh one claude:m:low
+  tdrefused 'cannot be read: tests/s.test.sh:4 selects them' tests/s.test.sh one claude:m:low
   tdrefused 'has no case "Queue"' tests/y.test.mjs Queue claude:m:low
   tdrefused 'has no case "Queue: a"' tests/y.test.mjs 'Queue: a' claude:m:low
   tdrefused 'has no case "Queue: c waits"' tests/y.test.mjs 'Queue: c waits' claude:m:low

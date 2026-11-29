@@ -1993,7 +1993,12 @@ runs for 45 minutes at most. A debugger runs on `claude` or `codex`. The command
 case the file does not have by its whole name, a path that is not a test file of main, an effort
 that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
 debugger, one on a line. A case name in fixture text, such as a heredoc or a quoted string, is not a case of the
-file. A JavaScript case name made by a template string is a case when the loops round the test can make it. When
+file. In a bats file, only a `@test` is a case. In a shell test file, a case is a `t_<name>() {` function at the left
+edge, with a name of lower-case letters and digits only. When the file has a `SEL=${CONVEYOR_SHELL_TEST_CASE:-<list>}`
+line, a case is a name of that list (`ALL="..."`, `cases=(...)`, or every `t_` function through `declare -F`) with a
+`t_<name>() {` function at the left edge, and the name can have a `_`. A helper function, a `t_` function that the
+list does not name, or a function inside another function is not a case. When the command cannot read the list, it
+refuses the file and gives the line of `SEL=`. A JavaScript case name made by a template string is a case when the loops round the test can make it. When
 the loop goes over a const that the file sets at its top, an array or `Object.entries()` of an object, the names
 come from the rows of that const. A part of a row, such as `${p.id}`, is read when the row is an object with that
 key, or the name of a const that holds such an object. That const can also be a call of a function of the file that
