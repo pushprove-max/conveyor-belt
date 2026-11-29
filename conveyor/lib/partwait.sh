@@ -102,11 +102,13 @@ partrestore() { # <card>
   s=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') || return 1
   [ -n "$s" ] || return 1
   # A card of the part (<card>, its entry id, a card picked for that entry, or a land-branch card of a branch named as
-  # one of those: pickbranch() names no entry, and the trim drops the entry that linked it) that landed, or closed not shut: the part
+  # one of those or of a card so linked, as a land-branch card can take over another: pickbranch() names no entry, and
+  # the trim drops the entry that linked it) that landed, or closed not shut: the part
   # is done, and its entry (trimmed by tcput()) is not put back.
   d=$({ jq -sc . <<<"$l" && printf '%s\n' "$k"; } | jq -Rrn --arg e "$e" --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $old | [inputs | fromjson? | objects] as $live
     | ([$e, $c] + [($old + $live)[] | select(.step == "picked" and (.entry // .card) == $e) | .card | strings] | unique) as $m0
-    | ($m0 + [($old + $live)[] | select(.step == "picked" and (.branch | strings | IN($m0[]))) | .card | strings] | unique) as $m
+    | (def linked($r): . as $s | ($s + [$r[] | select(.step == "picked" and (.branch | strings | IN($s[]))) | .card | strings] | unique) as $n
+        | if $n == $s then $s else $n | linked($r) end; $m0 | linked($old + $live)) as $m
     | first($live[] | select((.card | IN($m[])) and '"$TADONE"') | .card) // empty') || return 1
   [ -z "$d" ] || { echo "conveyor: card $1 has no entry to give back: its part was done already, as card $d; nothing to retry" >&2; return 2; }
   jq -e --arg e "$e" '(.issue | type) == "number" and .issue > 0 and (.card | type) == "string" and (.split.cards as $c | ($c | type) == "array" and all($c[]; type == "string")
@@ -192,7 +194,7 @@ partdone() { # <card id>
 # card and no entry in TACARDS (lost: retry() puts its entry back from the split line, partrestore()). Each is given
 # back by `retry <its card>`, so it keeps its entry id and a sibling's `Depends on:` still names it; with fresh, its
 # kept work is dropped. A slice is done (TADONE: landed, ALREADY-DONE, shut --done) when a card of its entry (its id,
-# the entry's card and was, a card picked for it, a land-branch card of a branch named as one of those) has such a line in the card records or the ended list; done, in
+# the entry's card and was, a card picked for it, a land-branch card of a branch named as one of those or of a card so linked) has such a line in the card records or the ended list; done, in
 # flight, waiting in the queue, or blocked waiting on a sibling (partshut(): partback() gives it back with that
 # sibling), it is left as it is. Prints one line a slice given back, then the lines its retry prints (where its next
 # card starts, and each sibling given back with it). Exit 1 and no line when
@@ -214,7 +216,8 @@ umbrellaback() { # <issue> [fresh]
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '$sp[0].split.cards as $ids | $tac[0] as $tac | ($live | map(select(.card | type == "string"))) as $live
     | range($ids | length) as $i | $ids[$i] as $e
     | ([$e] + [$tac[] | select(.id == $e) | .card, (.was // [])[]] + [($live + $ret)[] | select(.step == "picked" and (.entry // .card) == $e) | .card] | map(strings) | unique) as $m0
-    | ($m0 + [($live + $ret)[] | select(.step == "picked" and (.branch | strings | IN($m0[]))) | .card | strings] | unique) as $m
+    | (def linked($r): . as $s | ($s + [$r[] | select(.step == "picked" and (.branch | strings | IN($s[]))) | .card | strings] | unique) as $n
+        | if $n == $s then $s else $n | linked($r) end; $m0 | linked($live + $ret)) as $m
     | select(any($live[]; (.card | IN($m[])) and '"$TADONE"') | not)
     | [$live[] | select(.card | IN($m[]))] as $mine
     | (if $mine != [] then
