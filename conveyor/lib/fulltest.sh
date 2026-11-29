@@ -24,8 +24,9 @@
 # naming no case or ran out of time) is run alone FULL_ALONE times on the same commit (in a release with more than one,
 # they first run again all together in one run, fullagain(), and only those not shown passed there run alone). The command is told, in its
 # CONVEYOR_TEST_RERUN list (README.md, The test step), that every other file of the run passed and, of the case's
-# file, to run that case alone. It is then judged as the nightly whole test judges a case:
-# - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>".
+# file, to run that case alone. Each run again waits first, for a bounded time, until the machine is quiet (fullquiet()). It is then judged as the nightly whole test judges a case:
+# - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>";
+#   none for a file the run stopped at its time limit, as its hang was the run's load.
 # - it failed alone, and every run of it that failed timed out, was killed, or failed with words of the machine or the
 #   network (FULL_OUTSIDE): outside the code, a line of the declined list (declined(), by code) with that reason.
 # - else it is in the code: a fix card, an issue of the pack's second priority (P1) that names the case, its failure
@@ -352,6 +353,32 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
   fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") \
     '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u}')"
 }
+# The 1-minute load and the CPU count of the machine the tests run on, "<load> <cpus>": this one's, or the box's of a
+# release suite on a box over ssh or a devbox (lib/suitehost.sh hostssh()). Fails when either cannot be read.
+fullload() {
+  local l
+  if [ "${SH_KIND:-local}" != local ]; then l=$(hostssh 'read -r l _ < /proc/loadavg && echo "$l $(nproc)"' 30 < /dev/null 2>/dev/null | tail -n 1)
+  else l="$(p_load) $(p_ncpu)"; fi
+  [[ $l =~ ^[0-9]+(\.[0-9]+)?\ [1-9][0-9]*$ ]] && printf '%s\n' "$l"
+}
+# Before each run again of a red run's failed cases (fulljudge()), a wait until the machine the tests run on is quiet:
+# its 1-minute load below its CPU count (fullload()), read each FULL_QUIET_POLL seconds, at most FULL_QUIET seconds.
+# Bug (#1880): the runs alone began at once after the suite, at a load of 20 on 16 CPUs, so two files that hung there
+# only from the load hung alone too, 3 runs of 3, and blocked the release; alone on a quiet machine they passed in 20 s.
+# Fails when the machine did not get quiet in that time, or its load cannot be read: the run goes on then. An engine
+# run inside a test run (CONVEYOR_LOAD_FACTOR set, lib/loadfactor.sh) does not wait: the load is that test run's, which
+# no wait here lowers.
+FULL_QUIET=600 FULL_QUIET_POLL=10
+fullquiet() {
+  local s=$SECONDS l
+  [ -z "${CONVEYOR_LOAD_FACTOR:-}" ] || return 0
+  while :; do
+    l=$(fullload) || return 1
+    awk -v l="${l% *}" -v n="${l#* }" 'BEGIN { exit !(l + 0 < n + 0) }' && return 0
+    [ $((SECONDS - s)) -lt "$FULL_QUIET" ] || return 1
+    sleep "$FULL_QUIET_POLL" # sleep: the load average moves only with time; the pause between two reads of it
+  done
+}
 # One run of a unit ({file, case}) alone in <worktree>: every other file of the run (<testfails()>) listed as passed,
 # and the case as the one to run of its file (a `fail` line; a unit with no case, its file whole), so a command that
 # reads the list runs that alone. Given a JSON array of units, one run of them all together: a `fail` line each
@@ -405,6 +432,7 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
   if [ "$n" -gt 1 ] && [ -n "${5:-}" ]; then
     pass=1; relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
     relrec --argjson n "$n" --arg c "the $n failed cases together" '.rerun = {round: 1, case: $c, since: (now | todate), judged: 0, total: $n}'
+    fullquiet || :
     again=$(fullagain "$wt" "$4" "$(jq -cs . <<<"$us")") && jq -e arrays <<<"$again" > /dev/null || again=null
     [ "$again" = null ] || judged=$((n - $(jq length <<<"$again")))
   fi
@@ -417,6 +445,7 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
       # The pass before's logs go before this pass is named, so no pass is named beside another's logs.
       [ -z "${5:-}" ] || { relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
         relrec --argjson p $pass --argjson j "$judged" --argjson n "$n" --arg c "$name" '.rerun = {round: $p, case: $c, since: (now | todate), judged: $j, total: $n}'; }
+      fullquiet || :
       r=$(fullalone "$wt" "$4" "$u") || r=failed; runs+=("$r")
       case $r in
         timeout) outside+=("it timed out alone, under load") ;;
@@ -429,7 +458,13 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
     if [ ${#outside[@]} = 0 ] && [ -z "$code" ]; then
       v=flaky; why="failed in $run, passed alone $FULL_ALONE of $FULL_ALONE"
       [ "$together" = 0 ] || why="failed in $run, passed when its $n failed cases ran again together"
-      flaky "${5:-full test} ${sha:0:12}" "$(jq -cn --arg c "$name" --arg n "$why" '[{case: $c, note: $n}]')" >/dev/null 2>&1 || why+="; the flaky-test record could not be written"
+      # A file stopped at its time limit in the run (testfails() ownLimit or timeout) that then passes hung from the
+      # run's load, not from its own code (#1880): it goes on no flaky-test record, which would keep it off card test steps.
+      if jq -e --argjson u "$u" 'IN(.ownLimit[]?, .timeout.file; $u.file)' <<<"$4" > /dev/null 2>&1; then
+        why+="; it ran past its time limit only under the load of $run, so it is not on the flaky-test record"
+      else
+        flaky "${5:-full test} ${sha:0:12}" "$(jq -cn --arg c "$name" --arg n "$why" '[{case: $c, note: $n}]')" >/dev/null 2>&1 || why+="; the flaky-test record could not be written"
+      fi
     elif [ -n "${5:-}" ]; then
       v=failed; why="failed in $run and alone too, so it blocks the release"
       [ -n "$code" ] || why+="; outside the code: $(printf '%s\n' "${outside[@]}" | sort -u | paste -sd';' - | sed 's/;/; /g')"
