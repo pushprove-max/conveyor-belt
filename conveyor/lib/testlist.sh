@@ -670,19 +670,19 @@ nocaseask() { # <worktree> <testsel's output>
 # nocaseask() asks it (#1829): a line `<file>` for a file to run whole, or `<file><TAB><case>` for each case of it to
 # run. They are tests the command knows and the engine cannot (the tests that name a changed page). alsoin <worktree>
 # adds each to the list (fs) that is a test file there, that the list does not hold and that is no file of no case
-# (NOCASEOFF). ALSON: how many it added; ALSOCASES: the lines of each one all of whose lines name a case, which
+# (NOCASEOFF). ALSOFILES: the files it added; ALSOCASES: the lines of each one all of whose lines name a case, which
 # listcmd() adds to TEST_CASES, so the file runs those cases as a card's own changed cases run. One the list holds
 # already stays as it is listed. Bug: the engine took a file the command adds only into a list of more than 5 files
 # that the command narrowed (selfirst()), so a card that changed only a page ran none of the cases that read it.
 alsoin() { # <worktree>
   local f l
-  ALSON=0; ALSOCASES=''
+  ALSOFILES=(); ALSOCASES=''
   [ -n "${ALSOADD:-}" ] || return 0
   while IFS= read -r f; do
     [ -n "$f" ] && [ -f "$1/$f" ] || continue
     ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || continue
     [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
-    fs+=("$f"); ALSON=$((ALSON + 1))
+    fs+=("$f"); ALSOFILES+=("$f")
     l=$(awk -F'\t' -v f="$f" '$1 == f' <<<"$ALSOADD")
     grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$l" || ALSOCASES+=$l$'\n'
   done < <(cut -f1 <<<"$ALSOADD" | LC_ALL=C sort -u | testpaths)

@@ -148,7 +148,7 @@ TCASES=${CONVEYOR_TEST_CASES:-}; unset CONVEYOR_TEST_CASES
 # none of them: issue 1829); unset, as the list is.
 NOCASE=${CONVEYOR_TEST_NOCASE:-}; unset CONVEYOR_TEST_NOCASE
 # The file the loop names for the test files this script adds for the change that no map, link or pass gives the loop
-# (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page; issue 1829), a line
+# (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page, issue 1829, and those callersof gives), a line
 # `<file>` for a file to run whole or `<file><TAB><case>` for each case of it to run. The loop lists them
 # (conveyor/lib/testlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
 ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
@@ -473,6 +473,8 @@ declare -A npart=() tparts=() twhole=()
 # covpick: each changed file whose tests the coverage map picked with no stale row (covof); COVCASES: the engine cases
 # the map holds as units, one a line (mapcases).
 declare -A larea=() covpick=() CALLERIN=()
+# CALLHIT: each case file callers or areaof gives, though area held it already; callersof empties it and reads it.
+declare -A CALLHIT=()
 PICKALL=; DOCALSO=
 COVCASES=
 oparts=
@@ -1045,23 +1047,24 @@ casesof() {
     < <(LC_ALL=C comm -13 <(grep '^K' <<<"$a" | LC_ALL=C sort) <(grep '^K' <<<"$b" | LC_ALL=C sort) | cut -f2)
 }
 # areaof <engine file>: its area's case files into area, or all when its tests are "all" (and the area's name into
-# allby: why the runner runs).
+# allby: why the runner runs), and into CALLHIT.
 areaof() {
   local a t
-  while IFS=$'\t' read -r a t; do if [ "$t" = all ]; then all=1; allby[$a]=1; else area[conveyor/tests/$t]=1; fi; done \
+  while IFS=$'\t' read -r a t; do
+    if [ "$t" = all ]; then all=1; allby[$a]=1; else area[conveyor/tests/$t]=1; CALLHIT[conveyor/tests/$t]=1; fi; done \
     < <(jq -r --arg f "$1" '.areas | to_entries[] | select(.value.files | index($f)) | .key as $k | .value.tests
       | if . == "all" then [$k, "all"] else .[] | [$k, .] end | @tsv' <<<"$AMAP")
 }
 # callers <ERE> <file> (issue 514): the engine test of each file of the map and case file under conveyor/tests/, but
 # <file>, with a line that matches <ERE> and is no comment line: a case file into area, any other file's area
-# (areaof: so conveyor/tests/lib.sh, which every case runs through, runs the whole engine test).
+# (areaof: so conveyor/tests/lib.sh, which every case runs through, runs the whole engine test); each also into CALLHIT.
 callers() {
   local t
   local -a files
   mapfile -t files < <({ jq -r '.areas[].files[]' <<<"$AMAP"; git ls-files -co --exclude-standard 'conveyor/tests/*.test.sh'; } \
     | LC_ALL=C sort -u | while read -r t; do [ "$t" = "$2" ] || [ ! -f "$t" ] || echo "$t"; done)
   [ ${#files[@]} -gt 0 ] || return 0
-  while read -r t; do case $t in conveyor/tests/*.test.sh) area[$t]=1 ;; *) areaof "$t" ;; esac; done \
+  while read -r t; do case $t in conveyor/tests/*.test.sh) area[$t]=1; CALLHIT[$t]=1 ;; *) areaof "$t" ;; esac; done \
     < <(awk -v p="$1" '!/^[ \t]*#/ && $0 ~ p { print FILENAME; nextfile }' "${files[@]}" < /dev/null)
 }
 # callersof <file> (issue 1775): when the change of an engine shell file (a .sh file of the map under conveyor/, not
@@ -1142,9 +1145,15 @@ callersof() {
   [ ${#who[@]} = 0 ] || w+="|$(IFS='|'; echo "${!who[*]}")"
   mapfile -t files < <(git ls-files -co --exclude-standard 'conveyor/tests/*.test.sh' '.claude/scripts/__tests__/*' \
     '.claude/hooks/__tests__/*' | grep -E '[.]test[.][a-z]+$' | while read -r t; do [ ! -f "$t" ] || echo "$t"; done)
-  [ ${#files[@]} = 0 ] || while read -r t; do case $t in conveyor/tests/*) area[$t]=1 ;; *) run[$t]=1 ;; esac; done \
+  # Each test file it gives goes into DOCALSO too, which the list mode hands the loop (CONVEYOR_TEST_ALSO): the loop
+  # takes a file of the selection into a card's list only when the list holds it already, its area or a link (bug: a
+  # change to slot_take() of lib/slots.sh did not run machinehold.test.sh, which calls it).
+  [ ${#files[@]} = 0 ] || while read -r t; do case $t in conveyor/tests/*) area[$t]=1 ;; *) run[$t]=1 ;; esac; DOCALSO+=$t$'\n'; done \
     < <(awk -v p="(^|[^A-Za-z0-9_])($w)([^A-Za-z0-9_]|\$)" '!/^[ \t]*(#|\/\/)/ && $0 ~ p { print FILENAME; nextfile }' "${files[@]}" < /dev/null)
-  [ ${#cmds[@]} = 0 ] || cmdtests "${cmds[@]}"
+  # The case files cmdtests gives (CALLHIT), each one though an earlier pick put it in area already (bug: a change to
+  # relsources() and to a line of release-prep.sh outside its functions handed the loop none of the release cases).
+  [ ${#cmds[@]} = 0 ] || { CALLHIT=(); cmdtests "${cmds[@]}"
+    for t in "${!CALLHIT[@]}"; do DOCALSO+=$t$'\n'; done; }
   parse[$f]=1
 }
 # TABLE, an awk program, reads conveyor/conveyor.sh as its command table and the rest: a `K<TAB><command><TAB><line>`

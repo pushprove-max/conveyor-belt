@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by testlist.sh alsoin()
-  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSON=0 ALSOCASES='' READSHARED=''
+  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -39,7 +39,7 @@ listcmd() { # <worktree> [report args]
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
     by=${s%%$'\n'*}; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
-    lk=("${fs[@]}"); nocaseout lk; selfirst "$1" "$CARDLINKED"; nocaseout fs; CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}")
+    lk=("${fs[@]}"); nocaseout lk; selfirst "$1" "$CARDLINKED"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}")
     # Past the cap, each linked file .conveyor/test-links.json links to a changed file (testlist.sh linkskept(), KEPTLINKS).
     linkskept "$1"; CAPLEFT=$((CAPLEFT - KEPTLINKS))
     # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619): a linked one (READLINKS) is not left out: bug, the list said 5 of 10 were left out with 6 on it.
@@ -57,8 +57,24 @@ listcmd() { # <worktree> [report args]
   # Each test file the changed-tests command names for the change beyond the list (testlist.sh alsoin(), #1829), with
   # the cases it names of it (TEST_CASES); the note says how many (ALSONAMED).
   alsoin "$1"
-  if [ "$ALSON" != 0 ]; then
-    TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/$ALSON}; c=${c/'<s>'/$([ "$ALSON" = 1 ] || echo s)}
+  # One of them the cap left out (ma, the files testcap() chose from) runs, so it is not left out: CAPLEFT, or for a
+  # card with a test file of its own MAPLEFT's count (mleft), does not count it (bug: with no test file of its own, a
+  # card that changed relsources() and the exit code of release-prep.sh said a release case file did not run, as the
+  # cap left it out, though the command named it: callersof, .conveyor/test-changed.sh).
+  for f in "${ALSOFILES[@]}"; do
+    grep -qxF -- "$f" <<<"$(printf '%s\n' "${ma[@]}")" || continue
+    if [ ${#own[@]} = 0 ]; then CAPLEFT=$((CAPLEFT - 1)); else mleft=$((mleft - 1)); fi
+  done
+  # The note of the map's files of a card with a test file of its own (listown()), after alsoin(), as above.
+  if [ ${#ms[@]} != 0 ]; then
+    c=${MAPOWN/'<k>'/$mran}; c=${c/'<s>'/$([ "$mran" = 1 ] || echo s)}
+    # shellcheck disable=SC2153 # MAPLEFT is lib/prompts.sh's text, not a misspelling of CAPLEFT
+    [ "$mleft" = 0 ] || { f=${MAPLEFT/'<left>'/$mleft}; f=${f/'<all>'/$mall}; c+=${f/'<max>'/$mmax}; }
+    if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi
+    CAPLEFT=$mleft
+  fi
+  if [ ${#ALSOFILES[@]} != 0 ]; then
+    TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/${#ALSOFILES[@]}}; c=${c/'<s>'/$([ ${#ALSOFILES[@]} = 1 ] || echo s)}
     case $CAPNOTE in '') CAPNOTE="the card ran $c" ;; *.) CAPNOTE+=" It also ran $c." ;; *) CAPNOTE+=", and $c" ;; esac
   fi
   # The files of the change that most tests read (READSHARED, testlist.sh readersin()): no test file was listed only
@@ -98,7 +114,7 @@ listown() { # <worktree>
     # each whole but where the command selects its cases (the owner, 2026-11-27): bug, a card that added a test file
     # ran none of the cases the coverage map gives a function it changed (#1827: redproofkept.test.sh for
     # bugproof.sh). The links' files are not among them: each runs below, with no cap. MAPOWN and MAPLEFT in the note
-    # say how many ran and how many the cap left out.
+    # say how many ran and how many the cap left out (listcmd(), after alsoin()).
     own=("${fs[@]}")
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
@@ -140,12 +156,5 @@ listown() { # <worktree>
       c=$(grep -c . <<<"$TEST_CASES"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
       CAPNOTE=${CAPNOTE/'<m>'/$nf}; CAPNOTE=${CAPNOTE/'<s>'/$([ $nf = 1 ] || echo s)}
       [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
-    fi
-    if [ ${#ms[@]} != 0 ]; then
-      c=${MAPOWN/'<k>'/$mran}; c=${c/'<s>'/$([ "$mran" = 1 ] || echo s)}
-      # shellcheck disable=SC2153 # MAPLEFT is lib/prompts.sh's text, not a misspelling of CAPLEFT
-      [ "$mleft" = 0 ] || { f=${MAPLEFT/'<left>'/$mleft}; f=${f/'<all>'/$mall}; c+=${f/'<max>'/$mmax}; }
-      if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi
-      CAPLEFT=$mleft
     fi
 }
