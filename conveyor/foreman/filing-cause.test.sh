@@ -385,6 +385,8 @@ nobenefit "conveyor.sh gh-write issue --repo example/alpha new --title x"
 # Bug caught (E1, E2): a direct `conveyor.sh testissue`, a `gh api` post to an issues list and a subcommand made by an
 # expansion that carries a body filed with no benefit line, as only `gh issue create` and `ask ... testissue` were read.
 nobenefit "bash \"\$HOME/conveyor/conveyor.sh\" testissue conveyor/x.test.sh 'Speed up tests' \$'Measured: 12 CPU s.\n## Cause\nThe suite runs twice.'"
+# A `${name}/` directory first is a script path too: the allowlist for bash's script word keeps it.
+nobenefit "bash \"\${HOME}/conveyor/conveyor.sh\" testissue conveyor/x.test.sh 'Speed up tests' \$'Measured: 12 CPU s.\n## Cause\nThe suite runs twice.'"
 # A direct testissue files a fix issue, as `ask <project> testissue` does: it needs its Cause section first.
 refused "conveyor.sh testissue conveyor/x.test.sh 'Speed up tests' \$'Measured: 12 CPU s.\nBenefit: 12 CPU s less a run.'"
 nobenefit 'gh api repos/example/alpha/issues -f title=example -f body=example'
@@ -468,8 +470,19 @@ done
 # runner, so a later `sh conveyor.sh gh-write` or `testissue` gave the PATCH its Benefit line. Bug (E2, round 2):
 # `bash --conveyor.sh` runs nothing (bash refuses the option), but a word that ends in conveyor.sh or foreman.sh was
 # read as the script. Bug (E3, round 2): a later `sh conveyor.sh testissue` made the PATCH a testissue, so it was
-# refused for its Cause section, not its Benefit line.
+# refused for its Cause section, not its Benefit line. Bug (E2, round 3): `bash $'--conveyor.sh'` (or `$"--…"`, or
+# `$'\x2d-…'`) is the same refused option, but the read kept the `$` and took the word for a script. Bug (E1, round
+# 4): `bash +Zconveyor.sh` and `opt=--; bash "${opt}conveyor.sh"` are refused options too, but were read as scripts.
 for c in "gh $u; bash --conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash \$'--conveyor.sh' gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash \$\"--conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash \$'\\x2d-conveyor.sh' gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash +Zconveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; opt=--; bash \"\${opt}conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash +Zconveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; opt=--; bash \"\${opt}foreman.sh\" ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; bash \$'--conveyor.sh' testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; bash \$'--foreman.sh' ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
   "gh $u; bash --conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
   "gh $u; bash --foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \ "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
   "printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f; gh api -X PATCH repos/example/alpha/issues/8 -F body=@\"$T/good.md\"" \
