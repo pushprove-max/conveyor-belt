@@ -162,6 +162,23 @@ snapwriter() {
 # A card's count can fall from one build to the next (quarantine(), lib/views.sh, sets one line of a card aside and
 # keeps its others), so the older counts with the newer snapshotAt can leave out a line of that card that only its
 # count would read.
+# health.pushFlaky's held as the control record holds now (health() in lib/views.sh): its issues that the record's
+# held names. `control release` changes only the control record, so the kept snapshot said a released issue was held
+# for the owner until the next build, and the Foreman's wake, keyed by the push's time, kept saying it. Set only when
+# the record is newer than the build, or is gone or empty (its defaults: none held), and the kept snapshot has a
+# pushFlaky. The record is read only when its held is a list of numbers, as ctlcheck() (lib/control.sh) accepts it
+# (no held key: its defaults' none); any other record, or one that cannot be read, leaves the kept held. It is read
+# once, into snapprint's ct (jq's $ctl): one replaced or removed while jq starts is not read half. Adds to snapprint's
+# jf. One grep more while the record is newer or gone, and one jq after a match.
+snapheld() {
+  local cn=''
+  if [ ! -s "$CONTROL" ]; then cn=1
+  elif [ "$CONTROL" -nt "$KEPT" ]; then { ct=$(< "$CONTROL"); } 2>/dev/null && cn=1 || [ -e "$CONTROL" ] || cn=1; fi
+  if [ -n "$cn" ] && LC_ALL=C grep -q '"pushFlaky":{' "$KEPT"; then
+    jf+=' | (if $ctl == "" then [] else ($ctl | fromjson? | objects | if has("held") then .held else [] end | select(type == "array" and all(type == "number"))) end // null) as $ch
+      | if $ch == null then . else (.health | objects | .pushFlaky | objects | select(.issues | type == "array")) |= (.held = [.issues[] | select(IN($ch[]))]) end'
+  fi
+}
 snapprint() {
   local k s m now newer=false at rn='' r='' off=''
   [ "$KEPTREAD" -nt "$KEPT" ] && off=$KEPTREAD
@@ -232,6 +249,7 @@ snapprint() {
   if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
     jf+=" | (.health | objects | .loop) = $lv"
   fi
+  local ct=''; snapheld
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
@@ -258,7 +276,7 @@ snapprint() {
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   # recordsNow goes by file too: with the notes on its blocked cards, it can be more than one argument may be.
-  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") '$rs[0] as $r | '"$jf" "$KEPT" | tail -c +2
+  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile ctl <(printf '%s' "$ct") '$rs[0] as $r | '"$jf" "$KEPT" | tail -c +2
   else tail -c +2 "$KEPT"; fi
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot

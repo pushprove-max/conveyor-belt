@@ -216,7 +216,8 @@ PROBLEMS=$SUITE$PUSHED$REF'def one: tostring | gsub("\\s+"; " ") | .[0:240];
         else empty end),
     # A push that went on over a pre-push hook that failed naming test files that each passed alone (health pushFlaky,
     # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
-    # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh) is
+    # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh,
+    # and, for a kept snapshot read after a `control release`, snapprint() in conveyor/commands/snapshot.sh) is
     # "held for the owner"; a snapshot without that list (of an older engine) holds none.
     (.pushFlaky | objects | [.held | arrays | .[] | numbers] as $h | (.issues | arrays | map("#\(.)")) as $i
       | ($i - ($i - ($h | map("#\(.)")))) as $hi | ($i - $hi) as $fi

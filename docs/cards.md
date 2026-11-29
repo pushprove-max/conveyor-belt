@@ -964,7 +964,8 @@ alone, Conveyor pushes the same commit again without the hook. The files go on t
 that issue. The rule is off at first, so the loop can pick the issue. When it is on, the issue is held
 (`conveyor.sh control flakyheld on|off`). The Foreman's wake and the card's Push step on the Board say
 "flaky: passed alone". The Foreman's wake also names the issue. It says "held for the owner" only for an issue that
-Conveyor held. When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
+the control record holds when the Foreman reads it. After `conveyor.sh control release`, the issue is not held.
+`conveyor.sh foreman status` reads the hold the same way. When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
 blocked when the hook prints `FAILED <name>` for a check that is not one of those files, or names no test file.
 
 A file whose flaky issue is still open gets a comment on that issue, not a new issue. A file recorded flaky from two
