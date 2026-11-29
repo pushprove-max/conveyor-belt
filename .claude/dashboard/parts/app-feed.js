@@ -432,6 +432,39 @@
     status();
     newView();
   }
+  // The reader's place through a refresh round: a panel above it drawn taller or shorter moved all below it, and the
+  // browser's own scroll anchoring lost its anchor with the body drawn anew. holdPlace(), before the round's draws,
+  // keeps the first shown panel whose bottom is below the top of the viewport, with its place in the page (its top on
+  // screen plus the page scroll); putPlace(), once arrange() laid the round out and the head and the banner above the
+  // grid are drawn, scrolls the page by what that panel moved in the page. What the reader scrolled in between is
+  // theirs, and stays. A page at the top stays at the top. One place is held at a time: a round that starts before
+  // the last one was put back keeps the place from before both.
+  let held = null;
+  const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
+  function holdPlace() {
+    if (held || !app.grid) return;
+    const anchor = window.scrollY > 0 ? shownPanels().find((p) => p.el.getBoundingClientRect().bottom > 0) : undefined;
+    held = { anchor, at: anchor ? anchor.el.getBoundingClientRect().top + window.scrollY : 0 };
+  }
+  function putPlace() {
+    const was = held;
+    held = null;
+    const p = was && was.anchor;
+    if (!p || !p.el.isConnected || p.el.hidden) return;
+    const by = p.el.getBoundingClientRect().top + window.scrollY - was.at;
+    if (by) window.scrollBy({ top: by, left: 0, behavior: 'instant' });
+  }
+  // After the arrange() that arrangeSoon() and the head draw that headSoon() queued: a frame asked for later runs after
+  // them in the same frame.
+  function putPlaceSoon() {
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(putPlace); else putPlace();
+  }
+  // The inner scroll of each panel body scrolled down, held for one round's draws and put back as they end, before the
+  // next frame, so no scroll of the reader's own comes in between: [[panel, scrollTop], ...].
+  const holdInner = () => (app.grid ? shownPanels().filter((p) => p.body.scrollTop > 0).map((p) => [p, p.body.scrollTop]) : []);
+  function putInner(inner) {
+    inner.forEach(([p, y]) => { if (p.el.isConnected && p.body.scrollTop !== y) p.body.scrollTop = y; });
+  }
   function apply(data) {
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
     app.loaded = true; app.failedLoads = 0;
@@ -440,12 +473,16 @@
     title();
     if (doc.hidden) return;
     if (app.grid) app.grid.setAttribute('aria-busy', 'false');
+    holdPlace();
+    const inner = holdInner();
     // Only the tab in view is drawn; the other's panels are drawn from this data when it is opened.
     panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, data.panels[partOf(id)]); });
+    putInner(inner);
     drawTabs();
     drawHead();
     arrange();
     status();
+    putPlace();
   }
   // The Board's browser-tab title has the Overview tab's count of cards stopped for you ("Overview · 2"), so a tab in
   // the background shows it too. The account page (no grid) keeps its own title.
@@ -467,6 +504,7 @@
     if (known) app.last.panels[msg.id] = msg.part;
     title();
     if (doc.hidden) return;
+    let round = false;
     if (known) {
       // A panel that holds one project shows the project choice or its data by the project list, which is the machine
       // part's: a part that came also looks again at each panel that shows the choice, or has to now, with the part that
@@ -474,10 +512,18 @@
       // but one that leave, with the panel's own part sent before, changes the panel the same.
       const watch = (id) => { const p = panels.get(id); return Boolean(p.pick || pickKey(p.mod)); };
       const ids = idsOf(app.tab).filter((id) => partOf(id) === msg.id || watch(id));
-      if (ids.length) { ids.forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)])); arrangeSoon(); }
+      if (ids.length) {
+        round = true;
+        holdPlace();
+        const inner = holdInner();
+        ids.forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+        putInner(inner);
+        arrangeSoon();
+      }
       headSoon();
     }
     status();
+    if (round) putPlaceSoon();
   }
   // The server sends one event a changed part of a version: the tabs and the head are drawn at most once a frame, after
   // all the events that came before that frame. An event after the draw queues one more draw, of the same version or not.
