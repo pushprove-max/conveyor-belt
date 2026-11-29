@@ -147,6 +147,13 @@ instead, with its text up to the next empty line or heading. Conveyor then cuts 
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
+Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
+`.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
+change removes or renames, and a command or pack setting that the change adds and that no page names. The session's precheck lists
+these. After the session, each one that the reply does not keep goes to one fix session. To keep a line as it is, end
+the reply with `Docs kept: <page>:<line> <why>` (or `Docs kept: <name> <why>` for a name that no page names). A name
+can match by chance, so these lines never block the card.
+
 A main-red fix card runs its cases on main before its build session. A case that fails in any of three runs keeps the
 card going. When every case passes in all three runs, the card ends as `closed` with no session.
 

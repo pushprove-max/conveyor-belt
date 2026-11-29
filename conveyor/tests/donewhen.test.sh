@@ -380,3 +380,42 @@ t_dwfields() {
   [ -z "$out" ] && grep -qF "conveyor: card c7: the build session's fields (its tokens, stats and Done-when check) could not be put on its build line; the line is written without them" <<<"$err" \
     || fail "dwfields with --argjson d 'not json' and fields {} was not left out with the card and step named: out=$out err=$err"
 }
+
+# checked() (lib/donewhen.sh), as the card calls it after a build of #12 (no Done-when section), whose change removes
+# foo(), which docs/x.md:3 names, and whose reply <reply> is in <worktree>.out. The steps around it are stubbed as in
+# dwcall(): session() keeps its prompt in $STUB/prompt and a line in $STUB/sessions, record() the step and reason of a
+# fix in $STUB/records, block() its reason in $STUB/blocked; the project's checks (treecheck()) pass.
+docscall() { # <reply>
+  setup '[]'
+  W=$T/$CASE/w
+  git -C "$R" worktree add -q --detach "$W" && mkdir -p "$W/lib" "$W/docs" && printf 'foo() {\n  :\n}\n' > "$W/lib/f.sh" \
+    && printf '# X\n\nCall foo to start.\n' > "$W/docs/x.md" && git -C "$W" add -f lib/f.sh docs/x.md && git -C "$W" commit -qm pages \
+    && echo ': no function here' > "$W/lib/f.sh" && git -C "$W" add -A || fail "the worktree could not be made"
+  jq -cn --arg r "$1" '{type: "result", is_error: false, result: $r}' > "$W.out"
+  # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh, DOCSFIX (the fix prompt's heading) by docschecked()
+  ( STATE=$ST/cards.jsonl DOCSFIX='# Docs lines that name a changed name'; . "$SRC/lib/testrun.sh"
+    eval "$(sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh")"
+    record() { [ "$3" != fix ] || jq -r --arg s "$3" '"\($s): \(.reason)"' <<<"$5" >> "$STUB/records"; }
+    began() { :; }
+    block() { echo "$4" > "$STUB/blocked"; }
+    treecheck() { :; }
+    session() { printf '%s\n' "$2" > "$STUB/prompt"; echo "$3" >> "$STUB/sessions"; echo '{"model":"m"}'; }
+    checked c1 12 "$W" "$(issue 12 2026-01-06)" prompt build '{"model":"m"}' ) || fail "checked blocked #12 or failed: $(cat "$STUB/blocked" 2>&1)"
+}
+
+# Bug it catches: a reply that keeps its one docs hit with a `Docs kept:` line still gets a fix session for it.
+t_docskept() {
+  docscall $'Done.\n\nDocs kept: docs/x.md:3 the page names the old name on purpose'
+  [ ! -e "$STUB/sessions" ] && [ ! -e "$STUB/blocked" ] \
+    || fail "checked, given a reply with 'Docs kept: docs/x.md:3', started a fix session or blocked: $(cat "$STUB/sessions" "$STUB/blocked" 2>&1)"
+}
+
+# Bug it catches: a change that removes foo() while docs/x.md:3 still names it goes to review with no fix session, so
+# only a model review finds the untrue page; or the fix session is not told the line.
+t_docsfix() {
+  docscall 'Done.'
+  [ "$(cat "$STUB/sessions" 2>&1)" = fix ] && [ ! -e "$STUB/blocked" ] && grep -qx '# Docs lines that name a changed name' "$STUB/prompt" \
+    && grep -qxF 'docs/x.md:3: names foo, which this change removed' "$STUB/prompt" \
+    && [ "$(cat "$STUB/records")" = 'fix: docs lines name a changed name: docs/x.md:3: names foo, which this change removed' ] \
+    || fail "checked, given the reply 'Done.' with the hit docs/x.md:3 unanswered, did not run one fix session told the hit, or blocked: $(cat "$STUB/sessions" "$STUB/prompt" "$STUB/records" "$STUB/blocked" 2>&1)"
+}

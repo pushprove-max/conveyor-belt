@@ -536,6 +536,12 @@ DWFIX='# The Done-when check failed: fix these items, and end your reply with th
 Each line of the issue'"'"'s `## Done when` needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
 or [VERIFY] marker the change adds is named in the reply, on a line with its file.'
+# The docs check (donewhen.sh docschecked()): what the one fix session is told, after the brief; the hits follow it.
+# shellcheck disable=SC2034 # used in lib/donewhen.sh
+DOCSFIX='# Docs lines that name a changed name
+This change removes, renames or adds a name, and these docs lines name the old name, or no page names the new one.
+For each line, change the page so it is true again, or end your reply with one line `Docs kept: <page>:<line> <why>`
+(`Docs kept: <name> <why>` for a name no page names) when the page is right as it is.'
 # The project's checks (donewhen.sh treecheck(), checked() and the Test step): what the one fix session after they fail is told,
 # after the brief; their output follows it.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/card.sh

@@ -25,6 +25,76 @@ prewt() { # <a.txt text> <reply>
 preout() { # [<reply file as the command is given it>]
   out=$(cd "$W" && CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" precheck 7 "${1:-$T/$CASE/reply}" 2>&1); RC=$?; }
 
+PDW=$'## Done when\nD1 met: t.test.sh case one\nD2 met: a.txt:1 holds the second thing'
+# The heading precheck prints above the docs hits.
+PDOCS='Docs lines that name a changed name (change the page, or end the reply with `Docs kept: <page>:<line> <why>`):'
+# Card c7's worktree with every other check passing, on a commit that adds lib/f.sh (which defines foo()),
+# conveyor/conveyor.sh (one `cmd run` line; the test checkout ignores conveyor/, so it is added with -f) and
+# docs/x.md, whose line 3 names foo.
+prepages() {
+  prewt 'fine' "$PDW"
+  echo 'Mutation-verified: broke X, the test went red' > "$W.trailers"
+  mkdir -p "$W/lib" "$W/docs" "$W/conveyor" && printf 'foo() {\n  :\n}\n' > "$W/lib/f.sh" && printf "cmd run run.sh 'run'\n" > "$W/conveyor/conveyor.sh" \
+    && printf '# X\n\nCall foo to start.\n' > "$W/docs/x.md" && git -C "$W" add -f lib/f.sh conveyor/conveyor.sh docs/x.md && git -C "$W" commit -qm pages \
+    || fail "the commit of the pages"
+}
+
+# Bug it catches: a change that removes foo() leaves docs/x.md naming it, and precheck passes, so only a review finds
+# the untrue page. A `Docs kept:` line for that hit in the reply answers it.
+t_precheckdocs() {
+  prepages; echo ': no function here' > "$W/lib/f.sh"
+  preout
+  [ "$RC" = 1 ] && grep -qxF 'docs/x.md:3: names foo, which this change removed' <<<"$out" \
+    || fail "precheck 7, on a change that removes foo() named by docs/x.md:3, did not list that line and exit 1 (exit $RC): $out"
+  printf '%s\nDocs kept: docs/x.md:3 the page names the old name on purpose\n' "$PDW" > "$T/$CASE/reply"
+  preout
+  [ "$RC" = 0 ] && [ "$out" = 'precheck: passed' ] || fail "precheck 7, with a reply that keeps docs/x.md:3, did not pass (exit $RC): $out"
+}
+
+# Bug it catches: a change that removes foo() and changes the page too still gets the page's line as a hit.
+t_precheckdocspage() {
+  prepages; echo ': no function here' > "$W/lib/f.sh"; echo 'A new line.' >> "$W/docs/x.md"
+  preout
+  [ "$RC" = 0 ] && [ "$out" = 'precheck: passed' ] || fail "precheck 7, on a change that removes foo() and changes docs/x.md, listed a docs hit (exit $RC): $out"
+}
+
+# Bug it catches: a change that adds the command newcmd, which no page names, passes precheck with no word of it.
+t_precheckdocsadd() {
+  prepages; echo "cmd newcmd newcmd.sh 'newcmd'" >> "$W/conveyor/conveyor.sh"
+  preout
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''newcmd: no page names it' ] \
+    || fail "precheck 7, on a change that adds 'cmd newcmd' to conveyor/conveyor.sh, did not list 'newcmd: no page names it' alone and exit 1 (exit $RC): $out"
+}
+
+# Bug it catches: a change to a file under docs/ that is no page of the hit (here a new docs/demo/t.mjs and
+# docs/other.md) silences every docs hit, so the untrue docs/x.md:3 goes unreported.
+t_precheckdocsother() {
+  prepages; echo ': no function here' > "$W/lib/f.sh"; mkdir -p "$W/docs/demo" && echo 'x' > "$W/docs/demo/t.mjs" && echo 'Other.' > "$W/docs/other.md"
+  preout
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''docs/x.md:3: names foo, which this change removed' ] \
+    || fail "precheck 7, on a change that removes foo() and adds docs/demo/t.mjs and docs/other.md, did not list docs/x.md:3 alone and exit 1 (exit $RC): $out"
+}
+
+# Bug it catches: the draft reply, left out of the change, is read as a page, so a reply that names newcmd hides
+# `newcmd: no page names it`.
+t_precheckdocsreply() {
+  prepages; echo "cmd newcmd newcmd.sh 'newcmd'" >> "$W/conveyor/conveyor.sh"; printf '%s\nI added newcmd.\n' "$PDW" > "$W/docs/reply.md"
+  preout "$W/docs/reply.md"
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''newcmd: no page names it' ] \
+    || fail "precheck 7 with the reply file docs/reply.md (which names newcmd), on a change that adds 'cmd newcmd', did not list 'newcmd: no page names it' alone and exit 1 (exit $RC): $out"
+}
+
+# Bug it catches: a change that rewrites the read `rule rules.flakyheld` as `rule 'rules["flakyheld"]'` (the rule still read, and
+# still set in lib/c.sh) is said to remove the rule, so docs/x.md's line that names it is listed as untrue.
+t_precheckdocsrule() {
+  prepages; printf 'set() { case $1 in flakyheld) :;; esac; }\n' > "$W/lib/c.sh"; echo 'r=$(rule rules.flakyheld)' > "$W/lib/r.sh"
+  echo 'The rule rules.flakyheld holds a flaky card.' >> "$W/docs/x.md"; git -C "$W" add -f lib docs && git -C "$W" commit -qm rule || fail "the commit of the rule"
+  echo "r=\$(rule 'rules[\"flakyheld\"]')" > "$W/lib/r.sh"
+  preout
+  [ "$RC" = 0 ] && [ "$out" = 'precheck: passed' ] \
+    || fail "precheck 7, on a change of lib/r.sh from rules.flakyheld to rules[\"flakyheld\"], listed a docs hit (exit $RC): $out"
+}
+
 # Bug: a failing check, a missing trailer or a Done-when item without its line goes unreported in the session, so the
 # engine finds it after the session and starts a fix session. All three are in this worktree: each must be named.
 t_precheckfail() {
