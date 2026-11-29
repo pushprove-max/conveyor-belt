@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules part (the owner chose R1's rules and their effect). Its one part is drawn as the panels of PANELS: Rules,
-// the preset panels and Model prices on the Rules tab, each thing set once; All open issues and Queue forecast on
+// The Rules part (the owner chose R1's rules and their effect). Its one part is drawn as the panels of PANELS: Presets,
+// Rules and Model prices on the Rules tab, each thing set once; All open issues and Queue forecast on
 // the Overview, each at its place there (order).
 // Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of five groups
 // (SETS) on the left, the group picked on the right; with search text, every rule that matches, by group (index()).
@@ -487,18 +487,23 @@
   // The head: changes save at once, and the last change made here for this project, always shown, with Undo when it
   // has one (its undo puts back the value it replaced; one setting's undo is itself the next last change, with its own).
   function head() {
-    const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null, p = h('div', 'rules-top');
+    const p = S.ctx.h('div', 'rules-top');
+    p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.'), lastLine());
+    return p;
+  }
+  // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act.
+  function lastLine(act = 'undo') {
+    const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
     line.append(h('span', 'rules-last-what', mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet'));
     if (mine && mine.undo && ctl()) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
-      const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', 'undo', `Undo the last change here: ${mine.what}`,
+      const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
         () => undoAsk(u, () => (u.length === 1 ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
-    p.append(h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.'), line);
-    return p;
+    return line;
   }
   const CAP0 = 6;  // the cap of control-defaults.json (CAP0 in paths.sh)
   // The box and the line, made once: the box over the page, the line above the panels.
@@ -576,17 +581,11 @@
   // The panels drawn from the one Rules part, in their default order: [id, title, width, its sections, its count,
   // where it is: {tab, order, closed} (the Rules tab when it has none: panel() in app.js)]. Each has its own line
   // (.rules-note: say) under its sections.
-  // A panel's heading actions and title, set from what its draw gave (the presets' panels: parts/rules-presets.js).
-  const headOf = (id, acts, title) => { const p = S.at.get(id); if (p) { p.ctx.headActs(...(acts || [])); if (title !== undefined) p.ctx.title(title); } };
+  // Presets (parts/rules-presets.js) is the tab's first panel, above Rules (redesign B, #1885).
   const PANELS = [
-    [PART, 'Rules', 'full', () => { headOf(PART, book() ? [button('Export these rules', 'btn-quiet', 'preset-export-rules', 'Export these rules as a preset file', exportRules)] : []);
-      return [head(), presetBar(), index(rules())]; }, undefined, { order: 1 }],
-    [`${PART}-presets`, 'Presets', 'small', () => { const [el, acts] = presetsSection(); headOf(`${PART}-presets`, acts); return [el]; },
-      (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null)],
-    [`${PART}-preview`, 'Preview', 'wide', () => { const [el, title] = previewSection(); headOf(`${PART}-preview`, [], title || null); return [el]; }],
-    [`${PART}-preset-edit`, 'Edit preset', 'full', () => { const [el, acts, title] = editSection(); headOf(`${PART}-preset-edit`, acts, title || null); return [el]; }],
-    [`${PART}-preset-projects`, 'Presets on this machine', 'full', () => [projectsSection()[0]],
-      (d) => { const n = d && Array.isArray(d.repos) && d.repos.length ? d.repos.length : 1; return `${n} ${n === 1 ? 'project' : 'projects'}`; }],
+    [`${PART}-presets`, 'Presets', 'full', () => [presetsPanel()],
+      (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null), { order: 0 }],
+    [PART, 'Rules', 'full', () => [head(), index(rules())], undefined, { order: 1 }],
     [`${PART}-produce`, 'Queue forecast', 'small', (all) => [produce(all)], undefined, { tab: 'overview', order: 14, closed: true }],
     [`${PART}-prices`, 'Model prices', 'full', () => [pricesSection()]],
     [`${PART}-issues`, 'All open issues', 'full', () => [issuesSection()], undefined, { tab: 'overview', order: 7, closed: true }],
@@ -631,11 +630,10 @@
         note.setAttribute('aria-live', 'polite');
         el.replaceChildren(h('div', 'rules'), note);
       }
-      // Queue forecast scrolls inside when taller than the window (app.css): a new snapshot keeps its place.
-      const was = el.querySelector('.rules-produce'), top = was ? was.scrollTop : 0;
+      // Queue forecast and the Presets list scroll inside (app.css): a snapshot or a redraw keeps their place.
+      const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       el.querySelector('.rules').replaceChildren(...PANELS.find((x) => x[0] === id)[3](all));
-      const out = el.querySelector('.rules-produce');
-      if (out) out.scrollTop = top;
+      tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
       lock(el.querySelector('.rules'));
       S.shown.set(id, filtersOf(S.ctx));
     });
@@ -662,7 +660,7 @@
   const shared = { AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
-    draftPut, draftDrop, say, run, button, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
+    draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared));
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
@@ -676,8 +674,7 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
-    presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
-  const book = () => !!(S.d && S.d.presets && typeof S.d.presets === 'object');
+    presetsPanel } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
@@ -766,9 +763,11 @@
     order: at && at.order,
     closed: !!(at && at.closed),
     part: PART,
-    // The Rules panel takes the grid's whole width: in a column beside another panel its label columns left a rule's
-    // help a word a line (#1038). A kept layout's other width for it is read as full.
-    widths: id === PART ? ['full'] : undefined,
+    // Rules takes the grid's whole width: beside another panel its label columns left a rule's help a word a line
+    // (#1038); Presets too, its list and the preset picked side by side. A kept layout's other width is read as full.
+    widths: id === PART || id === `${PART}-presets` ? ['full'] : undefined,
+    // Presets was below Rules, beside the panels it replaced: a layout kept then still names them, and Presets moves up.
+    movedFrom: id === `${PART}-presets` ? [`${PART}-preview`, `${PART}-preset-edit`, `${PART}-preset-projects`] : undefined,
     rows: 'all',
     // Its rows: each rule, the figures, the next issues and each group of rules (so its length can be set).
     rowSelector: '.rules-row, .rules-stats, .rules-next, .rules-group',

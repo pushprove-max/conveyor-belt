@@ -79,7 +79,7 @@ test('each panel states its tab and its default length: about 5 to 8 rows for a 
   // fits on one page, as each does here; a longer list is then its length control ('all', the cases below).
   assert.deepEqual(stated, {
     machine: ['rules', 'all'], 'board-loop': ['overview', 'all'], 'board-push': ['overview', 'all'], board: ['overview', 'all'],
-    rules: ['rules', 'all'], 'rules-presets': ['rules', 'all'], 'rules-preview': ['rules', 'all'], 'rules-preset-edit': ['rules', 'all'], 'rules-preset-projects': ['rules', 'all'], 'rules-produce': ['overview', 'all'], 'rules-prices': ['rules', 'all'], 'rules-issues': ['overview', 'all'], needs: ['overview', 5], belt: ['overview', 5], belt3d: ['belt3d', 'all'], tests: ['tests', 'all'], 'tests-settings': ['tests', 'all'], bench: ['bench', 'all'], landed: ['overview', 5], release: ['overview', 'all'], declined: ['overview', 5],
+    rules: ['rules', 'all'], 'rules-presets': ['rules', 'all'],'rules-produce': ['overview', 'all'], 'rules-prices': ['rules', 'all'], 'rules-issues': ['overview', 'all'], needs: ['overview', 5], belt: ['overview', 5], belt3d: ['belt3d', 'all'], tests: ['tests', 'all'], 'tests-settings': ['tests', 'all'], bench: ['bench', 'all'], landed: ['overview', 5], release: ['overview', 'all'], declined: ['overview', 5],
     health: ['overview', 'all'], lanes: ['overview', 'all'], cost: ['overview', 5], metrics: ['overview', 5],
   });
   for (const [id, [, rows]] of Object.entries(stated)) if (rows !== 'all') assert.ok(rows >= 5 && rows <= 8, `${id} shows ${rows} rows by default`);

@@ -35,6 +35,16 @@
     if (!s || typeof s !== 'object') return d;
     const known = (v) => (Array.isArray(v) ? v.filter((id, i) => modules.has(id) && tabOf(id) === t && v.indexOf(id) === i) : []);
     const order = known(s.order);
+    // A panel that took a new place in the default order names (its `movedFrom`) panels only a layout from before then
+    // had: in such a layout its kept place is dropped, and it goes before the next panel of the default order.
+    const raw = Array.isArray(s.order) ? s.order : [];
+    d.order.forEach((id, i) => {
+      const was = modules.get(id).movedFrom;
+      if (!Array.isArray(was) || !was.some((x) => raw.includes(x)) || !order.includes(id)) return;
+      order.splice(order.indexOf(id), 1);
+      const next = d.order.slice(i + 1).find((x) => order.includes(x));
+      order.splice(next === undefined ? order.length : order.indexOf(next), 0, id);
+    });
     const lens = s.lengths && typeof s.lengths === 'object' ? s.lengths : {};
     return {
       order: order.concat(d.order.filter((id) => !order.includes(id))),  // a panel added since the last visit goes last

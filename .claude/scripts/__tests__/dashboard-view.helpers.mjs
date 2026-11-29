@@ -234,7 +234,7 @@ export const clone = (x) => JSON.parse(JSON.stringify(x));
 // The Board's part and the Rules part are each drawn as more than one panel, [id, title] in their part's order.
 export const SPLIT = {
   board: [['board-loop', 'Pause and stop'], ['board-push', 'Push and tests'], ['board', 'Held and queued issues']],
-  rules: [['rules', 'Rules'], ['rules-presets', 'Presets'], ['rules-preview', 'Preview'], ['rules-preset-edit', 'Edit preset'], ['rules-preset-projects', 'Presets on this machine'],
+  rules: [['rules-presets', 'Presets'], ['rules', 'Rules'],
     ['rules-produce', 'Queue forecast'], ['rules-prices', 'Model prices'], ['rules-issues', 'All open issues']],
   tests: [['tests', 'Tests'], ['tests-settings', 'Test settings']],
 };
@@ -245,12 +245,13 @@ export const titleOf = (id) => (SAYS[id] ? SAYS[id].title : Object.values(SPLIT)
 // The Overview's 14 panels in their default order, and the 7 of them that start closed to their heading.
 export const OVERVIEW_IDS = ['board-loop', 'needs', 'health', 'belt', 'lanes', 'board', 'rules-issues', 'board-push', 'metrics', 'cost', 'landed', 'release', 'declined', 'rules-produce'];
 export const OVERVIEW_CLOSED = ['lanes', 'rules-issues', 'cost', 'landed', 'release', 'declined', 'rules-produce'];
-// The Rules tab's panels in their default order: Rules, then Projects and Foremen, then the rest of the Rules part.
-export const RULES_IDS = ['rules', 'machine', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'rules-prices'];
+// The Rules tab's panels in their default order: Presets above Rules (#1885), then Projects and Foremen, then the rest
+// of the Rules part.
+export const RULES_IDS = ['rules-presets', 'rules', 'machine', 'rules-prices'];
 // Their default widths.
 export const OVERVIEW_SIZES = { 'board-loop': 'full', needs: 'wide', health: 'small', belt: 'wide', lanes: 'small', board: 'full', 'rules-issues': 'full', 'board-push': 'full',
   metrics: 'wide', cost: 'small', landed: 'wide', release: 'small', declined: 'wide', 'rules-produce': 'small' };
-export const RULES_SIZES = { rules: 'full', machine: 'full', 'rules-presets': 'small', 'rules-preview': 'wide', 'rules-preset-edit': 'full', 'rules-preset-projects': 'full', 'rules-prices': 'full' };
+export const RULES_SIZES = { 'rules-presets': 'full', rules: 'full', machine: 'full', 'rules-prices': 'full' };
 export const BELT3D_IDS = ['belt3d'];
 export const TESTS_IDS = family('tests');
 export const TESTS_SIZES = { tests: 'full', 'tests-settings': 'full' };

@@ -1297,7 +1297,7 @@ A Rules preset is a named set of rule values. You apply it to a project in one s
 back. A preset holds only the rules that it sets. A rule that is not in the preset stays as the project has it.
 
 One list of presets serves every project on the machine. The built-in presets come with Conveyor, and a release
-updates them. You cannot edit a built-in preset: Duplicate makes your copy. Your presets are in `presets.json` in the
+updates them. You cannot edit a built-in preset: **Duplicate to edit** makes your copy. Your presets are in `presets.json` in the
 folder of the host file (`$XDG_CONFIG_HOME/conveyor/`, else `$HOME/.config/conveyor/`). When that file is missing or
 cannot be read, the list has the built-in presets only, with a line that says so. A rule in the file that this version
 of Conveyor does not know is listed as skipped.
@@ -1323,11 +1323,11 @@ is ready", and a project that changed a rule since shows how many. Put back sets
 version that was applied. A new version changes a project only when you apply it. After a delete, no new preset gets
 the id of the deleted one.
 
-On the Board, the preset bar on the Rules tab shows the preset in force. The Presets panel lists every preset, and the
-Preview panel shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
-preset editor saves your presets, and its **Copy the file** button copies the preset's file as it is now. Presets on
-this machine shows each project's preset. The same commands work in a
-shell:
+On the Board, the **Presets** panel is the first panel of the Rules tab ([Rules presets](board.md#rules-presets)). Its
+line **Preset in use** shows the preset in force. Its list shows every preset and the projects that use it. The preset
+that you pick shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
+preset editor saves your presets, and its **Copy the file** button copies the preset's file as it is now. The same
+commands work in a shell:
 
 - `conveyor.sh preset list`, `preset show <id>` and `preset diff <id>`,
 - `conveyor.sh preset apply <id> [--version <n>] [--skip <rule>]...` and `preset undo [--at <time>]`: with

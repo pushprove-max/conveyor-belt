@@ -4,28 +4,31 @@
 // list serves every project on the machine: the built-ins come with Conveyor, yours are in presets.json beside the host
 // file. The snapshot gives the list (its part's presets: `preset list`), and each project's control record its preset
 // in force ({id, version, at, set: the values it applied, was}).
-// - The preset bar, above the rules (presetBar): the preset to preview, the one in force here, how many of its rules
-//   this project changed since (or that a new version is ready), Put back the preset, and the saves.
+// One panel, Presets, the first of the Rules tab (redesign B, #1885: presetsPanel), holds them all:
+// - The line Preset in use: the preset in force here, how many of its rules this project changed since, Put back the
+//   preset, and Save current rules as a preset, Export current rules, Import and New preset.
+// - The list, on the left: Find, All / Built-in / Saved, and a table of every preset (its kind, what it does, its
+//   changes against the rules now, the projects that use it). A press on a row picks it.
+// - The preset picked, on the right: each rule it would change, by group, its value now and with the preset, a box to
+//   skip it, Apply (Also apply to: each other project its own write and its own Undo), Edit or Duplicate to edit,
+//   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks is kept: Apply leaves it as it is.
+// - The preset editor, on the right in place of the preset picked: name, what it is for, and each rule with the
+//   Board's own control and an In preset box; saves a new version of yours, or a new preset. A built-in is never
+//   edited: Duplicate to edit makes your copy.
 // - A rule row whose value differs from the preset in force says what the preset has, with Put back (presetMarks).
-// - Presets: every preset, a card each, with Preview, Edit (yours) or Duplicate (a built-in), and Export; Import and
-//   New preset in its heading.
-// - Preview: each rule the preset would change, its value now and after, a box to skip it, the four figures, Also
-//   apply to (each other project, with its count of changes: its own write and its own Undo), Apply and Copy the command.
-//   A seat whose CLI the build machine lacks is kept: Apply leaves it as it is.
-// - The preset editor: name, what it is for, and each rule with the Board's own control and an In preset box; saves a
-//   new version of yours, or a new preset. A built-in is never edited: Duplicate makes your copy.
-// - Presets on this machine: each project, its preset, and whether its rules still match.
-// A change goes through the tab's run() (its line says what was done, with Undo); a read (an export, an import) asks
-// the host directly and changes nothing.
+// A change goes through the tab's run() (its line, above the list, says what was done, with Undo); a read (an export,
+// an import) asks the host directly and changes nothing.
 (() => {
   'use strict';
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part.
-  let S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, OVERLAP, OTHER;
-  // shown: the preset previewed (null: the one in force here, else Solo); skip: the rules of the preview not to apply;
-  // also: the other projects to apply it to; edit: the preset open in the editor ({id, name, what, from, version, set,
-  // on: the rules in it, builtin}), or null; open: the projects of Presets on this machine whose changed rules show;
-  // other: the editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed.
-  const P = { shown: null, skip: new Set(), also: new Set(), edit: null, open: new Set(), cmd: null, skipped: null, other: new Set(), mark: () => {} };
+  let S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER;
+  // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
+  // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
+  // projects it named}) or null; sent: each project's last change sent from this panel, in words; edit: the preset open in the
+  // editor ({id, name, what, from, version, set, on: the rules in it, builtin}), or null; other: the editor's seats
+  // with Other… picked; mark: sets the editor's Save on or off from the draft as typed.
+  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, sent: new Map(), edit: null, skipped: null, other: new Set(), mark: () => {} };
+  const ID = 'rules-presets';
   const SEATS = ['model', 'reviewer', 'judge', 'tests'];
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
@@ -171,10 +174,12 @@
   // Its Undo is of this write alone: `preset undo --at <the time the host wrote it>`, from the record it answered with,
   // which the host refuses once another apply came since (a shell's, another Board's). With no time in the answer the
   // Undo names none either, and the host refuses it, so it never undoes another apply.
+  // A change sent from this panel, kept by project so the line above the list shows it (presetsPanel()).
+  const sent = (what, repo = S.d.repo) => { P.sent.set(repo, what); return what; };
   const changeTo = (steps, repo, what) => {
     const undo = ['undo', '--at', ''];
     const one = steps.map(([a, args]) => [a, args, (res) => { const t = res && res.rec && res.rec.preset && res.rec.preset.at; undo[2] = typeof t === 'string' ? t : ''; }]);
-    return run(one, what, null, [['preset', undo]], repo === S.d.repo ? undefined : repo);
+    return run(one, sent(what, repo), null, [['preset', undo]], repo === S.d.repo ? undefined : repo);
   };
   const applyTo = (p, skips, repo, what) => changeTo([['preset', applyArgs(p, skips)]], repo, what);
   // Put back <keys> of the preset in force in <repo> (none: every rule) to the values it applied, never a newer version's.
@@ -192,12 +197,12 @@
     P.skipped = opts.skipped || null;
     P.other.clear();
     draw();
-    const el = document.getElementById('panel-rules-preset-edit');
+    const el = document.querySelector(`#panel-${ID} .pre-detail`);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
   }
   // This project's rules now, as a set of every rule a preset can hold (a seat only when its CLI is named).
-  function rulesNow(rec, keys) {
-    return toSet(RULES.map(([k]) => k).filter((k) => !keys || keys.includes(k)).filter((k) => !SEATS.includes(k) || (at(rec, k) && typeof at(rec, k).cli === 'string'))
+  function rulesNow(rec) {
+    return toSet(RULES.map(([k]) => k).filter((k) => !SEATS.includes(k) || (at(rec, k) && typeof at(rec, k).cli === 'string'))
       .filter((k) => UNDER.has(k) ? rec && rec.rules && k in rec.rules : rec && k in rec).map((k) => [k, at(rec, k)]));
   }
   // A read of the host that changes nothing (an export, an import): the answer's text, or null with the reason said.
@@ -230,45 +235,7 @@
     });
   }
 
-  // ---- the preset bar and the marks on the rows ----
-  function presetBar() {
-    const h = S.ctx.h, b = h('div', 'pre-bar'), rec = ctlNow(), f = inForce(rec), all = presets();
-    b.dataset.act = 'preset-bar';
-    if (!book()) { b.append(h('span', 'board-label', 'Preset'), h('span', 'board-from', 'This Conveyor gives no presets: update it on the build machine.')); return b; }
-    const shownId = P.shown && byId(P.shown) ? P.shown : f && f.p ? f.p.id : (all[0] || {}).id;
-    const sel = h('select', 'field');
-    sel.dataset.act = 'preset-pick'; sel.setAttribute('aria-label', 'Preset to preview');
-    all.forEach((p) => { const o = h('option', null, p.name + (p.builtin ? '' : ' (yours)')); o.value = p.id; o.selected = p.id === shownId; sel.append(o); });
-    sel.addEventListener('change', () => { P.shown = sel.value; P.skip.clear(); draw(); });
-    b.append(h('span', 'board-label', 'Preset'), sel);
-    b.append(f && f.p ? h('span', 'pre-name', `In force: ${f.p.name}`) : h('span', 'board-from', 'no preset in force'));
-    if (f && f.p) {
-      b.append(f.changed.length ? h('span', 'chip chip-warn', `${plural(f.changed.length, 'rule', 'rules')} changed since`)
-        : h('span', 'chip chip-ok', 'as the preset'));
-      if (f.ready) b.append(h('span', 'chip chip-info', `version ${f.ready} is ready`));
-    }
-    b.append(h('span', 'pre-grow'));
-    if (f && f.p && f.changed.length) {
-      b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${f.p.name}`, () => putBack(f, f.changed)));
-      b.append(f.p.builtin ? button('Save as a new preset', 'btn-quiet', 'preset-save-new', 'Save these rules as a new preset',
-        () => openEdit({ name: f.p.name, what: f.p.what, set: withChanges(f, rec) }, { copy: true, from: f.p.id }))
-        : button(`Save the changes to ${f.p.name}`, 'btn-quiet', 'preset-save-changes', `Save the changes to ${f.p.name} as its next version`, () => saveChanges(f, rec)));
-    } else b.append(button('Save these rules as a preset', 'btn-quiet', 'preset-save-rules', 'Save these rules as a preset', () => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })));
-    return b;
-  }
-  // The newest version of the preset in force (f) with each rule this project changed since its apply (f.changed) at
-  // this project's value: a rule the project did not change keeps the newest version's value, never the one applied.
-  // A seat reset to Default since is null here (rulesNow leaves it out, as it names no CLI), so the new version holds it.
-  function withChanges(f, rec) {
-    const reset = f.changed.filter((k) => SEATS.includes(k) && at(rec, k) === null).map((k) => [k, null]);
-    const now = Object.fromEntries(flat(rulesNow(rec, f.changed)).concat(reset)), pairs = flat(f.p.set), keys = new Set(pairs.map(([k]) => k));
-    return toSet(pairs.map(([k, v]) => [k, k in now ? now[k] : v]).concat(f.changed.filter((k) => !keys.has(k) && k in now).map((k) => [k, now[k]])));
-  }
-  // Save the changes to a preset of yours: its newest version with this project's changes since (withChanges), as its next version.
-  function saveChanges(f, rec) {
-    const p = f.p;
-    return run([['preset', ['save', p.name, '--id', p.id, '--set', JSON.stringify(withChanges(f, rec))]]], `saved the changes to ${p.name} as version ${p.version + 1}`, null, null);
-  }
+  // ---- the marks on the rows ----
   // The mark on each row whose value differs from the preset in force: what the preset has, and Put back.
   function presetMarks(el) {
     const f = inForce(ctlNow());
@@ -281,123 +248,181 @@
         button('Put back', 'btn-undo', `preset-putback-${r.dataset.rule}`, `Put ${keys.map(nameOf).join(', ')} back to ${f.p.name}`, () => putBack(f, keys)));
     });
   }
-  // The index's first item: Presets, with their count, which shows the Presets panel.
-  function presetIndexItem() {
-    if (!book()) return [];
-    const b = button('Presets ', 'btn-quiet rules-index-item', 'rules-set-presets', 'Show the presets', () => {
-      const el = document.getElementById('panel-rules-presets');
-      S.ctx.expand('rules-presets');
-      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
-    });
-    b.append(S.ctx.h('span', 'chip chip-info', String(presets().length)));
-    return [b];
+  // ---- Presets: one panel above the rules (redesign B, #1885) ----
+  // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a
+  // tablet or a phone: app.css). With no presets in the snapshot (an older Conveyor) it says so.
+  function presetsPanel() {
+    const h = S.ctx.h, el = h('section', 'pre-area'), bk = book(), rec = ctlNow(), left = h('div', 'pre-listbox'), two = h('div', 'pre-two');
+    // The panel's own line (what an action here did, with its Undo: say()) is moved above the list; it is the same
+    // element on every draw, so its text and Undo stay. With no presets it stays in the panel, under the words.
+    const note = S.at.has(ID) ? S.at.get(ID).el.querySelector('.rules-note') : null;
+    if (!bk) { el.append(h('p', 'board-from', 'This Conveyor gives no presets: update it on the build machine.')); if (note) el.append(note); return el; }
+    if (note) left.append(note);
+    // After a change sent from here, the line Last change here says what it was, with its Undo.
+    const last = lastRead();
+    if (last && P.sent.get(S.d.repo) === last.what) left.append(lastLine('preset-undo'));
+    if (bk.unread) left.append(h('p', 'warn-note', bk.unread));
+    list(bk.skipped).forEach((s) => left.append(h('p', 'board-from', `Skipped in ${s.id || 'a preset'}: ${s.key ? `${s.key}: ` : ''}${s.why}`)));
+    left.append(...presetList(rec));
+    two.append(left, picked(rec));
+    el.append(inUseLine(rec, inForce(rec)), two);
+    return el;
   }
-
-  // ---- Presets: one card a preset ----
-  function presetsSection() {
-    const h = S.ctx.h, el = h('section', 'pre-list'), bk = book(), f = inForce(ctlNow()), shownId = P.shown || (f && f.p ? f.p.id : null);
+  // The line Preset in use: its chip (None with none), what this project has, Put back with rules changed since, and
+  // the actions that start from the rules now or from nothing.
+  function inUseLine(rec, f) {
+    const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!(f && f.p);
+    b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(f.p.name, 'info') : S.ctx.chip('None', 'quiet'));
+    if (on && f.ready) b.append(S.ctx.chip(`version ${f.ready} is ready`, 'info'));
+    b.append(h('span', 'board-from pre-grow', !on ? `${repo} has its own rules. Pick a preset in the list to see what it changes.`
+      : f.changed.length ? `${plural(f.changed.length, 'rule', 'rules')} changed since it was applied.` : `${repo} has this preset's rules.`));
+    if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${f.p.name}`, () => putBack(f, f.changed)));
     const pick = h('input'); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
-    const acts = [button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
-      button('New preset', '', 'preset-new', 'Make a new preset', () => openEdit(null))];
-    el.append(pick);
-    if (!bk) { el.append(h('p', 'board-from', 'This Conveyor gives no presets: update it on the build machine.')); return [el, []]; }
-    el.append(h('p', 'rules-hint', 'One list for every project on this machine. Built-in presets come with Conveyor and a release updates them. To change one, duplicate it.'));
-    if (bk.unread) el.append(h('p', 'warn-note', bk.unread));
-    list(bk.skipped).forEach((s) => el.append(h('p', 'board-from', `Skipped in ${s.id || 'a preset'}: ${s.key ? `${s.key}: ` : ''}${s.why}`)));
-    const cards = h('div', 'pre-cards');
-    presets().forEach((p) => {
-      const c = h('div', 'pre-card'), head = h('div', 'pre-card-head'), facts = h('div', 'pre-facts'), a = h('div', 'pre-acts'), n = flat(p.set).length, used = usedBy(p.id).length;
-      c.dataset.preset = p.id; c.setAttribute('aria-current', String(p.id === shownId));
-      head.append(h('strong', null, p.name), h('span', `chip ${p.builtin ? 'chip-quiet' : 'chip-info'}`, p.builtin ? 'Built-in' : 'Yours'));
-      if (f && f.p && f.p.id === p.id) head.append(h('span', 'chip chip-ok', 'In force here'));
-      facts.append(h('span', 'board-from', `${plural(n, 'rule', 'rules')}${used ? ` · ${plural(used, 'project', 'projects')}` : ''}`));
-      ['cap', 'teststep', 'push', 'start'].forEach((k) => { const v = at(p.set, k); if (v !== null && (k === 'cap' || !(k === 'teststep' && v === 'on'))) facts.append(h('span', 'chip chip-quiet', `${nameOf(k)}: ${fmt(k, v)}`)); });
-      a.append(button('Preview', '', `preset-preview-${p.id}`, `Preview ${p.name}`, () => { P.shown = p.id; P.skip.clear(); draw(); }),
-        p.builtin ? button('Duplicate', 'btn-quiet', `preset-duplicate-${p.id}`, `Duplicate ${p.name}`, () => openEdit(p, { copy: true, from: p.id }))
-          : button('Edit', 'btn-quiet', `preset-edit-${p.id}`, `Edit ${p.name}`, () => openEdit(p)),
-        button('Export', 'btn-quiet', `preset-export-${p.id}`, `Export ${p.name}`, () => exportIt(p.id, p.name)));
-      c.append(head, h('span', 'rules-what', p.what || ''), facts, a);
-      cards.append(c);
-    });
-    el.append(cards);
-    return [el, acts];
+    b.append(button('Save current rules as a preset', 'btn-quiet', 'preset-save-rules', 'Save the current rules as a preset', () => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
+      button('Export current rules', 'btn-quiet', 'preset-export-rules', 'Export the current rules as a preset file', () => exportIt(null, 'the current rules')),
+      button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
+      button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), pick);
+    return b;
   }
-
-  // ---- Preview: what the preset would change here ----
-  function previewSection() {
-    const h = S.ctx.h, el = h('section', 'pre-preview'), rec = ctlNow(), f = inForce(rec), p = byId(P.shown) || (f && f.p) || presets()[0];
-    if (!p || !rec) { el.append(h('p', 'board-from', book() ? 'Choose a preset to preview it.' : 'This Conveyor gives no presets: update it on the build machine.')); return [el, null]; }
-    const d = diff(rec, p, P.skip), on = d.changes.filter((x) => !x.kept && !P.skip.has(x.key)), skipped = d.changes.filter((x) => !x.kept && P.skip.has(x.key));
+  // The list: the built-ins in the snapshot's order, then yours by name. Find matches the name and what it does, in any case.
+  const SHOW = [['all', 'All', () => true], ['built', 'Built-in', (p) => !!p.builtin], ['saved', 'Saved', (p) => !p.builtin]];
+  function ordered() {
+    const all = presets();
+    return all.filter((p) => p.builtin).concat(all.filter((p) => !p.builtin).sort((a, b) => String(a.name).localeCompare(String(b.name))));
+  }
+  const kindOf = (p) => (p.builtin ? 'Built-in' : 'Saved');
+  const countChip = (rec, p) => { const n = diff(rec, p).changes.length; return n ? S.ctx.chip(plural(n, 'change', 'changes'), 'info') : S.ctx.chip('Same as now', 'ok'); };
+  function presetList(rec) {
+    const h = S.ctx.h, all = ordered(), tools = h('div', 'pre-tools'), find = h('input', 'field pre-find'), count = h('span', 'board-from pre-count');
+    find.type = 'search'; find.placeholder = 'Find a preset'; find.value = P.q; find.dataset.act = 'preset-find'; find.setAttribute('aria-label', 'Find a preset');
+    tools.append(find, seg('Show the presets', ...SHOW.map(([k, w, of]) => choice(`${w} (${all.filter(of).length})`, `preset-show-${k}`, `Show ${w === 'All' ? 'all presets' : `the ${w} presets`}`, P.f === k, () => { P.f = k; draw(); }))), count);
+    const tbl = h('table', 'pre-table pre-list'), thead = h('thead'), head = h('tr'), body = h('tbody');
+    ['Preset', 'Kind', 'What it does', 'Against the rules now', 'Used by'].forEach((t) => head.append(h('th', null, t)));
+    thead.append(head); tbl.append(thead, body);
+    const empty = (text) => { const tr = h('tr'), c = h('td', 'board-from', text); c.colSpan = 5; tr.append(c); return tr; };
+    // Drawn again in place as Find is typed in: the field keeps its focus and its caret.
+    const fill = () => {
+      const q = P.q.trim().toLowerCase(), of = (SHOW.find(([k]) => k === P.f) || SHOW[0])[2];
+      const shown = all.filter(of).filter((p) => !q || `${p.name} ${p.what || ''}`.toLowerCase().includes(q));
+      body.replaceChildren(...shown.map((p) => listRow(rec, p)));
+      if (!all.length) body.append(empty('No presets yet.'));
+      else if (!shown.length) body.append(empty('No preset has these words. Clear Find, or pick All.'));
+      count.textContent = `${shown.length} of ${all.length}`;
+    };
+    find.addEventListener('input', () => { P.q = find.value; fill(); relength(); });
+    fill();
+    const scroll = h('div', 'pre-tscroll'); scroll.append(tbl);
+    return [tools, scroll];
+  }
+  // One preset of the list: its name (the button that picks it, as does a press anywhere on the row), its kind, what
+  // it does on one line, its changes against the rules now, and the projects that have it applied.
+  function listRow(rec, p) {
+    const h = S.ctx.h, tr = h('tr', 'pre-prow'), on = P.id === p.id, u = usedBy(p.id), name = h('td'), what = h('td', 'pre-sum', p.what || ''), ch = h('td');
+    const pick = () => { if (P.id !== p.id || P.edit) { P.id = p.id; P.skip.clear(); P.also = null; P.edit = null; P.skipped = null; draw(); } };
+    const b = button(p.name, 'pre-pick', `preset-pick-${p.id}`, `Pick ${p.name}`, (e) => { e.stopPropagation(); pick(); });
+    b.setAttribute('aria-pressed', String(on));
+    tr.dataset.preset = p.id; tr.dataset.on = String(on);
+    tr.addEventListener('click', pick);
+    name.append(b); what.title = p.what || ''; ch.append(countChip(rec, p));
+    tr.append(name, h('td', 'board-from', kindOf(p)), what, ch, h('td', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'));
+    return tr;
+  }
+  // The right side: the editor while one is open, the preset picked, or what to do with none picked.
+  function picked(rec) {
+    const h = S.ctx.h, el = h('div', 'pre-detail'), p = P.id ? byId(P.id) : null;
+    el.dataset.empty = String(!p && !P.edit);
+    if (P.edit) { el.append(...editor()); return el; }
+    if (!p) {
+      el.append(h('h3', 'pre-title', 'No preset picked'), h('p', 'pre-what', 'Pick a preset in the list. This side then shows each rule it changes, as now → with the preset, and Apply, Edit and Export.'),
+        h('p', 'board-from', 'Nothing changes until you press Apply.'));
+      return el;
+    }
+    const d = diff(rec, p, P.skip), on = d.changes.filter((x) => !x.kept && !P.skip.has(x.key)), top = h('div', 'pre-dhead');
     el.dataset.preset = p.id;
-    el.append(h('p', 'board-from', `against ${S.d.repo} now`), h('p', 'rules-hint', p.what || ''));
-    const stats = h('div', 'rules-stats');
-    [[on.length, 'rules change'], [d.same.length, 'already the same'], [RULES.length - flat(p.set).length, 'not in the preset: left as is'], [skipped.length, 'you skip']].forEach(([n, w]) => {
-      const s = h('div', 'rules-stat'); s.append(h('span', 'rules-big', String(n)), h('span', 'board-from', w)); stats.append(s);
-    });
-    el.append(stats);
-    const tbl = h('table', 'pre-table'), head = h('tr'), body = h('tbody');
-    ['Apply', 'Rule', 'Now', '', 'After', 'What changes'].forEach((t) => head.append(h('th', null, t)));
-    const thead = h('thead'); thead.append(head); tbl.append(thead, body);
-    d.changes.forEach((x) => {
-      const tr = h('tr'), td = (kid) => { const c = h('td'); c.append(kid); tr.append(c); return c; }, box = h('input');
-      tr.dataset.rule = x.key; tr.dataset.skip = String(!!x.kept || P.skip.has(x.key));
-      box.type = 'checkbox'; box.checked = !x.kept && !P.skip.has(x.key); box.disabled = !!x.kept; box.dataset.act = `preset-row-${x.key}`;
-      box.setAttribute('aria-label', `Apply ${nameOf(x.key)}`);
-      box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
-      td(box); td(h('strong', null, nameOf(x.key))); td(h('span', 'chip chip-quiet', fmt(x.key, x.now))); td(h('span', 'pre-arrow', '→'));
-      td(x.kept ? h('span', 'chip chip-warn', x.kept) : h('span', 'chip chip-info', fmt(x.key, x.after)));
-      td(h('span', 'rules-what', RULE.has(x.key) ? RULE.get(x.key)[2] : ''));
-      body.append(tr);
-    });
-    if (!d.changes.length) { const tr = h('tr'), c = h('td', null, 'No rule changes. This project already has every value of the preset.'); c.colSpan = 6; tr.append(c); body.append(tr); }
-    const scroll = h('div', 'pre-scroll'); scroll.append(tbl); el.append(scroll);
+    top.append(h('h3', 'pre-title', p.name), h('span', 'board-from', kindOf(p)), countChip(rec, p), button('Close', 'btn-quiet pre-close', 'preset-close', `Close ${p.name}`, () => { P.id = null; P.skip.clear(); draw(); }));
+    const out = RULES.length - flat(p.set).filter(([k]) => RULE.has(k)).length, n = d.same.length;
+    el.append(top, h('p', 'pre-what', p.what || ''), diffTable(d),
+      h('p', 'board-from', `${plural(n, 'rule', 'rules')} of the preset already ${n === 1 ? 'has' : 'have'} its value. ${plural(out, 'rule', 'rules')} not in the preset ${out === 1 ? 'stays as it is' : 'stay as they are'}.`));
     // What the Test step will do after it: with teststep solo, the overlap note while Cards at once is above 1. The test
     // before a push is said only while Test before a push is On after it (not a row cleared, nor the pack's setting).
     const after = (k) => { const x = on.find((y) => y.key === k); return x ? x.after : at(rec, k); };
     const solo = "After this, a card has no Test step, but the fix card of a red main keeps its own. A card lands on its session's own test runs";
-    const warn = after('teststep') === 'solo' ? (after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and the linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`) : '';
-    el.append(h('p', 'rules-would', warn), h('p', 'rules-what', `Already the same: ${d.same.map(nameOf).join(', ') || 'none'}.`));
-    el.append(alsoRow(p));
-    // Every rule of the preset cleared, not only those that change here: Also apply to counts each as skipped in the
-    // other projects (a row cleared on another project's preview, or one the same here since), so it is skipped there too.
-    const skips = flat(p.set).map(([k]) => k).filter((k) => P.skip.has(k));
-    const ctl2 = h('div', 'rules-ctl'), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
-    const go = button(on.length ? `Apply ${plural(on.length, 'change', 'changes')} to ${S.d.repo}` : `Set ${p.name} as the preset in force`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${S.d.repo}`, () => applyAll(p, skips));
-    const copy = button('Copy the command', 'btn-quiet', 'preset-copy', 'Copy the preset apply command', () => {
-      P.cmd = cmd;
+    if (after('teststep') === 'solo') el.append(h('p', 'rules-would', after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and the linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`));
+    el.append(applyActs(p, on.length), usedLine(p));
+    return el;
+  }
+  // The rules the preset changes here, in the editor's groups: Apply (a box: cleared, the rule is skipped), the rule,
+  // its value now, an arrow, and its value with the preset (or why Apply keeps it as it is).
+  function diffTable(d) {
+    const h = S.ctx.h;
+    if (!d.changes.length) { const r = h('p', 'pre-none'); r.append(S.ctx.chip('Same as now', 'ok'), ' ', h('span', 'board-from', 'This project already has every value of the preset.')); return r; }
+    const tbl = h('table', 'pre-table pre-diff'), thead = h('thead'), head = h('tr'), body = h('tbody'), grp = (k) => (RULE.has(k) ? RULE.get(k)[3] : null);
+    ['Apply', 'Rule', 'Now', '', 'With the preset'].forEach((t) => head.append(h('th', null, t)));
+    thead.append(head); tbl.append(thead, body);
+    Object.keys(G).concat([null]).forEach((g) => {
+      const rows = d.changes.filter((x) => grp(x.key) === g);
+      if (!rows.length) return;
+      const gr = h('tr', 'pre-group'), th = h('th', null, g ? G[g] : 'Other rules');
+      th.colSpan = 5; gr.append(th); body.append(gr);
+      rows.forEach((x) => {
+        const tr = h('tr'), td = (cls, kid) => { const c = h('td', cls); c.append(kid); tr.append(c); }, box = h('input');
+        tr.dataset.rule = x.key; tr.dataset.skip = String(!!x.kept || P.skip.has(x.key));
+        box.type = 'checkbox'; box.checked = !x.kept && !P.skip.has(x.key); box.disabled = !!x.kept; box.dataset.act = `preset-row-${x.key}`;
+        box.setAttribute('aria-label', `Apply ${nameOf(x.key)}`);
+        box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
+        const hit = h('label', 'pre-hit'); hit.append(box);
+        td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
+        td('pre-after', x.kept ? S.ctx.chip(x.kept, 'warn') : h('strong', null, fmt(x.key, x.after)));
+        body.append(tr);
+      });
+    });
+    const scroll = h('div', 'pre-scroll'); scroll.append(tbl);
+    return scroll;
+  }
+  // Apply, Also apply to, Edit (yours) or Duplicate to edit (a built-in), Export and Copy the command. Every rule of the
+  // preset cleared counts, not only those that change here: a row cleared on another project's view, or one the same
+  // here since, is skipped in each project Apply writes.
+  function applyActs(p, n) {
+    const h = S.ctx.h, acts = h('div', 'pre-acts'), repo = S.d.repo, others = projects().slice(1).filter(([, rec]) => rec).map(([r]) => r);
+    const skips = flat(p.set).map(([k]) => k).filter((k) => P.skip.has(k)), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
+    acts.append(button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips)));
+    if (others.length) {
+      const l = h('label', 'pre-also'), cb = h('input');
+      cb.type = 'checkbox'; cb.checked = !!P.also && P.also.on === repo; cb.dataset.act = 'preset-also'; cb.setAttribute('aria-label', `Also apply ${p.name} to ${others.join(', ')}`);
+      cb.addEventListener('change', () => { P.also = cb.checked ? { on: repo, to: others } : null; });
+      l.append(cb, h('span', null, `Also apply to ${others.join(', ')}`));
+      acts.append(l);
+    }
+    acts.append(p.builtin ? button('Duplicate to edit', '', `preset-duplicate-${p.id}`, `Duplicate ${p.name} to edit it`, () => openEdit(p, { copy: true, from: p.id }))
+      : button('Edit', '', `preset-edit-${p.id}`, `Edit ${p.name}`, () => openEdit(p)),
+    button('Export', 'btn-quiet', `preset-export-${p.id}`, `Export ${p.name}`, () => exportIt(p.id, p.name)),
+    button('Copy the command', 'btn-quiet', 'preset-copy', 'Copy the preset apply command', () => {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd).catch(() => {});
       say(`The command: ${cmd}`);
-    });
-    ctl2.append(go, copy, h('span', 'board-from', "Cards on the belt keep the step they are in. The new rules hold from each card's next step."));
-    el.append(ctl2);
-    return [el, `Preview: ${p.name}`];
+    }));
+    return acts;
   }
-  // Also apply to: each other project, with how many rules it would change.
-  function alsoRow(p) {
-    const h = S.ctx.h, r = h('div', 'rules-row'), key = h('div', 'rules-key'), box = h('div', 'rules-ctl');
-    key.append(h('span', 'board-label', 'Also apply to'), h('span', 'rules-what', 'The other projects on this machine. Each gets its own write and its own Undo.'));
-    const others = projects().slice(1).filter(([, rec]) => rec);
-    if (!others.length) box.append(h('span', 'board-from', 'no other project on this machine'));
-    else box.append(seg('Also apply to', ...others.map(([repo, rec]) => {
-      const n = diff(rec, p, P.skip).changes.filter((x) => !x.kept && !P.skip.has(x.key)).length; // the rows cleared are skipped there too
-      return choice(`${repo} · ${n ? plural(n, 'change', 'changes') : 'no change'}`, `preset-also-${repo}`, `Also apply to ${repo}`, P.also.has(repo), () => {
-        if (P.also.has(repo)) P.also.delete(repo); else P.also.add(repo); draw();
-      });
-    })));
-    r.append(key, box);
+  // Used by: the projects on this machine that have the preset applied.
+  function usedLine(p) {
+    const h = S.ctx.h, r = h('p', 'pre-usedby'), u = usedBy(p.id);
+    r.append(h('span', 'board-label', 'Used by'), ' ', u.length ? h('span', null, u.join(', ')) : h('span', 'board-from', 'no project on this machine'));
     return r;
   }
-  // The other projects first, each its own write and Undo, then this one, whose Undo the line shows. This one is the
-  // project on screen at the press: a project picked while the others' writes are out is not written to.
+  // The other projects first (with Also apply to), each its own write and Undo, then this one, whose Undo the line
+  // shows. This one is the project on screen at the press: a project picked while the others' writes are out is not
+  // written to.
   function applyAll(p, skips) {
-    const here = S.d.repo, repos = projects().slice(1).map(([r]) => r).filter((r) => P.also.has(r) && r !== here);
+    // Only the projects named when the box was checked, and only on the project on screen then: a box checked on
+    // another project's view writes nothing.
+    const here = S.d.repo, to = P.also && P.also.on === here ? P.also.to : [];
+    const repos = projects().slice(1).filter(([r, rec]) => rec && r !== here && to.includes(r)).map(([r]) => r);
     const n = diff(ctlNow(), p, new Set(skips)).changes.filter((x) => !x.kept && !skips.includes(x.key)).length;
     let chain = Promise.resolve(true);
     repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, skips, r, `applied ${p.name} to ${r}`) : false)); });
     return chain.then((ok) => {
       if (!ok) return false;
-      P.also.clear(); P.skip.clear();
+      P.also = null; P.skip.clear();
       return applyTo(p, skips, here, `applied ${p.name} (${plural(n, 'rule', 'rules')})`);
     });
   }
@@ -509,23 +534,28 @@
     r.append(key, box);
     return r;
   }
-  function editSection() {
-    const h = S.ctx.h, el = h('section', 'pre-edit-wrap'), e = P.edit;
-    if (!e) { el.append(h('p', 'board-from', 'Choose Edit or Duplicate on a preset, New preset, or Save these rules as a preset, and the preset opens here.')); return [el, [], null]; }
-    const src = e.from ? byId(e.from) : null, used = e.id ? usedBy(e.id) : [], grid = h('div', 'pre-edit'), main = h('div'), side = h('aside', 'pre-side');
+  // The editor, on the right side of Presets in place of the preset picked (P.edit set).
+  function editor() {
+    const h = S.ctx.h, e = P.edit, src = e.from ? byId(e.from) : null, used = e.id ? usedBy(e.id) : [], main = [], top = h('div', 'pre-dhead');
+    top.append(h('h3', 'pre-title', `${e.id ? 'Edit preset' : 'New preset'}: ${e.name || 'no name'}`));
+    if (e.id) {
+      top.append(guarded(`preset-delete:${e.id}`, 'final', 'Delete', `Click again to delete ${e.name}`, 'preset-delete', `Delete ${e.name}`,
+        () => run([['preset', ['delete', e.id]]], sent(`deleted the preset ${e.name}`), () => { if (P.id === e.id) P.id = null; P.edit = null; }, null)));
+    }
+    main.push(top);
     const form = h('div', 'pre-form'), field = (label, v, act, fn) => { const l = h('label'), i = h('input', 'field'); i.value = v; i.dataset.act = act; i.setAttribute('aria-label', label);
       i.addEventListener('input', () => fn(i.value)); l.append(h('span', 'board-label', label), i); return l; };
     form.append(field('Name', e.name, 'preset-name', (v) => { e.name = v; P.mark(); }), field('What it is for', e.what, 'preset-what', (v) => { e.what = v; }));
-    main.append(h('p', 'board-from', [e.id ? 'yours' : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
-    if (P.skipped && P.skipped.length) main.append(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
-    main.append(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
+    main.push(h('p', 'board-from', [e.id ? 'yours' : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
+    if (P.skipped && P.skipped.length) main.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
+    main.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
     Object.entries(G).forEach(([g, gname]) => {
-      const grp = h('section', 'rules-group'); grp.append(h('h5', 'rules-group-name', gname), ...RULES.filter((x) => x[3] === g).map(([k]) => editRow(k))); main.append(grp);
+      const grp = h('section', 'rules-group'); grp.append(h('h5', 'rules-group-name', gname), ...RULES.filter((x) => x[3] === g).map(([k]) => editRow(k))); main.push(grp);
     });
     // The set at the press: a seat's model typed in since the last draw counts.
     const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id] : [])]],
-      `saved the preset ${e.name.trim()}`, () => { P.edit = null; P.skipped = null; }, null);
+      sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
     // Save is on with a name, and each seat in the preset with a CLI has its model: set as it is typed, with no redraw.
     const hint = h('span', 'board-from');
@@ -534,94 +564,23 @@
       saves.forEach((b) => { b.disabled = !e.name.trim() || !!seat; });
       hint.textContent = !e.name.trim() ? 'Give the preset a name.' : seat ? `Pick the ${nameOf(seat)}'s model.` : '';
     };
-    saves.push(button(e.id ? `Save as version ${e.version + 1}` : 'Save', 'btn-primary', 'preset-save', 'Save the preset', () => save(false)));
+    saves.push(button('Save', 'btn-primary', 'preset-save', e.id ? `Save the preset as version ${e.version + 1}` : 'Save the preset', () => save(false)));
     if (e.id) saves.push(button('Save as a new preset', '', 'preset-save-copy', 'Save as a new preset', () => save(true)));
     acts.append(...saves, hint);
     P.mark();
-    acts.append(button('Discard changes', 'btn-quiet', 'preset-discard', 'Discard the changes', () => { P.edit = null; P.skipped = null; draw(); }));
-    main.append(acts, h('p', 'rules-would', `A save changes no project.${used.length ? ` ${used.join(' and ')} then show "version ${e.version + 1} is ready" with a preview of the difference.` : ''}`));
-    const ub = h('div'), ut = h('table', 'pre-table'), utb = h('tbody');
-    used.forEach((r) => { const rec = (projects().find(([x]) => x === r) || [])[1], f = inForce(rec), tr = h('tr'), a = h('td', null, r), b = h('td');
-      b.append(f && f.changed.length ? h('span', 'chip chip-warn', `${plural(f.changed.length, 'rule', 'rules')} changed`) : h('span', 'chip chip-ok', 'as the preset')); tr.append(a, b); utb.append(tr); });
-    ut.append(utb); ub.append(h('span', 'board-label', 'Used by'), used.length ? ut : h('p', 'board-from', 'no project'));
+    acts.append(button('Cancel', 'btn-quiet', 'preset-discard', 'Cancel: discard the changes', () => { P.edit = null; P.skipped = null; draw(); }));
+    main.push(acts, h('p', 'rules-would', `A save changes no project.${used.length ? ` ${used.join(' and ')} then show "version ${e.version + 1} is ready".` : ''}`));
+    const ub = h('p', 'pre-usedby');
+    ub.append(h('span', 'board-label', 'Used by'), ' ', used.length ? h('span', null, used.join(', ')) : h('span', 'board-from', 'no project'));
     // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
     const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
     fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
-    side.append(ub, fb);
-    grid.append(main, side); el.append(grid);
-    const head = [h('span', 'chip chip-info', 'Yours')];
-    if (e.id) {
-      head.push(button('Export', 'btn-quiet', 'preset-edit-export', `Export ${e.name}`, () => exportIt(e.id, e.name)),
-        button('Duplicate', 'btn-quiet', 'preset-edit-duplicate', `Duplicate ${e.name}`, () => openEdit(byId(e.id), { copy: true, from: e.id })),
-        guarded(`preset-delete:${e.id}`, 'final', 'Delete', `Click again to delete ${e.name}`, 'preset-delete', `Delete ${e.name}`,
-          () => run([['preset', ['delete', e.id]]], `deleted the preset ${e.name}`, () => { P.edit = null; }, null)));
-    }
-    return [el, head, `${e.id ? 'Edit preset' : 'New preset'}: ${e.name || 'no name'}`];
-  }
-
-  // ---- Presets on this machine ----
-  function projectsSection() {
-    const h = S.ctx.h, el = h('section', 'pre-projects'), all = projects(), tbl = h('table', 'pre-table'), body = h('tbody'), head = h('tr');
-    ['Project', 'Preset', 'State', 'Cards at once', 'Test step', 'Applied', ''].forEach((t) => head.append(h('th', null, t)));
-    const thead = h('thead'); thead.append(head); tbl.append(thead, body);
-    all.forEach(([repo, rec]) => body.append(...projectRows(repo, rec)));
-    const scroll = h('div', 'pre-scroll'); scroll.append(tbl); el.append(scroll);
-    return [el, plural(all.length, 'project', 'projects')];
-  }
-  // A project's state against its preset: own rules, the rules changed since, a newer version, or as the preset.
-  function stateChip(rec, f) {
-    const h = S.ctx.h;
-    if (!rec) return h('span', 'board-from', 'not read');
-    if (!f || !f.p) return h('span', 'chip chip-quiet', 'own rules');
-    if (f.changed.length) return h('span', 'chip chip-warn', `${plural(f.changed.length, 'rule', 'rules')} changed`);
-    return f.ready ? h('span', 'chip chip-info', `version ${f.ready} is ready`) : h('span', 'chip chip-ok', 'as the preset');
-  }
-  // The Test step a project runs now: Off only with teststep solo at Cards at once 1.
-  function stepSaid(rec) {
-    const cap = rec.cap === undefined ? null : rec.cap;
-    if (!rec.rules || rec.rules.teststep !== 'solo') return 'On';
-    return cap === 1 ? 'Off' : `On (${cap === null ? 'cap off' : `${cap} cards`})`;
-  }
-  // The row's action: Show the changed rules and Put back the preset; Change preset; or Save its rules as a preset.
-  function projectActs(repo, rec, f) {
-    if (f && f.p && f.changed.length) {
-      return [button(`Show the ${f.changed.length}`, 'btn-undo', `preset-show-${repo}`, `Show the rules ${repo} changed`, () => { if (P.open.has(repo)) P.open.delete(repo); else P.open.add(repo); draw(); }),
-        button('Put back the preset', 'btn-undo', `preset-putback-${repo}`, `Put back every rule of ${f.p.name} in ${repo}`,
-          () => putBack(f, f.changed, repo))];
-    }
-    if (f && f.p) {
-      return [button('Change preset', 'btn-undo', `preset-change-${repo}`, `Preview a preset for ${repo}`, () => {
-        // Another project's row puts that project on screen (the head's picker, which draws every panel again), so the
-        // preview and its Apply are that project's alone; Also apply to is left as the owner set it.
-        if (repo !== S.d.repo) S.ctx.pickRepo(repo); else draw();
-        const pv = document.getElementById('panel-rules-preview');
-        if (pv && pv.scrollIntoView) pv.scrollIntoView({ block: 'start' });
-      })];
-    }
-    return rec ? [button('Save its rules as a preset', 'btn-undo', `preset-saverules-${repo}`, `Save the rules of ${repo} as a preset`,
-      () => openEdit({ set: rulesNow(rec), name: `${repo} rules` }, { copy: true, name: `${repo} rules` }))] : [];
-  }
-  function projectRows(repo, rec) {
-    const h = S.ctx.h, f = inForce(rec), tr = h('tr'), td = (...kids) => { const c = h('td'); c.append(...kids); tr.append(c); return c; };
-    tr.dataset.repo = repo;
-    td(h('strong', null, repo));
-    td(f && f.p ? f.p.name : h('span', 'board-from', 'no preset'));
-    td(stateChip(rec, f));
-    td(!rec ? '' : rec.cap === null || rec.cap === undefined ? 'Off' : String(rec.cap));
-    td(rec ? stepSaid(rec) : '');
-    td(f && typeof f.field.at === 'string' ? S.ctx.when(f.field.at) : '');
-    td(...projectActs(repo, rec, f));
-    if (!(f && f.p && P.open.has(repo))) return [tr];
-    const more = h('tr'), c = h('td'), got = Object.fromEntries(flat(f.set));
-    c.colSpan = 7;
-    c.append(h('span', 'board-from', f.changed.map((k) => `${nameOf(k)}: ${fmt(k, at(rec, k))}, ${f.p.name} has ${fmt(k, got[k])}`).join('; ')));
-    more.append(c);
-    return [tr, more];
+    main.push(ub, fb);
+    return main;
   }
 
   window.DASH_APP.part('rules-presets', function (shared) {
-    ({ S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, OVERLAP, OTHER } = shared);
-    return { presetBar, presetMarks, presetIndexItem, presetsSection, previewSection, editSection, projectsSection,
-      exportRules: () => exportIt(null, 'these rules') };
+    ({ S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER } = shared);
+    return { presetMarks, presetsPanel };
   });
 })();

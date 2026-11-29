@@ -100,8 +100,8 @@ the note under **Pause all projects** say what the button does, at each width.
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-- **Rules**: the panels **Rules**, **Projects and Foremen** (closed to its heading until you open it), **Presets**,
-  **Preview**, **Edit preset**, **Presets on this machine** and **Model prices**. Projects and Foremen shows each
+- **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
+  **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it.
@@ -704,6 +704,34 @@ steps and its result, and **Card text** shows the text that it came from. **File
 title and text of the card. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
 no **File on GitHub**.
+
+### Rules presets
+
+The **Presets** panel is the first panel of the Rules tab, above the **Rules** panel. It holds every preset on the
+machine ([Rules presets](configuration.md#rules-presets)).
+
+The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
+preset after you applied it, the line counts those rules and shows **Put back the preset**. The buttons **Save current
+rules as a preset**, **Export current rules**, **Import** and **New preset** follow.
+
+The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
+the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. A row shows the name,
+the kind, one line on what the preset does, its changes against the rules now (**Same as now** when it has none) and
+the projects on this machine that use it. Click a row to pick the preset. A long list scrolls in its place.
+
+The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
+now and the value with the preset. Clear the box of a row to keep that rule as it is. **Apply** writes the changes to
+this project. Nothing changes until you press it. A line above the list then says what was sent, with **Undo**. **Also
+apply to** applies the preset to the other projects on this machine too, each with its own write and its own Undo.
+When you pick another project, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
+downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
+the projects that use the preset.
+
+In the editor, each rule has its own control and an **In preset** box. **Save** saves the preset. **Save as a new
+preset** saves a copy. **Cancel** closes the editor and saves nothing.
+
+In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
+above the list says so, and the list has only the built-in presets.
 
 ## Queued cards with no GitHub issue
 
