@@ -300,8 +300,12 @@ yes5() { # <edits> <the lines, as a JSON string> <what the edits are> [<total>] 
 # The owner's yes after the release of #5. Bugs: the kept body replaced the owner's approval lines, so the card stopped
 # again for the same yes at every retry (the two same lines, CRLF as GitHub's editor saves); an approval line the
 # outside author n5 wrote counted as the owner's yes, alone or under the Board's; the owner's yes on the Board (as m,
-# the account gh is signed in as) after n5 changed the text was lost, as the released text came back without it; a
-# history that cannot be read whole, or gh failing, counted a line.
+# the account gh is signed in as) after n5 changed the text was lost, as the released text came back without it; n5's
+# copy of a line counted as the owner's once the owner took out their own same line (the last version that added one
+# was the owner's), in either order of the two copies, and when the owner's edit made n5's copy the first; the owner's
+# line was lost once n5 took out n5's own copy of it, or changed the text on both sides of it; a copy n5 wrote in the
+# released text cancelled the owner's same line after the release; a history that cannot be
+# read whole, or gh failing, counted a line.
 t_startoutyes() {
   local o y='"\n\nVisible change approved: o, 2026-01-03 (Board user o)"'
   startsetup
@@ -312,9 +316,26 @@ t_startoutyes() {
   yes5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"]]' '""' "n5 added an approval line"
   yes5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"],["m","body of 5\nVisible change approved: n5\n\nVisible change approved: o, 2026-01-03 (Board user o)"]]' \
     "$y" "n5 added an approval line, then the Board's yes"
+  local l='\nVisible change approved: yes'
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"],[\"o\",\"body of 5$l\"]]" '""' \
+    "n5 added an approval line, o the same line, then o took out one copy (n5's is the one left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l$l\"],[\"o\",\"body of 5$l$l\"]]" "\"\\n$l\"" \
+    "n5 added an approval line, o two of the same, then o took out one copy (one of o's is left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"body of 5$l$l\"],[\"o\",\"body of 5$l\"]]" '""' \
+    "o added an approval line, n5 the same line under it, then o took out one copy (either can be the one left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"Visible change approved: yes\nbody of 5$l\"],[\"n5\",\"body of 5$l\"]]" "\"\\n$l\"" \
+    "o added an approval line, n5 the same line above the text, then n5 took out that top copy (o's is left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"Visible change approved: yes\nbody of 5\"],[\"n5\",\"Visible change approved: yes\nbody of 5$l\"],[\"o\",\"Visible change approved: yes\nnew body\"]]" '""' \
+    "o added an approval line above the text, n5 the same line below it, then o changed the text and took out the top copy (n5's is left, now first)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\nend\"],[\"n5\",\"body of five$l\nthe end\"]]" "\"\\n$l\"" \
+    "o added an approval line between two parts of the text, then n5 changed both parts in one save (o's is left)"
   yes5 "$o" '""' "the owner's lines, in a history of 101 versions GitHub gives 2 of" 101
   yes5 "$o" '""' "the owner's lines, with gh api graphql failing" '' 'gh() { [ "$2" != graphql ] || return 1; command gh "$@"; };'
   grep -q 'could not be read (gh api graphql); none is counted' "$T/$CASE/run.out" || fail "gh failing was not said: $(cat "$T/$CASE/run.out")"
+  edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null
+  edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
+  [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
+    || fail "cardissueof c1-5 5 (exit $RC), released with n5's approval line and then o's same line, did not give o's line after the released text: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
 }
 # The owner's yes after the release of #5, with a version deleted from its history. Bug: n5's old edit deleted after
 # the pick (GitHub keeps it with no text) made the whole history unread, so the Board's later yes was lost and the
