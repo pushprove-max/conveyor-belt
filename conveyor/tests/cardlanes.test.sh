@@ -89,6 +89,28 @@ t_lanesctl() {
   loop control cap 4 > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"]]' ] || fail "cap 4 changed the lanes: $(jq -c .lanes "$ST/control.json")"
 }
 
+# Bug: the Board's setup Next checked the lanes of its snapshot, then sent cap off. A `control lanes` saved after that
+# snapshot gave Card 8 kinds, and cap off cut it to six lanes. Next now sends `cap off keep`: the host checks the
+# record it holds and changes nothing when the cap would cut a lane with kinds; open lanes past it are cut as before.
+t_capkeep() {
+  setup '[]'
+  local out x
+  loop control cap 8 > /dev/null && loop control lanes '[[],[],[],[],[],[],[],["test"]]' > /dev/null || fail "cap 8 and the lanes were refused"
+  for x in off 7; do
+    out=$(loop control cap "$x" keep 2>&1); [ $? = 2 ] && grep -q 'it would cut the kinds of Card 8 (control lanes); nothing changed' <<<"$out" \
+      || fail "control cap $x keep with Card 8 at test was not refused: $out"
+  done
+  [ "$(jq -c '[.cap, .lanes]' "$ST/control.json")" = '[8,[[],[],[],[],[],[],[],["test"]]]' ] || fail "a refused cap keep changed the record: $(jq -c '[.cap, .lanes]' "$ST/control.json")"
+  for x in 'off kept' 'off keep keep' 'keep off'; do
+    # shellcheck disable=SC2086 # each word is one argument
+    out=$(loop control cap $x 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "control cap $x was not refused with the usage: $out"
+  done
+  loop control cap 8 keep > /dev/null || fail "control cap 8 keep, which cuts nothing, was refused"
+  loop control lanes '[[],[],[],[],[],[],[],[]]' > /dev/null && loop control cap off keep > /dev/null || fail "control cap off keep with open lanes was refused"
+  [ "$(jq -c '[.cap, (.lanes | length)]' "$ST/control.json")" = '[null,6]' ] || fail "cap off keep with open lanes did not cut them to six: $(jq -c '[.cap, .lanes]' "$ST/control.json")"
+  loop control lanes '[]' > /dev/null && loop control cap 3 keep > /dev/null || fail "control cap 3 keep with no lanes listed was refused"
+}
+
 # Bug: every place on the belt took the next card of any kind. With Card 1 held, the free Card 2 runs test fixes, then
 # release fixes: the flaky-test issue #6 starts on it before the older #5 and the release fix #7. With the order
 # turned round, #7 starts there. Each picked line names its lane and kind, and passes the record check.

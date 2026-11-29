@@ -476,6 +476,8 @@ them. This occurs when Cards at once shows its default, or a value from a preset
 would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
+The build machine makes the same check on the lanes it holds, so a lane given kinds after the Board last read the project
+is not removed either: **Next** says that it was not done and names the lane.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
 first.

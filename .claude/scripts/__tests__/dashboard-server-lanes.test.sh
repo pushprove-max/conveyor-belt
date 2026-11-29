@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Rules tab's lanes send POST /control action lanes: the lanes as one JSON array (at most 100 lanes, each a list of
 # kinds with none twice), or lend on|off, each run as `conveyor.sh control lanes ...` on the host, which checks again
-# (t_lanesctl, conveyor/tests/cardlanes.test.sh).
+# (t_lanesctl, conveyor/tests/cardlanes.test.sh). Also POST /control action cap, with keep: `control cap <n|off> [keep]`
+# (t_capkeep).
 # Bug each case catches: a list the Board sends that the server refuses, or a shape that reaches the host's shell
 # unchecked or unquoted.
 set -uo pipefail
@@ -36,5 +37,14 @@ for args in ([], ['lend'], ['lend', 'yes'], ['[["test","test"]]'], ['[["nope"]]'
     check('refuses %s' % ' '.join(map(str, args)), not ok(args), args)
 cmd = ds.control_script('lanes', ['[[],["test","red"]]'], '/m', '2026-11-20', '/r', 'u')
 check('runs control lanes, quoted', cmd.endswith(""" control lanes '[[],["test","red"]]'"""), cmd)
+# Bug: the setup's Next sends `cap off keep`, so the host refuses a cap that cuts a lane given kinds after the Board's
+# snapshot (t_capkeep); a server that refused keep left Next unable to save the default of Cards at once.
+cap = lambda args: ds.control_ok({'action': 'cap', 'args': args, 'repo': 'project'})
+for args in (['off'], ['8'], ['off', 'keep'], ['100', 'keep']):
+    check('cap takes %s' % ' '.join(args), cap(args), args)
+for args in ([], ['keep'], ['keep', 'off'], ['off', 'kept'], ['off', 'keep', 'keep'], ['0', 'keep'], ['off', 'keep; id']):
+    check('cap refuses %s' % ' '.join(args), not cap(args), args)
+cmd = ds.control_script('cap', ['off', 'keep'], '/m', '2026-11-20', '/r', 'u')
+check('runs control cap off keep', cmd.endswith(' control cap off keep'), cmd)
 print('dashboard-server-lanes: %d passed' % passed)
 EOF

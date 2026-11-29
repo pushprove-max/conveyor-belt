@@ -479,11 +479,16 @@
   }
   // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
   // from a project or its default (onbValue), in one batch; the step moves on only once the host saved them all, and
-  // not while a row of it shows a draft (onbDrafted) nor while Next would cut the lanes shown (onbCut).
+  // not while a row of it shows a draft (onbDrafted) nor while Next would cut the lanes shown (onbCut). onbCut reads
+  // the lanes of the snapshot, which can be older than the record: a `control lanes` saved since is not in it. So a
+  // Cards at once sent with no list of lanes beside it goes as `cap <n> keep`, which the host refuses, on the record
+  // it holds, when it would cut a lane with kinds; refused, the step stays and Lanes is not set.
   function onbNext() {
     if (onbDrafted(null) || onbCut()) return;
     const steps = onbSteps(), [name, ks] = steps[OB.step], repo = S.d.repo;
-    const todo = ks.filter((k) => !OB.set.has(k)), sends = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
+    const todo = ks.filter((k) => !OB.set.has(k)), all = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
+    const keep = !all.some(([a, v]) => a === 'lanes' && list(v)[0] !== 'lend');
+    const sends = all.map((x) => (x[0] === 'cap' && keep ? [x[0], list(x[1]).concat('keep')].concat(x.slice(2)) : x));
     const copied = todo.some((k) => onbCopy(k, ctl()));
     const go = () => {
       todo.forEach((k) => OB.set.add(k));

@@ -6,7 +6,8 @@
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
-tab). The cap counts every card of the project on the belt, in any step: its brief, build, fix, review (with the
+tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
+changes nothing and names that lane. The cap counts every card of the project on the belt, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
 card that waits at its landing claim on another card still counts. A card whose landing fails (main moved, a conflict)
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and

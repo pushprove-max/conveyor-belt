@@ -157,9 +157,21 @@ test('Setup: Next on Limits does not cut a lane with kinds past the default cap'
 for (const [shape, lanes] of [['no lanes listed', []], ['eight open lanes', [[], [], [], [], [], [], [], []]], ['two lanes', [['test'], []]]]) {
   test(`Setup: Next on Limits sends the default cap with ${shape} at cap 8`, async () => {
     const w = await limits(8, lanes);
-    assert.deepEqual(capSent(await clickNext(w)), [['off']], `onboard-next with cap 8 and lanes ${JSON.stringify(lanes)} sends cap off`);
+    assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], `onboard-next with cap 8 and lanes ${JSON.stringify(lanes)} sends cap off keep`);
   });
 }
+
+// Bug: Next checked the lanes of the snapshot only. A `control lanes` saved after it (Card 8 at Test fixes) was not in
+// the eight open lanes shown, so Next sent cap off, the host cut Card 8, and Next set Lanes. Next now sends
+// `cap off keep`, which the host refuses on the record it holds (t_capkeep): refused, the step stays and Lanes is not set.
+test('Setup: Next on Limits stays when the host refuses a cap that cuts lanes saved after the snapshot', async () => {
+  const w = await limits(8, [[], [], [], [], [], [], [], []]);
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap off keep: it would cut the kinds of Card 8 (control lanes); nothing changed') };
+  assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], 'onboard-next with cap 8 and eight open lanes shown sends cap off keep');
+  assert.match(step(w), /Limits/, 'onboard-next refused by the host stays on Limits');
+  assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next refused by the host does not set Lanes');
+  assert.match(box(w).querySelector('.rules-note').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
+});
 
 // Bugs: Keep as shown on a row with a change not saved (an ssh box for the Release suite, a model added in Pick
 // settings) set the rule with the saved value, and Next did the same; Keep as shown on Lanes left Cards at once unset,

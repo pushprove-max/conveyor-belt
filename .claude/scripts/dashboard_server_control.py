@@ -96,8 +96,8 @@ def control_ok(body):
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
     if a in ('pause', 'resume', 'stop'):
         return n == 0
-    if a == 'cap':
-        return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
+    if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
+        return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'lanes':  # what kinds each card at once may run (control lanes <json array>), or a lane's lend (control lanes lend on|off)
         return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0]))
     if a == 'guard':
