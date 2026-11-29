@@ -301,7 +301,8 @@ one counts only when it is the only one on the `cat` and the filing command has 
 back in the pipe, in a command that sends its output away (`>file`, `&>file`, `>&2`), in a command other than a plain
 `cat` (`wc -l <<EOF |`, `cat notes.md <<EOF |`), or piped into a filing command that has its own `--body` is not part
 of the body. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
-files only that one. When the last one is a `"$(cat <file>)"` body, the hook reads only that file for this section. A body
+files only that one. The `Benefit:` and heading checks read that same last body. A value joined to `-b` is a body
+too (`-b'<text>'`, `-bText`). An option's value is no body option: in `--title -b'<text>'`, the text is the title. When the last one is a `"$(cat <file>)"` body, the hook reads only that file for this section. A body
 option with a quote or a backslash in it (`'-b<text>'`, `"--body"`, `\-b`), or with a `cat` that is not one whole word of one plain file name
 (`-b "$(cat a.md b.md)"`, `-b "$(cat $f)"`, `-b "$(cat a.md)"x`), is refused, and the Foreman is told that option: write it as `--body <text>`, `-b <text>`
 or `--body "$(cat <file>)"`. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the

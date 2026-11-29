@@ -72,6 +72,16 @@ t_titleline() {
   nobenefit "gh issue create --body 'Details' --title \$'Example\nBenefit: example'"
   nobenefit "gh issue create --title Example --body-file - <<<'Details' --label \$'x\nBenefit: example'"
   hasbenefit "gh issue create --title \$'Example\nx' --body \$'Details\nBenefit: example'"
+  # Bug caught: a `-b` value attached to the option (`-b$'...'`) was no body, so the whole command was read and the
+  # title's line, or an earlier `--body` gh never files, supplied `Benefit:`.
+  nobenefit "gh issue create --title \$'Example\x0aBenefit: example' -b\$'Details\n\n## Done when\n- Check the example'"
+  nobenefit "gh issue create --title Example --body 'Benefit: example' -b\$'Details\n\n## Done when\n- Check the example'"
+  hasbenefit "gh issue create --title Example --body 'Details' -b'Benefit: example'"
+  # Bug caught: a `-b` value that opens with bare text (`-bDetails$'...'`) was no body, so an earlier `--body` supplied
+  # `Benefit:`; a title that starts with `-b` (`--title -b$'...'`) was taken for the last body.
+  nobenefit "gh issue create --title Example --body 'Benefit: example' -bDetails\$'\n\n## Done when\n- Check the example'"
+  nobenefit "gh issue create --body \$'Details\n\n## Done when\n- Check the example' --title -b\$'Benefit: example\n\n## Done when\n- Check the example'"
+  hasbenefit "gh issue create --body 'Benefit: example' --title -bDetails"
 }
 
 # breaks makes only a tab, a line break or a space of a code in `$'...'`; other quotes and codes stay as written.

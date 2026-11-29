@@ -587,25 +587,24 @@ at_dir() {
 # inline_bodies <text> <pre> <ask> <word>: IB_TEXT, the headings' text of the inline bodies in the text (u of filing_part
 # up to the end of its filing command), each body word read as Bash makes it (breaks, shell_word) and then as Markdown
 # (unfenced); <pre>, <ask> and <word> are filing_part's patterns. A repeated body option has a body word for each: the
-# longest match finds the last body, and the text before it is searched again. at: where the word
-# after the `--body` (or `ask` title) starts in the text, as rest has no line continuations (each is two characters
-# fewer in rest). A `<<<` here-string opens a body too, as it
-# is the stdin of `--body-file -`: its quote is the one that closes it. Bash needs no space before `<<<`
-# (`-<<<'...'`), so a word may touch it.
+# longest match finds the last body, and the text before it is searched again. The option takes its value as gh's flag
+# parser does (`--body <v>`, `--body=<v>`, `-b <v>`, `-b<v>`: `-bText$'\n...'` too), and one that is the value of the
+# option before it (owned: `--title -b'x'`) is none. at: where the body word starts in the text, as rest has no line
+# continuations (each is two characters fewer in rest). A `<<<` here-string opens a body too, as it is the stdin of
+# `--body-file -`. Bash needs no space before `<<<` (`-<<<'...'`), so a word may touch it.
 IB_TEXT=''
 inline_bodies() {
   local s=$1 pre=$2 ask=$3 w=$4 rest n at r i ats=()
   IB_TEXT=''
   rest=${s//$'\\\n'/}
-  while [[ $rest =~ ${pre}(${ask}|(--body|-b)[[:space:]=]+|${w}?<<<[[:space:]]*)\$?([\'\"]) ]]; do
-    n=$((${#BASH_REMATCH[0]} - 1)); rest=${rest:0:${#BASH_REMATCH[1]}}; [ "${BASH_REMATCH[0]:n-1:1}" != '$' ] || n=$((n - 1))
-    at=$n; r=${s:0:at}; r=${r//$'\\\n'/}
+  while [[ $rest =~ ${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=|${w}?<<<[[:space:]]*) ]]; do
+    n=${#BASH_REMATCH[0]} i=${#BASH_REMATCH[1]}; at=$n; r=${s:0:at}; r=${r//$'\\\n'/}
     while [ "${#r}" -lt "$n" ]; do at=$((at + n - ${#r})); r=${s:0:at}; r=${r//$'\\\n'/}; done
-    ats=("$at" "${ats[@]}")
+    owned "${rest:0:i}" "${rest:i:n-i}" "$w" || ats=("$at" "${ats[@]}"); rest=${rest:0:i}
   done
   # The body is the last body word alone, as gh files the last of a repeated `--body` (an earlier one with a line never
   # stands in), and as Bash joins its quotes (`'-'$'\t~~~'` is `-`, a tab and `~~~`): the text around it (a title's
-  # `$'x\nBenefit: y'`) is none of it. With no body quote found, all the text is read, and either quote may open the body.
+  # `$'x\nBenefit: y'`) is none of it. With no body option found, all the text is read, and either quote may open the body.
   [ "${#ats[@]}" -gt 0 ] || { IB_TEXT=$(unfenced 1 '' "$(breaks "$s")")$'\n'; return 0; }
   IB_TEXT=$(unfenced 0 '' "$(shell_word "$(breaks "${s:ats[-1]}")")")$'\n'
 }
@@ -688,13 +687,13 @@ filing_part() {
     local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
     local cv="(\"?)[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]" cb; cb="${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=)${cv}"
     # cpos: where each one's `ask` or `--body` word starts in jc, as its file is read from the folder of the `cd`
-    # commands before it, in ja and in jc up to there. One inside a `(...)` (nested: a title's `$(printf %s --body "$(cat x.md)" | wc -c)`) is none, and so is one that is no whole word (dw_catend: `"$(cat a.md)"x`).
+    # commands before it, in ja and in jc up to there. One inside a `(...)` (nested: a title's `$(printf %s --body "$(cat x.md)" | wc -c)`) is none, and so is one that is no whole word (dw_catend: `"$(cat a.md)"x`) or an option's value (owned: `--title -b"$(cat x.md)"`).
     local cats=() cpos=() cr=$jc cf tl cq cl cn cg
     if [ -z "$f" ]; then
       tl=$(toplevel "${jc//x/y}")
       while [[ $cr =~ $cb ]]; do
         cq=${BASH_REMATCH[-6]} cl=${#BASH_REMATCH[0]} cn=${#BASH_REMATCH[1]} cg=${BASH_REMATCH[-4]}
-        nested "$tl" "${cr:0:cn}" || ! dw_catend "$cq" "${cr:cl}" || cats=("$cg" "${cats[@]}") cpos=("$cn" "${cpos[@]}")
+        nested "$tl" "${cr:0:cn}" || owned "${cr:0:cn}" "${cr:cn:cl-cn}" "$w" || ! dw_catend "$cq" "${cr:cl}" || cats=("$cg" "${cats[@]}") cpos=("$cn" "${cpos[@]}")
         cr=${cr:0:cn}
       done
     fi

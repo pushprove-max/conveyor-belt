@@ -29,8 +29,7 @@ dw_bodies() {
     # (`--title`, `-t`: whole, with no value of its own, as `-b<v>` has) and is no value itself (pv): after
     # `--title '-b is a flag'` the next word is no value. Any other word before it (`--web`, `-b<v>`) takes no value.
     iv=''
-    [[ $p =~ ^(-[abFfHlmpqRTtX]|--(title|body|body-file|assignee|label|milestone|project|repo|template|recover|field|raw-field|header|method|input|jq))$ ]] \
-      && [ -z "$pv" ] && iv=1
+    [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
     if [[ $m == *[\'\"\\]* ]] && [[ $(shell_word "$m") =~ ^(-b|--body(=|$)) ]] && ! [[ $m =~ ^(-b|--body(=|$)) ]] \
       && [ -z "$iv" ]; then
       printf '%s\n' "$m"; return 4
@@ -45,6 +44,8 @@ dw_bodies() {
     # n: the length of the text before the option, kept now, as the field match below sets BASH_REMATCH again (and a
     # failed one unsets it, which set -u makes an error).
     at=${#BASH_REMATCH[0]} n=${#BASH_REMATCH[1]}; v=$(shell_word "${rest:at}")
+    # An option word that is the value of the option before it (`--title -b'x'`) is no option: search before it.
+    if owned "${rest:0:n}" "${rest:n:at-n}" "$w"; then rest=${rest:0:n}; continue; fi
     if ! [[ ${rest:0:at} =~ ${fo}$ ]]; then
       # A last body `"$(cat <file>)"` or `"$(< <file>)"` is the file's text, which filing_part reads (exit 3, no text).
       # Only the shape filing_part reads (cv) is one: any other (`"$(cat a.md b.md)"`) prints its option word, exit 4.
@@ -57,6 +58,26 @@ dw_bodies() {
     elif [[ $v == body=* ]]; then printf '%s\n' "${v#body=}"; return 0; fi
     rest=${rest:0:n}
   done
+}
+# GH_VALOPT: a bare option word of gh's that takes the next word as its value (`--title`, `-t`: whole, with no value of
+# its own, as `-b<v>` has).
+GH_VALOPT='^(-[abFfHlmpqRTtX]|--(title|body|body-file|assignee|label|milestone|project|repo|template|recover|field|raw-field|header|method|input|jq))$'
+# owned <text> <option> <word>: 0 when the option word found right after the text (a `--body`, `-b<v>` or `-f`, matched
+# whole from the text start by a body reader: inline_bodies, the cat bodies of filing_part, dw_bodies) is the value of
+# the word before it, an option of GH_VALOPT that is no value itself: `--title -b'x'` gives gh the title `-bx` and no
+# body. <word> is filing_part's word pattern. A `<<<` here-string and an `ask ... testissue` title are owned by none.
+owned() {
+  local s=$1 m p='' pv='' iv=''
+  [[ $2 == -* && $2 != *'<<<'* ]] || return 1
+  while [ -n "$s" ]; do
+    s=${s#"${s%%[![:space:];&|]*}"}; [ -n "$s" ] || break
+    if [[ $s =~ ^${3} ]]; then m=${BASH_REMATCH[0]}; else m=${s:0:1}; fi
+    s=${s:${#m}}
+    iv=''; [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
+    if [[ $m == *[\'\"\\]* ]]; then p=$(shell_word "$m"); else p=$m; fi
+    pv=$iv
+  done
+  [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ]
 }
 # dw_catend <quote> <text after>: 0 when a `$(cat <file>)` body word of cv (filing_part) ends at its `)`: the quote
 # that opens it (<quote>, `"` or none) closes right there, and a blank, `;`, `&`, `|` or the text end follows, so no

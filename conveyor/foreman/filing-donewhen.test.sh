@@ -38,6 +38,10 @@ oddbody() { # <command> <word>: the hook refuses it by the body option word it c
   jq -e --arg w "$2" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("body option " + $w + " ") and contains("## Done when"))' <<<"$out" >/dev/null \
     || fail "a quoted body option word was not refused by name; command: $1; output: $out"
 }
+emptydw() { # <command>: the body text the Done-when check reads for it (filing_part's FT_DW) is empty
+  out=$(source "$SRC/filing-cause.sh" && filing_part "$1" && printf '%s' "$FT_DW")
+  [[ $out != *[![:space:]]* ]] || fail "the Done-when check read a body gh does not file; command: $1; body read: $out"
+}
 filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with a Done-when section was refused; command: $1; output: $out"; }
 
 t_hook() {
@@ -109,8 +113,10 @@ filed "gh issue create --title x --body 'Benefit: a row.' --body \$'Benefit: a r
 # takes `-b<v>`, `-b=<v>` and an empty `--body=`, so an earlier body with a section passed a last one without.
 nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' -b'Benefit: a row.'"
 nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' -b='Benefit: a row.'"
-nodonewhen "gh issue create --title 'Benefit: a row.' --body \$'Benefit: a row.\n## Done when\n- The row shows.' --body="
-nodonewhen "gh issue create --title 'Benefit: a row.' --body= \$'Benefit: a row.\n## Done when\n- The row shows.'"
+# An empty last body has no Benefit: line either, so the hook stops at the benefit check: the body the Done-when check
+# reads (filing_part's FT_DW) is checked directly.
+emptydw "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' --body="
+emptydw "gh issue create --title x --body= \$'Benefit: a row.\n## Done when\n- The row shows.'"
 filed "gh issue create --title x --body 'Benefit: a row.' -b\$'Benefit: a row.\n## Done when\n- The row shows.'"
 # A command taken for filing whose body cannot be read (another client, a subcommand made by an expansion with no body)
 # is held, not refused, as the benefit check leaves it: refusing it would block the Foreman's reads of the issues list.
@@ -148,8 +154,12 @@ nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body "$(cat good
 oddbody 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md old.md)"' '-b"$(cat old.md old.md)"'
 # Bug caught (review E1): a `"$(cat good.md)"` body with more text joined to its word was checked as good.md alone, but
 # gh files both, here with a second Done-when heading; a cat body that is no whole word is refused by name. Its file is
-# then not read for any check, so the title holds the line the benefit check reads.
-oddbody "gh issue create --title 'Benefit: a row.' -b\"\$(cat good.md)\"\$'\\n## Done when'" "-b\"\$(cat good.md)\"\$'\\n## Done when'"
+# then not read for any check, so the joined text holds the line the benefit check reads (a title's is none of the body).
+oddbody "gh issue create --title x -b\"\$(cat good.md)\"\$'\\nBenefit: a row.\\n## Done when'" "-b\"\$(cat good.md)\"\$'\\nBenefit: a row.\\n## Done when'"
+# Bug caught: a body option word that is the value of the option before it (`--title -b...`) was read as the last body,
+# so its section passed the body gh files without one; the same for a `"$(cat <file>)"` word in that place.
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title -b\"\$(cat good.md)\""
 # Bug caught (review E2): dw_bodies took a quoted body option word (`'-bText'`) for text, though Bash takes its quotes
 # out and gh files it as the last body; such a word is refused by name. One that is the value of an option is text.
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
