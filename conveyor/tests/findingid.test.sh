@@ -87,6 +87,22 @@ t_fidmovedfile() {
     || fail "a finding whose a.txt:10 moved unchanged to b.txt:1 was not followed there: $(cat "$W.rounds/findings.jsonl")"
 }
 
+# Bug (self-heals list): moveto() read every line of a deleted file as removed, before it looked for the line among
+# the added ones, so a fix that moved a.txt:10 into the existing b.txt and deleted a.txt made a GO take the open entry
+# at a.txt:10 off the list (fixedheals()). A line of the deleted file that went nowhere, a.txt:5, still leaves it.
+t_fidmovedgone() {
+  fid_round $'[P1] a.txt:10 bad value. Proof: line 10\n[P2] a.txt:5 odd name. Proof: line 5' 'sed -n 10p a.txt >> b.txt && rm a.txt' \
+    '[P1] b.txt:2 bad value. Proof: line 2' 'echo b > b.txt'
+  grep -qx 'deleted file mode .*' "$W.rounds/1.diff" && grep -qx -- '+line 10' "$W.rounds/1.diff" || fail "the fix did not show a.txt deleted and line 10 added to b.txt: $(cat "$W.rounds/1.diff")"
+  [ "$(jq -sc 'map([.id, .location, .moved])' "$W.rounds/findings.jsonl")" = '[["E1",null,"b.txt:2"],["E2","needs review",null]]' ] \
+    || fail "after a.txt:10 moved into b.txt:2 and a.txt was deleted, the findings at a.txt:10 and a.txt:5 were not followed to b.txt:2 and needs review: $(cat "$W.rounds/findings.jsonl")"
+  jq -cn --arg t "$(git -C "$W" rev-parse 'HEAD^{tree}')" '{finding: "[P3] a.txt:10 x. Proof: line 10", tree: $t}, {finding: "[P3] a.txt:5 y. Proof: line 5", tree: $t}' > "$W.rounds/heals.jsonl"
+  jq -cn '{card: "c", from: "review", finding: "[P3] a.txt:10 x. Proof: line 10"}, {card: "c", from: "review", finding: "[P3] a.txt:5 y. Proof: line 5"}' > "$T/$CASE/selfheals.jsonl"
+  local gone; gone=$(fid_eng 'SELFHEALS=$T/$CASE/selfheals.jsonl DOCSDRIFT=/dev/null fixedheals c "$W"')
+  [ "$gone" = '["[P3] a.txt:5 y. Proof: line 5"]' ] \
+    || fail "fixedheals c on entries at a.txt:10 (moved into b.txt:2) and a.txt:5 (gone) after a.txt was deleted did not take off a.txt:5 alone: $gone"
+}
+
 # Bug (review of the move fix): one added line with the text of two removed ones made both look moved, so the one the
 # fix replaced was followed to the other's new place. a.txt:10 and a.txt:15 both read "line 10"; the fix moves 10 to
 # the end and replaces 15: which one moved is not known, so a.txt:15 needs review.

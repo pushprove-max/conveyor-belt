@@ -476,7 +476,7 @@ numbered() { # <worktree>
 # the same file:line when the diff does not change that file or the lines above it, the new path when it renames the
 # file, or null when it removes or replaces that line or deletes the file. A line the diff removes and adds again with
 # the same text, in that file or another, moved: the k-th removed line with that text in the diff is at the k-th added
-# one (marked()). When the diff removes that text more or fewer times than it adds it, which line moved is not known,
+# one (marked()); a line of a deleted file moves so too. When the diff removes that text more or fewer times than it adds it, which line moved is not known,
 # so null too. The file is the path <p> names exactly, in the worktree's files ($ls) or the diff; else the one file
 # whose path ends in "/<p>"; when more than one does, which file it names is not known, so null too.
 # shellcheck disable=SC2016 # jq's $ names, not the shell's
@@ -498,7 +498,7 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     | ($ls + [$fs[].old | strings] | unique) as $all
     | (if any($all[]; . == $q) then [$q] else [$all[] | select(endswith("/" + $q))] end) as $c
     | ([$fs[] | select(.old == $c[0])] | first) as $f
-    | if ($c | length) > 1 then null elif $f == null then "\($p):\($n)" elif $f.new == null then null
+    | if ($c | length) > 1 then null elif $f == null then "\($p):\($n)"
       else reduce $f.hunks[] as $h ({off: 0, at: null, gone: null};
           if .at != null or .gone != null then .
           elif ($h.b > 0 and $n < $h.a) or ($h.b == 0 and $n <= $h.a) then .at = $n + .off
@@ -509,7 +509,7 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
               elif .o == $n then if $k[:1] == " " then .at = .w else .gone = $k[1:] end
               elif $k[:1] == "-" then .o += 1
               else .o += 1 | .w += 1 end) end)
-        | if .gone == null then "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))"
+        | if .gone == null then (if $f.new == null then null else "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))" end)
           else marked($fs; "-" + .gone) as $rm | marked($fs; "+" + .gone) as $ad
           | if ($rm | length) != ($ad | length) then null
             else $ad[$rm | map(.old == $f.old and .o == $n) | index(true)]
