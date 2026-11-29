@@ -151,10 +151,10 @@
     # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
     # own in the card's steps, so not in the review's dollars, and the judge's call of the rule Pick settings, seats) and
     # fix; a test runs no model. Only the 14 days from $t0p are read.
-    # $cs: every card (the retried ones too), with its metrics and its runs' sums; $later: the cards a later run of their
-    # issue follows; $now; $t0w, $t0p: the midnights that start the 7 days and the 7 before them; $week, $prevw: totals()
-    # of those two; $cardusd: the rule cardusd in force (null when off).
-    def rates($cs; $later; $smp; $pu; $every; $waits; $now; $t0w; $t0p; $week; $prevw; $cardusd):
+    # $cs: every card (the retried ones too), with its metrics and its runs' sums; $laterk: the cards a later run of their
+    # issue follows, as an object keyed by card ({"<card>": true}); $now; $t0w, $t0p: the midnights that start the 7 days
+    # and the 7 before them; $week, $prevw: totals() of those two; $cardusd: the rule cardusd in force (null when off).
+    def rates($cs; $laterk; $smp; $pu; $every; $waits; $now; $t0w; $t0p; $week; $prevw; $cardusd):
       def hstart: floor | . - ((. + ((localtime | mktime) - .)) % 3600);
       def r4: . * 10000 | round / 10000;
       def lday: strflocaltime("%Y-%m-%d");
@@ -209,7 +209,7 @@
           + (if $full then {stepSec: ({slotWait: "slotSec", build: "buildSec", review: "reviewSec", fix: "fixSec", tests: "testSec", landing: "landSec",
               toPush: "pushSec", queue: "queueSec"} | map_values(. as $k | [$l[].metrics[$k] | numbers] | spread))} else {} end);
         # The 5 cards with the most dollars (those of every run of the issue) among the cards with a step that ended from $c0 to $c1.
-        def costly($c0; $c1): [$cs[] | select(.card | IN($later[]) | not) | select(any((.runSteps // .steps)[]; (.time | fromdate) as $t | $t >= $c0 and $t < $c1))]
+        def costly($c0; $c1): [$cs[] | select($laterk[.card | tostring] | not) | select(any((.runSteps // .steps)[]; (.time | fromdate) as $t | $t >= $c0 and $t < $c1))]
           | sort_by(-(.metrics.usdKnown // 0)) | .[:5]
           | map({card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end),
               verdict: ([(.runSteps // .steps)[] | select(.step == "review")] | last | .result // null), round: .reviews, reviews: (.runReviews // .reviews),

@@ -483,9 +483,9 @@ health() {
     cyc=$(jq -c --slurpfile cards "$hd/rec" "$DEPS"' cycles($cards)' <<<"$a" 2>/dev/null) && [ -n "$cyc" ] || cyc=null
     bf=$(jq -c --slurpfile cards "$hd/rec" --argjson c "$c" --arg built "$BUILT" \
         --arg area "$AREA" --argjson np "$NONPRODUCT" "$SEE"'
-      ($cards | map(.issue)) as $taken | ($c // {}) as $c
+      ($cards | map({key: (.issue | tostring), value: true}) | from_entries) as $takenk | ($c // {}) as $c
       | [.[] | (.labels // [] | map(.name)) as $l
-         | select($c.rules.visible != false and before($area; $np) and (.number | IN($taken[]) | not) and ($l | index($built) | not)
+         | select($c.rules.visible != false and before($area; $np) and ($takenk[.number | tostring] | not) and ($l | index($built) | not)
              and (.number | IN(($c.held // [])[]) | not) and ($l | any(IN(($c.rules.never // [])[])) | not))
          | {issue: .number, title: ((.title // "")[0:200]), section: section, since: (.createdAt // null)}] | sort_by(.issue)' <<<"$a" 2>/dev/null) \
       && [ -n "$bf" ] || bf=null
@@ -600,7 +600,10 @@ health() {
     | ($carry | split("\n") | map(select(. != "")) | INDEX(.)) as $carry
     | (if $pushing == null then null else [.[] | select(.step == "landed" and $carry[.sha]) | {card, issue}] | unique_by(.card) end) as $carried
     | [.[] | select(.step == "push" and .result == "fail" and $un[0] and .time >= $un[0].since)] as $fail
-    | [map(select(.step != "push")) | group_by(.card)[]
+    # The card lines grouped by card once, for each part below that reads them by card. A card whose lines are all push
+    # lines has no group here (as when the push lines were taken out before the grouping).
+    | group_by(.card) as $bycard
+    | [$bycard[] | map(select(.step != "push")) | select(length > 0)
         # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count.
         | {card: .[0].card, issue: .[0].issue, last: last, end: (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
              | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked"))))] | last),
@@ -696,7 +699,7 @@ health() {
        gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread, diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
        refused: [.[] | select(.step == "test" and (.refused | type) == "string" and $now - (.time | fromdate) < 86400) | {card, issue, reason: .refused, since: .time}],
        untimed: untimed, split: splitm([.[], $old[]]),
-       unchecked: ([group_by(.card)[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, serviceOld: $serviceold, machineHold: ($mh[0] // null),
+       unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, serviceOld: $serviceold, machineHold: ($mh[0] // null),
        landingPr: ([.[] | select(.step == "pushed" and (.pr | type) == "number") | {pr, card}] as $pp
          | $lp[0] // null | if . == null then null else del(.carried) + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
        landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?)))) | .issue | numbers] as $mi

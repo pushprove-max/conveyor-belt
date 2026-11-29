@@ -1899,3 +1899,7 @@
 {"area": "run", "test": "healsexpire.test.sh"}
 {"area": "issues", "test": "healsexpire.test.sh"}
 {"area": "snapshot", "test": "healsexpire.test.sh"}
+{"area": "snapshot", "test": "snapkeyed.test.sh"}
+{"area": "views", "test": "snapkeyed.test.sh"}
+{"area": "pick", "test": "snapkeyed.test.sh"}
+{"area": "metrics", "test": "snapkeyed.test.sh"}

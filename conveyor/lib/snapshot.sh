@@ -1243,14 +1243,15 @@ snapshot() (
     $hs[0] as $h
     # Every stretch waiting on the owner, and each card with its metrics and the sums of its runs: CARDRUNS says what
     # they hold. Here the runs of the issue of each card, to it ($runsOf, as CARDRUNS finds them), name the earlier
-    # runs that the times of a card count; $later: the cards a later run of their issue follows (the cost rows show
+    # runs that the times of a card count; $laterk: the cards a later run of their issue follows (the cost rows show
     # that run, with their dollars in it).
     | $all[1] as $waits | ($h.time | fromdate) as $nowt
     | ($all[0] | map(select(.issue != 0)) | group_by(.issue)
         | map(sort_by(.startedAt, .card) | reduce .[] as $k ({run: [], out: []}; .run += [$k] | .out += [{key: $k.card, value: .run}]
             | if ($k.step | IN("landed", "closed")) and $k.x.blockedAt == null then .run = [] else . end) | .out[])
         | from_entries) as $runsOf
-    | ([$runsOf[] | .[:-1][] | .card] | unique) as $later
+    # Keyed by card, so each lookup is one step, not a scan of the list for each card.
+    | ([$runsOf[] | .[:-1][] | .card] | map({key: tostring, value: true}) | from_entries) as $laterk
     | ($h.unpushed | map(.sha)) as $un
     # A card that has landed is not done: its commit is pushed, then GitHub closes its issue. Until both are, it stays
     # on the belt (x.after: push, pushfail when a push that carried it failed, pushheld when it failed its check and
@@ -1459,7 +1460,7 @@ snapshot() (
     # owner has not promoted or dropped the challenger; else null. over: in a group promoted now (also while its next
     # challenger is on trial), promoted cards of the choice promoted now cost more per landed card than default cards (modelpick() then sets the rule to shadow, with back, the Needs you line, as its reason).
     def dollars: if . == null then "not known" else (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length == 1 then "0" + . else . end)" end;
-    ([$all[0][] | select(.card | IN($later[]) | not) | ($runsOf[.card] // [.]) as $rs | ($rs | map(.x.pick | objects)) as $ps
+    ([$all[0][] | select($laterk[.card | tostring] | not) | ($runsOf[.card] // [.]) as $rs | ($rs | map(.x.pick | objects)) as $ps
         | select(any($ps[]; .by == "auto"))
         | ($ps | map(select(.trial == true or .promoted == true)) | last | .choice) as $chc
         | {group: ($ps | last | .group), trial: any($ps[]; .trial == true), promoted: ($ps | last | .promoted == true), by: ($ps | last | .by),
@@ -1634,7 +1635,7 @@ snapshot() (
          unpricedSteps: ($steps | leftout),
          unpriced: [$all[0][] | . as $k | .steps[] | select((.time | day) >= $since and .usd == null)
            | {card: $k.card, issue: $k.issue, step, time, why: (.unpriced // "the price table could not be run")}],
-         cards: ([$all[0][] | select(.card | IN($later[]) | not) | [.runSteps[] | select((.time | day) >= $since)] as $s | select($s | length > 0)
+         cards: ([$all[0][] | select($laterk[.card | tostring] | not) | [.runSteps[] | select((.time | day) >= $since)] as $s | select($s | length > 0)
              | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), runs: .metrics.runs,
                 today: ($s | map(select((.time | day) == $day)) | usd), week: ($s | usd), last: ($s | map(.time) | max),
                 todayEstimate: ($s | map(select((.time | day) == $day)) | estimated), weekEstimate: ($s | estimated)}]
@@ -1645,7 +1646,7 @@ snapshot() (
          # their runs, blocked, stopped and retried ones too; null when one step has no price), firstTry (landed ones
          # with no earlier run), reviews (the review rounds of the runs of the landed ones) and open (on the belt, or
          # blocked, and not retried: a card that `control stop` or `retry` moved out is not open).
-         picks: ([$all[0][] | select(.card | IN($later[]) | not) | (($runsOf[.card] // [.]) | map(.x.pick | objects) | last) as $p
+         picks: ([$all[0][] | select($laterk[.card | tostring] | not) | (($runsOf[.card] // [.]) | map(.x.pick | objects) | last) as $p
              | select($p != null) | .pick = $p] | group_by(.pick | [.group, .choice.model, .choice.effort])
            | map(.[0].pick as $p | map(select((.step | IN("landed", "closed")) and .x.blockedAt == null)) as $l
              | {group: $p.group, model: $p.choice.model, effort: $p.choice.effort, cards: length, landed: ($l | length), usd: ([.[].runSteps[]] | usd),
@@ -1675,7 +1676,7 @@ snapshot() (
          cards: ([$all[0][] | select((.x.endAt // .stepAt | day) >= $since)
            | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), at: (.x.endAt // .stepAt), sha, metrics}]
            | sort_by(.at) | reverse)}
-         | .rates = rates($all[0]; $later; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
+         | .rates = rates($all[0]; $laterk; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
          # The projection, at the rates of h24: every hour ahead counts as a running hour.
          | .rates.h24 as $r | ($q.order | if type == "array" then length else null end) as $qn
          | (if $r.cardsPerHour == null or $qn == null then null elif $qn == 0 then 0 elif $r.cardsPerHour == 0 then null else $qn / $r.cardsPerHour | r3 end) as $qh

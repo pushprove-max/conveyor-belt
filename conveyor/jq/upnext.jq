@@ -1,5 +1,6 @@
 # upnext() in conveyor.sh, after DEPS, SEE, BENEFIT and LEVEL: the open issues with no card, in pick order. Its arguments are named there.
-($cards | map(.issue)) as $taken
+# The issues a card has, keyed by issue, so each open issue's lookup is one step, not a scan of every card line.
+($cards | map({key: (.issue | tostring), value: true}) | from_entries) as $takenk
     # The graph, the landed issues and the lines that name follow-ups, each worked out once (DEPS): worked out again
     # for each open issue, they were most of a snapshot's time.
     | map(.number) as $open | graph($cards) as $g | (if $all == "" then [] else cyclesof($g) | add // [] end) as $cyc
@@ -66,7 +67,7 @@
     | map((.labels | map(.name)) as $l
       | select($only == null or (.number | IN($only[])))
       | select($l | index($built) | not)
-      | select(.number | IN($taken[]) | not)
+      | select($takenk[.number | tostring] | not)
       # A parent (an issue with GitHub sub-issues, parts: openissues()) is never built: its parts are the work, and
       # umbrellas() closes it once each is closed or landed.
       | select((.parts // []) == [])
