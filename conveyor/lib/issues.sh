@@ -726,14 +726,14 @@ labelled() {
 # issue that is a part gets umbrella (its parent's number, when the parent is an issue of this repository), and a
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
 # repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (jq/upnext.jq), and umbrellas()
-# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues then get benefitYes (lib/benefit.sh).
+# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one.
 . "$HERE/lib/benefit.sh" || exit 1
 openissues() { # <json fields> [gh issue list arguments]
-  local out f=$1 lim=1000 a; shift
+  local out f=$1 lim=1000 a t; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
-  while :; do # a full page means there may be more: ask again for ten times as many until the answer is short
+  t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; while :; do # a full page means there may be more: ask again for ten times as many until the answer is short; t: when the read began
     out=$(gh issue list --state open --limit "$lim" --json "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; }
     [ "$(jq length <<<"$out")" -ge "$lim" ] || break; lim=$((lim * 10))
   done
@@ -750,7 +750,7 @@ openissues() { # <json fields> [gh issue list arguments]
     out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null then .editor = $x.editor else . end | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
   fi
-  farstates "$out"
+  out=$(farstates "$out") && jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out"
 }
 # The open issues given, each whose `Depends on:` lines name an issue of another repository (owner/repo#N, farneeds
 # in DEPS) with far: {"owner/repo#N": {open}}, its state asked with `gh issue view --repo`. One that cannot be read (no

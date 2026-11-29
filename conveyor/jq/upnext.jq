@@ -23,26 +23,43 @@
     # held it.
     | ([$cards[], $retried[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
     | (reduce ($cards[], $retried[] | select(.step == "start" and .plan != null and (.card | type == "string")) | .card | select($recorded[.] | not)) as $c ({}; .[$c] = true)) as $unrecorded
+    # The issues each card's split keeps, by the card named in a slice's note: those its own split line and the split
+    # lines of cards that finished or ended its plan (split.resumed) filed. A slice of a recorded split that it does not
+    # keep (a split not filed, a plan ended, or a failed finish: splitfile() withdraws the kept slices filed before the
+    # failure too) is not picked, as the open issues this pick reads can be older than its close. Splits of cards with no GitHub
+    # issue (split.cards) file no issue and are not read. Bug: a finish that failed and withdrew the slices recorded the
+    # plan, so a pick that read the issues before the close started a withdrawn slice, its one dependency closed.
+    | (reduce ($cards[], $retried[] | select(.step == "split" and (.split.cards? | not)) | [.split.filed? | arrays | .[] | numbers] as $f
+        | (.card, (.split.resumed? // empty)) | strings | {c: ., f: $f}) as $k ({}; .[$k.c] += $k.f)) as $kept
     # The slices a card that finished such a plan (split.resumed) recorded, each with the slices now in the places it
-    # depends on (split.filed by split.slices[].dependsOn). The card makes a kept one wait on a slice filed in place of
-    # a withdrawn one before its split line (splitfile()), but the open issues this pick reads can be older than that
-    # line: a slice whose Depends on: lines, as read here, do not name each of them is not picked. Bug: a pick that read
-    # the open issues before that edit and the records after the split line started the slice before its dependency.
-    | (reduce ($cards[], $retried[] | select(.step == "split" and (.split.resumed? | type == "string")) | .split
+    # depends on (split.filed by split.slices[].dependsOn) and the time of its split line. The card makes a kept one wait
+    # on a slice filed in place of a withdrawn one before its split line (splitfile()), but the open issues this pick
+    # reads can be older than that line: a slice whose Depends on: lines, as read here, do not name each of them is not
+    # picked, unless the read of the issues began in a second after that line's (readAt, openissues(), lib/issues.sh:
+    # this host's clock, as the line's time): then the read is newer than the edit, and its Depends on: lines are the
+    # owner's. A read with no readAt, or one in the line's own second, can be older than the edit (GitHub's updatedAt
+    # cannot say: an edit in that second before the card's has the same time), so it holds the slice until the next
+    # read. Bugs: a pick that read the open issues before that edit and the records after the split line started the
+    # slice before its dependency; a dependency the owner took off (`control depends <issue> remove`) held the slice
+    # until someone wrote it back.
+    | (reduce ($cards[], $retried[] | select(.step == "split" and (.split.resumed? | type == "string")) | .time as $t | .split
         | (.filed | arrays) as $f | .slices | arrays | to_entries[] | ($f[.key] | numbers) as $n
-        | {n: $n, d: [.value.dependsOn | arrays | .[] | numbers | select(. >= 1) | $f[. - 1] | numbers]}) as $s ({}; .[$s.n | tostring] = $s.d)) as $resumed
+        | {n: $n, t: $t, d: [.value.dependsOn | arrays | .[] | numbers | select(. >= 1) | $f[. - 1] | numbers]}) as $s ({}; .[$s.n | tostring] = {d: $s.d, t: $s.t})) as $resumed
     # The lines of an issue's own text, as splitmade() reads them (BODYLINES, lib/slices.sh): not in a fenced code block
     # and not quoted. Bug: an issue that quoted a slice's note was held as that slice.
     | def ownlines: . // "" | split("\n") | reduce .[] as $l ({f: false, o: []};
         if $l | test("^\\s*(```|~~~)") then .f |= not elif .f or ($l | test("^\\s*>")) then . else .o += [$l] end) | .o;
       # Why a slice of a split is not picked yet (null: it may be): its split is being filed now, it is of a plan not
-      # recorded, or its recorded dependencies are not yet in the issue read. A rule, so a list of all issues, the
-      # Board and a run limited by --only show it and name why. Its note is read on any line of its own text, as
-      # splitmade() finds it there: an owner may write above it.
-      def splitwait: [.body | ownlines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
+      # recorded, its split was recorded without it, or its recorded dependencies are not yet in the issue
+      # read. A rule, so a list of all issues, the Board and a run limited by --only show it and name why. Its note is
+      # read on any line of its own text, as splitmade() finds it there: an owner may write above it.
+      def splitwait: .number as $no | [.body | ownlines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
         | (first($s[] | select($filing[.p] == true) | "the split of #\(.p), whose slices are being filed now")
           // first($s[] | select($unrecorded[.c // ""] == true) | "the split of #\(.p) that card \(.c) stopped filing, until a card of #\(.p) records it or withdraws this slice")
-          // (($resumed[.number | tostring] // []) - needs | if . == [] then null
+          // first($s[] | select(.c != null and ($kept[.c] | arrays | any(.[]; . == $no) | not)) | "the split of #\(.p) by card \(.c), whose records do not keep this slice")
+          // (needs as $h | $resumed[$no | tostring] as $r
+              | if $r == null or (($r.t | type == "string") and (.readAt | type == "string") and .readAt > $r.t) then null else $r.d - $h end
+              | if . == null or . == [] then null
               else "the split that a later card finished, until this issue's Depends on: lines name \(map("#\(.)") | join(", "))" end)); .
     # --only takes the slices of a split for size too (a grown line's filed, growcheck()), with those of a card `retry`
     # gave back (approved(): a parent blocked for the owner's yes), whose grown line is in $retried; they are no
