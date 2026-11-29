@@ -29,6 +29,11 @@
   window.DASH_APP.panel({
     id: 'metrics',
     title: 'Metrics',
+    // Its help lines (app.js, panel()): the 90th of the cycle tile (none while it has too few cards), the times of
+    // Recent cards, and the chart of why cards stopped.
+    help: [['[data-tile="cycle"] .tile-sub:not(.unknown)', 'afterend', '90th: 9 of 10 cards were faster than this.'],
+      ['h3.group-title', 'afterend', 'lead: issue opened to landed. cycle: card picked to landed. — means no data.'],
+      ['figure[data-chart="blocks"]:not([data-none]) figcaption.group-title', 'afterend', 'A blocked card stopped before it landed. It waits in the panel Needs you.']],
     size: 'wide',
     tab: 'overview',
     order: 9,
@@ -135,6 +140,9 @@
         const f = h('figure', 'chart');
         f.dataset.chart = key;
         f.append(h('figcaption', 'group-title', title), ...[].concat(body));
+        // A chart with nothing to draw (none(), or one line that says why) is marked: it gets no help line.
+        const xs = [].concat(body);
+        if (xs.length === 1 && xs[0].matches('.metric-none, .unknown')) f.dataset.none = '';
         return f;
       }
       function legend(items) {
@@ -158,7 +166,7 @@
         box.append(
           tile('landed', 'Landed, today / 7 days', num(w.landed) ? `${num(t.landed) ? t.landed : NONE} / ${w.landed}` : null, null,
             spark(col('landed'), 'Landed', String), change(w.landed, p.landed, 'up', String)),
-          tile('cycle', 'Cycle time, median', cyc ? ctx.dur(cyc.p50) : null, cyc ? `90th: ${ctx.dur(cyc.p90)}` : null,
+          tile('cycle', 'Card picked to landed (median)', cyc ? ctx.dur(cyc.p50) : null, cyc ? `90th: ${ctx.dur(cyc.p90)}` : null,
             spark(col('cycleSec'), 'Cycle time', ctx.dur), change(cyc && cyc.p50, p.cycleSec && p.cycleSec.p50, 'down', ctx.dur)),
           tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
             spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)),
@@ -200,14 +208,14 @@
       // that sound the same ("other 24" beside "the rest 29", issue 413).
       function reasons(r) {
         const w = r.week;
-        if (!w || !num(w.blocked)) return figure('blocks', 'Block reasons, 7 days', none());
+        if (!w || !num(w.blocked)) return figure('blocks', 'Why cards stopped, 7 days', none());
         const all = Object.entries(w.blocks || {}).filter(([, n]) => num(n) && n > 0).sort((a, b) => b[1] - a[1]);
-        if (!all.length) return figure('blocks', 'Block reasons, 7 days', h('p', 'unknown', 'No card blocked in the last 7 days.'));
+        if (!all.length) return figure('blocks', 'Why cards stopped, 7 days', h('p', 'unknown', 'No card blocked in the last 7 days.'));
         const named = all.filter(([k]) => k !== 'other'), cut = named.length + (named.length < all.length ? 1 : 0) > 5 ? 4 : named.length;
         const other = all.filter(([k]) => k === 'other').concat(named.slice(cut)).reduce((a, [, n]) => a + n, 0);
         const segs = other ? [...named.slice(0, cut), ['other', other]] : named;
         const total = segs.reduce((a, [, n]) => a + n, 0), W = 300, H = 18, gap = 2;
-        const svg = chart(`Block reasons: ${segs.map(([k, n]) => `${n} ${k}`).join(', ')}`, W, H);
+        const svg = chart(`Why cards stopped:${segs.map(([k, n]) => `${n} ${k}`).join(', ')}`, W, H);
         let x = 0;
         const room = W - gap * (segs.length - 1);
         segs.forEach(([k, n], i) => {
@@ -215,7 +223,7 @@
           svg.append(s('rect', { x: x.toFixed(1), y: 0, width: sw.toFixed(1), height: H, rx: 3, class: `fill-s${i + 1}` }, tip(`${k}: ${n}`)));
           x += sw + gap;
         });
-        return figure('blocks', 'Block reasons, 7 days', [svg, legend(segs.map(([k, n], i) => [`fill-s${i + 1}`, `${k} ${n}`]))]);
+        return figure('blocks', 'Why cards stopped, 7 days', [svg, legend(segs.map(([k, n], i) => [`fill-s${i + 1}`, `${k} ${n}`]))]);
       }
       // How long the landed cards of the 7 days took, picked to landed, in six equal bins.
       function histogram(cards) {
@@ -301,7 +309,7 @@
         rows.push(Object.assign({}, cmp.machine, { project: null }));
         const t = h('table', 'metrics-table metrics-compare'), thead = h('thead'), body = h('tbody'), top = h('tr');
         t.append(h('caption', 'group-title', 'Last 7 days, side by side'));
-        ['Project', 'Cards landed', 'Time to land (median)', 'Cost'].forEach((x) => top.append(h('th', null, x)));
+        ['Project', 'Cards landed', 'Issue opened to landed (median)', 'Cost'].forEach((x) => top.append(h('th', null, x)));
         thead.append(top);
         rows.forEach((r) => {
           const tr = h('tr'), name = h('th');

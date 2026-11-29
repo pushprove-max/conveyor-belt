@@ -26,7 +26,7 @@
     return list(d.waits).filter((x) => list(x.waitsFor).length && x.forced !== true && !mine.has(x.issue) && !skipped.has(x.issue) && !other.get(x.issue));
   }
   // Every issue that waits on another card, also one held or skipped as well, each with what else keeps it (also: null
-  // when nothing does). The waiting list and its count show these; Next up and Queue anyway only the waiters.
+  // when nothing does). The waiting list and its count show these; Builds next and Queue anyway only the waiters.
   function waitingAll() {
     const d = S.d, c = ctl(), mine = new Set(c ? list(c.held) : []);
     const skip = new Map(list(d.skipped).map((x) => [x.issue, x.rule]));
@@ -53,7 +53,7 @@
   const skippedCards = () => cards().filter((x) => x.rule);
   const waitingCards = () => cards().filter((x) => list(x.waitsFor).length);
   const readyCards = () => cards().filter((x) => !x.held && !x.rule && !list(x.waitsFor).length);
-  const NEXT_ROWS = 5;  // the rows of Next up; a longer run of these cards is one row
+  const NEXT_ROWS = 5;  // the rows of Builds next; a longer run of these cards is one row
   // One card's row (cls), named by its kind, with what follows its title. A review follow-up's title is its finding,
   // so it is drawn as one: text in backticks as a code span.
   function cardRow(cls, x, ...more) {
@@ -221,7 +221,7 @@
       stat('skipped', String(sk.length + skippedCards().length), 'skipped by a rule'));
     return stats;
   }
-  // Next up: the queue (q) in its order, with each issue that waits on another card (w) and the ready cards with no
+  // Builds next: the queue (q) in its order, with each issue that waits on another card (w) and the ready cards with no
   // GitHub issue, where pick would take them. A card that cannot start has no row: pick passes it over, and its row
   // would push the issue picked next out of the list (the waiting list shows what it waits on).
   function nextUp(el, q, w) {
@@ -257,7 +257,7 @@
       else if (y && q.includes(y) && pin(y.issue) !== Infinity) cardsTo(pin(y.issue), `next-${y.issue}`);
       if (y) rows.push(nextRow(y));
     }
-    el.append(h('h4', 'board-label', 'Next up'));
+    el.append(h('h4', 'board-label', 'Builds next, in this order'));
     if (rows.length) {
       const flow = h('ol', 'rules-flow');
       flow.setAttribute('aria-label', 'What Conveyor picks next, in order');
@@ -265,7 +265,7 @@
       el.append(flow);
     } else el.append(h('p', 'board-empty', 'Nothing to build under these rules.'));
   }
-  // A Next up row's marks: ready, or what it waits on. One forced past its wait (`control force`) is picked all the
+  // A Builds next row's marks: ready, or what it waits on. One forced past its wait (`control force`) is picked all the
   // same: it says so, not "ready".
   function waitMarks(x) {
     const marks = S.ctx.h('span', 'rules-marks'), waits = list(x.waitsFor);
@@ -323,7 +323,7 @@
   // address with the project. Hold, Queue (a release), Order first and Retry act on the picked rows and name their count; hold
   // and release go RELEASE_MAX issues a request, retry one, as the host takes them.
   const NEXT = 5;
-  const STATES = [['next', 'Next up'], ['queued', 'Queued'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
+  const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
     ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['landed', 'Landed, not pushed']];
   const ISORTS = [['priority', 'Priority'], ['number', 'Number'], ['age', 'Age'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
   // Opened by (the snapshot's by.role): the filter's choices, and the sort's order (outside, collaborators, you, then

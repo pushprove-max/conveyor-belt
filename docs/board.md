@@ -71,6 +71,14 @@ button, tab, field and fold is large enough to tap with a finger. A wide table s
 The tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks, in this order. Overview is the live page: you
 see a thing and act on it there. Rules holds each thing that you set once.
 
+The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
+to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
+line. **Cost today** and **Needs you** always show. The machine head shows "N of M cards building now".
+
+A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
+that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
+the note under **Pause all projects** say what the button does, at each width.
+
 - **Overview**: the panels **Pause and stop**, **Needs you**, **Health**, **On the belt**, **Lanes**, **Held and queued
   issues**, **All open issues**, **Push and tests**, **Metrics**, **Cost**, **Landed today**, **Release**, **Declined
   findings** and **Queue forecast**, in this order. Lanes, All open issues, Cost, Landed today, Release, Declined
@@ -78,10 +86,10 @@ see a thing and act on it there. Rules holds each thing that you set once.
   of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
-  - **Pause and stop** has the loop's state, **Pause <project> after current**, **Stop now and requeue N cards** and
-    the weekly limit bar. This is the one pause of a project. The machine head has **Pause all projects**, and its
+  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
+    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
-  - **Held and queued issues** has two columns, **Held** and **Queue**. A card that Conveyor builds or reviews is in On
+  - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. With every project shown, these lines do not
@@ -150,8 +158,8 @@ them, marked Dismissed.
 The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
 
-**File as issue** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then
-click it again. If you do not click it again in 5 s, it shows **File as issue** again and the next click only asks
+**Build this finding (costs a build)** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then
+click it again. If you do not click it again in 5 s, it shows **Build this finding (costs a build)** again and the next click only asks
 again.
 
 Customize also sets how the Board writes times and dates, in this browser:
@@ -179,7 +187,7 @@ says **Live** or **Polling**, there is no line.
 **Restart the Board's feed** is in each place that tells you to press it:
 
 - A panel that could not read its data shows the button next to its error text.
-- In Health, the button is in the **Data** row. When Health has no data age, the row is **Board's feed**. While a
+- In Health, the button is in the **Age of the data on this page** row. When Health has no data age, the row is **Board's feed**. While a
   panel or a Health check has an error, this row stays out of **N checks fine**.
 - When the status mark says **Stale**, **No data** or **Feed stopped**, the button is next to the mark. On a phone,
   it is in **Menu**.
@@ -232,7 +240,7 @@ is.
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
-  Foremen** on Rules shows the same count in its "cards at once" as On the belt.
+  Foremen** on Rules shows the same count in its "cards building now" as On the belt.
 - **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence; the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
   any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
@@ -382,51 +390,51 @@ The first time the Board opens for a repository, a box asks you to set each proj
 that the Rules tab shows for the project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names
 each step:
 
-1. **What to build**: Build issues, Never build, Split large issues and its limits, Pick settings, Self-heals
+1. **What to build**: Build issues, Never build, Split large issues and its limits, Settings by card group, Self-heals
    expiry and Automatic docs sweeps.
-2. **Landing**: Land as, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
-   Dependency guard, Your issues start in and Collaborators' issues start in.
+2. **Landing**: Send landed cards to, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
+   Wait for the issues it depends on, Your issues start in and Collaborators' issues start in.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
-4. **Limits**: Cards at once, Lanes, Weekly pause, Test files at once, Release suite mode, Release suite runs on,
+4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release suite runs on,
    Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
    dollar limits.
-5. **Your yes**: Approve visible changes, the rules of Done without asking, the switches of Cards with no GitHub
+5. **What needs your yes**: Approve visible changes, the rules of Done without asking, the switches of Cards with no GitHub
    issue and Flaky-test issues start held.
 6. **Other rules**: a rule of the Rules tab that no step above names. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
-**keep as shown** button.
+**Keep this value** button.
 **Copy from a project**, at the top of the box, lists the other projects on the Board. Pick one, and each step shows
 that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
 Test step runs tests** is already On in this project, and the box does not ask that rule, **Test step** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default. A rule that has the same value in both
-projects is set with no change. Never build labels are copied with the area prefix of this project. **Pick settings**
+projects is set with no change. Never build labels are copied with the area prefix of this project. **Settings by card group**
 is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
 off for a suite machine shown from the project until it is saved. Account, Review
 account and Release suite runs on are copied only from a project on the same build machine. When the project is on
 another build machine, a line in the step says that these rules keep their defaults.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
-A rule is set when the build machine saves your choice, or when you click **keep as shown**. **Next** sets each rule
+A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
 of the step that is not set yet to the value shown: the value of the project picked under **Copy from a project**,
 else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
 If Lanes and Cards at once are both not set, no Cards at once is copied from a project, and a lane past the default of
 Cards at once has kinds, **Next** does not set them. The default would remove that lane. The box names the lane. Click
-**keep as shown** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
+**Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
 and each change there removes the lanes past the value it saves.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
-**Pick settings**, **keep as shown** and **Next** do not set it. The box tells you to save or cancel that change
+**Settings by card group**, **Keep this value** and **Next** do not set it. The box tells you to save or cancel that change
 first.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
-**Later**, or Escape, closes the box until the next time the Board opens. While the repository is not set up, a line
+**Set up later**, or Escape, closes the box until the next time the Board opens. While the repository is not set up, a line
 at the top says **Conveyor is not set up for this repository yet**. Its **Set up** button opens the box again.
 
 **Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
@@ -453,7 +461,7 @@ one control, and the value in force is the selected part.
 1. **Models**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a model,
    then an effort ([Models](configuration.md#models)). The Judge is also On or Off. **May decline as a rare case**
    has one switch for each level, P0 to P3. Turn a level on to let the Judge decline a finding at that level as a rare
-   case. **Always accept** lists the
+   case. **Findings the Judge always accepts** lists the
    finding kinds the Judge accepts every time. **Account** and **Review account** pick the accounts
    ([Accounts](#accounts)). A seat is saved only when you press its **Save**. While a seat has a change that is not
    saved, the row shows the model in force. **Serena (code search in card sessions)** has one checkbox for each kind
@@ -462,12 +470,12 @@ one control, and the value in force is the selected part.
    has: `Installed: <version> at <path>`, or `Not installed on the build machine: setup can install it`. When Serena
    is not installed, you cannot check a box, and a rule that is on says `Serena rule on, but serena is not
    installed`. You can still clear a box that is checked.
-2. **Capacity**: **Cards at once**. It counts every card on the belt, in any step, a card that
+2. **Limits**: **Cards at once**. It counts every card on the belt, in any step, a card that
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
-   tests. The On the belt figure gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
+   tests. The **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
    100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes fill a row and go on to a new row
    when they do not fit. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
-   **Weekly pause** is the usage at which no new card starts, with the usage now beside it. **Test files at once**
+   **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude use reaches this percent. The use now is beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots
    ([Releases](releases.md#a-release-from-the-board)). On a devbox or a Linux box, the row says the suite machine's
@@ -503,15 +511,15 @@ one control, and the value in force is the selected part.
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.
-3. **Picking**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
+3. **Which issues to build**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
    start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
-   collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Dependency guard**, **Split large issues**, **Pick settings**, **Self-heals expiry** (the days an
+   collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Wait for the issues it depends on**, **Split large issues**, **Settings by card group**, **Self-heals expiry** (the days an
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
    Off: `conveyor.sh control rules docsweeps=on|off`), **Card dollar limit** and **Issue
    dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
    $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
    whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
-4. **Landing and push**: **Push on landing**, **Land as**, **Merge PR**, **Test before a push**, **Push after a
+4. **Landing and push**: **Push on landing**, **Send landed cards to**, **Merge PR**, **Test before a push**, **Push after a
    combined test run**, **Lint check** and **Approve visible changes**.
 5. **Done without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
    **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**
@@ -577,13 +585,13 @@ will see stops until its issue has a `Visible change approved:` line, or a paren
 Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
 without your yes".
 
-**Land as** is **Main** or **Pull request**. Until you set it, it shows the pack's `push.landAs`. Main pushes the
+**Send landed cards to** is **Main** or **Pull request**. Until you set it, it shows the pack's `push.landAs`. Main pushes the
 landed cards to the default branch. Pull request pushes them to the branch `conveyor/landing`, and one pull request
 from there collects them until you merge it. The tab then says "one pull request from conveyor/landing collects the
 cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
 **Merge PR** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
-leaves the merge to you, with **Merge** in Push and tests on the Overview tab. Release merges the pull request when you make a release.
+leaves the merge to you, with **Merge the pull request** in Push and tests on the Overview tab. Release merges the pull request when you make a release.
 Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Push after a
 combined test run** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
@@ -616,14 +624,14 @@ and the issue is built whole". On files the slices as follow-ups and as sub-issu
 as their umbrella until all its slices are closed. On files no slice, and builds the issue whole, when a slice of
 the issue's grown change is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
 
-Under **Split large issues** are four rows, one for each limit: **Split large issues: Done-when items**, **Files
+Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
 named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
-issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect. Each row shows the limit in force as the pressed choice, and says "set in the pack" or "default". A limit that
+issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect. Each row shows the limit in force as the pressed choice, and says "set in the project files (.conveyor)" or "default". A limit that
 you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
 
-**Pick settings** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
+**Settings by card group** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
 group of each card, the builder that the rule chooses for it, and the Judge's choice of seats. With Shadow, the card
 builds on its builder as before, and the tab says "shadow: the pick is recorded, and the card builds on its builder
 as before". With On, the card builds and is reviewed on the Judge's seats, and a card of an eligible group can build
@@ -637,7 +645,7 @@ changes" beside them. **Save** sends each seat that changed, and no other. **Can
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
-card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel then shows **Pick settings, by group and builder**: one row for each group and
+card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
@@ -661,7 +669,7 @@ builds that issue as a card. The tab then says "off: an action on the Tests page
 builds that issue as a card". On, the action files no issue: it starts its card at once. The switch covers each such
 action: Optimize, Rewrite as a direct check, Split it, Fix failures, Fix the waiting, Fix hollow cases, Make it run,
 Make it run alone and Delete it. From a shell, `conveyor.sh control rules testissues=off` turns the switch On, and
-`testissues=on` turns it Off. A project that set this switch when it was under **Picking** keeps its choice.
+`testissues=on` turns it Off. A project that set this switch when it was under **Which issues to build** keeps its choice.
 
 **Foreman orders** On: a change that you order the Foreman to make (`foreman.sh ask <project> card <title> <body>`)
 starts a held card with no GitHub issue. Off, the command files an issue and holds it. **Review follow-ups** On: each
@@ -694,7 +702,7 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
 Overview. Each one shows its kind, for example "Review follow-up of #12", and its title.
 
 - **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build".
-- **Next up** shows the cards that are ready, at their place in the pick order.
+- **Builds next, in this order** shows the cards that are ready, at their place in the pick order.
 - "waiting on another card" opens the list of the cards that wait. Each one says what it waits on.
 - **Skipped** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
@@ -707,8 +715,8 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** has two columns: **Held** and **Queue**. An issue that is not being built is in Held for one of four reasons: **Held by you**, **Held by a label**,
-**Skipped by a rule** or **Waiting on #N**. "What these mean", under the Held heading, says where to change each.
+**Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
+**Skipped by a rule** or **Waiting on #N**. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Push on landing** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
@@ -741,7 +749,7 @@ in the group of its closed card, not in **Held by you**, and All open issues doe
 slice has landed, it says "each slice landed; the loop closes it at its next turn".
 
 In Queue forecast, on the Overview tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
-on, as "waits on #12 (testing), #13 (landed)". The **Dependency guard** row sets the guard On or Off. With it Off,
+on, as "waits on #12 (testing), #13 (landed)". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
 
 Each card in the Held and Queue columns has **Depends on…**: type or pick open issues, or remove one (×). The host
@@ -752,13 +760,13 @@ issue that is not open, a cycle, or an issue whose card already runs.
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
 the project shown in On the belt and in Needs you, under its row. You can change a blocked card's settings before you
-retry it. Some cards that the rule Pick settings picked show the same list, with no buttons: a card that landed (in
+retry it. Some cards that the rule Settings by card group picked show the same list, with no buttons: a card that landed (in
 Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
 "claude-opus-5-5 · high"), and who chose the seat:
 
 - **this card**: you set the seat for the card. Your setting always wins.
-- **Judge's pick**: the rule Pick settings is On and the Judge chose the seat.
+- **Judge's pick**: the rule Settings by card group is On and the Judge chose the seat.
 - **trial**: the card is a trial, and builds on the group's challenger.
 - **promoted**: the seat is a challenger or a seat that you promoted.
 - **project's**: the project's seat. When the Judge's pick failed, or the weekly limit guard stopped it, a box under
@@ -829,10 +837,10 @@ stale, with the path of its log. After the push: passed, or failed with the fail
 "started no push" and why; and "Main is still N commits ahead of the remote" when it is. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
-**Merge** shows while the pull request of Land as `pr` is open, whatever the rule Merge PR says. Beside it are the
+**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge PR says. Beside it are the
 pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. When GitHub refuses the merge (a failed check, a conflict), the
-pull request stays open, and GitHub's reason shows beside Merge ([Merge PR](configuration.md#merge-pr)).
+pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
 
 ## Release
 
@@ -885,11 +893,11 @@ version, the card shows the steps and the buttons for that version. When `main` 
 under the field says so.
 
 The card has two buttons, in this order. The first writes the notes draft or runs the suite. Its label follows the state: **Draft notes**,
-**Run suite**, **Run suite again** or **Run again on the new main**. The second is **Release** with the version (for
+**Run the full test suite**, **Run suite again** or **Run again on the new main**. The second is **Release** with the version (for
 example **Release 1.0.0**). Click a button, then click again.
 
 When the button runs the suite, the second click asks "Run the test files one by one or in parallel?". This applies to
-**Run suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
+**Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
 one of the two choices, or **Cancel**:
 
 - **One by one**: slower, with the least load on the build machine. Conveyor adds `--serial` to the command.
@@ -899,7 +907,7 @@ one of the two choices, or **Cancel**:
 When the chosen machine is the devbox or the ssh box of the rule, the two lines name that box in place of the build
 machine, and **In parallel** does not say that the belt is slower.
 
-The choice that matches the rule **Release suite mode** (Rules tab, Capacity) is pressed already and says "The rule's
+The choice that matches the rule **Release suite mode** (Rules tab, Limits) is pressed already and says "The rule's
 choice". **Draft notes** asks nothing and sends no mode: it runs no suite itself, so step 2 shows no mode for it. A
 suite that starts with no mode given uses the rule's mode. This includes the suite that runs after the notes card's commit is on the branch the suite tests and no other card is open.
 
@@ -929,9 +937,9 @@ To release from the panel:
 2. If **Release** says "needs release notes docs/releases/<version>.md", click **Draft notes**. Conveyor writes a
    draft and starts a card that adds it to `main`. When the card's commit is in the commit the suite tests, the suite
    runs by itself, when no other card is open. With **Push on landing** Off, that is after you press **Push landed** or **Push now**. With
-   **Land as** Pull request and **Merge PR** Button, that is after you click **Merge**. If the draft breaks the notes
+   **Send landed cards to** Pull request and **Merge PR** Button, that is after you click **Merge the pull request**. If the draft breaks the notes
    style, the run stops and step 1 shows why: edit the draft, then commit it to `main`.
-3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run suite**.
+3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run the full test suite**.
 4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails, **Release**
    says "the suite failed: <count> failures". Fix the failures, then run the suite again.
 5. When the notes are on `main` and the suite passed on the head of `main`, **Release** is enabled. Click it, then
@@ -941,12 +949,12 @@ To release from the panel:
 **Release** is disabled until it can run. Its text says what it waits for. For a version that is released already, it
 says "v<version> is already released".
 
-- **Draft notes**, **Run suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
+- **Draft notes**, **Run the full test suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
   runs `conveyor.sh release-prep <version>` and nothing more. If `main` has no notes for the version, it writes a draft
   of them. A draft in the notes style goes to `main` as a card with no GitHub issue, and the run waits for it. When the
   card has landed, its commit is in the commit the suite tests and no other card is open, Conveyor runs `conveyor.sh release-prep <version>`
   again, with the same mode and machine, and that run runs the suite. A push still owed holds it, and so does an open
-  pull request of Land as `pr` with Merge PR `button` or `idle`, until it is merged. A draft that breaks the notes style stops the run. Else it runs the suite on the head of `main`: the whole suite, or only some of its files
+  pull request of Send landed cards to `pr` with Merge PR `button` or `idle`, until it is merged. A draft that breaks the notes style stops the run. Else it runs the suite on the head of `main`: the whole suite, or only some of its files
   ([Releases](releases.md)). An earlier suite run is a release's, a Run full test
   suite's or a Push landed's. When one of them passed on that same commit, no test runs. Step 2 says which: "Reused
   the green run of <time> on <commit>", "Reran 1 file, reused 2 passed files from <commit>" or "Ran the whole suite".
@@ -978,6 +986,8 @@ issue number, as a link, and the issue title.
 
 ## Card steps
 
+- In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
+  axis.
 - A finished review reads "Review 2: passed" or "Review 2: changes asked". A review the judge read says "judge: N
   accepted, M declined". The bar of a review step is named only "Review 2". The verdict, the count of findings and the
   judge's counts are on one line under the bar. Each finding has an id, E1, E2 and so on, that it keeps from one review
@@ -1602,7 +1612,7 @@ the list is for.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Automatic docs sweeps**, in
-  the group Picking, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
+  the group Which issues to build, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
   Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
   open, the loop files no other card for that area. Off, the loop files none.
 

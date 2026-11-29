@@ -87,7 +87,8 @@
     const held = at && el.contains(at) && at.dataset.act ? [at.closest('[data-project]') && at.closest('[data-project]').dataset.project, at.dataset.act] : null;
     const projects = h('ul', 'projects');
     (d.projects || []).forEach((p) => projects.append(project(p, ctx)));
-    const out = [projects, h('h3', 'group-title', 'Foremen')];
+    // The Foremen heading is marked (data-shown) only while it has Foremen under it: its help line goes under it then.
+    const fhead = h('h3', 'group-title', 'Foremen'), out = [projects, fhead];
     if (!Array.isArray(d.foremen)) out.push(ctx.unread('The Board could not read the Foremen, so it shows none. It reads them again in about a minute.', d.foremenError));
     else {
       // Filtered to one project, its Foreman only (its own, or its group's).
@@ -95,7 +96,8 @@
       const mine = only && repos.includes(only) ? d.foremen.filter((f) => Array.isArray(f.projects) && f.projects.includes(only)) : d.foremen;
       const ul = h('ul', 'rows foremen');
       mine.forEach((f) => ul.append(foreman(f, ctx)));
-      out.push(mine.length ? ul : h('p', 'foot', `Nobody set up a project on ${ctx.machine}, so there is no Foreman to show.`));
+      if (mine.length) fhead.dataset.shown = '';
+      out.push(mine.length ? ul : h('p', 'foot',`Nobody set up a project on ${ctx.machine}, so there is no Foreman to show.`));
     }
     el.replaceChildren(...out);
     if (held) { const again = el.querySelector(`.project[data-project="${String(held[0]).replace(/["\\]/g, '\\$&')}"] [data-act="${held[1]}"]`); if (again) again.focus({ preventScroll: true }); }
@@ -108,6 +110,7 @@
     tab: 'rules',
     order: 2,  // after the Rules panel
     closed: true,
+    help: [['h3.group-title[data-shown]', 'afterend', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.']],  // app.js, panel()
     rows: 'all',
     rowSelector: '.projects > li, .foremen > li',
     projects: true,

@@ -85,7 +85,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
       shown[name] = [box(x).querySelector('.rules-row[data-rule="cap"] .board-value').textContent, pressed(x, 'teststep-solo'), pressed(x, 'teststeponly-off'),
         act(box(x), 'suite-local').checked, far(x) && far(x).textContent];
     }
-    if (name === 'Your yes') shown[name] = [pressed(x, 'visible-off'), pressed(x, 'standing-review-followup-on'), pressed(x, 'standing-asked-fix-off')];
+    if (name === 'What needs your yes') shown[name] = [pressed(x, 'visible-off'), pressed(x, 'standing-review-followup-on'), pressed(x, 'standing-asked-fix-off')];
   };
   const sends = await walk(w, null, look);
   assert.deepEqual(shown, {
@@ -94,7 +94,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
     Models: ['true'],
     Limits: ['4', 'true', 'true', true, 'Release suite runs on: the default, not copied. widgetshop is on another build machine.'],
     // Approve visible changes, a rule widgetshop's record lacks, shows this project's default Off, not its value in force.
-    'Your yes': ['true', 'true', 'true'],
+    'What needs your yes': ['true', 'true', 'true'],
   }, 'each step shows widgetshop\'s values (its P3, Done-when limit, Land as from its pack, Lint, Judge, cap, Test step rules and standing kinds), sample\'s default for the rule widgetshop lacks, and sample\'s own suite machine with the line that says why');
   const build = rulesArgs(sends['What to build']);
   assert.ok(['P0=on', 'P3=off', 'followups=off', 'scope:infra=off'].every((a) => build.includes(a)) && !build.includes('area:infra=off'),
@@ -111,8 +111,8 @@ test('Setup: Copy from a project on another build machine fills each step with i
   const lim = rulesArgs(sends.Limits);
   assert.ok(lim.indexOf('teststeponly=off') !== -1 && lim.indexOf('teststeponly=off') < lim.indexOf('teststep=solo'),
     `Only the Test step runs tests goes off before The Test step goes solo: ${JSON.stringify(sends.Limits)}`);
-  assert.deepEqual(args(sends['Your yes'], 'standing').sort(), [['asked-fix', 'off'], ['review-followup', 'on']], 'Next sets the standing kinds as widgetshop has them');
-  assert.ok(rulesArgs(sends['Your yes']).includes('visible=off'), `Next sets the default of the rule widgetshop lacks: ${JSON.stringify(sends['Your yes'])}`);
+  assert.deepEqual(args(sends['What needs your yes'], 'standing').sort(), [['asked-fix', 'off'], ['review-followup', 'on']], 'Next sets the standing kinds as widgetshop has them');
+  assert.ok(rulesArgs(sends['What needs your yes']).includes('visible=off'), `Next sets the default of the rule widgetshop lacks: ${JSON.stringify(sends['What needs your yes'])}`);
   assert.equal(Object.values(sends).at(-1).at(-1).action, 'onboarded', 'Finish records the setup');
 });
 
@@ -123,7 +123,7 @@ test('Setup: Copy from a project on the same build machine copies its accounts a
   const w = boot({ tab: 'belt3d' });
   deliver(w, snap('buildhost'));
   copy(w);
-  const sends = await walk(w, 'Your yes');
+  const sends = await walk(w, 'What needs your yes');
   assert.deepEqual(args(sends.Models, 'account'), [['second']], 'the account of a project on the same build machine is copied');
   assert.deepEqual(args(sends.Models, 'review-account'), [['second']], 'and its review account');
   assert.equal(Object.values(sends).some((p) => p.some((x) => x.action === 'suite-machine')), false,
@@ -144,7 +144,7 @@ test('Setup: Copy from a project: a click in a copied row keeps its other values
   const build = rulesArgs(click);
   assert.ok(build.includes('followups=off') && build.at(-1) === 'P3=on', `a click on P3 sends the copied Build values, then P3 on: ${JSON.stringify(click)}`);
   assert.ok(!build.includes('P3=off'), `the copied P3 off, the value the click replaces, is not sent before it: ${JSON.stringify(click)}`);
-  const sends = await walk(w, 'Your yes');
+  const sends = await walk(w, 'What needs your yes');
   await settle();
   const all = Object.values(sends).flat().concat(w.posts.map((p) => p.body));
   assert.deepEqual(args(all, 'suite-machine-check'), [], 'the copied Devbox is shown with no check until Release suite runs on is confirmed');

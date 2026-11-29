@@ -541,8 +541,8 @@ test('the Board and Rules: Undo pressed after another project is picked goes to 
 });
 
 // Bug: five labels sent an issue to the queue (Release, Build this, Queue again, Queue all, Build anyway) and "Build
-// this" in Declined meant "file this finding as an issue". The visible words now say Queue for every one, and File as
-// issue for the finding; none of the old words is on any tab. One case a tab, each loading only its tab's panels (the
+// this" in Declined meant "file this finding as an issue". The visible words now say Queue for every one, and "Build
+// this finding (costs a build)" for the finding (issue 1883: it names the cost); none of the old words is on any tab. One case a tab, each loading only its tab's panels (the
 // grid's buttons are the same as with every panel loaded). Each case is its own test() line, as the Test step counts
 // cases by those lines (.conveyor/test-changed.sh filecases()).
 const queueWords = (tab) => async () => {
@@ -556,8 +556,9 @@ const queueWords = (tab) => async () => {
     // means the release merges the pull request, and the lanes editor's "Release fixes" kind names a kind of card a
     // lane may run: none of them is a card joining the queue.
     const words = Array.from(w.document.querySelectorAll('#grid button')).filter((b) => !b.closest('#panel-release, [data-rule="pr-merge"], .lanes')).map((b) => b.textContent);
-    for (const old of ['Release', 'Build this', 'Queue again', 'Build anyway']) assert.ok(!words.some((x) => x === old || x.startsWith(`${old} `)), `${tab}: no "${old}" button: ${words.join(' | ')}`);
-    if (tab === 'overview') assert.ok(words.includes('Queue') && words.includes('File as issue') && words.includes('Queue anyway'), `${tab}: ${words.join(' | ')}`);
+    const FILE = 'Build this finding (costs a build)';
+    for (const old of ['Release', 'Build this', 'Queue again', 'Build anyway']) assert.ok(!words.some((x) => x !== FILE && (x === old || x.startsWith(`${old} `))), `${tab}: no "${old}" button: ${words.join(' | ')}`);
+    if (tab === 'overview') assert.ok(words.includes('Queue') && words.includes(FILE) && words.includes('Queue anyway'), `${tab}: ${words.join(' | ')}`);
 };
 test('every tab (overview): one word, Queue, for an issue joining the queue, and File as issue in Declined', queueWords('overview'));
 test('every tab (rules): one word, Queue, for an issue joining the queue', queueWords('rules'));

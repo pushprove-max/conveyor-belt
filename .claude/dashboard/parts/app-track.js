@@ -209,7 +209,7 @@
   // card: the card's id, so the output a step keeps shows its worktree as ./.
   const SETUP = /^(picked|worktree ready|dependencies linked|brief written|making the worktree|linking dependencies|writing the brief)$/;
   const BAR_NAME = { building: 'Build', landing: 'Land', pushed: 'Push', push: 'Push', 'push failed': 'Push', 'tests passed': 'Tests', 'tests failed': 'Tests' };
-  // What started a fix session, as its bar in "Every step" and the card's step pill name it ("Fix 3: main changed under it"): its
+  // What started a fix session, as its bar in "Show the time of every step" and the card's step pill name it ("Fix 3: main changed under it"): its
   // line's reason when it names one (a failed Done-when check on the reply, main moved, lint findings), else the step
   // before it (a NO-GO review's findings, a failed test run). The fix in progress has no line yet, so it is named only
   // where the step before it leaves one cause: failed tests; a lint line (lint findings, at either lint gate); a build,
@@ -330,7 +330,7 @@
   // A card's overall time with earlier attempts (the snapshot's earlier) says on hover that it includes them.
   function earlierTip(el, earlier) {
     const n = Array.isArray(earlier) ? earlier.length : 0;
-    if (n) tip(el, `Includes ${n === 1 ? 'the earlier attempt' : `the ${n} earlier attempts`}: "Every step" shows ${n === 1 ? 'its' : 'their'} steps`);
+    if (n) tip(el, `Includes ${n === 1 ? 'the earlier attempt' : `the ${n} earlier attempts`}: "Show the time of every step" shows ${n === 1 ? 'its' : 'their'} steps`);
     return el;
   }
   // earlier: the earlier cards of the same work (the snapshot's earlier, the first first), each above the steps as one
@@ -342,11 +342,11 @@
   // the judge found outside a card's change (filedOf); an earlier attempt's line is given its later cards' too, as a
   // card that lands from a kept patch files the findings of the review it kept, with no review of its own.
   function trackDetail(t, card, was, earlier, repoUrl, repo, filed) {
-    const det = h('details', 'track-detail'), sum = h('summary', null, 'Every step');
+    const det = h('details', 'track-detail'), sum = h('summary', null, 'Show the time of every step');
     if (typeof card === 'string') det.dataset.card = card;
     const total = h('p', 'tl-total'), ol = h('ol', 'timeline');
     // What was drawn before of this card's own steps, never of an earlier attempt's inside it. was may be the
-    // "Every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
+    // "Show the time of every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
     // attempts now, which keeps their open output boxes, and this card's steps take nothing from it.
     const mine = was && was.dataset.card === card ? was.querySelector(':scope > ol.timeline') : null;
     // The earlier attempts first and this card last: a later filing of a finding replaces an earlier one, as the
@@ -357,7 +357,7 @@
     const { bars, wait } = barsOf(t, all);
     bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups })));
     placeBars(det, total, bars, t, wait);
-    ol.setAttribute('aria-label', 'Every step, in order, on one time axis');
+    ol.setAttribute('aria-label', 'The time of every step, in order, on one time axis');
     det.append(sum, ...before, total, ol);
     det.hidden = !ol.children.length && !before.length;
     det.open = Boolean(was && was.open);
@@ -365,14 +365,14 @@
     det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed);
     return det;
   }
-  // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Every step" drawn over the one
+  // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Show the time of every step" drawn over the one
   // was had for it, with filed, the follow-ups of every attempt.
   function earlierLines(was, earlier, repoUrl, repo, filed) {
     return (Array.isArray(earlier) ? earlier : []).filter((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object').map((e) => {
       const prior = Boolean(was && was.dataset.card === e.card);
       const old = prior ? was : was ? Array.from(was.querySelectorAll(':scope > details.tl-earlier')).find((x) => x.dataset.card === e.card) : null;
       const d = trackDetail(e.track, e.card, old, null, repoUrl, repo, filed);
-      // The earlier card's "Every step" was the whole box, never this line: the line starts closed.
+      // The earlier card's "Show the time of every step" was the whole box, never this line: the line starts closed.
       if (prior) d.open = false;
       d.classList.add('tl-earlier');
       d.hidden = false;
@@ -430,7 +430,7 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The line of bar b in "Every step": its label, its lane on the time axis and what its steps say. at: the track (t),
+  // The line of bar b in "Show the time of every step": its label, its lane on the time axis and what its steps say. at: the track (t),
   // the card, the timeline drawn before (mine), the steps (all), and the repository for the findings (repoUrl, repo).
   function barItem(b, at) {
     const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar');
@@ -522,7 +522,7 @@
     const reason = b.state === 'failed' ? `: ${b.why ? b.why.split('\n')[0] : b.parts[b.parts.length - 1].name}` : '';
     b.tip.textContent = `${b.name}: ${STEP_WORD[b.state]}, ${time}${clocks}${reason}`;
   }
-  // The total line over "Every step" (total): the axis's length and ends, the time in steps when pauses make it
+  // The total line over "Show the time of every step" (total): the axis's length and ends, the time in steps when pauses make it
   // shorter (a judge's bar not added: its seconds are in its review's), and the queue's wait apart. ax: the axis's
   // bars, its start (from), whether its bars have their times (timed), whether a step runs (open), and the wait.
   function totalSaid(total, ax) {
@@ -575,11 +575,11 @@
       };
     }
   }
-  // A closed "Every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
+  // A closed "Show the time of every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
   // hidden as trackDetail's is, when it has no step and no earlier attempt to show.
   function trackShell(t, card, earlier) {
     const det = h('details', 'track-detail');
-    det.append(h('summary', null, 'Every step'));
+    det.append(h('summary', null, 'Show the time of every step'));
     if (typeof card === 'string') det.dataset.card = card;
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;

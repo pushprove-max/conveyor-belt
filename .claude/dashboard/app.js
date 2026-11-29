@@ -206,7 +206,7 @@
     const resume = name ? `Resume ${name}` : 'Resume all projects';
     if (state === 'paused' && reason) return `Paused by Conveyor for the reason shown. Fix it, then ${resume} to pick again.`;
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
-    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}. Raise or turn off "Weekly pause" in Rules to pick again.`;
+    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}. Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
     return null;
   }
@@ -597,10 +597,14 @@
   // older(live, history) (its live part with the older entries of the history laid in: withOlder())}, and part (the id
   // of the panel on the list whose part it is drawn from: one file's part shown as more than one panel, such as the
   // Rules tab's; default its own id), and widths (the sizes it can take, its size among them; default every size:
-  // the head's width control offers only these, and a kept layout's other width is read as its default: tidy()).
+  // the head's width control offers only these, and a kept layout's other width is read as its default: tidy()), and
+  // help (its help lines, each [selector, 'afterend' or 'beforeend', text]: '.panel-head' is its head, any other
+  // selector the first match in its body; drawn only while it shows its data: helpLines() in parts/app-feed.js).
   function panel(mod) {
     const need = ['render', 'empty', 'error', 'isEmpty'];
     if (!mod || typeof mod.id !== 'string' || typeof mod.title !== 'string' || !need.every((k) => typeof mod[k] === 'function')) throw new Error('a panel needs id, title, render, empty, error and isEmpty');
+    const helpOk = (x) => Array.isArray(x) && x.length === 3 && typeof x[0] === 'string' && x[0] !== '' && ['afterend', 'beforeend'].includes(x[1]) && typeof x[2] === 'string' && x[2] !== '';
+    if (mod.help !== undefined && !(Array.isArray(mod.help) && mod.help.every(helpOk))) throw new Error(`panel ${mod.id}: help is a list of [selector, 'afterend' or 'beforeend', text]`);
     modules.set(mod.id, Object.assign({}, mod, {
       part: typeof mod.part === 'string' && mod.part ? mod.part : mod.id,
       size: SIZES.includes(mod.size) ? mod.size : 'small',

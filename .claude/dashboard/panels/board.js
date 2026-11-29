@@ -66,7 +66,7 @@
     running: ['Running', 'ok'], paused: ['Paused', 'warn'], 'paused by guard': ['Paused by guard', 'warn'],
     stopped: ['Stopped', 'bad'], 'control record unreadable': ['Settings not read', 'bad'],
   };
-  const COLS = [['held', 'Held'], ['queue', 'Queue']];
+  const COLS = [['held', 'Held (not built)'], ['queue', 'Queue (builds next)']];
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group.
   // approve: it waits for the owner's yes before its build, answered in Needs you.
@@ -339,7 +339,7 @@
     const state = h('div', 'board-state');
     state.dataset.state = st || '';
     const chip = S.ctx.chip(word, tone);
-    state.append(h('span', 'board-label', 'Conveyor'), chip);
+    state.append(h('span', 'board-label', 'This project'), chip);
     if (d.loop === false) state.append(S.ctx.chip('Not running on the build machine', 'quiet'));
     // The commit the running loop started on, so a loop left on old code is seen: on the state's hover and tap, never
     // as a code on the bar.
@@ -380,15 +380,15 @@
     lim.dataset.figure = 'limit';
     const meter = h('span', 'board-meter');
     meter.setAttribute('role', 'img');
-    meter.setAttribute('aria-label', `${pct === null ? 'Weekly limit not read' : `${Math.round(pct)} percent of the weekly limit used`}${guard === null ? ', no guard' : `, Conveyor pauses when the weekly limit reaches ${guard} percent`}`);
+    meter.setAttribute('aria-label', `${pct === null ? 'Weekly limit not read' : `${Math.round(pct)} percent of the weekly limit used`}${guard === null ? ', no automatic pause set' :`, Conveyor pauses when the weekly limit reaches ${guard} percent`}`);
     const track = h('span', 'meter'), fill = h('span', 'meter-fill');
     fill.style.transform = `scaleX(${pct === null ? 0 : Math.max(0, Math.min(100, pct)) / 100})`;
     track.append(fill);
     meter.append(track);
     if (pct !== null && guard !== null && pct >= guard) meter.classList.add('over');
     if (guard !== null) { const mark = h('span', 'board-guard'); mark.style.left = `${guard}%`; meter.append(mark); }
-    lim.append(h('span', 'board-label', 'Weekly limit'), meter, h('span', 'board-value', pct === null ? 'not read' : `${Math.round(pct * 10) / 10}%`));
-    if (guard === null) lim.append(h('span', 'board-from', 'no guard'));
+    lim.append(h('span', 'board-label', 'Weekly Claude limit used'), meter, h('span', 'board-value', pct === null ? 'not read' : `${Math.round(pct * 10) / 10}%`));
+    if (guard === null) lim.append(h('span', 'board-from', 'no automatic pause set'));
     else if (d.guard && d.guard.missing) lim.append(h('span', 'board-from', 'no reading on the build machine: nothing pauses for the limit'));
     el.append(lim);
     return el;
@@ -507,16 +507,17 @@
     };
     return cx(PART).more('held', shown, paint, PAGE);
   }
-  // "What these mean", under the Held heading: the four reasons an issue is not being built, each with where it is changed.
+  // "Why an issue is held, and how to free it", under the Held heading: the four reasons an issue is not being built,
+  // each with where it is changed, then its help line: the rules that skip issues.
   function meanings() {
     const h = S.ctx.h, det = h('details', 'board-meanings'), dl = h('dl', null);
-    det.append(h('summary', null, 'What these mean'));
+    det.append(h('summary', null, 'Why an issue is held, and how to free it'));
     const item = (term, ...said) => { const dd = h('dd', null); dd.append(...said); dl.append(h('dt', null, term), dd); };
     item('Held by you', 'You held it. Release it here: Queue on the card, or drag it to Queue.');
     item('Held by a label', 'A label on the issue holds it. Remove the label here: "Remove the label and queue it" on the card.');
     item('Skipped by a rule', 'A rule skips it. Change the rule in ', rulesLink(), '.');
     item('Waiting on #N', 'It waits for that card. Conveyor picks it when that card closes. Follow the link to see that card.');
-    det.append(dl);
+    det.append(dl, h('p', 'board-from help-line', 'Rules that skip issues: Build issues and Never build, on the Rules page.'));
     return det;
   }
   function column(key, title) {
@@ -582,6 +583,9 @@
   const lock = (root) => { if (S.busy) root.querySelectorAll('.bcard button, .board-pin button').forEach((b) => { b.disabled = true; }); };
   // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
   const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
+  // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),
+  // pushTest()), as this file draws its bodies again by itself.
+  const HELP = { [PUSH]: [['.panel-head', 'afterend', 'Push landed runs the full test suite on main. If it passes, it pushes the landed cards.']] };
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at). A draw from
   // render (rendered) does not work the lengths out: the page runs arrange() after it draws a part, which cuts every
   // panel once; relength() here would measure each panel's rows a second time.
@@ -746,6 +750,7 @@
     part: PART,
     rows: 'all',     // its own columns; a long Held group starts closed
     rowSelector: '.bcard',
+    help: HELP[id],
     // The Overview says when the loop is paused, or the guard has paused it: the pause is in Pause and stop, which
     // counts it, once.
     attention: id === LOOP ? (d) => (d.state === 'paused' || d.state === 'paused by guard' ? 1 : 0) : undefined,

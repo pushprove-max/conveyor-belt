@@ -289,12 +289,12 @@ test('Health: the Data row that turns stale on a tick leaves "checks fine" and l
   deliver(w, data);
   es.readyState = 1; es.emit('open');
   es.emit('panel', { id: 'health', part: clone(data.panels.health), updatedAt: iso(T0) });
-  assert.ok(panel(w, 'health').querySelector('details.checks-fine dt[data-check="Data"]'), 'Live is fine');
+  assert.ok(panel(w, 'health').querySelector('details.checks-fine dt[data-check="Age of the data on this page"]'), 'Live is fine');
   tick(w, 91000); // past health.js STREAM_EXPIRE_MS (90 s)
-  assert.deepEqual(failingRows(w), ['Data']);
-  assert.match(dd(w, 'Data').textContent, /91 s old.*the live feed stopped.*Next: Reload the page.*press Restart the Board's feed, below\./);
+  assert.deepEqual(failingRows(w), ['Age of the data on this page']);
+  assert.match(dd(w, 'Age of the data on this page').textContent, /91 s old.*the live feed stopped.*Next: Reload the page.*press Restart the Board's feed, below\./);
   // Issue 115: the restart its next step names is in the row, also once the tick has drawn the row again.
-  assert.equal(dd(w, 'Data').querySelector('[data-act="restart"]')?.textContent, 'Restart the Board\'s feed');
+  assert.equal(dd(w, 'Age of the data on this page').querySelector('[data-act="restart"]')?.textContent, 'Restart the Board\'s feed');
 });
 
 // Issue 407 (UX3). Bug: three words for the same wait ("the next snapshot", "the next reading", "within a minute");
@@ -662,12 +662,12 @@ test('Health: a kept snapshot turns into a warning with its age on the tick it i
   const data = full();
   data.panels.health.data.records[0].snapshotAt = iso(T0 - 30000);
   deliver(w, data);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot"]'), null, 'no row for a snapshot 30 s old');
+  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot (state record of Conveyor)"]'), null, 'no row for a snapshot 30 s old');
   tick(w, 25000);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot"]'), null, 'still no row at 55 s');
+  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot (state record of Conveyor)"]'), null, 'still no row at 55 s');
   tick(w, 35000);
-  assert.ok(failingRows(w).includes('Snapshot'), 'the snapshot now 90 s old is a failing row');
-  const row = dd(w, 'Snapshot');
+  assert.ok(failingRows(w).includes('Snapshot (state record of Conveyor)'), 'the snapshot now 90 s old is a failing row');
+  const row = dd(w, 'Snapshot (state record of Conveyor)');
   assert.match(row.textContent, /^Old.*made.*1 min.*ago/);
   assert.match(row.querySelector('.check-next').textContent, /^Next: .*conveyor\.sh snapshot --fresh/);
 });

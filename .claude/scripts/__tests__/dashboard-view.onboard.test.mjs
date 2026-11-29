@@ -48,7 +48,7 @@ test('Setup: a project with no onboarded opens the modal; Later closes it for th
   const dlg = box(w).querySelector('[role="dialog"]');
   assert.equal(dlg.getAttribute('aria-modal'), 'true');
   assert.equal(box(w).querySelector('.onboard-title').textContent, 'Set up Conveyor for example/sample-project');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. Your yes']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. What needs your yes']);
   assert.equal(step(w), '1. What to build');
   assert.deepEqual(asked(w), ['build', 'never']);
   assert.equal(count(w), '0 of 16 rules set');
@@ -221,7 +221,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
     }
     if (i < 4) { assert.equal(nextB(w).textContent, 'Next'); nextB(w).click(); }
   }
-  assert.equal(step(w), '5. Your yes');
+  assert.equal(step(w), '5. What needs your yes');
   assert.equal(count(w), '16 of 16 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
   const on = { at: '2026-11-09T17:00:00.000Z', rules: ALL };
@@ -287,7 +287,7 @@ test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, 
   review(w);
   assert.ok(shown(w));
   assert.match(box(w).querySelector('.onboard-title').textContent, /^New rules for /);
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What needs your yes']);
   assert.deepEqual(asked(w), ['visible']);
   assert.equal(count(w), '0 of 1 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
@@ -305,7 +305,7 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   deliver(w, d);
   review(w);
   assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What needs your yes']);
   assert.deepEqual(asked(w), ['flakyheld']);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
 });

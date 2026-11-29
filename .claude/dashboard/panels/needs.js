@@ -173,7 +173,7 @@ const itemsOf = (d) => Object.fromEntries([...kindsOf(d).map(({ kind }) => [kind
 window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
-  size: 'wide',
+  size: 'wide', help: [['.behind', 'afterend', 'This list can be older than the belt. The Health panel shows the age of the data.']],  // app.js, panel(): under ctx.behind's lines
   tab: 'overview', order: 2,
   projects: true,
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.

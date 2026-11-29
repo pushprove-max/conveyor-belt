@@ -156,6 +156,9 @@
     el.append(landedCtl(un, f, off), fullCtl(f, off));
     const merge = mergeCtl();
     if (merge) el.append(merge);
+    // One help line, under the first reason a button cannot work (none while each one can).
+    const why = el.querySelector('.board-push-why');
+    if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', 'With the rule Push on landing On (Rules page), Conveyor pushes each card by itself.'));
     return el;
   }
   const cannot = (text) => S.ctx.h('span', 'board-from board-push-why', `Cannot work now: ${text}.`);
@@ -211,7 +214,7 @@
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
     box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`),
-      guarded('merge-pr', 'final', 'Merge', `Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
+      guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
         'Merge the open pull request now, with a merge commit', () => send('merge-pr', [])));
     const m = pr.merge && typeof pr.merge === 'object' ? pr.merge : null;
     if (m && m.result === 'refused') box.append(h('span', 'board-from board-push-why', `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`));

@@ -66,6 +66,7 @@
   window.DASH_APP.panel({
     id: 'lanes',
     title: 'Lanes',
+    help: [['.panel-head', 'afterend', 'A lane is a worktree of the project for work outside the belt.']],  // app.js, panel()
     size: 'small',
     tab: 'overview',
     order: 5,

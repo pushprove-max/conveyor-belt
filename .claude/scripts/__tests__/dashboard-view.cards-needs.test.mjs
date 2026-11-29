@@ -263,7 +263,7 @@ test('Declined: the findings newest first with who and why; "File as issue", con
     [['Why the owner declined it', 'not worth a card'], ['Why the judge declined it', 'its proof needs a stub built to misbehave']], 'who declined it, then why');
   assert.match(rows()[0].textContent, /declined by the owner/);
   const b = rows()[1].querySelector('button[data-act="build"]');
-  assert.equal(b.textContent, 'File as issue', 'it says what it does: it files an issue, it builds nothing now');
+  assert.equal(b.textContent, 'Build this finding (costs a build)', 'it says what it does: the finding is built, and that costs a build');
   b.click();
   await settle();
   assert.equal(w.posts.length, 0, 'the first click only asks');

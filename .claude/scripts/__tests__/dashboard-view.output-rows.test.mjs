@@ -47,7 +47,7 @@ test('Health: a one-line git error is a plain sentence, the raw line under a clo
   const host = dd(w, 'Host accounts');
   assert.equal(host.querySelector(':scope > .detail').textContent, 'Could not read the host file.');
   assert.equal(host.querySelector(':scope > details.output .output-fails'), null, 'the only line is not said twice as a failure');
-  const feed = dd(w, 'Data');
+  const feed = dd(w, 'Age of the data on this page');
   assert.equal(feed.querySelector(':scope > .detail').textContent, 'The snapshot of buildhost failed.');
   assert.equal(feed.querySelector(':scope > details.output > summary').textContent, 'Raw error');
   assert.equal(feed.querySelector(':scope > details.output pre.output-text').textContent, 'the snapshot of buildhost failed: jq: parse error');

@@ -568,25 +568,25 @@ test('health says how old what the page shows is: Live, or the seconds since the
   es.readyState = 0; es.emit('error'); // the feed does not open: the page is drawn from data.js
   deliver(w, data);
   const text = () => panel(w, 'health').textContent;
-  assert.match(text(), /Data.*12 s old.*buildhost: no line in 30 s/, 'a stream that is down: its age and why');
+  assert.match(text(), /Age of the data on this page.*12 s old.*buildhost: no line in 30 s/, 'a stream that is down: its age and why');
   assert.ok(panel(w, 'health').querySelector('dd .chip-warn'), 'stale is a warning');
   tick(w, 5000);
-  assert.match(text(), /Data.*17 s old/, 'the age counts each second, with no new data');
+  assert.match(text(), /Age of the data on this page.*17 s old/, 'the age counts each second, with no new data');
   tick(w, 120000);
-  assert.match(text(), /Data.*2 min old/, 'past two minutes it is minutes');
+  assert.match(text(), /Age of the data on this page.*2 min old/, 'past two minutes it is minutes');
   // The stream is up again and this page's feed is open: Live.
   es.readyState = 1; es.emit('open');
   const up = clone(data.panels.health);
   up.data.stream = { live: true, heardAt: iso(w.clock), since: null, error: null, writtenAt: iso(w.clock) };
   es.emit('panel', { id: 'health', part: up, updatedAt: iso(w.clock) });
-  assert.match(text(), /Data.*Live.*each change as it happens/);
+  assert.match(text(), /Age of the data on this page.*Live.*each change as it happens/);
   assert.doesNotMatch(text(), /s old/);
   assert.equal(w.document.getElementById('status').textContent, 'Live');
   bannerAsGuideSays(w);
   // This page's own feed drops: the host's stream is still live, but what the page shows is as old as data.js.
   es.readyState = 0; es.emit('error');
   tick(w, 3000);
-  assert.match(text(), /Data.*3 s old.*this page asks the build machine for news every 15 s/);
+  assert.match(text(), /Age of the data on this page.*3 s old.*this page asks the build machine for news every 15 s/);
 });
 
 test('health stops saying Live when the live feed stops writing, with no new data to say so', () => {
@@ -599,19 +599,19 @@ test('health stops saying Live when the live feed stops writing, with no new dat
   es.readyState = 1; es.emit('open');
   es.emit('panel', { id: 'health', part: clone(data.panels.health), updatedAt: iso(T0) });
   const text = () => panel(w, 'health').textContent;
-  assert.match(text(), /Data.*Live/);
+  assert.match(text(), /Age of the data on this page.*Live/);
   // A quiet feed builds data.js again only every 45 s (dashboard_stream.py KEEP), so its writtenAt can be about 60 s
   // old: still live then. Bug caught: a 30 s window called a quiet live feed stopped between those builds.
   tick(w, 89000);
-  assert.match(text(), /Data.*Live/, 'within the feed\'s rewrite window it is still live');
+  assert.match(text(), /Age of the data on this page.*Live/, 'within the feed\'s rewrite window it is still live');
   tick(w, 2000);
   assert.doesNotMatch(text(), /Live/);
-  assert.match(text(), /Data.*91 s old.*the live feed stopped/, 'its age counts from when the host was last heard');
+  assert.match(text(), /Age of the data on this page.*91 s old.*the live feed stopped/, 'its age counts from when the host was last heard');
   // A live stream that names no write time is not taken as live.
   const old = clone(data.panels.health);
   old.data.stream = { live: true, heardAt: iso(w.clock), since: null, error: null };
   es.emit('panel', { id: 'health', part: old, updatedAt: iso(w.clock) });
-  assert.match(text(), /Data.*0 s old.*the live feed stopped/);
+  assert.match(text(), /Age of the data on this page.*0 s old.*the live feed stopped/);
 });
 
 test('the live feed: a change to a panel of the other tab is kept and drawn when that tab opens; its count on the tab moves at the next frame', () => {
@@ -651,5 +651,5 @@ test('the seconds since a running step\'s last output count each second', () => 
 test('health has no age line for a reading that names no stream', () => {
   const w = boot({ list: ['health'] });
   deliver(w, full());
-  assert.doesNotMatch(panel(w, 'health').textContent, /Data|s old|Live/);
+  assert.doesNotMatch(panel(w, 'health').textContent, /Age of the data on this page|s old|Live/);
 });

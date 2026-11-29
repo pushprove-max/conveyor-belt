@@ -66,7 +66,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Pick settings', healsdays: 'Self-heals expiry days', docsweeps: 'Automatic docs sweeps', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', docsweeps: 'Automatic docs sweeps', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
   // The five switches of Cards with no GitHub issue (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -163,7 +163,7 @@
     r.rules = r.rules && typeof r.rules === 'object' ? r.rules : {};
     a.forEach((x) => {
       const [key, o] = String(x).split('=');
-      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Pick settings keep their word: off, shadow or on
+      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Settings by card group keep their word: off, shadow or on
       if (key === 'healsdays') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen
       if (key === 'cardusd' || key === 'issueusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
@@ -438,7 +438,8 @@
   // The four limits of Split large issues (the pack's split.doneWhen, split.files, split.areas and split.chars, as
   // splitShown has them: {n, from, default}), a row each under its switch, whatever the rule's setting: with the rule On
   // or Shadow, an issue that reaches one goes to the Judge (Off checks no issue: splitcheck(), lib/slices.sh). Each
-  // label starts with the rule's name, so a search for Split large issues finds the four rows too (index()). The limit in force is pressed, and the row says whether the pack sets it or the default counts;
+  // label but the first starts with the rule's name, and the first is "Split an issue at this many Done-when items"; each
+  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the four rows too (index()). The limit in force is pressed, and the row says whether the pack sets it or the default counts;
   // a limit the pack sets has Use default. A click sends `split-limits <limit>=<n>` (Use default: <limit>=default), its
   // Undo the value it replaced. A snapshot with no packSplit (an older engine) shows none.
   const SPLIT_LIMITS = [['doneWhen', 'Done-when items', 'Done-when items', [2, 3, 4, 5, 6, 8]], ['files', 'Files named', 'file paths', [3, 4, 6, 8, 10, 15]],
@@ -449,13 +450,15 @@
     SPLIT_LIMITS.forEach(([k, name, what, ns]) => {
       const x = ps[k] && typeof ps[k] === 'object' ? ps[k] : null, n = x && num(x.n), dflt = !!x && x.from === 'default';
       if (!x || (n === null && !dflt)) return;
-      const was = dflt ? `${k}=default` : `${k}=${n}`, label = `Split large issues: ${name}`;
+      const was = dflt ? `${k}=default` : `${k}=${n}`, label = k === 'doneWhen' ? 'Split an issue at this many Done-when items' : `Split large issues: ${name}`;
       const to = (v) => () => { if (v !== was) send('split-limits', [v], null, ['split-limits', [was]]); };
-      el.append(row(`split-${k.toLowerCase()}`, label, `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`,
+      const line = row(`split-${k.toLowerCase()}`, label, `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`,
         seg(label, ...(n === null || ns.includes(n) ? ns : ns.concat([n]).sort((a, b) => a - b))
           .map((m) => choice(String(m), `split-${k}-${m}`, `${label}: ${m}`, n === m, to(`${k}=${m}`)))),
-        h('span', 'board-from', dflt ? 'default' : 'set in the pack'),
-        dflt ? null : button('Use default', 'btn-quiet', `split-${k}-default`, `${label}: use the default`, to(`${k}=default`))));
+        h('span', 'board-from', dflt ? 'default' : 'set in the project files (.conveyor)'),
+        dflt ? null : button('Use default', 'btn-quiet', `split-${k}-default`, `${label}: use the default`, to(`${k}=default`)));
+      line.dataset.find = 'Split large issues';
+      el.append(line);
     });
   }
   window.DASH_APP.part('rules-moves', function (shared) {

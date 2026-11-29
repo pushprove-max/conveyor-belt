@@ -291,7 +291,7 @@ test("Board: a card shows the seats it runs on, a row each, and the Judge's reas
   const shadow = card('landed', 10);
   assert.deepEqual(Array.from(shadow.querySelectorAll('.board-seat'), (r) => parts(r)[2]), ["project's", "project's", "project's"], 'a Shadow pick is not the seats the card runs on');
   const lines = (el, k) => Array.from(el.querySelectorAll(`.board-seat[data-seat="${k}"] .why-block .why-line`), (l) => l.textContent);
-  assert.deepEqual(lines(shadow, 'builder'), ['The Judge chose claude-opus-5-5 · high; the card does not run on it, as the rule Pick settings is in Shadow.', 'A wide change.'],
+  assert.deepEqual(lines(shadow, 'builder'), ['The Judge chose claude-opus-5-5 · high; the card does not run on it, as the rule Settings by card group is in Shadow.', 'A wide change.'],
     "a Shadow card keeps the Judge's reason, and says the card does not run on its seat");
   assert.deepEqual(lines(shadow, 'judge').slice(-1), ['Clamped: low is not one of the efforts the judge may take on claude-sonnet-5-5 (medium, high): claude-sonnet-5-5 at medium']);
   const trial = card('landed', 11);

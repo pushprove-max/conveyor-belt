@@ -271,8 +271,15 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .tip-pop { position: absolute; z-index: 30; max-width: min(320px, calc(100vw - 16px)); padding: var(--sp-2) var(--sp-3);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow);
   font-size: var(--fs-sm); font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
-/* What a control does, printed under it at phone width only (the @media rule for phones shows it). */
-.phone-note { display: none; }
+/* What a control does, printed under it at each width (issue 1883: no hover text shows on a phone, and the words help
+   on a wider window too). The class keeps its name. */
+.phone-note { display: block; flex: 1 0 100%; font-size: var(--fs-sm); color: var(--muted); }
+/* A help line (p.board-from.help-line): one line that says what the part above it means. It wraps and is never cut;
+   at most 80 characters wide on a desktop or a tablet, the panel's width on a phone (the @media rule for phones). */
+.help-line { max-width: 80ch; margin: var(--sp-1) 0; white-space: normal; overflow-wrap: anywhere; }
+/* A line under the head of a panel that is collapsed to its heading folds with its body. */
+.panel > .help-line { margin: var(--sp-2) var(--sp-4) 0; }
+.panel[data-collapsed="true"] > .help-line { display: none; }
 
 /* ---- the tabs: Overview and Control, under the head ---- */
 .tabs { padding: var(--sp-2) var(--sp-5) 0; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -1588,7 +1595,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .panel, .panel[data-size="wide"], .panel[data-size="full"] { grid-column: 1 / -1; }
   .drag { display: none; }
   .step-time { display: none; }
-  .phone-note { display: block; flex: 1 0 100%; font-size: var(--fs-sm); color: var(--muted); }
+  .help-line { max-width: none; }
   /* The setup (onboard) fills the screen, one column a rule. */
   .onboard-back { padding: 0; align-items: stretch; }
   .onboard { max-height: 100vh; border-radius: 0; padding: var(--sp-4); }

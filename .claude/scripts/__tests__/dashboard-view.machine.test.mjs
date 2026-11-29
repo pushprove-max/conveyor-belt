@@ -53,13 +53,13 @@ test('the machine: one machine head on every tab, with its state, the slots both
     tabBtn(w, t).click();
     assert.equal(w.document.querySelectorAll('.machine').length, 1, `one machine head on ${t}`);
     assert.equal(head(w).hidden, false, `shown on ${t}`);
-    assert.match(said(head(w)), /Build machine buildhost.*Running.*7 of 10 cards at once.*\$6\.50 today, every project/, `the machine's figures on ${t}`);
+    assert.match(said(head(w)), /Build machine buildhost.*Running.*7 of 10 cards building now.*\$6\.50 today, every project/, `the machine's figures on ${t}`);
   }
   assert.equal(head(w).dataset.state, 'running');
   // A machine with no cap says so, never "of null"; a machine that could not be read at all shows no head.
   const none = two(); none.panels.machine.data.cap = null;
   const again = boot(); deliver(again, none);
-  assert.match(said(head(again)), /7 cards at once, no limit for the machine/);
+  assert.match(said(head(again)), /7 cards building now, no limit for the machine/);
   const bad = two(); bad.panels.machine = { error: 'buildhost did not answer', data: null };
   const down = boot(); deliver(down, bad);
   assert.equal(head(down).hidden, true);
@@ -163,7 +163,7 @@ test('the machine: the filter shows one project only on every list, each row tag
   assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-tab')), [], 'metrics shows that project\'s measurements alone');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('project'), u.get('repo')], ['widgetshop', 'widgetshop'], 'kept in the address, and the Board and Rules show that project');
-  assert.match(said(head(w)), /7 of 10 cards at once/, 'the machine head stays the whole machine\'s');
+  assert.match(said(head(w)), /7 of 10 cards building now/, 'the machine head stays the whole machine\'s');
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['widgetshop'], 'one project section');
   assert.equal(act(head(w), 'project').value, 'widgetshop', 'Show names the project the Board shows');
   // A reload, or a link, keeps the filter; every project again brings both back.
@@ -217,7 +217,7 @@ test('the machine: metrics show each project and the machine side by side: cards
   const w = boot();
   deliver(w, two());
   const rows = () => Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare tbody tr'), (tr) => Array.from(tr.children, (c) => c.textContent));
-  assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare thead th'), (c) => c.textContent), ['Project', 'Cards landed', 'Time to land (median)', 'Cost']);
+  assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-compare thead th'), (c) => c.textContent), ['Project', 'Cards landed', 'Issue opened to landed (median)', 'Cost']);
   assert.deepEqual(rows(), [['widgetshop', '3', '1 h 00 min', '—'], ['sample', '7', '1 h 58 min', '$14.00'], ['Build machine', '10', '1 h 36 min', '—']],
     'a cost that was not priced is a dash for the project and for the machine, never a sum of the priced part');
   // Bug: the comparison ignored the machine head's filter and sort. Sorted by project, its projects are in that

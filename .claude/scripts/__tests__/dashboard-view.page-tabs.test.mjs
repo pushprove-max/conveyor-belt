@@ -189,7 +189,7 @@ test('the head line shows seven tiles in order with the figures of the snapshot,
     const top = $(w, 'header.top');
     assert.deepEqual(Array.from(top.children, (c) => c.className.split(' ')[0]), ['brand', 'stats', 'top-meta', 'top-actions'], 'between the name and the Live mark');
     deliver(w, withOpen());
-    assert.deepEqual(tiles(w).map((t) => t.querySelector('.stat-label').textContent), ['Today', '7 days', 'Per landed card', 'On the belt', 'Queued', 'Landed today', 'Needs you']);
+    assert.deepEqual(tiles(w).map((t) => t.querySelector('.stat-label').textContent), ['Cost today', 'Cost, 7 days', 'Cost per landed card', 'Cards building', 'Waiting to build', 'Landed today', 'Needs you']);
     assert.deepEqual(tiles(w).map((t) => fig(w, t.dataset.stat)), ['$4.25', '$14.00', '$1.00', '2 of 3', '3 · 4 held', '2', '2']);
     // Queued links to Held and queued issues (the Queue panel is gone), On the belt to its panel.
     assert.deepEqual(tiles(w).map((t) => t.getAttribute('href')), ['cost', 'cost', 'cost', 'belt', 'board', 'landed', 'needs'].map((id) => `index.html?tab=overview#panel-${id}`));

@@ -16,11 +16,11 @@ const typeFind = (w, v) => { const f = act(rulesP(w), 'rules-find'); f.value = v
 // by its name or showed the groups with no match, so a rule could not be found or the pane stayed a long flat list.
 // Redesign B: the group Issue order is gone (the order is set in Held and queued issues, on Overview); this fails while
 // the index still lists it.
-test('Rules: the index lists five groups and no Issue order; Picking shows only its ten rules; "push" shows only the matching rules of Landing and push', () => {
+test('Rules: the index lists five groups and no Issue order; Which issues to build shows only its ten rules; "push" shows only the matching rules of Landing and push', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('.rules-index button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]),
-    [['Models', 'true'], ['Capacity', 'false'], ['Picking', 'false'], ['Landing and push', 'false'], ['Done without asking', 'false']]);
+    [['Models', 'true'], ['Limits', 'false'], ['Which issues to build', 'false'], ['Landing and push', 'false'], ['Done without asking', 'false']]);
   assert.equal(rulesP(w).querySelector('[data-rule="held"], [data-rule="order"]'), null, 'no row Held issues or Pinned issues');
   assert.deepEqual(shownSets(w), ['models'], 'no search text: the group picked alone');
   act(rulesP(w), 'rules-set-picking').click();

@@ -92,7 +92,7 @@ window.DASH_APP.panel({
     // this row, after its next step (ctx.restartButton, with what the host answered beside it); the head shows a
     // restart too only while its mark says the feed is at fault (app.js). With no stream to tell the data's age, the
     // row is the restart alone, named for it.
-    const s = d.stream, data = check(s && typeof s === 'object' ? 'Data' : 'Board\'s feed', h('span'));
+    const s = d.stream, data = check(s && typeof s === 'object' ? 'Age of the data on this page' : 'Board\'s feed', h('span'));
     data.dd.restart = ctx.restartButton();
     if (s && typeof s === 'object') dataRow(data.dd, s, ctx);
     else data.dd.append(data.dd.restart);
@@ -127,7 +127,7 @@ window.DASH_APP.panel({
       // The kept snapshot this view is read from (conveyor.sh snapshot), shown only when it is over a minute old.
       const snapAt = typeof r.snapshotAt === 'string' ? Date.parse(r.snapshotAt) : NaN;
       if (!Number.isNaN(snapAt) && Date.now() - snapAt > 60000) {
-        check(`Snapshot${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
+        check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + 60000);
       // The machine's Conveyor runs an older commit, whose check refuses this project's pack: it does not run the project.

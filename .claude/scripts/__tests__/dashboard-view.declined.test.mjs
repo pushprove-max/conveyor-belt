@@ -350,7 +350,7 @@ test('Declined: with a fake clock, "File as issue" disarms 5 s after its first c
   w.timeouts = w.timeouts.filter((t) => t.ms !== 5000);
   w.clock += 5000;
   arm[0].fn();
-  assert.equal(b.textContent, 'File as issue', '5 s later it says "File as issue" again');
+  assert.equal(b.textContent, 'Build this finding (costs a build)', '5 s later it says "Build this finding (costs a build)" again');
   assert.equal(b.getAttribute('aria-pressed'), 'false');
   b.click();
   await settle();

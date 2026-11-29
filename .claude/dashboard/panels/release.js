@@ -9,7 +9,7 @@
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the notes are on
 // main and the suite passed on main's head (a full test run that passed there counts), and for a version released
 // already; and the changes since the tag, closed until opened. Each button acts on a
-// second click. Draft notes, Run suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
+// second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
 // <version>`: release-prep alone, which, when main has no notes, writes a notes draft and starts a card that adds it
 // to main (step 1 shows that card under way, and the suite runs by itself once the card's commit is on the branch the
 // suite tests, after its push, and with Land as pr and Merge PR button or idle, its pull request's merge, and no other
@@ -18,7 +18,7 @@
 // of that version passed on main's head (step 2 and the confirm say "Uses the suite that passed"), else release-prep first
 // ("Runs the suite first"); then release makes the tag and the GitHub release. Beside release-prep's red result on main's
 // head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Each button that starts the
-// suite (Run suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
+// suite (Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
 // its second click and before it sends, whether the suite runs its test files one by one or in parallel, and sends the
 // choice, `--serial` or `--parallel`, then, last, `--machine local` when the control record's suiteMachine (the record's
 // part of that name) names a devbox or an ssh box and the owner chose This machine in the question "On which machine?"
@@ -610,7 +610,7 @@
     const [label, ask, title, what] = s.moved ? ['Run again on the new main', 'Click again to run the suite on the new main',
       'Run the whole suite on main\'s head. It releases nothing.', 'The suite runs again on the new main.']
       : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of docs/releases/${v}.md and starts a card that adds it to main. The suite runs when the card's commit is on the branch the suite tests and no other card is open. A draft that breaks the notes style stops for you to edit.`, 'The notes draft is being written.']
-      : [s.passed || s.notStarted ? 'Run suite again' : 'Run suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
+      : [s.passed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
     const btn = h('button', 'btn', label);
     btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
     btn.disabled = s.going || !VERSION.test(v);
@@ -677,6 +677,7 @@
   window.DASH_APP.panel({
     id: 'release',
     title: 'Release',
+    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite pass on the newest commit of main.']],  // app.js, panel()
     size: 'small',
     tab: 'overview',
     order: 12,

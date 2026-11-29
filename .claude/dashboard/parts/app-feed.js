@@ -32,6 +32,7 @@
     if (p.json === json && !older) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
+        helpLines(p, p.state);  // same() can draw the body again, and take a line in it out
       }
       return true;
     }
@@ -73,11 +74,32 @@
     p.el.dataset.renders = String(p.renders);
     const fault = partFault(part);
     if (keptThrough(p, fault.state, fault.raw)) return;
+    helpLines(p, null);
     const state = drawBody(p, part, fault);
+    helpLines(p, state);
     retitle(p.body);
     p.state = state;
     p.el.dataset.state = state;
     if (p.mod.id !== 'health') faultsChanged();
+  }
+  // The help lines of panel p (its mod's help: app.js, panel()): each old one taken out, so the body is drawn as it was
+  // without them and a second draw adds none twice; then, only in the state 'ready', each line at its place. A line's
+  // place is the panel's head, or the first element of the body its selector finds: a part that is not drawn has no
+  // line, and an empty, error or project-choice state has none. Lines at one place keep the order of the list. A help
+  // line a panel draws itself (no data-help) is its own.
+  function helpLines(p, state) {
+    Array.from(p.el.querySelectorAll('.help-line[data-help]')).forEach((x) => x.remove());
+    if (state !== 'ready' || !p.mod.help) return;
+    const last = new Map();
+    p.mod.help.forEach(([sel, where, text]) => {
+      const at = sel === '.panel-head' ? p.el.querySelector('.panel-head') : p.body.querySelector(`${sel}:not(.help-line)`);
+      if (!at) return;
+      const line = h('p', 'board-from help-line', text), key = `${sel}|${where}`;
+      line.dataset.help = 'panel';
+      if (where === 'afterend' && last.has(key)) last.get(key).insertAdjacentElement('afterend', line);
+      else at.insertAdjacentElement(where, line);
+      last.set(key, line);
+    });
   }
   // The project choice of panel p, built once for each pickKey (see drawBody); the panel's state is then 'empty'.
   function drawPick(p, pick) {

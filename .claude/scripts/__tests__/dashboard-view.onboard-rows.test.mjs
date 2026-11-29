@@ -159,7 +159,7 @@ test('Setup: Next on Limits does not cut a lane with kinds past the default cap'
   assert.match(step(w), /Limits/, 'onboard-next with cap 8 and Card 8 at Test fixes stays on Limits');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next with cap 8 and Card 8 at Test fixes does not set Lanes');
   assert.equal(box(w).querySelector('.rules-note').textContent,
-    'Lanes: the default of Cards at once, 6, cuts the kinds of Card 8. Click keep as shown on Lanes first.',
+    'Lanes: the default of Cards at once, 6, cuts the kinds of Card 8. Click Keep this value on Lanes first.',
     'onboard-next with cap 8 and Card 8 at Test fixes names Keep as shown on Lanes as the only way on');
   act(box(w), 'onboard-keep-lanes').click();
   const nexts = await clickNext(w);
@@ -191,7 +191,7 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   add.value = add.options[1].value; add.dispatchEvent(new w.Event('change', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-pick').click()), [], 'onboard-keep-pick with a model added sends nothing');
   assert.equal(rowOf(w, 'pick').dataset.set, 'false', 'onboard-keep-pick with a model added does not set Pick settings');
-  assert.match(note(), /Pick settings: save or cancel the change on screen first/);
+  assert.match(note(), /Settings by card group: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with a model added sends nothing');
   assert.equal(step(w), '1. What to build', 'onboard-next with a model added stays on the step');
   act(box(w), 'pick-cancel').click();

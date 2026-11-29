@@ -16,7 +16,7 @@ test('the Board: Held and Queue only, with their cards, each one empty, and the 
   assert.ok(b.building.length && b.review.length && b.waiting.length && b.blocked.length && b.landed.length, 'the snapshot has a card in each state');
   deliver(w, data);
   assert.deepEqual(Array.from(board(w).querySelectorAll('.board-col'), (x) => x.dataset.col), ['held', 'queue'], 'the columns Held and Queue');
-  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-head'), (x) => x.firstChild.textContent), ['Held', 'Queue']);
+  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-head'), (x) => x.firstChild.textContent), ['Held (not built)', 'Queue (builds next)']);
   for (const k of ['building', 'review', 'needs', 'landed']) assert.equal(column(w, k), null, `no column ${k}`);
   // The rule-skipped #23 is not queued: it is in Held, with its rule.
   assert.deepEqual(['held', 'queue'].map((k) => inCol(w, k)), [[76, 23], [20, 21, 22]]);
@@ -383,7 +383,7 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit, 
   const guarded = full(T0 + 60000);
   Object.assign(guarded.panels.board.data, { state: 'paused by guard', limit: { pct: 92, from: 'loop' }, control: { ...CONTROL, guard: null, cap: 5 }, cap: 5 });
   next(w, guarded);
-  assert.ok(loopP(w).textContent.includes('Paused by guard') && loopP(w).textContent.includes('no guard'));
+  assert.ok(loopP(w).textContent.includes('Paused by guard') && loopP(w).textContent.includes('no automatic pause set'));
   assert.equal(loopP(w).querySelector('.board-guard'), null);
   assert.equal(loopP(w).querySelector('[data-figure="limit"] .board-value').textContent, '92%');
   for (const a of SETTINGS) assert.equal(onTab(a), null, `with no guard set either, the Control tab draws no ${a}`);

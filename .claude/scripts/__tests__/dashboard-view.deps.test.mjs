@@ -95,7 +95,7 @@ test('Rules: the dependency guard is On or Off, and drawn disabled for an engine
   const w = boot({ tab: 'rules' });
   deliver(w, waiting());
   const row = ruled(w).querySelector('[data-rule="dep-guard"]');
-  assert.match(row.textContent, /Dependency guard/);
+  assert.match(row.textContent, /Wait for the issues it depends on/);
   assert.deepEqual(['dep-guard-on', 'dep-guard-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'On, the default');
   assert.doesNotMatch(row.textContent, /needs a newer Conveyor/);
   w.reply = record({ depGuard: false });

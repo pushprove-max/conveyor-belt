@@ -48,7 +48,7 @@ test('D1: one card, for the project that releases with Conveyor: No release yet,
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'todo');
   assert.equal(chip(w), 'Suite not run');
   assert.equal(card(w).querySelector('[data-field="version"]').value, '1.0.0');
-  assert.equal(act(card(w), 'release-prep').textContent, 'Run suite');
+  assert.equal(act(card(w), 'release-prep').textContent, 'Run the full test suite');
   assert.equal(act(card(w), 'release-stop'), null, 'Stop is hidden when no run is under way or waiting');
   // Bug (#413): with no suite run the panel showed Run suite alone, and Release was hidden, so the owner could not see
   // how to release or what it waits for.
@@ -185,7 +185,7 @@ test('D2: Release offers Small, Wide and Full, starts Small, and at Small shows 
   assert.equal(rel(w).dataset.size, 'small', 'a new layout starts Small');
   assert.equal(size.value, 'small');
   assert.deepEqual(Array.from(card(w).querySelectorAll('.release-steps > [data-step]'), (s) => s.dataset.step), ['release-notes', 'full-suite', 'release']);
-  assert.equal(act(card(w), 'release-prep').textContent, 'Run suite');
+  assert.equal(act(card(w), 'release-prep').textContent, 'Run the full test suite');
   assert.deepEqual(await sent(w, () => { act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click(); act(card(w), 'mode-parallel').click(); }),
     [{ action: 'release-run', args: ['prep', '1.0.0', '--parallel'], repo: 'plugin' }], 'the button works at Small');
   // jsdom lays nothing out: the rule that puts each step's chip above its line, and the field above its button, is read.

@@ -4,7 +4,7 @@
 // controls) is open to a phone, which shows no hover text.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, tick, key, full, trackOf, tile, tabBtn, STORE, $, css, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, next, tick, key, full, trackOf, tile, tabBtn, STORE, $, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const tipEl = (w) => w.document.getElementById('tip');
@@ -149,16 +149,14 @@ test('a head tile\'s mark opens its words on a tap and does not follow the tile\
 });
 
 // Bug (UX24): what Pause after current and Stop now do, and what pausing the machine does, was only in hover text. At
-// phone width it is printed under the controls; wider, the hover text stays and nothing is printed.
-test('the loop\'s controls print what they do under them at phone width only', () => {
+// It is printed under the controls, at each width since issue 1883 (that it shows at desktop width is in
+// dashboard-view.words-b.test.mjs).
+test('the loop\'s controls print what they do under them', () => {
   const w = boot();
   deliver(w, full());
   const note = panel(w, 'board-loop').querySelector('.board-bar .phone-note');
   assert.equal(note.textContent, 'Pause after current: the cards in progress finish, and Conveyor picks nothing new. Stop now: the cards in progress end and go back to the queue.');
   assert.match(w.document.querySelector('#machine-head .phone-note').textContent, /^No project starts a new card; cards running finish/);
-  assert.match(css, /\n\.phone-note \{ display: none; \}/, 'hidden by default');
-  const phone = /@media \(max-width: 700px\) \{([\s\S]*?)\n\}/.exec(css)[1];
-  assert.match(phone, /\.phone-note \{ display: block;/, 'shown at phone width');
 });
 
 // Bug (#15): stopped, the note said "Start: Conveyor picks again", a button the bar does not have (it is "Resume

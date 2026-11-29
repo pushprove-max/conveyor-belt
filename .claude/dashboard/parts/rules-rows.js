@@ -312,13 +312,13 @@
   }
   function rulesGuard(el, d, c) {
     const h = S.ctx.h;
-    // Weekly pause: Off and three percents (and the one set, when it is another), beside the use now.
+    // Pause at the weekly Claude limit: Off and three percents (and the one set, when it is another), beside the use now.
     const guard = num(c.guard);
     const pcts = GUARDS.concat(guard !== null && !GUARDS.includes(guard) ? [guard] : []).sort((a, b) => a - b);
     const lim = d.limit && num(d.limit.pct) !== null ? d.limit.pct : null;
     const reading = h('span', 'board-from', lim === null ? 'the Board does not know the use now' : `${Math.round(lim * 10) / 10}% used`);
-    el.append(row('guard', 'Weekly pause', 'pause when the weekly Claude limit reaches',
-      seg('Weekly pause', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
+    el.append(row('guard', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.',
+      seg('Pause at the weekly Claude limit', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
       ...pcts.map((p) => choice(`${p}%`, `guard-${p}`, `Pause Conveyor when the weekly limit reaches ${p} percent`, guard === p, () => { if (guard !== p) send('guard', [String(p)], null, ['guard', [guard === null ? 'off' : String(guard)]]); }))),
       reading, guard === null ? S.ctx.chip('no guard set', 'warn') : null));
   }
@@ -364,7 +364,7 @@
       seg('Judge', choice('On', 'judge-on', 'Judge: on', judgeOn, () => { if (!judgeOn) send('judge', ['on'], null, ['judge', ['off']]); }),
         choice('Off', 'judge-off', 'Judge: off', !judgeOn, () => { if (judgeOn) send('judge', ['off'], null, ['judge', ['on']]); })),
       m && m.judge ? modelCtl('Judge', 'judge', m.judge) : h('span', 'board-from', 'The build machine names no model for the reviewer, so none for the judge.'), judgeRare(c)));
-    el.append(row('judge-always', 'Always accept', 'Finding kinds the Judge accepts every time.', always, kindForm));
+    el.append(row('judge-always', 'Findings the Judge always accepts','Finding kinds the Judge accepts every time.', always, kindForm));
   }
   function rulesAccounts(el, c) {
     // Account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
@@ -375,20 +375,20 @@
     // Your issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
   }
-  // Dependency guard, Push on landing and Approve visible changes: the words under each name say what
+  // Wait for the issues it depends on, Push on landing and Approve visible changes: the words under each name say what
   // it does, whichever choice is set; what Off means shows beside the switch only while Off is set. An engine that
   // does not know one (its record has no depGuard, rules.push or rules.visible) is sent neither choice.
   const offLine = (on, text) => (on ? null : S.ctx.h('span', 'board-from rules-off', `off: ${text}`));
   const newer = (known) => (known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor'));
   function rulesGates(el, c, r) {
-    // Dependency guard: On (a record without it reads as On) never picks an issue while one it depends on is open; Off
+    // Wait for the issues it depends on: On (a record without it reads as On) never picks an issue while one it depends on is open; Off
     // lets "Queue anyway" force one.
     const guardOn = c.depGuard !== false, knows = depKnown();
-    const gOn = choice('On', 'dep-guard-on', 'Dependency guard: on', guardOn, () => { if (!guardOn) send('dep-guard', ['on'], null, ['dep-guard', ['off']]); });
-    const gOff = choice('Off', 'dep-guard-off', 'Dependency guard: off', !guardOn, () => { if (guardOn) send('dep-guard', ['off'], null, ['dep-guard', ['on']]); });
+    const gOn = choice('On', 'dep-guard-on', 'Wait for the issues it depends on:on', guardOn, () => { if (!guardOn) send('dep-guard', ['on'], null, ['dep-guard', ['off']]); });
+    const gOff = choice('Off', 'dep-guard-off', 'Wait for the issues it depends on:off', !guardOn, () => { if (guardOn) send('dep-guard', ['off'], null, ['dep-guard', ['on']]); });
     gOn.disabled = gOff.disabled = !knows;
-    el.append(row('dep-guard', 'Dependency guard', 'an issue waits while one it depends on is open',
-      seg('Dependency guard', gOn, gOff), knows ? offLine(guardOn, 'Conveyor can build a waiting issue all the same') : newer(knows)));
+    el.append(row('dep-guard', 'Wait for the issues it depends on', 'an issue waits while one it depends on is open',
+      seg('Wait for the issues it depends on', gOn, gOff), knows ? offLine(guardOn, 'Conveyor can build a waiting issue all the same') : newer(knows)));
 
     // Push on landing: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
     // Push landed on the Board.
@@ -401,22 +401,22 @@
   }
   function rulesLand(el, c) {
     const h = S.ctx.h;
-    // Land as: Main pushes main to the default branch; Pull request pushes it to conveyor/landing and keeps one pull
+    // Send landed cards to: Main pushes main to the default branch; Pull request pushes it to conveyor/landing and keeps one pull
     // request open into the default branch. The record's value, else the pack's (landNow).
     const land = landNow(c), landK = landKnown();
-    const lMain = choice('Main', 'land-as-main', 'Land as: main', land === 'main', () => { if (land !== 'main') send('land-as', ['main'], null, ['land-as', ['pr']]); });
-    const lPr = choice('Pull request', 'land-as-pr', 'Land as: one pull request', land === 'pr', () => { if (land !== 'pr') send('land-as', ['pr'], null, ['land-as', ['main']]); });
+    const lMain = choice('Main', 'land-as-main', 'Send landed cards to:main', land === 'main', () => { if (land !== 'main') send('land-as', ['main'], null, ['land-as', ['pr']]); });
+    const lPr = choice('Pull request', 'land-as-pr', 'Send landed cards to:one pull request', land === 'pr', () => { if (land !== 'pr') send('land-as', ['pr'], null, ['land-as', ['main']]); });
     lMain.disabled = lPr.disabled = !landK;
-    el.append(row('land-as', 'Land as', 'where the push sends the cards that landed',
-      seg('Land as', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
-    // Merge PR: who merges that pull request. Button (the default): only you, with Merge on the Overview tab; Release:
+    el.append(row('land-as', 'Send landed cards to', 'where the push sends the cards that landed',
+      seg('Send landed cards to', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
+    // Merge PR: who merges that pull request. Button (the default): only you, with Merge the pull request on the Overview tab; Release:
     // the release merges it before it tags; Idle: Conveyor merges it when nothing is on the belt and nothing can be
     // picked, once the test files linked to its cards succeed. The record's value, else the pack's (prNow).
     const pm = prNow(c), pmK = prKnown();
     const pms = [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle']].map(([v, t]) =>
       choice(t, `pr-merge-${v}`, `Merge PR: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
     pms.forEach((b) => { b.disabled = !pmK; });
-    el.append(row('pr-merge', 'Merge PR', 'who merges the pull request of Land as',
+    el.append(row('pr-merge', 'Merge PR', 'who merges the pull request of Send landed cards to',
       seg('Merge PR', ...pms), pmK ? h('span', 'board-from', `merged ${PRMERGE[pm]}`) : newer(pmK)));
   }
   function rulesCheck(el, c, r) {
@@ -503,13 +503,13 @@
   }
   function rulesPick(el, d, r) {
     const h = S.ctx.h;
-    // Pick settings: Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
+    // Settings by card group (the pack's pick): Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
     // on the builder as before; On builds and reviews the card on the Judge's seats, and lets a card of an eligible
     // group build on the group's challenger as a trial (lib/modelpick.sh); Off (the default) records none. An engine
     // whose record has no rules.pick is sent none of them.
     const pickAt = ['off', 'shadow', 'on'].includes(r.pick) ? r.pick : null;
     const pickTo = (v, label) => {
-      const b = choice(label, `pick-${v}`, `Pick settings: ${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
+      const b = choice(label, `pick-${v}`, `Settings by card group:${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
       b.disabled = pickAt === null;
       return b;
     };
@@ -518,8 +518,8 @@
     // no bound on that side. A snapshot with no packPick shows none.
     const lists = pickShown(), ms = d.modelSettings && typeof d.modelSettings === 'object' ? d.modelSettings : {};
     const effs = d.packPick && typeof d.packPick === 'object' && d.packPick.efforts && typeof d.packPick.efforts === 'object' ? d.packPick.efforts : {};
-    el.append(row('pick', 'Pick settings', 'Conveyor puts each card in a group before its build, and the Judge chooses its builder, reviewer and judge from the models you let it give each seat, each in its effort range; a seat you set for a card always wins',
-      seg('Pick settings', pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
+    el.append(row('pick', 'Settings by card group', 'Conveyor puts each card in a group before its build, and the Judge chooses its builder, reviewer and judge from the models you let it give each seat, each in its effort range; a seat you set for a card always wins',
+      seg('Settings by card group', pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
       pickAt === null ? newer(false) : pickAt === 'off' ? offLine(false, 'no pick is recorded')
         : h('span', 'board-from rules-off', pickAt === 'shadow' ? 'shadow: the pick is recorded, and the card builds on its builder as before'
           : 'on: the card builds and is reviewed on the Judge\'s seats. A card of an eligible group can build on the group\'s challenger as a trial, one trial card at a time, and is reviewed on the project\'s reviewer and judge. A seat you set for a card always wins'),
@@ -538,7 +538,7 @@
     }));
     return models;
   }
-  // The three seats of Pick settings side by side, with the one Save and Cancel under them. lists: the pack's pick
+  // The three seats of Settings by card group side by side, with the one Save and Cancel under them. lists: the pack's pick
   // lists as shown. Unsaved changes stay in S.pickDraft over a redraw, and mark the box data-draft (the setup keeps no
   // row as shown with one: onbConfirm). Save sends only the seats that changed (`pick models`; clear when none is listed).
   function pickSeats(lists, ms, effs) {
@@ -548,7 +548,7 @@
     const save = button('Save', 'btn-primary', 'pick-save', 'Save the models the pick may give each seat', () => {
       // One batch for the seats that changed, each undone by its saved list; a refused seat keeps its draft.
       const mine = picks.filter((P) => P.changed());
-      run(mine.map((P) => ['pick-models', P.words(P.cur, true)]), `Pick settings: ${mine.map((P) => P.k).join(', ')}`,
+      run(mine.map((P) => ['pick-models', P.words(P.cur, true)]), `Settings by card group:${mine.map((P) => P.k).join(', ')}`,
         () => mine.forEach((P) => S.pickDraft.delete(P.dk)), mine.map((P) => ['pick-models', P.words(P.saved, false)]));
     });
     const cancel = button('Cancel', 'btn-quiet', 'pick-cancel', 'Put the models the pick may give each seat back as saved',
@@ -561,7 +561,7 @@
   }
   // A list as one string, to tell whether a seat's list changed (the order of the models does not count).
   const pickKey = (o) => JSON.stringify(Object.keys(o).sort().map((id) => [id, (o[id] && o[id].min) || '', (o[id] && o[id].max) || '']));
-  // Seat k's box in Pick settings: its head, a table of the models the pick may give it, and an Add a model menu.
+  // Seat k's box in Settings by card group:its head, a table of the models the pick may give it, and an Add a model menu.
   // sync() tells the row a list changed. Returns the box (el), the list as picked (cur) and saved, its words, changed().
   function pickSeat(k, lists, ms, effs, sync) {
     const h = S.ctx.h, name = k[0].toUpperCase() + k.slice(1), one = h('div', 'rules-pick-seat'), saved = lists && lists[k] && typeof lists[k] === 'object' ? lists[k] : {};
@@ -708,7 +708,8 @@
       let hits = 0;
       set.querySelectorAll('.rules-row').forEach((r) => {
         const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent.toLowerCase() : '';
-        const hit = !q || name.includes(q) || (g && gname.includes(q)) || r.dataset.rule.includes(q) || r.querySelector('.board-label').textContent.toLowerCase().includes(q);
+        const hit = !q || name.includes(q) || (g && gname.includes(q)) || r.dataset.rule.includes(q) || r.querySelector('.board-label').textContent.toLowerCase().includes(q)
+          || (r.dataset.find || '').toLowerCase().includes(q);  // a row's own search words (the Split large issues limits)
         r.hidden = !hit;
         if (hit) hits += 1;
       });

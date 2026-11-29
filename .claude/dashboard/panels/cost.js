@@ -108,6 +108,7 @@ window.DASH_APP.panel({
   tab: 'overview',
   order: 10,
   closed: true,
+  help: [['.panel-head', 'afterend', 'Dollars at list prices. ~ marks an estimate.']],  // app.js, panel()
   projects: true,  // filtered to one project, its cards and its own figures (cards' byRepo); the sessions stay the machine's
   // The figures always show; the rows are the lists under them (the steps not priced, the cost per card).
   rows: 5, // the step of its per-card list (ctx.more)
@@ -140,8 +141,8 @@ window.DASH_APP.panel({
     };
     if (d.cards) {
       const c = d.cards, figures = h('div', 'figures');
-      figures.append(figure('today', 'Cards today', c.todayUsd, c.todayEstimate), figure('week', 'Cards, last 7 days', c.weekUsd, c.weekEstimate),
-        figure('per', 'Per landed card (7 days)', c.perLandedUsd, c.perLandedEstimate));
+      figures.append(figure('today', 'Cost of cards today', c.todayUsd, c.todayEstimate), figure('week', 'Cost of cards, last 7 days', c.weekUsd, c.weekEstimate),
+        figure('per', 'Cost per landed card (7 days)', c.perLandedUsd, c.perLandedEstimate));
       out.push(figures);
       const after = Object.entries(c.landedAfter || {}).filter(([, n]) => n > 0)
         .map(([k, n]) => `${n} after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`);
@@ -202,7 +203,7 @@ window.DASH_APP.panel({
         });
         const wrap = h('div', 'tests-scroll'); // one column wide: the table scrolls across
         wrap.append(t);
-        out.push(h('h3', 'group-title', 'Pick settings, by group and builder'), wrap);
+        out.push(h('h3', 'group-title', 'Cost by card group and builder model'), wrap);
       }
       // The rule's trials: each group whose challenger two blocked trial cards dropped, and each trial card whose change
       // touches pipeline files its issue does not name.
@@ -219,7 +220,7 @@ window.DASH_APP.panel({
           li.dataset.flagged = x.card;
           ul.append(li);
         });
-        out.push(h('h3', 'group-title', 'Pick settings trials'), ul);
+        out.push(h('h3', 'group-title', 'Settings by card group: trials'), ul);
       }
       if (Array.isArray(c.replays)) c.replays.forEach((r) => { if (r && typeof r.repo === 'string') out.push(replayBox(r, ctx)); });
     } else out.push(ctx.unread(`The Board could not read the card costs, so it shows none. ${ctx.retry}`, d.cardsError), ctx.restartButton());

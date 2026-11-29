@@ -15,7 +15,7 @@
     ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start', 'start-collaborator']],
     ['Models', ['builder', 'reviewer', 'judge', 'account', 'review-account', 'serena']],
     ['Limits', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststep', 'teststeponly', 'testskip', 'cardusd', 'issueusd']],
-    ['Your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
+    ['What needs your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
       'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld']],
   ];
   const OTHER_STEP = 'Other rules';
@@ -31,8 +31,8 @@
     forced: 'state: the issues let past their open dependencies',
     onboarded: 'the setup\'s own record',
     preset: 'state: the Rules preset in force, set by the preset bar; the rules it sets are asked by their own rows',
-    pickBack: 'state: why Pick settings was turned back',
-    picks: 'state: the trial and promotion decisions of Pick settings',
+    pickBack: 'state: why Settings by card group was turned back',
+    picks: 'state: the trial and promotion decisions of Settings by card group',
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
@@ -381,7 +381,7 @@
     if (!todo.includes('lanes') || !todo.includes('cap') || onbCopy('cap', c)) return false;
     const n = Number(onbDefault('cap', c)[0]);
     const cut = list(onbValue('lanes', c)[2].lanes).map((l, i) => (list(l).length ? `Card ${i + 1}` : null)).slice(n).filter(Boolean);
-    if (cut.length) say(`Lanes: the default of Cards at once, ${n}, cuts the kinds of ${cut.join(', ')}. Click keep as shown on Lanes first.`, null, ONB);
+    if (cut.length) say(`Lanes: the default of Cards at once, ${n}, cuts the kinds of ${cut.join(', ')}. Click Keep this value on Lanes first.`, null, ONB);
     return cut.length > 0;
   }
   // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
@@ -438,7 +438,7 @@
       const row = rows.get(k), [text] = onbDefault(k, c), name = label(k);
       row.dataset.set = String(set(k));
       row.querySelector('.rules-key').append(text === null
-        ? button('keep as shown', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep it as shown`, () => onbConfirm(k, name))
+        ? button('Keep this value', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep this value`, () => onbConfirm(k, name))
         : button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name, true)),
         set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${from[0]}: click a choice to change it` : 'Click a choice to set it'));
       // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
