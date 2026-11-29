@@ -3,7 +3,7 @@
 # Pins (#1084) that a guard hook test made to fail names the command it gave the hook (lib/said.sh), so its failure
 # log can be read with no run again: a guard test that failed under load printed only `expected true, got false`.
 # Guard tests of each way a test gives lib/said.sh the input, each run as a copy beside a stub hook that allows every
-# call, so the check named fails: bash-guardrails.test.sh ("bare node --test blocks", part 1), whose payload builder
+# call, so the check named fails: bash-guardrails.test.sh ("cap ABOVE 4096 still blocks", part 1), whose payload builder
 # notes the input it gives the hook it runs itself (said_in); git-safety.test.sh ("a bare force push blocks", part 1),
 # whose `bash "$HOOK"` the bash function of lib/said.sh notes; suite-rerun-guard.test.sh (#1132), whose hook was run
 # as "$HOOK" and is now `bash "$HOOK"` in a pipe; new-test-file-guard.test.sh (#1132), whose hook runs under timeout,
@@ -30,7 +30,7 @@ fixture gr bash-guardrails.test.sh bash-guardrails.sh && fixture gs git-safety.t
   && fixture sr suite-rerun-guard.test.sh suite-rerun-guard.sh \
   && fixture nt new-test-file-guard.test.sh new-test-file-guard.sh codex-dispatch.sh \
   && fixture wa worker-ask-guard.test.sh worker-ask-guard.sh || { echo "FAIL the fixture could not be made"; exit 1; }
-copy gr bash-guardrails.test.sh GUARDRAILS_TEST_PART=1 'CONVEYOR_SHELL_TEST_CASE=bare node --test blocks'
+copy gr bash-guardrails.test.sh GUARDRAILS_TEST_PART=1 'CONVEYOR_SHELL_TEST_CASE=cap ABOVE 4096 still blocks'
 copy gs git-safety.test.sh GIT_SAFETY_TEST_PART=1
 copy sr suite-rerun-guard.test.sh
 copy nt new-test-file-guard.test.sh
@@ -44,7 +44,7 @@ check() {
   grep -qxF "$3" <<<"$out" || { echo "FAIL the failed assertion of $2 does not name the input it gave the hook: no line $3 in $(grep '^FAIL' <<<"$out" | head -c 2000)"; FAIL=1; }
   [ -z "$(ls -A "$T/$1/tmp")" ] || { echo "FAIL $2 left the note of the hook's input behind: $(ls -A "$T/$1/tmp")"; FAIL=1; }
 }
-check gr bash-guardrails.test.sh "FAIL bare node --test blocks (expected 2, got 0) [the hook's last command \"node --test src/x.test.ts\"]"
+check gr bash-guardrails.test.sh "FAIL cap ABOVE 4096 still blocks (expected 2, got 0) [the hook's last command \"node --max-old-space-size=8192 --test src/x.test.ts\"]"
 check gs git-safety.test.sh "FAIL a bare force push blocks (expected 2, got 0) [the hook's last command \"git push --force origin main\"]"
 # A hook copied outside a hooks/ folder ("a missing strip-quoted.sh blocks") is noted too: when only hooks/ calls
 # were, this check named the command of the check before it, git pu''sh --force.

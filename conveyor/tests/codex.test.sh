@@ -125,8 +125,9 @@ t_codexstopreview() {
 t_codexguard() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
   cxsetup
-  # The calls, one a line: the tool and its input, as Codex names them.
-  jq -cn '["Bash", {command: "node --test a.test.js"}], ["Bash", {command: "rg two"}], ["Bash", {command: "cat a.txt"}], ["spawn_agent", {message: "x"}],
+  # The calls, one a line: the tool and its input, as Codex names them. The test run asks for a larger heap than the
+  # cap, which the guard refuses: one with no heap flag is run capped, not refused.
+  jq -cn '["Bash", {command: "node --max-old-space-size=8192 --test a.test.js"}], ["Bash", {command: "rg two"}], ["Bash", {command: "cat a.txt"}], ["spawn_agent", {message: "x"}],
     ["apply_patch", {command: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}],
     ["apply_patch", {command: "*** Begin Patch\n*** Add File: b.txt\n+x\n*** Add File: package.json\n+{\"dependencies\": {\"leftpad\": \"1.0.0\"}}\n*** End Patch"}]' > "$STUB/calls"
   cat > "$STUB/cx-cmd" <<'EOF'
@@ -142,7 +143,7 @@ EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   g=$(cat "$STUB/cx-guard"); c=$(st 'select(.step == "picked") | .card')
   grep -qx 'Bash rc=2 out= err=BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
-    || fail "an uncapped test run was not refused with the guard's message: $g"
+    || fail "the call Bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   grep -qxF "Bash rc=0 out=$(jq -cn --arg c "( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: {command: $c}}}') err=" <<<"$g" \
     || fail "an unbounded search was not rewritten as the guard rewrites it: $g"

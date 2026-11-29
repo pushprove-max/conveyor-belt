@@ -128,6 +128,35 @@ t_guardsblock() {
     || fail "a PreToolUse hook of the card's settings lets a call through when it fails to run: $(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | select(.onFailure != "block") | "\($m) \(.command)"]' "$s")"
 }
 
+# Bugs: the card's command guard told a card session, which has no Serena, to use serena replace_content, so a refused
+# shell write cost the session one more turn; and a change to that message stops refusing a shell write, or refuses a
+# write under /tmp. In a card session the message names the Edit tool and replace_all and no Serena tool; outside one it
+# is the message it was; each shell write to a code file is still refused. The guard screens the command and runs
+# nothing, so it is given this checkout, where conveyor/ is a tracked folder.
+t_guardwrites() {
+  local hook=${SRC%/*}/.claude/hooks/bash-guardrails.sh c e py out
+  mkdir -p "$T/$CASE/guard"
+  gw() { # <card or ''> <command>: the guard's exit and its stderr
+    jq -cn --arg c "$2" --arg d "${SRC%/*}" '{tool_input: {command: $c}, cwd: $d, session_id: "s"}' \
+      | ( cd "${SRC%/*}" && env -u CONVEYOR_CARD ${1:+CONVEYOR_CARD=$1} CLAUDE_PROJECT_DIR="${SRC%/*}" CONVEYOR_GUARD_STATE="$T/$CASE/guard" \
+        bash "$hook" 3>&1 1> /dev/null 2>&3; echo "rc=$?" )
+  }
+  py=$'python3 - <<\'EOF\'\np = "conveyor/lib/x.sh"\ns = open(p).read()\nopen(p, "w").write(s.replace("a", "b"))\nEOF'
+  out=$(gw c1 "$py")
+  [[ $out == *rc=2 && $out == *'Use the Edit tool'* && $out == *replace_all* ]] && ! grep -qi serena <<<"$out" \
+    || fail "in a card session, the guard given [$py] did not refuse it naming the Edit tool and replace_all and no Serena tool: $out"
+  e='BLOCKED: an in-place write to "conveyor/lib/x.sh" from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body. Writes under /tmp stay allowed.'
+  out=$(gw '' "$py")
+  [ "$out" = "$e"$'\nInstead: make this change with the Edit tool, not a shell write.\nrc=2' ] \
+    || fail "outside a card session, the guard given [$py] did not refuse it with the message it had: $out"
+  for c in 'sed -i s/a/b/ conveyor/lib/x.sh' $'cat > conveyor/lib/x.sh <<\'EOF\'\nx\nEOF'; do
+    out=$(gw c1 "$c"); [[ $out == *rc=2 && $out == *'in-place write to conveyor/lib/x.sh'* ]] \
+      || fail "in a card session, the guard given [$c] did not refuse the shell write to a code file: $out"
+  done
+  c=$'cat > /tmp/x.sh <<\'EOF\'\nx\nEOF'; out=$(gw c1 "$c")
+  [[ $out == *rc=0 ]] || fail "in a card session, the guard given [$c] refused a write under /tmp: $out"
+}
+
 # Bugs: a change that fails a product check (here two of the case's own: a baseline raised, a schema added) passes,
 # or the check's own lines are not in what blocks the card: a check's verbose output (more than one command argument
 # can hold) comes before its failing line, and the blocked line's tail keeps the end, so that line is not lost behind

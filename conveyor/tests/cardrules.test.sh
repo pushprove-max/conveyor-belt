@@ -11,20 +11,26 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Bug: a card session was not told what its hooks refuse, so it spent calls on commands a hook then refused (an
 # unbounded search, a shell write into a code file, an uncapped node --test) and on fetching the same facts from notes.
-# The core rules name each refusal on one line, each with what to do instead.
+# The core rules name each refusal, each with what to do instead.
+# Bug: the shell-write rule sat in the middle of one long line with the other two refusals and did not say that a
+# script such as `python3 - <<EOF` that opens the file for write is a shell write, so sessions kept writing code files
+# that way and were refused (the most refused call of a card). The card rules a build session is given (cardrules())
+# hold the shell-write rule as a bullet of its own, naming that script, before the search rule.
 t_hookrefusals() {
-  local line
-  line=$(grep -F "hooks refuse" "$SRC/rules/card-core.md")
-  [ "$(grep -c . <<<"$line")" = 1 ] || fail "the core card rules have no single rule naming what the hooks refuse"
+  local r w s n
+  setup "[]"
+  r=$( ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && cardrules '{"title": "t", "body": ""}' ) ) \
+    || fail "the card rules could not be made: $r"
+  w=$(grep -nF -- '- Never write a code file from the shell:' <<<"$r")
+  [[ $w == *'no script (`python3 - <<EOF`, `node -e`, `perl -i`) that opens it for write'* && $w == *'Use the Edit tool'* && $w == *'`replace_all`'* ]] \
+    || fail "the card rules have no shell-write rule naming the python3 heredoc and the Edit tool: $w"
   # The search hook skips a grep with no recursive flag, so the rule names only the recursive one.
-  grep -qF 'An `rg`, or a recursive `grep`, with no path, or over `.`, the checkout root' <<<"$line" \
-    && grep -qF 'name the directories to search' <<<"$line" \
-    || fail "the hooks rule does not name the unbounded search and its alternative: $line"
-  grep -qF 'A shell write into a code file' <<<"$line" && grep -qF 'use the Edit tool' <<<"$line" \
-    || fail "the hooks rule does not name the shell write and its alternative: $line"
-  grep -qF '`node --test` without `--max-old-space-size=4096`' <<<"$line" \
-    && grep -qF "pass that flag, or use the project's own test script" <<<"$line" \
-    || fail "the hooks rule does not name the uncapped node --test and its alternative: $line"
+  s=$(grep -nF -- '- An `rg`, or a recursive `grep`, with no path, or over `.`, the checkout root' <<<"$r")
+  [[ $s == *'name the directories to search.' ]] || fail "the card rules do not name the unbounded search and its alternative: $s"
+  [ -n "$w" ] && [ "${w%%:*}" -lt "${s%%:*}" ] || fail "the card rules do not put the shell-write rule before the search rule: $w / $s"
+  n=$(grep -F -- '- `node --test` without `--max-old-space-size=4096`' <<<"$r")
+  [[ $n == *"pass that flag, or use the project's own test script"* ]] \
+    || fail "the card rules do not name the uncapped node --test and its alternative: $n"
 }
 
 # Bug: the test-speed rules lived in one project's own rules, so another project's cards wrote slow tests and their

@@ -51,8 +51,9 @@ t_agybuild() {
   # The Board's seat pickers (modelsettings' clis): antigravity for the builder alone, as no other seat can be saved on it.
   fx_in 'modelsettings | jq -c "[.builder, .reviewer, .judge] | map(.clis | has(\"antigravity\"))"'
   [ "$(cat "$T/$CASE/run.out")" = '[true,false,false]' ] || fail "modelsettings: antigravity is not offered for the builder alone (builder, reviewer, judge): $(cat "$T/$CASE/run.out")"
-  # The calls, one a line: the tool and its arguments, as agy names them.
-  jq -cn '["run_command", {CommandLine: "node --test a.test.js", Cwd: "."}], ["run_command", {CommandLine: "rg two"}], ["run_command", {CommandLine: "cat a.txt"}],
+  # The calls, one a line: the tool and its arguments, as agy names them. The test run asks for a larger heap than the
+  # cap, which the guard refuses: one with no heap flag is run capped, not refused.
+  jq -cn '["run_command", {CommandLine: "node --max-old-space-size=8192 --test a.test.js", Cwd: "."}], ["run_command", {CommandLine: "rg two"}], ["run_command", {CommandLine: "cat a.txt"}],
     ["run_command", {CommandLine: "rm .agents/hooks.json"}], ["invoke_subagent", {Subagents: []}],
     ["write_to_file", {TargetFile: "package.json", CodeContent: "{\"dependencies\": {\"leftpad\": \"1.0.0\"}}"}],
     ["replace_file_content", {TargetFile: "a.txt", TargetContent: "one", ReplacementContent: "three"}]' > "$STUB/calls"
@@ -87,7 +88,7 @@ EOF
   [ "$(grep -c '^run_command	$' <<<"$g")" = 1 ] || fail "the allowed command (cat a.txt) was refused, or more than one command was let through: $g"
   [ "$(grep -c '^replace_file_content	$' <<<"$g")" = 1 ] || fail "an allowed edit of a.txt was refused: $g"
   grep -qF 'run_command	{"decision":"deny","reason":"BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
-    || fail "the call run_command {CommandLine: node --test a.test.js} was not refused with the guard's message: $g"
+    || fail "the call run_command {CommandLine: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   # A rewrite is given back for agy to run (overwrite), never refused: a guard that counts a command's runs as it
   # rewrites it (test-changed.sh) would refuse the retry of a refused one as a second run.
   grep -qF "run_command	{\"decision\":\"allow\",\"overwrite\":{\"CommandLine\":\"( set -o pipefail; { 'rg' 'two' '$wt'; }" <<<"$g" \

@@ -93,7 +93,8 @@ check_ok() { # label, command
   check "$1" 0 "$(run_hook "$(json "$2")")"
 }
 
-# The heap cap is agent-independent and stays that way.
+# The heap cap holds for every agent. Claude runs an uncapped call capped (updatedInput); Codex drops a PreToolUse
+# hook's stdout (codex-dispatch.sh), so its call is refused.
 check "a Codex payload still gets the heap cap" 2 \
   "$(AGENT_KIND=codex bash -c 'echo "$1" | "$0" >/dev/null 2>&1; echo $?' "$HOOK" "$(json 'node --test x.test.ts')")"
 
@@ -365,7 +366,7 @@ check "a caller hunt outside the source roots, no hint" quiet "$(hunt e 'rg -n "
 check "neither of those spent the session's one hint" hint "$(hunt e 'rg -n "analyzeRecapture\(" src')"
 touch "/tmp/claude-serena-down-$HUNT_SID-f"
 check "a serena error this session stands the hint down" quiet "$(hunt f 'rg -n "otherThing\(" src')"
-check "a hinted hunt that another rule refuses still blocks" rc=2 "$(hunt g 'rg -n "otherThing\(" src; node --test x.test.ts')"
+check "a hinted hunt that another rule refuses still blocks" rc=2 "$(hunt g 'rg -n "otherThing\(" src; node --max-old-space-size=8192 --test x.test.ts')"
 # A profile pane's .claude.json is CLAUDE_CONFIG_DIR/.claude.json; ~/.claude.json is not the file Claude Code reads there.
 profile_hunt() { # <session suffix> <HOME .claude.json text> <profile .claude.json text> -> hint | quiet
   [ "$ON" = 1 ] || return 0
@@ -387,8 +388,8 @@ check "red-proof.sh on a source line is allowed" 0 \
   "$(run_hook "$(json "bash .claude/scripts/red-proof.sh src/x.ts 12 'return 0;' -- npm run test:files -- src/__tests__/x.test.ts")")"
 check "red-proof.sh whose replacement reads like a source write is allowed" 0 \
   "$(run_hook "$(json "bash .claude/scripts/red-proof.sh .claude/hooks/a.sh 3 'sed -i s/a/b/ src/x.ts > src/y.ts' -- bash t.sh")")"
-check "red-proof.sh still refuses a bare node --test as its test" 2 \
-  "$(run_hook "$(json "bash .claude/scripts/red-proof.sh src/x.ts 1 x -- node --test src/x.test.ts")")"
+check "red-proof.sh still refuses a node --test over the heap cap as its test" 2 \
+  "$(run_hook "$(json "bash .claude/scripts/red-proof.sh src/x.ts 1 x -- node --max-old-space-size=8192 --test src/x.test.ts")")"
 
 # --- the case filter -----------------------------------------------------------------------------
 # The filter (lib/case-filter.sh) lets a fix round rerun the checks it names, not the 193 s file. Its variants run

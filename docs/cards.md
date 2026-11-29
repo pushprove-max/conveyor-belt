@@ -148,6 +148,14 @@ names the guard and the cause, for example `build: guard git-safety.sh is failin
 shows on the Board's Needs you with that reason, so you see `guard <name> is failing`. Repair the guard, then retry the
 card.
 
+A build or fix session may not write a code file from the shell: a redirect, a heredoc, `sed -i`, `cp`, `mv`, or a
+script such as `python3 - <<EOF` that opens the file for write. The guard refuses the call. Its message tells the
+session to use the Edit tool, with `replace_all` for the same text many times in one file. Markdown files and files
+under /tmp are allowed. A `node --test` call with no heap flag runs with `--max-old-space-size=4096` added, when it
+is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped call in other
+cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
+4096, and a call that names no test file.
+
 No Claude session of a card uses Claude Code's auto memory. A card does not read notes that an earlier card kept, and
 it keeps no notes for a later card.
 

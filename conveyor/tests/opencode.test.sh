@@ -106,7 +106,7 @@ p=$(jq -r '.plugin[0]' "$OPENCODE_CONFIG"); p=${p#file://}
 node --input-type=module -e '
 const h = await (await import(process.argv[1])).default.server({ directory: process.cwd(), worktree: process.cwd() })
 const patch = (f, body) => ({ patchText: "*** Begin Patch\n*** Update File: " + f + "\n@@\n-one\n+" + body + "\n*** End Patch" })
-const calls = [["bash", { command: "node --test a.test.js" }], ["bash", { command: "rg two" }], ["bash", { command: "cat a.txt" }], ["task", { prompt: "x" }],
+const calls = [["bash", { command: "node --max-old-space-size=8192 --test a.test.js" }], ["bash", { command: "rg two" }], ["bash", { command: "cat a.txt" }], ["task", { prompt: "x" }],
   ["apply_patch", patch("a.txt", "three")],
   ["apply_patch", { patchText: "*** Begin Patch\n*** Add File: b.txt\n+x\n*** Add File: package.json\n+{\"dependencies\": {\"leftpad\": \"1.0.0\"}}\n*** End Patch" }],
   ["apply_patch", { patchText: "*** Update File: package.json\n@@\n+x" }]]
@@ -120,7 +120,7 @@ EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   g=$(cat "$STUB/oc-guard")
   grep -qx 'refused bash: BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
-    || fail "an uncapped test run was not refused with the guard's message: $g"
+    || fail "the call bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   c=$(st 'select(.step == "picked") | .card')
   grep -qxF "allowed bash: ( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" <<<"$g" \
     || fail "an unbounded search was not run as the guard rewrote it: $g"
