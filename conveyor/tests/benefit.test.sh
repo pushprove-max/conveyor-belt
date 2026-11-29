@@ -85,12 +85,13 @@ t_benefithold() {
     [ "$got" = "$want" ] || fail "issue #$n with benefitYes ${who[$n]:-true} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; whole list: $out"
   done
   # A run limited by --only to a held issue hears wait, so it polls until the owner's yes comes, not ends.
-  fx_in 'ONLY="[1]" locked pick "" "" "$(cat "$STUB/issues.json")"'
-  # run.out also holds the loop log: the release limit's reason (rellimit(), lib/pick.sh), not part of the pick's answer.
-  [ "$(grep -v '^conveyor: the release limit ' "$T/$CASE/run.out")" = wait ] || fail "pick with --only [1], #1 held by the benefit rule (body \"No live case known.\"), did not say wait: $(cat "$T/$CASE/run.out")"
+  # The loop (turnpick) reads only pick's standard output; fx_in puts both streams in run.out, so pick's stderr (the
+  # loop log, such as the release limit's reason from rellimit()) goes to pick.err: a wait sent to stderr fails here.
+  fx_in 'ONLY="[1]" locked pick "" "" "$(cat "$STUB/issues.json")" 2> "$T/$CASE/pick.err"'
+  [ "$(cat "$T/$CASE/run.out")" = wait ] || fail "pick with --only [1], #1 held by the benefit rule (body \"No live case known.\"), did not say wait on its standard output: stdout $(cat "$T/$CASE/run.out"); stderr $(cat "$T/$CASE/pick.err")"
   # ... and one limited to #15, whose Depends on: line no approval makes readable, does not wait for the benefit's yes.
-  fx_in 'ONLY="[15]" locked pick "" "" "$(cat "$STUB/issues.json")"'
-  [ -z "$(cat "$T/$CASE/run.out")" ] || fail "pick with --only [15] (body \"Depends on: # 2 3 ... Not measured.\") waits or picks, though no benefit approval can queue it: $(cat "$T/$CASE/run.out")"
+  fx_in 'ONLY="[15]" locked pick "" "" "$(cat "$STUB/issues.json")" 2> "$T/$CASE/pick.err"'
+  [ -z "$(cat "$T/$CASE/run.out")" ] || fail "pick with --only [15] (body \"Depends on: # 2 3 ... Not measured.\") waits or picks on its standard output, though no benefit approval can queue it: stdout $(cat "$T/$CASE/run.out"); stderr $(cat "$T/$CASE/pick.err")"
   # The Board names the hold as a rule of Conveyor's own (standing), not one of Rules, which cannot release it.
   got=$(loop snapshot --fresh | jq -c '.open.held | map(select(.issue == 1)) | .[0].reasons | map([.kind, .rule])')
   [ "$got" = "$(jq -cn --arg w "$why" '[["standing", $w]]')" ] || fail "the snapshot's reasons for #1 (body \"No live case known.\") are not one standing rule with the benefit reason: $got"
