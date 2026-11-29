@@ -99,3 +99,21 @@ piped_from() {
   ps=$(pipe_start "$q" "$at"); q=${q:ps:at-ps}; q=${q//$'\\\n'/}
   if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [[ ${1:at:e-at} != *'<<'* && $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
 }
+# own_heredoc <text> <at> <end> <body file>: whether gh reads the here-document of the filing command itself (its text
+# from <at> to <end>, outside its `$(...)` and backquote parts; the text as piped_from is given it) as its body,
+# printed: `none` when it has no `<<WORD` there, `body` when it has one and gh reads it (<body file> is `-`, and it is
+# the only stdin redirection there, after a space), else `no`: gh files its inline body (`--body "It breaks." <<EOF`),
+# Bash gives stdin only the last one (`<<GOOD <<BAD`, `<<A <<<b`, `< x.md <<A`), or it is not stdin (`3<<A`).
+own_heredoc() {
+  local -x LC_ALL=C
+  local t p k n=0 bad=0
+  t=$(toplevel "${1:$2:$3-$2}"); t=${t//$'\\\n'/}
+  while [[ $t == *'<'* ]]; do
+    p=${t%%'<'*} t=${t#*'<'} k='<'
+    while [[ $t == '<'* ]]; do t=${t#'<'} k+='<'; done
+    if [ "$k" = '<<' ] && [[ $t =~ ^-?[[:space:]]*[\'\"]?[A-Za-z_] ]]; then
+      n=$((n + 1)); [[ $p == '' || $p == *[[:space:]] ]] || bad=1
+    elif [[ $k != '<' || $t != '('* ]]; then bad=1; fi
+  done
+  if [ "$n" = 0 ]; then echo none; elif [ "$n" = 1 ] && [ "$bad" = 0 ] && [ "$4" = - ]; then echo body; else echo no; fi
+}

@@ -138,6 +138,11 @@ refused "wc -l <<<\$'${C//$'\n'/\\n}' | $G --body-file -"
 # replaced the piped body that has the sections, yet the hook read that body.
 refused "cat <<'GOOD' <<'BAD' | $G --body-file -"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
 refused "cat <<'GOOD' | $G --body-file - <<'BAD'"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
+# Bug caught: a here-document of the filing command itself was read as the body, yet gh files the inline body when it
+# has no `--body-file -` (quoted and bare word), and Bash gives stdin only the last of two (`<<GOOD <<BAD`).
+refused "$G --body \"It breaks.\" <<'EOF'"$'\n'"$C"$'\nEOF'
+refused "$G --body \"It breaks.\" <<EOF"$'\n'"$C"$'\nEOF'
+refused "$G --body-file - <<GOOD <<BAD"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
 }
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.

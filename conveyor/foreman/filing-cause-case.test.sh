@@ -145,7 +145,32 @@ from 'cat <<A | gh x <<<y' 10 - 10
 from 'cat <<A | gh x; cat <<B' 10 - 0 14
 }
 
-cases=(comment after heredoc bodyfile pipe pipedfrom)
+# own_heredoc, called directly on odd text (as piped_from is given it: quoted text made x). Bug caught: a here-document
+# of the filing command itself was read as the body when gh files an inline body (`--body "It breaks." <<EOF`, no
+# `--body-file -`), and every one was read when Bash gives stdin only the last (`<<GOOD <<BAD`); filing-cause-later.test.sh
+# checks both through the hook.
+t_ownheredoc() {
+CASE=ownheredoc
+. "$SRC/filing-cause.sh" || fail "filing-cause.sh was not sourced"
+# own <text> <body file> <want> [<at> <end>]: own_heredoc of the text (from 0 to its end by default) prints want.
+own() { local got; got=$(own_heredoc "$1" "${4:-0}" "${5:-${#1}}" "$2"); [ "$got" = "$3" ] || fail "own_heredoc of '$1' from ${4:-0} to ${5:-${#1}} with body file '$2' printed '$got', not $3"; }
+own '' - none
+own 'gh x' - none
+own 'gh x --title "$(cat <<T)" --body-file -' - none
+own 'gh x --body-file - <<A' - body
+own "gh x --body-file - <<-'xxx'" - body
+own 'gh x --body-file - <\'$'\n''<A' - body
+own 'gh x --body-file - <(a) <<A' - body
+own 'gh x --body-file - <<A; cat <<B' - body 0 23
+own 'gh x --body "xxxxxxxxx" <<A' '' no
+own 'gh x --body-file - <<A' b.md no
+own 'gh x --body-file - <<A <<B' - no
+own 'gh x --body-file - <<A <<<b' - no
+own 'gh x --body-file - < y <<A' - no
+own 'gh x --body-file - 3<<A' - no
+}
+
+cases=(comment after heredoc bodyfile pipe pipedfrom ownheredoc)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
