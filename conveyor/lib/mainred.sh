@@ -516,21 +516,20 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
     || { exec {lock}>&-; echo "conveyor: main is red: $2: the main-is-red record could not be written" >&2; return 1; }
   exec {lock}>&-
 }
-# The landing that broke a test file on main without its card running it (issue 598; mainred()): of main's commits
-# up to <main's commit>, newest first, back to the last landing whose card's test step ran the file (its test lines
-# name it in why or times, or say the whole engine suite ran, for an engine case file, or its ranCases name <case>
-# under the file its run named it under: a run of only some cases of the file, issue 604; when <case> is given and
-# the line's ranCases list the test file itself, its why or times stand for a run of those cases only, so they count
-# only through ranCases; ranCases of any other file leave them as a whole run) and so passed it. A landing after that
-# one is named only when it is the one commit since then that changes a file (a merge is not counted, the commits it
-# brings are; of several, nor is one that changes only documents the test file does not read: testdocs()): neither
-# their order nor the test map shows which of several broke it (issue 1720). Prints {sha, card,
-# issue, links: {<each file that landing changed>: [<test file>]}, since: <the commit of the landing that ran <case>,
-# or the whole file when no case is given>} for it, else {since} alone. Fails when no landing ran the file in the last
-# TESTLINK_DEPTH commits (when it last passed is not known) or no landing is after it. Given <after>, a commit of main,
-# it searches every commit after <after> in place of the last TESTLINK_DEPTH (verdicts(): did the case pass on main
-# after an older break's landing, however many commits ago), and when a landing ran the file but none is after it,
-# prints {since} alone (the case passed on main after <after>, and no landing broke it).
+# The landing that broke a test file on main without its card running it (issue 598; mainred()): of main's commits up to
+# <main's commit>, newest first, back to the last landing whose card's test step ran the file (its test lines name it in
+# why or times, or say the whole engine suite ran, for an engine case file, or its ranCases name <case> under the file
+# its run named it under: a run of only some cases of the file, issue 604; when <case> is given and the line's ranCases
+# list the test file itself, its why or times stand for a run of those cases only, so they count only through ranCases;
+# ranCases of any other file leave them as a whole run) and so passed it. A landing after it is named when it is the one
+# commit since that changes a file (merges not counted, the commits they bring are; of several, nor one that changes only
+# documents the test does not read: testdocs()), or of several still, the one that changes each file the test reads
+# (testinputs()) that any other changes, and more: order shows no cause (issue 1720). Prints {sha, card, issue, links:
+# {<each file it changed>: [<test file>]}, since: <the commit of the landing that ran <case>, or the whole file when no
+# case is given>} for it, else {since} alone. Fails when no landing ran the file in the last TESTLINK_DEPTH commits (when
+# it last passed is not known) or no landing is after it. Given <after>, a commit of main, it searches every commit after
+# <after> in place of the last TESTLINK_DEPTH (verdicts(): did the case pass on main after an older break's landing,
+# however many commits ago), and when a landing ran the file but none is after it, prints {since} alone.
 TESTLINK_DEPTH=500
 brokeby() { # <test file> <main's commit> [<the file its run named the case under> <case> [<after>]]
   local l s by='' ran='' card iss rn tx hit=() doc=()
@@ -551,11 +550,12 @@ brokeby() { # <test file> <main's commit> [<the file its run named the case unde
   [ -n "$ran" ] && [ -n "$by${5:-}" ] || return 1
   # The commits since the pass that change a file (:/ leaves out empty ones), a commit pushed by hand among them.
   mapfile -t hit < <(git rev-list --no-merges --full-history -n 2 "$ran..$2" -- :/ 2>/dev/null)
-  # Of several, one that changes only documents is no cause, but for a document the test file reads (testdocs()).
+  # Of several: no commit that changes only unread documents; then the one that changes every input any of them changes.
   if [ ${#hit[@]} -gt 1 ]; then
     mapfile -t doc < <(testdocs "$1" "$2" "$tx" 2>/dev/null)
     mapfile -t hit < <({ git rev-list --no-merges --full-history -n 2 "$ran..$2" -- :/ ':(top,exclude,icase)*.md' ':(top,exclude,icase)*.txt' ':(top,exclude,icase)*.rst'
       [ ${#doc[@]} = 0 ] || git rev-list --no-merges --full-history -n 2 "$ran..$2" -- "${doc[@]}"; } 2>/dev/null | sort -u)
+    [ ${#hit[@]} -le 1 ] || mapfile -t hit < <(mapfile -t doc < <(testinputs "$1" "$2" "$tx" 2>/dev/null); git log --no-merges --full-history --format=@%H --name-only "$ran..$2" -- "${doc[@]}" 2>/dev/null | awk '/^@/ { c = substr($0, 2); n[c] = 0; next } NF && !((c, $0) in f) { f[c, $0]; n[c]++; if (!($0 in u)) { u[$0]; t++ } } END { for (c in n) if (n[c] == t) { w = c; k++ }; if (k == 1) print w }')
   fi
   [ ${#hit[@]} = 1 ] && by=$(grep -m 1 "^${hit[0]} " <<<"$l") || { jq -cn --arg r "$ran" '{since: $r}'; return; }
   read -r s card iss _ <<<"$by"

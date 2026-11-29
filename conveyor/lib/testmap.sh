@@ -606,6 +606,16 @@ testdocs() { # <test file> <commit> <its text>
     git show "$2:.conveyor/test-links.json" 2>/dev/null | jq -r --arg f "$1" 'objects | to_entries[] | select(any(.value[]?; . == $f)) | .key' 2>/dev/null
   } | grep -E "$dx\$" | sed 's/^/:(top,literal)/'
 }
+# The files <test file> reads, as git pathspecs (mainred.sh brokeby()): the file itself, each file name or glob its
+# <text> holds, in any folder (not one that is only "*.<extension>", which names every file of a kind), and each file
+# the test map (maplinked()) or the links of <commit> (.conveyor/test-links.json) give it. Run in the main checkout.
+testinputs() { # <test file> <commit> <its text>
+  printf ':(top,literal)%s\n' "$1"
+  grep -oE '[A-Za-z0-9_.*-]+\.[A-Za-z][A-Za-z0-9]*' <<<"$3" | grep -vE '^\*\.' | sort -u | sed 's|^|:(top,glob)**/|'
+  { maplinked "$1" "$2" .
+    git show "$2:.conveyor/test-links.json" 2>/dev/null | jq -r --arg f "$1" 'objects | to_entries[] | select(any(.value[]?; . == $f)) | .key' 2>/dev/null
+  } | sort -u | sed 's/^/:(top,literal)/'
+}
 
 # The files of <lines> (one a line), the first 12 joined by ", ", and how many more there are.
 briefcap() { # <lines>

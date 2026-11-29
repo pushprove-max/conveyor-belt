@@ -168,35 +168,57 @@ t_mainchangeddeleted() {
   [ "$out" = changed ] || fail "mainchanged a.test $s <c8, on main before b.test> one, main's areas.json linking lib/x.sh (changed by bad) to a.test: not changed: $out"
 }
 
-# Issue 1720. Bugs it catches: of several changes since the last pass, brokeby() named a landing as the cause, the first
-# one or the one the test map picks, though the map lacks causes and holds files that most tests share. Landing l1 ran
-# a.test; landing side then changed lib/y.sh, which main's map does not link to a.test, and landing bad lib/x.sh, which
-# it does: brokeby() prints since alone, mainred() records the case with no landing and no links, and mainchanged()
-# still reads since. After landing l2 ran a.test, a commit pushed by hand and then landing after: since alone, as that
-# commit may be the cause. After landing l3 ran a.test, landing one, brought to main by a merge commit: one is named,
-# as the merge is no second change. brokeby() itself is called.
+# Issue 1720. Bug it catches: of several changes since the last pass, brokeby() named the first landing as the cause.
+# Follow-up (review of 1720). Bug it catches: of several, brokeby() named none, though only one changed a file a.test
+# reads, so the known cause and its links were lost. Landing l1 ran a.test; landing side then changed lib/y.sh, which
+# a.test does not read, and landing bad lib/x.sh, which main's map links to it: bad is named, mainred() records it and
+# its links, and mainchanged() still reads since. After landing l4 ran a.test, landing other changed lib/y.sh and
+# landing rows added lib/v.rows.js, which a.test's text names by the glob v.*.js: rows is named (the text's *.sh names
+# every file of a kind, so it makes no input of lib/y.sh). Review E1: both real cases had two landings that change
+# inputs, the cause changing every input the other one does and more (a.test's lib/x.sh and docs/t.md, then docs/t.md
+# alone): after landing l5 ran a.test, wide is named, with its links, though narrow is newer. After landing l6 ran
+# a.test, tie1 and tie2 each change lib/x.sh alone: since alone, as either may be the cause. After landing l2 ran
+# a.test, a commit pushed by hand changed lib/x.sh and landing after lib/y.sh: since alone, as that commit may be the
+# cause. After landing l3 ran a.test, landing one, brought to main by a merge commit: one is named, as the merge is no
+# second change. brokeby() itself is called.
 # Review E3: of several changes, a document a.test does not read is no cause (t_mainredcontrolchanged). Bug it catches
 # here: a document a.test reads dropped with those, so the landing before it is named though the document may be the
 # cause: docs/m.md (the map links it to a.test), docs/l.md (main's test links do) and docs/t.md (a.test names it).
 t_brokebyonlychange() {
-  local s l1 l2 l3 m got want d p
+  local s l1 l2 l3 l4 l5 l6 m got want d p
   mrshared; tune '.test.map = "areas.json"'
   mkdir -p "$R/lib" "$R/docs" "$R/.conveyor" && echo '{"lib/x.sh": ["a.test"], "docs/m.md": ["a.test"]}' > "$R/areas.json" \
-    && echo '{"docs/l.md": ["a.test"]}' > "$R/.conveyor/test-links.json" && echo '# reads t.md' >> "$R/a.test" \
+    && echo '{"docs/l.md": ["a.test"]}' > "$R/.conveyor/test-links.json" && echo '# reads t.md and lib/v.*.js, not each *.sh' >> "$R/a.test" \
     && git -C "$R" add -f areas.json .conveyor/test-links.json a.test && git -C "$R" commit -qm 'the map' || fail "main's map could not be committed"
   put() { echo "$1" > "$R/$2" && git -C "$R" add "$2" && git -C "$R" commit -qm "$1" && s=$(git -C "$R" rev-parse HEAD); } # <subject> <file>
   land() { put "$1" "$3" && eng "append \"\$(line $1 $2 landed ok '{\"sha\": \"$s\"}')\""; } # <card> <issue> <the file it changes>
   mrland l1 1 '{"a.test": 1}' && l1=$(git -C "$R" rev-parse HEAD) && land side 2 lib/y.sh && land bad 3 lib/x.sh \
     || fail "landings l1, side and bad could not be made"
   got=$(eng "brokeby a.test $s a.test one; mainred c9 'a.test: one' a.test $s && jq -c '.reds[0].cases[0] | [.case, .landing, .links]' \"\$MAINRED\"; mainchanged a.test $s . one && echo changed" 2>&1)
-  want=$(printf '%s\n' "{\"since\":\"$l1\"}" '["a.test: one",null,null]' changed)
+  want=$(printf '%s\n' "{\"sha\":\"$s\",\"card\":\"bad\",\"issue\":3,\"links\":{\"lib/x.sh\":[\"a.test\"]},\"since\":\"$l1\"}" \
+    "[\"a.test: one\",{\"sha\":\"$s\",\"card\":\"bad\",\"issue\":3},{\"lib/x.sh\":[\"a.test\"]}]" changed)
   [ "$got" = "$want" ] \
-    || fail "brokeby a.test $s a.test one, mainred c9 'a.test: one' a.test $s and mainchanged a.test $s . one, after l1 ran a.test, side changed lib/y.sh and bad lib/x.sh (mapped to a.test): not since $l1 alone, a case with no landing or links, and changed: $got"
-  mrland l2 4 '{"a.test": 1}' && l2=$(git -C "$R" rev-parse HEAD) && put hand lib/y.sh && land after 5 lib/x.sh \
+    || fail "brokeby a.test $s a.test one, mainred c9 'a.test: one' a.test $s and mainchanged a.test $s . one, after l1 ran a.test, side changed lib/y.sh and bad lib/x.sh (mapped to a.test): not bad with since $l1, a case with bad and its links, and changed: $got"
+  mrland l4 10 '{"a.test": 1}' && l4=$(git -C "$R" rev-parse HEAD) && land other 11 lib/y.sh && land rows 12 lib/v.rows.js \
+    || fail "landings l4, other and rows could not be made"
+  got=$(eng "brokeby a.test $s a.test one | jq -c '[.card, .since]'" 2>&1)
+  [ "$got" = "[\"rows\",\"$l4\"]" ] \
+    || fail "brokeby a.test $s a.test one, after l4 ran a.test, other changed lib/y.sh and rows added lib/v.rows.js (a.test names lib/v.*.js): did not name rows with since $l4: $got"
+  mrland l5 13 '{"a.test": 1}' && l5=$(git -C "$R" rev-parse HEAD) && echo wide > "$R/docs/t.md" && git -C "$R" add docs/t.md \
+    && land wide 14 lib/x.sh && land narrow 15 docs/t.md || fail "landings l5, wide and narrow could not be made"
+  got=$(eng "brokeby a.test $s a.test one | jq -c '[.card, .links, .since]'" 2>&1)
+  [ "$got" = "[\"wide\",{\"docs/t.md\":[\"a.test\"],\"lib/x.sh\":[\"a.test\"]},\"$l5\"]" ] \
+    || fail "brokeby a.test $s a.test one, after l5 ran a.test, wide changed lib/x.sh and docs/t.md and then narrow docs/t.md (both read by a.test): did not name wide with its links and since $l5: $got"
+  mrland l6 16 '{"a.test": 1}' && l6=$(git -C "$R" rev-parse HEAD) && land tie1 17 lib/x.sh && land tie2 18 lib/x.sh \
+    || fail "landings l6, tie1 and tie2 could not be made"
+  got=$(eng "brokeby a.test $s a.test one" 2>&1)
+  [ "$got" = "{\"since\":\"$l6\"}" ] \
+    || fail "brokeby a.test $s a.test one, after l6 ran a.test, tie1 and then tie2 each changed lib/x.sh alone: not since $l6 alone: $got"
+  mrland l2 4 '{"a.test": 1}' && l2=$(git -C "$R" rev-parse HEAD) && put hand lib/x.sh && land after 5 lib/y.sh \
     || fail "landing l2, the commit pushed by hand and landing after could not be made"
   got=$(eng "brokeby a.test $s a.test one" 2>&1)
   [ "$got" = "{\"since\":\"$l2\"}" ] \
-    || fail "brokeby a.test $s a.test one, after l2 ran a.test, a commit pushed by hand changed lib/y.sh and landing after lib/x.sh: not since $l2 alone: $got"
+    || fail "brokeby a.test $s a.test one, after l2 ran a.test, a commit pushed by hand changed lib/x.sh (mapped to a.test) and landing after lib/y.sh: not since $l2 alone: $got"
   mrland l3 6 '{"a.test": 1}' && l3=$(git -C "$R" rev-parse HEAD) && land one 7 lib/x.sh \
     && m=$(git -C "$R" commit-tree 'HEAD^{tree}' -p HEAD -p 'HEAD^' -m merge) && git -C "$R" update-ref HEAD "$m" \
     || fail "landing l3, landing one and its merge commit could not be made"
