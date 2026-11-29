@@ -76,6 +76,7 @@ RETRIED_KEEP = 50
 PROOF_LIVE = '.unfixed.live'  # mainrun/<card>.unfixed.live: the live record of a bug card's proof run (testrun.sh)
 POLL = 0.5
 SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
+KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
                'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath()): a run's progress, rewritten at each
@@ -85,6 +86,80 @@ MAP_FILES = ('test-map.run.json', 'test-map.json')
 # Asked for while another waits, the one that says more is kept: a refresh is the least, then GitHub's.
 RANK = {None: 0, 'refresh': 1, 'github': 2}
 GITHUB_URL = re.compile(r'github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\.git)?$')
+
+
+# The leader of a snapshot's session: it runs the snapshot (argv[3:]) and holds the read end of a pipe (argv[1]) whose
+# write end only the watch process holds. The Board ends a feed with SIGKILL to the watch's process group, which no
+# longer holds the snapshot: so when that pipe ends (the watch process is gone), the guard sends SIGTERM to its own
+# group, then SIGKILL after the grace (argv[2] s). It stays for that SIGKILL: SIGTERM to the group is for the snapshot.
+GUARD = r'''
+import os, signal, subprocess, sys, threading, time
+fd, grace = int(sys.argv[1]), float(sys.argv[2])
+gone = threading.Event()
+signal.signal(signal.SIGTERM, lambda *_: None)
+c = subprocess.Popen(sys.argv[3:], stdin=subprocess.DEVNULL)
+def watch_gone():
+    while os.read(fd, 64):
+        pass
+    gone.set()
+    os.killpg(0, signal.SIGTERM)
+    time.sleep(grace)
+    os.killpg(0, signal.SIGKILL)
+t = threading.Thread(target=watch_gone, daemon=True)
+t.start()
+rc = c.wait()
+if gone.is_set():
+    t.join()
+sys.exit(rc if rc >= 0 else 128 - rc)
+'''
+
+
+def run_snapshot(env):
+    """`conveyor.sh snapshot` in a session of its own, led by GUARD. Past SNAPSHOT_LIMIT its whole process group is
+    ended (end_group) and TimeoutExpired is raised: a child it started (a gh or git read) does not live on and hold its
+    pipes. When this process ends first, GUARD ends the group."""
+    cmd = ['bash', SH, 'snapshot']
+    r, w = os.pipe()  # both ends close on exec: only GUARD, through pass_fds, gets r
+    try:
+        p = subprocess.Popen([sys.executable, '-I', '-c', GUARD, str(r), str(KILL_GRACE)] + cmd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True, pass_fds=(r,))
+    except BaseException:
+        os.close(w)
+        raise
+    finally:
+        os.close(r)
+    try:
+        out, err = p.communicate(timeout=SNAPSHOT_LIMIT)
+    except subprocess.TimeoutExpired as e:
+        end_group(p)
+        e.cmd = cmd  # the feed's error line names the snapshot, not GUARD's text
+        raise
+    finally:
+        os.close(w)
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def end_group(p):
+    """SIGTERM to p's process group, then SIGKILL to what is left of it after KILL_GRACE seconds; p is reaped."""
+    def signal_group(sig):
+        try:
+            os.killpg(p.pid, sig)
+            return True
+        except ProcessLookupError:  # the group has no process left
+            return False
+    alive = signal_group(signal.SIGTERM)
+    end = time.monotonic() + KILL_GRACE
+    while alive and time.monotonic() < end:
+        time.sleep(0.1)
+        p.poll()  # reaped, the leader no longer counts as a member of its group
+        alive = signal_group(0)
+    if alive:
+        signal_group(signal.SIGKILL)
+    try:
+        p.communicate(timeout=KILL_GRACE)  # reaps p and closes its pipes
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
 
 
 def iso(t=None):
@@ -239,8 +314,7 @@ class Stream:
             try:
                 # Never --fresh: the reader's print sets health.loop from loop.json and its process (snapprint), so
                 # the loop's process ending, which changes no file, shows without a build of the whole snapshot.
-                run = subprocess.run(['bash', SH, 'snapshot'], check=False, capture_output=True, text=True, env=self.env, timeout=SNAPSHOT_LIMIT,
-                                     stdin=subprocess.DEVNULL)
+                run = run_snapshot(self.env)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
             except (OSError, subprocess.TimeoutExpired, ValueError) as e:
                 run, snap = None, None

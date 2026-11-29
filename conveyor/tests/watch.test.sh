@@ -303,3 +303,117 @@ if got != want:
     sys.exit('loop.json written with a live pid, then that process killed: the snapshot calls and lines were %s, not %s' % (got, want))
 PY
 }
+
+# hangsnap <folder>: a conveyor.sh there whose snapshot never ends. It writes its pid to <folder>/stub and, at each
+# SIGTERM, the time to <folder>/got; its child ignores SIGTERM, writes its pid to <folder>/child and the time to
+# <folder>/beat each 0.1 s until a SIGKILL ends it: the child's last beat is when the SIGKILL came.
+hangsnap() {
+  mkdir -p "$1/state" "$1/cards" "$1/main" || fail "the case's folders could not be made"
+  local q; q=$(printf '%q' "$1")
+  {
+    echo "( trap '' TERM; echo \$BASHPID > $q/child; while :; do echo \"\$EPOCHREALTIME\" >> $q/beat; sleep 0.1; done ) &" # sleep: the child's beat, until its SIGKILL
+    echo "trap 'echo \"\$EPOCHREALTIME\" >> $q/got' TERM"
+    echo "echo \$\$ > $q/stub"
+    echo 'while :; do sleep 0.2; done' # sleep: a snapshot that hangs
+  } > "$1/conveyor.sh"
+}
+
+# Bug (#1933): a snapshot past its time limit was killed alone; a child it had started (a gh or git read) lived on and
+# held the snapshot's pipes, and the feed's snapshot thread waited on them. Now, through the feed's own snapshot
+# thread (Stream.snapshots), past the limit the snapshot's whole process group gets SIGTERM, then SIGKILL after the
+# grace. The stub logs SIGTERM and lives on, and its child ignores SIGTERM: only the SIGKILL to the group ends both.
+t_watchkillgroup() {
+  local d=$T/$CASE/killgroup
+  hangsnap "$d"
+  python3 -I - "$SRC" "$d" "$(loadlimit 30)" <<'PY' || fail "a timed-out snapshot left its stub or the stub's child alive, or was killed before the grace (above)"
+import io, os, subprocess, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+import watch
+d, limit = sys.argv[2], float(sys.argv[3])
+if (watch.SNAPSHOT_LIMIT, watch.KILL_GRACE) != (120, 5):
+    sys.exit('the snapshot limit and kill grace were %s, not (120, 5)' % ((watch.SNAPSHOT_LIMIT, watch.KILL_GRACE),))
+watch.SNAPSHOT_LIMIT, watch.KILL_GRACE = 1, 2  # the case's own times: the two steps still come in order
+watch.SH = os.path.join(d, 'conveyor.sh')
+def read(name):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return [x.replace(',', '.') for x in f.read().split()]
+    except FileNotFoundError:
+        return []
+def alive(pid):
+    st = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    return st != '' and not st.startswith('Z')  # a zombie has ended: only its record is left
+def end(why):
+    for pid in read('stub') + read('child'):
+        if alive(int(pid)):
+            os.kill(int(pid), 9)
+    sys.exit(why)
+out = io.StringIO()
+sys.stdout = out
+s = watch.Stream(os.path.join(d, 'state'), os.path.join(d, 'cards'), os.path.join(d, 'main'))
+threading.Thread(target=s.snapshots, daemon=True).start()
+s.ask('start')
+# Polls the feed's own snapshot thread: the error line it sends is the outside action that says its timeout handling
+# ended. With the pipes still held (the old kill of the stub alone), no line comes and the ceiling ends the case.
+ceiling = time.monotonic() + limit
+while '"type":"error"' not in out.getvalue():
+    if time.monotonic() > ceiling:
+        end('no error line in %d s after the snapshot passed its limit: the feed still waits on the snapshot' % limit)
+    time.sleep(0.05)
+sys.stdout = sys.__stdout__
+if "Command '['bash', " not in out.getvalue() or 'timed out' not in out.getvalue():
+    end('the feed sent an error line that does not name the snapshot and its timeout: %s' % out.getvalue().strip()[:400])
+stub, child, got, beat = read('stub'), read('child'), read('got'), read('beat')
+if len(stub) != 1 or len(child) != 1:
+    end('the stub did not write its pid (%r) and its child pid (%r) before the limit' % (stub, child))
+left = [n for n, pid in (('stub', stub[0]), ('child', child[0])) if alive(int(pid))]
+if left:
+    end('after the snapshot timeout, still alive: %s' % ', '.join(left))
+if not got:
+    end('the stub was killed with no SIGTERM first')
+# The child's last beat is at most 0.1 s and a fork before its SIGKILL: SIGKILL may not come before the grace ends.
+if not beat or float(beat[-1]) - float(got[0]) < watch.KILL_GRACE - 0.5:
+    end('SIGTERM at %s, the child last alive at %s: SIGKILL came before the %d s grace' % (got[0], beat[-1:], watch.KILL_GRACE))
+PY
+}
+
+# Bug (#1933 review): the Board stops a feed with SIGKILL to the watch's process group, and the snapshot now has a
+# session of its own: it lived on without its watcher (up to 600 s on the build lock). Now the snapshot's guard sees
+# the watch go and ends the snapshot's group. The watch here is a real process running the feed's snapshot thread,
+# killed as the Board kills it.
+t_watchgoneend() {
+  local d=$T/$CASE/goneend
+  hangsnap "$d"
+  python3 -I - "$SRC" "$d" "$(loadlimit 30)" <<'PY' || fail "the snapshot of a watch killed as the Board kills it lived on (above)"
+import os, signal, subprocess, sys, time
+src, d, limit = sys.argv[1], sys.argv[2], float(sys.argv[3])
+feed = ('import os, sys, threading\nsys.path.insert(0, %r)\nimport watch\nwatch.KILL_GRACE = 1\nwatch.SH = %r\n'
+        's = watch.Stream(%r, %r, %r)\nthreading.Thread(target=s.snapshots, daemon=True).start()\ns.ask("start")\n'
+        'threading.Event().wait()\n') % (src, os.path.join(d, 'conveyor.sh'), *(os.path.join(d, x) for x in ('state', 'cards', 'main')))
+def read(name):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return f.read().split()
+    except FileNotFoundError:
+        return []
+def alive(pid):
+    st = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    return st != '' and not st.startswith('Z')  # a zombie has ended: only its record is left
+def wait(what, cond):
+    # Polls real processes: the stub writes its pids when it runs, and the guard ends the group on its own once the
+    # watch is gone; nothing this case holds is told of either.
+    ceiling = time.monotonic() + limit
+    while not cond():
+        if time.monotonic() > ceiling:
+            for pid in read('stub') + read('child'):
+                if alive(int(pid)):
+                    os.kill(int(pid), 9)
+            sys.exit('%s did not come in %d s (stub %s, child %s)' % (what, limit, read('stub'), read('child')))
+        time.sleep(0.05)
+w = subprocess.Popen([sys.executable, '-I', '-c', feed], stdout=subprocess.DEVNULL, start_new_session=True)
+wait('the stub and its child', lambda: len(read('stub')) == 1 and len(read('child')) == 1)
+os.killpg(w.pid, signal.SIGKILL)  # as the Board ends a feed (dashboard_stream.py follow)
+w.wait()
+wait('the end of the stub and its child after the watch was killed', lambda: not alive(int(read('stub')[0])) and not alive(int(read('child')[0])))
+PY
+}
