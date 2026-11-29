@@ -22,8 +22,9 @@
 # a Board file under .claude/dashboard/ (issues 512, 513: textonly) runs neither its area nor the tests named after it:
 # only the tests that hold a text it changed, the tests of each source file that holds an old text, and its parse check.
 # Ahead of every rule here, a change to the comment and blank lines alone of a shell, Python, YAML, JS, TS, CSS or HTML
-# file (issue 640: commentonly) selects no test, not even itself when it is a test file (one that passed before stays
-# passed), only a shell file's parse check; the run prints `comment-only change: <file>, no tests selected` for each.
+# file (issue 640: commentonly) selects only its linked tests (.conveyor/test-links.json), not even itself when it is a
+# test file (one that passed before stays passed), and a shell file's parse check; the run prints `comment-only change:
+# <file>, no tests selected` for each, or `<file>, its linked tests alone` for one with a link.
 # A shell file's `# timeout: <seconds>` line is its time limit, not a comment, here and in a case file's shared part.
 # A changed case file whose shared part (its lines outside its t_<case> functions) is the same but for comments and
 # blanks runs only its changed and added cases (issue 513: casesof); else it runs whole.
@@ -954,8 +955,8 @@ lang == "html" && blk("<!--", "-->") { if (keep) print "\001"; next }
   else if (lang == "py") { if (gsub(/"""/, "", x) % 2) q = "\"\"\""; else if (gsub(/\047\047\047/, "", x) % 2) q = "\047\047\047" }
   else if (lang == "js" && gsub(/`/, "", x) % 2) q = "`" }'
 # commentonly <file> (issue 640): when the change of <file> (TXFROM to TXTO, as textonly reads it) adds, removes or
-# edits its comment and blank lines alone (CODE the same both sides): it selects no test, only a shell file's parse
-# check (bash -n), and the run says so (conly). It fails, and pick goes on as for any change, for another file type
+# edits its comment and blank lines alone (CODE the same both sides): it selects its linked tests alone (pick), and a
+# shell file's parse check (bash -n), and the run says so (conly). It fails, and pick goes on as for any change, for another file type
 # (Markdown, JSON and the rest), a file new or gone, or one whose content is the same (a change of its mode alone).
 declare -A conly=()
 commentonly() {
@@ -1610,17 +1611,19 @@ mapcases() {
 # The tests of the changed files <file>...: into run (test files), area (engine case files) and all (the whole engine
 # test), then (but in textonly's pick) pick's cases (the engine runner's cases, none for all of them) and run[the runner].
 pick() {
-local f t s named stem dir cov cal cpart helpers of nmap
+local f t s named stem dir cov cal cpart helpers of nmap co
 # PICKING: the files this pick reads, one a line, for callersof (not in textonly's pick, NOTEXT: its files are not changed).
 # A pick of one file of a change (freshen) reads the files of the whole change (PICKALL), so that it selects what the
 # pick of the whole change selects for the file.
 [ -n "$NOTEXT" ] || { npart=(); PICKING=${PICKALL:-$(printf '%s\n' "$@")}; }
 for f; do
-  # A change to its comment and blank lines alone: no test, its linked ones and itself, a test file, too (commentonly).
-  [ -n "$NOTEXT" ] || ! commentonly "$f" || continue
+  # A change to its comment and blank lines alone (co): its linked tests alone, not itself, a test file, too
+  # (commentonly). A link can name a test that reads the file's comments (dashboard-local.test.sh's retired-word scan).
+  # Bug: the file was skipped before its links were read, so a retired word added in a comment landed unscanned.
+  co=; [ -n "$NOTEXT" ] || ! commentonly "$f" || co=1
   # A case file: its changed and added cases alone when its shared part is the same (casesof, cpart), else all of them.
-  # Then helpers: the functions its shared part defines, one a line.
-  cpart=; helpers=; case $f in conveyor/tests/*.test.sh) [ ! -f "$f" ] || ! casesof "$f" || { cpart=1
+  # Then helpers: the functions its shared part defines, one a line (co: its comments alone changed, so its cases too).
+  cpart=; helpers=; case $f in conveyor/tests/*.test.sh) [ ! -f "$f" ] || { [ -z "$co" ] && ! casesof "$f"; } || { cpart=1
     helpers=$(awk "$CASES" "$f" | sed -n 's/^S\t\([A-Za-z_][A-Za-z0-9_]*\)() *{.*/\1/p'); } ;; esac
   # Its linked test files (LINKS), whatever else it selects; not in textonly's pick (NOTEXT): its files are not changed.
   # When its cases alone run (cpart), not a link to a case file that names one of its helpers: that link is for a change
@@ -1634,6 +1637,7 @@ for f; do
     case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
+  [ -z "$co" ] || continue
   # A page: the tests that name its path (doctests), whatever else selects.
   [ -n "$NOTEXT" ] || case $f in *.md) doctests "$f" ;; esac
   if [ "$f" = "$MAP" ]; then
@@ -1748,7 +1752,12 @@ casefiles() { [ -n "${1// /}" ] && grep -lE "^t_($(tr ' ' '\n' <<<"$1" | grep . 
 # selection again, 26 s of clock for a file that then ran no case, and a step has a run for each file.
 selmake() {
   pick "${changed[@]}"
-  for f in "${!conly[@]}"; do echo "comment-only change: $f, no tests selected"; done | LC_ALL=C sort
+  local k l
+  for f in "${!conly[@]}"; do
+    l=; for k in "${!linked[@]}"; do [ "${k#*$'\t'}" != "$f" ] || { l=1; break; }; done
+    if [ -n "$l" ]; then echo "comment-only change: $f, its linked tests alone"
+    else echo "comment-only change: $f, no tests selected"; fi
+  done | LC_ALL=C sort
   covrules
 }
 # selsnap: each variable as bash declares it, a line of one \001 character after each; not bash's own, which change by

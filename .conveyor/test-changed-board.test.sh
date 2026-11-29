@@ -102,10 +102,13 @@ head -n 5 <<<"$got" | grep -qxF "$D/dashboard-view.rules-index.test.mjs" \
 
 # Bug: a retired word in dashboard-view.selfheals.test.mjs broke main, as dashboard-local.test.sh scans that file for
 # retired words; the link named conveyor/tests/healsact.test.sh instead, so a card that changed the selfheals test
-# alone ran only that test, and the scan never ran.
-got=$(listed "$D/dashboard-view.selfheals.test.mjs")
-has "$got" dashboard-local.test.sh \
-  || no "a change to dashboard-view.selfheals.test.mjs alone does not list dashboard-local.test.sh, which scans it: $(tr '\n' ' ' <<<"$got")"
+# alone ran only that test, and the scan never ran. The change is a comment line alone, as the scan reads comments too.
+# Bug: a comment-only change selected no test before its links were read, so a retired word in a comment landed.
+got=$(listed "$D/dashboard-view.selfheals.test.mjs" "import assert from 'node:assert/strict';" \
+  "// A comment added.
+import assert from 'node:assert/strict';")
+has "$got" dashboard-local.test.sh && grep -qxF "comment-only change: $D/dashboard-view.selfheals.test.mjs, its linked tests alone" "$T/out" \
+  || no "a comment line added to dashboard-view.selfheals.test.mjs alone does not list dashboard-local.test.sh, which scans its comments: $(tr '\n' ' ' <<<"$got") $(cat "$T/out")"
 
 # Card 1798: the lines on record. The engine's state folder (a stub conveyor.sh names it) holds a pass of two tests
 # that draw Landed, and of zz-new the lines it ran of panels/landed.js: line 1 alone. A line added at the panel's end
