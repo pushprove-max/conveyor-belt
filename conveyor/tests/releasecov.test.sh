@@ -162,6 +162,16 @@ t_relcovplain() {
     && [ "$(git -C "$R" rev-parse "$t^")" = "$O" ] && [ "$(git -C "$R" diff --name-only "$O" "$t")" = cov.jsonl ] \
     || fail "the tag and main are not one release commit on $O holding only cov.jsonl (release 1.1.0): $(git -C "$R" log --stat --oneline -2 2>&1) $out"
 }
+# Bug: in a project that is not a plugin, a kept map equal to the one the released commit tracks left the release
+# nothing to commit, so its `git commit` failed and the release was refused. It makes no release commit: the tag and
+# the main pushed are the commit released.
+t_relcovplainsame() {
+  local O out t; covsetup 'echo map > cov.jsonl'
+  echo map > "$R/cov.jsonl" && git -C "$R" add -- cov.jsonl || fail "the fixture could not be made"; plainsetup .claude-plugin
+  out=$(loop release 1.1.0 2>&1) || fail "release refused a project with no .claude-plugin/ whose map is unchanged (release 1.1.0): $out"
+  t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') && [ "$t" = "$O" ] && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$O" ] \
+    || fail "the tag ($t) or main is not the commit released, $O, with no release commit (release 1.1.0): $(git -C "$R" log --stat --oneline -2 2>&1) $out"
+}
 # Bug (issue 1943): the undo of a failed push in a project that is not a plugin restores the plugin's two files, which
 # it does not track, so git fails on them (its pathspec error). It undoes the map alone.
 t_relcovplainundo() {
