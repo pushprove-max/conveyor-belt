@@ -592,7 +592,8 @@ example a fix card of a red main, are not counted.
   slices that take its files are held too. An open issue that has `Depends on:` an earlier slice gets `Depends on:`
   the issue before Conveyor closes that slice, and then `Depends on:` the new slices that take its files. Until the
   issue lands, each issue that has `Depends on:` a closed earlier slice waits on the issue, also if it got that line
-  while Conveyor closed the slice. This is also
+  while Conveyor closed the slice. A released card with no GitHub issue that has `Depends on:` a closed earlier slice
+  waits on the issue, and on each new slice that takes a file of that slice, until each lands or closes. This is also
   true when the card that closed the earlier slice stopped before it filed the new slices. If that card stopped after
   it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
   Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
