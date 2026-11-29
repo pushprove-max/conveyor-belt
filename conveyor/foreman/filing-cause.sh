@@ -135,23 +135,8 @@ unfenced() {
         if (oq == "" || !(j = qend(line, oq))) next
         open = ""; line = substr(line, j) } }' <<<"$3"
 }
-# breaks <command>: the command with each written `\n` read as bash reads it. In a `$'...'` quote bash makes it a line
-# break, so it is one here. Elsewhere (a plain or double quote, or no quote) it stays a backslash and an n, and is
-# marked with a \002 byte: no fence starts or ends at it, and no heading starts after it, as the body is one line of
-# text to gh. `\\` is a backslash and the next character, so `\\n` is no break and no mark.
-breaks() {
-  awk '{ s = s (NR > 1 ? "\n" : "") $0 }
-    END {
-      for (i = 1; i <= length(s); i++) {
-        ch = substr(s, i, 1); nx = substr(s, i + 1, 1)
-        if (ch == "\\" && nx == "n") { o = o (m == "a" ? "\n" : "\002"); i++; continue }
-        # In a plain single quote only `\\` is a pair: a backslash before the closing quote leaves the quote to end it.
-        if (ch == "\\" && (m != "s" || nx == "\\")) { o = o ch nx; i++; continue }
-        o = o ch
-        if (m == "") { if (ch == "\"") m = "d"; else if (ch == q) m = (substr(s, i - 1, 1) == "$" ? "a" : "s") }
-        else if ((m == "d" && ch == "\"") || (m != "d" && ch == q)) m = "" }
-      printf "%s", o }' q="'" <<<"$1"
-}
+# breaks (how each escape written in a body quote is read): filing-escape.sh.
+. "${BASH_SOURCE[0]%/*}/filing-escape.sh" || return 1
 # FC_CASE (the awk function opencase(t) the scanners below read a `case` in a `$(...)` with), pipe_start: filing-cause-case.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-case.sh" || return 1
 # uncommented <command>: the command with the text of each shell comment made spaces, as bash reads no word in it: a `#`
