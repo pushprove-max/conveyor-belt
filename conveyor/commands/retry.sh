@@ -3,7 +3,9 @@
 # page card or land-branch card of issue 0 by its card id (retry(), lib/issues.sh), sourced by conveyor.sh. `retry <issue | card id> --fresh` drops the card's or issue's kept work first (moved
 # to a dated folder under the state folder): its next card builds from nothing (a card of a branch, a land-branch card or
 # a split part landed by hand: from its branch's tip, refused when the branch is gone). `retry <issue> --usd <dollars>`
-# keeps a raised dollar limit for that issue (usdraise(), below) and gives its card back.
+# keeps a raised dollar limit for that issue (usdraise(), below) and gives its card back. `retry <umbrella>` of a split
+# into cards with no GitHub issue gives back each of its slices that is blocked, shut or gone from the queue
+# (umbrellaback(), lib/partwait.sh).
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
@@ -110,7 +112,7 @@ landable() { # <issue> [fresh]
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was.
 again() { # <issue | card id> [fresh]
-  local held=false c hs='' # hs: the issue is held and this retry leaves it held (below)
+  local held=false c u hs='' # hs: the issue is held and this retry leaves it held (below)
   [[ ! $1 =~ ^[0-9]+$ ]] || held=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') \
     || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
   # The standing review-retry's retry (RETRYBY review-retry) gives an issue back once (reviewretried(), lib/views.sh),
@@ -152,7 +154,10 @@ again() { # <issue | card id> [fresh]
   [ "$held" != true ] || [ "$RETRYBY" = owner ] || hs=1
   # A raise is checked before the card is given back and kept only after (usdcheck(), usdraise(), above), all under this lock.
   [ -z "$USDRAISE" ] || usdcheck "$1" "$USDRAISE" || return 1
-  HELDSTAYS=$hs retry "$@" || { [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
+  # The umbrella of a split into cards with no GitHub issue gives back its slices that did not land (umbrellaback(),
+  # lib/partwait.sh): its own card closed when it split. Not with --usd, a raise of the umbrella's own cards.
+  u=1; [ -n "$USDRAISE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
+  { [ "$u" = 0 ] || { [ "$u" = 1 ] && HELDSTAYS=$hs retry "$@"; }; } || { [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
     || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; }
   [ -z "$USDRAISE" ] || { usdraise "$1" "$USDRAISE" || return 1
     echo "conveyor: the dollar limit of issue #$1 is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"; }

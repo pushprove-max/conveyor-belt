@@ -61,6 +61,11 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   it puts it back from the split, with its title, its Done-when items and its `Depends on:` lines, and its next card
   builds from nothing. The parts that depend on it wait for it again. When a card of that part landed already, the
   retry refuses and names that card.
+  `conveyor.sh retry <umbrella>` gives back each part of the umbrella that did not land: a blocked part, a part that
+  you shut, and a part that is gone from the queue, each with its own card ID. A part that landed or ended
+  `ALREADY-DONE` stays as it is. Each part starts from its kept work. With `--fresh`, it builds from nothing, or
+  from its branch's tip when you landed it by hand. When those parts land, Conveyor closes the umbrella at the next
+  turn.
   A part counts as landed only while main has its commit. To land a part by hand, put its
   change on a branch named as the part's card id and run `conveyor.sh land-branch <card id>` ([Commands](commands.md)).
   That card lands as the part, and its review holds it to the part's Done-when items.

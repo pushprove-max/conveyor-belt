@@ -48,6 +48,16 @@
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
   it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first.
+- `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
+  did not land: a part that is blocked, a part that you shut, and a part that is gone from the queue. A part that is
+  gone gets its entry back from the split, with its title, its Done-when items and its `Depends on:` lines. Each part
+  keeps its card ID, so the `Depends on:` line of another part still names it. A part that landed, ended
+  `ALREADY-DONE` or was shut with `--done` is not given back, and neither is a part that is open or still waits in
+  the queue. `retry` prints one line for each part that it gives back, followed by the lines that `retry <card id>`
+  prints for that part, then releases the umbrella if it is held. Each part starts from its kept work when it has
+  some. With `--fresh`, each part that it gives back builds from nothing, or from its branch's tip when you landed it
+  by hand with `land-branch`.
+  When no part is to be given back, `retry` says so and changes nothing.
 - `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It ends the card's processes, keeps
   its work as `retry` keeps it, and closes the card with the reason "shut by the owner". It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left

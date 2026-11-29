@@ -85,7 +85,8 @@ partback() { # <card>
 # and a `Depends on:` line for each earlier slice it depends on, as splitcards() (lib/slices.sh) makes it, with card
 # <card>, was the other cards of the entry given back, oldest first, and depBlocks those of them and <card> blocked on a
 # sibling (partshut()), which used up no try. retry() then gives it back as a card given back already, and the loop
-# picks it again. Exit 1 and no line when <card> is no split part given back or has an entry still; 2 and a line when a
+# picks it again. A slice never picked whose entry is gone (a shut of it before its pick) is put back the same way, as
+# its own card. Exit 1 and no line when <card> is no split part given back or has an entry still; 2 and a line when a
 # card of the part landed or closed not shut (in the ended list or the card records), when the split line is not of the
 # shape splitcards() writes (the line names it), or when the record cannot be read or written. Takes TACARDS.lock
 # itself, but not with TACARDSHELD set (testpick() holds it).
@@ -93,16 +94,19 @@ partrestore() { # <card>
   local l e k s d n lock='' rec labels rc=0
   [ -n "${TACARDS:-}" ] || return 1
   l=$(stdb ask lines retried | jq -Rc 'fromjson? | objects | select(.card | type == "string")') || return 1
-  e=$(jq -rs --arg c "$1" 'first(.[] | select(.card == $c and .step == "picked" and .issue == 0 and (.noIssue | strings | test("^Split part of #[1-9][0-9]*$")))) | .entry // $c | strings' <<<"$l") || return 1
+  # A slice never picked (no picked line) is its own entry id: the split line below must name it.
+  e=$(jq -rs --arg c "$1" '(first(.[] | select(.card == $c and .step == "picked" and .issue == 0 and (.noIssue | strings | test("^Split part of #[1-9][0-9]*$")))) | .entry // $c) // $c | strings' <<<"$l") || return 1
   [ -n "$e" ] || return 1
   # The lines not given back: the ended list's (the archive run moves a closed umbrella's lines there) and the live ones.
   k=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || return 1
   s=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') || return 1
   [ -n "$s" ] || return 1
-  # A card of the part (<card>, its entry id, or a card picked for that entry) that landed, or closed not shut: the part
+  # A card of the part (<card>, its entry id, a card picked for that entry, or a land-branch card of a branch named as
+  # one of those: pickbranch() names no entry, and the trim drops the entry that linked it) that landed, or closed not shut: the part
   # is done, and its entry (trimmed by tcput()) is not put back.
   d=$({ jq -sc . <<<"$l" && printf '%s\n' "$k"; } | jq -Rrn --arg e "$e" --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $old | [inputs | fromjson? | objects] as $live
-    | ([$e, $c] + [($old + $live)[] | select(.step == "picked" and (.entry // .card) == $e) | .card | strings] | unique) as $m
+    | ([$e, $c] + [($old + $live)[] | select(.step == "picked" and (.entry // .card) == $e) | .card | strings] | unique) as $m0
+    | ($m0 + [($old + $live)[] | select(.step == "picked" and (.branch | strings | IN($m0[]))) | .card | strings] | unique) as $m
     | first($live[] | select((.card | IN($m[])) and '"$TADONE"') | .card) // empty') || return 1
   [ -z "$d" ] || { echo "conveyor: card $1 has no entry to give back: its part was done already, as card $d; nothing to retry" >&2; return 2; }
   jq -e --arg e "$e" '(.issue | type) == "number" and .issue > 0 and (.card | type) == "string" and (.split.cards as $c | ($c | type) == "array" and all($c[]; type == "string")
@@ -181,4 +185,56 @@ partdone() { # <card id>
   exec {lock}>&-
   [ "$rc" = 0 ] && echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"
   return $rc
+}
+# Under the lock (again(), commands/retry.sh): `retry <issue>` of the umbrella of a split into cards with no GitHub
+# issue (the newest split line of <issue> names its cards, and no card of <issue> was picked after it) gives back each
+# slice that did not land: one whose card is blocked or was shut (a closed line with a shut reason), and one with no
+# card and no entry in TACARDS (lost: retry() puts its entry back from the split line, partrestore()). Each is given
+# back by `retry <its card>`, so it keeps its entry id and a sibling's `Depends on:` still names it; with fresh, its
+# kept work is dropped. A slice is done (TADONE: landed, ALREADY-DONE, shut --done) when a card of its entry (its id,
+# the entry's card and was, a card picked for it, a land-branch card of a branch named as one of those) has such a line in the card records or the ended list; done, in
+# flight, waiting in the queue, or blocked waiting on a sibling (partshut(): partback() gives it back with that
+# sibling), it is left as it is. Prints one line a slice given back, then the lines its retry prints (where its next
+# card starts, and each sibling given back with it). Exit 1 and no line when
+# <issue> is no such umbrella; 2 and a line when its split line is not of the shape read here (the line names it),
+# when the records cannot be read, when no slice is to be given back, or when one could not be (the others are).
+umbrellaback() { # <issue> [fresh]
+  local n=$1 l s r tac o i c how x e rc=0 f=()
+  [ -z "${2:-}" ] || f=(fresh)
+  l=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || { echo "conveyor: the card records of #$n could not be read; nothing changed" >&2; return 2; }
+  s=$(jq -sc --argjson n "$n" '[.[] | select(.issue == $n)] as $i | [$i[] | select(.step == "split" and (.split.cards // []) != [])] | sort_by(.time) | last
+    | select(. != null) as $s | select(all($i[]; .step != "picked" or .time <= $s.time)) | $s' <<<"$l") || { echo "conveyor: the card records of #$n could not be read; nothing changed" >&2; return 2; }
+  [ -n "$s" ] || return 1
+  r=$(stdb ask lines retried | jq -Rc 'fromjson? | objects') || { echo "conveyor: the retried file of the card records could not be read; nothing changed" >&2; return 2; }
+  jq -e '(.split.cards | type) == "array" and all(.split.cards[]; type == "string" and test("^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$"))' <<<"$s" >/dev/null 2>&1 \
+    || { echo "conveyor: #$n is the umbrella of a split, but its split line is not of the shape its slices are read from: ${s:0:300}; nothing changed" >&2; return 2; }
+  if [ ! -e "${TACARDS:-/nonexistent}" ]; then tac='[]'; else tac=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
+    || { echo "conveyor: the record of the cards with no GitHub issue ($TACARDS) could not be read; nothing changed" >&2; return 2; }; fi
+  o=$(jq -rn --slurpfile sp <(printf '%s' "$s") --slurpfile tac <(printf '%s' "$tac") --slurpfile live <(printf '%s\n' "$l") --slurpfile ret <(printf '%s\n' "$r") \
+    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '$sp[0].split.cards as $ids | $tac[0] as $tac | ($live | map(select(.card | type == "string"))) as $live
+    | range($ids | length) as $i | $ids[$i] as $e
+    | ([$e] + [$tac[] | select(.id == $e) | .card, (.was // [])[]] + [($live + $ret)[] | select(.step == "picked" and (.entry // .card) == $e) | .card] | map(strings) | unique) as $m0
+    | ($m0 + [($live + $ret)[] | select(.step == "picked" and (.branch | strings | IN($m0[]))) | .card | strings] | unique) as $m
+    | select(any($live[]; (.card | IN($m[])) and '"$TADONE"') | not)
+    | [$live[] | select(.card | IN($m[]))] as $mine
+    | (if $mine != [] then
+        ($mine | group_by(.card) | map({card: .[0].card, t: (map(.time) | max), end: (map(select(.step | IN("landed", "closed", "blocked"))) | . as $x
+          | [range(length) as $j | $x[$j] | select(.step != "blocked" or ($x[$j + 1:] | all(.step == "blocked")))] | last)}) | sort_by(.t) | last)
+        | select(.end != null and (.end.waitsOn | type) != "string") | [.card, (if .end.step == "closed" then "shut" else "blocked" end)]
+      elif any($tac[]; .id == $e or (.card | IN($m[]))) then empty
+      else [([$ret[] | select(.step == "picked" and (.entry // .card) == $e)] | sort_by(.time) | last | .card // $e), "lost"] end)
+    | "\($i + 1)\t\(.[0])\t\(.[1])"') || { echo "conveyor: the slices of #$n could not be read; nothing changed" >&2; return 2; }
+  [ -n "$o" ] || { echo "conveyor: #$n is the umbrella of a split, and none of its slices is blocked, shut or gone from the queue: each landed, is done on main, waits in the queue or is on the belt; nothing changed" >&2; return 2; }
+  e=$(mktemp) || { echo "conveyor: no temporary file for the slices of #$n; nothing changed" >&2; return 2; }
+  while IFS=$'\t' read -r i c how; do
+    case $how in
+      shut) how="it was shut without landing" ;; blocked) how="it was blocked" ;; *) how="it had no entry in the queue, which is put back from the split line" ;;
+    esac
+    # retry's own lines follow, as `retry <card>` prints them: where the next card starts (kept work, nothing, or the
+    # tip of a land-branch card's branch) and each sibling partback() gives back with it.
+    if x=$(retry "$c" "${f[@]}" 2>"$e"); then echo "conveyor: slice $i of #$n, card $c, is given back: $how"; [ -z "$x" ] || printf '%s\n' "$x"; cat "$e" >&2
+    else x=$(cat "$e"; printf '%s' "$x"); echo "conveyor: slice $i of #$n, card $c, could not be given back: ${x//$'\n'/ }" >&2; rc=2; fi
+  done <<<"$o"
+  rm -f "$e"
+  return "$rc"
 }
