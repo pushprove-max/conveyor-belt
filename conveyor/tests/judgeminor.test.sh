@@ -318,6 +318,17 @@ t_judgelinefail() {
   [ "$(st 'select(.step == "judge") | [has("sec"), .usage, .unread] | tojson')" = '[true,null,"the judge'"'"'s answer holds no token usage"]' ] \
     || fail "a judge call that ran and read no usage (judge-cmd: exit 1) has no unread on its judge line: $(st 'select(.step == "judge")' | tr -d '\n')"
 }
+# Bug: judgecall() (lib/review.sh) dropped the unread its reader gives a judge whose usage is only part of what it
+# used (a result with no usage before the last one), and reviewlines() kept none, so its judge line had usage and no
+# unread, and Metrics (jq/metrics.jq) counted its tokens as read and complete.
+t_judgelinepart() {
+  judging "[$(issue 7 2026-01-01)]"; printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: the word is wrong. Cost to every card: none' > "$STUB/judge.1"
+  echo '{"type":"result","is_error":false,"result":"cut off"}' > "$STUB/judge-pre"
+  judgeone 7 "$STUB/review"; jwrite NO-GO
+  [ "$(st 'select(.step == "judge") | [(.usage | type), .unread] | tojson')" = '["object","1 of 2 results hold no readable token usage, so the usage recorded is only part of it"]' ] \
+    || fail "a judge whose events (judge-pre: a result with no usage before the last) hold only part of its usage has no unread on its judge line: judgecall() gave $(jf 7 '.judge | tojson'), the line $(st 'select(.step == "judge")' | tr -d '\n')"
+}
 # Bug (#1741): a review with no finding has no judge, and a judge line was written for it.
 t_judgelineno() {
   judging "[$(issue 7 2026-01-01)]"; printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review"
