@@ -230,7 +230,11 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
 push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
-must also be merged, whatever Land as is set to now. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
+must also be merged, whatever Land as is set to now. A finished card whose follow-up issue has not ended stays live
+after the 2 days. A follow-up has ended when a card of it landed or was pushed and each of its own follow-ups has
+ended too. The state of its GitHub issue does not count. A follow-up with no card yet, one that is building or blocked,
+one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up whose card landed, and
+whose own follow-ups have ended, has ended even when its issue is still open. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
 start from its kept work.
 Before the pick, the turn moves the lines of these older cards to `archive/`
 in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
