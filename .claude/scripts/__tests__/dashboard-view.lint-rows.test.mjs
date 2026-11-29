@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card's lint step shows a row for each lint command (#1366), from the record's lint commands. Shared setup:
+// A card's lint step shows a row for each lint command (#1366), from the record's lint commands, and a failed test
+// step a row for each failing test file (#1884). Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -60,7 +62,85 @@ test('a command with findings or an error comes first, with its findings under t
   assert.equal(rows[1].querySelector('.chip').textContent.trim(), 'Error');
   assert.deepEqual(Array.from(d.querySelectorAll('.lint-finding'), (li) => li.textContent),
     ['src/a.js:7Unused variable', 'src/b.js:9Missing semicolon', 'the base run: its worktree could not be made']);
-  assert.equal(rows[0].nextElementSibling.className, 'lint-found-row', 'the findings are under their row');
+  assert.equal(rows[0].querySelectorAll('.lint-finding').length, 2, 'the findings are in their own row');
+});
+
+// Bug it guards (#1884, D8): the lint step was an open table, and a failed command's findings were loose lines under
+// it. The step is one closed fold that counts its commands; a failed command's row is a closed fold that opens to the
+// labelled parts Command (a code block), Output (one list item a line) and Files, and stays open through a redraw.
+test('a lint step is one closed fold that counts its commands; a failed command opens to Command, Output and Files', () => {
+  const { d, redraw } = shown([{ name: 'lint', state: 'failed', sec: 5, at: at(10), why: REASON, lint: [
+    { n: 1, run: SHELL, result: 'pass', sec: 4, findings: 0 },
+    { n: 2, run: 'bash .conveyor/lint-js.sh {files}', result: 'findings', sec: 2, findings: 3, reported: [
+      { file: 'src/a.js', line: 7, text: 'Unused variable `x`' }, { file: 'src/a.js', line: 9, text: 'No var' }, { file: 'src/b.js', line: 1, text: 'Missing semicolon' }] },
+    { n: 3, run: RUFF, result: 'no files', sec: 0, findings: 0 },
+    { n: 4, run: 'size, limit 800 lines', result: 'findings', sec: 0, findings: 0 }] }]);
+  const fold = d.querySelector('details.lint-fold');
+  assert.equal(fold.open, false, 'the fold starts closed');
+  assert.equal(fold.querySelector(':scope > summary').textContent, '4 lint commands · 1 pass · 2 with no file or no finding of this change');
+  const failed = fold.querySelector('.lint-cmd.is-failed > details.lint-cmd-fold');
+  assert.equal(failed.open, false, 'a failed command starts closed');
+  assert.deepEqual(Array.from(failed.querySelector('summary').children[0].children, (x) => x.textContent), ['lint-js.sh', 'Findings: 3 of this change', '2 s'],
+    'its summary is its name, its chip and its time');
+  const parts = Array.from(failed.querySelectorAll('.finding-part'));
+  assert.deepEqual(parts.map((p) => p.dataset.part), ['Command', 'Output', 'Files']);
+  assert.equal(parts[0].querySelector('code.finding-code').textContent, 'bash .conveyor/lint-js.sh {files}', 'the command is a code block');
+  assert.deepEqual(Array.from(parts[1].querySelectorAll('li'), (li) => li.textContent), ['src/a.js:7Unused variable x', 'src/a.js:9No var', 'src/b.js:1Missing semicolon'],
+    'one list item a finding, its backticks drawn as code');
+  assert.notEqual(parts[1].querySelector('.lint-finding-text code.why-code'), null, 'the backticked name is a code span');
+  assert.deepEqual(Array.from(parts[2].querySelectorAll('li code'), (c) => c.textContent), ['src/a.js', 'src/b.js'], 'each file once');
+  // A passing command has no parts, and its Show command opens the command as a code block.
+  const passing = Array.from(fold.querySelectorAll('.lint-cmd:not(.is-failed)'));
+  assert.equal(passing.length, 3);
+  assert.ok(passing.every((r) => !r.querySelector('.finding-parts') && r.querySelector('details.lint-cmd-show code.finding-code')));
+  fold.open = true;
+  failed.open = true;
+  const again = redraw('review 2');
+  assert.equal(again.querySelector('details.lint-fold').open, true, 'the step fold stays open');
+  assert.equal(again.querySelector('details.lint-cmd-fold').open, true, 'the command fold stays open');
+});
+
+// Bug it guards (#1884): an error with no finding of the change opened to an empty Files part.
+test('a lint error opens to Command and Output with its reason, and no Files part', () => {
+  const d = detail([{ name: 'lint', state: 'failed', sec: 5, at: at(10), why: REASON, lint: [
+    { n: 1, run: RUFF, result: 'error', sec: 1, findings: 0, why: 'the base run: its worktree could not be made' }] }]);
+  const parts = Array.from(d.querySelectorAll('details.lint-cmd-fold .finding-part'));
+  assert.deepEqual(parts.map((p) => [p.dataset.part, p.querySelector('.finding-part-value').textContent]),
+    [['Command', RUFF], ['Output', 'the base run: its worktree could not be made']]);
+  assert.equal(d.querySelector('details.lint-fold > summary').textContent, '1 lint command · 0 pass · 0 with no file or no finding of this change');
+});
+
+// Bug it guards (#1884, D8): a failing test file's place, the file the run timed out in and a file with no case named
+// were loose lines. A case's " (at <place>)" is an Output item of its own, the timed-out file's chip says so, its time
+// shows, a file with no case opens to its place, and an opened file stays open through a redraw. Bugs it guards (#1884
+// review): a TAP case's own expected and actual values (testfails()) showed no Expected and Got, and a shell file
+// with only a `FAIL: ` line (fail) had nothing to open.
+test('a failing test file row has its chip and time, and opens to its cases; an opened one stays open', () => {
+  const { d, redraw } = shown([{ name: 'tests failed', state: 'failed', sec: 60, at: at(10), failures: { of: 5, timeout: { sec: 60, file: 'tests/slow.test.sh' }, files: [
+    { file: 'tests/a.test.sh', sec: 12, cases: [{ name: 'pays', line: 'FAIL [pays]: expected: 1 but got: 2 (at tests/a.test.sh:40: assert_eq 1 "$n")' }] },
+    { file: 'tests/slow.test.sh', cases: [] },
+    { file: 't.py', cases: [], at: 't.py:3: assert x' },
+    { file: 'n.test.mjs', sec: 3, cases: [{ name: 'adds', line: 'not ok 1 - adds', expected: '3', actual: '7' }, { name: 'lists', line: 'not ok 2 - lists', actual: '2' }] },
+    { file: 'b.test.sh', cases: [], fail: 'FAIL: count is 2 (want 3)' }] } }]);
+  const rows = Array.from(d.querySelectorAll('.test-fails .test-files > li'));
+  assert.deepEqual(rows.map((r) => Array.from(r.querySelector('.test-file-head').children, (x) => x.textContent.trim())),
+    [['tests/a.test.sh', 'Failed', '12 s'], ['tests/slow.test.sh', 'Timed out', ''], ['t.py', 'Failed', ''], ['n.test.mjs', 'Failed', '3 s'], ['b.test.sh', 'Failed', '']]);
+  const parts = (r) => Array.from(r.querySelectorAll('.finding-part'), (p) => [p.dataset.part, Array.from(p.querySelectorAll('li'), (li) => li.textContent).join(' | ') || p.textContent.slice(p.dataset.part.length)]);
+  assert.deepEqual(parts(rows[0]), [['Case', 'pays'], ['Expected', '1'], ['Got', '2'], ['Output', 'expected: 1 but got: 2 | at tests/a.test.sh:40: assert_eq 1 "$n"']]);
+  assert.equal(rows[1].querySelector('details'), null, 'a file with nothing to open is its row alone');
+  assert.deepEqual(parts(rows[2]), [['Output', 't.py:3: assert x']]);
+  assert.deepEqual(parts(rows[3]), [['Case', 'adds'], ['Expected', '3'], ['Got', '7'], ['Output', 'not ok 1 - adds'], ['Case', 'lists'], ['Got', '2'], ['Output', 'not ok 2 - lists']]);
+  assert.deepEqual(parts(rows[4]), [['Output', 'FAIL: count is 2 (want 3)']]);
+  rows[0].querySelector('details.test-file-fold').open = true;
+  const again = Array.from(redraw('review 2').querySelectorAll('details.test-file-fold'), (x) => x.open);
+  assert.deepEqual(again, [true, false, false, false]);
+});
+
+// Bug it guards (#1884, D4): on a phone a lint command's name, chip and time were squeezed on one row. The name has a
+// line of its own, the chip and the time under it. A text check: jsdom has no layout to measure.
+test('on a phone a lint command shows its name on one line, then its chip and its time', () => {
+  const phone = /@media \(max-width: 700px\) \{[^}]*\.lint-cmd-head, \.test-file-head \{ grid-template-columns: max-content max-content; \}\s*\.lint-cmd-head > \.lint-cmd-word,[^{]*\{ grid-column: 1 \/ -1; \}/;
+  assert.match(readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8'), phone);
 });
 
 // Bug it guards (#1366): a command with 0 findings of this change (a finding on an unchanged line) sorted ahead of one

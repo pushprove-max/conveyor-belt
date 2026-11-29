@@ -1026,16 +1026,26 @@ issue number, as a link, and the issue title.
   "Build · lint fixed". A lint fix before the landing, or before a review after a fix, is a Fix step: "Fix 2: lint
   findings". A lint fix before a review after a rebuild shows on the Land step: "Land · lint fix"
   ([Lint](configuration.md#lint)).
-- Each lint check shows in the card's steps as **lint**, with a row for each command under it: a short name (the
+- Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
+  · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit 800 lines"; for an inline command, its
   first program after a guard, such as `ruff`), a chip for its result (Pass, No files, "Findings: 2 of this change",
-  Error, or "Skipped: missing <tool>" when its tool is missing) and its seconds. "Findings: 0 of this change" is grey,
+  Error, or "Skipped: missing <tool>" when its tool is missing) and its time. On a phone the name is on one line, and
+  the chip and the time are under it. "Findings: 0 of this change" is grey,
   not red: this command found problems only on lines the change did not touch. The step can still fail when another
   command found problems of the change. Hover over the name, or focus it, to see
-  the whole command; "Show command" shows it on a touch screen. A command with findings of this change, or an error,
-  comes first, with its findings (file, line and text, all of them) or its error under the row. When the change changed
+  the whole command; "Show command" shows it in a box. A command with a red chip (findings of this change, or an
+  error) comes first, and is closed. Open it to see its parts: **Command** (the command in a box), **Output** (one item
+  a finding, with its file and line, or the error) and **Files** (each file its findings name). When the change changed
   a trigger of a command that ran, the rows end with "Tools ran as installed". A lint check recorded without its
   commands shows its reason as one line: each command's result and seconds.
+- A failed test run shows a line, such as "2 of 41 test files failed", then a row for each failed test file: its
+  name, a chip (Failed, or Timed out for the file the run stopped in) and its time when the run gives one. Each row is
+  closed. Open it to see, for each failed case, its parts: **Case** (its name), **Expected** and **Got** (the
+  `expected` and `actual` values of a TAP result, or when its first failure line says "expected ..., got ..."), and
+  **Output** (one item a line: its first failure line, then the place it failed at). A failed file with no named case
+  opens to **Output** with its first `FAIL: ` line and the place it failed at. The last lines of the output are under
+  **Show full output**.
 - A card in its Test step shows how many tests have run, "142 of 205 tests", and " · 2 failed" when any failed. A test
   command gives the count when it prints `TESTRUN cases=N`, and names each case as it ends with an empty file in
   `cases/ok` or `cases/failed` of its test log folder (`conveyor/README.md`, The test step). With no case count, the

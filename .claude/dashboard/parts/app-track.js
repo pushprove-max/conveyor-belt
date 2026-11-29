@@ -5,10 +5,11 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, list, now, num, output, parse,
-    pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, tip, took, verdictSaid, when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, list, now, num,
-    output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, tip, took, verdictSaid, when } = app);
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list, now, num, output,
+    parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, testFails, tip, took, verdictSaid, when;
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list,
+    now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, testFails, tip, took, verdictSaid,
+    when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
   const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
@@ -82,106 +83,6 @@
     const at = num(six.at) ? six.at : -1;
     ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(six.steps[at])}, step ${at + 1} of 6` : 'Steps of this card');
     return true;
-  }
-  // The line that sums up a failed test run: of the files run (an "of" of 0 is a run of no test files, as when the
-  // project's checks failed before any ran: it is no total to say), n failed, and the timeout when there is one.
-  function testSum(total, n, t) {
-    const of = num(total) && total > 0 ? total : 0;
-    const failed = `${n}${of ? ` of ${of}` : ''} test ${(of || n) === 1 ? 'file' : 'files'} failed`;
-    if (!t) return failed;
-    const after = num(t.sec) ? ` after ${t.sec < 60 ? took(t.sec) : `${Math.round(t.sec / 60)} min`}` : '';
-    return `Timed out${after}${typeof t.file === 'string' && t.file ? ` in ${t.file}` : ''}${n ? ` · ${failed}` : ''}`;
-  }
-  // What a failed test run says went wrong (the record's failures: {of, files: [{file, cases: [{name, line}], at}],
-  // timeout: null | {sec, file}}): one line that sums it up ("2 of 41 test files failed", or that it timed out and in
-  // which file), then a row a failing file with its failing cases, each on a line of its own with its first failure
-  // line. Never a passing file or case. null when the record names no failing file and no timeout. brief: the line that
-  // sums it up, then only the first failing file with its first failing case (Needs you, failureShort).
-  function testFails(f, brief) {
-    if (!f || typeof f !== 'object') return null;
-    const files = (Array.isArray(f.files) ? f.files : []).filter((x) => x && typeof x.file === 'string' && Array.isArray(x.cases));
-    const t = f.timeout && typeof f.timeout === 'object' ? f.timeout : null;
-    if ((!files.length && !t) || (f.of === 0 && !t)) return null;
-    const box = h('div', 'test-fails'), rows = h('ul', 'test-files');
-    box.append(h('p', 'test-sum', testSum(f.of, files.length, t)));
-    (brief ? files.slice(0, 1) : files).forEach((x) => {
-      const row = h('li', 'test-file'), cases = h('ul', 'test-cases');
-      x.cases.filter((c) => c && typeof c.name === 'string').slice(0, brief ? 1 : Infinity).forEach((c) => {
-        const line = typeof c.line === 'string' ? c.line : '', own = `FAIL [${c.name}]: `;
-        const li = h('li', 'test-case');
-        li.append(h('span', 'test-case-name', c.name), h('span', 'test-case-line', line.startsWith(own) ? line.slice(own.length) : line));
-        cases.append(li);
-      });
-      row.append(h('span', 'test-file-name', x.file || 'Test file not named'), cases);
-      // A file that failed with no case named (a Python test file): the first place its failure names (testfails()).
-      if (!cases.children.length && typeof x.at === 'string' && x.at) row.append(h('span', 'test-case-line', x.at));
-      rows.append(row);
-    });
-    if (files.length) box.append(rows);
-    const notRun = (Array.isArray(f.notRun) ? f.notRun : []).filter((x) => typeof x === 'string'); // a run that stopped at its first failure (testfails())
-    if (notRun.length) box.append(h('p', 'test-notrun', `Not run, as the run stopped at its first failure: ${notRun.join(', ')}`));
-    return box;
-  }
-  // A lint command's short name for its row: the script's file name (`bash .conveyor/lint-shell.sh {files}` is
-  // lint-shell.sh), the size check as "Size, limit 800 lines", and for an inline command its first program after a
-  // `command -v <tool> ... || { ...; }` or `[ -x <tool> ] || { ...; }` guard (ruff, eslint). The whole command is on the name's hover and focus.
-  function lintName(run) {
-    if (/^size, limit \d+ lines$/.test(run)) return `Size${run.slice(4)}`;
-    const words = run.replace(/^(?:command -v \S+|\[ [^\]]*\])[^{]*\|\|\s*\{[^}]*\}\s*;\s*/, '').split(/\s+/).filter(Boolean);
-    const lead = words[0] ? words[0].split('/').pop() : '';
-    const arg = /^(bash|sh|python3?|node)$/.test(lead) ? words.slice(1).find((w) => !w.startsWith('-')) : null;
-    return (arg ? arg.split('/').pop() : lead) || run;
-  }
-  const LINT_RESULT = { pass: ['Pass', 'ok'], 'no files': ['No files', 'quiet'], error: ['Error', 'bad'] };
-  // A lint step's commands (the record's lint: [{n, run, result, sec, findings, reported: [{file, line, text}]}]): a
-  // small table, a row a command with its short name, a chip for its result and its seconds, and under a row with
-  // findings of this change what they are, as testFails() lists a failed run's cases. A command with findings of this
-  // change (a count above 0) or an error comes first. step and mine: the step's key and the card's drawn timeline, to keep
-  // a "Show command" open through a redraw. The whole command is on the name's hover and focus, and under "Show command" for a touch screen.
-  // null when the record has no command, and the step shows its reason.
-  function lintRows(cmds, step, mine) {
-    const ran = (Array.isArray(cmds) ? cmds : []).filter((c) => c && typeof c === 'object' && typeof c.run === 'string' && typeof c.result === 'string');
-    if (!ran.length) return null;
-    const failed = (c) => c.result === 'error' || (c.result === 'findings' && num(c.findings) && c.findings > 0);
-    const table = h('table', 'lint-cmds'), body = h('tbody');
-    ran.filter(failed).concat(ran.filter((c) => !failed(c))).forEach((c) => {
-      const key = `${step}:${c.n}`;
-      const old = mine ? Array.from(mine.querySelectorAll('details.lint-cmd-show')).find((x) => x.dataset.cmd === key) : null;
-      const row = h('tr', 'lint-cmd'), name = h('td', 'lint-cmd-name'), word = h('span', 'lint-cmd-word', lintName(c.run));
-      word.tabIndex = 0;
-      tip(word, c.run);
-      const show = h('details', 'lint-cmd-show');
-      show.dataset.cmd = key;
-      show.open = Boolean(old && old.open);
-      show.append(h('summary', null, 'Show command'), h('code', null, c.run));
-      name.append(word, show);
-      const skipped = c.result.startsWith('skipped: ');
-      // A count of 0 (findings on lines the change did not touch) passes the step: quiet, as failed() above counts it. No count stays red.
-      const res = c.result === 'findings' ? [`Findings: ${num(c.findings) ? c.findings : 0} of this change`, num(c.findings) && c.findings === 0 ? 'quiet' : 'bad']
-        : LINT_RESULT[c.result] || (skipped ? [`Skipped: ${c.result.slice(9)}`, 'warn'] : [c.result, 'quiet']);
-      const result = h('td', 'lint-cmd-result');
-      result.append(chip(res[0], res[1]));
-      row.append(name, result, h('td', 'lint-cmd-sec', num(c.sec) ? took(c.sec) : ''));
-      body.append(row);
-      const found = (Array.isArray(c.reported) ? c.reported : []).filter((f) => f && typeof f.text === 'string');
-      if (c.result === 'error' && typeof c.why === 'string' && c.why) found.push({ text: c.why });
-      if (!found.length) return;
-      const more = h('td'), items = h('ul', 'lint-found');
-      more.colSpan = 3;
-      found.forEach((f) => {
-        const li = h('li', 'lint-finding');
-        const at = `${typeof f.file === 'string' ? f.file : ''}${num(f.line) ? `:${f.line}` : ''}`;
-        if (at) li.append(h('span', 'lint-finding-at', at));
-        li.append(h('span', 'lint-finding-text', f.text));
-        items.append(li);
-      });
-      more.append(items);
-      const under = h('tr', 'lint-found-row');
-      under.append(more);
-      body.append(under);
-    });
-    table.append(body);
-    return table;
   }
   // The changed lines no test reached in a test run, from the coverage report its command wrote (the record's
   // coverage: {uncovered: [{file, lines}], count, checked} or {unknown: why}): one line that sums it up, then a row a
@@ -472,13 +373,14 @@
   // What step s of bar b says under the bar. A blocked step's sentence and the output it failed on, and a NO-GO review's
   // findings, as Needs you shows them. A lint step with its commands shows a row for each in place of its reason
   // (lintRows). A reason (a judge's free text too, track.jq) draws its code as code (fill). A failed test run shows its
-  // failing files and cases in place of its reason, and its output under "Show full output". Its output stays open through
-  // a redraw: the toggle it replaces is the one of the same step (its place among the card's steps, which only grow).
+  // failing files in place of its reason, a row a file that opens to its cases (testFails), and its output under "Show
+  // full output". Its output stays open through a redraw: the toggle it replaces is the one of the same step (its place
+  // among the card's steps, which only grow).
   function stepSaid(b, s, at) {
     const els = [];
-    const fails = testFails(s.failures);
-    // Its bar's words on hover or focus say the same line, not the exit code.
     const step = `${at.all.indexOf(s)}:${s.name}`;
+    // Its bar's words on hover or focus say the same line, not the exit code.
+    const fails = testFails(s.failures, false, { step, mine: at.mine });
     const lint = lintRows(s.lint, step, at.mine);
     if (fails) { els.push(fails); b.why = fails.firstChild.textContent; }
     else if (lint) {

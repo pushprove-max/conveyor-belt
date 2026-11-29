@@ -333,13 +333,7 @@
   // not drawn: no place, no Where; no proof, no Proof and no Code.
   function findingParts(f, repoUrl, known) {
     const box = h('div', 'finding-parts');
-    const part = (name, ...value) => {
-      const p = h('div', 'finding-part'), v = h('div', 'finding-part-value');
-      p.dataset.part = name;
-      v.append(...value);
-      p.append(h('span', 'finding-part-label', name), v);
-      box.append(p);
-    };
+    const part = (name, ...value) => labelledPart(box, name, ...value);
     part('Finding', fill(h('strong', 'finding-claim'), f.sentence, repoUrl, known, 'finding'), ...(f.times ? [f.times] : []));
     if (f.at) part('Where', codeEl(repoUrl, f.at, known, 'finding-at-link').el, ...(f.lines ? [f.lines(f.at)] : []));
     const { said, code } = proofParts(f.proof);
@@ -357,6 +351,16 @@
     const why = f.mark.judged ? judgeWhy(f.mark.why, f.mark.judged[2], repoUrl, known) : kindWhy(f.kind, repoUrl, known);
     if (sorted || why) part("Judge's reason", ...(sorted ? [sorted] : []), ...(why ? [why] : []));
     return box;
+  }
+  // A labelled part, added to box (a div.finding-parts): its label name, then its value, two columns off a phone and
+  // the label over the value on one (app.css). Used by findingParts and by the lint and test rows (app-steps.js).
+  function labelledPart(box, name, ...value) {
+    const p = h('div', 'finding-part'), v = h('div', 'finding-part-value');
+    p.dataset.part = name;
+    v.append(...value);
+    p.append(h('span', 'finding-part-label', name), v);
+    box.append(p);
+    return p;
   }
   // A finding's chips before its sentence (findingRows): its priority (P0 and P1 warn, P2 and P3 quiet), the kind the
   // judge gave it, if any (KINDS), and how the judge sorted it (mark, judgedLine's): "Declined", "Outside the change",
@@ -746,7 +750,7 @@
     app = given;
     app.bind(bindNames);
     return { keep, PAGE, pageOf, rowsAbove, took, since, list, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
-      codeEl, fill, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
+      codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });
 })();

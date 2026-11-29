@@ -137,8 +137,14 @@ test('a failed Tests step names the failing files and cases, and keeps its outpu
   assert.equal(failed.querySelector('.test-sum').textContent, '2 of 41 test files failed');
   const rows = Array.from(failed.querySelectorAll('.test-files > li'));
   assert.deepEqual(rows.map((r) => r.querySelector('.test-file-name').textContent), ['conveyor/conveyor.test.sh', 'tests/b.test.sh'], 'one row a failing file, no passing one');
-  assert.deepEqual(rows.map((r) => Array.from(r.querySelectorAll('.test-cases > li'), (c) => [c.querySelector('.test-case-name').textContent, c.querySelector('.test-case-line').textContent])),
-    [[['views', 'the snapshot lacks its steps'], ['track', 'no bar']], [['beta', 'expected 2, got 3']]], 'each failing case on a line of its own, with its first failure line');
+  // Bug it guards (#1884, D8): a failing file was loose text lines. Its row is its name as a code span, a result chip
+  // and its time, and a closed fold whose cases each open to the labelled parts Case, Expected, Got and Output.
+  assert.ok(rows.every((r) => r.querySelector('details.test-file-fold > summary code.test-file-name') && !r.querySelector('details').open), 'each file is a closed fold under its name');
+  assert.deepEqual(rows.map((r) => r.querySelector('summary .chip').textContent.trim()), ['Failed', 'Failed']);
+  const parts = (r) => Array.from(r.querySelectorAll('.test-case-parts'), (c) => Array.from(c.children, (p) => [p.dataset.part, p.querySelector('.finding-part-value').textContent]));
+  assert.deepEqual(rows.map(parts), [
+    [[['Case', 'views'], ['Output', 'the snapshot lacks its steps']], [['Case', 'track'], ['Output', 'no bar']]],
+    [[['Case', 'beta'], ['Expected', '2'], ['Got', '3'], ['Output', 'expected 2, got 3']]]], 'each failing case with its parts; Expected and Got only when its line says them');
   // Outside the toggle: no ok name, no cleanup warning, and no note on an exit that did not happen.
   const toggle = failed.querySelector('details.output');
   const outside = Array.from(failed.children).filter((el) => el !== toggle).map((el) => el.textContent).join('\n');

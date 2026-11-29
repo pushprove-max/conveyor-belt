@@ -18,9 +18,9 @@
 logfails() { # <exit> [<testTimeout>]
   allfails "$@" | jq -c 'del(.passed, .okcases, .passcases)'
 }
-# The readers of a test's output (lib/failat.sh): the frame patterns, their jq, tapjq() (the jq of TAP's result lines), atsource()
-# and wtline(), for eval.
-frameread() { sed -n '/^FRAMERX=/p; /^PYFRAMERX=/p; /^FRAMEJQ=/p; /^tapjq() {/p; /^atsource() {/,/^}/p; /^wtline() {/,/^}/p' "$SRC/lib/failat.sh"; }
+# The readers of a test's output (lib/failat.sh): the frame patterns, their jq, tapjq() (the jq of TAP's result lines),
+# partjq() (a failure's other parts), atsource() and wtline(), for eval.
+frameread() { sed -n '/^FRAMERX=/p; /^PYFRAMERX=/p; /^FRAMEJQ=/p; /^tapjq() {/p; /^partjq() {/p; /^atsource() {/,/^}/p; /^wtline() {/,/^}/p' "$SRC/lib/failat.sh"; }
 # logfails() with the files and cases the run passed.
 allfails() { # <exit> [<testTimeout>]
   local w=$T/$CASE/wt; mkdir -p "$w.testlog"
@@ -586,10 +586,10 @@ EOF
   [ "$noisy" = "$clean" ] || fail "30000 noise lines changed the result: clean $clean, noisy $noisy"
   [ "$(command jq -c '[.passed, .timeout.file]' <<<"$clean")" = '[["b.test.mjs"],"c.test.mjs"]' ] || fail "b is not the passed file or c the timeout file: $clean"
   [[ $clean == *'(at a.test.mjs:3: line three)'* ]] || fail "the failing case has no place: $clean"
-  # The jq gets the lines it acts on and no other: not a noise line, and not the YAML lines (`  actual: 1`, `  stack: |-`)
-  # of the failed case, which it does not use either.
+  # The jq gets the lines it acts on and no other: not a noise line, and not a YAML line it does not use (`  stack: |-`)
+  # of the failed case; its `  actual: 1` is the case's actual value.
   local want
-  want=$(printf '%s\n' '== b.test.mjs' 'ok 1 - fine' '== a.test.mjs' 'ok 1 - first' 'not ok 2 - second' '  ---' \
+  want=$(printf '%s\n' '== b.test.mjs' 'ok 1 - fine' '== a.test.mjs' 'ok 1 - first' 'not ok 2 - second' '  ---' '  actual: 1' \
     "    at Context.<anonymous> ($T/$CASE/wt/a.test.mjs:3:7)" '  ...' 'ok 3 - third' '== c.test.mjs')
   [ "$(cat "$T/$CASE/seen")" = "$want" ] \
     || fail "the jq of testfails() was given lines other than those it acts on (cmd: $(head -c 300 "$T/$CASE/cmd")): want $(printf '%q' "$want"), got $(head -c 600 "$T/$CASE/seen" | tr '\n' '|')"
