@@ -1140,21 +1140,30 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
   done
   [ "$BAD" = 0 ] && [ "$PROF" = 1 ] && continue
   [ "$BAD" = 1 ] && AWS_HEAD=() AWS_PRE_OK=0
-  # The call's own prefix: only `env` (no option) and NAME=VALUE words before `aws`. Its AWS_PROFILE word, empty
-  # or not, is the one the call runs with, so it alone decides.
-  AWS_PLAIN=1 AWS_OWN_SET=0 AWS_OWN=""
+  # The call's own prefix is read only when it holds words known to keep the environment: `env`, NAME=VALUE and
+  # `-C DIR` (`--chdir DIR`, `--chdir=DIR`). Any other word (`-i`, `-`, `-u`, an `-S` text that may hold either) can
+  # clear AWS_PROFILE, so the call then names no profile. Only a word that is not an option, an option's value or an
+  # assignment is the command, so a word such as `-S-i\_aws #/aws` or `-C /x/aws` does not end the prefix. A DIR or
+  # VALUE keeps the environment only when it is plain text (AWS_PLAIN_RE): the word reader drops quotes, and a `$D`,
+  # a glob or a brace can expand into more words, such as `--unset=AWS_PROFILE`. Its AWS_PROFILE word, empty or
+  # not, is the one the call runs with, so it alone decides.
+  AWS_PLAIN_RE='^[A-Za-z0-9_./:=@%+,~-]*$'
+  AWS_KEEP=1 AWS_ARG=0 AWS_OWN_SET=0 AWS_OWN=""
   for W in "${AWS_HEAD[@]}"; do
-    [ "${W##*/}" = aws ] && break
+    [ "$AWS_ARG" = 1 ] && { AWS_ARG=0; [[ $W =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0; continue; }
     case "$W" in
       env) ;;
+      --chdir=*) [[ ${W#--chdir=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
+      -C|--chdir) AWS_ARG=1 ;;
       AWS_PROFILE=*) AWS_OWN_SET=1; AWS_OWN=${W#AWS_PROFILE=}; AWS_OWN=${AWS_OWN//[\"\']/} ;;
-      [A-Za-z_]*=*) ;;
-      *) AWS_PLAIN=0 ;;
+      [A-Za-z_]*=*) [[ $W =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && [[ ${W#*=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
+      -*) AWS_KEEP=0 ;;
+      *) [ "${W##*/}" = aws ] && break; AWS_KEEP=0 ;;
     esac
   done
-  if [ "$AWS_PLAIN" = 1 ] && [ "$AWS_OWN_SET" = 1 ]; then
+  if [ "$AWS_KEEP" = 1 ] && [ "$AWS_OWN_SET" = 1 ]; then
     aws_profile_name "$AWS_OWN" && continue
-  elif [ "$AWS_PRE_OK" = 1 ] && ! [[ $AWS_SEG =~ (-u|--unset)[=[:space:]]+AWS_PROFILE|env[[:space:]]+(-[A-Za-z]*i|--ignore-environment) ]]; then
+  elif [ "$AWS_PRE_OK" = 1 ] && [ "$AWS_KEEP" = 1 ]; then
     # The sequence's last AWS_PROFILE reaches aws when exported there or already in the session; with none, the
     # hook's own AWS_PROFILE does.
     if aws_last AWS_PROFILE; then

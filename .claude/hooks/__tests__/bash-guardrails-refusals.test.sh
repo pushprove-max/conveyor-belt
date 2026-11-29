@@ -464,8 +464,24 @@ AWS_ROWS+=(sample-dev 'unset AWS_PROFILE; aws s3 ls' 2  sample-dev 'AWS_PROFILE=
   '' 'P=--profile=sample-dev; aws s3 ls $P' 0  '' 'P="--profile sample-dev"; aws sts get-caller-identity $P' 0
   '' 'X=1; export AWS_PROFILE=sample-dev && aws s3 ls' 0  sample-dev 'X=1; aws s3 ls' 0
   sample-dev 'AWS_PROFILE=sample-dev; aws s3 ls' 0  '' 'AWS_PROFILE="sample-dev" aws s3 ls' 0)
+# Bug: the inherited profile was trusted unless the raw text showed `env -i` or `-u AWS_PROFILE`, so an env -S text,
+# `env -` or `-uAWS_PROFILE` that clears it passed; only a prefix known to keep the environment vouches now.
+AWS_ROWS+=(sample-dev "env -S '-i\\_aws s3 ls'" 2  sample-dev 'env - aws s3 ls' 2
+  sample-dev 'env -uAWS_PROFILE aws s3 ls' 2  sample-dev "env -S 'aws s3 ls'" 2
+  sample-dev 'env -C /tmp X=1 aws s3 ls' 0)
+# Bug: a word ending in `/aws` (an attached -S text, a -C folder, an assignment) ended the prefix early, and -C made
+# the guard skip the call's own empty AWS_PROFILE, so the inherited profile vouched for a call that runs without one.
+AWS_ROWS+=(sample-dev "env '-S-i\\_aws #/aws' s3 ls" 2  sample-dev 'env -C /tmp AWS_PROFILE= aws s3 ls' 2
+  sample-dev 'env --chdir /tmp AWS_PROFILE= aws s3 ls' 2  sample-dev 'env --chdir=/tmp AWS_PROFILE= aws s3 ls' 2
+  sample-dev 'env -C /x/aws AWS_PROFILE= aws s3 ls' 2  sample-dev 'X=/x/aws AWS_PROFILE= aws s3 ls' 2
+  '' 'env -C /tmp AWS_PROFILE=sample-dev aws s3 ls' 0)
+# Bug: a -C or --chdir DIR or a NAME=VALUE value such as `$D` was read as one word, but it can expand into more, so
+# `D='/tmp --unset=AWS_PROFILE'` cleared the profile while the inherited one vouched; only plain text keeps it now.
+AWS_ROWS+=(sample-dev "D='/tmp --unset=AWS_PROFILE'; env --chdir \$D aws s3 ls" 2
+  sample-dev "D='/tmp --unset=AWS_PROFILE'; env -C \$D aws s3 ls" 2
+  sample-dev "D='/tmp -i'; env --chdir=\$D aws s3 ls" 2  sample-dev "V='1 AWS_PROFILE='; env X=\$V aws s3 ls" 2)
 for ((i = 0; i < ${#AWS_ROWS[@]}; i += 3)); do
-  check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
+  check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' \`${AWS_ROWS[i+1]}\` exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
     "$(aws_hook "${AWS_ROWS[i]}" "${AWS_ROWS[i+1]}")"
 done
 
