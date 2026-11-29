@@ -78,3 +78,63 @@ partback() { # <card>
     else echo "conveyor: card $c waits on $1, but could not be given back; retry it with \`conveyor.sh retry $c\`" >&2; fi
   done
 }
+# Under the lock (retry()): split part <card>, given back (its lines in the retried file) and with no entry in TACARDS
+# (a shut of the part once given back takes its entry off: testcardact(), lib/testcardact.sh), gets its entry back
+# (#1914). The entry is made from its slice of the last split line, of the ended list, the card records or the retried
+# file, whose cards name the part's entry id (the entry its picked line names, else <card>): its title, Done-when items
+# and a `Depends on:` line for each earlier slice it depends on, as splitcards() (lib/slices.sh) makes it, with card
+# <card>, was the other cards of the entry given back, oldest first, and depBlocks those of them and <card> blocked on a
+# sibling (partshut()), which used up no try. retry() then gives it back as a card given back already, and the loop
+# picks it again. Exit 1 and no line when <card> is no split part given back or has an entry still; 2 and a line when a
+# card of the part landed or closed not shut (in the ended list or the card records), when the split line is not of the
+# shape splitcards() writes (the line names it), or when the record cannot be read or written. Takes TACARDS.lock
+# itself, but not with TACARDSHELD set (testpick() holds it).
+partrestore() { # <card>
+  local l e k s d n lock='' rec labels rc=0
+  [ -n "${TACARDS:-}" ] || return 1
+  l=$(stdb ask lines retried | jq -Rc 'fromjson? | objects | select(.card | type == "string")') || return 1
+  e=$(jq -rs --arg c "$1" 'first(.[] | select(.card == $c and .step == "picked" and .issue == 0 and (.noIssue | strings | test("^Split part of #[1-9][0-9]*$")))) | .entry // $c | strings' <<<"$l") || return 1
+  [ -n "$e" ] || return 1
+  # The lines not given back: the ended list's (the archive run moves a closed umbrella's lines there) and the live ones.
+  k=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || return 1
+  s=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') || return 1
+  [ -n "$s" ] || return 1
+  # A card of the part (<card>, its entry id, or a card picked for that entry) that landed, or closed not shut: the part
+  # is done, and its entry (trimmed by tcput()) is not put back.
+  d=$({ jq -sc . <<<"$l" && printf '%s\n' "$k"; } | jq -Rrn --arg e "$e" --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $old | [inputs | fromjson? | objects] as $live
+    | ([$e, $c] + [($old + $live)[] | select(.step == "picked" and (.entry // .card) == $e) | .card | strings] | unique) as $m
+    | first($live[] | select((.card | IN($m[])) and '"$TADONE"') | .card) // empty') || return 1
+  [ -z "$d" ] || { echo "conveyor: card $1 has no entry to give back: its part was done already, as card $d; nothing to retry" >&2; return 2; }
+  jq -e --arg e "$e" '(.issue | type) == "number" and .issue > 0 and (.card | type) == "string" and (.split.cards as $c | ($c | type) == "array" and all($c[]; type == "string")
+      and (.split.slices | type) == "array" and (.split.slices | length) == ($c | length)
+      and (.split.slices[$c | index($e)] | (.title | type) == "string" and (.doneWhen | type) == "array" and .doneWhen != [] and all(.doneWhen[]; type == "string")
+        and ((.dependsOn // []) | type) == "array" and all((.dependsOn // [])[]; type == "number" and . >= 1 and . <= ($c | length))))' <<<"$s" >/dev/null 2>&1 \
+    || { echo "conveyor: card $1 has no entry to give back, and the split line that names it is not of the shape a split part's entry is made from: ${s:0:300}; nothing changed" >&2; return 2; }
+  n=$(jq -r .issue <<<"$s")
+  names 2>/dev/null || :
+  labels=$(jq -c --argjson n "$n" --arg a "${AREA:-}" --arg t "${TYPE:-}" --arg f "${FOLLOWUP:-}" --argjson p "${PRIOS:-[]}" '(first(.[]? | select(.number == $n)) // {})
+    | (.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f | select(. != "")]' "$ISSUES" 2>/dev/null) \
+    || labels=$(jq -cn --arg f "${FOLLOWUP:-}" '[$f | select(. != "")]') || return 2
+  if [ -z "${TACARDSHELD:-}" ]; then
+    mkdir -p "$TESTACTS" 2>/dev/null
+    { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; card $1 has no entry, and nothing changed" >&2; return 2; }
+  fi
+  if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || { [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue ($TACARDS) could not be read; nothing changed" >&2; return 2; }; fi
+  if jq -e --arg e "$e" --arg c "$1" 'any(.[]; . as $x | $e, $c | IN($x.id, $x.card, ($x.was // [])[]))' <<<"$rec" >/dev/null; then rc=1
+  else
+    # The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB.
+    printf '%s\n%s\n%s\n' "$rec" "$s" "$l" | jq -Rcn --arg e "$e" --arg c "$1" --argjson labels "$labels" --arg at "$(clock)" 'input | fromjson as $r | input | fromjson as $sp
+      | [inputs | fromjson? | objects] as $x | [$x[] | select(.step == "picked" and (.entry // .card) == $e and .card != $c)] | sort_by(.time) | map(.card) | unique as $was
+      | [$x[] | select(.step == "blocked" and (.waitsOn | type) == "string" and (.card | IN($was[], $c))) | .card] | unique as $dep
+      | $sp.split.cards as $ids | ($ids | index($e)) as $i | $sp.split.slices[$i] as $s | $sp.issue as $n
+      | {cards: ($r + [{file: null, title: ($s.title | .[0:200]), body: ("Follow-up of #\($n): slice \($i + 1) of \($ids | length). Conveyor card \($sp.card) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands or is already done on main."
+          + ([$s.covers // [] | .[]? | numbers | "- D\(.)"] | if . == [] then "" else "\n\n## The Done-when items of #\($n) this slice covers\n" + join("\n") end)
+          + (($s.dependsOn // []) | if . == [] then "" else "\n\n" + (map("Depends on: \($ids[. - 1])") | join("\n")) end)
+          + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))),
+        time: $at, id: $e, card: $c, label: "Split part of #\($n)", labels: $labels, parent: $n} + (if $was == [] then {} else {was: $was} end) + (if $dep == [] then {} else {depBlocks: $dep} end)])}' > "$TACARDS.new" \
+      && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; card $1 has no entry, and nothing changed" >&2; rc=2; }
+  fi
+  [ -z "$lock" ] || exec {lock}>&-
+  [ "$rc" = 0 ] && echo "conveyor: card $1 had no entry in the record of the cards with no GitHub issue: it is put back from the split line of #$n (card $(jq -r .card <<<"$s"))"
+  return "$rc"
+}

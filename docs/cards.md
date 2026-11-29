@@ -55,6 +55,10 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   without landing". Retry on it retries the shut part, and the blocked part then waits for that part again.
   `conveyor.sh retry <card id>` of the shut part does the same. When the shut part lands by hand (`land-branch`,
   below), the blocked part goes on at the next turn. Shut stops the blocked part. The umbrella stays held.
+  A part that was shut while it waited to be picked again is off the queue. `conveyor.sh retry <card id> --fresh` of
+  it puts it back from the split, with its title, its Done-when items and its `Depends on:` lines, and its next card
+  builds from nothing. The parts that depend on it wait for it again. When a card of that part landed already, the
+  retry refuses and names that card.
   A part counts as landed only while main has its commit. To land a part by hand, put its
   change on a branch named as the part's card id and run `conveyor.sh land-branch <card id>` ([Commands](commands.md)).
   That card lands as the part, and its review holds it to the part's Done-when items.

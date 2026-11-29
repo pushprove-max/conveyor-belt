@@ -263,7 +263,8 @@ a card that was given back (by `conveyor.sh retry <card id>`, or by the loop aft
 loop to pick it again. `conveyor.sh retry` refuses such a card and tells you this. `conveyor.sh retry <card id>
 --fresh` moves its kept work out, so its next card builds from nothing (a land-branch card's next card starts from
 its branch's tip). A held card stays held. `shut` refuses a card that is a
-part of a split issue, which that issue waits for: hold it instead. `control hold` and `control
+part of a split issue, which that issue waits for: hold it instead. A split part that is off the record comes back with
+`conveyor.sh retry <card id>`, made again from its split. `control hold` and `control
 release` take issue numbers and card ids in one list and act on each. If one argument does not fit (a card id that is
 not waiting to be picked, or a word that is neither an issue number nor a card id), they name it and change nothing.
 A card the loop has picked is stopped with `conveyor.sh shut <card id>` as before.

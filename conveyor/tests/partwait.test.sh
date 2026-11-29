@@ -105,6 +105,86 @@ t_pwunread() {
     || fail "with A's last line unread, B was picked or blocked: $(cat "$T/$CASE/run.out") $(grep -F "$PWB" "$ST/cards.jsonl")"
 }
 
+# The split line of #7, which names A and B, with the slices <slices json>, appended to <file>.
+pwsplit() { # <the slices, a jq expression> <file>
+  jq -cn --arg a "$PWA" --arg b "$PWB" --argjson s "$(jq -cn "$1")" '{card: "c20261031T000000-main-7", issue: 7, step: "split", time: "2026-10-31T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main", split: {mode: "on", hash: "h", size: {doneWhen: 2, files: 4, areas: 1, chars: 900}, verdict: "split", why: "over the thresholds", slices: $s, filed: [], cards: [$a, $b]}}' >> "$2"
+}
+# A <step> line of card <card>, with the fields <more json> too, appended to the card records.
+pwline() { # <card> <step> <more json>
+  jq -cn --arg c "$1" --arg s "$2" --argjson m "$3" '{card: $c, issue: 0, step: $s, time: "2026-11-02T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"} + $m' >> "$ST/cards.jsonl"
+}
+# #1914: A blocked once, given back (`retry A`), then shut, which takes a given-back part's entry off the record (the
+# gh stub says #7 is closed); the split line of #7 names A and B, its slices <slices json>, in the card records (or in
+# the ended list with PWENDED set: the archive run moved #7's closed card). Then `retry A --fresh`
+# (`retry A` with <plain>), its output in run.out and its exit in RC. With PWLANDED set, a card of that id picked for
+# A's entry and landed is in the card records before that retry (its entry trimmed off the record, as tcput() does).
+pwgone() { # <the slices, a jq expression> [plain]
+  local to
+  pwsetup "$(jq -cn --arg a "$PWA" '{card: $a, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "the build failed", repo: "main"}')"
+  to=$ST/cards.jsonl; [ -z "${PWENDED:-}" ] || { mkdir -p "$ST/archive"; to=$ST/archive/ended.jsonl; }
+  pwsplit "$1" "$to"
+  loop retry "$PWA" > /dev/null 2>&1 && loop shut "$PWA" > /dev/null 2>&1 || fail "A could not be given back and shut"
+  [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] || fail "the shut did not take A's entry off, so this case tests nothing"
+  [ -z "${PWLANDED:-}" ] || { pwline "$PWLANDED" picked '{"entry": "'"$PWA"'", "noIssue": "Split part of #7"}'; pwline "$PWLANDED" landed '{"sha": "abc", "product": true}'; }
+  local f=(--fresh); [ -z "${2:-}" ] || f=()
+  RC=0; loop retry "$PWA" "${f[@]}" > "$T/$CASE/run.out" 2>&1 || RC=$?
+}
+PWSLICES='[{title: "Part one", doneWhen: ["a is done"], covers: [1], dependsOn: []}, {title: "Part two", doneWhen: ["b is done"], covers: [2], dependsOn: [1]}]'
+# D1, D2. Bug it catches: `retry A --fresh` said A "has no card; nothing to retry", so A was in no queue and B waited on
+# a card that did not exist. Now A's entry is back from its slice of the split line, the next turn picks A, and B
+# waits on it: neither picked nor blocked.
+t_pwrestore() {
+  local e
+  pwgone "$PWSLICES"
+  [ "$RC" = 0 ] && grep -qF "card $PWA had no entry" "$T/$CASE/run.out" || fail "retry $PWA --fresh (its entry gone) did not put it back: exit $RC, $(cat "$T/$CASE/run.out")"
+  e=$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a) | {title, card, label, parent, dw: (.body | test("## Done when\n- a is done$"))}]' "$ST/testactions/cards.json")
+  [ "$e" = "$(jq -cn --arg a "$PWA" '[{title: "Part one", card: $a, label: "Split part of #7", parent: 7, dw: true}]')" ] || fail "A's entry was not put back from its slice: $e"
+  pwpick
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $(pwcard "$PWA") 0 false" ] && [ "$(pwcard "$PWA")" != "$PWA" ] && [ "$(pwcard "$PWB")" = null ] && [ -z "$(st "select(.card == \"$PWB\")")" ] \
+    || fail "after the retry, the next turn did not pick A with B waiting on it: $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
+# Bug it catches: a plain `retry A` (no --fresh) of the part with no entry said it "has no card". Now it puts the entry
+# back too, as given back (its card A, so its next card starts from A's kept work), exits 0 and says A can be picked again.
+t_pwrestoreplain() {
+  pwgone "$PWSLICES" plain
+  [ "$RC" = 0 ] && grep -qF "card $PWA can be picked again" "$T/$CASE/run.out" && [ "$(pwcard "$PWA")" = "$PWA" ] \
+    || fail "retry $PWA (its entry gone) did not put it back as given back: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
+# Bug it catches: a split line of a shape the entry is not made from (a slice for each card missing) made an entry with
+# no title or Done-when. It is refused with a line that names the split line, and no entry is added.
+t_pwrestorebad() {
+  pwgone '[{title: "Part one", doneWhen: ["a is done"], covers: [1], dependsOn: []}]'
+  [ "$RC" = 1 ] && grep -qF 'the split line that names it is not of the shape' "$T/$CASE/run.out" && grep -qF 'c20261031T000000-main-7' "$T/$CASE/run.out" \
+    && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] \
+    || fail "retry $PWA --fresh with a split line of one slice for two cards was not refused, naming the line: exit $RC, $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: once the archive run moved #7's split line to the ended list, `retry A --fresh` said A "has no card",
+# as the split line was looked for in the card records and the retried file alone. Now A's entry is put back from it.
+t_pwrestoreended() {
+  PWENDED=1 pwgone "$PWSLICES"
+  [ "$RC" = 0 ] && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a) | .title]' "$ST/testactions/cards.json")" = '["Part one"]' ] \
+    || fail "retry $PWA --fresh, #7's split line in the ended list, did not put A's entry back: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
+# Bug it catches: a card picked for A's entry landed, and its entry was trimmed off the record; `retry A --fresh` put
+# A's entry back, so the part that landed was queued again. Now the retry is refused, naming the card that landed.
+t_pwrestorelanded() {
+  PWLANDED=c20261102T000000-main-0 pwgone "$PWSLICES"
+  [ "$RC" = 1 ] && grep -qF 'was done already, as card c20261102T000000-main-0' "$T/$CASE/run.out" \
+    && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] \
+    || fail "retry $PWA --fresh, with a card of A's entry landed, was not refused: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
+# Bug it catches: B, blocked on shut A (in its entry's depBlocks: no try), given back by `retry A`, then shut; its
+# entry put back by `retry B --fresh` kept no depBlocks, so B's next block was taken for a failed build and skipped
+# its one automatic retry (testpick(), TCRETRY). Now each card of B blocked on a sibling is in depBlocks again.
+t_pwrestoredep() {
+  pwshut; pwpick; pwsplit "$PWSLICES" "$ST/cards.jsonl"
+  loop retry "$PWA" > /dev/null 2>&1 && loop shut "$PWB" > /dev/null 2>&1 || fail "A could not be retried and B shut"
+  [ "$(jq -c --arg b "$PWB" '[.cards[] | select(.id == $b)]' "$ST/testactions/cards.json")" = '[]' ] || fail "the shut did not take B's entry off, so this case tests nothing"
+  RC=0; loop retry "$PWB" --fresh > "$T/$CASE/run.out" 2>&1 || RC=$?
+  [ "$RC" = 0 ] && [ "$(jq -c --arg b "$PWB" '[.cards[] | select(.id == $b) | .depBlocks]' "$ST/testactions/cards.json")" = "[[\"$PWB\"]]" ] \
+    || fail "retry $PWB --fresh did not put B's entry back with its dependency block in depBlocks: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
+
 # D4. Bug it catches: the part waited out of sight. Needs you (needsYou.blocked) and `foreman status`
 # (watch-conveyor.sh --status, on the engine's own snapshot) list B under blocked with the reason.
 t_pwstatus() {
