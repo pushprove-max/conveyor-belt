@@ -493,7 +493,11 @@
     const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes beside the text now`,
       () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
     b.setAttribute('aria-expanded', String(open));
-    el.querySelector('.board-moves').append(b);
+    // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
+    // for dragging; nothing stands in for this button, so it shows at every width.
+    const acts = h('div', 'board-acts');
+    acts.append(b);
+    el.append(acts);
     if (!open) return;
     const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), h('pre', 'seen', text)); return p; };
     const box = h('div', 'rules-change');

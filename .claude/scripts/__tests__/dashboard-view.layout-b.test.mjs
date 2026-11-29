@@ -14,6 +14,10 @@ const TABLE = [['board-loop', 'Pause and stop'], ['needs', 'Needs you'], ['healt
   ['board', 'Held and queued issues'], ['rules-issues', 'All open issues'], ['board-push', 'Push and tests'], ['metrics', 'Metrics'], ['cost', 'Cost'],
   ['landed', 'Landed today'], ['release', 'Release'], ['declined', 'Declined findings'], ['rules-produce', 'Queue forecast']];
 const title = (w, id) => panel(w, id).querySelector('.panel-title').textContent;
+// Whether el shows at desktop width under app.css, loaded into the page (jsdom applies no @media rule, so the phone
+// rules that show .board-moves are not applied).
+const styled = (w) => { const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st); };
+const shown = (w, el) => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
 
 // Bug it catches: a panel left on its old tab or in its old place, a heading still a question or a code name, or a
 // panel the table marks closed drawn open (or one marked open drawn closed).
@@ -129,6 +133,8 @@ test('Held and queued issues: a pinned card with no GitHub issue has Move up, Mo
   // this is the desktop width): a pinned card id had no control on desktop.
   w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: css }));
   for (const id of ['cA', 'cB']) assert.notEqual(w.getComputedStyle(pin(id).querySelector('button').parentElement).display, 'none', `the buttons of pin ${id} show at desktop width`);
+  styled(w);
+  for (const b of pin('cA').querySelectorAll('button')) assert.ok(shown(w, b), `${b.dataset.act} of pin cA shows at desktop width`);
   pin('cA').querySelector('[data-act="pin-down"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['21', 'cB', 'cA'], repo: 'sample' }], 'Move down swaps the two card ids; the issue keeps its place');
@@ -147,6 +153,10 @@ test('Held and queued issues: a card held again after an edit shows the text at 
   const card = () => column(w, 'held').querySelector('.bcard[data-issue="76"]');
   assert.match(card().textContent, /Changed by @someone after your yes/);
   assert.equal(card().querySelector('.rules-change'), null, 'closed until asked for');
+  // Bug it catches too: Show the change in the card's .board-moves, which app.css hides above phone width, so on
+  // desktop the owner could queue the edited issue again without seeing the edit.
+  styled(w);
+  assert.ok(shown(w, card().querySelector('[data-act="show-change"]')), 'Show the change of held #76 (changed by @someone) shows at desktop width');
   card().querySelector('[data-act="show-change"]').click();
   const sides = Array.from(card().querySelectorAll('.rules-change-side'), (x) => [x.querySelector('.reason').textContent, x.querySelector('pre').textContent]);
   assert.deepEqual(sides, [['At your yes', 'Split it in two.'], ['Now', 'Split it in three.']]);
