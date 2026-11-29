@@ -137,6 +137,7 @@ failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/tes
 units=$(failsof "$W.test" 1 | jq -c '.files[] | .file as $f | .cases[] | {file: $f, case: .name}')
 [ "$(jq -sc 'map("\(.file) \(.case)")' <<<"$units")" = '["conveyor/tests/fx-c.test.sh three","conveyor/tests/fx-c.test.sh four"]' ] \
   || no "a red suite's failed cases are not each under their engine case file: $units $(cat "$W.test")"
+git init -q "$W" || no "the fixture could not be made" # fullalone() puts the worktree back to its commit first: a git checkout
 while IFS= read -r u; do
   rm -f "$R/ran"
   got=$( eval "$(sed -n '/^fullalone() {/,/^}/p' "$HERE/../conveyor/lib/fulltest.sh")"

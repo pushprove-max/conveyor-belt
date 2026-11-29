@@ -1855,7 +1855,11 @@ A red run's failed cases are each run alone three times on the same commit (the 
 `CONVEYOR_TEST_RERUN` list, that every other file passed and which case of the file to run: a command that ignores the
 list runs its whole selection. `.conveyor/test-full.sh` runs only the named case of an engine case file or a node test
 file; it runs a Python or other shell test file whole, and the whole suite when the red run timed out) and judged as the
-nightly whole test judges them:
+nightly whole test judges them (below). Each run alone, and each run together, starts from the files of the commit:
+tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
+runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that
+they added are removed. Ignored files,
+such as the linked dependencies, stay. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
 - failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine or

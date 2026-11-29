@@ -386,6 +386,11 @@ fullquiet() {
 # test on main's: test.main).
 fullalone() { # <worktree> <testfails() of the run> <unit | array of units> [field]
   local rc
+  # Each run again starts from the tree of the commit tested, not the tree the suite's run or the run before left: a
+  # host's runner that writes a quarantine row when a file runs past its budget skips that file on its next run in
+  # that tree, so no rerun of it could pass. Tracked files go back to the commit and untracked ones are removed; the
+  # ignored ones (the linked dependencies, worktree.setup's output) stay. On a box, hosttests() does it there.
+  [ "${SH_KIND:-local}" != local ] || { git -C "$1" reset -q --hard && git -C "$1" clean -fdq; } || return 1
   # The units go in a file, not an argument: many units of long names pass Linux's 128 KiB limit of one argument.
   jq -r --slurpfile u <(printf '%s' "$3") '($u[0] | if type == "array" then . else [.] end) as $us
     | ([.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.timeout.file // empty)] | unique - [$us[].file] | .[] | "pass\t\(.)"),

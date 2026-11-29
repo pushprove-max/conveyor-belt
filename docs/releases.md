@@ -125,7 +125,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
 
    When the suite fails, this step runs each failed case alone three times on the same commit, as **Run full test
    suite** does. Before each of these runs, Conveyor waits until the load of the machine that runs the tests is below
-   its CPU count, for at most ten minutes. When more than one case failed, all of them first run again together, in one run. A case that passes
+   its CPU count, for at most ten minutes. Each of these runs starts from the files of the commit: Conveyor undoes the
+   changes that the suite or an earlier run made to tracked files, such as a quarantine row that your test runner
+   added to a tracked list (the rows of the commit stay), and removes the untracked files that they added. Ignored files, such as linked dependencies, stay. When more than one case failed, all of them first run again together, in one run. A case that passes
    there is flaky, and only the cases that fail again run alone. Only an engine case or a case of a node test file runs by itself: a Python or other shell test file
    runs whole, and after a suite that timed out the whole suite runs. A case that passes each time alone is flaky. It
    goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. A
