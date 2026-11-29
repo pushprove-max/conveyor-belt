@@ -403,6 +403,22 @@ test('Needs you: a failed test file that names no case shows the place its failu
   assert.equal(blockedRow(w).querySelector('.test-file .test-case-line').textContent, 't.py:3: assert x');
 });
 
+// Bug (#1884 review, F2): a file its own time limit stopped is only in ownLimit (fileeach() logs it `-- timeout`, not
+// `-- FAIL`), so a run whose only failure it was led with no file and no Timed out.
+test('Needs you: a test file its own time limit stopped leads as a Timed out file', () => {
+  const track = trackOf('+++!..', '', {
+    records: [{ name: 'tests failed', state: 'failed', sec: 3, failures: { of: 4, files: [], timeout: null, ownLimit: ['tests/hang.test.sh'] } }],
+  });
+  const w = boot({ list: ['needs'] });
+  const d = full();
+  Object.assign(d.panels.needs.data.cards.blocked[0], { reason: 'tests: the changed tests failed (exit 1); nothing landed.', track });
+  deliver(w, d);
+  const file = blockedRow(w).querySelector('.test-file');
+  assert.ok(file, `no test file row for the ownLimit failures: ${blockedRow(w).textContent}`);
+  assert.equal(file.querySelector('.test-file-name').textContent, 'tests/hang.test.sh');
+  assert.equal(file.querySelector('.chip').textContent, 'Timed out');
+});
+
 // Bug: a card whose first review said NO-GO and whose second review session then failed ("review 2: review failed
 // (exit 3; …)", track at Review) led with "Review said NO-GO once", hiding that the review itself broke.
 test('Needs you: a review session that failed after an earlier NO-GO leads with its own failure', () => {

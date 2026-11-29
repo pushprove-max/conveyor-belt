@@ -1045,9 +1045,12 @@ issue number, as a link, and the issue title.
   a trigger of a command that ran, the rows end with "Tools ran as installed". A lint check recorded without its
   commands shows its reason as one line: each command's result and seconds.
 - A failed test run shows a line, such as "2 of 41 test files failed", then a row for each failed test file: its
-  name, a chip (Failed, or Timed out for the file the run stopped in) and its time when the run gives one. Each row is
-  closed. Open it to see, for each failed case, its parts: **Case** (its name), **Expected** and **Got** (the
-  `expected` and `actual` values of a TAP result, or when its first failure line says "expected ..., got ..."), and
+  name, a chip (Failed, or Timed out for the file the run stopped in and for each file its own time limit stopped)
+  and its time when the run gives one. A row with no case and no output to show, such as a file its own time limit
+  stopped, is the row alone. Each other row is closed. Open it to see, for each failed case, its parts: **Case**
+  (its name), **Expected** and **Got** (the `expected` and `actual` values of a TAP result, or when its first failure
+  line says "expected ..., got ..."; an array or an object shows in a box, one line for each key, and an empty one
+  shows "Empty"), and
   **Output** (one item a line: its first failure line, then the place it failed at). A failed file with no named case
   opens to **Output** with its first `FAIL: ` line and the place it failed at. The last lines of the output are under
   **Show full output**.

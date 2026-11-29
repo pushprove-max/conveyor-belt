@@ -3,12 +3,13 @@
 # "(not JSON)", "(not an object)", or "step" when only the fields together are refused for that step.
 # A test run's failures (testfails(), lib/testrun.sh); stopped, only of a run that timed out: the files begun and not
 # ended (testaction.sh testfacts() reads it); notRun, only of a run that stopped at its first failure: the files it did
-# not run or did not finish; ownLimit, only when there is one: the files each stopped by its own time limit.
+# not run or did not finish; ownLimit, only when there is one: the files each stopped by its own time limit. A case
+# has its name and line, and a failed TAP case's expected and actual when its block gives them, each a string.
 def fails: type == "object" and (keys - ["stopped", "notRun", "ownLimit"]) == ["files", "of", "timeout"] and (.of | . == null or type == "number")
   and (.stopped // [] | type == "array" and all(type == "string"))
   and ((has("ownLimit") | not) or (.ownLimit | type == "array" and all(type == "string")))
   and (.notRun // [] | type == "array" and all(type == "string"))
-  and (.files | type == "array" and all((.file | type == "string") and (.cases | type == "array" and all(keys == ["line", "name"] and all(type == "string")))))
+  and (.files | type == "array" and all((.file | type == "string") and (.cases | type == "array" and all(type == "object" and (keys - ["actual", "expected"]) == ["line", "name"] and all(type == "string")))))
   and (.timeout | . == null or (type == "object" and keys == ["file", "sec"]));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",

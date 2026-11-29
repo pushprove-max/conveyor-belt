@@ -136,6 +136,66 @@ test('a failing test file row has its chip and time, and opens to its cases; an 
   assert.deepEqual(again, [true, false, false, false]);
 });
 
+// Bugs it guards (#1884 review): F1, a failed `assert.deepEqual` of arrays or objects, whose values node's TAP reporter
+// prints on lines (testfails() joins them with newlines, "" for an empty one), opened with no Expected and no Got;
+// F2, a file its own time limit stopped (ownLimit, never in files) had no row and no Timed out chip, and a run with
+// only such a file showed nothing. The first step is a run with both, the second one whose only failure is such a file.
+test('a case with values on lines opens to code blocks, and a file its own limit stopped is a Timed out row', () => {
+  const d = detail([
+    { name: 'tests failed', state: 'failed', sec: 60, at: at(10), failures: { of: 3, timeout: null, ownLimit: ['tests/hang.test.sh', 'tests/hang.test.sh', ''], files: [
+      { file: 'n.test.mjs', cases: [{ name: 'arr', line: 'not ok 1 - arr', expected: "0: 'a'\n1: 'c'", actual: '' }] }] } },
+    { name: 'tests failed', state: 'failed', sec: 60, at: at(80), failures: { of: 2, timeout: null, ownLimit: ['tests/hang.test.sh'], files: [] } }]);
+  const boxes = Array.from(d.querySelectorAll('.test-fails'));
+  assert.equal(boxes.length, 2, 'a run whose only failure is a file its own limit stopped shows it');
+  const heads = (b) => Array.from(b.querySelectorAll('.test-files > li'), (r) => Array.from(r.querySelector('.test-file-head').children, (x) => x.textContent.trim()));
+  assert.deepEqual(heads(boxes[0]), [['n.test.mjs', 'Failed', ''], ['tests/hang.test.sh', 'Timed out', '']], 'each file its own limit stopped is one Timed out row');
+  assert.deepEqual(heads(boxes[1]), [['tests/hang.test.sh', 'Timed out', '']]);
+  assert.equal(boxes[0].querySelector('.test-sum').textContent, '2 of 3 test files failed');
+  const want = boxes[0].querySelector('.finding-part[data-part="Expected"] code.finding-code');
+  assert.equal(want && want.textContent, "0: 'a'\n1: 'c'", 'a value on lines is a code block that keeps its lines');
+  assert.equal(boxes[0].querySelector('.finding-part[data-part="Got"] .chip').textContent, 'Empty', 'an empty value says so');
+});
+
+// Bug it guards (#1884 follow-up, F1): a failed assert.deepEqual in a file of the Board's case pool (as this file's own
+// at the lint rows above) reached node's TAP reporter as a plain Error, so the run printed no `expected:` and no
+// `actual:` and the Board's failed case row had no Expected and no Got. The fixture is run by node --test with the TAP
+// reporter, as .conveyor/test-changed.sh runs a Board file: only that run shows what the reporter prints of a case
+// that a pool worker ran. Its other cases: a value a worker cannot copy (a function) still fails its case with its
+// message, and a plain error prints no values.
+test('a failed deepEqual of a pooled case prints its expected and actual values in the TAP run', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const dir = mkdtempSync(`${os.tmpdir()}/pool-vals-`);
+  try {
+    const file = `${dir}/v.test.mjs`;
+    writeFileSync(file, [
+      "import assert from 'node:assert/strict';",
+      `import { cases } from ${JSON.stringify(new URL('./dashboard-view.helpers.mjs', import.meta.url).href)};`,
+      'const test = cases(import.meta.url);',
+      "test('arr', () => { assert.deepEqual(['a', 'b'], ['a', 'c']); });",
+      "test('fn', () => { assert.deepEqual({ f() {} }, {}); });",
+      "test('plain', () => { throw new Error('broken'); });",
+    ].join('\n'));
+    // Not this run's test context: a node --test given it reports to its parent runner, not as TAP.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    let out = 'the run passed';
+    try {
+      execFileSync(process.execPath, ['--max-old-space-size=4096', '--test', '--test-reporter=tap', file], { encoding: 'utf8', timeout: 120000, env });
+    } catch (e) { out = `${e.stdout}${e.stderr}`; }
+    const block = (name) => { const m = new RegExp(`^not ok \\d+ - ${name}\\n([\\s\\S]*?)^  \\.\\.\\.$`, 'm').exec(out); return m ? m[1] : null; };
+    const arr = block('arr');
+    assert.ok(arr && arr.includes("  expected:\n    0: 'a'\n    1: 'c'\n") && arr.includes("  actual:\n    0: 'a'\n    1: 'b'\n"),
+      `the failed deepEqual of ['a', 'b'] and ['a', 'c'] did not print both arrays below expected: and actual: in the TAP run of ${file}:\n${out}`);
+    const fn = block('fn');
+    assert.ok(fn && fn.includes('deep-equal') && !fn.includes('expected:'),
+      `a deepEqual of a value with a function did not fail its case with its message alone in the TAP run of ${file}:\n${out}`);
+    const plain = block('plain');
+    assert.ok(plain && plain.includes('broken') && !plain.includes('expected:'), `a plain Error('broken') did not fail its case with no values in the TAP run of ${file}:\n${out}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Bug it guards (#1884, D4): on a phone a lint command's name, chip and time were squeezed on one row. The name has a
 // line of its own, the chip and the time under it. A text check: jsdom has no layout to measure.
 test('on a phone a lint command shows its name on one line, then its chip and its time', () => {

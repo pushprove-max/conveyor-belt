@@ -18,29 +18,33 @@
     return `Timed out${after}${typeof t.file === 'string' && t.file ? ` in ${t.file}` : ''}${n ? ` · ${failed}` : ''}`;
   }
   // What a failed test run says went wrong (the record's failures: {of, files: [{file, cases: [{name, line, expected,
-  // actual}], at, fail, sec}],
-  // timeout: null | {sec, file}}): one line that sums it up ("2 of 41 test files failed", or that it timed out and in
-  // which file), then a row a failing file with its failing cases, each on a line of its own with its first failure
+  // actual}], at, fail, sec}], timeout: null | {sec, file}, ownLimit: [file]}): one line that sums it up ("2 of 41
+  // test files failed", or that it timed out and in which file), then a row a failing file with its failing cases, each on a line of its own with its first failure
   // line. Never a passing file or case. null when the record names no failing file and no timeout. brief: the line that
   // sums it up, then only the first failing file with its first failing case (Needs you, failureShort). fold: a step's
   // key and the card's drawn timeline ({step, mine}, stepSaid): each file is a row that opens to its parts (testFile).
   function testFails(f, brief, fold) {
     if (!f || typeof f !== 'object') return null;
-    const files = (Array.isArray(f.files) ? f.files : []).filter((x) => x && typeof x.file === 'string' && Array.isArray(x.cases));
+    const failed = (Array.isArray(f.files) ? f.files : []).filter((x) => x && typeof x.file === 'string' && Array.isArray(x.cases));
+    // A file its own time limit stopped (ownLimit: fileeach() logs it `-- timeout`, not `-- FAIL`, so it is in no
+    // failed file) is a row too, after the failed files, each once.
+    const limited = new Set((Array.isArray(f.ownLimit) ? f.ownLimit : []).filter((x) => typeof x === 'string' && x));
+    const files = [...failed, ...[...limited].filter((x) => !failed.some((y) => y.file === x)).map((file) => ({ file, cases: [] }))];
     const t = f.timeout && typeof f.timeout === 'object' ? f.timeout : null;
     if ((!files.length && !t) || (f.of === 0 && !t)) return null;
     const box = h('div', 'test-fails'), rows = h('ul', 'test-files');
     box.append(h('p', 'test-sum', testSum(f.of, files.length, t)));
     (brief ? files.slice(0, 1) : files).forEach((x) => {
       const named = x.cases.filter((c) => c && typeof c.name === 'string');
-      if (fold) { rows.append(testFile(x, named, t, fold)); return; }
+      const late = (t && t.file === x.file) || limited.has(x.file);
+      if (fold) { rows.append(testFile(x, named, late, fold)); return; }
       const row = h('li', 'test-file'), cases = h('ul', 'test-cases');
       named.slice(0, brief ? 1 : Infinity).forEach((c) => {
         const li = h('li', 'test-case');
         li.append(h('span', 'test-case-name', c.name), h('span', 'test-case-line', caseLine(c)));
         cases.append(li);
       });
-      row.append(h('span', 'test-file-name', x.file || 'Test file not named'), cases);
+      row.append(h('span', 'test-file-name', x.file || 'Test file not named'), ...(limited.has(x.file) ? [chip('Timed out', 'bad')] : []), cases);
       // A file that failed with no case named (a Python test file, a shell file's `FAIL: ` line): its first failure line
       // and the first place its failure names (testfails()).
       if (!cases.children.length) [x.fail, x.at].filter((s) => typeof s === 'string' && s).forEach((s) => row.append(h('span', 'test-case-line', s)));
@@ -51,19 +55,23 @@
     if (notRun.length) box.append(h('p', 'test-notrun', `Not run, as the run stopped at its first failure: ${notRun.join(', ')}`));
     return box;
   }
+  // An Expected or Got value: a code span, a code block when it has lines (node's TAP reporter prints an array or an
+  // object a key a line: testfails()), and an "Empty" chip for an empty one (an empty array or object).
+  const value = (v) => (v === '' ? chip('Empty', 'quiet') : h('code', v.includes('\n') ? 'finding-code' : 'why-code', v));
   // A case's first failure line without the runner's "FAIL [<case>]: " before it.
   const caseLine = (c) => { const line = typeof c.line === 'string' ? c.line : '', own = `FAIL [${c.name}]: `; return line.startsWith(own) ? line.slice(own.length) : line; };
   // A failing test file's row in a step (testFails' fold): its name as a code span, a result chip ("Timed out" for the
-  // file the run's timeout names, else "Failed") and its time when the record gives one (sec). It is a closed fold:
+  // file the run's timeout names and a file its own limit stopped: late, else "Failed") and its time when the record
+  // gives one (sec). It is a closed fold:
   // opened, each named case has the labelled parts Case, Expected and Got (a TAP case's expected and actual, else when
   // its line says "expected <x>, got <y>") and Output, one list item a line (its failure line, then the place it failed
   // at, " (at <place>)" of atsource()); a file with no case named has Output with its first `FAIL: ` line (fail) and its
   // place (at). A file with nothing to open is the row alone.
   // The fold stays open through a redraw of the same step.
-  function testFile(x, named, t, { step, mine }) {
+  function testFile(x, named, late, { step, mine }) {
     const key = `${step}:${x.file}`, row = h('li', 'test-file');
     const head = h('span', 'test-file-head'), name = h('code', 'why-code test-file-name', x.file || 'Test file not named');
-    head.append(name, chip(t && t.file === x.file ? 'Timed out' : 'Failed', 'bad'), h('span', 'test-file-sec', num(x.sec) ? took(x.sec) : ''));
+    head.append(name, chip(late ? 'Timed out' : 'Failed', 'bad'), h('span', 'test-file-sec', num(x.sec) ? took(x.sec) : ''));
     const parts = named.map((c) => {
       const box = h('div', 'finding-parts test-case-parts'), whole = caseLine(c), at = /^([\s\S]*?) \(at ([^()\s]+:\d+(?::[\s\S]*)?)\)$/.exec(whole);
       const said = at ? at[1] : whole, eg = /\bexpected:?\s+([\s\S]+?),?\s+(?:but\s+)?got:?\s+([\s\S]+)$/i.exec(said);
@@ -71,8 +79,8 @@
       const want = typeof c.expected === 'string' ? c.expected : eg ? eg[1] : null, got = typeof c.actual === 'string' ? c.actual : eg ? eg[2] : null;
       box.dataset.case = c.name;
       labelledPart(box, 'Case', h('code', 'why-code test-case-name', c.name));
-      if (want !== null) labelledPart(box, 'Expected', h('code', 'why-code', want));
-      if (got !== null) labelledPart(box, 'Got', h('code', 'why-code', got));
+      if (want !== null) labelledPart(box, 'Expected', value(want));
+      if (got !== null) labelledPart(box, 'Got', value(got));
       labelledPart(box, 'Output', lines([...said.split('\n'), ...(at ? [`at ${at[2]}`] : [])]));
       return box;
     });

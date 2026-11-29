@@ -67,7 +67,7 @@ export function cases(file) {
       wk.on('message', (m) => {
         const { job } = wk; wk.job = null;
         if (!job) return;
-        if (m.ok) job.done(); else { job.fail(Object.assign(new Error(m.message), { stack: m.stack })); if (FAST) { halt(); return; } }
+        if (m.ok) job.done(); else { job.fail(Object.assign(new Error(m.message), m.vals || {}, { stack: m.stack })); if (FAST) { halt(); return; } }
         take(wk);
       });
       // A worker that dies (an uncaught error outside a case's promise) fails the case it ran and every one left.
@@ -197,7 +197,12 @@ if (POOL && workerData.listCases) {
       if (LINES) await linesTake();
       parentPort.postMessage({ ok: true });
     } catch (e) {
-      parentPort.postMessage({ ok: false, message: String(e && e.message), stack: String(e && e.stack) });
+      const m = { ok: false, message: String(e && e.message), stack: String(e && e.stack) };
+      // An assertion's values go with it, so node's reporter prints `expected:` and `actual:` for the case, as it
+      // does for a case run in its own process. A value that cannot be copied (a function, a DOM node) is left out.
+      const vals = {};
+      for (const k of ['code', 'operator', 'expected', 'actual']) if (e && typeof e === 'object' && k in e) vals[k] = e[k];
+      try { parentPort.postMessage({ ...m, vals }); } catch { parentPort.postMessage(m); }
     }
   });
 }

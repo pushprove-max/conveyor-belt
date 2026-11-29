@@ -69,6 +69,21 @@ t_testrecownlimit() {
     [ "$f" = rerun ] || fail "a test line with rerun.failures.ownLimit $p is not refused naming rerun (the check named '$f'): $v"
   done
 }
+# Bug (#1884 review, F1): the record check took a failing case only as its name and line, so each failed test line
+# whose TAP case had the expected and actual values (testfails(), one line or several, or empty) was set aside in
+# quarantined.jsonl and the Board showed neither. They pass as strings; one that is no string, a case with a key the
+# check does not know and a case that is no object are refused, the check naming failures.
+t_testrecfailvalues() {
+  local l v f c; mkdir -p "$T/$CASE"; echo 'exit 1' > "$T/$CASE/cmd"
+  l=$(recline fail | jq -c '. + {failures: {of: 1, timeout: null, files: [{file: "a.test.mjs", cases: [
+    {name: "arr", line: "not ok 1 - arr", expected: "0: '"'a'"'\n1: '"'c'"'", actual: ""}, {name: "one", line: "not ok 2 - one", actual: "2"}]}]}}') \
+    || fail "the test line could not be made"
+  v=$(refused "$l"); [ -z "$v" ] || fail "$v"
+  for c in '{"name": "n", "line": "l", "expected": ["a"]}' '{"name": "n", "line": "l", "actual": null}' '{"name": "n", "line": "l", "diff": "x"}' '"n"'; do
+    v=$(jq -c --argjson c "$c" '.failures.files[0].cases = [$c]' <<<"$l"); f=$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$v" | cut -f2)
+    [ "$f" = failures ] || fail "a test line whose failing case is $c is not refused naming failures (the check named '$f'): $v"
+  done
+}
 # A runner that selects no file of 4 and no case of 9 passes, and its line says "nothing selected", not "passed".
 t_testrecnothing() {
   local l e; mkdir -p "$T/$CASE"; echo 'printf "TESTRUN files=0 of=4\nTESTRUN cases=0 of=9\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
