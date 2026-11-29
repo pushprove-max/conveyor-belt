@@ -495,7 +495,7 @@ t_startoutovlrel() {
 # card on the belt waits on retried #8, which no lane takes) held #6 again after the owner's yes and started #7; or the
 # first turn started #6's released text unjudged; or set no waits, so a `run` with no card of its own ended there
 # (runends()); or the second turn judged #6's old text.
-ovlnone() { # <text read> <text released> <now> <what the two checks judged>
+ovlnone() { # <text read> <text released> <now> <what the two checks judged> [<the check's answer command>, echo NONE when not given]
   startsetup
   add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1)"
   readopen; CONVEYOR_NOW=946684800 ctl release 6 >/dev/null
@@ -507,7 +507,7 @@ ovlnone() { # <text read> <text released> <now> <what the two checks judged>
     '[ -e "$STUB/released" ] || { touch "$STUB/released"' \
     '  jq -c --rawfile b "$STUB/text6" '\''map(if .number == 6 then .body = $b | .editor = "n6" else . end)'\'' "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
     "  ( [ ! -s \"\$STUB/now6\" ] || export CONVEYOR_NOW=\$(cat \"\$STUB/now6\"); bash '$SRC/conveyor.sh' control hold 6 >/dev/null 2>&1 && bash '$SRC/conveyor.sh' control release 6 >/dev/null 2>&1 ) || echo 'the release failed' >> \"\$STUB/judged\"; }" \
-    'echo NONE' > "$STUB/judge"
+    "${5:-echo NONE}" > "$STUB/judge"
   export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
     asking=1 urgent="[8]" red= building=2 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
@@ -515,11 +515,16 @@ ovlnone() { # <text read> <text released> <now> <what the two checks judged>
   [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = "$4" ] && [ "$(grep -c '^started' "$T/$CASE/run.out")" = 1 ] \
     && grep -qx 'turnpick 1: 1 waits=1' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 6 " ] \
     && [ "$(jq -c '[.held, .released["6"].sum == $s6, .released["6"].changed]' --arg s6 "$(printf '%s' "$2" | sha256sum | cut -d' ' -f1)" "$C")" = '[[],true,null]' ] \
-    || fail "two turns with two free slots (exit $RC), the check answering NONE, #6 read as '$1' and the owner releasing '$2' (now '$3') while the first one ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+    || fail "two turns with two free slots (exit $RC), the check's answer '${5:-echo NONE}', #6 read as '$1' and the owner releasing '$2' (now '$3') while the first one ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
 }
 # A new text released in the same second as the first release: only its sum is new.
 t_startoutovlnone() {
   ovlnone 'body of 6' 'new text of 6' 946684800 $'#6 title 6|body of 6|#7 title 7|body of 7|\n#6 title 6|new text of 6|#7 title 7|body of 7|'
+}
+# As t_startoutovlnone, but each check fails as at its timeout (exit 124, OVERLAP_TIMEOUT) after the owner's release.
+# Bug: overlap() returned before ovlrel(), so the pick held #6 again for its old text and started #7.
+t_startoutovltimeout() {
+  ovlnone 'body of 6' 'new text of 6' 946684800 $'#6 title 6|body of 6|#7 title 7|body of 7|\n#6 title 6|new text of 6|#7 title 7|body of 7|' 'exit 124'
 }
 # The text of the first release released again after n6's edit, which the first turn reads (and holds, so #7 alone is
 # queued): only the release's time is new.

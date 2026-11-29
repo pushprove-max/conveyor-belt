@@ -689,7 +689,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   [ "$belt" != '[]' ] || [ "$OVLN" -gt 1 ] || return 0
   for n in $(jq -r '.[]' <<<"$q"); do [ -n "${OVL_SEEN[$n]+1}" ] || [ -n "${OVL_SEEN[$n $belt]+1}" ] || todo=1; OVL_SEEN[$n $belt]=1; done
   [ -n "$todo" ] || return 0
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of $(jq -r 'map("#\(.)") | join(", ")' <<<"$q") failed ($ans); they are picked without it" >&2; OVLN=''; return 0; }
+  # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text.
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of $(jq -r 'map("#\(.)") | join(", ")' <<<"$q") failed ($ans); they are picked without it" >&2; OVLN=''; ovlrel "$o" "$belt" '[]'; return 0; }
   ovlrel "$o" "$belt" "$q"
   [ "$ans" != NONE ] || return 0
   # One "<issue> TAB <#N> TAB <file>" line for each issue that waits, in queue order. Read from a list, not stdin:
