@@ -215,7 +215,9 @@ it up:
 - A fix card of a failed release suite was closed with no landed card: the wake names the issue. The release then
   waits for the Foreman, because release-prep does not start again by itself.
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
-  `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. For another card,
+  `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. A wait on another
+  card wakes only when the card it waits on has stopped moving: it is blocked, it is no longer on the belt, or it has
+  had no new action for those minutes (10 minutes when the pack sets none). For another card,
   it gives that card's step and last action. For main, it gives each main-red fix card that is open, with its step
   and last action, or blocked, with its reason. It also names each fix card for those failures that is held for your
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
