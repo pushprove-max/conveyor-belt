@@ -40,6 +40,8 @@ refused() {
 filed() { out=$(hook "$@"); [ -z "$out" ] || fail "a body with a Cause section in the command's folder was refused; command: $1; cwd: ${2:-none}; output: $out"; }
 
 # The issue's own command: `cd` to a folder whose body.md has no Cause section, then `"$(cat body.md)"`.
+# Bug: the `cd` text before a `"$(cat ...)"` word was cut at the word's place in the filing command, not in the whole
+# command, so `cd $O && ...` lost the end of its folder and the file was called unreadable, not checked.
 t_cdcat() {
 case_ cdcat
 refused "cd $O && foreman.sh ask alpha testissue conveyor/x.test.sh 'Fix host check' \"\$(cat body.md)\""
@@ -70,6 +72,13 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 # Bug (review E1): a `cd` that may not move the shell the command files from (one in a subshell, a pipe, after `||`,
 # or after `&&` with a `;` before the filing, so it may be skipped) moved the folder the hook read: `(cd $M) && ...`
 # checked $M/body.md while Bash filed $O/body.md. Such a cd leaves the folder unknown, so the relative file is refused.
+# Bug (review E1, again): a cd after `;` inside a compound command (`if false; then :; cd $M; fi`, a loop, a `{ }`
+# group, a function body) counted as sure to run, though Bash skips it; the last command checks the next part's folder.
+# Bug (review E1, third time): each issue's part was read alone, so a filing inside the skipped branch started a part
+# after `then`, and its `:; cd $M` moved the folder for the next filing (for a `--body-file` and a `"$(cat ...)"` body).
+# Bug (review E2): a `{` touching a redirection (`{>/dev/null :`) was not read as a group, so its cd counted.
+# Bug (review E4): a cd after a line break or `;` inside a backquote substitution (``: "`:<newline>cd $M<newline>`"``)
+# counted, though it runs in a subshell; the parentheses check saw no backquote.
 t_unsure() {
 case_ unsure
 local c
@@ -77,11 +86,24 @@ for c in "(cd $M) && gh issue create --title x --label bug --body-file body.md" 
   "cd $M | cat; gh issue create --title x --label bug --body-file body.md" \
   "false || cd $M; gh issue create --title x --label bug --body-file body.md" \
   "false && cd $M; gh issue create --title x --label bug --body-file body.md" \
-  "if false; then cd $M; fi; gh issue create --title x --label bug --body-file body.md"; do
+  "if false; then cd $M; fi; gh issue create --title x --label bug --body-file body.md" \
+  "if false; then :; cd $M; fi; gh issue create --title x --label bug --body-file body.md" \
+  "while false; do :; cd $M; done; gh issue create --title x --label bug --body-file body.md" \
+  "false && { :; cd $M; }; gh issue create --title x --label bug --body-file body.md" \
+  "f() { :; cd $M; }; gh issue create --title x --label bug --body-file body.md" \
+  "gh issue create --title a --label bug --body-file $M/body.md; if false; then :; cd $M; fi; gh issue create --title b --label bug --body-file body.md" \
+  "gh issue create --title a --label bug --body-file $M/body.md; if false; then gh issue create --title b --label bug --body-file $M/body.md; :; cd $M; fi; gh issue create --title c --label bug --body-file body.md" \
+  "gh issue create --title a --label bug --body-file $M/body.md; if false; then gh issue create --title b --label bug --body-file $M/body.md; :; cd $M; fi; gh issue create --title c --label bug --body \"\$(cat body.md)\"" \
+  "false && {>/dev/null :; cd $M; }; gh issue create --title x --label bug --body-file body.md" \
+  ": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
+  ": \"\`:; cd $M\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; : \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md"; do
   out=$(hook "$c" "$O")
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
     || fail "a cd that may not move the filing shell let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
 done
+# A cd after a backquote substitution that has closed still moves the filing shell: the check counts backquotes.
+filed ": \"\`:\`\"; cd $M; gh issue create --title x --label bug --body-file body.md" "$O"
 }
 # Bug (review E2): body_file's offset counts bytes and the cut counted characters, so after a title of `é` characters
 # the cut took in a `cd` after the body file, and the valid local body.md was checked in ../order. Any UTF-8 locale.
@@ -96,9 +118,29 @@ out=$(LC_ALL=$u hook "$c" "$M"); [ -z "$out" ] || fail "a cd after the body file
 t_parts() {
 case_ parts
 refused "gh issue create --title a --label bug --body-file body.md; cd $O; gh issue create --title b --label bug --body-file body.md"
+# Bug (review E3): the text before a part lost the line break it ended in, so a bare `cd` on its own line ran into the
+# next filing as `cdgh`, no cd: the hook checked $M/body.md, while Bash goes to $HOME and files $O/body.md.
+export HOME=$O
+refused $'gh issue create --title a --label bug --body-file body.md\ncd\ngh issue create --title b --label bug --body-file body.md' "$M"
+refused $'gh issue create --title a --label bug --body-file body.md\ncd\ngh issue create --title b --label bug --body "$(cat body.md)"' "$M"
 }
 
-cases=(cdcat cwd cdfile unknown unsure utf8 parts)
+# Bug (review E2, the same miss for the cd word): `cd>/dev/null $O` was no cd to the hook, and `cd >/dev/null $O` went
+# to $HOME, so a body.md with a Cause section in $M or $HOME stood in for $O/body.md, which Bash files. A redirection
+# at the cd leaves the folder unknown, so the relative file is refused.
+t_redir() {
+case_ redir
+cp "$M/body.md" "$HOME/body.md" || fail "the fixture was not made"
+local c
+for c in "cd>/dev/null $O; gh issue create --title x --label bug --body-file body.md" \
+  "cd >/dev/null $O; gh issue create --title x --label bug --body-file body.md"; do
+  out=$(hook "$c" "$M")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
+    || fail "a cd with a redirection let another folder's body.md stand in; command: $c; cwd: $M; output: $out"
+done
+}
+
+cases=(cdcat cwd cdfile unknown unsure utf8 parts redir)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
