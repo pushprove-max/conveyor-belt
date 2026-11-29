@@ -32,6 +32,14 @@ check 2 s1 c1 "env -S 'bash tools/all.test.sh'" 'env -S runs its text as the com
 # Bug: the search text turned the \n of $'...' into _, so env -S was read as one word bash_tools/all.test.sh and the
 # whole suite ran.
 check 2 s1 c1 "env -S \$'bash\\ntools/all.test.sh'" 'env -S splits its $'"'...'"' text at a decoded line end' 'name the cases'
+# Bug: env -S text was split by Bash word rules, so GNU env's \_ word break read as `_` and bash_tools/all.test.sh
+# was one word: the whole suite ran.
+check 2 s1 c1 "env -S \$'bash\\\\_tools/all.test.sh'" 'GNU env -S ends a word at \_' 'name the cases'
+check 0 s1 c1 "env -S 'bash\\_tools/all.test.sh\\_rerun'" 'a case named after a \_ word break is a named case'
+# Bug: text the reader cannot split as GNU env does was read anyway: refused, never guessed.
+check 2 s1 c1 "env -S 'bash \${X}tools/all.test.sh'" 'GNU env expands ${NAME} in -S text' 'without -S'
+check 2 s1 c1 "env -S 'bash\\qtools/all.test.sh'" 'GNU env refuses an unknown \ escape' 'without -S'
+check 2 s1 c1 "env -S 'bash \"tools/all.test.sh'" 'a quote left open in -S text' 'without -S'
 # Bug: the reader cut a segment at a line end inside quotes, so the second line of an echo's text was read as a run.
 check 0 s1 c1 "echo 'a"$'\n'"Xbash tools/all.test.sh'" 'a quoted line of an echo is data, not a whole run'
 check 2 s1 c1 'env -C tools bash all.test.sh' 'env -C moves the directory the command is read from' 'name the cases'

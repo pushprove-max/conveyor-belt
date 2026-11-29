@@ -324,9 +324,12 @@ script_head() {
 }
 # WORDS = the words GNU env -S makes of its string. Outside single quotes `\_` ends a word (a space inside double
 # quotes) and `\c` ends the string; inside them only `\\` and `\'` are escapes, so `\'` does not close the quote.
-# A `#` where a word would start opens a comment.
+# A `#` where a word would start opens a comment. Fails (WORDS still filled) on text it cannot read as GNU env does:
+# a `\` escape env does not know or at the end, `\c` inside double quotes, or a quote left open. It also fails on a
+# word whose value holds a `$`, a backtick, a quote or a `\`: env expands `${NAME}` outside single quotes and passes
+# the rest as literal text, but the readers of WORDS take them as Bash text (`$P` as a shell-expanded variable).
 env_split() {
-  local t=$1 w='' q='' have=0 c n
+  local t=$1 w='' q='' have=0 bad=0 c n
   WORDS=()
   while [ -n "$t" ]; do
     c=${t:0:1} n=${t:1:1} t=${t:1}
@@ -334,9 +337,10 @@ env_split() {
       t=${t:1}
       case "$n" in
         _) if [ "$q" = '"' ]; then w+=' ' have=1; elif [ "$have" = 1 ]; then WORDS+=("$w"); w='' have=0; fi ;;
-        c) break ;;
+        c) [ "$q" != '"' ] || bad=1; break ;;
         f) w+=$'\f' have=1 ;; n) w+=$'\n' have=1 ;; r) w+=$'\r' have=1 ;; t) w+=$'\t' have=1 ;; v) w+=$'\v' have=1 ;;
-        *) w+=$n have=1 ;;
+        [\#\$\"\'\\]) w+=$n have=1 ;;
+        *) bad=1 w+=$n have=1 ;;
       esac
       continue
     fi
@@ -352,7 +356,9 @@ env_split() {
     esac
   done
   [ "$have" = 1 ] && WORDS+=("$w")
-  return 0
+  [ -z "$q" ] || bad=1
+  for w in "${WORDS[@]}"; do [[ $w != *[\$\`\"\'\\]* ]] || bad=1; done
+  [ "$bad" = 0 ]
 }
 # WRAP = the words less the command-prefix wrappers in front that run the rest as a command: env (its NAME=value
 # words, and its -S string split into words), command, exec, nice, nohup, timeout and its duration, time, stdbuf,
@@ -995,7 +1001,10 @@ done
 # the first word: in `tail -f x.log | env LC_ALL=C grep -q DONE` the first word
 # of the consumer is `env`. Stripping repeats, because `env -i env -u LC_ALL cmd` is one prefix
 # written twice, and a segment left with no command at all starts no job.
+# STRIP_BAD = an env -S text env_split cannot read, '' for none.
 strip_prefix() { # reduces WORDS to the real command word and its arguments
+  local s rest
+  STRIP_BAD=''
   while [ ${#WORDS[@]} -gt 0 ]; do
     case "${WORDS[0]}" in
       env|*/env)
@@ -1003,11 +1012,15 @@ strip_prefix() { # reduces WORDS to the real command word and its arguments
         while [ ${#WORDS[@]} -gt 0 ]; do
           case "${WORDS[0]}" in
             # `-u NAME` and `-C DIR` take the word after them; `-S` carries the
-            # whole command line inside one word, so it is split back out.
+            # whole command line inside one word, so it is split back out as GNU env splits it.
             -u|-C|--unset|--chdir) WORDS=("${WORDS[@]:2}") ;;
-            -S|--split-string) WORDS=(${WORDS[1]-} "${WORDS[@]:2}") ;;
-            -S?*) WORDS=(${WORDS[0]#-S} "${WORDS[@]:1}") ;;
-            --split-string=*) WORDS=(${WORDS[0]#*=} "${WORDS[@]:1}") ;;
+            -S|--split-string|-S?*|--split-string=*)
+              case "${WORDS[0]}" in
+                -S|--split-string) s=${WORDS[1]-}; rest=("${WORDS[@]:2}") ;;
+                *) s=${WORDS[0]#-S}; s=${s#--split-string=}; rest=("${WORDS[@]:1}") ;;
+              esac
+              env_split "$s" || STRIP_BAD=$s
+              WORDS=("${WORDS[@]}" "${rest[@]}") ;;
             -*) WORDS=("${WORDS[@]:1}") ;;
             *) break ;;
           esac
@@ -1060,6 +1073,9 @@ mapfile -d '' -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
 for AWS_SEG in "${AWS_SEGS[@]}"; do
   AWS_SEG=${AWS_SEG:1}
   load_words "$AWS_SEG"; AWS_HEAD=("${WORDS[@]}"); strip_prefix; set -- "${WORDS[@]}"
+  # An env -S text the guard cannot split as GNU env does can hide an aws call, so it is refused.
+  [ -z "$STRIP_BAD" ] || { echo "BLOCKED: the guard cannot read the env -S text \`$STRIP_BAD\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
+Instead: write the command's words after env without -S." >&2; exit 2; }
   [ "${1-}" ] && [ "${1##*/}" = aws ] || continue
   shift
   case "${1-}" in --version|help) continue ;; esac
@@ -1191,7 +1207,9 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
           WR_P=$(wr_real "$WR_CWD" "$WR_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P ;;
         env:-S|env:--split-string|env:-S?*|env:--split-string=*)
           case "$WR_X" in -S|--split-string) WR_N=2 ;; *) WR_N=1; WR_V=${WR_X#-S}; WR_V=${WR_V#--split-string=} ;; esac
-          mapfile -d '' -t WR_SPLIT < <(seg_words "$WR_V")
+          env_split "$WR_V" || { echo "BLOCKED: the guard cannot read the env -S text \`$WR_V\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
+Instead: write the command's words after env without -S." >&2; exit 2; }
+          WR_SPLIT=("${WORDS[@]}")
           WR_W=("${WR_W[@]:0:WR_I}" "${WR_SPLIT[@]}" "${WR_W[@]:WR_I+WR_N}"); continue ;;
         timeout:-k|timeout:--kill-after|timeout:-s|timeout:--signal|nice:-n|nice:--adjustment|exec:-a|time:-f|time:--format|time:-o|time:--output|bash:-o|bash:-O|bash:+o|bash:+O|bash:--rcfile|bash:--init-file|sh:-o|sh:+o|stdbuf:-i|stdbuf:-o|stdbuf:-e)
           WR_I=$((WR_I + 1)) ;;

@@ -295,6 +295,17 @@ check "env -u AWS_PROFILE aws blocks even with AWS_PROFILE set" 2 "$(aws_hook sa
 check "env -i aws blocks even with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -i aws s3 ls')"
 check "aws --version passes" 0 "$(aws_hook '' 'aws --version')"
 check "aws later in a pipeline is still checked" 2 "$(aws_hook '' 'echo x | aws s3 cp - s3://b/k')"
+# Bug: env -S text was split by Bash word rules, so `aws\_s3` read as one word, not aws, and the call passed.
+check "env -S 'aws\\_s3 ls' with no profile blocks" 2 "$(aws_hook '' "env -S 'aws\\_s3 ls'")"
+check "env -S 'aws\\_--profile\\_sample-dev s3 ls' passes" 0 "$(aws_hook '' "env -S 'aws\\_--profile\\_sample-dev s3 ls'")"
+# Bug: env -S text GNU env expands was read as plain words, so `${A}` hid the aws it runs.
+check "env -S '\${A}' s3 ls blocks" 2 "$(aws_hook sample-dev "env -S '\${A}' s3 ls")"
+# Bug: env -S passes `\$P` (and `$P` in single quotes) to aws as the literal text `$P`, but the guard read it as a
+# shell-expanded $P naming --profile, and the call passed with no profile.
+check "P='--profile sample-dev'; env -S 'aws ... --key \\\$P' blocks" 2 \
+  "$(aws_hook '' "P='--profile sample-dev'; env -S 'aws s3api head-object --bucket example-bucket --key \\\$P'")"
+check "P='--profile sample-dev'; env -S \"aws ... --key '\$P'\" blocks" 2 \
+  "$(aws_hook '' "P='--profile sample-dev'; env -S \"aws s3api head-object --bucket example-bucket --key '\$P'\"")"
 
 [ "$ON" = 1 ] && rm -rf "$WORKER_TMP"
 
