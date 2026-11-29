@@ -410,8 +410,7 @@
     li.dataset.model = id; li.dataset.group = `price:${id}`;
     b.type = 'button'; b.dataset.act = 'price-line'; b.setAttribute('aria-expanded', String(open));
     b.append(h('span', 'rules-price-linename', nameIn(P, id, kind)), h('span', 'rules-price-lineprice', `${usd(r && r.input)} / ${usd(r && r.output)}`), source(from));
-    // Read at the press: a line drawn the same is kept through a draw (parts/rules-place.js), and its edit may have
-    // opened since.
+    // Read at the press: its edit may have opened since the line was drawn.
     b.addEventListener('click', () => {
       const now = editIn('line', id);
       if (!now && !S.priceOpen.has(key)) S.priceOpen.add(key);
@@ -536,10 +535,10 @@
       out.replaceChildren(...hit.slice(0, n).map((x) => line(P, ...x)));
       hint.textContent = q && !hit.length ? 'No model matches.' : hit.length > n ? (q ? `The first ${n} of ${hit.length} that match show.` : `The first ${n} show. Type to find one of the others.`) : '';
       hint.hidden = !hint.textContent;
-      // Drawn after the panel's draw: while a change is out, its controls are off as the panel's are (lock in rules.js).
-      if (S.busy) out.querySelectorAll('button, input, select').forEach((b) => { b.disabled = true; });
     };
-    find.addEventListener('input', () => { S.priceFind = find.value; fill(); });
+    // The panel is drawn again in place (parts/rules-place.js), from the prices now: not this draw's list, which a
+    // later draw leaves off the page, and whose rows the next draw could not match.
+    find.addEventListener('input', () => { S.priceFind = find.value; draw(); });
     top.append(find, button('+ Add model', 'btn-quiet', 'price-add', 'Add a model the table has not got', () => { S.priceAdd = S.priceAdd || addDraft(''); S.priceOpen.add('rest'); draw(); }));
     d.append(h('summary', null, `${plural(rest.length, 'other model', 'other models')}, not in use`), top, ...(S.priceAdd ? [addForm(P)] : []), out, hint);
     fill();

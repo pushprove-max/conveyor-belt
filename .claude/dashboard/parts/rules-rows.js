@@ -684,11 +684,13 @@
     const find = h('input', 'field rules-field rules-find');
     find.type = 'search'; find.placeholder = 'Search rules'; find.value = S.ruleFind; find.dataset.act = 'rules-find';
     find.setAttribute('aria-label', 'Search the rules by group, name or key');
-    find.addEventListener('input', () => { S.ruleFind = find.value; index(el); relength(); });
+    // The panel on the page, not el: el is this draw's copy, which a later draw puts in place and leaves off the page.
+    const shown = () => find.closest('.rules-side') || el;
+    find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(); });
     const nav = h('nav', 'rules-index');
     nav.setAttribute('aria-label', 'Rule groups');
     nav.append(...SETS.map(([k, name]) => button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules`, () => {
-      S.ruleSet = k; S.ruleFind = ''; find.value = ''; index(el); relength();
+      S.ruleSet = k; S.ruleFind = ''; find.value = ''; index(shown()); relength();
     })));
     const pick = h('div', 'rules-pick');
     pick.append(find, nav);

@@ -322,7 +322,7 @@
     thead.append(head); tbl.append(thead, body);
     const empty = (text) => { const tr = h('tr'), c = h('td', 'board-from', text); c.colSpan = 5; tr.append(c); return tr; };
     // As Find is typed in, the panel is drawn again in place (parts/rules-place.js): the field keeps its focus and its
-    // caret. Not this draw's list: a field kept through a later draw would fill a list no longer on the page.
+    // caret. Not this draw's list, which a later draw leaves off the page.
     const fill = () => {
       const q = P.q.trim().toLowerCase(), of = (SHOW.find(([k]) => k === P.f) || SHOW[0])[2];
       const shown = all.filter(of).filter((p) => !q || `${p.name} ${p.what || ''}`.toLowerCase().includes(q));
@@ -583,7 +583,8 @@
       sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
     // Save is on with a name, and each seat in the preset with a CLI has its model: set as it is typed, with no redraw.
-    const hint = h('span', 'board-from');
+    // A draw puts its Save buttons and hint on the page (parts/rules-place.js), and the mark is the last draw's.
+    const hint = h('span', 'board-from pre-savehint');
     P.mark = () => {
       const seat = SEATS.find((k) => e.on.has(k) && e.set[k] && typeof e.set[k] === 'object' && !String(e.set[k].model || '').trim());
       saves.forEach((b) => { b.disabled = !e.name.trim() || !!seat; });

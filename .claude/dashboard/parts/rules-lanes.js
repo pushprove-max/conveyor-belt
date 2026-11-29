@@ -9,7 +9,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let S, list, ctl, send, run, words, CAP0, button, choice, seg, plural, row, draw;
+  let S, list, ctl, send, run, words, CAP0, button, choice, seg, plural, row, draw, on;
   // The kinds, as the control record names them (LANEKINDS, conveyor/lib/control.sh), and their names. belt.js has the
   // names too, for its lane chip.
   const KINDS = [['issue', 'GitHub issues'], ['followup', 'Review follow-ups'], ['test', 'Test fixes'], ['red', 'Main-red fixes'],
@@ -160,11 +160,12 @@
       lane.setAttribute('aria-label', held ? `Card ${i + 1}: give it ${NAME[held]}` : `Card ${i + 1}`);
       if (held) { lane.tabIndex = 0; lane.setAttribute('role', 'button'); lane.classList.add('lanes-target'); }
       const give = () => { if (held) { S.laneHeld = null; sendLanes(placed(lanes, i, held, null), lanes); } };
-      lane.addEventListener('click', give);
+      // A lane is kept at a refresh (parts/rules-place.js): its press and its drop are its last draw's (on).
+      on(lane, 'click', give);
       // Only a key on the lane itself: Enter on a token's button in it is that button's.
-      lane.addEventListener('keydown', (e) => { if (e.target === lane && held && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); give(); } });
+      on(lane, 'keydown', (e) => { if (e.target === e.currentTarget && held && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); give(); } });
       lane.addEventListener('dragover', (e) => e.preventDefault());
-      lane.addEventListener('drop', (e) => { e.preventDefault(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), null); });
+      on(lane, 'drop', (e) => { e.preventDefault(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), null); });
       grid.append(lane);
     });
     box.append(grid);
@@ -219,7 +220,7 @@
   // Escape drops a kind picked from the tray.
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S && S.laneHeld) { S.laneHeld = null; draw(); } });
   window.DASH_APP.part('rules-lanes', function (shared) {
-    ({ S, list, ctl, send, run, words, CAP0, button, choice, seg, plural, row, draw } = shared);
+    ({ S, list, ctl, send, run, words, CAP0, button, choice, seg, plural, row, draw, on } = shared);
     return { rulesLanes, capSend };
   });
 })();

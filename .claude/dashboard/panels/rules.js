@@ -416,7 +416,7 @@
       const was = filtersOf(S.ctx);
       S.ctx.params({ iq: search.value });
       S.shown.forEach((f, id) => { if (f === was) S.shown.set(id, filtersOf(S.ctx)); });
-      // Drawn again in place: not el, which a field kept through a later draw no longer finds on the page.
+      // Drawn again in place: not el, which a later draw leaves off the page.
       draw(`${PART}-issues`);
       const again = document.querySelector('#rules-issues [data-act="iq"]');
       if (again && again !== document.activeElement) again.focus();
@@ -628,7 +628,7 @@
       // Queue forecast and the Presets list scroll inside (app.css): a snapshot or a redraw keeps their place.
       const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       // Its sections are put in place (parts/rules-place.js): a kept row stays the node it is, with its new text.
-      placed(el.querySelector('.rules'), PANELS.find((x) => x[0] === id)[3](all), lock, ctx);
+      placed(el.querySelector('.rules'), () => PANELS.find((x) => x[0] === id)[3](all), lock, ctx);
       tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
       S.shown.set(id, filtersOf(S.ctx));
     });
@@ -651,8 +651,8 @@
   // Each of the tab's panels works its length out again: rows came or went (a group opened, a search typed).
   const relength = () => S.at.forEach((p) => p.ctx.relength());
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
-  // it uses from here and from the parts before it, and gives back what the others use.
-  const shared = { AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, ARM_MS,
+  // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
+  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
@@ -664,8 +664,8 @@
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
-  Object.assign(shared, window.DASH_APP.use('rules-setup', shared), window.DASH_APP.use('rules-place', shared));
-  const { placed, MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
+  Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
