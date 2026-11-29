@@ -24,7 +24,14 @@
 # `data loss and compliance risks` before the `without`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
 # #27's `not` in an `if` part after the risk, #28's `Security is unchanged` before `and data loss is possible`, #29's `never` in a
 # `that` clause after the risk, #31's `does not affect security` before `and data loss is possible`, #43's `not` before a "but",
-# #45's `not` in an `if` part before the risk, #46's `no` before a comma and an "and", #49's `without` before an "and"); a denial before
+# #45's `not` in an `if` part before the risk, #46's `no` before a comma and an "and", #49's `without` before an "and",
+# #54's `not` before a `because` part that names the risk); a `not` right before a `because` denies the reason
+# (#55's `not because security is at risk`), and so does a denial before a `that` clause the reason is part of
+# (#56's `does not alter the steps that run while security checks are active`), but a `won't` before a `because`
+# denies the act and not the reason (#57); "caused by" describes the risk in a list, so the denial still covers it
+# (#50 is a review's proof input; #51 fails when "and" ends the denial of a split-off part); a "caused by" (or
+# "followed by", "led by") phrase after a guarded risk keeps the guard, so a "without" after it does not deny it
+# (#52 at the end of the list, #53 in the middle); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`); a `Benefit approved:` line put first in the
@@ -96,15 +103,14 @@ t_benefithold() {
     47 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, introduce a compliance risk, or delay the build.'
     48 held $'Speed up the cache.\n\nNo live case known. Because this change does not alter when security checks run, it needs no new audit.'
     49 free $'Take the lock.\n\nNo live case known. The old code runs without a lock and can cause data loss.'
-    # "caused by" describes the risk in the list, so the denial still covers it (not split off as a part of its own):
-    # 50 is the review's proof input; 51 fails without the fix, as "and" ends the denial of a split-off part.
     50 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency or data loss caused by write errors.'
     51 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss caused by write errors.'
-    # A "caused by" (or "followed by", "led by") phrase after a guarded risk keeps the guard, so "without" after it
-    # does not deny it: 52 at the end of the list (held when the list joined but the guard read no such phrase), 53 in
-    # the middle.
     52 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and compliance risks caused by write errors without adding a new security risk.'
     53 free $'Write the file first.\n\nNo live case known. This fix prevents data loss followed by a crash and compliance risks without adding a new security risk.'
+    54 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss.'
+    55 held $'Rename the option.\n\nNo live case known. This change renames the option not because security is at risk but because the name is misleading.'
+    56 held $'Speed up the cache.\n\nNo live case known. This change does not alter the steps that run while security checks are active.'
+    57 free $'Stop the retry.\n\nNo live case known. The old worker retries failed writes. The new worker won\'t because retrying can cause data loss.'
   )
   local -A who=([16]=false [17]=none)
   local i list=()

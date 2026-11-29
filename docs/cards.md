@@ -111,12 +111,18 @@ release it again, one of these two accounts adds a new `Benefit approved:` line.
 complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
 condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
 not affect security.` or `This change is unrelated to security.`, does not count either. A `not`, `no`, `without`
-or `unrelated` before the risk in the same sentence also cancels it across an `or` and across `when`, `if`, `because`
-or a similar word. So `This change does not affect security or introduce a compliance risk.`, `This change is
-unrelated to when security checks run.` and `Because this change does not alter when security checks run, it needs no
-new audit.` name no risk. An `and`, a `but` or a semicolon stops the denial. An `and` in a list of the things the
-sentence denies does not stop it: `This change does not address latency and data loss caused by write errors.` names
-no risk. A comma stops it too, unless the comma is
+or `unrelated` before the risk in the same sentence also cancels it across an `or`, a `when` and an `if`. So `This
+change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
+run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. An
+`and`, a `but`, a semicolon or a word that gives a reason (`because`, `unless`, `while`, `whereas`, `although`,
+`though`) stops the denial. So `This fix does not retry failed writes because retrying can cause data loss.` and `The
+new worker won't because retrying can cause data loss.` name a risk. The denial does not stop in two cases. A `not`
+or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
+option not because security is at risk but because the name is misleading.` And a reason inside a `that`, `which` or
+`where` part of what is denied is denied with it: `This change does not alter the steps that run while security
+checks are active.` Both name no risk. An `and` in a list of the things the sentence denies does not stop it: `This
+change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
+the comma is
 part of a list that ends in `or`: `This change does not affect security, introduce a compliance risk, or delay the
 build.` names no risk. A word after the risk that denies something else does not cancel it either. So `The old write
 order can cause data loss without a crash.`, `The old code runs without a lock and can cause data loss.` and `If the
