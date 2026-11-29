@@ -596,11 +596,11 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
     elif [ -z "$part" ] && ! x=$(growwait "$2" "$(jq -c 'map(.n)' <<<"$u")"); then
       g=$(jq -c --arg r "$x" '.why += "; no slice is filed, so the change is kept whole: \($r)"' <<<"$g")
     # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line names
-    # the open slices it closes first (replaces: growgone() reads it after a stop between the closes and the filing),
-    # on disk (RECSYNC, append(), lib/records.sh). A split part's line has none (it closes no slice), and is written
-    # all the same: stop and shut (shutopen(), lib/run.sh) read it. Bug: stop ended a part while it made its slices'
-    # cards, and left the first one queued with no grown line to name it.
-    elif ! RECSYNC=1 began "$1" "$2" file "$(if [ -n "$part" ]; then echo '{"replaces":[]}'; else jq -c '{replaces: map(select(.open) | {n, files})}' <<<"$u"; fi)"; then
+    # the slices it files in place of, on disk (replaces, RECSYNC: growgone() reads it after a stop): those it closes, and
+    # those a stopped card closed (open false) for the files its slices take, as growafter() hands them (bugs: a stop
+    # before growafter() left the replacement unheld; an edited slice of other files took the hold). A split part's line
+    # has none, and is written all the same (shutopen(), lib/run.sh). Bug: stop left a part's first slice card queued.
+    elif ! RECSYNC=1 began "$1" "$2" file "$(if [ -n "$part" ]; then echo '{"replaces":[]}'; else jq -c --argjson s "$(jq -c '[.slices[].files[]]' <<<"$g")" '{replaces: map(if .open then {n, files} else {n, files: [.files[] | select(IN($s[]))]} | select(.files != []) end)}' <<<"$u"; fi)"; then
       g=$(jq -c '.why += "; no slice is filed, so the change is kept whole: the start of the filing could not be recorded"' <<<"$g")
     elif [ -z "$part" ] && ! nums=$(growclose "$1" "$2" "$o"); then
       g=$(jq -c --arg r "${nums%%$'\n'*}" --argjson c "${nums#*$'\n'}" '.why += "; no slice is filed, so the change is kept whole: \($r)" | if $c == [] then . else . + {withdrawn: $c} end' <<<"$g")

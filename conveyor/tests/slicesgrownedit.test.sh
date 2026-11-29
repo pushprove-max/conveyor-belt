@@ -127,10 +127,46 @@ t_slicesgrownheldstop() {
   [ "$RC" = 2 ] && [ "$(grownwhy)" = '["split",[100102],null,"the tests apart"]' ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] \
     || fail "#100102, filed by c8 in place of the held #100101 that c7 closed, is not held (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
+# The owner held #100101 (src/s1.sh); c7 closes it and is killed before it files its replacement; c8 keeps src/s1.sh
+# in its core, files #100102 for src/s2.sh alone and is killed before growafter(); the owner edits #100102 to take
+# src/s1.sh too. Bug caught (review): c8's start line named #100101 though no slice of c8 takes a file of it, so c9 took
+# the edited #100102 as its replacement and held it. c8's start line names nothing, and c9 hands nothing.
+t_slicesgrownsecondother() {
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; killatfile 1; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh"]'
+  [ "$RC" = 137 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(jq -s length "$STUB/filed")" = 1 ] \
+    || fail "c7 was not killed after it closed #100101 and before it filed its replacement (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; jq -c '.core += ["src/s1.sh"] | .slices[0].files = ["src/s2.sh"]' <<<"$GROWN" > "$STUB/answer"
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | @json')" = '[]' ] \
+    || fail "c8 was not killed after it filed #100102 for src/s2.sh and before growafter(), or its start line names #100101 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  editfiled 100102 'sub("- src/s2.sh"; "- src/s1.sh\n- src/s2.sh")'
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.card == "c9" and .handed) | .handed | @json')" ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
+    || fail "splitcheck c9 7, with #100102 (filed by c8 for src/s2.sh) edited to take src/s1.sh, took it as the replacement of the held #100101 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
 # GitHub's list of open issues leaves out those in $STUB/closed.
 openonly() {
   # stub: the shared stub's list keeps a closed issue.
   printf '%s\n' '[ "$4" != open ] || issues() { jq -cs --rawfile cl "$STUB/closed" "(.[0] + .[1:]) | (\$cl | split(\"\n\")) as \$c | map(select(.number | tostring | IN(\$c[]) | not))" "$STUB/issues.json" $(ls "$STUB/filed"); }' > "$STUB/list-cmd"
+}
+
+# The owner held #100101 (src/s1.sh and src/s2.sh); c7 closes it and is killed before it files its replacement; c8
+# files #100102 in its place and is killed before growafter(). Bug caught (review): c8's start line named only the
+# open slices it closed, so #100101's replacers were c7 alone, and c9's recovery left #100102, whose note names c8,
+# with no hold. c8's start line names #100101, and c9 hands its hold to #100102.
+t_slicesgrownsecondstop() {
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; killatfile 1; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh","src/s2.sh"]'
+  [ "$RC" = 137 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(jq -s length "$STUB/filed")" = 1 ] \
+    || fail "c7 was not killed after it closed #100101 and before it filed its replacement (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
+    && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | map(.n) | @json')" = '[100101]' ] \
+    || fail "c8 was not killed after it filed #100102 in place of the closed #100101 and before growafter(), or its start line does not name #100101 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"]}]' ] \
+    || fail "splitcheck c9 7 did not hold #100102, filed by c8 in place of the held #100101 that c7 closed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
 # The same, and c7 is killed after it filed #100102 in place of the held #100101, before growafter(); the owner sets
