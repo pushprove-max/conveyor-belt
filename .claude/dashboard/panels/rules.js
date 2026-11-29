@@ -56,8 +56,8 @@
 // ones in Builds next where pick takes them, the others in the waiting and skipped lists, the held ones counted (they are
 // listed in the Held column of Held and queued issues); more than five in one list fold to one row with their count. A title's text in backticks is a code span.
 // When their record was not read, one line says so. When GitHub did not list the open issues, they show all the same.
-// Model prices: the built-in prices and the pack's prices, added models and aliases, grouped, searched and each
-// changed in its row here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
+// Model prices: the built-in prices and the pack's prices, added models and aliases, one tile a seat and one line
+// each other model, each changed in its tile or line here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
 // moved until a snapshot made after the change shows it (moveJudge). Every change is POST control; the record the host
 // answers with shows at once, and Queue forecast waits for the next snapshot: this file never computes the queue.
 // The guard rule, as everywhere on the Board: a change easily undone (a switch, a cap, a pin, Queue, Hold) acts on one
@@ -135,10 +135,10 @@
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
-  // (pricesSection): priceEdit, the row open in Edit as typed; priceAdd, the Add model form as typed; priceFind, the
-  // search typed; priceSaved, each project's pack prices as the changes saved here left them, by repo, until a snapshot
-  // read after them (savedShown); priceThis, the model picked for each ID's This is…; priceOpen, the folded groups
-  // opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick
+  // (pricesSection): priceEdit, the price open in Change this price as typed, and its place (at); priceAdd, the Add
+  // model form as typed; priceFind, the Find a model typed; priceSaved, each project's pack prices as the changes saved
+  // here left them, by repo, until a snapshot read after them (savedShown); priceThis, the model picked for each ID's
+  // This is…; priceOpen, the fold of the other models (rest) and each line (line:<id>) opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
   // pickDraft, each project's seat's models checked and ranges picked, not yet saved ("<repo> <seat>": {<model>: {min, max}}).
   // The Rules panel's index (index()), kept for this page only: ruleSet, the group picked (SETS); ruleFind, the search

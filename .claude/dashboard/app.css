@@ -1025,20 +1025,38 @@ strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight
 .rules-add { flex: 1 1 22ch; }
 .rules-field { flex: 1 1 12ch; min-height: 32px; }
 .rules-field.rules-load { flex: 0 1 10ch; }
-/* Model prices: the search and Add model on one line, groups of model rows, a fast mode as its row's second line,
-   and a row open in Edit with its fields in place. */
-.rules-prices-top { margin-bottom: var(--sp-3); }
-.rules-price-search { flex: 2 1 24ch; }
-.rules-price-group, .rules-prices-unpriced, .rules-prices-noprice, .rules-price-addform { margin-bottom: var(--sp-4); }
-.rules-price-title { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 700; }
-.rules-prices-unpriced, .rules-prices-noprice { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius-sm); }
-.rules-prices-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-.rules-prices-table th, .rules-prices-table td { padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--surface-2); text-align: left; vertical-align: top; }
-.rules-prices-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rules-price-family th { padding-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.rules-price-name .chip { margin-left: var(--sp-1); }
-.rules-price-fastline { color: var(--muted); font-size: var(--fs-xs); }
+/* Model prices (redesign B): the head line and its chip; one tile a seat, three in a row while each is 220px wide or
+   more; the lines of the other models in one column, each a button that opens it; the fold with Find a model. A price
+   changes in place, in its tile or line. */
+.rules-prices { display: grid; gap: var(--sp-3); }
+.rules-price-head, .rules-price-seathead, .rules-price-pair, .rules-price-linemore, .rules-price-findrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.rules-price-head, .rules-price-seathead { justify-content: space-between; }
+.rules-price-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-3); }
+.rules-price-seat { display: grid; gap: var(--sp-1); align-content: start; min-width: 0; }
+.rules-price-seatname { font-size: var(--fs-lg); }
+.rules-price-id { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.rules-price-pair { gap: var(--sp-1) var(--sp-2); align-items: baseline; }
+.rules-price-big { font-size: var(--fs-xl); font-weight: 750; font-variant-numeric: tabular-nums; }
+.rules-price-sub { margin: 0; }
+.rules-price-lines { list-style: none; margin: 0; padding: 0; display: grid; }
+.rules-price-line { border-top: 1px solid var(--surface-2); min-width: 0; }
+.rules-price-linebtn { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-2); align-items: center; min-height: 40px; padding: var(--sp-1) 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rules-price-linename { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-price-lineprice { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rules-price-linemore { padding-bottom: var(--sp-1); }
+.rules-price-rest { border-top: 1px solid var(--surface-2); padding-top: var(--sp-2); }
+.rules-price-rest > summary { cursor: pointer; font-weight: 700; font-size: var(--fs-sm); min-height: 32px; display: flex; align-items: center; }
+.rules-price-rest[open] { display: grid; gap: var(--sp-2); }
+.rules-price-search { flex: 1 1 20ch; max-width: 40ch; }
+.rules-price-fastline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
 .rules-price-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.rules-price-acts:empty { display: none; }
+.rules-price-seat .rules-price-acts { margin-top: var(--sp-1); }
+@media (max-width: 700px) {
+  .rules-price-linebtn, .rules-price-rest > summary, .rules-prices .btn, .rules-prices .field, .rules-prices select { min-height: 44px; }
+  .rules-price-search { max-width: none; flex-basis: 100%; }
+  .rules-price-seats { grid-template-columns: 1fr; }
+}
 .rules-price-editform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) 0; }
 .rules-price-field { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .rules-price-field .rules-field { flex: 0 1 9ch; min-width: 7ch; }

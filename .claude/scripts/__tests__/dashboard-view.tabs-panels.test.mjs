@@ -114,7 +114,8 @@ test('the live feed: a new Rules part redraws each Rules panel, Model prices too
   const part = clone(full().panels.rules);
   part.data.prices = { builtIn: [{ model: 'claude-new-9', input: 3, output: 15, cacheRead: 0.3 }], overrides: {} };
   es.emit('panel', { id: 'rules', part, updatedAt: iso(T0 + 60000) });
-  // The models it prices; the OpenCode ones are the build machine's, the same in every part.
-  const models = Array.from(panel(w, 'rules-prices').querySelectorAll('.rules-price'), (r) => r.dataset.model).filter((m) => !m.startsWith('opencode:'));
+  // The models it prices, not in use (the fold's lines, those with no price left out); the OpenCode ones are the build
+  // machine's, the same in every part.
+  const models = Array.from(panel(w, 'rules-prices').querySelectorAll('.rules-price-rest .rules-price:not(.rules-noprice)'), (r) => r.dataset.model).filter((m) => !m.startsWith('opencode:'));
   assert.deepEqual(models, ['claude-new-9']);
 });

@@ -546,37 +546,47 @@ Queue column also shows each pinned card ID, after the pinned issues, with **Mov
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.
 
-**Model prices** lists the price of each model the Board knows, in dollars per million tokens: input, output, cache
-read and cache write. Each release updates the built-in prices. With no cache write price, a 5-minute cache write
-costs 1.25 times the input price. A 1-hour cache write costs twice the input price.
+**Model prices** shows what each model in use costs, in dollars per million tokens, where each price comes from, and
+how to change it. Conveyor prices each step of a card with these prices. Each release updates the built-in prices.
+With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice
+the input price. A price shows up to 4 decimal places.
 
-- **Search** finds a model by its ID, its display name or one of its other IDs.
-- **Seen but not priced** lists each model ID that this project's card sessions used in the last 30 days and that no
-  model or alias prices, with its session count. **This is…** marks the ID as a known model: pick the model (the Board
-  picks the likely one first). **Add as new model** opens Add model with the ID filled in. Needs you counts these
-  models ([Models](configuration.md#models)).
-- **Offered with no price** lists each model that a seat runs, or that the project's model list has
-  ([Models](configuration.md#models)), and that no model
-  or alias prices, with the seats that use it. It also lists each model that Needs you counts and that no other row
-  shows, such as the Codex model that a family name (`sol`) runs. It has the same two buttons. Needs you counts these
-  models too.
-- **In use by this project** comes first. Each row has a mark: builder, reviewer, judge, Tests or research lane, or the
-  number of sessions that used it in the last 30 days.
-- Then **Claude**, **OpenAI**, **Antigravity** and **Other**, by family, newest first. **Antigravity** lists the
-  Gemini models that antigravity (`agy`) runs. An `agy` model ID that ends in an effort, such as
-  `gemini-4-neon-high` or `claude-opus-5-5-high`, has the price of its model, `gemini-4-neon` or `claude-opus-5-5`.
-  When Google changes a model's price on a given day, a step has the price of the day it ran, and the row shows
-  today's price. Older versions fold under "Older Claude models".
-  A model's fast mode is the second line of its row. A fast mode whose model has no price is a row of its own, with
-  its own marks and session count.
-- **OpenCode** lists the models that OpenCode can run on the build machine. Each says where its price comes from:
-  "as OpenCode reports" (the default), "your price" (**Set my price**; **Back to OpenCode's** undoes it), or the
-  price of a known model, when you mark the ID with **This is…**. Those not in use and not priced fold under "All
-  OpenCode models". An OpenCode model you add with **Add model** has a row like any added model.
+- The head line has one chip: "Each model in use has a price", or how many models in use have no price.
+- One tile for each seat: **Builder**, **Reviewer** and **Judge**. A tile shows the model of that seat, its ID, its
+  input and output price in large figures ("$4 in", "$20 out"), and its cache read and cache write prices. A chip
+  shows where the price comes from: "Built-in", "Set here" (your price, in the pack) or "No price" (each figure is
+  a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
+- **Also ran in the last 30 days** has one line for each model that this project's card sessions used and that no seat
+  has. A model that the Tests step or the research lane is set to, and that no card session used, is in the fold
+  below. A line shows the model's name, its input and
+  output price ("$2 / $10") and the chip of where its price comes from. Press a line to open it: its ID, its marks
+  (Tests, research lane, or the number of sessions in the last 30 days), its other IDs, and its buttons.
+- **N other models, not in use** is a fold. Open it to see **Find a model**, **+ Add model** and the first 8 models.
+  Type a model's ID, display name or one of its other IDs in **Find a model** to see up to 40 models that match. The
+  fold lists first each model that a seat or the project's model list offers with no price
+  ([Models](configuration.md#models)), then **Claude**, **OpenAI**, **Antigravity** and **Other** models by family,
+  newest first, then the models that OpenCode can run on the build machine.
+- **Antigravity** lists the Gemini models that antigravity (`agy`) runs. An `agy` model ID that ends in an effort, such
+  as `gemini-4-neon-high` or `claude-opus-5-5-high`, has the price of its model, `gemini-4-neon` or `claude-opus-5-5`.
+  When Google changes a model's price on a given day, a step has the price of the day it ran, and the Board shows
+  today's price.
+- A model ID that card sessions used and that no model or alias prices is a line under **Also ran**, with "No price"
+  and its session count. Needs you counts it ([Models](configuration.md#models)). So does a model with no price that a
+  seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
+  runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
+  likely one first). **Add as new model** opens Add model with the ID filled in.
+- A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
+  has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
+  price in its tile, and **Change this price** changes that price. When card sessions used that model at its
+  standard price, the model is a line under **Also ran**.
+- An OpenCode model says where its price comes from: "As OpenCode reports" (the default), "Set here" (**Set my
+  price**; **Back to OpenCode's** undoes it), or the price of a known model, when you mark the ID with **This is…**.
+  An OpenCode model that you add with **Add model** is like any added model.
 
-**Edit** opens a row in place: the display name, other IDs, and the four prices. **Save** saves the changes and
-**Cancel** drops them. A row with your price says "Saved, from the pack" and has **Reset to built-in**, which puts back
-the built-in price. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
+**Change this price** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
+(Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
+price set here has **Reset to built-in**, which puts back the built-in price. When two seats have one model, a change
+shows in both tiles at once. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
 the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast**.
 **Reset :fast** takes that price off: fast mode costs twice your price again, or the built-in price when the model
 has no price of yours. The button shows that price. A step priced from your price says "priced from your
@@ -589,7 +599,7 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. An added model is priced like a built-in one, has
-an "added" mark, and has **Remove**.
+an "added" mark when its line is open, and has **Remove**.
 
 Other IDs (aliases) are for a model that comes back under another ID, for example through a proxy or another
 provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as its model and shows the model's display

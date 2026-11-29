@@ -98,7 +98,9 @@ Some pack settings that this site names:
     `cacheWrite`, a 5-minute cache write costs 1.25 times `input`. An OpenCode model
     (`opencode:<provider>/<model>`) with prices uses them, not the cost that OpenCode reports.
   - `name`: the display name on the Board. The ID does not change.
-  - `provider`: `claude`, `openai`, `opencode`, `antigravity` or `other`, the group of an added model on the Board.
+  - `provider`: `claude`, `openai`, `opencode`, `antigravity` or `other`, where an added model is listed in Model prices
+    on the Board. A model with prices here shows "Set here" on the Board, and has Reset to built-in when it has a
+    built-in price.
   - `aliases`: other model IDs for the same model, for example a proxy's ID. A session with one of these IDs is priced
     as this model and shows its display name.
 
@@ -1498,9 +1500,10 @@ A model that a seat runs, or that the project's model list has, can have no pric
 `models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex
 reports in place of the built-in Codex ones, and with no Codex models when Codex is not installed. When Codex is
 installed but gives no list, the built-in Codex ones stay. The Rules tab shows such a
-model under Model prices, in "Offered with no price". A model that the card sessions of the last 30 days used, and that no price prices, shows in
-"Seen but not priced". A model that only the research lane's sessions used is not in these lists, because the belt
-does not run it. While the loop runs, Needs you shows one line that counts these models, with a link to Model prices.
+model under Model prices with the chip "No price": a seat's model in its seat's tile, another in the fold of the
+models not in use. A model that the card sessions of the last 30 days used, and that no price prices, shows under
+"Also ran in the last 30 days" with "No price". A model that only the research lane's sessions used is not listed,
+because the belt does not run it. While the loop runs, Needs you shows one line that counts these models, with a link to Model prices.
 Add the price on the Rules tab (Model prices), or with `conveyor.sh prices add`. At its next check, the loop takes the
 model off the count. Conveyor does not file an issue in your repository for a missing price. When the belt runs a Claude or Codex
 model that has no built-in price, Conveyor also adds one note for it to the Plugin problems pane on the Overview tab. From

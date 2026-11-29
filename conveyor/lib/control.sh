@@ -326,7 +326,7 @@ modelsallowed() { # <variable>
 # reads the models they name, and gives the notes for them as the Foreman's plugin-bugs.md holds them now (priceNotes),
 # so a Board on another machine than the belt adds them to the Foreman's folder it reads.
 # The
-# models: those of the models.allowed in force (modelsallowed(), the list the Board's "Offered with no price" takes:
+# models: those of the models.allowed in force (modelsallowed(), the list the Board's Model prices marks "No price" from:
 # the pack's when it sets one, with the host's Codex models added to a codex list it has with a model in it), and those
 # run: the builder's, the reviewer's and the judge's seats, the Tests seat, the research lane's model, and each model
 # ID the card sessions of the last 30 days ran (a failed one's too). The research lane's session history does not
