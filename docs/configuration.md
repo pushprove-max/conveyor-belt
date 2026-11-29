@@ -560,7 +560,9 @@ records the verdict, the slices and the reason.
   were sub-issues closes when the last slice lands, or closes because main already does what it asks. Conveyor files
   no slice, and builds the issue whole, when a slice that an earlier card filed for the issue's grown change is still
   open ([A change that grows while it is built](#a-change-that-grows-while-it-is-built)), or when it cannot read the
-  open follow-ups of the issue. The `split` line tells why.
+  open follow-ups of the issue. The `split` line tells why. If a card stops after it records the split and before it
+  holds the issue, the loop holds the issue and blocks the card. The issue stays held as the umbrella of its slices,
+  and Conveyor closes it when the last slice lands. Do not retry it.
 
 A card can stop while it files the slices of a split. Then the next card of the issue files the slices that are
 missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also

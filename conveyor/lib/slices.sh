@@ -155,8 +155,8 @@ splitforce() { # <issue> <hash> <issue json>
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
   jq -c '.[-2:] | map((.reason // "")[0:300])' <<<"$b"
 }
-# <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()).
-splitpid() { local me=$BASHPID; record "$1" "$2" start ok "$(jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{of: "split"} + (if $t == "" then {} else {pid: $p, started: $t} end)')"; }
+# <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()), on disk (RECSYNC). Bug: lost in a power cut, #<issue> stayed taken.
+splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{of: "split"} + (if $t == "" then {} else {pid: $p, started: $t} end)')"; }
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
   local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' nums x w split sf by res made old gone force=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
@@ -236,12 +236,12 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       [ -z "$nums" ] || split=$(jq -c --arg r "$nums" '.why += "; the slices could not be filed, so the issue is built whole: \($r)"' <<<"$split")
     fi
   fi
-  record "$1" "$2" split "$(jq -r 'if .verdict == "split" then "split" else "kept" end' <<<"$split")" \
+  # The split line ends the plan: with slices filed, on disk (RECSYNC) before the hold; revive() holds the umbrella of a card stopped between the two. Bugs: held first, a stop between left it held with its plan unrecorded, which no card took up; held after a line a power cut could lose, or not held by revive(), it was built whole beside its slices.
+  RECSYNC=$(jq -r 'if .filed then 1 else "" end' <<<"$split") record "$1" "$2" split "$(jq -r 'if .verdict == "split" then "split" else "kept" end' <<<"$split")" \
     "$(jq -c --arg m "$model" '{split: .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end)' <<<"$split")"
   jq -e '.filed' <<<"$split" >/dev/null || return 0
-  # The umbrella: held, told which slice covers each Done-when item, and its card closed; the issue stays open.
+  # The umbrella: held, told which slice covers each Done-when item, and its card closed; the issue stays open. Its slices become its parts (GitHub sub-issues): umbrellas() closes it once each is closed or landed.
   x=$(locked control hold "$2" 2>&1 >/dev/null) || echo "conveyor: card $1: #$2 was split, and could not be held: ${x:0:300}" >&2
-  # Its slices become its parts (GitHub sub-issues): umbrellas() closes it once each is closed or landed.
   # shellcheck disable=SC2046 # one issue number a word
   if jq -e '.cards' <<<"$split" >/dev/null; then x='are cards with no GitHub issue and build it, and this issue is not built itself. It stays open and held until each of them lands or is already done on main'
   elif x=$(attachparts "$2" $(jq -r '.filed[]' <<<"$split")); then x='are its sub-issues and build it, and this issue is not built itself. It stays open and held until each of them is closed or lands'

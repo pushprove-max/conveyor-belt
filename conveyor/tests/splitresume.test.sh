@@ -465,6 +465,34 @@ t_splitresumelistedoff() {
     || fail "splitcheck c8-7 7 under Off did not withdraw c6's #100101 and #100102 with nothing filed (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }
 
+# Card c6 is killed after its first slice; c7-7 takes up its plan under the rule <rule>, and the start line that names
+# its process cannot be synced to disk (SYNCFAIL). A power cut cannot be made here: the case asks that the line is on
+# disk before the card's first GitHub call, which is splitmade()'s list of the slices filed ($STUB/listed). Bug caught
+# (review of the split retry): splitpid() appended it with no sync, or after that list, so a power cut could keep the
+# card's picked line and lose this one, and revive() never found the card: #7 stayed taken. c7-7 lists, files and
+# closes nothing and ends (1).
+splitpidsync() { # <rule>
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  loop control rules split="$1" > /dev/null || fail "control rules split=$1 failed"
+  # stub: gh's issue list logs each call, so the case sees whether c7-7 called GitHub before its start line failed.
+  echo 'echo "$*" >> "$STUB/listed"' > "$STUB/list-cmd"
+  fx_in "$SYNCFAIL"'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ ! -e "$STUB/listed" ] && [ "$(jq -s length "$STUB/filed")" = 1 ] && [ ! -e "$STUB/closed" ] && grep -q 'conveyor: cannot record c7-7 start' "$T/$CASE/run.out" \
+    || fail "splitcheck c7-7 7 under $1, with its start line not synced, went on to GitHub or did not end (exit $RC): $(cat "$STUB/listed" "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+t_splitpidsyncon() { splitpidsync on; }
+t_splitpidsyncoff() { splitpidsync off; }
+
+# Card c6 splits #7 and is killed as it writes its split line (stopline), and the next loop gives #7 back (revive()).
+# Bug caught (review of the split retry): #7 was held before that line, so it went back held with its plan unrecorded:
+# the pick skipped it, no card took up the plan, and its slices waited for it. #7 is not held.
+t_splitresumelineunheld() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopline
+  [ "$(jq -c '.held // []' "$ST/control.json")" = '[]' ] || fail "#7, given back after c6 stopped before its split line, is held: $(jq -c .held "$ST/control.json")"
+}
+
 # Card c6 is killed after its first slice #100101, and the loop picks #100101 (a card of its own starts); the owner
 # then sets the rule Off. Bug caught (review of #1684): c7-7 closed #100101, which does not stop that card, and built #7
 # whole beside it. c7-7 closes nothing and is blocked (1), with the reason.
@@ -538,10 +566,11 @@ t_splitresumeretrysync() {
 # Card c6 splits #7, and the start line that holds its plan cannot be synced to disk. Bug caught (review of #1684): the
 # plan was appended with no sync, so a power cut after a slice was filed could lose it, and the next card filed that
 # slice again. c6 files no slice and ends (record(): a card with a worktree folder is blocked too; this one has none),
-# its plan line written once.
+# its plan line written once. Only the plan line's sync fails: the judge call's start line before it is synced too.
 t_splitresumesync() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
-  fx_in "$SYNCFAIL"'splitcheck c6 7'
+  fx_in 'eval "real_$(declare -f stdb)"; stdb() { local l; [ "$1 $2 ${3:-}" = "append cards sync" ] || { real_stdb "$@"; return; }; l=$(cat)
+    case $l in *\"plan\":*) printf "%s\n" "$l" | real_stdb append cards; return 3 ;; *) printf "%s\n" "$l" | real_stdb "$@" ;; esac; }; splitcheck c6 7'
   [ "$RC" = 1 ] && [ ! -s "$STUB/filed" ] && [ "$(st 'select(.plan != null) | .card')" = c6 ] && grep -q 'conveyor: cannot record c6 start' "$T/$CASE/run.out" \
     || fail "splitcheck c6 7, with the plan line not synced, filed a slice or did not end (exit $RC): $(cat "$STUB/filed" 2>/dev/null) $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
