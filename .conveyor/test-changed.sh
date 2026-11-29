@@ -6,7 +6,8 @@
 # longest source name its name starts with: a change to <stem> does not select it when another source file beside it
 # or beside its __tests__ folder, or a name in NAMED, is named <stem>-<part>… and the test's name starts with that
 # (issue 463). And the test files .conveyor/test-links.json links to a changed file (issue 598: LINKS, below). And the
-# Board test files that import a changed module beside them, or draw a changed panel (issue 544: boardtests, below).
+# Board test files that import a changed module beside them, or draw a changed panel (issue 544: boardtests, below),
+# and those that load a module under the folder of a changed package.json (pkgtests, below).
 # Exit 1 if any fails or none ran for a changed source file that has tests.
 # The engine: each engine source file is in one area of .conveyor/engine-areas.json, which names the case files
 # (conveyor/tests/) that cover it ("all": every one). In a build or fix session an engine change runs only the cases of
@@ -550,6 +551,27 @@ hooklibtests() {
   { grep -lF -- "$b" .claude/hooks/__tests__/*.test.* 2>/dev/null
     for h in $(grep -lF -- "$b" .claude/hooks/*.sh 2>/dev/null); do grep -lF -- "/${h##*/}" .claude/hooks/__tests__/*.test.* 2>/dev/null; done
   } | LC_ALL=C sort | uniq -c | LC_ALL=C sort -k1,1nr -k2,2 | awk '{ print $2 }'
+}
+# pkgtests <package.json>: the Board test files (.claude/scripts/__tests__/) a change to a package.json reaches: each
+# one with a line that loads through node's loader (import, `from`, require) a .js file of the name of one under the
+# package.json's folder. Node reads the nearest package.json above a .js file to know how to load it (its "type"), so
+# adding, changing or deleting one can make such a module fail to load; a page script read into jsdom is not loaded
+# that way. Bug: a change that added .claude/dashboard/package.json with {"type":"commonjs"} selected no test, so the
+# failed import of belt3d-scene.js in dashboard-view.belt3d-scene.test.mjs went unseen: no map or link names the file,
+# and a pass on record from before the engine kept what a test looked for (`TESTRUN reads`) names no package.json.
+pkgtests() {
+  local p=${1%package.json} t n
+  local -A js=()
+  local -a tests=()
+  while IFS= read -r t; do js[${t##*/}]=1; done < <(git ls-files -co --exclude-standard -- "${p:-.}" | grep -E '[.]js$')
+  [ ${#js[@]} != 0 ] || return 0
+  mapfile -t tests < <(git ls-files -co --exclude-standard .claude/scripts/__tests__ | grep -E '[.]test[.](mjs|js|ts|tsx)$')
+  for t in "${tests[@]}"; do
+    [ -f "$t" ] || continue
+    while IFS= read -r n; do
+      [ -z "${js[${n##*/}]:-}" ] || { echo "$t"; break; }
+    done < <(grep -E "import[(]|from +['\"]|require[(]" -- "$t" | grep -oE "['\"][^'\"]*[.]js['\"]" | tr -d "'\"")
+  done
 }
 boardtests() {
   local f=$1 d=.claude/scripts/__tests__ b re e='([^A-Za-z0-9_]|$)'
@@ -1640,6 +1662,10 @@ for f; do
   [ -z "$co" ] || continue
   # A page: the tests that name its path (doctests), whatever else selects.
   [ -n "$NOTEXT" ] || case $f in *.md) doctests "$f" ;; esac
+  # A package.json, added, changed or deleted: the Board tests that load a module under its folder (pkgtests), whatever
+  # else selects, handed to the loop too (DOCALSO): no map or link gives them.
+  [ -n "$NOTEXT" ] || case $f in package.json|*/package.json)
+    while read -r t; do [ -z "$t" ] || { run[$t]=1; DOCALSO+=$t$'\n'; }; done < <(pkgtests "$f") ;; esac
   if [ "$f" = "$MAP" ]; then
     # The map's own tests (MAPTESTS), and the case files whose naming changed: each one an area lists now that it did
     # not list at HEAD, and each one of an area whose files changed (in the map now, else at HEAD). "all", or a map either side

@@ -19,7 +19,7 @@ R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
 printf '%s\n' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; echo 'echo one' > "$R/conveyor/x.sh"
-(cd "$ROOT" && git ls-files -z "$D" .claude/dashboard/panels .claude/dashboard/app.css .claude/dashboard/app.js | tar -cf - --null -T -) | tar -xf - -C "$R" || { echo "not ok - the Board files could not be copied"; exit 1; }
+(cd "$ROOT" && git ls-files -z "$D" .claude/dashboard/panels .claude/dashboard/app.css .claude/dashboard/app.js .claude/dashboard/belt3d-scene.js | tar -cf - --null -T -) | tar -xf - -C "$R" || { echo "not ok - the Board files could not be copied"; exit 1; }
 # This checkout's links of the page's stylesheet, app.js and guide (.conveyor/test-links.json), so the links of the
 # other files changed below do not add to their lists.
 jq '{".claude/dashboard/app.css": .[".claude/dashboard/app.css"], ".claude/dashboard/app.js": .[".claude/dashboard/app.js"], "docs/board.md": .["docs/board.md"],
@@ -109,6 +109,21 @@ got=$(listed "$D/dashboard-view.selfheals.test.mjs" "import assert from 'node:as
 import assert from 'node:assert/strict';")
 has "$got" dashboard-local.test.sh && grep -qxF "comment-only change: $D/dashboard-view.selfheals.test.mjs, its linked tests alone" "$T/out" \
   || no "a comment line added to dashboard-view.selfheals.test.mjs alone does not list dashboard-local.test.sh, which scans its comments: $(tr '\n' ' ' <<<"$got") $(cat "$T/out")"
+
+# pkgtests. Bug it catches: a change that added .claude/dashboard/package.json with {"type":"commonjs"} listed no
+# test, so the failed import of belt3d-scene.js in dashboard-view.belt3d-scene.test.mjs went unseen. The list mode
+# hands the loop that file too (CONVEYOR_TEST_ALSO): the loop's map and links name none for a package.json, and its
+# passes on record from before `TESTRUN reads` name none. A test that reads the page's scripts into jsdom loads none
+# of them through node's loader, so it is not listed for that.
+pj=.claude/dashboard/package.json
+echo '{"type":"commonjs"}' > "$R/$pj" && git -C "$R" add -- "$pj" || no "$pj could not be staged"
+(cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_ALSO=$T/also bash .conveyor/test-changed.sh) > "$T/out" 2>&1 \
+  || no "the listing of an added $pj failed: $(tail -5 "$T/out")"
+git -C "$R" rm -q -f -- "$pj"
+got=$(cat "$T/list" 2>/dev/null)
+has "$got" dashboard-view.belt3d-scene.test.mjs && grep -qxF "$D/dashboard-view.belt3d-scene.test.mjs" "$T/also" \
+  || no "an added $pj with {\"type\":\"commonjs\"}: the list ($(tr '\n' ' ' <<<"$got")) or the file of CONVEYOR_TEST_ALSO ($(paste -sd ' ' "$T/also" 2>&1)) does not name dashboard-view.belt3d-scene.test.mjs"
+! has "$got" dashboard-view.cards-needs.test.mjs || no "an added $pj listed dashboard-view.cards-needs.test.mjs, which loads no page script through node"
 
 # Card 1798: the lines on record. The engine's state folder (a stub conveyor.sh names it) holds a pass of two tests
 # that draw Landed, and of zz-new the lines it ran of panels/landed.js: line 1 alone. A line added at the panel's end
