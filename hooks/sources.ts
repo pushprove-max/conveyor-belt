@@ -120,8 +120,11 @@ export type Landed = Card & Times & Priced & { closed: boolean; at: number | nul
 // while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say.
 export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
-// is at (start, setup, checkout, run, results, done), given: a devbox's lease went back}), else null.
+// is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
+// "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
+// failed) once it ended; both '' in a record from an older engine.
 export type Suite = { repo: string; kind: string; version: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
+  coverage: string; suiteResult: string
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's push (the snapshot's health): running, the push in progress (pushing: stale when its process is gone and
@@ -374,6 +377,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
+        coverage: one(x.coverage), suiteResult: one(x.suiteResult),
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
@@ -1313,16 +1317,52 @@ const declinedTodayText =(s: State, snap: Snap): string => {
 }
 
 // A whole-suite run (a release's suite, the full test): while it runs, a line with its kind, short commit and time running, and, when there are counts to show, a second
-// line with the cases done and failures so far (none while a box is before or after its tests; the second line holds a rerun's progress while a release reruns failed cases); once it ended, one line with its result for SUITE_SHOWN_MS, then nothing.
+// line with the cases done and failures so far (none while a box is before or after its tests; the second line holds a rerun's progress while a release reruns failed cases); while a release's coverage map is made after its suite, its result, that step and its counts; once it ended, one line with its result (a box whose suite ran: its counts under it) for SUITE_SHOWN_MS, then nothing.
 export const SUITE_SHOWN_MS = 10 * 60 * 1000
 // A suite on another machine gives minutes and seconds, as the box's steps are short, and names the machine after the commit.
 const BOX_STEP: Record<string, string> = { start: 'starting the box', setup: 'setting up', checkout: 'checking out', results: 'bringing back results' }
 const mSec = (s: number) => { const n = Math.max(0, Math.floor(s)); return `${Math.floor(n / 60)}m ${n % 60}s` }
+// The suite ended (passed or failed) and its run makes the coverage map (coverage: "running", lib/relcov.sh): its
+// result, else '' (the record's suiteResult, as its state is refused once the map ends when its status could not be
+// posted; a record without it, its state), as the Board's Release panel reads it (panels/release.js).
+const mappingOf = (x: Suite): string => {
+  const said = x.suiteResult === 'passed' || x.suiteResult === 'failed' ? x.suiteResult : x.state
+  return x.coverage === 'running' && (said === 'passed' || said === 'failed') ? said : ''
+}
+// <first> then each part after " · ", wrapped at the width and never cut, each part in its own style: a wrapped line
+// starts with two spaces, and a part wider than such a line is broken at its spaces. A <first> of two spaces alone is
+// the lead of a line that has no part yet.
+const flowSegs = (first: Seg[], parts: Seg[], w: number): Line[] => {
+  const out: Line[] = []
+  let cur = first
+  const wide = (l: Seg[]) => cols(l.map(x => x.t).join(''))
+  const add = (p: Seg, join: string) => {
+    const bare = cur.length === 1 && cur[0]?.t === '  '
+    const next = bare ? [...cur, p] : [...cur, { t: join, d: true }, p]
+    if (!bare && wide(next) > w) { out.push(cur); cur = [{ t: '  ', d: true }, p] } else cur = next
+  }
+  for (const p of parts) {
+    if (cols(`  ${p.t}`) <= w) add(p, ' · ')
+    else p.t.split(' ').forEach((t, i) => add({ ...p, t }, i ? ' ' : ' · '))
+  }
+  out.push(cur)
+  return out.map(l => fitWidth(l, w))
+}
+// The suite's cases done (when the record has them) and its failures, as one part each.
+const countsOf = (x: Suite): Seg[] => [...(x.done === null ? [] : [{ t: `${count(x.done, 'case')} done`, d: true }]), { t: count(x.failed ?? 0, 'failure'), c: C.bad }]
 export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.suites ?? [])
-  .filter(x => x.ended === null || s.now - x.ended < SUITE_SHOWN_MS)
+  .filter(x => x.ended === null || mappingOf(x) || s.now - x.ended < SUITE_SHOWN_MS)
   .flatMap((x): Line[] => {
     const m = x.machine
     const what = `${x.repo ? `${x.repo} ` : ''}${x.kind === 'release' ? `release ${x.version}` : x.kind}${x.sha ? ` · ${x.sha.slice(0, 7)}` : ''}${m ? ` · on ${m.name}` : ''}`
+    // While the coverage map is made, the suite's result and the step under way, not "running" or an end; its counts
+    // and failures under it, whatever step a box is at (map, results or done: the record keeps the suite's counts).
+    // Both wrap at the pane's width: a long machine name leaves no room for them on one line.
+    const mapping = mappingOf(x)
+    if (mapping) {
+      return [...flowSegs([{ t: what, c: C.work, b: true }], [{ t: mapping, d: true }, { t: 'making the coverage map', d: true }], w),
+        ...flowSegs([{ t: '  ', d: true }], countsOf(x), w)]
+    }
     // A box's steps before and after its tests have no counts to show: the record holds 0 until the tests run.
     const counting = !m || x.ended !== null || m.step === 'run'
     const failed = counting && (x.failed || (m && x.ended === null && x.done !== null)) ? [{ t: ` · ${count(x.failed ?? 0, 'failure')}`, c: C.bad }] : []
@@ -1352,8 +1392,11 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
     const good = x.state === 'passed' || x.state === 'released'
     const took = m && x.since !== null ? ` ${mSec((x.ended - x.since) / 1000)}` : ''
     const ago = m ? `${Math.max(1, Math.floor((s.now - x.ended) / 60000))} min` : fmtSec((s.now - x.ended) / 1000)
-    return [[{ t: what, c: good ? C.ok : C.bad, b: true }, { t: ` · ${x.state || 'ended'}${took}${m ? ' · ' : ' '}${ago} ago`, d: true }, ...failed,
-      ...(m?.given ? [{ t: ' · box given back', d: true }] : [])]]
+    // A box whose suite ran (the record has its suiteResult and counts) keeps its cases done and failures after the
+    // coverage map, at the steps that follow (results, done), on a line under the end, wrapped at the pane's width.
+    const kept = !!m && (x.suiteResult === 'passed' || x.suiteResult === 'failed') && x.done !== null
+    return [[{ t: what, c: good ? C.ok : C.bad, b: true }, { t: ` · ${x.state || 'ended'}${took}${m ? ' · ' : ' '}${ago} ago`, d: true }, ...(kept ? [] : failed),
+      ...(m?.given ? [{ t: ' · box given back', d: true }] : [])], ...(kept ? flowSegs([{ t: '  ', d: true }], countsOf(x), w) : [])]
   })
 
 const noteLine = (s: State): Line => [{ t: s.note, c: C.you }]

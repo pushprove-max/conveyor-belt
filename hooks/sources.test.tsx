@@ -189,6 +189,63 @@ test('an ended run shows its result for a short time, then goes away', () => {
   expect(tableText(board({ suites: [ended] }), 80).split('\n')[3]).toBe('full test · a1b2c3d · failed 3m ago · 2 failures')
   expect(tableText(board({ suites: [{ ...ended, ended: ago(11) }] }), 80)).not.toMatch(/full test/)
 })
+// Bug (#1707): while a release's run made the coverage map after its suite (coverage: "running"), /units showed
+// "passed 3m ago" with no failure count, as if the run were over, and dropped the line after 10 minutes while the map
+// still ran; a box's run at step map or done lost its counts.
+const MAPPING = { ...SUITE, ended: ago(3), state: 'passed', suiteResult: 'passed', coverage: 'running' }
+test('a release that makes the coverage map shows the suite\'s result, that step and its counts and failures', () => {
+  const lines = (suite: object) => tableText(board({ suites: [{ ...MAPPING, ...suite }] }), 80).split('\n').slice(3, 5).map(l => l.trimEnd())
+  expect(lines({})).toEqual(['release 1.2.0 · a1b2c3d · passed · making the coverage map', '  140 cases done · 2 failures'])
+  // A suite with no failures still says so; a map that runs past the 10 minutes an end is shown stays.
+  expect(lines({ failed: 0, ended: ago(30) })).toEqual(['release 1.2.0 · a1b2c3d · passed · making the coverage map', '  140 cases done · 0 failures'])
+  // Refused for its status post (the end's state kept as endState, or the state once refused): the suite's result.
+  expect(lines({ state: 'refused' })[0]).toBe('release 1.2.0 · a1b2c3d · passed · making the coverage map')
+  // A record with no suiteResult goes by its state; one whose end is not written yet is still the map.
+  expect(lines({ suiteResult: undefined, ended: null })[0]).toBe('release 1.2.0 · a1b2c3d · passed · making the coverage map')
+  // No counts in the record (missing): the failure count alone.
+  expect(lines({ done: null, failed: null })[1]).toBe('  0 failures')
+  // Beside a full test under way, each keeps its own lines.
+  const two = tableText(board({ suites: [MAPPING, { ...SUITE, kind: 'full test', version: '' }] }), 80).split('\n').slice(3, 7).map(l => l.trimEnd())
+  expect(two).toEqual(['release 1.2.0 · a1b2c3d · passed · making the coverage map', '  140 cases done · 2 failures', 'full test · a1b2c3d · running 12m', '  140 cases done · 2 failures'])
+})
+test('a release on a box that makes the coverage map keeps its counts and failures at each step after the tests', () => {
+  for (const step of ['map', 'results', 'done']) {
+    const out = tableText(board({ suites: [{ ...MAPPING, machine: { ...BOX, step }, done: 1204, failed: 3 }] }), 100).split('\n').slice(3, 5).map(l => l.trimEnd())
+    expect([step, ...out]).toEqual([step, 'release 1.2.0 · a1b2c3d · on Devbox XL · passed · making the coverage map', '  1204 cases done · 3 failures'])
+  }
+})
+// Bug: relcov() (lib/relcov.sh) takes the coverage mark off before the box's last steps (results, done) are written,
+// so a passed box run then showed its end with no case count and no "0 failures". This is the record the engine
+// writes then: no coverage, the suite's suiteResult and counts kept.
+test('a release box whose coverage map ended keeps its counts and failures at the steps after it', () => {
+  const after = { ...MAPPING, coverage: undefined, done: 1204, failed: 0, since: agoSec(530 + 120), ended: agoSec(120) }
+  for (const step of ['map', 'results', 'done']) {
+    const out = tableText(board({ suites: [{ ...after, machine: { ...BOX, step } }] }), 100).split('\n').slice(3, 5).map(l => l.trimEnd())
+    expect([step, ...out]).toEqual([step, `release 1.2.0 · a1b2c3d · on Devbox XL · passed 8m 50s · 2 min ago${step === 'done' ? ' · box given back' : ''}`, '  1204 cases done · 0 failures'])
+  }
+  // A record with no suiteResult (an older engine) or no counts keeps its one line.
+  expect(tableText(board({ suites: [{ ...after, suiteResult: undefined, machine: { ...BOX, step: 'done' } }] }), 100).split('\n')[4]?.trim() ?? '').not.toMatch(/cases done/)
+  expect(tableText(board({ suites: [{ ...after, done: null, machine: { ...BOX, step: 'done' } }] }), 100).split('\n')[4]?.trim() ?? '').not.toMatch(/failure/)
+})
+// Bug: the pane cut the coverage map lines at its width: on a 56-column pane with a box named 'Namespace Devbox 4x8',
+// the result, the step and the failures were cut off, and at 24 columns the counts too.
+test('a release that makes the coverage map wraps its result, step and counts in a narrow pane, never cut', () => {
+  const suites = [{ ...MAPPING, machine: { ...BOX, name: 'Namespace Devbox 4x8', step: 'map' }, done: 1204, failed: 0 }]
+  const at = (w: number) => paneModel(board({ suites }), w, 0).map(plain).map(l => l.trimEnd())
+  const p56 = at(56)
+  const i = p56.indexOf('release 1.2.0 · a1b2c3d · on Namespace Devbox 4x8')
+  expect(p56.slice(i, i + 3)).toEqual(['release 1.2.0 · a1b2c3d · on Namespace Devbox 4x8', '  passed · making the coverage map', '  1204 cases done · 0 failures'])
+  const p24 = at(24)
+  const j = p24.indexOf('  passed · making the')
+  expect(p24.slice(j, j + 4)).toEqual(['  passed · making the', '  coverage map', '  1204 cases done', '  0 failures'])
+})
+test('a release record without the coverage map step shows as before', () => {
+  // No coverage mark: the end; a mark on a record whose state is not a result (stopped, still running): not the map.
+  expect(tableText(board({ suites: [{ ...MAPPING, coverage: undefined }] }), 80).split('\n')[3]).toBe('release 1.2.0 · a1b2c3d · passed 3m ago · 2 failures')
+  expect(tableText(board({ suites: [{ ...MAPPING, coverage: undefined, ended: ago(11) }] }), 80)).not.toMatch(/release/)
+  expect(tableText(board({ suites: [{ ...MAPPING, suiteResult: undefined, state: 'running', ended: null }] }), 80).split('\n')[3]).toBe('release 1.2.0 · a1b2c3d · running 12m')
+  expect(tableText(board({ suites: [{ ...MAPPING, suiteResult: undefined, state: 'stopped' }] }), 80).split('\n')[3]).toBe('release 1.2.0 · a1b2c3d · stopped 3m ago · 2 failures')
+})
 
 // Bug (#1271): a release's suite on a Devbox showed as a run on this machine, so the owner could not tell that the belt
 // was not slowed, or that a box was still leased. The line names the machine after the commit, with the box's step.
