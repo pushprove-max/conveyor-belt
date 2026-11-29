@@ -43,6 +43,18 @@ t_healspackline() { linecase lib/a.sh; }
 # Bug (review of issue 1922): the map's sources alone were read as the files it names, so a shared source (an area of
 # tests all, which mapread() lists in shared, not in sources) had its lines cut by leave order as before.
 t_healspackshared() { linecase lib/shared.sh; }
+# Bug (review of issue 1922): no case had a cluster of more than HEALSBATCHMAX, so a cut of an oversized cluster by
+# leave order passed. Here lib/a.sh holds one run of 12 entries at lines 10 to 120, each 10 lines from the one before,
+# and the higher the line the sooner it leaves. A cut by line order puts lines 10 to 100 on one card and 110 and 120 on
+# another; a cut by leave order put lines 120 to 30 on one card and 20 and 10 on the other.
+t_healspackbigcut() {
+  local out
+  packlist 'range(1; 13) | {id: "h-b\(. * 10)", time: "2026-11-\(13 - . | if . < 10 then "0\(.)" else "\(.)" end)T00:00:00Z", finding: "[P2] lib/a.sh:\(. * 10) a late poll"}'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of lib/a.sh:10 to :120 failed: $out"
+  [ "$(batchof h-b10)" != none ] && [ "$(batchof h-b10)" = "$(batchof h-b100)" ] && [ "$(batchof h-b110)" != none ] \
+    && [ "$(batchof h-b110)" = "$(batchof h-b120)" ] && [ "$(batchof h-b100)" != "$(batchof h-b110)" ] \
+    || fail "heals batch of one run of lib/a.sh:10 to :120, line 120 leaving first, did not cut it by line into lines 10 to 100 and lines 110 and 120: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+}
 
 # Bug (issue 1922): a finding in a source file and one in its mapped test file went to their own groups, so when 9
 # entries of other files leave the list between them, the source file's entry went to the second card and its test
