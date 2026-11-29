@@ -4,7 +4,7 @@
 # Engine cases: the lean settings (lib/lean.sh): setup --lean-settings yes writing Claude Code's three settings and
 # Serena's web dashboard off, each with a backup, and doctor's line; a key the user set kept; --lean-settings no
 # taking away only what still holds Conveyor's value, in the files it wrote (a link pointed elsewhere since not
-# followed again); a settings file that is not JSON left as it is. An engine
+# followed again); a record an older engine wrote refused while it names a key written; a settings file that is not JSON left as it is. An engine
 # update writing again only the keys never written is install.test.sh's t_leaninstall.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -101,29 +101,71 @@ t_leanlink() {
   [ "$(readlink "$CLAUDE_CONFIG_DIR/settings.json")" = "$d/b.json" ] && [ "$(readlink "$SERENA_HOME/serena_config.yml")" = "$d/b.yml" ] \
     || fail "leanset no replaced the user's links: $(ls -l "$CLAUDE_CONFIG_DIR" "$SERENA_HOME")"
 }
-# Bug (follow-up of #1825): a record an older version wrote names the Claude file by its link and Serena's by none.
-# An engine update with every key already written saved no record, so the undo after the user pointed the links at
-# other files still followed them and took the user's own values there. The update (leansettings, as install() runs
-# it) must save the record with the files the links lead to then, writing no key.
+# Bug (follow-up of #1825): the older engine's record names each file by its link's own name, and the update that
+# installs this engine runs the older engine's lean.sh, which keeps that record. After the user pointed the links at
+# other files, the new engine's update saved the new targets as the files Conveyor wrote, and the undo took the
+# user's own skillListingMaxDescChars 400 and turned the user's dashboard line on there. With such a record the file
+# Conveyor wrote is not known: the update and the undo change no file and no record, and say so.
 t_leanold() {
-  local d=$T/$CASE/dots r
+  local d=$T/$CASE/dots r f
   leanhome; mkdir -p "$d" "$SERENA_HOME" "$XDG_DATA_HOME/conveyor" || fail "the case's folders were not made"
   r=$XDG_DATA_HOME/conveyor/lean-settings.json
   echo '{"theme": "dark", "skillListingMaxDescChars": 400}' > "$d/a.json"; echo 'web_dashboard: false' > "$d/a.yml"
-  ln -s "$d/a.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -s "$d/a.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not made"
-  jq -n --arg c "$CLAUDE_CONFIG_DIR/settings.json" '{answer: "yes", added: ["skillListingMaxDescChars", "serena:web_dashboard"], claude: $c, at: "2026-11-27T00:00:00Z"}' > "$r"
-  # The two other Claude keys are the user's, set to other values, so the update has no key to write.
-  jq '.env = {"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "true", "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "1"}' "$d/a.json" > "$d/t" && mv "$d/t" "$d/a.json"
-  leanrun leansettings
-  [ "$RC" = 0 ] && [ "$(jq -c '[.answer, .added, .claude, .serena]' "$r")" = "$(jq -nc --arg c "$d/a.json" --arg s "$d/a.yml" '["yes", ["serena:web_dashboard", "skillListingMaxDescChars"], $c, $s]')" ] \
-    && ! compgen -G "$d/*.bak" >/dev/null \
-    || fail "leansettings, on an older record naming the link and no Serena file, did not save the files the links lead to, or wrote a key (exit $RC): $(cat "$r"); $(ls "$d"); $(cat "$T/$CASE/lean.out")"
   echo '{"skillListingMaxDescChars": 400}' > "$d/b.json"; echo 'web_dashboard: false' > "$d/b.yml"
-  ln -sfn "$d/b.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -sfn "$d/b.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not pointed at the other files"
+  ln -s "$d/b.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -s "$d/b.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not made"
+  # The record as the older engine's leanput wrote it while the links led to a.json and a.yml: the links' own names, no v.
+  jq -n --arg c "$CLAUDE_CONFIG_DIR/settings.json" --arg s "$SERENA_HOME/serena_config.yml" \
+    '{answer: "yes", added: ["serena:web_dashboard", "skillListingMaxDescChars"], claude: $c, serena: $s, at: "2026-11-27T00:00:00Z"}' > "$r"
+  cp "$r" "$T/$CASE/rec"; for f in a.json a.yml b.json b.yml; do cp "$d/$f" "$T/$CASE/was.$f"; done
+  leanrun leansettings
+  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && grep -qF "the lean settings' record $r names the claude file as an older engine wrote it ($CLAUDE_CONFIG_DIR/settings.json)" "$T/$CASE/lean.out" \
+    || fail "leansettings, on an older record naming links that now lead to the user's files, saved those files as Conveyor's or did not name the record (exit $RC): $(cat "$r"); $(cat "$T/$CASE/lean.out")"
   leanrun leanset no
-  [ "$RC" = 0 ] && [ "$(jq -c . "$d/b.json")" = '{"skillListingMaxDescChars":400}' ] && [ "$(cat "$d/b.yml")" = 'web_dashboard: false' ] \
-    && [ "$(jq -c 'has("skillListingMaxDescChars")' "$d/a.json")" = false ] && [ "$(cat "$d/a.yml")" = 'web_dashboard: true' ] \
-    || fail "leanset no, after an update of an older record and the links pointed elsewhere, did not undo the files Conveyor wrote alone (exit $RC): $(cat "$d/a.json" "$d/a.yml" "$d/b.json" "$d/b.yml"); $(cat "$T/$CASE/lean.out")"
+  # The way out it names keeps the user's later edits (copying a whole backup back would drop them) and changes only
+  # what the record's added names (a dashboard the user turned off, never in added, stays off).
+  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && grep -qF "the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names (for serena:web_dashboard, set web_dashboard back to true) and keep your other changes, then remove $r" "$T/$CASE/lean.out" \
+    || fail "leanset no, on an older record naming links, did not refuse with the record unchanged (exit $RC): $(cat "$r"); $(cat "$T/$CASE/lean.out")"
+  for f in a.json a.yml b.json b.yml; do cmp -s "$d/$f" "$T/$CASE/was.$f" || fail "the update or the undo on an older record naming links changed $d/$f: $(cat "$d/$f"); $(cat "$T/$CASE/lean.out")"; done
+  ! compgen -G "$d/*.bak" >/dev/null || fail "the update or the undo on an older record naming links backed up a file: $(ls "$d")"
+}
+# Bug (follow-up of #1825): the update of the engine before this one saved an older record again with the files the
+# links led to then, with no link in their names and no v. When the user had pointed the links at their own files
+# before that update (or replaced a link with a regular file), those names are the user's files, and the undo took
+# the user's skillListingMaxDescChars 400 and turned the user's dashboard on. A name with no link in it does not show
+# that Conveyor wrote that file: the update and the undo change no file and no record.
+t_leanoldtarget() {
+  local r c s
+  leanhome; mkdir -p "$SERENA_HOME" "$XDG_DATA_HOME/conveyor" || fail "the case's folders were not made"
+  r=$XDG_DATA_HOME/conveyor/lean-settings.json; c=$(cd "$CLAUDE_CONFIG_DIR" && pwd -P)/settings.json; s=$(cd "$SERENA_HOME" && pwd -P)/serena_config.yml
+  # The user's own files, holding the user's own copies of Conveyor's values.
+  echo '{"skillListingMaxDescChars": 400}' > "$c"; echo 'web_dashboard: false' > "$s"
+  jq -n --arg c "$c" --arg s "$s" '{answer: "yes", added: ["serena:web_dashboard", "skillListingMaxDescChars"], claude: $c, serena: $s, at: "2026-11-28T00:00:00Z"}' > "$r"
+  cp "$r" "$T/$CASE/rec"
+  leanrun leansettings
+  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && grep -qF "names the claude file as an older engine wrote it ($c)" "$T/$CASE/lean.out" \
+    || fail "leansettings, on an older record naming files with no link, took them as Conveyor's or did not name the record (exit $RC): $(cat "$r"); $(cat "$T/$CASE/lean.out")"
+  leanrun leanset no
+  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && [ "$(jq -c . "$c")" = '{"skillListingMaxDescChars":400}' ] && [ "$(cat "$s")" = 'web_dashboard: false' ] \
+    && ! compgen -G "$c.conveyor-*.bak" >/dev/null \
+    || fail "leanset no, on an older record naming files with no link, changed the user's files or the record (exit $RC): $(cat "$c" "$s" "$r"); $(cat "$T/$CASE/lean.out")"
+}
+# Bug (follow-up of #1825): an older record that names no Serena file, with Serena's key in its added, was read as the
+# Serena file the environment names now, which can be another one. The undo refuses and changes nothing, and doctor
+# says it cannot read that file.
+t_leanoldnone() {
+  local r c
+  leanhome; mkdir -p "$SERENA_HOME" "$XDG_DATA_HOME/conveyor" || fail "the case's folders were not made"
+  r=$XDG_DATA_HOME/conveyor/lean-settings.json; c=$(cd "$CLAUDE_CONFIG_DIR" && pwd -P)/settings.json
+  echo '{"skillListingMaxDescChars": 400}' > "$c"; echo 'web_dashboard: false' > "$SERENA_HOME/serena_config.yml"
+  # Only Serena's key is recorded, so the Claude file is the one the environment names and the refusal is Serena's.
+  jq -n --arg c "$c" '{answer: "yes", added: ["serena:web_dashboard"], claude: $c, at: "2026-11-27T00:00:00Z"}' > "$r"; cp "$r" "$T/$CASE/rec"
+  leanrun leanset no
+  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && [ "$(jq -c . "$c")" = '{"skillListingMaxDescChars":400}' ] && [ "$(cat "$SERENA_HOME/serena_config.yml")" = 'web_dashboard: false' ] \
+    && grep -qF "names the serena file as an older engine wrote it (no file)" "$T/$CASE/lean.out" \
+    || fail "leanset no, on an older record naming no Serena file, changed a file or the record, or did not say why (exit $RC): $(cat "$c" "$SERENA_HOME/serena_config.yml" "$r"); $(cat "$T/$CASE/lean.out")"
+  leanrun leandoctor
+  grep -qF "; Serena config: not read, the record $r names it as an older engine wrote it" "$T/$CASE/lean.out" \
+    || fail "leandoctor, on an older record naming no Serena file, did not say it could not read Serena's config: $(cat "$T/$CASE/lean.out")"
 }
 # Bug (#1825): a settings file that is not JSON cannot be merged into: it is left as it is, with no backup, the line
 # names it, and no key of it is recorded as written (an update tries again once the file is fixed). The file holds
