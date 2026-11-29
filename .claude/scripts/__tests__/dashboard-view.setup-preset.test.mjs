@@ -53,6 +53,22 @@ test('Setup preset: Keep this value on Lanes, as the lane warning says, keeps th
   assert.doesNotMatch(box(w).querySelector('[aria-current="step"]').textContent, /Limits/, `Next on Limits after Keep this value on Lanes (${input}) moves on`);
 });
 
+// Bug it catches: with a preset (which holds no lanes) the Lanes row was drawn for the preset's cap 2, so a drop on
+// Card 1 sent two lanes while Cards at once stayed at 3, and the engine dropped Card 3's Test fixes, with no Undo.
+test('Setup preset: a drop on Lanes sends every lane of the Cards at once in force, not of a preset\'s', async () => {
+  const w = await setupAt({ cap: 3, lanes: [[], [], ['test']] }, [CAREFUL], 'careful', /Limits/);
+  const input = 'cap 3, lanes [[],[],["test"]], Careful picked, GitHub issues dropped on Card 1';
+  assert.ok(act(box(w), 'lane-3'), `Lanes (${input}) shows Card 3`);
+  act(box(w), 'lanes-kind-issue').click();
+  const drop = new w.Event('drop', { bubbles: true, cancelable: true });
+  drop.dataTransfer = { getData: () => 'issue' };
+  act(box(w), 'lane-1').dispatchEvent(drop);
+  await settle(); await settle();
+  const sends = w.posts.splice(0).map((p) => p.body);
+  assert.deepEqual(sends.filter((p) => p.action === 'cap' || p.action === 'lanes').map((p) => [p.action, p.args]),
+    [['lanes', [JSON.stringify([['issue'], [], ['test']])]]], `Lanes (${input}) sends all three lanes and no cap: ${JSON.stringify(sends)}`);
+});
+
 // Bug it catches: a preset's Pack's setting of Test before a push was sent as the pack's value now (push-check on), so
 // the record held a fixed on and a later change to the pack's push.check did not take effect.
 test('Setup preset: Next on Landing and push sends push-check default for a preset\'s Pack\'s setting', async () => {

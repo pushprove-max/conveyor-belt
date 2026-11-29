@@ -521,7 +521,9 @@
     // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
-    const cap = keys.includes('lanes') && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes ? lanes[2] : c) : null;
+    // A copied Cards at once with no copied lanes (a preset's) is not drawn in: a click there keeps Cards at once at
+    // its value now (onbLead), so lanes drawn for the copied count would send a list that drops the cards past it.
+    const cap = lanes && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes[2]) : null;
     let rows, real;
     S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
     try {
