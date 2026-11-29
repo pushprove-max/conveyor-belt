@@ -42,6 +42,7 @@
   const opened = new Set(); // repos whose changes list is open, kept through a redraw
   const asking = new Map(); // repo -> {v, args, what}: a press that waits for the suite's mode, kept through a redraw
   const choice = new Map(); // repo -> 'local': This machine chosen in the question over the rule's, kept through a redraw
+  const drawnFrom = new Map(); // repo -> [record, suites] drawn last: the version field, kept through a refresh, draws them
   const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 12) : '');
   const list = (x) => (Array.isArray(x) ? x : []);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -431,7 +432,14 @@
       li.append(t);
       return li;
     };
-    box.append(ul, ctx.more(`changes:${rec.repo}`, all, (cs) => ul.replaceChildren(...cs.map(line)), PAGE));
+    // A change is keyed by its issue and title (a second one the same by its place after it). The fold is drawn in
+    // place (ctx.patch), but its Show more box is put in anew at each draw: its buttons page this draw's changes, into
+    // the list on the page (the box's list) once the box is there.
+    const seen = new Map(), keyed = all.map((c) => { const k = `${c.issue || ''}|${c.title}`, n = seen.get(k) || 0; seen.set(k, n + 1); return { c, k: n ? `${k}#${n}` : k }; });
+    let more = null;
+    const into = () => (more && more.isConnected && more.previousElementSibling && more.previousElementSibling.matches('ul') ? more.previousElementSibling : ul);
+    more = ctx.more(`changes:${rec.repo}`, keyed, (cs) => ctx.list(into(), cs, (x) => x.k, (x) => line(x.c)), PAGE);
+    box.append(ul, more);
     if (n > all.length) box.append(h('p', 'board-from', `${n - all.length} older ${n - all.length === 1 ? 'change is' : 'changes are'} not listed here.`));
     return box;
   }
@@ -439,6 +447,8 @@
   function record(rec, ctx, suitesAll) {
     const h = ctx.h, m = rec.release, card = h('li', 'row release-record');
     card.dataset.project = String(rec.repo || '');
+    card.dataset.key = `release:${card.dataset.project}`;
+    drawnFrom.set(rec.repo, [rec, suitesAll]);
     const suites = list(suitesAll), run = suites.find((x) => x && x.kind === 'release') || null;
     const full = suites.find((x) => x && x.kind === 'full test' && x.ended === null) || null;
     const green = greenOf(suites, m.head);
@@ -630,11 +640,13 @@
     rel.type = 'button'; rel.dataset.act = 'release'; rel.disabled = !!waits;
     rel.title = waits ? `Release ${v} waits: ${waits}.` : `${suiteSaid}, then make the tag v${v} and the GitHub release.`;
     // A version typed is drawn at once: its notes step, chip and button are of that version, never of the one before.
+    // The field is kept through a refresh (ctx.patch): it draws the record the panel drew last, in the row on the page.
     input.addEventListener('input', () => {
-      const at = input.selectionStart;
+      const at = input.selectionStart, [r, su] = drawnFrom.get(rec.repo) || [rec, suitesAll], row = input.closest('.release-record');
       typed.set(rec.repo, input.value);
-      const fresh = record(rec, ctx, suitesAll), field = fresh.querySelector('[data-field="version"]');
-      card.replaceWith(fresh);
+      const fresh = record(r, ctx, su), field = fresh.querySelector('[data-field="version"]');
+      if (!row) return;
+      row.replaceWith(fresh);
       field.focus({ preventScroll: true });
       if (at !== null) field.setSelectionRange(at, at);
     });
@@ -691,7 +703,9 @@
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');
       ul.append(...releasing(d).map((r) => record(r, ctx, r.suites)));
-      el.replaceChildren(ul);
+      // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
+      // otherwise comes anew (its press acts on this draw), with the focus it had.
+      ctx.patch(el, [ul]);
     },
   });
 })();

@@ -266,11 +266,13 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   out.open = true;
   out.querySelector('ol.output-rows').scrollTop = 120;
   panel(w, 'health').querySelector('details.checks-fine').open = true;
-  const before = dd(w, 'Last push');
+  const before = dd(w, 'Last push'), renders = panel(w, 'health').dataset.renders;
   const part = clone(data.panels.health);
   part.data.stream.writtenAt = iso(T0 + 10000);
   es.emit('panel', { id: 'health', part, updatedAt: iso(T0 + 10000) });
-  assert.notEqual(dd(w, 'Last push'), before, 'the panel was drawn again');
+  assert.notEqual(panel(w, 'health').dataset.renders, renders, 'the panel was drawn again');
+  // Drawn in place (#1940): the row is the node it was.
+  assert.equal(dd(w, 'Last push'), before, 'the row of the push is the node it was');
   assert.ok(dd(w, 'Last push').querySelector(':scope > details.output').open, "the push's output stays open");
   await Promise.resolve();
   assert.equal(dd(w, 'Last push').querySelector(':scope > details.output'), out, 'the same output keeps the same box');

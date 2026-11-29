@@ -32,7 +32,7 @@ function replayEfforts(j, model) {
 function replayBox(r, ctx) {
   const h = ctx.h, box = h('div', 'replay'), x = r.last, s = REPLAY.get(r.repo) || {};
   REPLAY.set(r.repo, s);
-  box.dataset.repo = r.repo;
+  box.dataset.repo = r.repo; box.dataset.key = `replay:${r.repo}`;
   const head = h('h3', 'group-title');
   head.append(h('span', null, 'Judge replay '), ctx.tag(r.repo));
   box.append(head);
@@ -153,8 +153,10 @@ window.DASH_APP.panel({
           .filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
         out.push(h('p', 'warn-note', `${c.unpricedSteps} ${c.unpricedSteps === 1 ? 'step has' : 'steps have'} no price, and the figures above do not include ${c.unpricedSteps === 1 ? 'it' : 'them'}${left.length ? ` (${left.join(', ')})` : ''}:`));
         const ul = h('ul', 'rows compact');
+        ul.dataset.key = 'unpriced';
         c.unpriced.forEach((x) => {
           const li = h('li', 'row'), head = h('div', 'row-main');
+          li.dataset.key = `${x.repo}/${x.card}/${x.step}/${x.time}`;
           head.append(ctx.tag(x.repo), ctx.issueLink(x), h('span', 'title', `${x.step} at ${ctx.when(x.time)}`), h('span', 'unknown', unpricedWhy(x.why)));
           li.append(head);
           ul.append(li);
@@ -177,13 +179,15 @@ window.DASH_APP.panel({
           // A restarted card is one row: its dollars are every run's.
           if (typeof x.runs === 'number' && x.runs > 1) head.append(h('span', null, `${x.runs} runs`));
           head.append(h('span', 'num', `${ctx.money(x.todayUsd, x.todayEstimate > 0)} today`), h('span', 'num', `${ctx.money(x.weekUsd, x.weekEstimate > 0)} in 7 days`));
-          li.replaceChildren(head);
+          // In place (#1940, ctx.patch): the row's head, title and link stay the nodes they are, with the new text.
+          ctx.patch(li, [head]);
         };
         // The costliest in the 7 days first; one not priced last. Sorted by project, the costliest first in each project.
         const usd = (x) => (typeof x.weekUsd === 'number' && Number.isFinite(x.weekUsd) ? x.weekUsd : -Infinity);
         const apart = ctx.sorted();
         const byCost = c.perCard.slice().sort((a, b) => (apart && a.repo !== b.repo ? (a.repo < b.repo ? -1 : 1) : usd(b) - usd(a)));
-        out.push(h('h3', 'group-title', 'Per card, last 7 days'), ul, ctx.more('per-card', byCost, (xs) => ctx.list(ul, xs, (x) => `${x.repo}/${x.card}`, () => h('li', 'row'), fill)));
+        out.push(h('h3', 'group-title', 'Per card, last 7 days'), ul, ctx.more('per-card', byCost, (xs) => ctx.list(ul, xs, (x) => `${x.repo}/${x.card}`, () => h('li', 'row'), fill),
+          undefined, el.querySelector(':scope > .show-more[data-list="cost:per-card"]')));
       }
       // The rule Pick settings: one row a group and builder choice, of every card it picked. The spend is every step of
       // those cards and of the earlier blocked, stopped and retried cards of their issues, over the cards that landed; one step with no price makes it unknown.
@@ -195,7 +199,8 @@ window.DASH_APP.panel({
         const share = (n, of) => (of > 0 ? `${Math.round((n / of) * 100)}%` : 'none landed');
         c.picks.forEach((x) => {
           const tr = h('tr');
-          tr.dataset.group = x.group;
+          // Keyed by its project, group and builder: the panel is drawn in place (ctx.patch), each row the node it is.
+          tr.dataset.group = x.group; tr.dataset.key = `pick:${x.repo}|${x.group}|${x.model}|${x.effort || ''}`;
           const spend = x.usd === null ? 'unknown: a step has no price' : x.landed > 0 ? ctx.money(x.usd / x.landed, x.estimate > 0) : 'none landed';
           [x.repo, x.group, `${ctx.modelName(x.model)}${x.effort ? ` ${x.effort}` : ''}`, String(x.cards), spend, share(x.firstTry, x.landed),
             x.landed > 0 ? (x.reviews / x.landed).toFixed(2) : 'none landed', String(x.open)].forEach((v) => tr.append(h('td', null, v)));
@@ -212,12 +217,12 @@ window.DASH_APP.panel({
         const ul = h('ul', 'trials');
         dropped.forEach((x) => {
           const li = h('li', 'row', `${x.repo}: no more trials in ${x.group}. Two trial cards on ${ctx.modelName(x.model)}${x.effort ? ` ${x.effort}` : ''} were blocked (${x.cards.join(', ')}), so cards in this group build on the default builder.`);
-          li.dataset.dropped = x.group;
+          li.dataset.dropped = x.group; li.dataset.key = `dropped:${x.repo}|${x.group}`;
           ul.append(li);
         });
         flagged.forEach((x) => {
           const li = h('li', 'row', `${x.repo} #${x.issue}: this trial card changes pipeline files that its issue does not name: ${x.files.join(', ')}. Its review and judge use the project's settings, unless you set them for the issue.`);
-          li.dataset.flagged = x.card;
+          li.dataset.flagged = x.card; li.dataset.key = `flagged:${x.repo}|${x.card}`;
           ul.append(li);
         });
         out.push(h('h3', 'group-title', 'Settings by card group: trials'), ul);
@@ -230,8 +235,8 @@ window.DASH_APP.panel({
         h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money), h('span', null, ' this limit week.'));
       out.push(p);
     } else out.push(ctx.unread('The Board could not read the cost of every session on this machine. It reads it again in about a minute.', d.sessionsError));
-    // The per-card list stays in the panel while what is around it is drawn again, so a row in it keeps its focus.
-    Array.from(el.childNodes).forEach((n) => { if (!out.includes(n)) n.remove(); });
-    out.forEach((n, i) => { if (el.children[i] !== n) el.insertBefore(n, el.children[i] || null); });
+    // The per-card list and its Show more box stay in the panel, and what is around them is drawn in place (#1940,
+    // ctx.patch): a row keeps its node and its focus, a figure its node unless it counts to a new value.
+    ctx.patch(el, out);
   },
 });

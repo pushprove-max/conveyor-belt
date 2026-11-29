@@ -57,6 +57,7 @@
     li.append(head);
     li.dataset.lane = name;
     li.dataset.repo = repo;
+    li.dataset.key = `${repo}:${name}`;
     if (!l.present) {
       head.append(ctx.chip('No worktree', 'quiet'));
       li.append(h('p', 'row-meta', `No ${name} worktree on the machine the dashboard runs on.`));
@@ -84,10 +85,9 @@
           status(r.fast, head, li, ctx);
           const l = r.fast, open = typeof l.ahead === 'number' && l.ahead > 0;
           if (open) li.append(...[].concat(landing(l, ctx, d.cardsError)));
-          // The rows are drawn anew: the lane's output drawn before stays open for the same card.
-          const was = Array.from(el.querySelectorAll('li[data-lane="Fast lane"] > details.output')).find((x) => x.parentElement.dataset.repo === repo);
-          // Its repository (the landing's repoUrl): the review's file paths link to their lines in it.
-          const out = open && l.landing && l.landing.state === 'blocked' ? ctx.output(l.landing.tail, l.landing.card, null, was, l.landing.repoUrl) : null;
+          // Its repository (the landing's repoUrl): the review's file paths link to their lines in it. The lane's output
+          // drawn before stays the box it is (ctx.patch) while its text is the same, and open when it changed.
+          const out = open && l.landing && l.landing.state === 'blocked' ? ctx.output(l.landing.tail, l.landing.card, null, null, l.landing.repoUrl) : null;
           if (out) li.append(out);
         }));
         if (r.research) ul.append(lane('Research lane', of, repo, r.research, ctx, (li, head) => status(r.research, head, li, ctx)));
@@ -95,12 +95,13 @@
           // A project whose record names no lane: not an error, and the command that makes one.
           const li = h('li', 'row'), head = h('div', 'row-main');
           head.append(h('span', 'title', `Lanes${of}`), ctx.chip('No lanes set up', 'quiet'));
-          li.dataset.repo = repo;
+          li.dataset.repo = repo; li.dataset.key = `${repo}:none`;
           li.append(head, h('p', 'row-meta', `Run ${MAKE} in its checkout to make its Fast lane.`));
           ul.append(li);
         }
       }
-      el.replaceChildren(ul);
+      // Drawn in place (#1940): each lane's row (by project and lane) stays the node it is, with its new text.
+      ctx.patch(el, [ul]);
     },
   });
 }());

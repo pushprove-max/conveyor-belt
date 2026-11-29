@@ -34,15 +34,18 @@ window.DASH_APP.panel({
     // that comes again draws nothing).
     let snapOldAt = Infinity;
     // A row: its label, its chip and what it says; next is what to do when it is failing (a row that is fine says none).
-    // A row's output ({ tail } in its detail) is drawn here, given the row's "Show output" of the draw before (known by
-    // its label), so that one keeps its place: the same node with the same output, else its scroll (ctx.output).
-    const olds = new Map(Array.from(el.querySelectorAll('dd > details.output'), (o) => [o.parentElement.previousElementSibling?.dataset.check, o]));
+    // A row's output ({ tail } in its detail) is drawn here (ctx.output); the panel is drawn in place (ctx.patch), so
+    // the row's "Show output" of the draw before stays the box it is while its output is the same, and stays open when
+    // its output changed. A row is keyed by its label (the second row of one label by its place after it).
+    const keys = new Map();
     const check = (label, chip, ...detail) => {
-      const dd = h('dd');
-      const shown = detail.flat().map((x) => (x && Object.prototype.hasOwnProperty.call(x, 'tail') ? ctx.output(x.tail, null, x.label || null, olds.get(label)) : x));
+      const dd = h('dd'), n = keys.get(label) || 0, key = n ? `${label}#${n}` : label;
+      keys.set(label, n + 1);
+      const shown = detail.flat().map((x) => (x && Object.prototype.hasOwnProperty.call(x, 'tail') ? ctx.output(x.tail, null, x.label || null, null) : x));
       dd.append(chip, ...shown.filter(Boolean).map((x) => (typeof x === 'string' ? h('span', 'detail', x) : x)));
       const dt = h('dt', null, label);
       dt.dataset.check = label;
+      dt.dataset.key = `dt:${key}`; dd.dataset.key = `dd:${key}`;
       const row = { dt, dd, next: null };
       rows.push(row);
       return row;
@@ -171,7 +174,12 @@ window.DASH_APP.panel({
         if (cases.length) {
           const det = h('details', 'output'), list = h('ul', 'output-findings flaky-list');
           // A case is "<file>: <case>", or the file alone when the run named no case (conveyor/lib/testrun.sh notpassed).
-          list.append(...cases.map((f) => item(r.repoUrl, f.case, /^(.+?): /.exec(f.case)?.[1] ?? f.case, `${f.count} ${f.count === 1 ? 'time' : 'times'}`, f)));
+          // Each keyed by its case: the panel is drawn in place (ctx.patch), each case's row the node it is.
+          list.append(...cases.map((f) => {
+            const li = item(r.repoUrl, f.case, /^(.+?): /.exec(f.case)?.[1] ?? f.case, `${f.count} ${f.count === 1 ? 'time' : 'times'}`, f);
+            li.dataset.key = `flaky:${f.case}`;
+            return li;
+          }));
           det.append(h('summary', null, 'Show output'), list);
           check(`Flaky tests${of}`, ctx.chip(`${cases.length} case${cases.length === 1 ? '' : 's'}`, 'warn'),
             `${cases.length === 1 ? '1 case' : `${cases.length} cases`} failed and then passed in the last 7 days`, det).next =
@@ -402,22 +410,23 @@ window.DASH_APP.panel({
       });
       return dl;
     };
-    // What the owner opened stays open through a redraw (the live feed draws the panel again with each change): "checks fine",
-    // and each row's "Show output", known by its row's label.
-    const was = el.querySelector(':scope > details.checks-fine');
-    const opened = new Set(Array.from(el.querySelectorAll('dd > details.output[open]'), (o) => o.parentElement.previousElementSibling?.dataset.check));
-    rows.forEach((row) => { const o = row.dd.querySelector(':scope > details.output'); if (o && opened.has(row.dt.dataset.check)) o.open = true; });
+    // Drawn in place (#1940, ctx.patch): each row (its label and its line) stays the node it is, with its new text, and
+    // what the owner opened stays open through a refresh: "checks fine", each row's "Show output" and Work now. A row
+    // that turns failing or fine moves between the list and the fold.
+    const keyed = (n, key) => { n.dataset.key = key; return n; };
     const out = [];
-    if (failing.length) out.push(list(failing));
-    if (pane) out.push(pane);
+    if (failing.length) out.push(keyed(list(failing), 'failing'));
+    if (pane) out.push(keyed(pane, 'pane'));
     if (fine.length) {
       const det = h('details', 'checks-fine');
       det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), list(fine));
-      det.open = Boolean(was && was.open);
-      out.push(det);
+      out.push(keyed(det, 'fine'));
     }
-    out.push(healthWorkView(ctx));
-    el.replaceChildren(...out);
+    out.push(keyed(healthWorkView(ctx), 'work'));
+    ctx.patch(el, out);
+    // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
+    const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
+    if (live && live !== data.dd) live.stream = data.dd.stream;
     if (Number.isFinite(snapOldAt)) el.dataset.snapOldAt = String(snapOldAt);
     else delete el.dataset.snapOldAt;
   },
@@ -485,10 +494,13 @@ function timesButton(repo, ctx) {
 const PLUGIN_DISMISSED = new Set();
 const PLUGIN_FAILED = new Map();
 const PLUGIN_PREVIEW = new Map();
+const PLUGIN_PREVIEW_IDS = { n: 0, next() { this.n += 1; return this.n; } };
 const PLUGIN_FILED = [];
 function pluginPreview(n, k, ctx) {
   const h = ctx.h, p = PLUGIN_PREVIEW.get(k);
   const box = h('div', 'plugin-preview');
+  // A preview opened again is another box (its buttons file and cancel that preview): the panel is drawn in place.
+  box.dataset.key = `preview:${p.id}`;
   const doc = p.title.ownerDocument, on = [p.title, p.body].find((x) => x === doc.activeElement);
   const caret = on ? [on.selectionStart, on.selectionEnd] : null;
   const send = h('button', 'btn', p.busy ? 'Filing…' : 'File the issue');
@@ -534,6 +546,7 @@ function pluginPane(bugs, ctx) {
   const pane = h('section', 'plugin-problems'), ul = h('ul', 'rows');
   notes.forEach((n) => {
     const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta'), k = key(n);
+    li.dataset.key = k;
     head.append(h('span', 'title', n.text));
     meta.append(h('span', null, n.at ? ctx.when(n.at) : 'time not noted'), h('span', null, n.card && n.card !== '-' ? `card ${n.card}` : 'no card'));
     const off = h('button', 'btn btn-quiet', 'Dismiss');
@@ -561,7 +574,7 @@ function pluginPane(bugs, ctx) {
           if (got && typeof got.title === 'string' && typeof got.body === 'string' && typeof got.repo === 'string') {
             const title = h('input', 'plugin-title'), body = h('textarea', 'plugin-body');
             title.type = 'text'; title.value = got.title; body.rows = 8; body.value = got.body;
-            PLUGIN_PREVIEW.set(k, { title, body, repo: got.repo, busy: false, error: null });
+            PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null });
           } else PLUGIN_FAILED.set(k, `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`);
           ctx.redraw();
         });
@@ -611,7 +624,8 @@ function healthWorkView(ctx) {
   const pct = (n) => `${Number(n) || 0}% of a core`;
   const procs = (list) => {
     const ul = h('ul', 'work-procs');
-    (Array.isArray(list) ? list : []).forEach((x) => ul.append(h('li', null, `${pct(x.cpu)}  ${x.pid}  ${String(x.command || '')}`)));
+    // Each keyed by its process id: the panel is drawn in place (ctx.patch), each process's line the node it is.
+    (Array.isArray(list) ? list : []).forEach((x) => { const li = h('li', null, `${pct(x.cpu)}  ${x.pid}  ${String(x.command || '')}`); li.dataset.key = `pid:${x.pid}`; ul.append(li); });
     return ul;
   };
   if (w.busy) det.append(h('p', 'work-state', 'Reading what keeps the machine busy…'));

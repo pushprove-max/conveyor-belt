@@ -49,6 +49,38 @@ test('setText, setAttr and toggle change a node only when the value differs', ()
   }
 });
 
+// The panels of #1940 are drawn in place by ctx.patch (patch in parts/app-parts.js). Bugs it
+// catches: a kept button acted on the draw it was made in (a Release or a Stop on a run that changed since); a figure
+// that counts to its new value counted on a copy off the page, so the page kept its old value; a refresh while the
+// owner typed took the field and its text away, or armed Delete lost its arming; the button the owner was on was put
+// in anew and the focus fell off it.
+test('patch keeps a row and its parts, puts in a control and a counting figure anew, and keeps the field in use and an armed button', () => {
+  const w = boot(), { patch } = setters(w), d = w.document, box = d.createElement('ul');
+  d.body.append(box);
+  const el = (tag, cls, text) => { const n = d.createElement(tag); n.className = cls; n.textContent = text; return n; };
+  const draw = (title, counts) => {
+    const li = el('li', 'row', ''), num = el('span', 'num', '3');
+    li.dataset.key = 'card:1';
+    num.tweening = counts;
+    li.append(el('span', 'title', title), el('button', 'btn', 'Go'), el('input', 'field', ''), el('button', 'btn btn-quiet', 'Delete'), num);
+    return [li];
+  };
+  patch(box, draw('One', false));
+  const row = box.firstElementChild, [title, go, field, del, num] = row.children;
+  field.focus(); field.value = 'typed'; field.dispatchEvent(new w.Event('input', { bubbles: true })); del.dataset.armed = '';
+  patch(box, draw('Two', true));
+  const now = Array.from(row.children);
+  assert.equal(box.firstElementChild, row, 'the row is the node it was');
+  assert.ok(now[0] === title && title.textContent === 'Two', `the title is the node it was, with its new text: ${row.outerHTML}`);
+  assert.ok(now[1] !== go && now[1].textContent === 'Go', 'a button comes anew: its handler acts on this draw');
+  assert.ok(now[2] === field && field.value === 'typed' && d.activeElement === field, 'the field in use stays, with its text and the focus');
+  assert.equal(now[3], del, 'a button its first click armed stays: its second click acts');
+  assert.notEqual(now[4], num, 'a figure that counts to its new value is put in: it counts on its own node');
+  now[1].focus();
+  patch(box, draw('Three', false));
+  assert.ok(row.children[1] !== now[1] && d.activeElement === row.children[1], 'the button the owner was on comes anew with the focus');
+});
+
 // A panel on the guard's list: its tab and boot options, its rows (key -> row node) and each row's title node in the
 // body, and how its part changes. rename: the same rows, each title with RENAMED after it. churn: one row leaves
 // (gone: the keys of its rows) and one comes (came); churned: a kept row's part and the new text the churn gives it.
@@ -304,6 +336,87 @@ const PANELS = [
     },
     churned: (body) => [[body.querySelector('.sh-area[data-area="area:board"] .sh-area-n'), '3']],
     gone: ['row:sample:h3', 'area:area:engine/merge', 'doc:sample:d2'], came: ['row:sample:h9', 'row:sample:h10', 'area:area:engine/review', 'doc:sample:d3'] },
+  // #1940, part 6: Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, and Projects and Foremen,
+  // each drawn in place by ctx.patch (parts/app-parts.js); the Benchmarks tab in dashboard-view.bench-inplace.test.mjs.
+  // Bug it catches for each: each 15 s refresh drew the panel anew, so it flashed, an open fold closed (checks fine,
+  // Show output, a card's timeline, a release's changes) and the focus left the row the owner was on.
+  // Health: a row is a check's label and its line (dt and dd), by its label. The label is the key: the line is renamed.
+  { id: 'health', opts: {},
+    rows: (body) => byKey(body.querySelectorAll('dl.checks > dt, dl.checks > dd'), (n) => n.dataset.key),
+    title: () => null,
+    untitled: () => true,
+    kept: (body) => [body.querySelector(':scope > details.checks-fine'), body.querySelector(':scope > details.work-now')],
+    rename: (d) => { const x = d.panels.health.data; x.limit.codex.usedPct = 30; x.host.error = 'slow answer'; },
+    renamed: (body) => [[body.querySelector('dd[data-key="dd:Codex limit"] > .chip'), '30% used'], [body.querySelector('dd[data-key="dd:buildhost"] > .detail'), 'slow answer']],
+    parts: (row) => [row.querySelector(':scope > .chip')].filter(Boolean),
+    churn: (d) => { const x = d.panels.health.data; delete x.limit.codex; x.records[0].quarantined = [{ line: 4, field: 'step', time: d.updatedAt }]; },
+    gone: ['dt:Codex limit', 'dd:Codex limit'], came: ['dt:Records set aside', 'dd:Records set aside'] },
+  // Lanes: a row a lane, by its project and lane; its title is the lane's name, so its lines are renamed.
+  { id: 'lanes', opts: {},
+    rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
+    title: () => null,
+    untitled: () => true,
+    rename: (d) => { const r = d.panels.lanes.data.records[0]; r.fast.dirty = 3; r.research.run.topic += RENAMED; },
+    renamed: (body) => [[body.querySelector('li[data-key="sample:Fast lane"] > p.reason'), '3 files changed, not committed'],
+      [body.querySelector('li[data-key="sample:Research lane"] > p.reason'), /^Working: Compare OCR vendors \(renamed\), last activity /]],
+    parts: (row) => [row.querySelector(':scope > .row-main > .title')],
+    churn: (d) => { const rs = d.panels.lanes.data.records; rs[0].research = null; rs.push({ repo: 'widgetshop', fast: { present: false }, research: null }); },
+    gone: ['sample:Research lane'], came: ['widgetshop:Fast lane'] },
+  // Cost: a row a card of the last 7 days, by project and card (its Show more box kept with it).
+  { id: 'cost', opts: {},
+    rows: (body) => byKey(body.querySelectorAll(':scope > ul.per-card > li'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > .row-main > .title'),
+    rename: (d) => { const c = d.panels.cost.data; c.cards.perCard.forEach((x) => { x.title += RENAMED; }); c.sessions.todayComplete = false; },
+    renamed: (body) => [[Array.from(body.querySelectorAll(':scope > p.foot')).pop(), /today \(the Board did not read every request\)/]],
+    parts: (row) => [row.querySelector(':scope > .row-main'), row.querySelector(':scope > .row-main > .issue')],
+    churn: (d) => { const cs = d.panels.cost.data.cards.perCard; cs.push(newCard(cs[0], 'c8-80', 80)); cs.shift(); },
+    gone: ['sample/c3-63'], came: ['sample/c8-80'] },
+  // Landed today: a row a card, by project and card.
+  { id: 'landed', opts: {},
+    rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > .row-main > .title'),
+    rename: (d) => d.panels.landed.data.cards.forEach((c) => { c.title += RENAMED; }),
+    parts: (row) => [row.querySelector(':scope > .row-main'), row.querySelector(':scope > .row-main > .issue')],
+    churn: (d) => { const cs = d.panels.landed.data.cards; cs.push(newCard(cs[0], 'c9-90', 90)); cs.splice(1, 1); },
+    gone: ['sample/c6-8'], came: ['sample/c9-90'] },
+  // Release: a row a project (its title is the project, its key), and a row a change in its fold, by issue and title.
+  { id: 'release', opts: {},
+    rows: (body) => byKey(body.querySelectorAll('li.release-record, li.release-change'), (n) => (n.matches('.release-record') ? n.dataset.key : `change:${n.dataset.key}`)),
+    title: () => null,
+    untitled: () => true,
+    rename: (d) => { d.panels.release.data.records[0].release.count = 5; },
+    renamed: (body) => [[body.querySelector('[data-figure="count"]'), '5 changes since'], [body.querySelector('details.release-changes > summary'), 'Show 5 changes']],
+    parts: (row) => [row.querySelector(':scope > .row-main > .title'), row.querySelector(':scope > details.release-changes'), row.querySelector(':scope > .release-change-title')].filter(Boolean),
+    churn: (d) => { const m = d.panels.release.data.records[0].release; m.commits = [m.commits[0], { sha: 'c'.repeat(40), subject: 'feat: New thing (#14)' }]; },
+    gone: ['change:|A fix'], came: ['change:14|New thing'] },
+  // Declined findings: a row a line, by project and id; its title is the finding.
+  { id: 'declined', opts: {},
+    base: (d) => { const ls = d.panels.declined.data.lines; ls.push(Object.assign(clone(ls[0]), { id: 'd2', finding: '[P2] c.txt:3 a second one' })); },
+    rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > .row-main > .declined-finding'),
+    rename: (d) => d.panels.declined.data.lines.forEach((x) => { x.finding += RENAMED; }),
+    parts: (row) => [row.querySelector(':scope > .row-main'), row.querySelector(':scope > .row-main > .issue')],
+    churn: (d) => { const ls = d.panels.declined.data.lines; ls.push(Object.assign(clone(ls[1]), { id: 'd3' })); ls.shift(); },
+    gone: ['sample:d0123456789ab'], came: ['sample:d3'] },
+  // Metrics: a row a recent card, by project and card; its title is in its fold's summary, which stays open.
+  { id: 'metrics', opts: {},
+    rows: (body) => byKey(body.querySelectorAll(':scope > ul.recent-cards > li'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > details > summary > .title'),
+    rename: (d) => d.panels.metrics.data.cards.forEach((c) => { c.title += RENAMED; }),
+    parts: (row) => [row.querySelector(':scope > details.card-detail'), row.querySelector(':scope > details > summary')],
+    churn: (d) => { const cs = d.panels.metrics.data.cards; cs.push(newCard(cs[0], 'c9-90', 90)); cs.splice(1, 1); },
+    gone: ['sample/c0-9'], came: ['sample/c9-90'] },
+  // Projects and Foremen: a project's section and a Foreman's row, by project; a project's reason is its title.
+  { id: 'machine', opts: { tab: 'rules' },
+    base: (d) => { d.panels.machine.data.projects[0].reason = 'paused to look at a fault'; },
+    rows: (body) => byKey(body.querySelectorAll('.projects > li, .foremen > li'), (n) => n.dataset.key),
+    title: (row) => (row.matches('.project') ? row.querySelector(':scope > .reason') : null),
+    untitled: (row) => row.matches('.foreman'),
+    rename: (d) => { const m = d.panels.machine.data; m.projects[0].reason += RENAMED; m.foremen[0].waiting = ['Conveyor: sample: blocked: #14']; },
+    renamed: (body) => [[body.querySelector('.foreman-waiting > li'), 'Conveyor: sample: blocked: #14']],
+    parts: (row) => [row.querySelector(':scope > .project-head, :scope > .row-main')],
+    churn: (d) => { const m = d.panels.machine.data; m.repos.push('widgetshop'); m.projects.push(Object.assign(clone(m.projects[0]), { repo: 'widgetshop' })); m.foremen = []; },
+    gone: ['foreman:sample'], came: ['project:widgetshop'] },
 ];
 
 // Each call of replaceChildren from now on on a node on the page: the node it was called on. A node the draw is still
