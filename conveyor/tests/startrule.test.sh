@@ -276,6 +276,55 @@ t_startoutpicked() {
   fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }
+# #5 (opened outside by n5, released): its text becomes the last of <edits> (a JSON list of [login, text], oldest
+# first, the first as n5 opened it), with that edit history (the gh stub's edits), of [<total>] versions.
+edits5() { # <edits> [<total>]
+  jq -c --argjson e "$1" --argjson n "${2:-null}" 'map(if .number == 5 then .body = $e[-1][1] | .editTotal = $n
+    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1]}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+}
+# The card's issue (cardissueof(), as cardopen() gives it to visplan() and lintyes()) of #5, released and then edited
+# as <edits> (edits5()), is the released text 'body of 5' and then <the lines> it should count.
+yes5() { # <edits> <the lines, as a JSON string> <what the edits are> [<total>] [<commands before>]
+  edits5 "$1" "${4:-}"; fx_in "${5:-} cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
+  [ "$RC" = 0 ] && [ "$(jq -c --argjson l "$2" '.body == "body of 5" + $l' "$STUB/brief")" = true ] \
+    || fail "cardissueof c1-5 5 (exit $RC) after $3 (edits $1) did not give the released text 'body of 5' with the lines $2: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
+}
+# The owner's yes after the release of #5. Bugs: the kept body replaced the owner's approval lines, so the card stopped
+# again for the same yes at every retry (the two same lines, CRLF as GitHub's editor saves); an approval line the
+# outside author n5 wrote counted as the owner's yes, alone or under the Board's; the owner's yes on the Board (as m,
+# the account gh is signed in as) after n5 changed the text was lost, as the released text came back without it; a
+# history that cannot be read whole, or gh failing, counted a line.
+t_startoutyes() {
+  local o y='"\n\nVisible change approved: o, 2026-01-03 (Board user o)"'
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
+  o='[["n5","body of 5"],["o","body of 5\r\n\r\nVisible change approved: yes\r\nVisible change approved: yes"]]'
+  yes5 "$o" '"\n\nVisible change approved: yes\nVisible change approved: yes"' "the owner o added the same line twice"
+  yes5 '[["n5","body of 5"],["n5","new text"],["m","new text\n\nVisible change approved: o, 2026-01-03 (Board user o)"]]' "$y" "n5 changed the text, then the Board's yes"
+  yes5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"]]' '""' "n5 added an approval line"
+  yes5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"],["m","body of 5\nVisible change approved: n5\n\nVisible change approved: o, 2026-01-03 (Board user o)"]]' \
+    "$y" "n5 added an approval line, then the Board's yes"
+  yes5 "$o" '""' "the owner's lines, in a history of 101 versions GitHub gives 2 of" 101
+  yes5 "$o" '""' "the owner's lines, with gh api graphql failing" '' 'gh() { [ "$2" != graphql ] || return 1; command gh "$@"; };'
+  grep -q 'could not be read (gh api graphql); none is counted' "$T/$CASE/run.out" || fail "gh failing was not said: $(cat "$T/$CASE/run.out")"
+}
+# approved() (lib/issues.sh) at the loop's turn: #5's card stopped for the owner's yes, keeping the released text. A
+# line n5 adds to #5 does not give the card back; the Board's yes then does. Bug: approved() counted the open list's
+# text, so n5's own line gave the card back at every turn, each new card stopping for the same yes.
+t_startoutretry() {
+  local o
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
+  o=$(jq -r .owner.name "$R/.conveyor/project.json"); mkdir -p "$ST/kept/c1-5" && echo '{"body":"body of 5"}' > "$ST/kept/c1-5/c1-5.body" || fail "the kept body"
+  landed 5 | jq -c --arg o "$o" '(.card = "c1-5" | .step = "picked"), (.card = "c1-5" | .step = "blocked" | .result = "blocked" | .kept = "kept/c1-5"
+    | .reason = "visible to customers or staff: needs \($o)'\''s yes: the new button")' >> "$ST/cards.jsonl"
+  edits5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"]]'
+  fx_in 'retry() { echo "$1" >> "$T/$CASE/retries"; }; approved "$(cat "$STUB/issues.json")"'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/retries" ] || fail "approved (exit $RC) gave #5 back for the approval line its author n5 added: $(cat "$T/$CASE/retries" 2>&1); $(cat "$T/$CASE/run.out")"
+  edits5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"],["m","body of 5\nVisible change approved: n5\n\nVisible change approved: o"]]'
+  fx_in 'retry() { echo "$1" >> "$T/$CASE/retries"; }; approved "$(cat "$STUB/issues.json")"'
+  [ "$(cat "$T/$CASE/retries" 2>/dev/null)" = 5 ] || fail "approved (exit $RC) did not give #5 back after the Board's yes: $(cat "$T/$CASE/run.out")"
+}
 # The same-file check (overlap()) and the pick after it, as turnpick() (lib/run.sh) calls them with the same issues and
 # record: #4's card is on the belt; #5 (P0, opened by n5, released) was changed by n9 since, and #6 (P1) changes the
 # same file as #4's card (the judgement says so of #6 alone). The check judges #6, the issue the pick takes once it
