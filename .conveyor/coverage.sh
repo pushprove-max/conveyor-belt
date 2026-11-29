@@ -26,7 +26,8 @@
 # A function a log names belongs to the traced file whose path ends most like the one bash read it from (a case runs a
 # copy of the engine from a scratch folder), or to each that defines it when bash names no file (an exported
 # function) or names a file that holds no definition of it (a case that loads the function's body with eval: bash
-# names the case file), and only to a file that defines it.
+# names the case file; in the engine runner's keeper, which gives each case its functions through a descriptor, bash
+# names /dev/fd/<n>, read as the case's own file), and only to a file that defines it.
 # The map is one fact a line, sorted (issue 1593: one row a function, each test file and unit named once by its
 # number, about a twentieth of the size of a row for each function and unit). Its numbers are this map's own, so two
 # maps do not merge by union; a release writes it whole.
@@ -244,8 +245,12 @@ wait
 # Each unit's functions, named by the traced file they belong to: <file><TAB><function><TAB><test><TAB><case>. Only
 # the facts go to $TR/runs; a failed unit's lines go to this run's output (issue 1593: they were written to the map).
 bad=0; n=0; : > "$TR/runs"; : > "$TR/lines"
+# Each engine case's file (the last of them that defines it, as the runner sources them in this order).
+declare -A CASEF=()
+while IFS=: read -r f l; do l=${l#t_}; CASEF[${l%%()*}]=$f; done < <(grep -H '^t_[a-z0-9]*() {' conveyor/tests/*.test.sh 2>/dev/null)
 while IFS=$'\t' read -r t c; do
-  n=$((n + 1))
+  n=$((n + 1)); cf=
+  [ "$t" != conveyor/conveyor.test.sh ] || [ -z "$c" ] || cf=${CASEF[$c]-}
   if [ "$(cat "$TR/$n.rc" 2>/dev/null)" != 0 ]; then
     bad=1; echo "coverage.sh: $t${c:+ $c} failed (exit $(cat "$TR/$n.rc" 2>/dev/null)); what it ran is kept. Its last lines:"
     tail -n 15 "$TR/$n.out" | sed 's/^/  /'
@@ -253,8 +258,8 @@ while IFS=$'\t' read -r t c; do
   ! grep -qxF -- "$t" "$TR/whole" || c=
   # The case through ENVIRON: a check's text may hold a backslash, which awk -v would read as an escape. Each line it
   # ran goes to $TR/lines too (LF), for the line rows (issue 1830).
-  LF=$TR/lines T=$t C=$c awk -F'\t' '
-    BEGIN { t = ENVIRON["T"]; c = ENVIRON["C"] }
+  LF=$TR/lines T=$t C=$c CF=$cf awk -F'\t' '
+    BEGIN { t = ENVIRON["T"]; c = ENVIRON["C"]; cf = ENVIRON["CF"] }
     function score(a, b, x, y, i, j, k) {
       i = split(a, x, "/"); j = split(b, y, "/"); k = 0
       while (i > 0 && j > 0 && x[i] == y[j]) { k++; i--; j-- }
@@ -262,12 +267,18 @@ while IFS=$'\t' read -r t c; do
     }
     # evald(f, n): bash read n from f, a file that holds no definition of n in its own text: a case loaded the traced
     # body with eval (`eval "$(sed -n "/^n() {/,/^}/p" ...)"`). Not a file that defines a stub of that name, nor one
-    # that cannot be read.
-    function evald(f, n, l, x) {
+    # that cannot be read. A descriptor (/dev/fd/<n>, /proc/<pid>/fd/<n>) cannot be read again: the engine runner'\''s
+    # keeper (conveyor/tests/lib.sh) gives each case its functions so, and bash names it for each of them. It is read
+    # as the case'\''s own file (cf), or for another unit as its test file. In the case'\''s file, the other cases'\'' bodies
+    # are left out, as a stub one of them defines is not in this case.
+    function evald(f, n, l, x, o) {
+      if (f ~ /^\/(dev|proc\/(self|[0-9]+))\/fd\/[0-9]+$/) f = cf != "" ? cf : t
       if (!(f in rd)) {
-        rd[f] = 0
+        rd[f] = 0; o = 0
         while ((getline l < f) > 0) {
           rd[f] = 1
+          if (f == cf && o) { if (l ~ /^}/) o = 0; continue }
+          if (f == cf && match(l, /^t_[a-z0-9]+\(\) \{/) && substr(l, 3, RLENGTH - 6) != c) { o = l !~ /}[ \t]*$/; continue }
           while (match(l, /(^|[;{(&|])[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)/)) {
             x = substr(l, RSTART, RLENGTH); sub(/^[;{(&| \t]*/, "", x); sub(/[ \t]*\(\)$/, "", x); def[f, x] = 1
             l = substr(l, RSTART + RLENGTH)

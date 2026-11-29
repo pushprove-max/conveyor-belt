@@ -41,13 +41,17 @@ t_evl() {
   ( eval "$(sed -n '/^fthree() {/,/^}/p' conveyor/lib/f.sh)"; fone() { :; }; fthree && fone )
 }
 EOF
-# The runner calls p_tools, as conveyor/tests/lib.sh does: on macOS it puts Homebrew's folders on PATH (below).
+# The runner calls p_tools, as conveyor/tests/lib.sh does: on macOS it puts Homebrew's folders on PATH (below). It runs
+# each case as lib.sh's keeper does: in a bash that reads every function from a descriptor (`declare -f`), so bash
+# names /dev/fd/<n> as the file of each function the case calls in that bash.
 cat > "$R/conveyor/conveyor.test.sh" <<'EOF'
 cd "$(dirname "$0")/.." || exit 1
 . conveyor/lib/portable.sh && p_tools || exit 1
 . conveyor/lib/f.sh
 for f in conveyor/tests/*.test.sh; do . "$f"; done
-for c in ${CONVEYOR_SHELL_TEST_CASE//,/ }; do "t_$c" || exit 1; done
+for c in ${CONVEYOR_SHELL_TEST_CASE//,/ }; do
+  exec {s}< <(declare -f); bash -c '. "/dev/fd/$1"; eval "exec $1<&-"; "t_$2"' _ "$s" "$c" || exit 1; exec {s}<&-
+done
 EOF
 printf 'dpa() {\n  echo a\n}\ndpb() {\n  echo b\n}\n"$@"\n' > "$R/.claude/scripts/dashboard.sh"
 cat > "$R/.claude/scripts/__tests__/dashboard.test.sh" <<'EOF'
@@ -111,7 +115,9 @@ notfacts() {
   && ok "coverage.sh traces the scratch checkout, names the failed case and writes the map" || no "coverage.sh exit $rc: $(cat "$T/out")"
 [ -z "$(notfacts "$M")" ] && ok "the map holds no line of a failed unit's output, and no absolute path" || no "rows not facts: $(notfacts "$M")"
 
-# D1: each function with only its own case, a case running a copy in a bash of its own included.
+# D1: each function with only its own case, a case running a copy in a bash of its own included. Bug it catches too:
+# t_one calls fone in the runner's keeper bash, where bash names /dev/fd/<n>, which cannot be read again; fone was
+# dropped from the map, or read as a stub as t_evl, another case of a.test.sh, defines one.
 [ "$(runs conveyor/lib/f.sh fone)" = conveyor/conveyor.test.sh:one ] && [ "$(runs conveyor/lib/f.sh ftwo)" = conveyor/conveyor.test.sh:two ] \
   && ok "the map lists each engine function with only the case that ran it" \
   || no "fone: '$(runs conveyor/lib/f.sh fone)', ftwo: '$(runs conveyor/lib/f.sh ftwo)': $(cat "$M")"
@@ -124,7 +130,9 @@ notfacts() {
   || no "fbare, run by t_one and by t_two under env -i: '$(runs conveyor/lib/f.sh fbare)'"
 # Bug: a case that loads a function's body with eval (`eval "$(sed -n '/^f() {/,/^}/p' ...)"`, as revive.test.sh's
 # cardgone) was missing from its row, as bash names the case file for it, so a change to the function skipped that case.
-# A stub the case file defines itself (fone) is still not the traced function.
+# A stub the case file defines itself (fone) is still not the traced function. Bug it catches too: in the runner's
+# keeper bash names /dev/fd/<n> for the body, so fthree was missing (as bugproof.test.sh's bugnoresultnested was from
+# the noresult row).
 [ "$(runs conveyor/lib/f.sh fthree)" = conveyor/conveyor.test.sh:evl ] \
   && ok "the map lists a function a case loads with eval with that case, and not a function the case stubs" \
   || no "fthree: '$(runs conveyor/lib/f.sh fthree)', fone: '$(runs conveyor/lib/f.sh fone)'"
