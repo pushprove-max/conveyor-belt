@@ -11,6 +11,7 @@
     output, parse, pathsIn, reviewList, proofAt, repoOf, since, tip, took, verdictSaid, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
+  const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
@@ -430,10 +431,11 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The line of bar b in "Show the time of every step": its label, its lane on the time axis and what its steps say. at: the track (t),
-  // the card, the timeline drawn before (mine), the steps (all), and the repository for the findings (repoUrl, repo).
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (app.css,
+  // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
+  // (all), and the repository for the findings (repoUrl, repo).
   function barItem(b, at) {
-    const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar');
+    const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar'), state = chip(...STEP_CHIP[b.state]);
     if (b.said) tip(label, b.said);
     li.dataset.state = b.state;
     li.tabIndex = 0;
@@ -441,8 +443,9 @@
     if (b.parts.some((s) => s.rerun === true)) label.append(chip('passed on re-run', 'warn'));
     lane.setAttribute('aria-hidden', 'true');
     lane.append(bar);
+    state.classList.add('tl-state');
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
-    li.append(label, lane, b.tip);
+    li.append(label, state, b.dur, lane, b.tip);
     // A review's verdict, findings count and what the judge made of it (its declined count opening the card's lines in
     // the Declined panel) are one line under the bar: the label is too narrow for them.
     const f = findings({ counts: b.counts }), jd = judged(b, at.card);
@@ -498,29 +501,23 @@
     return els;
   }
   const barRunning = (b) => b.parts[b.parts.length - 1].state === 'now';
-  // Bar b's seconds, start and end (b.secs, b.start, b.end); the step in progress of track t counts to now.
+  // Bar b's seconds, start and end (b.secs, b.start, b.end); the step in progress of track t counts to now. b.timed:
+  // the bar has a time to show, a step that ran with its seconds read or the one in progress.
   function measureBar(b, t) {
     const sec = (s) => (s.state === 'now' ? Math.max(0, (now() - (parse(t.since) ?? now())) / 1000) : num(s.sec) ? Math.max(0, s.sec) : 0);
     b.secs = b.parts.reduce((a, s) => a + sec(s), 0);
+    b.timed = b.state !== 'todo' && b.state !== 'skipped' && b.parts.some((s) => s.state === 'now' || num(s.sec));
     b.end = barRunning(b) ? now() : parse(b.parts[b.parts.length - 1].at);
     b.start = b.end === null ? null : b.end - b.secs * 1000;
   }
-  // The time beside a bar sits after it, or before it near the axis's end; on the bar it needs no place.
-  function besideBar(b) {
-    b.dur.style.left = '';
-    b.dur.style.right = '';
-    delete b.dur.dataset.side;
-    if (b.dur.parentNode !== b.lane) return;
-    if (b.left + b.width <= 70) b.dur.style.left = `${(b.left + b.width).toFixed(2)}%`;
-    else { b.dur.style.right = `${(100 - b.left).toFixed(2)}%`; b.dur.dataset.side = 'before'; }
-  }
-  // Bar b's time and its words on hover.
+  // Bar b's time in its own column, never on the bar, and its words on hover. A step with no time shows no time and no bar.
   function barWords(b) {
-    const time = b.state === 'todo' || b.state === 'skipped' ? STEP_WORD[b.state] : took(b.secs);
+    const time = b.timed ? took(b.secs) : '';
     b.dur.textContent = time;
+    b.bar.hidden = !time;
     const clocks = b.start !== null && b.end !== null ? `, ${clock(new Date(b.start).toISOString())} to ${b.state === 'now' ? 'now' : clock(new Date(b.end).toISOString())}` : '';
     const reason = b.state === 'failed' ? `: ${b.why ? b.why.split('\n')[0] : b.parts[b.parts.length - 1].name}` : '';
-    b.tip.textContent = `${b.name}: ${STEP_WORD[b.state]}, ${time}${clocks}${reason}`;
+    b.tip.textContent = `${b.name}: ${STEP_WORD[b.state]}${time ? `, ${time}` : ''}${clocks}${reason}`;
   }
   // The total line over "Show the time of every step" (total): the axis's length and ends, the time in steps when pauses make it
   // shorter (a judge's bar not added: its seconds are in its review's), and the queue's wait apart. ax: the axis's
@@ -534,10 +531,10 @@
     // The line is one line high and may be cut (app.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
-  // Each bar's time, place and length on the axis, its time on it and its words, at the draw. The axis is fixed then:
-  // while a step runs it has room after now (a tenth of its length, a minute at least) for that bar to grow into
-  // each second, and only that bar's length and the time texts change till the next draw. A tick that put the axis
-  // again moved every bar, and their times between bar and lane, under the reader each second.
+  // Each bar's time, place and length on the axis and its words, at the draw. The axis is fixed then: while a step
+  // runs it has room after now (a tenth of its length, a minute at least) for that bar to grow into each second, and
+  // only that bar's length and the time texts change till the next draw. A tick that put the axis again moved every
+  // bar under the reader each second.
   function placeBars(det, total, bars, t, wait) {
     const open = bars.some((b) => b.state === 'now');
     bars.forEach((b) => measureBar(b, t));
@@ -554,21 +551,17 @@
       b.width = share(b.secs * 1000);
       b.bar.style.left = `${b.left.toFixed(2)}%`;
       b.bar.style.width = `${b.width.toFixed(2)}%`;
-      // The time is on the bar when it is wide enough, else beside it.
-      (b.width >= 25 ? b.bar : b.lane).append(b.dur);
-      besideBar(b);
       barWords(b);
     });
     said();
-    // Each second: the running bar grows, to the axis's end at most; its time stays where the draw put it (a node moved
-    // under the reader moves the page), and the texts count on.
+    // Each second: the running bar grows, to the axis's end at most, and the texts count on; no node moves (a node
+    // moved under the reader moves the page).
     if (open) {
       det.retime = () => {
         bars.filter(barRunning).forEach((b) => {
           measureBar(b, t);
           b.width = Math.min(100 - b.left, share(b.secs * 1000));
           b.bar.style.width = `${b.width.toFixed(2)}%`;
-          besideBar(b);
           barWords(b);
         });
         said();

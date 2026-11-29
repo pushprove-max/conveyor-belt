@@ -988,6 +988,9 @@ issue number, as a link, and the issue title.
 
 - In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
   axis.
+- Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
+  time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
+  the name, chip and time are on one line and the bar is under them.
 - A finished review reads "Review 2: passed" or "Review 2: changes asked". A review the judge read says "judge: N
   accepted, M declined". The bar of a review step is named only "Review 2". The verdict, the count of findings and the
   judge's counts are on one line under the bar. Each finding has an id, E1, E2 and so on, that it keeps from one review

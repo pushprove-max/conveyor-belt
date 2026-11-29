@@ -492,14 +492,26 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .track-now > button.live-action:focus-visible { outline-offset: -2px; } /* .track-now hides what overflows it */
 .track-detail { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .track-detail > summary { cursor: pointer; color: var(--muted); }
-/* Every step as a timeline: a row a step, its name, then its bar on the card's one time axis (left and width set from
-   its time), its time on the bar or beside it. Done green, in progress the accent (it pulses now and then, belt.js),
-   failed red; a step to come or skipped has no bar. Its state, clock times and a failure's reason show on hover or focus. */
+/* Every step as a timeline: a row a step, a 1px line between rows. Four columns: its name, a chip of its state, its
+   8px bar on the card's one time axis (left and width set from its time), and its time at the right, never on the bar.
+   The chip and time columns have a fixed width, so the lane is as wide in each row and the axis is one. On a phone the
+   name, chip and time are one line and the bar is under them. Done green, in progress the accent (it pulses now and
+   then, belt.js), failed red; a step with no time has no time and no bar. Its state, clock times and a failure's
+   reason show on hover or focus. */
 /* The total line is written again each second while a step runs: one line high, cut to the card's width (contain:
    inline-size, as .track-now), its full text on hover and tap (app.js, said()). */
 .track-detail .tl-total { margin: var(--sp-1) 0 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
 .track-detail .timeline { margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: 2px; list-style: none; font-variant-numeric: tabular-nums; }
-.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 1fr; align-items: center; gap: 2px var(--sp-2); padding: 2px var(--sp-1); border-radius: var(--radius-sm); }
+.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 11ch minmax(0, 1fr) 9ch; grid-template-areas: "name state lane time";
+  align-items: center; gap: 2px var(--sp-2); padding: 2px var(--sp-1); border-radius: var(--radius-sm); }
+.tl-item + .tl-item { border-top: 1px solid var(--border); }
+.tl-item > .tl-label { grid-area: name; }
+.tl-item > .tl-state { grid-area: state; justify-self: start; }
+.tl-item > .tl-lane { grid-area: lane; }
+.tl-item > .tl-dur { grid-area: time; justify-self: end; }
+@media (max-width: 700px) {
+  .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "lane lane lane"; }
+}
 .tl-item:hover, .tl-item:focus-visible { background: var(--surface-2); }
 .tl-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .tl-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); font-weight: 600; min-width: 0; }
@@ -537,16 +549,14 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .tl-findings { font-weight: 500; color: var(--muted); font-size: var(--fs-xs); }
-.tl-lane { position: relative; height: 18px; border-radius: 4px; background: var(--surface-2); }
-.tl-bar { position: absolute; top: 2px; bottom: 2px; min-width: 3px; border-radius: 3px; background: var(--ok); overflow: hidden; }
+.tl-lane { position: relative; min-width: 0; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.tl-bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; background: var(--ok); }
 .tl-item[data-state="now"] .tl-bar { background: var(--accent); }
 .tl-item[data-state="now"] .tl-bar.beat { animation: pulse 260ms var(--ease) 1; }
 .tl-item[data-state="failed"] .tl-bar { background: var(--bad); }
 .tl-item[data-state="failed"] .tl-label { color: var(--bad); }
 .tl-item[data-state="todo"], .tl-item[data-state="skipped"] { color: var(--muted); }
-.tl-item[data-state="todo"] .tl-bar, .tl-item[data-state="skipped"] .tl-bar { display: none; }
-.tl-dur { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 var(--sp-1); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; color: var(--muted); }
-.tl-bar > .tl-dur { position: static; height: 100%; color: var(--surface); }
+.tl-dur { font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tl-tip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tl-item:hover > .tl-tip, .tl-item:focus-visible > .tl-tip { z-index: 2; left: var(--sp-1); top: 100%; width: auto; height: auto; clip-path: none; max-width: 90vw; overflow-wrap: anywhere; white-space: normal;
   padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); box-shadow: 0 4px 12px rgb(0 0 0 / .15); }

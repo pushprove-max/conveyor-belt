@@ -404,11 +404,10 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
       assert.ok(Math.abs(parseFloat(bar.style.width) - (secs[i] / 3960) * 100) < 0.01, `the length of ${i}: ${bar.style.width}`);
       off += secs[i];
     });
-    // A bar a quarter of the axis or longer has its time on it; a shorter one, just after it in its lane.
-    assert.equal(items[10].querySelector('.tl-bar > .tl-dur').textContent, '26 min', 'the time is on a long bar');
-    assert.equal(items[1].querySelector('.tl-bar > .tl-dur'), null, 'a short bar has no room for its time');
-    assert.equal(items[1].querySelector('.tl-lane > .tl-dur').textContent, '10 min');
-    assert.equal(items[1].querySelector('.tl-lane > .tl-dur').style.left, '16.67%', 'its time starts where the bar ends');
+    // Each time is in the row's own time column, a long bar's and a short one's alike, never on the bar or in its lane.
+    assert.equal(items[10].querySelector(':scope > .tl-dur').textContent, '26 min', "a long bar's time is in its column");
+    assert.equal(items[1].querySelector(':scope > .tl-dur').textContent, '10 min', "a short bar's time is in its column");
+    assert.ok(items.every((li) => !li.querySelector('.tl-lane .tl-dur, .tl-bar .tl-dur')), 'no time is drawn on a bar or in its lane');
     assert.equal(items[1].querySelector('.tl-tip').textContent, 'Build: done, 10 min, 11:01 AM to 11:11 AM', 'clock times in local time');
     assert.equal(panel(w, 'belt').querySelector('.tl-total').textContent, '1 h 00 min from 11:00 AM to now · waited 30 min in the queue before',
       'the wait is said apart from the axis');
@@ -416,9 +415,9 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     assert.deepEqual(Array.from(items[0].querySelectorAll('.tl-parts li'), (li) => li.textContent), ['picked: done', 'worktree ready: done, 10 s', 'dependencies linked: done, 5 s', 'brief written: done, 45 s']);
     assert.equal(items[0].querySelector('.tl-parts').open, false);
     // A review's verdict chip and its findings.
-    assert.equal(items[2].querySelector('.chip').textContent, 'changes asked');
+    assert.equal(items[2].querySelector('.tl-review .chip').textContent, 'changes asked');
     assert.equal(items[2].querySelector('.tl-findings').textContent, '1 P1, 2 P2');
-    assert.equal(items[6].querySelector('.chip').textContent, 'passed');
+    assert.equal(items[6].querySelector('.tl-review .chip').textContent, 'passed');
     // The failed tests: red (failed), with the run's recorded reason in its text, read on hover or focus; each item is focusable.
     assert.equal(items[7].dataset.state, 'failed');
     assert.equal(items[7].querySelector('.tl-tip').textContent, 'Tests: failed, 3 min, 11:25 AM to 11:28 AM: exit 124: timeout');
@@ -471,7 +470,9 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
   deliver(w2, data2);
   openEvery(w2, panel(w2, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail'));
   const failed =Array.from(panel(w2, 'belt').querySelectorAll('li[data-key="sample:c3-63"] .timeline > li.tl-item'));
-  assert.equal(failed[failed.length - 1].querySelector('.tl-tip').textContent, 'Push failed; it is tried again: failed, 0 s, 11:46 AM to 11:46 AM: pre-push hook refused');
+  // The push has no seconds recorded: it shows no time and no bar, and its words name no time.
+  assert.equal(failed[failed.length - 1].querySelector('.tl-tip').textContent, 'Push failed; it is tried again: failed, 11:46 AM to 11:46 AM: pre-push hook refused');
+  assert.equal(failed[failed.length - 1].querySelector('.tl-bar').hidden, true);
   assert.equal(failed[1].querySelector('.tl-tip').textContent, 'Build: done, 10 min, 11:01 AM to 11:11 AM');
   assert.ok(Math.abs(parseFloat(failed[failed.length - 3].querySelector('.tl-bar').style.left) - (2640 / 2790) * 100) < 0.01, 'the pause is still a gap');
 });
