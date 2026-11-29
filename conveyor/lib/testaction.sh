@@ -180,8 +180,8 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
-  # The record goes to jq on its input: Linux refuses an argument over 128 KiB.
-  jq -c --arg f "$1" --arg t "${2:0:200}" --arg b "$3" --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --argjson drop "$drop" \
+  # The record goes to jq on its input, and the body as a file: Linux refuses an argument over 128 KiB.
+  jq -c --arg f "$1" --arg t "${2:0:200}" --rawfile b <(printf '%s' "$3") --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --argjson drop "$drop" \
     --arg area "$(filearea "" "${1:-$3}" 2>/dev/null)" --arg ap "${AREA:-}" --arg ty "${TYPE:-}" --argjson pr "${PRIOS:-[]}" \
     '. + [{file: (if $f == "" then null else $f end), title: $t, body: $b, time: $at, id: $id, card: null}
       + (if $held == "held" then {held: true} else {} end) + (if $label == "" then {} else {label: $label} end)
@@ -252,7 +252,7 @@ tcfree() { # <the record's cards json>
 # the machine holds it back, nothing when no card waits. With the lanes (pick(), lib/cardlanes.sh) only a card of a kind a free lane starts (LANETAKE), its line naming its kind and lane (LANEOF); asked to look only (TCPROBE), the kind of each ready card, picking none. A card whose lines left the card records (`retry <card id>`,
 # lib/issues.sh, or a stop of the loop, lib/run.sh) is given back: its entry is picked again, the card it was added
 # to was, so the new card starts from its kept work (resumeplan(), lib/card.sh). First, a card blocked the first time
-# is given back so, with no one asked (TCRETRY on its blocked line); blocked again, it stays blocked, for the owner in
+# is given back so, with no one asked (TCRETRY on its blocked line; TACARDSHELD tells retry() this holds TACARDS.lock); blocked again, it stays blocked, for the owner in
 # Needs you (a card blocked only waiting on a shut sibling, in its entry's depBlocks, lib/partwait.sh, was no try). Not one stopped for the owner's yes: that waits on the owner, not on a second try. With the records of
 # issue 0 unread, nothing is retried, nor when asked to look only (TCPROBE) outside the records' lock (LOCKHELD unset: overlap(), lib/pick.sh), as retry() rewrites the card records and a line another card adds meanwhile would be lost: that look reads each card due for its retry as given back, as the pick under the lock gives it back, so the same-file check judges the queue that pick reads; and only a card not picked yet is picked. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked.
 TCRETRY='retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner'
@@ -288,7 +288,7 @@ testpick() { # <the open issues json> [the first ready issue]
     mapfile -t rl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries) as $end
       | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) | not)) | .card')
-    if [ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2; done
+    if [ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2; done
       [ ${#rl[@]} = 0 ] || have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0
     elif [ ${#rl[@]} != 0 ]; then have=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${rl[@]}" <<<"$have") || h=0; fi
   fi

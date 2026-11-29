@@ -137,8 +137,9 @@ Cards:
   number in it. Such a card shows as "Branch: <branch>". A blocked card of issue 0 is closed with `shut <card id>`. Its
   kept patch stays, and its branch is not changed. `retry <card id>` gives it back: the loop picks it again, and its
   next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
-  later commit's `Depends on:` line does not hold it. A card that `land-branch` landed before it kept that tip gets the
-  commit messages up to the branch's tip now. With no kept patch, that card starts from the branch's tip. A card that lands
+  later commit's `Depends on:` line does not hold it. When `land-branch` landed the card before it kept that tip, or git
+  no longer has that tip, `retry <card id>` and Approve refuse the card and name `retry <card id> --fresh`, which lands
+  the branch's tip now. With no kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
   change is already on main, Needs you says so.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
@@ -206,7 +207,9 @@ Tests:
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
   to a visible change or to a lint policy change. It adds the line, `Visible change approved: ...` or `Visible change declined: ...`, to the
   card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
-  shuts it (Decline).
+  shuts it (Decline). For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
+  refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
+  takes the commit messages of the branch's tip now.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up

@@ -115,6 +115,18 @@ t_branchretryslice() {
     || fail "the next card of split part $PART, whose landing card $BRC kept no patch, did not start from its branch's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
 }
 
+# Review F2 of #1853. Bug it catches: the pick (testpick()) holds TACARDS.lock while it gives back a card blocked the
+# first time; for the hand-landed split part with no kept patch, branchback() made the patch and branchrebody() then
+# waited on a second lock of the same file, so the loop hung. The pick now gives the part back and picks it again.
+t_branchretryslicepick() {
+  brsetup "" part
+  # flock is given a ceiling of 20 s: without the fix the lock is never free, and the case would hang, not fail.
+  fx_in 'flock() { command flock -w 20 "$@"; }; locked pick "" "" "[]"'
+  [ "$RC" = 0 ] && [[ $(tail -n 1 "$T/$CASE/run.out") =~ ^c[0-9]{8}T[0-9]{6}-.*-0\ 0\ false$ ]] && [ -s "$ST/kept/$BRC/$BRC.patch" ] \
+    && [ "$(jq -r --arg c "$BRC" 'select(.card == $c and .step == "blocked") | .retriedWhy' "$ST/retried.jsonl" 2>/dev/null)" = "retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner" ] \
+    || fail "the pick did not give back split part $PART's landing card $BRC (blocked, no kept patch) with its branch's patch and pick the part again (want a card id, then 0 false; exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ST/retried.jsonl" 2>&1)"
+}
+
 # #1754. Bug it catches: `retry <card id> --fresh` of a blocked split part (a card with no GitHub issue) printed only a
 # usage line that left split parts out and did nothing, though `retry <card id>` gave it back; `--fresh` took an issue
 # number alone. Now the part's kept work moves to the dated folder under kept-dropped, and its next card starts from the

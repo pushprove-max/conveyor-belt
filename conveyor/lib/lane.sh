@@ -8,8 +8,9 @@
 branchissue() { # <branch> <tip>
   local a='' r
   ! r=$(branchrange "$2") || a=$(filearea "" "$(git diff --name-only "${r% *}" "${r#* }" | head -n 1)") || a=''
-  jq -cn --arg a "$a" --arg t "$(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1)" --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
-    '{number: 0, title: ($t[0:200]), body: "No issue: this card lands the change of branch \($b) against main. The commit messages of the branch say what the change is for:\n\n\($m | sub("\n+$"; ""))", labels: [$a | select(. != "") | {name: .}], milestone: null}'
+  # The subject and the messages go to jq as files: Linux refuses an argument over 128 KiB.
+  jq -cn --arg a "$a" --rawfile t <(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1) --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
+    '{number: 0, title: ($t | sub("\n$"; ""))[0:200], body: "No issue: this card lands the change of branch \($b) against main. The commit messages of the branch say what the change is for:\n\n\($m | sub("\n+$"; ""))", labels: [$a | select(. != "") | {name: .}], milestone: null}'
 }
 
 # Under the lock: the picked line of a land-branch card, with main's commit the branch was weighed against (base: Needs
@@ -149,7 +150,7 @@ landbranch() { # <branch>
 # lib/testcardact.sh) gets the same patch but no new entry: its entry picks it again.
 # Sets BACKID to the entry it added, for branchdrop() if the move fails.
 branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to] [non-empty: given back already]
-  local br k tip held='' r from to made=''
+  local br k tip held='' r from to made='' bi='' old=''
   br=$(jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$2") || return 1
   [ -n "$br" ] || return 0
   # BRANCH, main's name, is the pack's (names(), lib/prompts.sh): `retry` reads no pack names before this, and
@@ -165,17 +166,34 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
     [ -n "$tip" ] || { echo "conveyor: card $1 has no kept patch${3:+ left after --fresh}, and its branch $br is gone: nothing to land; nothing changed" >&2; return 1; }
     r=$(branchrange "$tip") || { echo "conveyor: branch $br shares no commit with $BRANCH; nothing changed" >&2; return 1; }
     from=${r% *}; to=${r#* }; k=kept/$1
-    [ -z "${3:-}" ] || [ ! -e "$ST/$k" ] || { mkdir -p "$3" && mv "$ST/$k" "$3/"; } \
+    # A card with an entry gets the body of this tip (below): it is read before the kept work moves, so a body that
+    # cannot be read changes nothing.
+    [ -z "$held" ] || bi=$(branchissue "$br" "$tip") \
+      || { echo "conveyor: the commit messages of branch $br could not be read for the entry of card $1; nothing changed" >&2; return 1; }
+    [ -z "${3:-}" ] || [ ! -e "$ST/$k" ] || { mkdir -p "$3" && mv "$ST/$k" "$3/" && old=$3/$1; } \
       || { echo "conveyor: $ST/$k could not be moved to $3; nothing changed" >&2; return 1; }
     mkdir -p "$ST/$k" && git diff --binary "$from" "$to" > "$ST/$k/$1.patch" \
       || { echo "conveyor: the change of branch $br could not be kept as the patch of card $1; nothing changed${3:+ except its kept work, now in $3}" >&2; return 1; }
     # shellcheck disable=SC2034 # BACKKEPT: retry()'s, read by its MOVETAG (lib/issues.sh)
     BACKKEPT=$k; made=1
-    [ -z "${4:-}" ] || branchmark "$1" || return 1
   fi
   # A card with an entry already (its yes given, or given back before) whose patch is made again from the branch's tip
   # now (--fresh, or no kept patch) gets that tip's body, so a `Depends on:` the new patch carries holds its next card.
-  if [ -n "$held" ]; then [ -z "$made" ] || branchrebody "$1" "$br" "$tip"; return; fi
+  # A body that could not be written takes the new patch out again and puts back the kept work --fresh moved: the
+  # entry keeps its old body with the patch that body was of (or no patch, which a later plain `retry` makes again with
+  # its body), never the new patch under the old body's `Depends on:` lines. A card given back already (the fourth
+  # argument) has its lines marked as carrying the new patch only once its body is written.
+  if [ -n "$held" ]; then
+    [ -z "$made" ] && return 0
+    if ! branchrebody "$1" "$br" "$bi"; then
+      if [ -n "$old" ]; then rm -rf "${ST:?}/$k" && mv "$old" "$ST/kept/" \
+          || { echo "conveyor: the new patch of card $1 is taken out again, but its kept work could not be moved back from $old" >&2; return 1; }
+      else rm -f "$ST/$k/$1.patch"; fi
+      echo "conveyor: the new patch of card $1 is taken out again${old:+, and its kept work is back}; its entry is unchanged" >&2; return 1
+    fi
+    [ -z "${4:-}" ] || branchmark "$1"
+    return
+  fi
   # The patch its block kept holds the change of the tip the card was picked at, not what the branch gained since.
   [ -n "$made" ] || tip=$(branchkepttip "$1" "$2" "$tip") || return 1
   branchjoin "$1" "$2" "$br" "$tip" "$ST/$k/$1.patch"
@@ -183,33 +201,40 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
 # The commit whose messages stand in for the issue of land-branch card <card> (branchjoin()) when the next card lands
 # the patch its block kept: the tip its picked line names (landbranch() read it once, and the card's work was built on
 # it), not the branch's tip now. A commit the branch gained since is not in that patch, and its `Depends on:` line
-# would make the next card wait for an issue the patch does not need (testpick()). When the picked line names no tip
-# (a card picked before the line named one) or git has no such commit, the branch's tip now (<tip now>, "" when the
-# branch is gone): its commit messages hold every `Depends on:` the patch can need, and more at worst, so the next card
-# can wait longer but never lands before an issue it depends on. A tip of any other shape is refused with a line that
-# names it (exit 1): nothing changes then.
+# would make the next card wait for an issue the patch does not need (testpick()). With the branch gone (<tip now>
+# ""), "": nothing of it can be read. With the branch there, a picked line that names no tip (a card picked before the
+# line named one) or a tip git no longer has is refused (exit 1) with a line that names the card: the branch can have
+# been amended since, before or after the pick, so neither its tip now nor its reflog tells which tip the patch was
+# made from, and the wrong one can lose a `Depends on:` line the patch needs. `retry --fresh` lands the branch's tip
+# now instead. A tip of any other shape is refused with a line that names it. Nothing changes on a refusal.
 branchkepttip() { # <card> <its lines> <tip now>
   local t
   t=$(jq -rs 'map(select(.step == "picked")) | first | .tip // "" | strings' <<<"$2") || t=''
-  if [ -z "$t" ]; then echo "$3"
+  [ -n "$t" ] || [ -z "$3" ] || { echo "conveyor: card $1 was picked before its picked line named the tip of its branch: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. \`retry $1 --fresh\` lands the branch's tip now" >&2; return 1; }
+  if [ -z "$t" ]; then echo ""
   elif ! [[ $t =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
     echo "conveyor: the picked line of card $1 names tip $t, which is no commit id; nothing changed" >&2; return 1
   elif git cat-file -e "$t^{commit}" 2>/dev/null; then echo "$t"
-  else echo "$3"; fi
+  elif [ -z "$3" ]; then echo ""
+  else echo "conveyor: the picked line of card $1 names tip $t, which git no longer has: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. \`retry $1 --fresh\` lands the branch's tip now" >&2; return 1; fi
 }
-# The body of the entry of TACARDS that land-branch card <card> joined as "Branch: <branch>" set to branchissue()'s of
-# <tip>, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()
+# The body of the entry of TACARDS that land-branch card <card> joined as "Branch: <branch>" set to the body of
+# <issue>, branchissue()'s json, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()
 # (lib/testcardact.sh) adds them. An entry of another name (a split part landed by hand: its body is the part's own)
-# stays as it is. From branchback(), which has just made the card's patch from <tip>. Takes TACARDS.lock itself.
-branchrebody() { # <card> <branch> <tip>
-  local body lock rec
-  body=$(branchissue "$2" "$3" | jq -r .body) || { echo "conveyor: the commit messages of branch $2 could not be read; the entry of card $1 is unchanged" >&2; return 1; }
-  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; the entry of card $1 is unchanged" >&2; return 1; }
-  rec=$(jq -ce '.cards | arrays' "$TACARDS") && jq -c --arg c "$1" --arg l "Branch: $2" --arg b "$body" '{cards: map(if .card == $c and .label == $l
+# stays as it is. From branchback(), which has just made the card's patch from the tip of <issue>. Takes TACARDS.lock itself, but
+# with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
+# would wait on that one for ever.
+branchrebody() { # <card> <branch> <issue>
+  local lock='' rec
+  if [ -z "${TACARDSHELD:-}" ]; then
+    { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; the entry of card $1 is unchanged" >&2; return 1; }
+  fi
+  # The record and the body go to jq on its input: Linux refuses an argument over 128 KiB.
+  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" 'input as $r | input.body as $b | {cards: $r | map(if .card == $c and .label == $l
       then .body = ([.body // "" | split("\n")[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ($b; sub("\n+\\z"; "") + "\n\n" + $y + "\n"))
-      else . end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-    || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be written; the entry of card $1 is unchanged" >&2; return 1; }
-  exec {lock}>&-
+      else . end)}' > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
+    || { rm -f "$TACARDS.new"; [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be written; the entry of card $1 is unchanged" >&2; return 1; }
+  [ -z "$lock" ] || exec {lock}>&-
 }
 # The change land-branch squash-merges, as "<from> <to>": from main to the tip merged into main, so a patch of it
 # applies to main as it is now. A tip that no longer merges: its change against the commit it forked from, which the
