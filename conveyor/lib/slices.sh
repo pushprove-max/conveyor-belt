@@ -155,8 +155,10 @@ splitforce() { # <issue> <hash> <issue json>
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
   jq -c '.[-2:] | map((.reason // "")[0:300])' <<<"$b"
 }
+# <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()).
+splitpid() { local me=$BASHPID; record "$1" "$2" start ok "$(jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{of: "split"} + (if $t == "" then {} else {pid: $p, started: $t} end)')"; }
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
-  local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' nums x w split sf me by res made old gone force=''
+  local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' nums x w split sf by res made old gone force=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
   # A grown filing that a card of the issue stopped in (growresume()), under each rule; one not finished blocks the card.
@@ -167,6 +169,8 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   if [ -n "$x" ]; then
     old=${x%%$'\t'*} x=${x#*$'\t'}
     [ "$(jq -r .cards <<<"$x")" != true ] || sf=splitcards
+    # Each rule, before its first GitHub call (splitpid()). Bug: a card stopped here was not revived; #<issue> stayed taken.
+    splitpid "$1" "$2"
     # Slices not read, or not all withdrawn (splitend()), may stay queued: the card is blocked. Bug: built whole beside them.
     made=$(splitmade "$old" "$2" "$sf") || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and $made"; return 1; }
     # Off builds the issue whole, the plan ended with no line. Bug: Off did not read the plan, and left its slices queued.
@@ -200,11 +204,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     v=$(jq -c '{verdict: "under", why: "under the pack'"'"'s split thresholds: \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
   else
     p=$(splitprompt "$issue" "$size" "$force")
-    # The judge call can take SPLIT_TIMEOUT, before the card's worktree line names its process: its start line names
-    # it (pid, started, as the worktree line does), so `shut` and `retry` find the card (stuckcard(), lib/run.sh).
-    # Bug: a card that waited here, or died here, could not be ended outside a running loop.
-    me=$BASHPID
-    record "$1" "$2" start ok "$(jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{of: "split"} + (if $t == "" then {} else {pid: $p, started: $t} end)')"
+    splitpid "$1" "$2" # The judge call can take SPLIT_TIMEOUT. Bug: a card that waited or died in it could not be ended.
     if ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
     else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" "$SPLITREAD" <<<"$ans" 2>/dev/null)
       [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi

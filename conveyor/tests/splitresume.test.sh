@@ -28,11 +28,13 @@
 # cardopen() writes one: revive() finds it by the pid on its split check's start line. Bugs caught: revive() read the
 # pid from a worktree line only, so a card stopped in its split was never taken up; and a splitplan() that read the
 # active records only did not see c6's plan after a real restart, so the next card filed its slices again.
-restart() {
+# With a card (c7-7: a card that files the plan's missing slices, whose own start lines hold no plan), its lines moved.
+restart() { # [<card>, c6 when none]
+  local c=${1:-c6}
   fx_in 'revive ""'
-  grep -qF 'card c6 had an open record and its process was gone' "$T/$CASE/run.out" || fail "revive did not take up card c6, its process gone (exit $RC): $(cat "$T/$CASE/run.out")"
-  [ -z "$(st 'select(.card == "c6") | .step')" ] && [ "$(jq -c 'select(.card == "c6" and .step == "start" and .plan != null) | .issue' "$ST/retried.jsonl")" = 7 ] \
-    || fail "c6's plan did not move to the retried records: $(cat "$ST/cards.jsonl") $(cat "$ST/retried.jsonl" 2>&1)"
+  grep -qF "card $c had an open record and its process was gone" "$T/$CASE/run.out" || fail "revive did not take up card $c, its process gone (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ -z "$(st 'select(.card == "'"$c"'") | .step')" ] && [ "$(jq -c 'select(.card == "c6" and .step == "start" and .plan != null) | .issue' "$ST/retried.jsonl")" = 7 ] \
+    || fail "$c's lines, or c6's plan, did not move to the retried records: $(cat "$ST/cards.jsonl") $(cat "$ST/retried.jsonl" 2>&1)"
 }
 splitline() { st 'select(.step == "split" and .card == "c7-7") | [.split.filed, .split.cards, .split.resumed] | @json'; }
 # The card whose process is in $STUB/cardpid is killed once, as gh files an issue while $STUB/filed holds <n>.
@@ -184,7 +186,7 @@ t_splitresumeunread() {
   stopfiling
   echo '[ "$4" != all ] || exit 1' > "$STUB/list-cmd"
   fx_in 'splitcheck c7-7 7'
-  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'start blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
     || fail "splitcheck c7-7 7, with c6's slices unread, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   st 'select(.step == "blocked") | .reason' | grep -q 'card c6 planned a split of #7 and stopped before it was recorded, and the issues could not be read' \
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
@@ -238,7 +240,7 @@ t_splitresumeviewfail() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
   stopfiling
   fx_in 'gh() { [ "$1 $2 $3" != "issue view 7" ] || return 1; command gh "$@"; }; splitcheck c7-7 7'
-  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'start blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
     || fail "splitcheck c7-7 7, with gh issue view 7 failing, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   st 'select(.step == "blocked") | .reason' | grep -qF 'card c6 planned a split of #7 and stopped before it was recorded, and #7 could not be read' \
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
@@ -273,14 +275,14 @@ t_splitresumeslot() {
 }
 
 # Card c6 is killed after its first slice; the owner then sets Split large issues to Off. Bug caught: Off returned
-# before the plan was read, so #100101 stayed in the queue beside the whole issue. c7-7 withdraws it, writes no line,
-# and goes on to build #7 whole (0).
+# before the plan was read, so #100101 stayed in the queue beside the whole issue. c7-7 withdraws it, writes only the
+# start line that names its process (splitpid()), and goes on to build #7 whole (0).
 t_splitresumeoff() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
   stopfiling
   loop control rules split=off > /dev/null || fail "control rules split=off failed"
   fx_in 'splitcheck c7-7 7'
-  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ -z "$(st 'select(.card == "c7-7") | .step')" ] && [ "$(judged)" = 1 ] \
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(st 'select(.card == "c7-7") | [.step, .of] | @json')" = '["start","split"]' ] && [ "$(judged)" = 1 ] \
     || fail "splitcheck c7-7 7 under Off did not withdraw #100101, or wrote a line or asked the judge (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }
 
@@ -307,7 +309,7 @@ t_splitresumeoffpicked() {
   jq -c '.cards[0].card = "c-picked"' "$(nicards)" > "$STUB/n.new" && mv "$STUB/n.new" "$(nicards)" || fail "the first part could not be marked picked"
   loop control rules split=off > /dev/null || fail "control rules split=off failed"
   fx_in 'splitcheck c7-7 7'
-  [ "$RC" = 1 ] && [ "$(jq -c '[.cards[].card]' "$(nicards)")" = '["c-picked"]' ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] \
+  [ "$RC" = 1 ] && [ "$(jq -c '[.cards[].card]' "$(nicards)")" = '["c-picked"]' ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'start blocked ' ] \
     || fail "splitcheck c7-7 7 under Off, with c6's first part picked, did not take the other out and block (exit $RC): $(cat "$(nicards)") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
@@ -318,7 +320,7 @@ t_splitresumeoffrefused() {
   stopfiling
   loop control rules split=off > /dev/null || fail "control rules split=off failed"
   fx_in 'eval "real_$(declare -f gh_write)"; gh_write() { [ "$1 $2 $3" != "issue close 100101" ] || return 1; real_gh_write "$@"; }; splitcheck c7-7 7'
-  [ "$RC" = 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] \
+  [ "$RC" = 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'start blocked ' ] \
     || fail "splitcheck c7-7 7 under Off, with the close of #100101 refused, did not block (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   st 'select(.step == "blocked") | .reason' | grep -q 'Conveyor could not confirm that GitHub closed #100101: they may still be open; built whole beside them, #7 could build their work twice' \
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
@@ -406,9 +408,10 @@ t_splitresumeheld() {
 
 # Card c6 files #100101 and #100102 and is killed at its split line; the owner closes #100101 as not planned. c7-7
 # files #100103 in its place and is killed as it makes #100102 wait on #100103 (`control depends`), as a second
-# restart would stop it. Bug caught (review of #1684): c8-7 kept both #100103 and #100102 (neither filed in its own
-# run), so #100102 still named only the closed #100101 and could start before #100103 landed. c8-7 files nothing and
-# makes #100102 wait on #100103.
+# restart would stop it, and the next loop takes up c7-7 (revive()). Bugs caught: c7-7 made no judge call and has no
+# worktree line, so no line named its process, revive() did not find it and #7 stayed taken; (review of #1684) c8-7
+# kept both #100103 and #100102 (neither filed in its own run), so #100102 still named only the closed #100101 and
+# could start before #100103 landed. c8-7 files nothing and makes #100102 wait on #100103.
 t_splitresumetwice() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
   stopline
@@ -416,11 +419,50 @@ t_splitresumetwice() {
   fx_in 'echo "$BASHPID" > "$STUB/cardpid"; depends() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; splitcheck c7-7 7' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102,100103]' ] \
     || fail "c7-7 was not killed after it filed #100103 and before #100102's edit (exit $RC): $(cat "$T/$CASE/run.out")"
+  restart c7-7
   fx_in 'splitcheck c8-7 7'
   [ "$RC" = 1 ] && [ "$(st 'select(.step == "split" and .card == "c8-7") | .split.filed | @json')" = '[100103,100102]' ] && [ "$(jq -s length "$STUB/filed")" = 3 ] \
     || fail "splitcheck c8-7 7 did not keep #100103 and #100102 with nothing filed (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   [ "$(jq -r 'select(.number == 100102) | .body | split("\n") | map(select(startswith("Depends on:"))) | join("|")' "$STUB/filed")" = 'Depends on: #100101, #100103' ] \
     || fail "#100102, kept by c8-7, does not wait on #100103, filed in place of the #100101 it depends on: $(jq -r 'select(.number == 100102) | .body' "$STUB/filed")"
+}
+
+# Card c6 files #100101 and #100102 and is killed at its split line; c7-7, taking up c6's plan, is killed as gh lists
+# the issues to find which of the plan's slices are filed (splitmade()), its first GitHub call, as a second restart
+# would stop it. Bug caught (review of this fix): c7-7 named its process only once it knew the slices, so at this point
+# it had no line with its pid, revive() did not take it up and #7 stayed taken. The next loop takes up c7-7, and c8-7
+# files nothing and records c6's two slices.
+# Card c7-7, taking up c6's plan, is killed as gh lists every issue (splitmade(), its first GitHub call); the next loop
+# takes it up (revive()).
+stoplisted() {
+  # stub: the card's process and the subshells it runs gh in are killed as gh lists every issue, as killatfile() does.
+  printf '%s\n' '[ "$4" = all ] && [ ! -e "$STUB/killed" ] && { touch "$STUB/killed"; c=$(cat "$STUB/cardpid"); p=$PPID; k=()
+    while [ "${p:-1}" -gt 1 ] && [ "$p" != "$c" ]; do k+=("$p"); p=$(ps -o ppid= -p "$p" | tr -d " "); done; [ "$p" != "$c" ] || kill -9 "${k[@]}" "$c"; exit 1; } || :' > "$STUB/list-cmd"
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; splitcheck c7-7 7'
+  [ "$RC" = 137 ] && [ -e "$STUB/killed" ] && [ "$(jq -s length "$STUB/filed")" = 2 ] \
+    || fail "c7-7 was not killed as gh listed the issues, before it filed anything (exit $RC): $(cat "$T/$CASE/run.out")"
+  restart c7-7
+}
+t_splitresumelisted() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopline
+  stoplisted
+  fx_in 'splitcheck c8-7 7'
+  [ "$RC" = 1 ] && [ "$(st 'select(.step == "split" and .card == "c8-7") | .split.filed | @json')" = '[100101,100102]' ] && [ "$(jq -s length "$STUB/filed")" = 2 ] \
+    || fail "splitcheck c8-7 7 did not record c6's #100101 and #100102 with nothing filed (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The same with the rule Off set before c7-7 starts. Bug caught (review of this fix): only On and Shadow named the
+# card's process before splitmade(), so under Off revive() did not take up c7-7 and #7 stayed taken. c8-7 withdraws
+# both of c6's slices and goes on to build #7 whole (0).
+t_splitresumelistedoff() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopline
+  loop control rules split=off > /dev/null || fail "control rules split=off failed"
+  stoplisted
+  fx_in 'splitcheck c8-7 7'
+  [ "$RC" = 0 ] && [ "$(sort "$STUB/closed" 2>/dev/null | tr '\n' ' ')" = '100101 100102 ' ] && [ "$(jq -s length "$STUB/filed")" = 2 ] \
+    || fail "splitcheck c8-7 7 under Off did not withdraw c6's #100101 and #100102 with nothing filed (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }
 
 # Card c6 is killed after its first slice #100101, and the loop picks #100101 (a card of its own starts); the owner
@@ -433,7 +475,7 @@ t_splitresumetaken() {
   [ "$RC" = 0 ] || fail "the pick of #100101 could not be recorded (exit $RC): $(cat "$T/$CASE/run.out")"
   loop control rules split=off > /dev/null || fail "control rules split=off failed"
   fx_in 'splitcheck c7-7 7'
-  [ "$RC" = 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] \
+  [ "$RC" = 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'start blocked ' ] \
     || fail "splitcheck c7-7 7 under Off, with #100101 picked, closed it or did not block (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   st 'select(.step == "blocked" and .card == "c7-7") | .reason' | grep -q 'a card took #100101 already, so none is withdrawn' \
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
