@@ -64,6 +64,10 @@ serves the Board, because its requests come from a loopback address. An admin se
 On a narrow screen, the row of tabs is wider than the screen and shows no scroll bar: swipe it sideways to reach the other
 tabs.
 
+The page is never wider than the window. On a tablet, the status and the times go to a second line under the head, and
+the buttons go to a third line. On a phone, the panels are in one column, the head's buttons are in **Menu**, and each
+button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel.
+
 The tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks, in this order. Overview is the live page: you
 see a thing and act on it there. Rules holds each thing that you set once.
 

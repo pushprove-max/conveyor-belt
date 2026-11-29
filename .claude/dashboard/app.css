@@ -92,11 +92,12 @@ button, input { font: inherit; color: inherit; }
 .ico { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---- the top bar ---- */
-/* The head line is one grid row that never wraps: the name, the tiles (the room left, never less than the min-width
-   app.js gives them for the two that always show), the Live mark. A narrower bar moves the buttons, then the times,
-   to lines below it; the tiles stay on the head line. */
+/* On a wide screen the head line is one grid row that never wraps: the name, the tiles (the room left, never less than the min-width
+   app.js gives them for the two that always show), the Live mark. On a tablet the status and times go to a second
+   line and the buttons to a third; on a phone the times and Menu are the second line. The tiles stay on the head
+   line, and the bar is never wider than the window. */
 .top { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: var(--sp-3) var(--sp-5);
-  padding: var(--sp-3) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); }
+  padding: var(--sp-3) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); max-width: 100vw; overflow-x: clip; }
 .brand { display: flex; align-items: center; gap: var(--sp-3); }
 .brand-mark { display: block; flex: none; width: 28px; height: 28px; }
 /* The header mark's gradient follows the theme; icon.svg, the tab icon, keeps the literal colours (no page CSS reaches it). */
@@ -152,8 +153,12 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
    Menu's list. */
 .top-menu-list { display: contents; }
 .top-actions .top-menu { display: none; }
-@media (max-width: 1100px) {
-  .top-actions { grid-row: 2; grid-column: 1 / -1; justify-content: flex-end; }
+/* Tablet: the status and times (.top-meta) wrap on a line of their own and the buttons go to a third line, so the
+   head line is never wider than the window. */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .top { grid-template-columns: auto minmax(0, 1fr); }
+  .top-meta { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; white-space: normal; }
+  .top-actions { grid-row: 3; grid-column: 1 / -1; justify-content: flex-end; }
 }
 .meta { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 .new-view { font-size: var(--fs-sm); }
@@ -1591,7 +1596,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .move { display: inline-flex; }
   .panel-acts { order: 1; flex-basis: 100%; }
   .tabs { padding: var(--sp-2) var(--sp-3) 0; }
-  .tool { min-width: 40px; height: 40px; }
+  .tool { min-width: 44px; height: 44px; }
   /* The head is two lines: the name, the tiles and the Live mark; then the times and Menu, which holds the buttons. */
   .top { padding: var(--sp-3); grid-template-columns: auto 1fr auto auto; gap: var(--sp-2) var(--sp-3); }
   .stats { grid-column: 2 / 4; }
@@ -1646,7 +1651,15 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .rules-held-list, .rules-group .show-more { margin-left: var(--sp-2); }
   /* An issue's row wraps its chips and labels under its title rather than run past the panel. */
   .rules-next, .rules-issue { flex-wrap: wrap; }
+  /* Each control is 44px high or more, for a finger. :root puts the rule over a part's own smaller height
+     (.machine .btn, .panel-foot .btn and the like). A fold's mark stays: a summary keeps its display. */
+  :root :is(.btn, .tab, .tool, .field, .rules-tog, .metrics-tab, .machine-fold, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
+    .panel button) { min-height: 44px; }
+  :root :is(.tool, .board-fold) { min-width: 44px; }
+  :root .panel summary { min-height: 44px; align-content: center; }
 }
+/* A wide table scrolls in its panel, not the page. */
+:is(#panel-rules-preview, #panel-rules-preset-projects, #panel-rules-preset-edit, #panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50
    the two fit beside the name and the Live mark; should they still not, the name's column gives way (it may shorten
