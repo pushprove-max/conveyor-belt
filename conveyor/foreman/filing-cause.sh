@@ -346,7 +346,8 @@ shell_word() {
   done
   printf '%s' "$w"
 }
-# filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, or a
+# filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, gh's `issue`
+# with a subcommand set at run time, as `gh issue "$sub"`, which issue_files reads by its body options, or a
 # `testissue`; with none, gh's `api`), printed; the text whole when no command does. A command ends at an unquoted `;`,
 # `&`, `|`, newline or backquote, or at the `)` that closes the `(` it is in; a `$(...)` in it (`--body "$(cat x.md)"`)
 # is part of it. The words of a nested `(...)` are not read when a command is matched, so `u=$(gh issue create ...)` is
@@ -361,8 +362,11 @@ filing_cmd() {
   local s=$1 a l w best='' api='' v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
   local f="(^|[[:space:]])(gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|(ask[[:space:]]+[^[:space:]]+|[^[:space:]]*conveyor\\.sh)[[:space:]]+testissue)([[:space:]]|\$)"
   local g="(^|[[:space:]])gh(-write)?${v}[[:space:]]+api([[:space:]]|\$)"
+  # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue,
+  # and the one that starts first of it and f's matches is taken; a written subcommand (`gh issue view 7`) files none.
+  local gi="(^|[[:space:]])gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+[^[:space:]]*\\\$"
   while read -r a l w; do
-    if [[ $w =~ $f ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
+    if [[ $w =~ $f || $w =~ $gi ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
     if [[ $w =~ $g ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
   done < <(unquoted "$s" | FC_S=$s awk '{ q = q (NR > 1 ? "\n" : "") $0 }
     END {

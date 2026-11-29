@@ -544,6 +544,15 @@ refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/ba
 refused "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\" --body \"\$(cat $T/bad.md)\""
 refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\"; printf '%s\n' --body-file \"$T/good.md\""
 refused "gh issue create --title x --label bug --body 'It breaks.'; printf '%s\n' --body-file $T/good.md"
+# Bug caught: with the subcommand in a variable no command matched, so the whole text was read and a later command's
+# `--body-file` stood in for the body.
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; printf '%s\n' --body-file \"$T/good.md\""
+# Bug caught: a `gh issue "$sub"` was taken only when no `issue create` or `api` command came, so a later filing's
+# `--body-file` or `body=@` stood in for its body; and a `gh issue view` before it was taken in its place, so its own
+# good body was not read.
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
+filed "gh issue view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
 filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""
 refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
 refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
