@@ -414,6 +414,34 @@ t_rellimityesgone() {
     || fail "with the owner's yes to #24 saying Release fix: 1.1.0, the line taken out since and its card landed, the pick took '$got', or #24 is not a landed fix: $(cat "$RUN" "$T/$CASE/run.out")"
 }
 
+# Bug: the owner released two outsider fixes of 1.1.0, #24 and #25. Before #25 got a card, its author took the line
+# out: the pick held #25 again (edited()), but relkept() still read it from its kept text, so the read found an open fix
+# no card could close while #24 landed, and the release never ran again by itself. #25 is no fix: the only fix is the
+# landed #24, the pick takes nothing (the release waits to run again), and #25 stays held, not asked of GitHub.
+t_rellimityesheld() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 24 CLOSED | jq -c '.authorAssociation = "NONE"') <(rlfix 25 OPEN | jq -c '.authorAssociation = "NONE" | .body = "Fix it."'))"
+  rlyes 24 $'Fix it.\n\nRelease fix: 1.1.0'; rlyes 25 $'Fix it.\n\nRelease fix: 1.1.0'
+  rlline 24 c20261119T113000-p-24 picked; rlline 24 c20261119T113000-p-24 landed
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ -z "$got" ] && jq -e '.fixes == [{issue: 24, state: "landed"}]' "$RUN" > /dev/null && jq -e '.held | index(25)' "$ST/control.json" > /dev/null \
+    && ! grep -q 'issues/25$' "$STUB/issue-asked" 2>/dev/null \
+    || fail "with #24 a landed fix and #25 held again after its Release fix: 1.1.0 line was taken out, the pick took '$got', or the fixes are not only the landed #24, or #25 is not held or was asked of GitHub: $(cat "$RUN" "$ST/control.json" "$T/$CASE/run.out")"
+}
+
+# Bug (E1): as above, but #25's body now has the words inside other text ("This is not a Release fix: 1.1.0"), so
+# GitHub's search still finds it, and relfixtexts() gave it back the text of the yes: an open fix no card could close.
+# The line is gone, so #25 is no fix: the only fix is the landed #24, and the pick takes nothing.
+t_rellimityesheldfound() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 24 CLOSED | jq -c '.authorAssociation = "NONE"') <(rlfix 25 OPEN | jq -c '.authorAssociation = "NONE" | .body = "This is not a Release fix: 1.1.0"'))"
+  rlyes 24 $'Fix it.\n\nRelease fix: 1.1.0'; rlyes 25 $'Fix it.\n\nRelease fix: 1.1.0'
+  rlline 24 c20261119T113000-p-24 picked; rlline 24 c20261119T113000-p-24 landed
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ -z "$got" ] && jq -e '.fixes == [{issue: 24, state: "landed"}]' "$RUN" > /dev/null && jq -e '.held | index(25)' "$ST/control.json" > /dev/null \
+    || fail "with #24 a landed fix and #25 held again, its body now 'This is not a Release fix: 1.1.0', the pick took '$got', or the fixes are not only the landed #24, or #25 is not held: $(cat "$RUN" "$ST/control.json" "$T/$CASE/run.out")"
+}
+
 # relkept() on odd input. Bug it catches: a reader that asked GitHub of an issue the search already found, of one
 # released before the run ended (no fix), or of one whose kept text has no such line, or that added only one of two.
 # Of #31 and #32 (released after the run ended, the line in their kept text, not found), #33 (kept text with no line),

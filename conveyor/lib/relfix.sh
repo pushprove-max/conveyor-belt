@@ -39,16 +39,23 @@ relfixtexts() { # <issues json, with body>
 # search left out that the owner released with its sum after the red run ended (released {at, sum}) and whose kept text
 # (RELBODIES) has that line: the search reads the body now, so an edit that took the line out after the yes would
 # leave out a fix whose card builds the text of the yes (relbody()). An issue released before the run ended was opened
-# before it too, so it is no fix (relfixlist()), and is not asked. Each is asked of GitHub (gh api), as gh issue list
+# before it too, so it is no fix (relfixlist()), and is not asked. An issue the pick held again after an edit (its
+# entry has changed, or the record holds it: edited(), lib/pick.sh) is no fix when its body now has no such line, found
+# by the search (which also finds the words inside other text) or not: no card builds the text of the yes, and the
+# owner's next release keeps the body now, so it would be an open fix no card can close. One whose body now still has
+# the line is left to relfixtexts(), as found. Each is asked of GitHub (gh api), as gh issue list
 # gives it, with who opened it; relfixtexts() then reads it by the text of the yes. Such an issue deleted on GitHub (gh api
 # says HTTP 404 or 410) is a closed fix with its kept text when the last read of the fixes (the run record's fixes)
 # found it, as that read found it opened after the run's end (its createdAt here is its release time, also after the
 # end); one that read did not find is left out, as when the time it was opened is not known. Fails when the control
 # record, the last read's fixes or such an issue cannot be read (another gh failure), or the issues given are not an array.
 relkept() { # <version> <the run's end> <issues json> [the last read's fixes json, as the run record keeps them]
-  local c ns n i add='' t e f at
-  c=$(ctl) && ns=$(jq -r --arg e "$2" --slurpfile is <(printf '%s' "$3") '($is[0] | arrays | map(.number)) as $have | .released | to_entries[]
-      | select((.value | type) == "object" and .value.at > $e and (.key | tonumber | IN($have[]) | not)) | .key' <<<"$c") || return 1
+  local c is ns n i add='' t e f at
+  c=$(ctl) && is=$(jq -ce --arg v "$1" --slurpfile c <(printf '%s' "$c") "$RELFIXJQ"'$c[0] as $c | ($c.held // []) as $held | arrays
+      | map(select((($c.released[.number | tostring] // null) as $r | ($r | type) == "object" and ($r.changed != null or (.number | IN($held[]))))
+        and ((.body // "") | test(relfixre($v)) | not) | not))' <<<"$3") \
+    && ns=$(jq -r --arg e "$2" --slurpfile is <(printf '%s' "$is") '($is[0] | arrays | map(.number)) as $have | (.held // []) as $held | .released | to_entries[]
+      | select((.value | type) == "object" and .value.at > $e and .value.changed == null and (.key | tonumber | IN($have[], $held[]) | not)) | .key' <<<"$c") || return 1
   for n in $ns; do
     [ -f "$RELBODIES/$n.md" ] && jq -en --arg v "$1" --rawfile b "$RELBODIES/$n.md" "$RELFIXJQ"'$b | test(relfixre($v))' > /dev/null || continue
     t=$(mktemp) || return 1
@@ -65,6 +72,6 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
     [ -n "$i" ] || { echo "conveyor: #$n, released with the line Release fix: $1, cannot be read (gh api)${e:+: $e}" >&2; return 1; }
     add+=$i$'\n'
   done
-  [ -n "$add" ] || { printf '%s\n' "$3"; return 0; }
-  printf '%s\n%s' "$3" "$add" | jq -cs '.[0] + .[1:]'
+  [ -n "$add" ] || { printf '%s\n' "$is"; return 0; }
+  printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
 }
