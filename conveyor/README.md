@@ -1900,7 +1900,8 @@ and files no issue (or runs the file by hand, with no session: `testaction run`,
 
 The test file is a path of the repo as main has it. The session runs on the Tests seat of the control record: a CLI
 installed on the host, a model and an effort, set by `conveyor.sh control tests <cli> <model> [effort]` as the other
-seats are (any model name, listed by that CLI or not; an effort left out is medium). With no Tests seat set, the
+seats are (any model name, listed by that CLI or not; an effort left out is medium, or the model's default on
+antigravity). With no Tests seat set, the
 command starts no session and says why (exit 2).
 
 The session is given the file; its recorded times, from the test lines of the card records (`times`, `timed` and
@@ -1908,7 +1909,8 @@ The session is given the file; its recorded times, from the test lines of the ca
 its verdict (card, main, flaky, or none on record), its card, its failing cases and the end of the step's output. It may read the repo: it runs in a copy of
 main as it is at the ask (a worktree under the cards folder, removed when the session ends), whose files it cannot
 write. It may not write to the repo, file an issue or change state: a Claude session has only Read, Grep and Glob, a
-Codex one its read-only sandbox, an OpenCode one the review's read-only agent, and the `gh` first on its PATH refuses
+Codex one its read-only sandbox, an OpenCode one the review's read-only agent, an Antigravity one only the tools that
+read, list and search its worktree, and the `gh` first on its PATH refuses
 every call. The command returns the action's id once the session has started, or once it is queued.
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes

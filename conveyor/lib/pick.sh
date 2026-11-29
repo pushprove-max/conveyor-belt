@@ -634,6 +634,10 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
         -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
     opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
+    # agy reads only, in the scratch folder (agyready readonly, lib/agy.sh).
+    antigravity) s=$(agyready "$d" readonly) || { echo "$s"; return 1; }
+      (REVIEW_TIMEOUT=$2 agyro "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
+      [ $rc != 0 ] || jq -Rrn "$AGYANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
     *) rc=1 ;;
   esac
   # Its login failed and the proxy is the builder's fallback: asked again at once through the proxy.

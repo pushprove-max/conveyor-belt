@@ -15,7 +15,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # keeps its arguments, one a line (agy-args), its folder (agy-dir) and what it was given on stdin (agy-in), then runs
 # $STUB/agy-cmd, its output kept in agy-out too.
 agysetup() { # <issues json>
-  setup "$1"
+  setup "$1"; agystub
+}
+agystub() {
   # stub: agy is not installed where the tests run, and a real one would call Google's API
   cat > "$STUB/agy" <<'EOF'
 #!/usr/bin/env bash
@@ -27,8 +29,8 @@ EOF
   chmod +x "$STUB/agy"
 }
 
-# Bugs: antigravity cannot be set as the builder, or is set with an effort agy does not take, or as a seat no agy run
-# serves yet, or offered for one in the Board's pickers; `conveyor.sh clis` does not list it, or its models (`agy models`), with agy installed; an agy build runs
+# Bugs: antigravity cannot be set as the builder, or is set with an effort agy does not take, or is not offered in
+# each seat's picker on the Board; `conveyor.sh clis` does not list it, or its models (`agy models`), with agy installed; an agy build runs
 # on Claude Code, outside the worktree, not headless, with no stream-JSON, without the card's prompt on stdin, its
 # effort or a time limit; its answer is not read, by the Done-when check either (a reply with every D<n> line fails
 # it, and costs a fix); its line has no tokens, usage or effort, or the seat's model in place of the one agy names.
@@ -42,15 +44,13 @@ t_agybuild() {
   agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"; echo "$GO" > "$STUB/review.1"; tune '.tunables.buildTimeout = 900'
   out=$(loop control model antigravity gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
     || fail "control model antigravity gem-1 turbo: the builder was given an effort agy does not take: $out"
-  out=$(loop control reviewer antigravity gem-1 2>&1); [ $? = 2 ] && grep -qF 'antigravity runs only the builder seat' <<<"$out" \
-    || fail "control reviewer antigravity gem-1: a seat no agy run serves was set: $out"
   loop control model antigravity gem-1 high >/dev/null 2>&1 || fail "control model antigravity gem-1 high failed with agy on PATH: $(loop control model antigravity gem-1 high 2>&1)"
   [ "$(jq -c .model "$ST/control.json")" = '{"cli":"antigravity","model":"gem-1","effort":"high"}' ] \
     || fail "control model antigravity gem-1 high did not set the builder seat: $(jq -c .model "$ST/control.json")"
   [ "$(loop clis | jq -c .antigravity)" = '["gem-1","gem-2-high"]' ] || fail "conveyor.sh clis does not list antigravity with the models agy lists: $(loop clis)"
-  # The Board's seat pickers (modelsettings' clis): antigravity for the builder alone, as no other seat can be saved on it.
-  fx_in 'modelsettings | jq -c "[.builder, .reviewer, .judge] | map(.clis | has(\"antigravity\"))"'
-  [ "$(cat "$T/$CASE/run.out")" = '[true,false,false]' ] || fail "modelsettings: antigravity is not offered for the builder alone (builder, reviewer, judge): $(cat "$T/$CASE/run.out")"
+  # The Board's seat pickers (modelsettings' clis): antigravity for each seat, as each can be saved on it.
+  fx_in 'modelsettings | jq -c "[.builder, .reviewer, .judge] | map(.clis.antigravity.efforts | length)"'
+  [ "$(cat "$T/$CASE/run.out")" = '[5,5,5]' ] || fail "modelsettings: antigravity and its efforts are not offered for each seat (builder, reviewer, judge): $(cat "$T/$CASE/run.out")"
   # The calls, one a line: the tool and its arguments, as agy names them. The test run asks for a larger heap than the
   # cap, which the guard refuses: one with no heap flag is run capped, not refused.
   jq -cn '["run_command", {CommandLine: "node --max-old-space-size=8192 --test a.test.js", Cwd: "."}], ["run_command", {CommandLine: "rg two"}], ["run_command", {CommandLine: "cat a.txt"}],
@@ -161,6 +161,11 @@ t_agydoctor() {
   out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed with agy signed out and no seat on antigravity: $out"
   grep -qF 'warning: no seat runs on antigravity now, so agy needs no sign-in yet: a sign-in for antigravity (agy)' <<<"$out" \
     || fail "doctor with agy signed out and no seat on antigravity did not warn: $out"
+  # Bug: doctor read only the builder's and the fixes' seats, so a Tests seat on antigravity passed it signed out.
+  (cd "$S" && CONVEYOR_MAIN=$S PATH=$b:$PATH bash "$X" control tests antigravity gem-1 >/dev/null 2>&1) || fail "control tests antigravity gem-1 failed"
+  out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) && fail "doctor passed with agy signed out and the Tests seat on antigravity (control tests antigravity gem-1): $out"
+  grep -qF 'missing: a sign-in for antigravity (agy)' <<<"$out" || fail "doctor with agy signed out and the Tests seat on antigravity (control tests antigravity gem-1) has no missing sign-in line: $out"
+  (cd "$S" && CONVEYOR_MAIN=$S PATH=$b:$PATH bash "$X" control tests default >/dev/null 2>&1) || fail "control tests default failed"
   (cd "$S" && CONVEYOR_MAIN=$S PATH=$b:$PATH bash "$X" control model antigravity gem-1 >/dev/null 2>&1) || fail "control model antigravity gem-1 failed"
   out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) && fail "doctor passed with agy signed out and the builder on antigravity: $out"
   grep -qF 'missing: a sign-in for antigravity (agy): it has no cached credentials and no Gemini API key; fix: run agy in a terminal and sign in' <<<"$out" \
@@ -174,4 +179,137 @@ t_agystartcheck() {
   fx_in 'startcheck "{\"seat\": \"builder\", \"cli\": \"antigravity\", \"model\": \"gem-2\", \"account\": \"\"}"; echo "rc=$?"'
   grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(paste -sd ' ' "$STUB/agy-args")" = '-p Reply with the one word OK. --model gem-2 --print-timeout 110s' ] \
     || fail "startcheck {cli: antigravity, model: gem-2} did not ask agy on that model: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
+}
+
+# Bugs: a per-card seat on an agy model the pack lists is refused, or one on a model it does not list, or at an effort
+# agy does not take, is taken (cardok()); a review or a judge call on an antigravity seat runs on Codex or Claude,
+# outside the worktree, not headless, or not on the seat's model and effort; it runs with a tool that writes, runs a
+# command or reads outside the worktree and the staged change; its answer is not read as the other CLIs' are (the
+# review's finding and NO-GO, the judge's decline: the finding then still costs a fix round); what the judge used is
+# not on the review's line. judging() and judgeone() (judge.test.sh) run review() and judged() as a card does.
+t_agyreview() {
+  local out wt g
+  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
+  judging "[$(issue 7 2026-01-01)]"; agystub; wt=$T/$CASE/cards/c7
+  tune '.models.allowed.antigravity = ["gem-1", "gem-2"]'
+  out=$(loop control card 7 reviewer gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
+    || fail "control card 7 reviewer gem-1 turbo: the card's reviewer was given an effort agy does not take: $out"
+  out=$(loop control card 7 judge gem-9 2>&1); [ $? = 2 ] && grep -qF 'gem-9 is not one of the models' <<<"$out" \
+    || fail "control card 7 judge gem-9: the card's judge was set to a model the pack does not list: $out"
+  loop control card 7 reviewer gem-1 high >/dev/null 2>&1 && [ "$(jq -c '.cards["7"].reviewer' "$ST/control.json")" = '{"model":"gem-1","effort":"high"}' ] \
+    || fail "control card 7 reviewer gem-1 high: an agy model the pack lists was refused: $(loop control card 7 reviewer gem-1 high 2>&1)"
+  loop control reviewer antigravity gem-1 high >/dev/null && loop control judge antigravity gem-2 >/dev/null \
+    || fail "control reviewer antigravity gem-1 high, or control judge antigravity gem-2, was refused with agy on PATH"
+  # The review asks the guard hook what the calls below may do, as agy does before each call; the judge answers.
+  cat > "$STUB/agy-cmd" <<'EOF'
+paste -sd ' ' "$STUB/agy-args" >> "$STUB/agy-calls"; pwd >> "$STUB/agy-dirs"; m=$(sed -n '/^--model$/{n;p;}' "$STUB/agy-args")
+p=$(jq -r .message.content "$STUB/agy-in")
+if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" > "$STUB/agy-judged"; r='F1 DECLINE: the proof needs a stub built to misbehave'
+else
+  cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/hooks.json)
+  for c in "[\"view_file\", {\"AbsolutePath\": \"$PWD.rv/staged.diff\"}]" '["grep_search", {"Query": "two", "SearchPath": "."}]' '["view_file", {"AbsolutePath": "/etc/hostname"}]' \
+    '["write_to_file", {"TargetFile": "a.txt", "CodeContent": "x"}]' '["run_command", {"CommandLine": "cat a.txt"}]'; do
+    jq -c --arg d "$PWD" '{conversationId: "c1", workspacePaths: [$d], toolCall: {name: .[0], args: .[1]}}' <<<"$c" | bash -c "$cmd" > "$STUB/o" 2>/dev/null
+    printf '%s\t%s\n' "$c" "$(cat "$STUB/o")" >> "$STUB/agy-guard"
+  done
+  r=$'[P1] a.txt:2 wrong word. Proof: the line says two\nUSER-VISIBLE: no\nVERDICT: NO-GO'
+fi
+jq -cn --arg m "$m-0427" '{event: "init", init: {model: $m}}'
+echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file"}}'
+jq -cn --arg r "$r" '{event: "result", result: {status: "SUCCESS", response: $r, num_turns: 1, usage: {input_tokens: 100, output_tokens: 7, cache_read_tokens: 60}}}'
+EOF
+  judgeone 7 -
+  [ ! -e "$STUB/judges" ] && [ ! -e "$STUB/asked" ] || fail "the review or the judge on antigravity ran on Claude or Codex: $(cat "$STUB/judges" "$STUB/asked" 2>&1)"
+  [ "$(wc -l < "$STUB/agy-calls")" = 2 ] && [ "$(sort -u "$STUB/agy-dirs")" = "$wt" ] \
+    && sed -n 1p "$STUB/agy-calls" | grep -qx -- '-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --mode auto --print-timeout [0-9]*s --model gem-1 --effort high' \
+    && sed -n 2p "$STUB/agy-calls" | grep -qx -- '-p .* --print-timeout [0-9]*s --model gem-2' \
+    || fail "the review (gem-1 high) and the judge (gem-2, no effort) did not run agy headless in the worktree: $(cat "$STUB/agy-calls" "$STUB/agy-dirs")"
+  # The guard, call by call: the call, then the hook's answer (nothing: allowed).
+  g=$(cat "$STUB/agy-guard")
+  grep -qxF "[\"view_file\", {\"AbsolutePath\": \"$wt.rv/staged.diff\"}]	" <<<"$g" && grep -qxF '["grep_search", {"Query": "two", "SearchPath": "."}]	' <<<"$g" \
+    || fail "the review's read of the staged change ($wt.rv/staged.diff) or its search of the worktree was refused: $g"
+  grep -qF '["view_file", {"AbsolutePath": "/etc/hostname"}]	{"decision":"deny","reason":"conveyor: this session reads only in' <<<"$g" \
+    || fail "the call view_file {AbsolutePath: /etc/hostname}, outside the worktree, was let through: $g"
+  grep -qF '["write_to_file", {"TargetFile": "a.txt", "CodeContent": "x"}]	{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' <<<"$g" \
+    && grep -qF '["run_command", {"CommandLine": "cat a.txt"}]	{"decision":"deny","reason":"conveyor: this session only reads: the tool run_command is refused' <<<"$g" \
+    || fail "the calls write_to_file {TargetFile: a.txt} or run_command {CommandLine: cat a.txt} were let through: $g"
+  grep -qF 'F1 [inside the diff' "$STUB/agy-judged" && grep -qx 'body of 7' "$STUB/agy-judged" || fail "the agy judge was not given the review's finding and the issue: $(head -c 600 "$STUB/agy-judged")"
+  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
+    || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"
+  [ "$(jf 7 '.judge | [.model, .tokens, .usage, .stats.turns] | tojson')" = '["gem-2-0427",{"claude":47},{"input":40,"write":0,"write1h":0,"read":60,"output":7},1]' ] \
+    || fail "what the agy judge used is not on the review's fields: $(jf 7 '.judge | tojson')"
+}
+
+# Bugs: a test action on an antigravity Tests seat is set at an effort agy does not take, runs on another CLI or with
+# a tool that writes, never starts as its hooks file cannot be written in the read-only copy it reads, or its text and
+# verdict are not read; with no effort it gives agy one all the same.
+t_agytests() {
+  local out id
+  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
+  tasetup; agystub
+  out=$(loop control tests antigravity gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo' <<<"$out" \
+    || fail "control tests antigravity gem-1 turbo: the Tests seat was given an effort agy does not take: $out"
+  loop control tests antigravity gem-1 > /dev/null || fail "control tests antigravity gem-1 was refused with agy on PATH"
+  cat > "$STUB/agy-cmd" <<'EOF'
+cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/hooks.json)
+jq -cn '{toolCall: {name: "write_to_file", args: {TargetFile: "a.txt", CodeContent: "x"}}}' | bash -c "$cmd" > "$STUB/agy-guard" 2>/dev/null
+jq -cn '{event: "result", result: {status: "SUCCESS", response: "It runs fast.\nVERDICT: keep", num_turns: 1, usage: {input_tokens: 10, output_tokens: 2}}}'
+EOF
+  id=$(loop testaction judge tests/x.test.sh 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the judge on antigravity did not start: $id"
+  # wait_until: the action's session runs in the background, as the Board starts one; only its record says it ended.
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the agy test action did not end done"
+  [ "$(tarec "$id" '[.cli, .model, .effort, .verdict] | tojson')" = '["antigravity","gem-1","","keep"]' ] && grep -q 'It runs fast' "$ST/testactions/$id.txt" \
+    || fail "the agy test action's text or verdict was not read: $(cat "$ST/testactions/$id.json" "$ST/testactions/$id.txt")"
+  [[ $(cat "$STUB/agy-dir") == */testactions/$id ]] && ! grep -qx -- '--effort' "$STUB/agy-args" || fail "agy did not run in the action's copy, or was given an effort: $(cat "$STUB/agy-dir" "$STUB/agy-args")"
+  grep -qF '{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' "$STUB/agy-guard" \
+    || fail "the call write_to_file {TargetFile: a.txt} of a test action was let through: $(cat "$STUB/agy-guard")"
+}
+
+# Bug: with the worktree's .agents a symbolic link to another folder, agyready() wrote the guard's hooks.json there,
+# overwriting a file outside the worktree, and started the session with no guard in the worktree.
+t_agyhooklink() {
+  local w=$T/$CASE/wt o=$T/$CASE/outside
+  agysetup '[]'
+  mkdir -p "$o" && echo keep > "$o/hooks.json" && git init -q "$w" && ln -s "$o" "$w/.agents" || fail "the worktree with a linked .agents was not made"
+  fx_in "agyready '$w' readonly; echo \"rc=\$?\""
+  grep -qx 'rc=1' "$T/$CASE/run.out" && grep -qF '.agents or its hooks.json is a symbolic link' "$T/$CASE/run.out" && [ "$(cat "$o/hooks.json")" = keep ] \
+    || fail "agyready $w readonly, its .agents a link to $o: not refused, or $o/hooks.json was written: $(cat "$T/$CASE/run.out" "$o/hooks.json")"
+}
+
+# Bug: the read-only guard checked a path by its name alone, so a view_file of a link in the worktree to a file
+# outside it was let through.
+t_agyguardlink() {
+  local w=$T/$CASE/wt o=$T/$CASE/secret.txt c out
+  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
+  mkdir -p "$w" && echo s > "$o" && echo a > "$w/a.txt" && ln -s "$o" "$w/link.txt" || fail "the worktree with a link out of it was not made"
+  for c in "link.txt deny" "a.txt allow" "gone.txt deny"; do
+    out=$(jq -cn --arg p "$w/${c% *}" '{toolCall: {name: "view_file", args: {AbsolutePath: $p}}}' | node "$SRC/agy/guard.mjs" --readonly "$w" 2>/dev/null)
+    if [ "${c#* }" = deny ]; then grep -qF '"decision":"deny"' <<<"$out" || fail "guard --readonly $w, view_file {AbsolutePath: $w/${c% *}}: not refused: $out"
+    else [ -z "$out" ] || fail "guard --readonly $w, view_file {AbsolutePath: $w/${c% *}}: refused: $out"; fi
+  done
+}
+
+# Bugs: an Antigravity judge with no effort ran at medium, where agy takes its own default for the model: the judge
+# the pack's models give (judgenow()), a per-card one with no effort to take (cardfit()), and the one Pick for me
+# (pickcall()) and the split check (splitcall()) ask.
+t_agyjudgeeffort() {
+  local out
+  agysetup "[$(issue 7 2026-01-01)]"
+  # The reviewer: codex gpt-x, the pack's first; the judge, the first model of another program: gem-1, on agy.
+  tune '.models.allowed = {claude: [], "claude-reviewer": [], codex: ["gpt-x"], antigravity: ["gem-1"]}'
+  fx_in 'seat judge'
+  [ "$(jq -c '[.agent, .effort]' "$T/$CASE/run.out")" = '["antigravity",""]' ] || fail "seat judge, no judge set and gem-1 the one other program's model: $(cat "$T/$CASE/run.out")"
+  loop control card 7 judge gem-1 >/dev/null || fail "control card 7 judge gem-1 was refused"
+  fx_in 'SEATCARD=7 seat judge'
+  [ "$(jq -c '[.agent, .effort]' "$T/$CASE/run.out")" = '["antigravity",""]' ] \
+    || fail "seat judge of card 7 (control card 7 judge gem-1, and no project judge effort): $(cat "$T/$CASE/run.out")"
+  jq -cn '{event: "result", result: {status: "SUCCESS", response: "{}", num_turns: 1}}' > "$STUB/agy-answer"
+  echo 'cat "$STUB/agy-answer"' > "$STUB/agy-cmd"
+  out=$(loop control card 7 pick 2>&1); grep -qx -- '--model' "$STUB/agy-args" && ! grep -qx -- '--effort' "$STUB/agy-args" \
+    || fail "control card 7 pick with the judge gem-1 on agy, no effort: agy not asked, or given an effort: $out $(cat "$STUB/agy-args" 2>&1)"
+  rm -f "$STUB/agy-args"
+  # CONVEYOR_SPLIT_CMD: the cases' stand-in for the judge (lib.sh), unset so the split check asks the judge's seat.
+  fx_in 'unset CONVEYOR_SPLIT_CMD; ans=""; splitcall "$(ctl)" "split it?"; echo "rc=$? $ans"'
+  grep -qx -- '--model' "$STUB/agy-args" && ! grep -qx -- '--effort' "$STUB/agy-args" \
+    || fail "splitcall with the judge gem-1 on agy, no effort: agy not asked, or given an effort: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
 }

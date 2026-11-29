@@ -3,7 +3,7 @@
 # mode is run, pause or stop; cap and guard are a number or null; held is issue numbers, order issue numbers and card ids (a card id is a string, CARDIDRE); rules.never is
 # the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first), rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
 # needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh), picks the owner's decision on each group's trial challenger ({"<small|medium> <docs|code>": {decision: promote, keep, drop, add or next, at, challenger and promoted: {model, effort}, when the owner's next set them}}) and on the reviewer and judge seats ({"reviewer" or "judge": {decision: promote, at, choice: {model, effort}}}, `control pick`) and pickBack null or {at, reason}, the rule's own return to shadow (pickback()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
-# CLI that runs the seat (claude, codex or opencode), model, effort (null: the seed's)}, cli left out of one that names
+# CLI that runs the seat (claude, codex, opencode or antigravity), model, effort (null: the seed's)}, cli left out of one that names
 # a model of the pack's models.allowed, whose program it is (seatnow()); fix (the session that repairs review
 # findings) and testFix (the one that repairs failed changed tests) are null, the card's builder, or a builder seat of
 # their own, as model is (seat()); tests (the Tests seat, the test actions'
@@ -213,15 +213,15 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
 # project's: each named by its model alone, so it runs on the CLI the pack lists it under, at its own effort, else the
 # project's seat's. One whose model the pack no longer allows the seat is passed over: the project's stands.
 # cardfit: a per-card seat that took the project's effort, and whose CLI does not take that effort ($e, EFFORTS),
-# runs at medium.
+# runs at medium (an Antigravity one at "", agy's default for the model, as it does with no effort at all).
 PERCARD='def cardset($c; $n): ($c // {} | .cards // {} | .[$n] // {});
   def percard($c; $n): cardset($c; $n) as $p | okmodels("builder") as $ob | okmodels("reviewer") as $or
     | reduce (["builder", "model", $ob], ["reviewer", "reviewer", $or], ["judge", "judge", $or]) as [$k, $f, $ok] ($c;
         if $p[$k].model != null and ([$ok[][]] | index($p[$k].model)) != null
         then .[$f] = {model: $p[$k].model, effort: ($p[$k].effort // (.[$f] // {}).effort)} else . end);
   def cardfit($c; $n; $e; $k): cardset($c; $n)[$k] as $o
-    | if . == null or $o.model == null or $o.effort != null or .effort == null then .
-      else .effort as $f | if ($e[.agent // ""] // [] | index($f)) == null then .effort = "medium" else . end end;'
+    | if . == null or $o.model == null or $o.effort != null or .effort == null or (.agent == "antigravity" and .effort == "") then .
+      else .effort as $f | if ($e[.agent // ""] // [] | index($f)) == null then .effort = (if .agent == "antigravity" then "" else "medium" end) else . end end;'
 # The seats in force, the builder's, the reviewer's and the judge's (judgeseat), worked out together in one jq run and
 # kept, keyed on the exact text of the control record and of models.allowed (SEAT_K), so a step that asks for a seat
 # again starts no program for it, nor does a subshell or card started after; any other text is worked out again.
@@ -267,15 +267,16 @@ seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the ca
 # judge is the one when it names a model, on its CLI (cli, or for one named by its model alone the program the pack
 # lists it under for the review), the reviewer's CLI too; else the first of the models the pack allows the review
 # that another program than the reviewer's runs (Claude's or OpenCode's for a Codex reviewer, and so on), at medium
-# effort. Nothing when there is none.
+# effort (an Antigravity judge, the record's with no effort or that first model: "", agy's default for the model, as
+# seatnow() gives an Antigravity seat). Nothing when there is none.
 # judgenow($c; $r) is that answer in jq, from models.allowed (its input), the control record $c and the reviewer's
 # seat $r, so the Board's settings (SETTINGS) name the same model.
 JUDGENOW='def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.agent])) as $ok
     | def of($x; $m): [$x | to_entries[] | select(.value | index($m)) | .key] | first;
     ($c // {} | .judge // {}) as $o
     | (if $o.model == null then null else $o.cli // of($all; $o.model) end) as $a
-    | if $a != null then {model: $o.model, effort: ($o.effort // "medium"), agent: $a} | ocmark
-      else ([$ok[][]] | first) as $m | select($m != null) | {model: $m, effort: "medium", agent: of($ok; $m)} end;'
+    | if $a != null then {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark
+      else ([$ok[][]] | first) as $m | select($m != null) | of($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g} end;'
 judgeseat() { seat judge; }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
@@ -1112,7 +1113,7 @@ inforce() { # [the control record, when the caller has read it]
 # allowed: the same by CLI ({<cli>: its models, OpenCode's without the opencode: mark}: the list the Board offers after
 # a CLI's own models, each once),
 # efforts: the efforts the program of the model in force takes, agent: that program (null when no model is in
-# force), clis: the CLIs installed on this host that the seat can be set to (antigravity the builder's alone), each {models: the models it has
+# force), clis: the CLIs installed on this host that the seat can be set to, each {models: the models it has
 # registered (null: it offers no list, so the Board offers allowed's alone; either way, then a typed name), efforts: the efforts it takes in this seat}, and
 # missing: why the seat in force cannot start on this host (MISSING; null when it can)}, and judge, the review's judge
 # (judgeseat()): the same fields, its choices (and allowed) the models the pack allows the review and its clis every
@@ -1121,7 +1122,7 @@ inforce() { # [the control record, when the caller has read it]
 # settings($c; $e; $h) is that answer in jq, from models.allowed (its input), the control record $c, EFFORTS ($e) and
 # the host's report $h (hostclis()).
 SETTINGS="$SEATNOW$JUDGENOW$MISSING"'def settings($c; $e; $h): . as $a | (first(seatnow("builder"; $c)) // null) as $b | (first(seatnow("reviewer"; $c)) // null) as $r
-    | def offer($s; $x): $x | (if $s == "builder" then . else del(.antigravity) end) | with_entries(.value = {models: .value, efforts: (if $s == "builder" and .key == "opencode" then [] else $e[.key] end)});
+    | def offer($s; $x): $x | with_entries(.value = {models: .value, efforts: (if $s == "builder" and .key == "opencode" then [] else $e[.key] end)});
       def gone($now): if $now == null then null else $now | missing($h) end;
       def bycli($m): $m | with_entries(.value |= map(sub("^opencode:"; "")));
       def one($s; $k; $now): ($a | [okmodels($s)[][]]) as $ok | ($c // {} | .[$k] // {}) as $o
@@ -1233,14 +1234,15 @@ pickcall() { # <issue json> <control record> [<seats' models>]
   mapfile -t x < <(SEATCARD='' cardaccts "$c")
   t0=$SECONDS
   # The project's judge, as the prompt names it: never the issue's own (SEATCARD empty), whose model the line would misname.
-  out=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PICK_TIMEOUT" "${effort:-medium}" "$(jq -c --arg a "${x[1]-${x[0]-}}" '.account = (if $a == "" then null else $a end)' <<<"$c")" "$p"); rc=$?
+  out=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PICK_TIMEOUT" "$effort" "$(jq -c --arg a "${x[1]-${x[0]-}}" '.account = (if $a == "" then null else $a end)' <<<"$c")" "$p"); rc=$?
   ans=$(cat "$d/answer" 2>/dev/null)
   # A Codex judge set by family name runs on the model id askmodel() resolved it to: the line names that one, which
   # the Board has a price for.
   [ ! -s "$d/model" ] || { model=$(head -n 1 "$d/model"); PICKMODEL=$model; }
   # The call's usage, as a session's line has it: a Claude judge's from its JSON output (askmodel() keeps it in raw),
   # split as sessionread.jq splits a session's; a Codex judge's from its events (err), as codexread.jq reads a
-  # session's; an OpenCode judge's from its events, with OpenCode's cost, as opencoderead.jq reads them. A Codex
+  # session's; an OpenCode judge's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy judge's
+  # from its events, as agyread.jq reads them. A Codex
   # judge cut off before its turn completed (the timeout) has its running total read from the session file Codex
   # kept (rollout()), as judgecall() (lib/review.sh) reads a review judge's. The file is kept: the Board reads Codex's
   # session files for its usage reading and API spend.
@@ -1248,6 +1250,7 @@ pickcall() { # <issue json> <control record> [<seats' models>]
     codex) run=''; s=$(rollout "$d/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
       PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/err" 2>/dev/null) ;;
     opencode) PICKUSE=$(jq -Rcn --arg m "$model" --argjson s $((SECONDS - t0)) "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
+    antigravity) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
     *) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s}
     + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
        | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
@@ -1256,7 +1259,7 @@ pickcall() { # <issue json> <control record> [<seats' models>]
        | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
        // {unread: "the judge'"'"'s answer holds no token usage"})' "$d/raw" 2>/dev/null) ;;
   esac
-  [ -n "$PICKUSE" ] || PICKUSE=$(jq -cn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  [ -n "$PICKUSE" ] || PICKUSE=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
   rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$out" ] || { PICKWHY="the judge ($model) did not answer: ${out:-exit $rc; 124 is the ${PICK_TIMEOUT}s timeout}"; return 1; }
   # The answer's JSON object: from its first { to its last }.
@@ -1503,8 +1506,6 @@ control() { # [action [arguments]]
       [ $# -ge 2 ] && [[ " $CLINAMES " == *" $ag "* ]] && [[ $2 =~ $x ]] || { bad; return; }
       x=$(hostclis) && x=$(jq -rn --argjson h "$x" --arg c "$ag" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
       [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
-      # Antigravity runs the builder seat alone: the review, the judge and the test actions have no agy run yet.
-      [ "$ag" != antigravity ] || [ "$a" = model ] || { echo "conveyor: antigravity runs only the builder seat (control model antigravity <model>); nothing changed" >&2; return 2; }
       # The OpenCode builder takes no effort (seatnow()).
       es=$(jq -c --arg a "$ag" --arg s "$a" 'if $s == "model" and $a == "opencode" then [] else .[$a] end' <<<"$EFFORTS")
       [ $# = 2 ] || jq -en --argjson e "$es" --arg x "$3" '$e | index($x)' >/dev/null \

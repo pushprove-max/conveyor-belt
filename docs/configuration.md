@@ -1385,13 +1385,14 @@ PR on the Board's Rules tab, sets it in the control record, and the record wins 
 
 ## Models
 
-Each seat (Builder, Reviewer, Judge) is a CLI and a model. The CLI is one of `claude`, `codex` and `opencode` that is
-installed on the machine that runs the loop. The model is one that the CLI lists, or any name you type. On the Rules
+Each seat (Builder, Reviewer, Judge, Tests) is a CLI and a model. The CLI is one of `claude`, `codex`, `opencode` and
+`antigravity` (the `agy` command) that is installed on the machine that runs the loop. Each of the four seats can run
+on `antigravity`. The model is one that the CLI lists, or any name you type. On the Rules
 tab, Other… in the model list gives a field for the name, and the model in force then says "(not listed)". A model the
 CLI cannot run fails in the card, and the card shows the error.
 
 `conveyor.sh control model|reviewer|judge <cli> <model> [effort]`, or the Rules tab, sets a seat. `default` clears it.
-The effort is one that the CLI takes. The judge can run on the reviewer's CLI, and the Rules tab then says it is of
+`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. The effort is one that the CLI takes. The judge can run on the reviewer's CLI, and the Rules tab then says it is of
 the same family. Left at default, the judge runs on another CLI than the reviewer's.
 
 ### The rule Serena
@@ -1441,6 +1442,7 @@ The host asks each CLI for its models:
   host also asks the proxy for its `/v1/models` list, with the route's key. It adds the proxy's models to the Codex models, so a model that the proxy serves shows up before Codex reports it. A proxy that
   does not answer adds no models, and nothing fails. The host does not ask the OpenAI API (`kind` `api`) for its list.
 - OpenCode: `opencode models`, one `<provider>/<model>` a line.
+- Antigravity: `agy models`, one model a line.
 - Claude Code has no command and no file that lists the models your account can use (its `--model` takes an alias
   such as `opus`, or a full name). For Claude, the Board offers the pack's list, or the list that comes with Conveyor
   when you set none, and a field for any other name.
@@ -1467,9 +1469,12 @@ or not set, for OpenCode when the pack lists no OpenCode model, or for a CLI tha
 The pack's `models.allowed` limits nothing. Its first model for a seat is the seat's default, run by the CLI it is
 listed under:
 
-- for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`) and `codex-builder`
-  (`models.allowed["codex-builder"]`),
-- for the reviewer and the judge: `codex`, `claude-reviewer` and `opencode`.
+- for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex-builder`
+  (`models.allowed["codex-builder"]`) and `antigravity`,
+- for the reviewer and the judge: `codex`, `claude-reviewer`, `opencode` and `antigravity`.
+
+A model of `models.allowed.antigravity` is an `agy` model name, as `agy models` lists it. An issue's own seats
+([Settings for one card](#settings-for-one-card)) can use these models too.
 
 A model that a seat runs, or that the project's model list has, can have no price. The model list is
 `models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex
@@ -1497,6 +1502,17 @@ To use OpenCode for a seat:
 For the reviewer and the judge, OpenCode gets the effort as the model's variant. OpenCode reviews are read-only: it can
 read and search, but it cannot edit files or run commands. For the OpenCode and Codex builders, see OpenCode builder
 and Codex builder in [conveyor/README.md](../conveyor/README.md).
+
+To use Antigravity for a seat:
+
+1. Install the Antigravity CLI (`agy`) on the machine that runs the loop, and sign in ([Setup](setup.md)).
+2. Set the seat: `conveyor.sh control model antigravity <model> [effort]` for the builder,
+   `conveyor.sh control reviewer antigravity <model> [effort]`, `conveyor.sh control judge antigravity <model> [effort]`
+   or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models.
+
+With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
+can read, list and search the files of the folder it runs in ([Commands](commands.md)), and Conveyor refuses every
+other tool call. A path that is a symbolic link to a file outside that folder is refused.
 
 ## Privacy
 

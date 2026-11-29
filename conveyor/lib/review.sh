@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # One review, read-only, never running tests: of the staged diff, or as the third argument asks instead. It runs on
-# Codex, on Claude when the reviewer in force is a Claude model (claudereview, below), or on OpenCode when it is an
-# OpenCode one (opencodereview). A review and its judge run on the cores left for card work, as a build does
-# (slot_keepwords, lib/slots.sh).
-# Not --ephemeral: the session file Codex keeps is where a running review's tokens are read (rollout); it is
-# removed when the review ends, however it ends.
+# Codex, on Claude when the reviewer in force is a Claude model (claudereview, below), on OpenCode when it is an
+# OpenCode one (opencodereview), or on agy when it is an Antigravity one (antigravityreview(), lib/agy.sh). A review
+# and its judge run on the cores left for card work, as a build does (slot_keepwords, lib/slots.sh). Not --ephemeral:
+# the session file Codex keeps is where a running review's tokens are read (rollout); it is removed when the review ends, however it ends.
 # Answer in <worktree>.review; prints its record fields. A review that fails (a timeout, no answer) leaves the review
 # before it where it was: those are still the card's last findings, and block() keeps and posts them. It fails with 2
 # when it ended with no verdict (a non-zero exit, a timeout included, or an answer with neither a verdict nor token
@@ -85,7 +84,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
   # and is not.
   [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || ins+=$(donotraise)
   if [ "$agent" = claude ]; then apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort"
-  elif [ "$agent" = opencode ]; then apitries "$1" review "$1.events" opencodereview "$1" "$br" "$ins" "$model" "$effort"
+  elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort"
   else
     model=$(codexmodel "$model") || { echo "$model"; return 1; } # a family name, as the proxy lists it now
     apitries "$1" review "$1.events" codexreview "$1" "$br" "$ins" "$model" "$effort"
@@ -528,7 +527,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
       | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")] | @tsv' | awk '!seen[$0]++')
   printf '%s\n' "$out"
 }
-# One judge call, read-only as a review is (claudereview(), codexreview(), opencodereview()): its answer in
+# One judge call, read-only as a review is (claudereview(), codexreview(), opencodereview(), antigravityreview()): its answer in
 # <worktree>.judge. Prints its fields as one JSON object, {model, effort, sec} and, when they can be read, tokens,
 # usage and stats (turns, tool calls by name, models, as the review's line has them), and unread (why) when the usage
 # read is missing or only part of what it used (an OpenCode judge's holding its cost, usage.cost, when it reports one); one that fails prints them with failed (why) and fails.
@@ -567,6 +566,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "$model" '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [$m] else . end | del(.[] | nulls)' 2>/dev/null)
+  elif [ "$agent" = antigravity ]; then agyjudge "$1" "$2" "$3" "$model" "$effort" || return 1 # lib/agy.sh: it sets rc, sec and f
   else
     model=$(codexmodel "$model") || { jq -cn --arg r "$model" '{failed: $r}'; return 1; }
     codexsb read-only

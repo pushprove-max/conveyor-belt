@@ -138,6 +138,17 @@ t_presetopencode() {
     || fail "presetcheck of an OpenCode builder and reviewer, each at effort low, and a Codex judge with no effort, did not skip the builder alone and give the judge effort null: $out"
 }
 
+# Bug it catches: a preset skipped an antigravity reviewer, judge or Tests seat as "antigravity runs only the builder
+# seat", though `control reviewer|judge|tests antigravity <model>` takes each.
+t_presetantigravity() {
+  local out
+  setup '[]'
+  out=$(engine_once '. "$HERE/lib/preset.sh"; presetcheck "{\"reviewer\": {\"cli\": \"antigravity\", \"model\": \"g1\", \"effort\": \"high\"}, \"judge\": {\"cli\": \"antigravity\", \"model\": \"g1\"}, \"tests\": {\"cli\": \"antigravity\", \"model\": \"g1\", \"effort\": \"low\"}}"') \
+    || fail "presetcheck failed: $out"
+  [ "$(jq -c '[(.set | keys), .skipped, .set.judge.effort]' <<<"$out")" = '[["judge","reviewer","tests"],[],null]' ] \
+    || fail "presetcheck of an antigravity reviewer (effort high), judge (no effort) and Tests seat (effort low) did not keep all three: $out"
+}
+
 # Bug it catches (the review's case): a preset took values that `control` refuses: a finding kind of Always accept
 # that `control judge always` refuses, a weekly pause that is not a whole number, more than 999 test files at once, or
 # a level of May decline twice; or it refused the values that control takes.

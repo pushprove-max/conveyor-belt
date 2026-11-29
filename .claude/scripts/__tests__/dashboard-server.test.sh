@@ -745,11 +745,12 @@ control_actions() {
 # #1621: the Board's settings of Push after a combined test run (pushbatchwhen, pushbatchtests) were refused as no rule.
 # #1823: the Board's checkboxes of the rule Serena (serena=<roles>|off) were refused as no rule; a role it does not know
 # is refused below.
-# Bug: the Board's Save of antigravity as the builder (model antigravity ...) was refused; its other seats stay refused
-# below (control_bad_value_refused), as the engine runs agy for the builder alone.
+# Bug: the Board's Save of antigravity as the builder (model antigravity ...) was refused; and then as the reviewer,
+# the judge or the Tests seat, which the engine runs on agy too (control reviewer|judge|tests antigravity ...).
 # #1789: the setup's save of every rule it asks, over 40, was refused.
 control_actions 'rules P1=off followups=on area:infra=on' 'rules P3=off' 'rules P3=on' 'rules team/billing=off' 'rules visible=off' 'rules visible=on' 'rules lint=off' 'rules lint=on' 'rules split=shadow' 'rules split=on' 'rules pick=shadow' 'rules pushbatchwhen=3' 'rules pushbatchwhen=02:30' 'rules pushbatchtests=all' 'model claude claude-opus-5-5 high' 'model claude claude-opus-5-5' 'model default' 'reviewer codex gpt-6.1-sol low' 'reviewer default' 'start held' 'start queue' \
   'reviewer opencode openrouter/vendor/model-1:free high' 'judge opencode openrouter/vendor/model-1' 'model claude opus[1m]' 'model codex gpt-6.1-sol' 'model antigravity gem-1 high' \
+  'reviewer antigravity gem-1' 'judge antigravity gem-1 high' 'tests antigravity gem-1 low' \
   'judge on' 'judge off' 'judge claude claude-opus-5-5 high' 'judge default' 'judge always security data' 'judge always' 'judge rare P2 P3' 'judge rare none' \
   'rules serena=build,fix,testfix' 'rules serena=review' 'rules serena=off' \
   'account second' 'account default' 'account' 'review-account first' 'review-account' 'dep-guard off' 'dep-guard on' 'push-check off' 'push-check on' 'push-check default' 'force 12' 'land-as pr' 'land-as main' 'pr-merge idle' 'pr-merge release' 'pr-merge button' 'onboarded build review-account dep-guard' "onboarded $(seq -f r%g -s ' ' 60)"
@@ -1252,7 +1253,7 @@ for b in "$(act frob)" "$(act 'pause;rm')" "$(act pause now)" "$(act cap 101)" "
   "$(act rules)" "$(act rules P4=off)" "$(act rules P1=maybe)" "$(act rules 'area:a b=off')" "$(act rules split=maybe)" "$(act rules pick=maybe)" "$(act rules 'split=on;id')" \
   "$(act model)" "$(act model --help)" "$(act model claude m bogus)" "$(act model default high)" "$(act model claude m high x)" "$(act reviewer codex 'm;id')" \
   "$(act model claude-opus-5-5)" "$(act model claude-opus-5-5 high)" "$(act model nosuch m)" "$(act model claude --help)" "$(act model claude '')" \
-  "$(act reviewer antigravity gem-1)" "$(act judge antigravity gem-1 high)" "$(act tests antigravity gem-1)" "$(act reviewer opencode 'openrouter/m;id')" "$(act reviewer opencode '/m')" "$(act judge opencode 'p/m $(id)')" "$(act judge opencode 'p/m x')" \
+  "$(act reviewer opencode 'openrouter/m;id')" "$(act reviewer opencode '/m')" "$(act judge opencode 'p/m $(id)')" "$(act judge opencode 'p/m x')" \
   "$(act judge)" "$(act judge on off)" "$(act judge always 'a b')" "$(act judge always 'x;id')" "$(act judge always -x)" "$(act judge always $(seq 21))" "$(act judge rare)" "$(act judge rare P4)" "$(act judge rare p3)" "$(act judge rare none P3)" "$(act judge rare 'P3;id')" "$(act judge claude m bogus)" \
   "$(act account a b)" "$(act account 'a;id')" "$(act account -x)" "$(act review-account '')" \
   "$(act dep-guard)" "$(act dep-guard maybe)" "$(act dep-guard on off)" "$(act push-check)" "$(act push-check maybe)" "$(act push-check on off)" "$(act force)" "$(act force x)" "$(act force 12 13)" "$(act force '12;id')" \

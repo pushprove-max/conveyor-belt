@@ -142,10 +142,12 @@ Cards:
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
-  `control model|reviewer|judge <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
-  antigravity runs the builder only (`control model antigravity <model> [effort]`). With no effort, `agy` uses its
-  default for the model. Its session runs `agy -p` in the card's worktree. It ends at the pack's
-  `tunables.buildTimeout` setting, also when it makes no progress for the pack's `tunables.stuck`.
+  `control model|reviewer|judge|tests <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
+  With no effort, `agy` uses its default for the model. An antigravity build runs `agy -p` in the card's worktree.
+  A review and its judge run there too. A `testaction judge` or `testaction explain` runs in a copy of main. A
+  `control card <issue> pick` call or a split check runs in a scratch folder. A build ends at the pack's
+  `tunables.buildTimeout` setting. A review, a judge call and a test action on antigravity can only read and search
+  files.
 
 Tests:
 

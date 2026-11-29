@@ -196,7 +196,7 @@ test('Presets: the editor offers the seat the CLIs, models and efforts of the bu
   act(panel(w, 'rules-presets'), 'preset-new').click();
   const ed = () => panel(w, 'rules-preset-edit'), opts = (act1) => Array.from(act(ed(), act1).options, (o) => o.value);
   assert.deepEqual(opts('preset-seat-model-cli'), ['', 'claude', 'codex', 'opencode', 'antigravity'], 'the builder: every CLI installed for it');
-  assert.deepEqual(opts('preset-seat-reviewer-cli'), ['', 'claude', 'codex', 'opencode'], 'the reviewer: no antigravity, which runs only the builder');
+  assert.deepEqual(opts('preset-seat-reviewer-cli'), ['', 'claude', 'codex', 'opencode'], 'the reviewer: the CLIs its own clis list, not the builder\'s');
   const pick = (a, v) => { act(ed(), a).value = v; act(ed(), a).dispatchEvent(new w.Event('change')); };
   pick('preset-seat-reviewer-cli', 'codex');
   assert.deepEqual(opts('preset-seat-reviewer-model'), ['', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', '*other'], "Codex's own models, then Other…");

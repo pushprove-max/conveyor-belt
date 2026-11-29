@@ -257,6 +257,10 @@
               "description": "Builder models Codex runs (conveyor/README.md, Codex builder), each a model name as models.allowed.codex names one.",
               "type": "array", "items": { "type": "string", "minLength": 1 }
             },
+            "antigravity": {
+              "description": "The Antigravity (agy) models the builder, the reviewer and the judge may run on, each a model slug as `agy models` lists it (a letter or a digit, then letters, digits, dots, colons, underscores and hyphens); a name of another shape is never offered or run.",
+              "type": "array", "items": { "type": "string", "minLength": 1 }
+            },
             "opencode": {
               "description": "The OpenCode models the builder (conveyor/README.md, OpenCode builder), the reviewer and the judge may run on, each opencode:<provider>/<model> (OpenCode's provider/model, as `opencode models` lists it); a name of another shape is never offered or run.",
               "type": "array", "items": { "type": "string", "minLength": 1 }

@@ -423,7 +423,7 @@
     return kind.off ? out.concat([seg(name, choice(kind.off, `preset-set-${k}-${kind.off}`, `${name}: ${kind.off}`, inP && cur === null, () => put(null)))]) : out;
   }
   // A seat (k: model, reviewer, judge or tests) with the Rules row's choices: a CLI the build machine has installed that
-  // can run that seat (its modelSettings clis: antigravity the builder's alone; the Tests seat takes the reviewer's), a
+  // can run that seat (its modelSettings clis; the Tests seat takes the reviewer's), a
   // model of that CLI's list with the pack's models for it after them, or Other… typed in (a field alone for a CLI with
   // neither list), and an effort of those that CLI takes there (an OpenCode builder none). Default leaves the seat at
   // the seed's (null). v: {cli, model, effort}, or null. A model typed in is kept as it is typed (no redraw), so Save

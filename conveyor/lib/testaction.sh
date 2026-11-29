@@ -10,8 +10,8 @@
 # each time as the Board that asked shows it (tawhen()), and the window of the rise in its time and the commits in it that changed
 # the file or a file linked to it too (tachanges()). It reads a copy of main as it is at the ask, a worktree of
 # that commit whose files it cannot write ($CARDS/testactions/<id>, removed when it ends), and finds a gh that refuses
-# every call first on its PATH; a Claude session has only Read, Grep and Glob, a Codex one its read-only sandbox and an
-# OpenCode one the review's read-only agent (ocrun()). The ask returns once the session has started, or is queued
+# every call first on its PATH; a Claude session has only Read, Grep and Glob, a Codex one its read-only sandbox, an
+# OpenCode one the review's read-only agent (ocrun()) and an agy one the read-only guard hook (agyready(), lib/agy.sh). The ask returns once the session has started, or is queued
 # behind TAMAX running actions (taqueue()).
 # Each action keeps, in $TESTACTS: <id>.json, its record: {id, action, file, project, commit (main's commit at the
 # ask, the one it reads), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
@@ -28,11 +28,10 @@ TESTACTS=${STATE%/*}/testactions
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
 MUTS=$TESTACTS/mutations # the mutation checks' records (lib/mutate.sh)
 TAVERDICTS='keep|speed up|split|merge|delete|stabilise|indirect'
-# The text of a session's output line: Claude's assistant text (stream-json), Codex's agent message (exec --json),
-# OpenCode's text part (run --format json); each ended by a newline.
+# The text of a session's output line: Claude's assistant text (stream-json), Codex's agent message (exec --json), OpenCode's text part (run --format json), agy's result response (stream-json); each ended by a newline.
 TATEXT='fromjson? // empty | objects | if .type == "assistant" then .message.content[]? | select(.type == "text") | .text | strings | . + "\n"
   elif .type == "item.completed" and .item.type == "agent_message" then .item.text | strings | . + "\n"
-  elif .type == "text" then .part.text | strings | . + "\n" else empty end'
+  elif .type == "text" then .part.text | strings | . + "\n" elif .event == "result" then .result.response? | strings | . + "\n" else empty end'
 # What the judge is asked of the hollow cases; the check of a Fix hollow cases card asks it too (hollowproof(), lib/speedproof.sh).
 TAHOLLOWASK="name each hollow case of the file, a case that passes without proving anything, on a line of its own: HOLLOW: <case> | <kind> | <one-line reason>. The kind is one of: mock-echo (it only checks that a mock returned what the mock was told to return), text-only (it only checks that a file contains some text), no-assert (it has no assertion), defined-only (it only checks that a value is defined or truthy). Give no HOLLOW line when no case is hollow."
 # What it is asked of the waits (#189): the Tests page marks a file Waits when its last run took more than 2 times its
@@ -393,7 +392,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   s=$(jq -ce '.tests | objects' <<<"$c") \
     || { echo "conveyor: no Tests seat is set (conveyor.sh control tests <cli> <model> [effort], or the Board's Rules tab); no session started" >&2; return 2; }
   jqget "$s" cli cli model model effort effort || return 1
-  [ "$effort" != null ] || effort=medium
+  [ "$effort" != null ] || { effort=medium; [ "$cli" != antigravity ] || effort=''; } # agy with none: its default for the model (agyexec())
   out=$(seatready "Tests seat" "$(jq -c '{model, agent: .cli}' <<<"$s")") || { echo "conveyor: $out; no session started" >&2; return 2; }
   [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
   # A path of the repo as main has it now (sha, the commit the session reads, even when it is queued): no absolute
@@ -439,8 +438,8 @@ tagh() { [ -x "$CARDS/testactions/bin/gh" ] || { mkdir -p "$CARDS/testactions/bi
 # A queued action <id>, started (taqueue(), which holds the lock): its runner is started with its record, now running
 # from now (start), and is waited for until it has written it. One that cannot start is failed, with the reason.
 tastart() { # <id>
-  local f=$TESTACTS/$1 r how t sha wt=$CARDS/testactions/$1 p facts shown out i zone hours
-  r=$(jq -ce 'objects | .state = "running"' "$f.json" 2>/dev/null) && jqget "$r" action how file t commit sha || return 1
+  local f=$TESTACTS/$1 r how t sha wt=$CARDS/testactions/$1 p facts shown out i zone hours tc
+  r=$(jq -ce 'objects | .state = "running"' "$f.json" 2>/dev/null) && jqget "$r" action how file t commit sha cli tc || return 1
   zone=$(jq -r '.zone | strings' <<<"$r") hours=$(jq -r '.hours | strings' <<<"$r")
   r=$(jq -c --arg t "$(clock)" '.start = $t' <<<"$r")
   if [ "$how" = run ]; then
@@ -456,7 +455,7 @@ tastart() { # <id>
     shown=$facts
     [ "$how" = judge ] || shown=$([ -z "$zone" ] || export TZ=$zone; jq -c "$(tawhen "$hours")"' walk(if type == "object" and has("time") then .time |= when else . end)' <<<"$facts") \
       || { tafail "$1" "the records of $t could not be read"; return; }
-    out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && chmod -R a-w "$wt" 2>&1) \
+    out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; else p=$TAEXPLAIN; fi
     p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
@@ -638,6 +637,7 @@ tarun() { # <the record> <worktree> <prompt>
           --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose ;;
       codex) cd "$wt" && codexargs && exec timeout --kill-after=30 "$lim" codex exec --json -s "$sb" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" - ;;
       opencode) REVIEW_TIMEOUT=$TESTACTION_TIMEOUT ocrun "$wt" "$model" "$effort" ;;
+      antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
     esac ) <<<"$3" >&"$tx" 2>> "$f.err" & tp=$!
   [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
   if [ -n "$stopped" ]; then

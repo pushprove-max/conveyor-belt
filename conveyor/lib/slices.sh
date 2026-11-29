@@ -109,12 +109,13 @@ SPLITREAD='def nums: type == "array" and all(.[]; type == "number" and . == floo
 # One call of the judge (the seat judgeseat() names; CONVEYOR_SPLIT_CMD in the cases), no tools, SPLIT_TIMEOUT at
 # most: sets the caller's ans to its answer and model to the judge's model; fails with why in ans.
 splitcall() { # <the control record> <prompt>
-  local s effort='' d rc
-  model=''; s=$(seat judge "$1" 2>/dev/null) && jqget "$s" model model effort effort || { model='' effort=''; }
+  local s effort=medium d rc
+  # The seat's effort as it gives it: "" only for an Antigravity judge, agy's default for the model; medium with no seat.
+  model=''; s=$(seat judge "$1" 2>/dev/null) && jqget "$s" model model effort effort || { model='' effort=medium; }
   d=$(mktemp -d) || { ans="the judge call failed (no folder for it)"; return 1; }
   if [ -n "${CONVEYOR_SPLIT_CMD:-}" ]; then
     (cd "$d" && exec timeout --kill-after=10 "$SPLIT_TIMEOUT" bash -c "$CONVEYOR_SPLIT_CMD" <<<"$2" > "$d/answer" 2>/dev/null 8>&- 9>&-); rc=$?; s=''
-  else s=$(ASKSEAT=judge askmodel "$d" "$SPLIT_TIMEOUT" "${effort:-medium}" "$1" "$2"); rc=$?; fi
+  else s=$(ASKSEAT=judge askmodel "$d" "$SPLIT_TIMEOUT" "$effort" "$1" "$2"); rc=$?; fi
   ans=$(cat "$d/answer" 2>/dev/null); rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
