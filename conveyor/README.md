@@ -633,6 +633,8 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds
   its command ran (null when not known: a batch run another card made).
+- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. The running hours of
+  `conveyor.sh snapshot` leave this time out.
 - `slotsFree`: the test slots of the pool free beside its own when its command started.
 - `selected`: `{files, filesOf, cases, casesOf, kept}`, how many test files and cases the runner selected, out of how
   many, and how many cases that passed in the last run it kept as passed and did not run. A runner says so in its log
@@ -2270,7 +2272,7 @@ neither is told nothing. The check of an ALREADY-DONE claim is not a review of a
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the
 history. `metrics.rates` gives cards and dollars for each running hour: an hour in which a card landed or a model step
-or a test ran. A card that only waits does not make an hour running. `metrics.rates` covers the last 24 hours, the last
+or a test ran. A card that only waits does not make an hour running, and nor does a test's wait for a test slot. `metrics.rates` covers the last 24 hours, the last
 7 days and the period before each, and a 7-day map by hour. `metrics.projection` gives the hours until the queue is
 empty and the day's dollars at midnight at the rates of the last 24 hours. It is null when its rate is null. In the
 totals, each model in `perLanded.byModel` names the steps it ran. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each

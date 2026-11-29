@@ -94,8 +94,10 @@ t_batchreusenone() {
   [ "$(runs)" = "8 y1 y2,7 w1 w2 w3 x1 x2," ] && [ "$(wc -l < "$STUB/tests")" = 2 ] || fail "a test run beside the two cards' own: $(runs): $out"
   grep -q "card $c7: its batch of 2 runs no case, each having passed on its cards' changes (7 kept)" <<<"$out" || fail "#7 did not say its batch runs no case, seven kept: $out"
   landedtogether "$c8 $c7" || fail "the two cards did not land as one batch: $(st 'select(.step == "landed")')"
-  [ "$(st 'select(.issue == 7 and .step == "test") | [.result, .selected.cases, .selected.kept] | tojson' | tail -n 1)" = '["pass",0,7]' ] \
-    || fail "#7's last test line does not say no case ran and seven passes were kept: $(st 'select(.issue == 7 and .step == "test")')"
+  # Its slotWait, the wait of its own run for a slot, outlives the batch's norun(), which clears its wait. Bug: with
+  # no wait on the line, the running hours (rates(), jq/metrics.jq) counted the step's wait for a slot as work.
+  [ "$(st 'select(.issue == 7 and .step == "test") | [.result, .selected.cases, .selected.kept, .wait, (.slotWait | type)] | tojson' | tail -n 1)" = '["pass",0,7,null,"number"]' ] \
+    || fail "#7's last test line does not say no case ran, seven passes were kept and the step's wait for a slot: $(st 'select(.issue == 7 and .step == "test")')"
   loop check || fail "the record check refuses the test line of a batch that ran no case"
   [ "$(sed -n '1p;$p' "$R/a.txt" | tr '\n' ' ')" = "seven eight " ] && [ "$(cat "$R/x.txt" "$R/y.txt" | tr '\n' ' ')" = "x y " ] \
     && [ -z "$(ls "$T/$CASE/cards")" ] || fail "main does not hold both changes, or a worktree or mark is left: $(ls "$T/$CASE/cards")"

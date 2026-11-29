@@ -188,7 +188,7 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 
 # The fields of a test record of a run (README.md, The test step): sec (all the step took), usage (none), tests
 # (testcounts()), wait and run (tests(): the seconds it waited for its slot and the seconds its command ran, null when
-# not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
+# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, part of sec), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
 # its log lines `TESTRUN files=<n> of=<m>` and `TESTRUN cases=<n> of=<m>`, and the cases that passed in the last run
 # and were kept as passed, not run (`TESTRUN kept=<n>`), summed over its logs; files is testcounts()'s
 # when no log names it; a count nothing gives is null); caseTotal, the cases the run counted as it ran them: the sum of
@@ -211,7 +211,7 @@ testrec() { # <worktree> <exit> <seconds>
   oc=$(sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null | awk '/^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); n += $1 } END { print (n > 0 ? n + 0 : "null") }') || oc=null
   dc=$(cat "${logs[@]}" /dev/null 2>/dev/null | awk -F'\t' '$1 == "TESTRUN case" && $2 !~ /^\// && $2 !~ /(^|\/)\.\.(\/|$)/ { print $2 }' | sort -u | while IFS= read -r l; do [ ! -f "$1/$l" ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1/$l" | jq -cR --arg f "$l" '{f: $f, c: .}'; done | jq -cs 'group_by(.f) | map({key: .[0].f, value: map(.c)}) | from_entries') || dc='{}'
   for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" --argjson dc "${dc:-"{}"}" \
-    --arg w "${TEST_WAIT:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" '
+    --arg w "${TEST_WAIT:-}" --arg sw "${TEST_STEPWAIT:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" '
     [inputs] as $in
     | [$in[] | capture("^TESTRUN why\t(?<f>[^\t]+)\t(?<w>.+)$")] as $why
     | [$in[] | capture("^TESTRUN case\t(?<f>[^\t]+)\t(?<c>[^\t]+)$")] as $cs
@@ -222,7 +222,7 @@ testrec() { # <worktree> <exit> <seconds>
     | [$in[] | capture("^== (?<f>.*\\S.*)$") | .f] as $ran | ($why | group_by(.f) | map({key: .[0].f, value: (map(.w) | unique)}) | from_entries) as $wm
     | ($wm + ($ka[0] // {} | with_entries(select(.key | IN($ran[]) | not) | select($wm[.key] // [] | any(startswith("kept from the run at ")) | not) | .value |= (if type == "array" then map(select(type == "string" and startswith("kept from the run at "))) else [] end) | select(.value != [])))) as $whys
     | {sec: $s, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}, tests: $k,
-       wait: ($w | tonumber? // null), run: ($r | tonumber? // null), slotsFree: ($f | tonumber? // null), selected: $sel,
+       wait: ($w | tonumber? // null), slotWait: ($sw | tonumber? // null), run: ($r | tonumber? // null), slotsFree: ($f | tonumber? // null), selected: $sel,
        ended: (if $rc == 0 then (if $sel.files == 0 then "nothing selected" else "passed" end) elif $rc == 124 then "timed out"
          elif $rc > 128 then "killed" else "failed" end)}
     + if $oc == null then {} else {caseTotal: $oc} end
@@ -250,7 +250,7 @@ testrec() { # <worktree> <exit> <seconds>
 # suite (fulltest()), the pack's test.full.
 # Sets TEST_WAIT (the seconds it waited for its slot), TEST_RUN (the seconds the command ran, its run again included)
 # and TEST_FREE (the slots of the pool free beside its own as the command started), each empty when the command did
-# not start (testrec()).
+# not start (testrec()). Adds that wait to TEST_SLOTS, a running sum no run clears (stepwait(), lib/testcache.sh).
 # A card's run (test.command) that ends with cases that did not pass (failed, or never finished: killed or timed out)
 # runs once more, still holding the slot, for those cases alone (the owner, 2026-11-13: a failure goes to a fix
 # session only when it fails again). What passed is not run again: <worktree>.rerun, which CONVEYOR_TEST_RERUN names
@@ -344,7 +344,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # Its ask (slot_ask), held until it ends, so no mutation check of any project runs beside it; a mutation check's own
   # run (MUT_RUN, lib/mutate.sh mutone()) makes none.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
-  if [ -z "$SLOT_HOME" ]; then testslot "$1"; fi
+  if [ -z "$SLOT_HOME" ]; then testslot "$1"; fi; TEST_SLOTS=$((${TEST_SLOTS:-0} + SECONDS - w))
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi
@@ -418,12 +418,12 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # test suite, which runs whole.
     [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
 }
-# testslot(): the wait for a test slot, the live record saying so.
+# testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
 testslot() { # <worktree>
     at=$(date -u +%FT%TZ)
     until slot_try || slot_wait; do
       jq -cn --arg at "$at" --arg a "$(slot_waiting)" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
-        action: $a}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
+        action: $a, waitFor: "slot"}' > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
     done
 }
 # testagain(): the run again of a first run that failed.

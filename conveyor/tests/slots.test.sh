@@ -74,7 +74,8 @@ EOF
   [ "$(sort -n "$STUB/peak" | tail -n 1)" = 2 ] || fail "the most workers at once was not 2, the pool: $(sort -n "$STUB/peak" | tail -n 1)"
   [ -z "$(ls "$STUB"/failed.* 2>/dev/null)" ] && [ "$(wc -l < "$STUB/tests")" = 3 ] \
     || fail "a test run did not pass, or not all three ran: $(ls "$STUB"/failed.* 2>/dev/null) $(cat "$T/$CASE"/c*.out "$T/$CASE"/cards/c*.test)"
-  jq -e '.last != null and .files == {run: 0, of: null}' "$STUB/waitlive" >/dev/null || fail "the waiting card's live record: $(cat "$STUB/waitlive")"
+  # waitFor: slot. Bug: without it the running hours (rates(), jq/metrics.jq) counted the wait for a slot as work.
+  jq -e '.last != null and .files == {run: 0, of: null} and .waitFor == "slot"' "$STUB/waitlive" >/dev/null || fail "the waiting card's live record: $(cat "$STUB/waitlive")"
   ! command -v taskset >/dev/null || [ "$(sort -u "$STUB/cores")" = 1 ] || fail "a run's command was not held to its slot's core: it saw $(sort -u "$STUB/cores" | tr '\n' ' ')cores"
   slot_pool && [ "$(slot_used)" = 0 ] || fail "a slot is still taken once the three runs ended: $(slot_used)"
 }

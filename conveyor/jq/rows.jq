@@ -167,7 +167,10 @@ def stepline($pt): firstused | {step, time, sec: (if .step == "judge" then .sec 
       # judgeWrites: the cache writes of a review's judge session (the review line's judge), {model, write, write1h},
       # when it wrote any. A Claude judge keeps no transcript (--no-session-persistence), so its line is their one record.
       # alsoUsed: the usage an earlier try on another model counted (BOTHTRIES, APIFOLD), priced at its own model.
-      + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route,
+      # wait: a test line's seconds of waiting for test slots (testrec(), lib/testrun.sh), part of its sec but no
+      # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs, else (a line from before
+      # slotWait) its last run's wait.
+      + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route, wait: (if .step == "test" then .slotWait // .wait else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
             then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} | with_entries(select(.value != null)));
 # The session or review a blocked line says failed (spent): a step like the others, result fail.

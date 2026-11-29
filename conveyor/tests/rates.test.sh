@@ -20,6 +20,9 @@
 #   c11: picked 08:00, its test skipped 08:10 (the rule Skip the Test step, 0 seconds): no test ran.
 #   c12: waits for room under the card cap from 07:30 (start line waitFor: cap, its live record); c13 waits for its
 #       seat's CLI from 08:00 (its live record's cli): neither runs a step.
+#   c14: starts its test at 08:00 and waits for a test slot since (testslot(): its live record's waitFor: slot).
+#   c15: picked 07:30, its test of 09:05 took 3900 seconds, 3600 of them a wait for a test slot: it ran from 09:00.
+#       Its line is a batch lead's that ran no case (norun()): no wait, the step's slotWait only.
 #   07:00, 08:00 and every hour before 02:00 in the 24 hours are idle. The 24 hours before have nothing.
 #   c5: landed 3 days ago at 10:30 ($2 build, $1 review): in the 7 days, not in the 24 hours; limit 20 to 25.
 #   c9: landed 9 days ago at 10:30 ($2 build): in the 7 days before. c19: its review ($1) NO-GO 9 days ago at 10:20,
@@ -48,6 +51,9 @@ ratesfx() {
     l(11; "08:10"; "test"; "skipped"; {reason: "the rule Skip the Test step is on", sec: 0, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}}),
     l(12; "07:30"; "picked"; "ok"; {title: "T12"}), l(12; "07:30"; "start"; "ok"; {of: "build", waitFor: "cap"}),
     l(13; "08:00"; "picked"; "ok"; {title: "T13"}), l(13; "08:00"; "start"; "ok"; {of: "build"}),
+    l(14; "08:00"; "picked"; "ok"; {title: "T14"}), l(14; "08:00"; "start"; "ok"; {of: "test"}),
+    l(15; "07:30"; "picked"; "ok"; {title: "T15"}),
+    l(15; "09:05"; "test"; "pass"; {sec: 3900, wait: null, run: null, slotWait: 3600, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}}),
     at($w; 5; "10:00"; "picked"; "ok"; {title: "T5"}), at($w; 5; "10:00"; "worktree"; "ok"; {limit: 20}), at($w; 5; "10:10"; "build"; "ok"; $B),
     at($w; 5; "10:20"; "review"; "GO"; $V), at($w; 5; "10:30"; "landed"; "ok"; {sha: "s5", product: false, limit: 25}),
     at($p; 9; "10:00"; "picked"; "ok"; {title: "T9"}), at($p; 9; "10:20"; "build"; "ok"; $B), at($p; 9; "10:30"; "landed"; "ok"; {sha: "s9", product: false}),
@@ -57,7 +63,8 @@ ratesfx() {
   mkdir -p "$T/$CASE/cards"
   echo "{\"step\":\"build\",\"at\":\"${d}T10:00:00Z\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input\":1000000,\"write\":0,\"write1h\":0,\"read\":0,\"output\":0}}" > "$T/$CASE/cards/c4.live"
   echo '{"step":"build","at":"not a time"}' > "$T/$CASE/cards/c6.live"
-  # The live records of two cards that only wait (caphold(), seatlive()): no step runs.
+  # The live records of three cards that only wait (caphold(), seatlive(), testslot()): no step runs.
+  echo "{\"step\":\"test\",\"at\":\"${d}T08:00:00Z\",\"turns\":0,\"tests\":null,\"action\":\"waiting for a test slot (2 of 2 in use)\",\"waitFor\":\"slot\"}" > "$T/$CASE/cards/c14.live"
   echo "{\"step\":\"build\",\"at\":\"${d}T07:30:00Z\",\"turns\":0,\"action\":\"waiting for room under the card cap\"}" > "$T/$CASE/cards/c12.live"
   echo "{\"step\":\"build\",\"at\":\"${d}T08:00:00Z\",\"turns\":0,\"cli\":\"codex\",\"action\":\"waiting for codex\"}" > "$T/$CASE/cards/c13.live"
   printf '{"time":"%sT03:00:00Z","slots":1,"cap":4,"state":"paused","queued":2}\n{"time":"%sT05:00:00Z","slots":1,"cap":4,"state":"paused","queued":2}\n' "$d" "$d" > "$S/samples.jsonl"
@@ -84,7 +91,8 @@ t_ratesh24() {
   # D4: c3's build has no price: hour 06 runs, adds no dollars and counts in leftOut.
   [ "$(b 06 '[.runningHours, .usd, .leftOut, .usdPerHour]')" = '[1,0,1,0]' ] || fail "a step with no price, hour 06: $(b 06 .)"
   # D2: hours 07 and 08 are idle: in no rate, their rates null. Bugs: c10's block in 07 gives an idle hour a block
-  # rate; c11's skipped test, c12's wait for the cap or c13's wait for its CLI makes 07 or 08 a running hour.
+  # rate; c11's skipped test, c12's wait for the cap, c13's wait for its CLI, c14's wait for a test slot now or c15's
+  # finished test's wait for one makes 07 or 08 a running hour.
   [ "$(for h in 07 08; do b "$h" '[.runningHours, .landed, .usd, .cardsPerHour, .usdPerHour, .perLandedUsd, .cycleSec, .firstReviewPass, .blockRate]'; done | tr '\n' ' ')" \
     = '[0,0,0,null,null,null,null,null,null] [0,0,0,null,null,null,null,null,null] ' ] || fail "idle hours 07 and 08: $(b 07 .) $(b 08 .)"
   # Hour 09: c1 landed, its build, judge and review; c4's live build is in 10, 11 and the current hour 12, as a whole one.
@@ -99,7 +107,7 @@ t_ratesh24() {
     = "[0,null,null,null,24,{\"start\":\"$(date -u -d "$d 2 days ago" +%F)T13:00:00Z\",\"runningHours\":0,\"cardsPerHour\":null,\"usdPerHour\":null}]" ] \
     || fail "h24's period before: $(rq '.metrics.rates.h24.prev | del(.buckets)')"
   [ "$(rq '.metrics.rates.h24 | [.totals.cards, .totals.landed, .landedAfter, .stepSec.build, (.costly | map([.card, .usdKnown])), .cardUsdLimit]')" \
-    = '[2,1,{"1":1,"2":0,"3":0,"more":0},{"p50":600,"p90":600},[["c1",4],["c2",2],["c11",0],["c3",0]],10]' ] \
+    = '[2,1,{"1":1,"2":0,"3":0,"more":0},{"p50":600,"p90":600},[["c1",4],["c2",2],["c11",0],["c15",0],["c3",0]],10]' ] \
     || fail "h24's totals, step times, costly cards and card limit: $(rq '.metrics.rates.h24 | {totals: (.totals | {cards, landed}), landedAfter, stepSec, costly, cardUsdLimit}')"
   # totals().perLanded.byModel names the step kinds each model ran.
   [ "$(rq '.metrics.rates.h24.totals.perLanded.byModel | map_values(.steps)')" = '{"claude-haiku-5-5":["judge"],"claude-sonnet-5-5":["build"],"gpt-6.1-sol":["review"]}' ] \
@@ -128,6 +136,26 @@ t_ratesnone() {
     || fail "rates of a window with no running hour: $(rq '.metrics.rates | del(.heat, .h24.buckets, .d7.buckets, .h24.prev.buckets, .d7.prev.buckets)')"
   [ "$(rq '.metrics.projection | [.queued, .queueEmptyHours, .queueEmptyAt, .dayUsdAtMidnight]')" = '[1,null,null,null]' ] \
     || fail "the projection with null rates: $(rq '.metrics.projection')"
+}
+
+# Bugs: a test that runs is no running hour, or a line from before slotWait counts its last run's wait for a slot.
+# c1: picked 03:00, its test of 05:10 took 4200 seconds, 3600 of them (its wait, no slotWait) a wait for a slot: it
+# ran 05:00 to 05:10, so 04 is idle. c2: its live test holds its slot and runs from 11:00 (no waitFor). The fixture
+# is its own: in t_ratesh24's, every hour a live step runs to now already runs.
+t_ratestestran() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  jq -cn --arg d "$d" '
+    def at($i; $hm; $s; $r; $x): {card: "c\($i)", issue: $i, step: $s, time: "\($d)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    at(1; "03:00"; "picked"; "ok"; {title: "T1"}),
+    at(1; "05:10"; "test"; "pass"; {sec: 4200, wait: 3600, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}}),
+    at(2; "10:30"; "picked"; "ok"; {title: "T2"}), at(2; "11:00"; "start"; "ok"; {of: "test"})' > "$S/cards.jsonl"
+  recok "$S/cards.jsonl" "the fixture of tests that ran"
+  mkdir -p "$T/$CASE/cards"
+  echo "{\"step\":\"test\",\"at\":\"${d}T11:00:00Z\",\"turns\":0,\"tests\":null,\"files\":{\"run\":1,\"of\":3},\"action\":\"running the tests\"}" > "$T/$CASE/cards/c2.live"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the fixture of tests that ran exited non-zero"
+  [ "$(rq '[.metrics.rates.h24.buckets[] | select(.runningHours > 0) | .start[11:13]]')" = '["05","11","12"]' ] \
+    || fail "the running hours of a finished test and a live one: $(rq '.metrics.rates.h24.buckets | map(select(.runningHours > 0))')"
 }
 
 # Bug: each hour's part of a step, or each step kind's sum, is cut to 4 places on its own, so the parts add up to more

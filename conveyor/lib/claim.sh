@@ -464,7 +464,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         || { bl=false bf=false bp=0; }
       [ "$bl" != true ] || { rm -f "$3.idle"; return 3; }
       # That run was the batch card's: its wait and run are not known here (testrec()).
-      [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
+      [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_WAIT=''; stepwait none; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
       if kill -0 "$bp" 2>/dev/null; then [ -n "$w" ] || { : > "$3.idle"; sleep "$LIVE"; continue; }; else rm -f "$3.batch"; fi
     fi
     # Told to wait, it is stacked on that card instead when it can be (stackto()): fitted below onto the stack's base
@@ -523,11 +523,11 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         # lib/contract.sh) after it, the same way: a batch lands a card with no turn at its landing gate. Then its push
         # checks (pushgatewait(), lib/contract.sh), the same way.
         { lintwait "$1" "$2" "$3" && contractwait "$1" "$3" && pushgatewait "$1" "$3"; } || { began "$1" "$2" "$5"; : > "$3.idle"; sleep "$LIVE"; continue; }
-        sec=$SECONDS; trc=''
+        sec=$SECONDS; stepwait start; trc=''
         if ! out=$(checks "$3"); then
           trc=1; [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$(jq -r .base "$3.stack" 2>/dev/null)" ] || { block "$1" "$2" "$3" "a product check failed; nothing landed."$'\n'"$out"; return 1; }
         else began "$1" "$2" test; tests "$3"; trc=$?; fi
-        sec=$((SECONDS - sec)); locked waitlap "$1" "$3" "$wn" new || :
+        sec=$((SECONDS - sec)); stepwait end; locked waitlap "$1" "$3" "$wn" new || :
         # Its run did not run or was stopped (tests(): <worktree>.stop): blocked
         # with that reason, as at its turn (card()).
         [ "$trc" = 0 ] || [ ! -s "$3.stop" ] || { block "$1" "$2" "$3" "test: $(<"$3.stop")"; return 1; }

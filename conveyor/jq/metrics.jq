@@ -141,13 +141,13 @@
     # heat, the 7 days by hour. An hour is a clock hour of local time. A running hour is one in which a card landed or
     # a step ran, priced or not, the current hour as a whole one; every other hour is idle and in no rate, and a bucket
     # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, fix) or
-    # a test with seconds; a test that did not run (skipped, no seconds) and every other line run no hour. A step's
-    # dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
+    # a test with seconds, less its wait for a test slot; a test that did not run (skipped, no seconds) and every other
+    # line run no hour. A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
     # hour's part cut to 4 places from the step's running sum, so the hours add up to the step; a step
     # running now (a belt card's live step) from its start to now, with its dollars so far: a model step or a test,
-    # after a start line of it with no waitFor, its live record with no cli (a card that waits for room under the cap,
-    # for the release, for the landing turn or for its seat's CLI runs no hour). A step with no price adds no
-    # dollars and 1 to leftOut of the hour of its end, one priced as an estimate 1 to estimate. A rate is a sum over the
+    # after a start line of it with no waitFor, its live record with no cli and no waitFor (a card that waits for room
+    # under the cap, for the release, for the landing turn, for its seat's CLI or for a test slot runs no hour). A step
+    # with no price adds no dollars and 1 to leftOut of the hour of its end, one priced as an estimate 1 to estimate. A rate is a sum over the
     # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
     # own in the card's steps, so not in the review's dollars, and the judge's call of the rule Pick settings, seats) and
     # fix; a test runs no model. Only the 14 days from $t0p are read.
@@ -165,12 +165,13 @@
       | def spans($b; $e): if $e <= $b then {h: ($e | hstart), f: 1}
           else range([($b | hstart), $hp] | max; $e; 3600) as $h | (([$h + 3600, $e] | min) - ([$h, $b] | max)) as $o | select($o > 0) | {h: $h, f: ($o / ($e - $b))} end;
         def ran: $kind[.step] != null or .step == "test";
-      ([$cs[] | (.steps[] | select(ran) | ((.ran // .sec) | if type == "number" and . > 0 then . else 0 end) as $sec
+      ([$cs[] | (.steps[] | select(ran) | (((.ran // .sec) | if type == "number" then . else 0 end) - (.wait | numbers // 0)
+          | if . > 0 then . else 0 end) as $sec
           | select(.step != "test" or ($sec > 0 and .result != "skipped")) | (.time | fromdate) as $e
           | {e: $e, b: ($e - $sec), usd, est: (.usd != null and .estimate != null), k: .step}),
         # A live step whose usage was read and could not be priced has no price; one with nothing read yet has spent
         # nothing. Its start is read from its live file, not from the checked records: one that is no time is left out.
-        (select(.result == "" and (.live | type) == "object" and (.live | ran) and .live.cli == null
+        (select(.result == "" and (.live | type) == "object" and (.live | ran) and .live.cli == null and .live.waitFor == null
             and (.live.step as $s | .x.log // [] | last | type == "object" and .step == "start" and .of == $s and .waitFor == null))
           | .live | (try (.at | fromdate) catch null) as $b | select($b != null)
           | {e: $now, b: $b, usd: (if .usd == null and .usage != null then null else .usd // 0 end), est: false, k: .step})]
