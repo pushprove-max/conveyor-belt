@@ -554,7 +554,7 @@ complete and working on its own: fix what still uses the parts moved out. Do not
 issues build them. Change nothing else.'
 # The earlier slices of an issue's grown change (growprior(), growgone()) and a split part's side of the check
 # (growpart(), growparts()).
-. "$HERE/lib/grow.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # by its own path: a test sources this file alone, with no HERE
 # The files of the staged change of <worktree>, documentation (*.md) left out, as a JSON list.
 growfiles() { git -C "$1" add -A && git -C "$1" diff --cached --no-renames --name-only HEAD -- . ':!*.md' | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0 when the card goes on as it was; 2 when it goes on split; 1 when it blocked
