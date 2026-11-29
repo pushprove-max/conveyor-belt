@@ -145,7 +145,8 @@ unfenced() {
 # quote starts shell text again, as in unquoted (the stack m, depth d; c[d] the open ( in a $(...) part, st[d] where its
 # text starts: FC_CASE, read by masked with each character made x that was read in a quote opened inside the part, qd
 # the depth of the last quote open at it), so a `#` line in `"$(cat <<EOF` ... `)"` is a comment; a comment there hides
-# its `)`, but not the backquote that ends a backquote part (one in a quote or not), as Bash finds that end first.
+# its `)`, but not the backquote that ends a backquote part (one in a quote or not), as Bash finds that end first; an
+# escaped backquote (`\``) in such a comment ends no part.
 uncommented() {
   awk "$FC_CASE"'function masked(p, a, z,  r, j) { for (j = a; j <= z; j++) r = r (qd[j] > p ? "x" : substr(o, j, 1)); return r }
     { s = s (NR > 1 ? "\n" : "") $0 }
@@ -154,6 +155,9 @@ uncommented() {
       for (i = 1; i <= length(s); i++) {
         ch = substr(s, i, 1); nx = substr(s, i + 1, 1); t = m[d]
         for (qd[i] = d; qd[i] && m[qd[i]] !~ /^[sad]$/; qd[i]--) ;
+        # Bash finds the end of a backquote part before it reads a comment in it, and a backslash there skips the next
+        # character (`\`` ends no part), so in such a comment the pair is text of the comment.
+        if (t == "c" && ch == "\\" && nx != "\n" && m[d - 1] == "b") { o = o "  "; qd[i + 1] = qd[i]; i++; continue }
         if (t == "c" && ch == "`" && m[d - 1] == "b") { d -= 2; o = o ch; ws = 0; continue }
         if (t == "c") { if (ch == "\n") { d--; ws = 1 } else ch = " "; o = o ch; continue }
         # ws: the character before ends a word (a blank or an operator outside a quote, with no backslash before it); a

@@ -149,6 +149,9 @@ refused ": \`: # note\`; gh issue create --title x --label bug --body-file body.
 # Bug (review E1): a `#` touching the closing backquote (`` `...`#tag ``) is part of that word, not a comment, but the
 # hook read it as one and so saw no filing after it.
 refused ": \`: # note\`#tag; gh issue create --title x --label bug --body-file body.md" "$O"
+# Bug: an escaped backquote in that comment (`` `: # \` # note` ``) ends no part in Bash, but the hook closed the part
+# there and read the second `#` as a comment that hid the filing after the real closing backquote.
+refused ": \`: # \\\` # note\`; gh issue create --title x --label bug --body-file body.md" "$O"
 # A cd after a backquote substitution that has closed still moves the filing shell: the check counts backquotes.
 filed ": \"\`:\`\"; cd $M; gh issue create --title x --label bug --body-file body.md" "$O"
 }
