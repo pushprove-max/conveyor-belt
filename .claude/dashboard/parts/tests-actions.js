@@ -10,6 +10,8 @@
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
     actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
     anyIssueUrl, noIssue, draw;
+  // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
+  const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
 
   // ---- the Tests model: CLI, model (Other… for a typed name) and effort, as the Rules tab's roles ----
   function seatCtl() {
@@ -110,7 +112,13 @@
       const lines = answersOf(files, t);
       S.answers = { what, kind, lines, left, note: null };
       if (done) done(lines);
-    }, (why) => { S.answers = { what, kind, lines: files.map((file) => ({ file, ok: false, text: why })), left, note: null }; });
+    }, (why, lost) => {
+      // No answer (#1859): the build machine may have done some files, so none is marked refused; each file's row
+      // shows what the next snapshot says of it.
+      if (lost) { S.answers = { what, kind, lines: [], left, note: null, said: LOST }; return LOST; }
+      S.answers = { what, kind, lines: files.map((file) => ({ file, ok: false, text: why })), left, note: null };
+      return null;
+    });
   }
   // A line of the bar's answer: an action started, its state now (its record, else as started here) and, once it
   // ended, its text to open; a Mutation check, its file's check now; else what the build machine answered.

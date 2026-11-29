@@ -674,10 +674,13 @@ case \$1 in
   flaky) cat "$F/gh-writes" > "$F/flaky-saw" 2>/dev/null || :; pwd > "$F/flaky-pwd" ;;
   # suite-machine check --json: the lines of the check; exit 1 with them when a need is missing, as the engine does.
   suite-machine) printf '{"kind":"ssh","name":"box.example.com","ok":false,"needs":[{"need":"jq","ok":false,"detail":"not installed"}],"cpus":4,"slots":3}\n'; exit 1 ;;
-  # A test action's id (of its file, the last argument), or an issue's address; a file named gone is not main's.
+  # A test action's id (of its file, the last argument), or an issue's address (of its file, the first: the files of a
+  # list run at the same time, so no count of the calls names them); a file named gone is not main's, one named slow
+  # takes 1 s.
   testaction|testissue) [[ "\$*" != *gone* ]] || { echo "conveyor: the file is not a file of main" >&2; exit 2; }
+    [[ "\$*" != *slow* ]] || sleep 1  # sleep: a slow file's host call takes time, which a list must not add up
     [ "\$1" != testissue ] || echo "\${CONVEYOR_FOREMAN-unset}:\${CLAUDE_CODE_SESSION_ID-unset}" >> "$F/testissue-mark"
-    if [ "\$1" = testaction ]; then l=\${*: -1}; echo "id-\${l##*/}"; else echo "https://github.com/o/r/issues/\$(grep -c . "$F/conveyor-calls")"; fi ;;
+    if [ "\$1" = testaction ]; then l=\${*: -1}; echo "id-\${l##*/}"; else l=\${2##*/}; echo "https://github.com/o/r/issues/\${l%%.*}"; fi ;;
 esac
 STUB
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/gh-calls"\npwd >> "%s/gh-pwd"\ncase "$1 $2" in "issue view") echo "Old body" ;; "issue edit") cat > "%s/gh-body" ;; esac\n' "$F" "$F" "$F" > "$M/bin/gh"
@@ -1021,11 +1024,12 @@ done
 pass=$((pass + 3))
 # The Tests page's actions on many files (#72): a list of files in one POST is one action or issue a file, each
 # answered on its own, in the list's order. Bug: a list ran one command for all, ran only its first file, or answered
-# one text for all, so the Board could not tell which file was taken and which refused.
+# one text for all, so the Board could not tell which file was taken and which refused. The files run at the same time,
+# so the calls are compared sorted.
 fresh_control
 [ "$(ctl "$(act testaction judge t/a.test.sh t/b.test.sh t/c.test.sh)")" = 200 ] \
   && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"id-a.test.sh"},{"file":"t/b.test.sh","id":"id-b.test.sh"},{"file":"t/c.test.sh","id":"id-c.test.sh"}]' ] \
-  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testaction judge t/a.test.sh
+  && [ "$(calls | sort)" = "CONVEYOR_MAIN=$HM testaction judge t/a.test.sh
 CONVEYOR_MAIN=$HM testaction judge t/b.test.sh
 CONVEYOR_MAIN=$HM testaction judge t/c.test.sh" ] || fail "testaction_list_one_a_file: $(cat "$M/ctl.out") ran '$(calls)'"
 # An explain carries the browser's zone and Time setting (#770), which go with each file of a list; bug: the facts'
@@ -1033,18 +1037,27 @@ CONVEYOR_MAIN=$HM testaction judge t/c.test.sh" ] || fail "testaction_list_one_a
 fresh_control
 [ "$(ctl "$(act testaction explain --time America/New_York 24-hour t/a.test.sh t/b.test.sh)")" = 200 ] \
   && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"id-a.test.sh"},{"file":"t/b.test.sh","id":"id-b.test.sh"}]' ] \
-  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testaction explain --time America/New_York 24-hour t/a.test.sh
+  && [ "$(calls | sort)" = "CONVEYOR_MAIN=$HM testaction explain --time America/New_York 24-hour t/a.test.sh
 CONVEYOR_MAIN=$HM testaction explain --time America/New_York 24-hour t/b.test.sh" ] || fail "testaction_explain_time_each_file: $(cat "$M/ctl.out") ran '$(calls)'"
 fresh_control
 [ "$(ctl "$(act test-issue t/a.test.sh 'Optimize the test file t/a.test.sh' 'Median 12 CPU s. VERDICT: split' t/b.test.sh 'Optimize the test file t/b.test.sh' 'Median 9 CPU s. VERDICT: delete')")" = 200 ] \
-  && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"https://github.com/o/r/issues/1"},{"file":"t/b.test.sh","id":"https://github.com/o/r/issues/2"}]' ] \
-  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testissue t/a.test.sh Optimize the test file t/a.test.sh Median 12 CPU s. VERDICT: split
+  && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"https://github.com/o/r/issues/a"},{"file":"t/b.test.sh","id":"https://github.com/o/r/issues/b"}]' ] \
+  && [ "$(calls | sort)" = "CONVEYOR_MAIN=$HM testissue t/a.test.sh Optimize the test file t/a.test.sh Median 12 CPU s. VERDICT: split
 CONVEYOR_MAIN=$HM testissue t/b.test.sh Optimize the test file t/b.test.sh Median 9 CPU s. VERDICT: delete" ] || fail "test_issue_list_one_a_file: $(cat "$M/ctl.out") ran '$(calls)'"
 # One file refused leaves the others taken, and says why for that file alone.
 fresh_control
 [ "$(ctl "$(act testaction run t/a.test.sh t/gone.test.sh)")" = 200 ] \
   && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"id-a.test.sh"},{"file":"t/gone.test.sh","refused":"conveyor: the file is not a file of main"}]' ] \
   || fail "test_list_refuses_one_file_alone: $(cat "$M/ctl.out") ran '$(calls)'"
+# The files of a list run at the same time (#1859): 6 files of 1 s each answer in under 3 s, in the list's order. Bug:
+# one after another, a list of 18 took 70 s, the browser gave up on the request, and the page said every file refused.
+fresh_control
+t0=${EPOCHREALTIME/[^0-9]/}  # microseconds, with no decimal sign of the locale
+# shellcheck disable=SC2046 # each file an argument
+code=$(ctl "$(act testaction run $(seq -f 't/slow%g.test.sh' 6))"); took=$(( (${EPOCHREALTIME/[^0-9]/} - t0) / 1000 ))
+[ "$code" = 200 ] && [ "$took" -lt 3000 ] \
+  && [ "$(jq -c '[.results[].id]' "$M/ctl.out")" = '["id-slow1.test.sh","id-slow2.test.sh","id-slow3.test.sh","id-slow4.test.sh","id-slow5.test.sh","id-slow6.test.sh"]' ] \
+  || fail "test_list_runs_its_files_at_once: testaction run t/slow1..6.test.sh answered $code in ${took} ms: $(cat "$M/ctl.out")"
 # A list with a file of a bad shape, a test-issue list with a part missing, or a list over TEST_FILES_MAX runs nothing.
 fresh_control
 # shellcheck disable=SC2046 # each file an argument
@@ -1053,7 +1066,7 @@ for body in "$(act testaction judge t/a.test.sh -x.test.sh)" "$(act test-issue t
   [ "$(ctl "$body")" = 400 ] || fail "test_list_takes_only_its_shapes: '$body' answered '$(cat "$M/ctl.out")'"
 done
 [ -z "$(calls)" ] || fail "test_list_takes_only_its_shapes: ran '$(calls)'"
-pass=$((pass + 5))
+pass=$((pass + 6))
 # The Tests page's Mutation check (#79): the files selected are one ask, `mutate ask` with them all, which puts them at
 # the front of the idle queue. Bug: one call a file (each would go before the last, so the order turned round), a
 # command that ran a check now, or a file of a bad shape or a list over TEST_FILES_MAX that ran anything.

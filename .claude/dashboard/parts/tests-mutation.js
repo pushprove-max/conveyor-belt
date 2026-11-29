@@ -84,21 +84,22 @@
   }
 
   const actBtn = (text, act, label, fn) => button(text, 'btn-quiet tests-act', act, label, fn);
-  // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal) on a no, and the answer or
-  // the refusal said.
+  // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal, lost) on a no, and the
+  // answer or the refusal said. lost: no answer came back (the fetch failed), so the action may have been done; a string
+  // no gives back is said in place of the refusal.
   function send(action, args, said, then, no) {
     if (S.busy) { say(WAIT); return; }
     const repo = S.d.repo;
     S.busy = true; draw(); say('Sending…');
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null];
-    }), () => [false, 'the build machine did not answer', null]).then(([ok, text, at]) => {
+      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false];
+    }), () => [false, 'the build machine did not answer', null, true]).then(([ok, text, at, lost]) => {
       S.busy = false;
       if (ok && then && repo === S.d.repo) then(text, at);
-      if (!ok && no && repo === S.d.repo) no(S.ctx.refusal(text));
+      const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost) : null;
       draw();
-      say(ok ? said(text) : `Not done: ${S.ctx.refusal(text)}`);
+      say(ok ? said(text) : typeof told === 'string' ? told : `Not done: ${S.ctx.refusal(text)}`);
     });
   }
   // The Rules tab's Cards with no GitHub issue: Tests page actions (#1330, the control record's rules.testissues): with

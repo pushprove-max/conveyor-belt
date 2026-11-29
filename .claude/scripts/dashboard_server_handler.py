@@ -3,6 +3,7 @@
 # request handler, Handler: its class settings and the second half of its methods (the first half is Pages,
 # dashboard_server_pages.py): POST /control and /machine, the routes of GET and POST, the users, the reads the page
 # asks for and the live feed.
+import concurrent.futures  # the files of a Tests page list action run at the same time (control())
 
 
 class Handler(Pages, http.server.SimpleHTTPRequestHandler):
@@ -103,11 +104,14 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         if files:
             # Each file on its own, as the action on that file alone (one ssh call each: a list of issue bodies in one
             # command line could pass the length the host takes for one argument). One result a file, in the list's
-            # order: its id (an action's, or an issue's address), or why it was refused.
-            results = []
-            for f, a in files:
+            # order: its id (an action's, or an issue's address), or why it was refused. The files run at the same time
+            # (#1859): one after another, a list of 18 took 70 s, and the browser gave up on the request before the answer.
+            def one(fa):
+                f, a = fa
                 err, run = on_host(control_script(action, a, main, today, record, user))
-                results.append({'file': f, 'refused': err[1]} if err else {'file': f, 'id': (run.stdout.strip().splitlines() or ['done'])[-1]})
+                return {'file': f, 'refused': err[1]} if err else {'file': f, 'id': (run.stdout.strip().splitlines() or ['done'])[-1]}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                results = list(pool.map(one, files))
             said = '%d of %d taken: %s' % (sum('id' in r for r in results), len(results), ', '.join(r.get('id', 'refused') for r in results))
         else:
             err, run = on_host(script)

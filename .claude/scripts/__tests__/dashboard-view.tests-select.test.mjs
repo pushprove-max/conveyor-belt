@@ -69,6 +69,23 @@ test('Tests select: Judge in the bar posts one testaction with the files selecte
   assert.equal(tp(w).querySelector('.tests-open .tests-box').dataset.id, ID1, 'its row shows the judge it started');
 });
 
+// Bug it guards (#1859): a list action whose request got no answer (the browser gave up while the build machine ran
+// the files) marked every file refused, though the build machine had done them all, so the owner pressed it again.
+test('Tests select: a list action with no answer marks no file refused and says once to check each row', async () => {
+  const w = show();
+  pick(w, X); pick(w, MERGE);
+  let drop;
+  w.reply = new Promise((_, no) => { drop = no; });
+  act(bar(w), 'bulk-run').click();
+  drop(new TypeError('Failed to fetch'));
+  await settle();
+  assert.equal(w.posts.splice(0).length, 1, 'one POST of the list');
+  const lost = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
+  assert.deepEqual(answers(w), [lost], 'the bar has the one line, no line a file');
+  assert.equal(bar(w).querySelector('.tests-refused'), null, 'no file is marked refused');
+  assert.equal(tp(w).querySelector('.tests-note').textContent, lost, 'the page says the same, not "Not done"');
+});
+
 // Bug it guards: a judge asked for with no Tests model, which the engine refuses for each file; Run needs none; (#100)
 // a disabled Judge whose click did nothing: a click says why for each file in the bar, and sends nothing.
 test('Tests select: with no Tests model, Judge in the bar says why on a click and sends nothing; Run posts one testaction run', async () => {
