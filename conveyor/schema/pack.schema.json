@@ -314,7 +314,7 @@
           "cacheRead": { "type": "number", "minimum": 0 },
           "cacheWrite": { "type": "number", "minimum": 0 },
           "name": { "type": "string", "minLength": 1 },
-          "provider": { "type": "string", "enum": ["claude", "openai", "opencode", "other"] },
+          "provider": { "type": "string", "enum": ["claude", "openai", "opencode", "antigravity", "other"] },
           "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 } }
         }
       }

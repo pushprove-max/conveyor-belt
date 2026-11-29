@@ -469,7 +469,8 @@ Each row shows the rule name, one short line on what it does, and its control. A
 one control, and the value in force is the selected part.
 
 1. **Models**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a model,
-   then an effort ([Models](configuration.md#models)). The Judge is also On or Off. **May decline as a rare case**
+   then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity (`agy`).
+   For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models. The Judge is also On or Off. **May decline as a rare case**
    has one switch for each level, P0 to P3. Turn a level on to let the Judge decline a finding at that level as a rare
    case. **Findings the Judge always accepts** lists the
    finding kinds the Judge accepts every time. **Account** and **Review account** pick the accounts
@@ -557,7 +558,11 @@ costs 1.25 times the input price. A 1-hour cache write costs twice the input pri
   models too.
 - **In use by this project** comes first. Each row has a mark: builder, reviewer, judge, Tests or research lane, or the
   number of sessions that used it in the last 30 days.
-- Then **Claude**, **OpenAI** and **Other**, by family, newest first. Older versions fold under "Older Claude models".
+- Then **Claude**, **OpenAI**, **Antigravity** and **Other**, by family, newest first. **Antigravity** lists the
+  Gemini models that antigravity (`agy`) runs. An `agy` model ID that ends in an effort, such as
+  `gemini-4-neon-high` or `claude-opus-5-5-high`, has the price of its model, `gemini-4-neon` or `claude-opus-5-5`.
+  When Google changes a model's price on a given day, a step has the price of the day it ran, and the row shows
+  today's price. Older versions fold under "Older Claude models".
   A model's fast mode is the second line of its row. A fast mode whose model has no price is a row of its own, with
   its own marks and session count.
 - **OpenCode** lists the models that OpenCode can run on the build machine. Each says where its price comes from:
@@ -650,7 +655,7 @@ the three seats side by side under the setting (one under another on a narrow sc
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
 **Remove** to take a model off the list. The **Add a model** menu under the table lists the other models that the seat
-allows. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
+allows, antigravity models too. The effort menus of a model show the efforts of its CLI. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
 changes" beside them. **Save** sends each seat that changed, and no other. **Cancel** puts back the saved lists. If you
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list

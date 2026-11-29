@@ -83,6 +83,7 @@
 {"area": "records", "test": "views.test.sh"}
 {"area": "records", "test": "viewslive.test.sh"}
 {"area": "records", "test": "viewstrack.test.sh"}
+{"area": "records", "test": "prices.test.sh"}
 {"area": "records", "test": "snapblock.test.sh"}
 {"area": "records", "test": "serve.test.sh"}
 {"area": "records", "test": "pushmerge.test.sh"}

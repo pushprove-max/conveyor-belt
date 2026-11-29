@@ -343,12 +343,14 @@ stepsusd() {
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions and reviews
 # their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or
 # that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
-# bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. The issue's
+# bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at
+# the rate of the day of its line (its time, which a blocked line's step and a judge call take from it). The issue's
 # are from the card records and the retried lines of the issue (this repository's). A total is null when one of its steps
 # has no price or its lines could not be read, and the issue's is null for issue 0, which has no cards beside the card's
 # own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent.
-SPENTSTEPS='[.[] | objects | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then .spent else empty end)
-  | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens})]'
+SPENTSTEPS='[.[] | objects | .time as $t
+  | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+  | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
 spent() { # <card> <issue>
   local c i='' l
   c=$(stdb ask card "$1" 2>/dev/null) && c=$(jq -cs "$SPENTSTEPS" <<<"$c" 2>/dev/null | stepsusd) || c=null

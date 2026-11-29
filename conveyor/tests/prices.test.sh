@@ -117,6 +117,12 @@ t_pricesmodels() {
     && loop prices alias my-model add other/mine > /dev/null && loop prices alias my-model remove proxy/mine > /dev/null || fail "a good change was not saved"
   [ "$(jq -c .prices "$R/.conveyor/project.json")" = '{"my-model":{"name":"My model","provider":"other","input":1,"output":2,"cacheRead":0.1,"aliases":["other/mine"]},"claude-opus-5-5":{"name":"Opus (proxy)","aliases":["proxy/opus"]}}' ] \
     || fail "the pack's prices: $(jq -c .prices "$R/.conveyor/project.json")"
+  # An agy model is added under the antigravity provider. Bug caught: `prices add <model> antigravity` was refused, so
+  # an agy model with no built-in price could not be priced, and its steps had no cost on the Board.
+  out=$(loop prices add gemini-9-x antigravity 'Gemini 9 X' 1 2 0.1 2>&1) || fail "prices add gemini-9-x antigravity was refused: $out"
+  [ "$(jq -c '.prices["gemini-9-x"] | [.provider, .name]' "$R/.conveyor/project.json")" = '["antigravity","Gemini 9 X"]' ] \
+    || fail "prices add gemini-9-x antigravity saved: $(jq -c .prices "$R/.conveyor/project.json")"
+  loop prices remove gemini-9-x > /dev/null || fail "prices remove gemini-9-x was refused"
   before=$(cat "$R/.conveyor/project.json")
   for a in 'add my-model other X 1 2 3' 'add proxy/opus claude X 1 2 3' 'add n gemini X 1 2 3' 'alias claude-opus-5-5 add my-model' \
     'alias my-model add proxy/opus' 'alias m add m' 'alias m rename x'; do
@@ -128,6 +134,24 @@ t_pricesmodels() {
   out=$(loop prices add n other "$(printf 'a%.0s' {1..61})" 1 2 3 2>&1) && fail "a 61-character name was taken"
   [ "$(cat "$R/.conveyor/project.json")" = "$before" ] || fail "a refused change changed the pack"
   loop prices remove my-model > /dev/null && [ "$(jq -c '.prices | keys' "$R/.conveyor/project.json")" = '["claude-opus-5-5"]' ] || fail "remove left the model"
+}
+
+# The dollar limits price each step at the rate of the day of its line (spent(), lib/records.sh), as the Board does:
+# Google doubles Gemini 4 Carbon on 2026-12-01. A failed build a blocked line of 2026-11-30 keeps (1M input: $2) and
+# a judge call a review line of 2026-12-02 holds (1M input: $4) are $6 for the card and its issue, on any day the check
+# runs. Bug caught: spent() dropped the line's time from a blocked line's step and from a judge call, so both were
+# priced at the rate of the day of the check ($4 or $8), and a session could stop at a limit the Board shows unspent.
+t_pricesdated() {
+  local out u='{"input":1000000,"write":0,"write1h":0,"read":0,"output":0}'
+  setup '[]'; mkdir -p "$ST"
+  jq -cn --arg r "${R##*/}" --argjson u "$u" '
+    {card: "c1", issue: 1, repo: $r, step: "blocked", time: "2026-11-30T12:00:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "",
+     reason: "tests failed", spent: {step: "build", model: "gemini-4-carbon", usage: $u}},
+    {card: "c1", issue: 1, repo: $r, step: "review", time: "2026-12-02T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "GO", sha: "", reason: "",
+     model: "gemini-4-carbon", usage: ($u | .input = 0), judge: {model: "gemini-4-carbon", sec: 5, usage: $u}}' >> "$ST/cards.jsonl"
+  out=$(engine_once 'spent c1 1') || fail "spent exited non-zero: $out"
+  [ "$out" = '{"card":6,"issue":6}' ] \
+    || fail "a blocked build of 2026-11-30 and a judge call of 2026-12-02 on Gemini 4 Carbon are not \$2 + \$4 for the card and the issue: $out"
 }
 
 # A review's judge line (reviewlines(), lib/card.sh) holds the judge's own tokens and usage, which no review line holds,

@@ -65,6 +65,46 @@ print(json.dumps([[s['usd'], s['pricedAs']] for s in c['cards'][0]['steps']] + [
 [ "$got" = '[[12.2, "gpt-6-sol"], [24.4, "gpt-5.6-sol"], [24.4, "gpt-5.6-sol"], 16.2, 10.544]' ] \
   || fail "the gpt-6-sol and daybreak prices: $got"
 
+# antigravity (agy) steps: an agy slug names its effort at its end, so gemini-4-neon-high is priced as gemini-4-neon
+# (1M input, 1M cached and 1M output: $3 + $0.15 + $15), and gemini-3.1-pro-low as gemini-3.1-pro ($2 + $0.20 + $12).
+# Gemini 3.7 Flash has no published price, so its step stays unpriced, never $0; a word at the end that is no effort
+# (gemini-4-neon-fast) is no model either. Bug caught: every agy step showed its tokens with no cost on the Board.
+got=$(python3 -c "import sys, json; sys.path.insert(0, '${LIM%/*}'); import dashboard_limit as d
+u = {'input': 1000000, 'read': 1000000, 'output': 1000000}
+c = d.card_costs({'cards': [{'steps': [{'step': 'build', 'time': '2026-11-29T00:00:00Z', 'model': m, 'usage': u}
+  for m in ('gemini-4-neon-high', 'gemini-4-neon', 'gemini-3.1-pro-low', 'gemini-3.7-flash-high', 'gemini-4-neon-fast')]}]})
+print(json.dumps([[s['usd'], s.get('pricedAs')] for s in c['cards'][0]['steps']]))")
+[ "$got" = '[[18.15, "gemini-4-neon"], [18.15, "gemini-4-neon"], [14.2, "gemini-3.1-pro"], [null, null], [null, null]]' ] \
+  || fail "the agy step prices: $got"
+
+# agy's other slugs and Google's dated prices (1M input, 1M cached and 1M output each). gemini-4-argon-high and
+# gemini-3.8-flash-medium are priced as their models ($2 + $0.10 + $10; $0.75 + $0.075 + $3.75), and agy's Claude
+# slugs claude-opus-5-5-high and claude-sonnet-5-5-medium as claude-opus-5-5 and claude-sonnet-5-5. Gemini 4 Carbon
+# doubles on 2026-12-01 and Gemini 3.6 Flash on 2027-01-01: a step has the rate of the UTC day it ran, on each side of
+# the change, and its trial basis too. A time that is no date is today, as the table's row is. Bugs caught: agy's
+# Argon, 3.8 Flash and Claude steps unpriced; a step before or after a price change at the other day's rate.
+got=$(python3 -c "import sys, json, time; sys.path.insert(0, '${LIM%/*}'); import dashboard_limit as d
+u = {'input': 1000000, 'read': 1000000, 'output': 1000000}
+st = lambda m, t: {'step': 'build', 'time': t, 'model': m, 'usage': u}
+c = d.card_costs({'cards': [{'steps': [st(m, '2026-11-29T00:00:00Z') for m in ('gemini-4-argon-high', 'gemini-3.8-flash-medium',
+  'claude-opus-5-5-high', 'claude-sonnet-5-5-medium')] + [st('gemini-4-carbon', '2026-11-30T23:59:59Z'), st('gemini-4-carbon', '2026-12-01T00:00:00Z'),
+  st('gemini-3.6-flash', '2026-12-31T23:59:59Z'), st('gemini-3.6-flash-low', '2027-01-01T00:00:00Z'), st('gemini-4-argon', 'soon')]}]})
+today = list(d.rate_at('gemini-4-argon', time.strftime('%Y-%m-%dT00:00:00Z', time.gmtime())))
+s = c['cards'][0]['steps']
+print(json.dumps([[x['usd'], x.get('pricedAs')] for x in s[:-1]] + [s[-1]['usd'] == round(sum(today), 4), c['table']['gemini-4-argon'] == today,
+  d.work_cost({'steps': [st('gemini-4-carbon', '2026-12-02T00:00:00Z')]})['basis']['gemini-4-carbon']['input']]))")
+[ "$got" = '[[12.1, "gemini-4-argon"], [4.575, "gemini-3.8-flash"], [24.2, "claude-opus-5-5"], [12.1, "claude-sonnet-5-5"], [12.1, "gemini-4-carbon"], [24.2, "gemini-4-carbon"], [4.575, "gemini-3.6-flash"], [9.15, "gemini-3.6-flash"], true, true, 4.0]' ] \
+  || fail "the agy slugs and dated prices: $got"
+
+# A price the pack sets for a model with a dated change is one rate on every day: an override wins over both of
+# Google's rates. Its own process, as an override stays put in the one it ran in. Bug caught: a step after the
+# change day priced at the built-in new rate over the pack's.
+got=$(python3 -c "import sys, json; sys.path.insert(0, '${LIM%/*}'); import dashboard_limit as d
+c = d.card_costs({'prices': {'gemini-4-carbon': {'input': 1, 'output': 1, 'cacheRead': 1}}, 'cards': [{'steps': [{'step': 'build',
+  'time': '2026-12-02T00:00:00Z', 'model': 'gemini-4-carbon', 'usage': {'input': 1000000, 'read': 1000000, 'output': 1000000}}]}]})
+print(json.dumps(c['cards'][0]['steps'][0]['usd']))")
+[ "$got" = '3.0' ] || fail "the override over a dated price: $got"
+
 # A step whose byModel holds <synthetic> (what Claude Code names on a message no model answered, as the note a cut-off
 # session ends with) beside a priced model, and one whose byModel is <synthetic> alone with a models list of one: no
 # <synthetic> in seen, no model with no price, and each step priced at its real model (1M input at Opus 5.5's $4).

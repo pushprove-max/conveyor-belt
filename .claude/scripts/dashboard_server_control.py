@@ -352,7 +352,7 @@ PRICE = re.compile(r'\S{1,40}')
 # A model's display name (`conveyor.sh prices name` and add): 1 to 60 characters with no control character; and the
 # group an added model shows in.
 NAME = re.compile(r'[^\x00-\x1f\x7f]{1,60}')
-PROVIDERS = frozenset({'claude', 'openai', 'opencode', 'other'})
+PROVIDERS = frozenset({'claude', 'openai', 'opencode', 'antigravity', 'other'})
 
 
 def test_settings_ok(v):

@@ -98,7 +98,7 @@ Some pack settings that this site names:
     `cacheWrite`, a 5-minute cache write costs 1.25 times `input`. An OpenCode model
     (`opencode:<provider>/<model>`) with prices uses them, not the cost that OpenCode reports.
   - `name`: the display name on the Board. The ID does not change.
-  - `provider`: `claude`, `openai`, `opencode` or `other`, the group of an added model on the Board.
+  - `provider`: `claude`, `openai`, `opencode`, `antigravity` or `other`, the group of an added model on the Board.
   - `aliases`: other model IDs for the same model, for example a proxy's ID. A session with one of these IDs is priced
     as this model and shows its display name.
 

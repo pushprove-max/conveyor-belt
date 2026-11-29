@@ -244,7 +244,7 @@ Tests:
 - `prices` changes the model prices in the pack ([Configuration](configuration.md#the-pack)):
   - `prices set <model> <input> <output> <cache read> [<cache write>]` saves your price of one model, and
     `prices clear <model>` removes it.
-  - `prices add <model> <claude|openai|opencode|other> <name> <input> <output> <cache read> [<cache write>]` adds a
+  - `prices add <model> <claude|openai|opencode|antigravity|other> <name> <input> <output> <cache read> [<cache write>]` adds a
     model that the Board does not know, and `prices remove <model>` removes it.
   - `prices name <model> [<name>]` sets or removes the model's display name.
   - `prices alias <model> add|remove <id>` adds or removes another model ID for the model.

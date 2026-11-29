@@ -51,6 +51,21 @@ t_swecostfrozen() {
   jq -e '.usd == 1 and .basis["bench-m"].input == 1' <<<"$o" > /dev/null || fail "a build of 1M bench-m input, with the run's copy of the pack at \$1 a million and the live pack at \$5, is not priced at the copy's rate: $o"
 }
 
+# A trial's cost prices each step at the rate of the day of its card line, as the Board does: Google doubles Gemini 4
+# Carbon on 2026-12-01. A failed build a blocked line of 2026-11-30 keeps (1M input: $2) and a judge call a review line
+# of 2026-12-02 holds (1M input: $4) are $6, on any day the trial is priced. Bug caught: swe_cost dropped the line's
+# time from each step, so both were priced at the rate of the day it ran ($4 or $8). swe_cost is called directly.
+t_swecostdated() {
+  setup '[]'; local o u='{"input":1000000,"write":0,"write1h":0,"read":0,"output":0}'
+  o=$(set -- bench; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards HERE=$SRC; . "$SRC/lib/paths.sh" && . "$SRC/lib/prompts.sh" && . "$SRC/lib/control.sh" \
+    && . "$SRC/bench/swe.sh" && jq -cn --argjson u "$u" '{card: "c1", issue: 1, step: "blocked", time: "2026-11-30T12:00:00Z", result: "blocked",
+         spent: {step: "build", model: "gemini-4-carbon", usage: $u}},
+       {card: "c1", issue: 1, step: "review", time: "2026-12-02T00:00:00Z", result: "GO", model: "gemini-4-carbon", usage: ($u | .input = 0),
+         judge: {model: "gemini-4-carbon", sec: 5, usage: $u}}' | swe_cost 2>&1)
+  jq -e '.usd == 6 and .state == "known"' <<<"$o" > /dev/null \
+    || fail "a blocked build of 2026-11-30 and a judge call of 2026-12-02 on Gemini 4 Carbon are not priced \$2 + \$4: $o"
+}
+
 # Bug (#1454 R161): the week left after a trial was read as the guard reads it, asked again only once LIMIT_TTL old,
 # so a run that ended within that time of its start kept its start's reading. The reading is 30% at the start and 40%
 # once the trial ran, both within LIMIT_TTL (the pack's default, 300 s): the week left goes from 70 to 60.

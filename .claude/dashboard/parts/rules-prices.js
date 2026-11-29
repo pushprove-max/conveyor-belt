@@ -23,10 +23,11 @@
   const PRICE_KEYS = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
   const RATES = ['input', 'output', 'cacheRead'];
   const FAMILIES = ['fable', 'mythos', 'opus', 'sonnet', 'haiku'];
-  const PROVIDERS = [['claude', 'Claude'], ['openai', 'OpenAI'], ['other', 'Other'], ['opencode', 'OpenCode']];
+  const PROVIDERS = [['claude', 'Claude'], ['openai', 'OpenAI'], ['antigravity', 'Antigravity'], ['other', 'Other'], ['opencode', 'OpenCode']];
   const priced = (e) => !!e && RATES.every((k) => num(e[k]) !== null);
+  // A gemini- ID is a model antigravity (agy) runs.
   const providerOf = (m, e) => (e && PROVIDERS.some(([k]) => k === e.provider) ? e.provider : m.startsWith('opencode:') ? 'opencode'
-    : /^claude-/.test(m) ? 'claude' : /^gpt-/.test(m) ? 'openai' : 'other');
+    : /^claude-/.test(m) ? 'claude' : /^gpt-/.test(m) ? 'openai' : /^gemini-/.test(m) ? 'antigravity' : 'other');
   // The line a model is a version of (opus, sonnet; sol, astra), and its version as numbers, for newest first.
   const lineOf = (m) => { const x = /^claude-([a-z]+)-/.exec(m) || /^gpt-[\d.]+-([a-z]+)/.exec(m); return x ? x[1] : m; };
   const versionOf = (m) => (/^(?:claude-[a-z]+-|gpt-)([\d.-]+)/.exec(m) || [null, ''])[1].split(/[.-]/).filter(Boolean).map(Number);
@@ -137,11 +138,17 @@
     const nameOf = (m) => (over[m] && typeof over[m].name === 'string' && over[m].name) || (typeof names[m] === 'string' && names[m]) || m;
     // The model each other ID means (the built-in aliases, then the pack's over them, as dashboard_limit.py use_prices
     // takes them: the first pack model by ID wins an alias two name; one the pack names as a model of its own is no
-    // alias); the model an ID is priced as (with no date or [1m] on it).
+    // alias); the model an ID is priced as (with no date or [1m] on it; an agy Gemini or Claude slug with no effort at
+    // its end when the ID itself is no model and that one is, as known() in dashboard_limit_pricing.py takes it; an
+    // unpriced slug stays itself, so it is one Offered row with no price).
     const aliasTo = new Map(), packed = new Set();
     Object.entries(p.aliases && typeof p.aliases === 'object' ? p.aliases : {}).forEach(([x, m]) => { if (typeof m === 'string' && !Object.hasOwn(over, x)) aliasTo.set(x, m); });
     Object.keys(over).sort().forEach((m) => list(over[m] && over[m].aliases).forEach((x) => { if (typeof x === 'string' && !packed.has(x)) { packed.add(x); aliasTo.set(x, m); } }));
-    const canon = (id) => { const b = String(id).replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, ''); return aliasTo.get(b) || b; };
+    const canon = (id) => {
+      const b = String(id).replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, ''), c = aliasTo.get(b) || b;
+      const a = String(id).replace(/^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$/, '$1'), s = aliasTo.get(a) || a;
+      return isModel(c) || !isModel(s) ? c : s;
+    };
     // The models: each built-in one (its fast mode is its second line) and each the pack prices or adds; a fast mode
     // whose model has no price of its own is a row of its own, as no row has it as its second line.
     const isModel = (m) => built.has(m) || priced(over[m]) || !!(over[m] && over[m].provider);
@@ -514,7 +521,7 @@
     if (used.length) el.append(group('use', 'In use by this project', used.map(prow), [], ''));
     // Older: a built-in model with a newer one of its line (Opus 4.8 after Opus 5.5).
     const older = (m) => built.has(m) && own.some((x) => x !== m && built.has(x) && providerOf(x, over[x]) === providerOf(m, over[m]) && lineOf(x) === lineOf(m) && newer(x, m) < 0);
-    [['claude', 'Claude', (m) => lineOf(m).replace(/^./, (x) => x.toUpperCase())], ['openai', 'OpenAI', () => 'GPT'], ['other', 'Other', null]].forEach(([k, t, heads]) => {
+    [['claude', 'Claude', (m) => lineOf(m).replace(/^./, (x) => x.toUpperCase())], ['openai', 'OpenAI', () => 'GPT'], ['antigravity', 'Antigravity', null], ['other', 'Other', null]].forEach(([k, t, heads]) => {
       const all = own.filter((m) => providerOf(m, over[m]) === k && !inUse(m)).sort(byFamily);
       if (!all.length) return;
       el.append(group(k, t, all.filter((m) => !older(m)).map(prow), all.filter(older).map(prow), `Older ${t} models`, heads));
