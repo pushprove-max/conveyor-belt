@@ -69,14 +69,14 @@ t_pushablenext() {
 # brief, brief(), is called as a card calls it, once.
 t_bulk() {
   setup "[$(issue 7 2026-01-01 area:billing)]"
-  for i in $(seq 1 25); do jq -cn --arg i "$i" '{id: ("r-b" + $i), question: "billing?", answer: ("y" * 5000)}'; done >> "$STUB/rulings"
+  for i in $(seq 1 30); do jq -cn --arg i "$i" '{id: ("r-b" + $i), question: "billing?", answer: ("y" * 5000)}'; done >> "$STUB/rulings"
   local out ids
   out=$(pickfn brief c1-7 "$(jq -c '.[0]' "$STUB/issues.json")" 'The header.') || fail "brief failed: $(cat "$T/$CASE/err")"
-  # Each of the newest 20 (r-b6 to r-b25) once and no other: a brief that drops one of them, as r-b7, or prints
-  # one twice, as r-b25, fails (no sort -u, so a repeat stays in the list).
+  # Of 30 matching rulings, each of the newest 6 (r-b25 to r-b30) once and no older one: a brief that keeps more, as
+  # the 20 it once kept, drops one, as r-b26, or prints one twice, as r-b30, fails (no sort -u, so a repeat stays).
   ids=$(grep -o '"r-b[0-9]*"' <<<"$out" | tr -d '"' | sort -t b -k 2n | tr '\n' ' ')
-  [ "$ids" = "$(printf 'r-b%s ' $(seq 6 25))" ] || fail "brief does not hold just the newest 20 rulings, r-b6 to r-b25: $ids"
-  [ "$(wc -c <<<"$out")" -lt 20000 ] || fail "brief rulings not cut short: $(wc -c <<<"$out") bytes"
+  [ "$ids" = "$(printf 'r-b%s ' $(seq 25 30))" ] || fail "brief does not hold just the newest 6 rulings, r-b25 to r-b30: $ids"
+  [ "$(wc -c <<<"$out")" -lt 6000 ] || fail "brief rulings not cut short: $(wc -c <<<"$out") bytes"
 }
 
 # Bugs: the loop picks an issue the order excludes, or records a card when nothing qualifies; a qualifying issue

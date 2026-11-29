@@ -41,7 +41,6 @@ presetcheck() { # <set json>
         elif pseat then (.value | if . == null then null
           elif type != "object" or ((keys - ["effort"]) != ["cli", "model"]) or (.cli | type != "string" or (IN($cl | split(" ")[]) | not)) then "not a seat: it names a CLI Conveyor runs, a model and an effort"
           elif (.model | type != "string" or (test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") | not)) then "not a model name"
-          elif .cli == "antigravity" and $e.key != "model" then "antigravity runs only the builder seat"
           elif .effort != null and .cli == "opencode" and $e.key == "model" then "an OpenCode builder takes no effort: name the model alone"
           elif .effort != null and (($ef[.cli] // []) | index([$e.value.effort]) | not) then "\(.cli) takes no effort \(.effort)"
           else null end)

@@ -73,15 +73,22 @@ t_relcovanyway() {
 }
 # Bug (review of issue 1712): the map was skipped when only the status post failed, though the suite passed: the skip went
 # by release-prep's result, not the suite's. The suite passes, the post fails, and the map is still made.
+# Bug (review of a slice of issue 1707): the end written before the map made the run's state refused, so while the map
+# ran the record no longer held the suite's result (the Release panel showed a suite that runs). While the map runs, the
+# record names the step (coverage: "running") and holds the suite's result (suiteResult) and its counts.
 t_relcovposted() {
-  local out
-  covsetup 'echo map > cov.jsonl'
+  local out rr=$T/$CASE/cards/release/run.json
+  covsetup 'echo map > cov.jsonl' \
+    "jq -e '.coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files.failed == []' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
   # stub: gh whose status post fails while the suite passed
   printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
     || fail "the fixture could not be made"
   out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && grep -qF 'could not be posted (the suite passed)' <<<"$out" || fail "release-prep did not fail on the status post: $out"
   [ "$(grep -c . "$STUB/cov-at" 2>/dev/null)" = 1 ] && ! grep -qF 'the whole suite failed, so no coverage map' <<<"$out" \
     || fail "the passed suite's coverage map was skipped when its status could not be posted: $(cat "$STUB/cov-at" 2>&1) $out"
+  [ ! -e "$STUB/cov-bad" ] || fail "while the map ran, the record did not name the step and hold the suite's result and counts: $(cat "$STUB/cov-bad")"
+  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false' "$rr" > /dev/null \
+    || fail "the ended run's record is not refused with its suite's result kept: $(cat "$rr")"
 }
 # Bug (review of issue 1712): the skip went by the suite's raw result, so a suite that failed in the whole run and passed
 # once each failed case ran alone (judged flaky: the suite passes) still made no map. The failing case passes alone, the

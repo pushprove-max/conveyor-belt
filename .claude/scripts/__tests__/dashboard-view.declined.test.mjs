@@ -350,7 +350,7 @@ test('Declined: with a fake clock, "File as issue" disarms 5 s after its first c
   w.timeouts = w.timeouts.filter((t) => t.ms !== 5000);
   w.clock += 5000;
   arm[0].fn();
-  assert.equal(b.textContent, 'File as issue', '5 s later it says "File as issue" again');
+  assert.equal(b.textContent, 'Build this finding (costs a build)', '5 s later it says "Build this finding (costs a build)" again');
   assert.equal(b.getAttribute('aria-pressed'), 'false');
   b.click();
   await settle();
@@ -438,6 +438,7 @@ test('Declined: with 12 lines, Show 5 more keeps the first 5 rows as the same no
   const data = full();
   data.panels.declined.data.lines = Array.from({ length: 12 }, (_, i) => line({ id: `d${i.toString(16).padStart(12, '0')}`, time: iso(T0 - (i + 1) * 60000), finding: `[P3] f${i}.txt:1 a nit` }));
   deliver(w, data);
+  panel(w, 'declined').querySelector('.tool.collapse').click();  // it starts closed on Overview
   const p = panel(w, 'declined'), rows = () => Array.from(p.querySelectorAll('.rows > .row'));
   const before = rows();
   assert.equal(before.length, 5);
@@ -460,6 +461,7 @@ test('Declined: with 58 lines it shows one Show all control, and the count says 
   const data = full();
   data.panels.declined.data.lines = many(58);
   deliver(w, data);
+  panel(w, 'declined').querySelector('.tool.collapse').click();  // it starts closed on Overview
   const p = panel(w, 'declined');
   const showAlls = () => Array.from(p.querySelectorAll('button')).filter((b) => /^Show all/.test(b.textContent) && !b.closest('[hidden]'));
   assert.deepEqual(showAlls().map((b) => b.textContent), ['Show all (58)']);

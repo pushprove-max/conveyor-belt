@@ -79,15 +79,19 @@ change. At the last review, only a `harm` finding in the change stops the card. 
 becomes a follow-up card at once. A finding of another kind outside the change, in a follow-up card, or still open at
 the last review goes to the self-heals list, or to the docs list for `docs drift`. A `docs drift` finding on a line
 that the card changed does not go to the docs list: the card's fix rounds fix it. On the Board, you file one card for
-an area, and that card fixes all of the area's entries. While the loop runs, it files one docs sweep card for each
-area of the docs list that has entries and no open docs sweep card, at most one card for each area in 24 hours
-([Harm or self-heals](docs/cards.md#harm-or-self-heals)).
+an area, and that card fixes all of the area's entries. `conveyor.sh heals docs <area>` files a docs sweep card for an
+area of the docs list. With the rule `rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`; it is off at
+first), the loop also files one docs sweep card for each area that has entries and no open docs sweep card, at most
+one card for each area in 24 hours ([Harm or self-heals](docs/cards.md#harm-or-self-heals)).
 
 ## The Board
 
 The Board is a local web page that shows the belt: what needs you, the cards and their steps, what landed and what
-each card cost. Its Rules tab holds the settings, such as how many cards run at once and which model builds, reviews
-and judges ([how to install it](docs/board.md#install-the-board)).
+each card cost. Its tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks. Overview is the live page:
+Pause and stop, Needs you, Health, On the belt, Lanes, Held and queued issues, All open issues, Push and tests,
+Metrics, Cost, Landed today, Release, Declined findings and Queue forecast. The Rules tab holds the settings, such as
+how many cards run at once and which model builds, reviews and judges, with Projects and Foremen
+([how to install it](docs/board.md#install-the-board), [Tabs and panels](docs/board.md#tabs-and-panels)).
 
 ## Tests
 

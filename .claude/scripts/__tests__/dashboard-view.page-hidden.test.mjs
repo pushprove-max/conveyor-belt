@@ -18,8 +18,8 @@ test('a hidden page draws none of ten updates, and draws the last once when show
   seen(w, false);
   const o = watch(w);
   const snap = full();
-  const gone = snap.panels.queue.data.next.pop().title;
-  assert.ok(panel(w, 'queue').textContent.includes(gone));
+  const gone = snap.panels.landed.data.cards.shift().title;
+  assert.ok(panel(w, 'landed').textContent.includes(gone));
   es.emit('snapshot', snap);
   for (let i = 1; i <= 9; i += 1) {
     const part = clone(full().panels.belt);
@@ -30,14 +30,14 @@ test('a hidden page draws none of ten updates, and draws the last once when show
   assert.deepEqual(o.takeRecords(), [], 'nothing on the page changed while it was hidden');
   seen(w, true);
   assert.ok(es.readyState === 1 && w.sources.length === 1, 'the feed stayed open while hidden, and no other was opened');
-  // Issue 599: only the panels whose part changed while hidden (the queue, the belt; Health, as the feed closed and
+  // Issue 599: only the panels whose part changed while hidden (Landed today, the belt; Health, as the feed closed and
   // opened) are drawn again, once; every other panel keeps its render count, not drawn again whole by redrawAll().
-  const changed = ['queue', 'belt', 'health'];
+  const changed = ['landed', 'belt', 'health'];
   for (const id of OVERVIEW) {
     assert.equal(Number(panel(w, id).dataset.renders), before[id] + (changed.includes(id) ? 1 : 0), `${id} ${changed.includes(id) ? 'drawn once' : 'not drawn'} when shown`);
   }
   assert.ok(panel(w, 'belt').textContent.includes('9 model replies'), 'the belt shows the last update');
-  assert.ok(!panel(w, 'queue').textContent.includes(gone), 'the queue shows the snapshot kept');
+  assert.ok(!panel(w, 'landed').textContent.includes(gone), 'Landed today shows the snapshot kept');
 });
 
 // Bug (issue 599): a page in a background tab read alive.js and data.js every refresh period, all day, and when shown
@@ -55,10 +55,10 @@ test('a hidden page reads nothing on refresh, and runs one refresh when shown th
   seen(w, true);
   assert.deepEqual(reads().sort(), ['alive.js', 'data.js'], 'one refresh runs when shown');
   const snap = full();
-  snap.panels.queue.data.next.pop();
+  snap.panels.landed.data.cards.pop();
   deliver(w, snap);
   for (const id of OVERVIEW) {
-    assert.equal(Number(panel(w, id).dataset.renders), before[id] + (id === 'queue' ? 1 : 0), `${id} ${id === 'queue' ? 'drawn once' : 'keeps its render count'}`);
+    assert.equal(Number(panel(w, id).dataset.renders), before[id] + (id === 'landed' ? 1 : 0), `${id} ${id === 'landed' ? 'drawn once' : 'keeps its render count'}`);
   }
 });
 

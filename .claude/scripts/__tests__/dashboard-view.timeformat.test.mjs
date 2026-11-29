@@ -137,8 +137,8 @@ test('Needs you: a blocked card\'s open "Every step" follows a change of Time at
 
 // Rules draws nothing for a refresh that changes only readAt (issue 294). Bug it catches (review of issue 458): a
 // change of Date after such a refresh drew nothing either, so an open issue's age tooltip kept mm/dd/yyyy.
-test('Rules: after a refresh that changes only readAt, a change of Date redraws an open issue\'s age tooltip', () => {
-  const w = boot({ tab: 'rules' });
+test('All open issues: after a refresh that changes only readAt, a change of Date redraws an open issue\'s age tooltip', () => {
+  const w = boot();
   const d = full(T0 - 40000);
   d.panels.rules.data.open.issues = [{ repo: 'sample', issue: 76, title: 'Split the PROD stack', priority: 'P1', labels: ['P1', 'area:infra'], created: '2026-11-01T00:00:00Z' }];
   d.panels.rules.data.readAt = new Date(T0 - 70000).toISOString();

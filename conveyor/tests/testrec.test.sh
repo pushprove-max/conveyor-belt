@@ -69,6 +69,21 @@ t_testrecownlimit() {
     [ "$f" = rerun ] || fail "a test line with rerun.failures.ownLimit $p is not refused naming rerun (the check named '$f'): $v"
   done
 }
+# Bug (#1884 review, F1): the record check took a failing case only as its name and line, so each failed test line
+# whose TAP case had the expected and actual values (testfails(), one line or several, or empty) was set aside in
+# quarantined.jsonl and the Board showed neither. They pass as strings; one that is no string, a case with a key the
+# check does not know and a case that is no object are refused, the check naming failures.
+t_testrecfailvalues() {
+  local l v f c; mkdir -p "$T/$CASE"; echo 'exit 1' > "$T/$CASE/cmd"
+  l=$(recline fail | jq -c '. + {failures: {of: 1, timeout: null, files: [{file: "a.test.mjs", cases: [
+    {name: "arr", line: "not ok 1 - arr", expected: "0: '"'a'"'\n1: '"'c'"'", actual: ""}, {name: "one", line: "not ok 2 - one", actual: "2"}]}]}}') \
+    || fail "the test line could not be made"
+  v=$(refused "$l"); [ -z "$v" ] || fail "$v"
+  for c in '{"name": "n", "line": "l", "expected": ["a"]}' '{"name": "n", "line": "l", "actual": null}' '{"name": "n", "line": "l", "diff": "x"}' '"n"'; do
+    v=$(jq -c --argjson c "$c" '.failures.files[0].cases = [$c]' <<<"$l"); f=$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$v" | cut -f2)
+    [ "$f" = failures ] || fail "a test line whose failing case is $c is not refused naming failures (the check named '$f'): $v"
+  done
+}
 # A runner that selects no file of 4 and no case of 9 passes, and its line says "nothing selected", not "passed".
 t_testrecnothing() {
   local l e; mkdir -p "$T/$CASE"; echo 'printf "TESTRUN files=0 of=4\nTESTRUN cases=0 of=9\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
@@ -115,5 +130,115 @@ t_testrecwhy() {
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
 }
 
+# The case total of a finished run (testrec() caseTotal). Jest and node:test print `TESTRUN cases=` to the output only
+# as a file ends, so a one-file run could end before its live record showed the total, and the Board never showed it
+# (E1); and a run's log count of the cases it selected (`TESTRUN cases=8 of=8`, a count of its source's test lines) is
+# not the cases it ran, so the Tests bar must never show it as the total (E3). The log of each run below selects
+# a.test.js and says it ran; the output varies, one fixture a case.
+# cased <the output's lines> [<the log's case count>]: [selected.cases, caseTotal ("none" when left out), the cases of
+# the Tests bar's record in the track (jq/track.jq)], of the run's test line, which the record check must take.
+cased() {
+  local l e
+  printf '%s\n' "printf 'TESTRUN files=1\n${2:+TESTRUN cases=$2 of=$2\n}== a.test.js\n-- ok a.test.js\n' > \"\$CONVEYOR_TEST_LOG/files\"; printf '$1'" > "$T/$CASE/cmd"
+  l=$(recline pass) || fail "the test line could not be made for the output: $1"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+  printf '%s\n' "$l" > "$T/$CASE/line"
+  jq -c --argjson l "$l" -n "$(<"$SRC/jq/track.jq") {x: {log: [\$l]}}
+    | [\$l.selected.cases, (\$l | if has(\"caseTotal\") then .caseTotal else \"none\" end), (track(null; null) | .records[] | select(.name == \"tests passed\") | .cases)]"
+}
+# Bug it catches (E1, E3): the reporters' lines (3 and 2) add up to the total on the line and on the Tests bar, beside
+# a log that says it selected 8 (the bar showed 8 when it read selected.cases); the record check refuses a caseTotal
+# that is no whole number above 0.
+t_testreccasessum() {
+  local got l bad; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\nTESTRUN cases=3\nTESTRUN cases=2\n' 8)
+  [ "$got" = '[8,5,5]' ] || fail "an output that says cases=3 and cases=2 beside a log that selected 8: [selected, total, bar] is $got, not [8,5,5]"
+  l=$(<"$T/$CASE/line")
+  for bad in 0 2.5 '"5"' null; do
+    [ -n "$(refused "$(jq -c --argjson b "$bad" '.caseTotal = $b' <<<"$l")")" ] || fail "the record check takes a test line with caseTotal $bad"
+  done
+}
+# Bug it catches: an output whose counts sum to 0 (a runner that ran whole files, #385) gave a "0 tests" total.
+t_testreccaseszero() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\nTESTRUN cases=0\n'); [ "$got" = '[null,"none",null]' ] || fail "an output that says cases=0: [selected, total, bar] is $got, not [null,\"none\",null]"
+}
+# Bug it catches: an empty output (a runner that printed nothing) gave a total.
+t_testreccasesempty() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased ''); [ "$got" = '[null,"none",null]' ] || fail "an empty output: [selected, total, bar] is $got, not [null,\"none\",null]"
+}
+# Bug it catches: a run with no output file (a step that ended before its command wrote one) failed its record or gave a total.
+t_testreccasesgone() {
+  local got; mkdir -p "$T/$CASE/wt.testlog"; printf 'TESTRUN files=1\n' > "$T/$CASE/wt.testlog/files"
+  got=$( ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+    set -o pipefail; testrec "$T/$CASE/wt" 0 1 ) | jq -c '[.selected.cases, has("caseTotal")]')
+  [ "$got" = '[null,false]' ] || fail "a run with no output file and a files log with no count: [selected, has caseTotal] is $got, not [null,false]"
+}
+
 # A pass reused, not run again, has a test line that says so and passes the record check: batch.test.sh t_batchmask
 # (#7's tests pass after its fix and are reused on main as #8 left it), where t_testrecreused ran two cards here for it.
+
+# A ready card whose change still applies to a main that moved reuses its whole pass (cardlanding(): testedhere()),
+# which ran no cacheoff(): its line comes from reusedrec() of what the passing run kept (keptadd() and passlist(), as
+# tests() calls them, copied into <worktree>.ready by tested()). The run ran a.test.sh at commit h1 and kept c.test.sh off from the cache (its pass at
+# 0123abc); its list (<worktree>.rerun) also holds a cached pass of z.test.sh, which the card never selected. Then a
+# rebuild of only a README moves HEAD to h2 and marks the pass again with no run (docstested() -> tested()).
+# Bugs it catches: the line said only reused: true; then it named every unit of the ready pass (z.test.sh too) and the
+# ready head (h2, on which no test ran) for each file, c.test.sh's cached pass among them.
+t_testrecreusedwhy() {
+  local w=$T/$CASE/wt l e h1 h2
+  setup '[]'; git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w.testlog" || fail "the worktree"
+  h1=$(git -C "$w" rev-parse HEAD)
+  printf '== a.test.sh\nok one\n-- ok a.test.sh\nTESTRUN why\tc.test.sh\tkept from the run at 0123abc\n' > "$w.testlog/r.log"
+  : > "$w.test"; printf 'pass\tc.test.sh\noff\tc.test.sh\npass\tz.test.sh\noff\tz.test.sh\n' > "$w.rerun"; echo '{"issue": 7}' > "$w.ready"
+  l=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" \
+    && keptadd "$w" 0 "$h1" && passlist "$w" && tested "$w" && echo doc >> "$w/README.md" && git -C "$w" add README.md && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm doc \
+    && tested "$w" && reusedrec "$w" 4) | jq -c '{card: "c1", issue: 7, step: "test", result: "pass",
+    reason: "", sha: "", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} + .')
+  h2=$(git -C "$w" rev-parse HEAD); [ "$h2" != "$h1" ] || fail "the README commit did not move HEAD"
+  jq -e --arg h "$h1" '.reused == true and .sec == 4 and .why == {"a.test.sh": ["kept from the run at \($h)"], "c.test.sh": ["kept from the run at 0123abc"]}' <<<"$l" >/dev/null \
+    || fail "after a run at $h1 that ran a.test.sh and kept c.test.sh from 0123abc, with z.test.sh in its list unselected, then a README-only commit $h2: the reused pass's line does not name exactly those two with their own runs: $l (ready: $(cat "$w.ready"))"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+}
+
+# What a reused pass names of a file passed before the run that passed last (keptadd(), through the real tests()):
+# a.txt's change runs a.test.sh and b.test.sh (per file, setup's file-cmd); b.test.sh fails once, so tests()'s run
+# again runs it alone. Then tests() runs again on the same change and HEAD, as the Test step after the run before the
+# review (pretest()), and its list keeps both passes, so it runs neither; the card is marked tested and its reused
+# line made (tested(), reusedrec()). Bug it catches: the kept field named only the files the last run ran, so
+# b.test.sh alone after the run again, and no file after the run that kept both.
+t_testrecreusedkept() {
+  local h w l e
+  setup '[]'; echo '# b' > "$R/b.test.sh"; git -C "$R" add b.test.sh; linkset '{"a.txt": ["a.test.sh", "b.test.sh"]}'
+  echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/runs"; [ "$CONVEYOR_TEST_FILE" != b.test.sh ] || [ -e "$STUB/b-failed" ] || { : > "$STUB/b-failed"; echo "b.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
+  fx_wt 'echo seven >> a.txt' b.txt base
+  h=$(git -C "$FXWT" rev-parse HEAD); w=$(jq -cn --arg h "$h" '{"a.test.sh": ["kept from the run at \($h)"], "b.test.sh": ["kept from the run at \($h)"]}')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'wt=$FXWT; tests "$wt" && jq -c .kept "$wt.passed" && tests "$wt" && echo "{\"issue\": 7}" > "$wt.ready" && tested "$wt" && reusedrec "$wt" 4'
+  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$STUB/runs")" = 'a.test.sh b.test.sh b.test.sh ' ] \
+    || fail "the two runs of a.txt's change did not pass, running a.test.sh and b.test.sh, then b.test.sh again alone, then neither: rc $RC, runs $(tr '\n' ' ' < "$STUB/runs"): $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n '$p' "$T/$CASE/run.out" | jq -c '{why, reused}')" = "{\"why\":$w,\"reused\":true}" ] \
+    && [ "$(grep -x '{.*}' "$T/$CASE/run.out" | sed -n '1p')" = "$w" ] \
+    || fail "after a run at $h where a.test.sh passed and b.test.sh passed on its run again, then a run that kept both: the kept passes are not $w, both at $h: $(cat "$T/$CASE/run.out")"
+  l=$(sed -n '$p' "$T/$CASE/run.out" | jq -c '{card: "c1", issue: 7, step: "test", result: "pass", reason: "", sha: "", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} + .')
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+}
+
+# A file run in part keeps the commit of the runs that passed the cases it did not run (keptadd()). Both files passed
+# at 0123abc before; this run, at h, logs `TESTRUN case` for each case it ran, as the engine's runner does of a file it
+# runs whole too. a.test.sh's list kept no case of it, so it ran whole; b.test.sh's list kept case two (an `ok` line),
+# and it ran one alone. Bug it catches: any file with `TESTRUN case` lines kept the old commit too, so a reuse of the
+# pass named 0123abc for a.test.sh, though no case of it was kept from that run.
+t_testreckeptpart() {
+  local w=$T/$CASE/wt h l
+  setup '[]'; git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w.testlog" || fail "the worktree"
+  h=$(git -C "$w" rev-parse HEAD); : > "$w.test"; printf 'ok\tb.test.sh\ttwo\n' > "$w.rerun"
+  echo '{"a.test.sh": ["kept from the run at 0123abc"], "b.test.sh": ["kept from the run at 0123abc"]}' > "$w.keptat"
+  printf '%s\n' '== a.test.sh' $'TESTRUN case\ta.test.sh\tone' $'TESTRUN case\ta.test.sh\ttwo' 'ok one' 'ok two' '-- ok a.test.sh' \
+    '== b.test.sh' $'TESTRUN case\tb.test.sh\tone' 'ok one' '-- ok b.test.sh' > "$w.testlog/r.log"
+  l=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" \
+    && keptadd "$w" 0 "$h") && jq -c . "$w.keptat")
+  jq -e --arg h "$h" '. == {"a.test.sh": ["kept from the run at \($h)"], "b.test.sh": (["kept from the run at 0123abc", "kept from the run at \($h)"] | sort)}' <<<"$l" >/dev/null \
+    || fail "after a run at $h of a.test.sh whole and b.test.sh's case one, its case two kept, both passed at 0123abc before: the commits kept are not $h for a.test.sh, 0123abc and $h for b.test.sh: $l"
+}

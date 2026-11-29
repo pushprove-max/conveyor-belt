@@ -131,6 +131,10 @@ see only that project. It shows:
   host).
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
+- with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
+  Lanes)`. To start them, give a lane that kind on the Rules tab (**Lanes**), or turn `laneLend` on. With `laneLend`
+  on, a lane starts a card of another kind only while the queue has no card of its own kinds, so the line goes away
+  but those cards can still wait.
 - the cards that wait on other issues, and the held issues, by number. After each held issue, in brackets, what holds it
   and the step that clears it: `#12 (your hold: control release)`, `#13 (split: waits for its parts #14 #15)` or
   `#16 (card blocked: retry)`. `control release` frees only an issue you hold. For any other, it changes nothing and
@@ -263,6 +267,17 @@ Each issue that the Foreman files needs a line `Benefit: <the live case it fixes
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
 again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`.
 
+Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
+for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
+section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
+fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string or
+a body file. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
+files only that one. It cannot read a body that another command pipes in, so it refuses that issue. If the
+body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
+issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
+`foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends
+with exit 2 and files nothing.
+
 The Foreman can also file an issue about a test file with `conveyor.sh testissue`, the Tests page's command. For a
 Foreman session, this command holds the issue in the project's record and says so. It also holds an issue that it
 files when the project's Your issues start in is Held. When the Rules tab's **Tests page actions** (under **Cards with
@@ -307,7 +322,7 @@ writes one line about it with `foreman.sh note <card> <what it does>`, as its st
 `foreman.sh procedures`, which the start names). /units then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
-for you, in the Needs you column and in Overview's Needs you panel. A card that waits for your answer to the
+for you, in Overview's Needs you panel. A card that waits for your answer to the
 Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it stays under Needs you, with
 `waits for your answer` and the note. Only the Foreman's own session can write a note, and only on a card that is
 blocked: on a card that was retried, landed or was shut, the command fails and says so. It also fails on a card that
@@ -517,6 +532,9 @@ The Foreman's start text lists each kind that is on, with these limits. It reads
 on the host that runs its belt, where the Board turns them on or off. The commands the Foreman runs for a kind also
 run on that host, for that project. `conveyor.sh auto standing` is different: it reads the pack of the checkout where
 you run it, not the pack on the host. Each step
-taken under a kind goes into the ruling log with its kind (source `standing`). For each kind but `review-retry`, the
+taken under a kind goes into the ruling log with its kind (source `standing`). When the engine files a review
+follow-up that `review-followup` lets through, its line names the follow-up (its issue, or its card when it has no
+GitHub issue) and its parent card. It also gives the count of the findings that were not held, and each of them. A
+step that the Foreman logs with `conveyor.sh auto act` keeps the text the Foreman gives. For each kind but `review-retry`, the
 Foreman then tells you about it in one line. A landing by `review-retry` while auto is on is in auto's log, so
 `auto status`, the auto band and the Foreman's account of what auto did show it.

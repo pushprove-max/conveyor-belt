@@ -10,26 +10,32 @@
 
 # Bugs: a finding marked [cleanup] is filed as a bug, so its card, which changes one line and holds no test file, is
 # sent back to build and blocked by the bug-card check, as no test can fail on main for it; or a finding with no mark
-# is filed as a cleanup, so its card skips the check. The two findings of one last NO-GO of #7 are filed as the card
-# files them; then the cleanup follow-up's card runs. That part is a whole card run (the loop): the check is skipped
-# in cardbuild() by the issue's labels, which no engine function returns alone.
+# is filed as a cleanup, so its card skips the check (a card that holds both is a bug: fufiling.test.sh
+# t_fugroupmixed). The cleanup finding of a last NO-GO of #7 is filed as the card files it; then the cleanup
+# follow-up's card runs. That part is a whole card run (the loop): the check is skipped in cardbuild() by the issue's
+# labels, which no engine function returns alone.
 t_cleanup() {
   setup "[$(issue 7 2026-01-01)]"
-  printf '%s\n' '[P3][cleanup] a.txt:1 the second check is redundant. Proof: line 1 already checks it' \
-    '[P3] a.txt:2 the word is wrong. Proof: a.txt line 2 reads "two"' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
+  printf '%s\n' '[P3][cleanup] a.txt:1 the second check is redundant. Proof: line 1 already checks it' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] || fail "the two follow-ups were not filed: $(cat "$T/$CASE/run.out")"
-  [ "$(jq -rs 'map(.labels | map(.name) | join(" ")) | join("|")' "$STUB/filed")" = 'conveyor-followup|conveyor-followup bug' ] \
-    || fail "the cleanup finding was filed with the bug label, or the unmarked one without it: $(cat "$STUB/filed")"
-  [ "$(jq -rs 'map(.body | test("\nCleanup: the finding changes no behaviour")) | tojson' "$STUB/filed")" = '[true,false]' ] \
-    || fail "the cleanup follow-up's body does not say it changes no behaviour, or the bug's does: $(cat "$STUB/filed")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "the cleanup follow-up was not filed: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -rs 'map(.labels | map(.name) | join(" ")) | join("|")' "$STUB/filed")" = 'conveyor-followup' ] \
+    || fail "the cleanup finding was filed with the bug label: $(cat "$STUB/filed")"
+  [ "$(jq -rs 'map(.body | test("\nCleanup: the finding changes no behaviour")) | tojson' "$STUB/filed")" = '[true]' ] \
+    || fail "the cleanup follow-up's body does not say it changes no behaviour: $(cat "$STUB/filed")"
+  # Bug: the cleanup follow-up's Done-when item asked for a test of a finding whose proof is only a source line.
+  [ "$(jq -rs 'map(.body | [splits("\n")] | .[(index("## Done when") + 1):] | first) | join("|")' "$STUB/filed")" \
+    = "- The finding above no longer holds, and the code does what it did before." ] \
+    || fail "the cleanup follow-up's Done-when item asks for a test: $(cat "$STUB/filed")"
   # The cleanup follow-up's card, its parent landed: it changes one line of a.txt and holds no test file (as a bug, the
   # check would find no test file and block it). The reviewer's prompt is kept in $STUB/asked.
-  jq -cs '[.[0] + {authorAssociation: "OWNER"}]' "$STUB/filed" > "$STUB/issues.json" && landed 7 '[100101,100102]' >> "$ST/cards.jsonl" \
+  jq -cs '[.[0] + {authorAssociation: "OWNER"}]' "$STUB/filed" > "$STUB/issues.json" && landed 7 '[100101]' >> "$ST/cards.jsonl" \
     || fail "the follow-up's issue"
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt' > "$STUB/build"
   echo 'pwd >> "$STUB/mainran"' > "$STUB/mainrun-cmd"
+  # The follow-up's issue has a Done-when section (its one item): the build's reply answers it, as a builder's must.
+  jq -cn '{type: "result", is_error: false, result: "Done.\n\n## Done when\nD1 met: a.txt:1 holds the one check", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
   loop run --only 100101 >/dev/null || fail "run of #100101 exited non-zero"
   [ "$(st 'select(.issue == 100101 and .step == "build") | .result' | wc -l)" = 1 ] && [ ! -e "$STUB/mainran" ] \
     && [ -z "$(st 'select(.issue == 100101 and .step == "blocked")')" ] && [ -n "$(st 'select(.issue == 100101 and .step == "landed") | .sha')" ] \

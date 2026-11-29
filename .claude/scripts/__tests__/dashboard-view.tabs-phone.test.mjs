@@ -14,7 +14,7 @@ test('at 390 px the tab list scrolls inside the page, and no tab name wraps or s
   deliver(w, full());
   const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
   const list = w.document.querySelector('#tabs .tabs-list');
-  assert.equal(list.querySelectorAll('.tab').length, 7);
+  assert.equal(list.querySelectorAll('.tab').length, 6);
   const l = w.getComputedStyle(list);
   assert.equal(l.overflowX, 'auto', 'the list scrolls sideways inside itself, not the page');
   for (const tab of list.querySelectorAll('.tab')) {
@@ -62,8 +62,8 @@ test('the selected tab is scrolled into view in the list, and a refresh with the
   next(w, full());
   assert.equal(list().scrollLeft, 0, 'a refresh with the same tab and room keeps the reader\'s own scroll');
   list().scrollLeft = 210;
-  w.document.getElementById('tab-control').click();
-  assert.equal(list().scrollLeft, 200, 'a click on Control (200 to 300 px) scrolls to it');
+  w.document.getElementById('tab-rules').click();
+  assert.equal(list().scrollLeft, 200, 'a click on Rules (200 to 300 px) scrolls to it');
 });
 
 // Bug (issue 1206, review): the first scroll ran before the feed added the Overview count, which pushes the selected

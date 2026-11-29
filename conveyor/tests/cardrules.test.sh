@@ -9,29 +9,69 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# What the core rules tell a session, checked on the rules a card is given (cardrules(), as the build, fix and review
+# prompts are given them), in a project with rules of its own and in one with none. <p> names the project in a failure.
 # Bug: a card session was not told what its hooks refuse, so it spent calls on commands a hook then refused (an
-# unbounded search, a shell write into a code file, an uncapped node --test) and on fetching the same facts from notes.
-# The core rules name each refusal on one line, each with what to do instead.
-t_hookrefusals() {
-  local line
-  line=$(grep -F "hooks refuse" "$SRC/rules/card-core.md")
-  [ "$(grep -c . <<<"$line")" = 1 ] || fail "the core card rules have no single rule naming what the hooks refuse"
+# unbounded search, a shell write into a code file, an uncapped node --test). The rules name each refusal, each with
+# what to do instead. Bug: the shell-write rule sat in the middle of one long line with the other two refusals and did
+# not say that a script such as `python3 - <<EOF` that opens the file for write is a shell write, so sessions kept
+# writing code files that way and were refused. The rules hold it as a bullet of its own, before the search rule.
+corehooks() { # <p> <rules>
+  local w s n
+  w=$(grep -nF -- '- Never write a code file from the shell:' <<<"$2")
+  [[ $w == *'no script (`python3 - <<EOF`, `node -e`, `perl -i`) that opens it for write'* && $w == *'Use the Edit tool'* && $w == *'`replace_all`'* ]] \
+    || fail "a card's rules ($1 rules of its own) have no shell-write rule naming the python3 heredoc and the Edit tool: $w"
   # The search hook skips a grep with no recursive flag, so the rule names only the recursive one.
-  grep -qF 'An `rg`, or a recursive `grep`, with no path, or over `.`, the checkout root' <<<"$line" \
-    && grep -qF 'name the directories to search' <<<"$line" \
-    || fail "the hooks rule does not name the unbounded search and its alternative: $line"
-  grep -qF 'A shell write into a code file' <<<"$line" && grep -qF 'use the Edit tool' <<<"$line" \
-    || fail "the hooks rule does not name the shell write and its alternative: $line"
-  grep -qF '`node --test` without `--max-old-space-size=4096`' <<<"$line" \
-    && grep -qF "pass that flag, or use the project's own test script" <<<"$line" \
-    || fail "the hooks rule does not name the uncapped node --test and its alternative: $line"
+  s=$(grep -nF -- '- An `rg`, or a recursive `grep`, with no path, or over `.`, the checkout root' <<<"$2")
+  [[ $s == *'name the directories to search.' ]] || fail "a card's rules ($1 rules of its own) do not name the unbounded search and its alternative: $s"
+  [ -n "$w" ] && [ "${w%%:*}" -lt "${s%%:*}" ] || fail "a card's rules ($1 rules of its own) do not put the shell-write rule before the search rule: $w / $s"
+  n=$(grep -F -- '- `node --test` without `--max-old-space-size=4096`' <<<"$2")
+  [[ $n == *"pass that flag, or use the project's own test script"* ]] \
+    || fail "a card's rules ($1 rules of its own) do not name the uncapped node --test and its alternative: $n"
+}
+# Bug: a session's big tool results, test logs and whole-file reads, held half its tool output and were read again on
+# every later turn (issue #540). The rules tell it to run tests through testbrief.sh and read its log by part, and to
+# search before reading and read a file of over 400 lines by line range.
+corecontext() { # <p> <rules>
+  local s
+  s=$(sed -n "/^Keep the session's context small/,/^\$/p" <<<"$2")
+  grep -qF '`testbrief.sh -- <command>`' <<<"$s" && grep -qF 'read the log by line range or search it' <<<"$s" \
+    || fail "a card's rules ($1 rules of its own) do not tell a session to run tests through testbrief.sh: $s"
+  grep -qF 'Search before you read, and read a file of over 400 lines by line range' <<<"$s" \
+    || fail "a card's rules ($1 rules of its own) do not tell a session to search first and read a big file by line range: $s"
+  # Issue #543: long output of other commands is shortened, and the rules say where its middle is. Issue #1899: they
+  # give outbrief.sh's limits, and a `cat` of the whole saved file is shortened again, so they name sed -n or rg on it.
+  grep -qF 'Other commands with over 3,500 characters of output print whole lines from their start up to 2,000 characters' <<<"$s" \
+    && grep -qF 'whole lines from their end up to 1,200 characters (each line cut at 300 characters)' <<<"$s" \
+    && grep -qF 'read a line range of the saved file with `sed -n` or search it with `rg` on that file, never `cat` of the whole file.' <<<"$s" \
+    || fail "a card's rules ($1 rules of its own) do not give outbrief.sh's limits or tell a session to read a long output's saved file by part: $s"
+  # Issue #153: a session made one tool call per similar action (the same edit in ten files, many lookups), and each
+  # result stayed in every later turn; the rules tell it to batch them into one script and read its summary.
+  grep -qF 'When a step is many similar actions (the same change across files, many checks or lookups), write one script that does them all and run it once, then read its summary, not each result.' <<<"$s" \
+    || fail "a card's rules ($1 rules of its own) do not tell a session to batch many similar actions into one script: $s"
+}
+# Bug: the first rule forbade "error handling the issue does not ask for", so builders left out the handling the
+# reviewer then asked for. The rules let the changed code have the handling it needs (the read of the staged change
+# before the end is t_selfcheck's). The bar for how likely an input is belongs to the project's review.proof setting,
+# which the reviewer applies, so the rules name none.
+corefinish() { # <p> <rules>
+  local line bar
+  line=$(grep -F "The smallest change that fully solves the issue." <<<"$2")
+  [ "$(grep -c . <<<"$line")" = 1 ] || fail "a card's rules ($1 rules of its own) have no single smallest-change rule: $line"
+  grep -qF 'No feature, abstraction or option the issue does not ask for' <<<"$line" \
+    || fail "a card's rules ($1 rules of its own) no longer forbid unrequested features, abstractions and options: $line"
+  ! grep -qiE 'no [^.;]*error handling' <<<"$line" && grep -qF 'error handling the changed code needs to be correct' <<<"$line" \
+    || fail "a card's rules ($1 rules of its own) still forbid the error handling the changed code needs: $line"
+  # The reply's [likely] tag is about what the session verified, not about inputs, so it is left out of this search.
+  bar=$(sed 's/\[likely\]//g' <<<"$2" | grep -iE 'likely|probab|plausib|realistic|\brare\b|review\.proof')
+  [ -z "$bar" ] || fail "a card's rules ($1 rules of its own) name a bar for how likely an input is: $bar"
 }
 
 # Bug: the test-speed rules lived in one project's own rules, so another project's cards wrote slow tests and their
 # reviews let them through. The core rules, which every project's cards and reviews are given with no setup, hold a
 # "Keep tests fast" section of three rules, each with its reason, and none holds a test file to a CPU budget, which no
-# file has (#349); a card's rules hold it whether or not the project adds rules of its own (cardrules(), as the build,
-# fix and review prompts are given them).
+# file has (#349); a card's rules hold it whether or not the project adds rules of its own. The same rules hold the
+# hook refusals (corehooks), the context rules (corecontext) and the first and last rules (corefinish).
 t_speedrules() {
   local f=$SRC/rules/card-core.md s r p
   s=$(sed -n '/^Keep tests fast:$/,/^$/p' "$f")
@@ -51,26 +91,8 @@ t_speedrules() {
     r=$( ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && cardrules '{"title": "t", "body": ""}' ) ) \
       || fail "the card rules could not be made: $r"
     [[ $r == *"$s"* ]] || fail "a card's rules, in a project with $p rules of its own, do not hold the Keep tests fast section: $r"
+    corehooks $p "$r"; corecontext $p "$r"; corefinish $p "$r"
   done
-}
-
-# Bug: a session's big tool results, test logs and whole-file reads, held half its tool output and were read again
-# on every later turn (issue #540). The core rules tell it to run tests through testbrief.sh and read its log by part,
-# and to search before reading and read a file of over 400 lines by line range.
-t_contextrules() {
-  local s
-  s=$(sed -n "/^Keep the session's context small/,/^\$/p" "$SRC/rules/card-core.md")
-  grep -qF '`testbrief.sh -- <command>`' <<<"$s" && grep -qF 'read the log by line range or search it' <<<"$s" \
-    || fail "the core card rules do not tell a session to run tests through testbrief.sh: $s"
-  grep -qF 'Search before you read, and read a file of over 400 lines by line range' <<<"$s" \
-    || fail "the core card rules do not tell a session to search first and read a big file by line range: $s"
-  # Issue #543: long output of other commands is shortened, and the rules say where its middle is.
-  grep -qF 'When the middle matters, read the saved file by line range or search it.' <<<"$s" \
-    || fail "the core card rules do not tell a session to read a long output's saved file by part: $s"
-  # Issue #153: a session made one tool call per similar action (the same edit in ten files, many lookups), and each
-  # result stayed in every later turn; the rules tell it to batch them into one script and read its summary.
-  grep -qF 'When a step is many similar actions (the same change across files, many checks or lookups), write one script that does them all and run it once, then read its summary, not each result.' <<<"$s" \
-    || fail "the core card rules do not tell a session to batch many similar actions into one script: $s"
 }
 
 # The rule Only the Test step runs tests (rules.teststeponly, set by `control rules`). Bug it catches: with the rule on,
@@ -97,50 +119,89 @@ t_teststeponly() {
     || fail "with the rule on, a rule after a test-run paragraph was left out too: $r"
 }
 
-# Bug: the first rule forbade "error handling the issue does not ask for", so builders left out the handling the
-# reviewer then asked for, and the builder was never told the review's angles, so most first reviews were a no-go. The
-# core rules let the changed code have the handling it needs and ask one read of the staged change on the review's
-# three angles. The bar for how likely an input is belongs to the project's review.proof setting, which the reviewer
-# applies, so the core rules name none.
-t_beforefinish() {
-  local f=$SRC/rules/card-core.md line
-  line=$(grep -F "The smallest change that fully solves the issue." "$f")
-  [ "$(grep -c . <<<"$line")" = 1 ] || fail "the core card rules have no single smallest-change rule"
-  grep -qF 'No feature, abstraction or option the issue does not ask for' <<<"$line" \
-    || fail "the first rule no longer forbids unrequested features, abstractions and options: $line"
-  ! grep -qiE 'no [^.;]*error handling' <<<"$line" && grep -qF 'error handling the changed code needs to be correct' <<<"$line" \
-    || fail "the first rule still forbids the error handling the changed code needs: $line"
-  line=$(grep -F "Before you finish, read your staged change once as the reviewer will" "$f")
-  [ "$(grep -c . <<<"$line")" = 1 ] || fail "the core card rules have no single before-you-finish rule"
-  grep -qF 'does each changed behaviour have a test that fails without it' <<<"$line" \
-    && grep -qF 'does each new test say which bug it catches' <<<"$line" \
-    || fail "the before-you-finish rule does not ask for a failing test per behaviour that names its bug: $line"
-  # Bug: a test that only finds text in a source file passes when nothing uses that text, and the rule did not say so.
-  grep -qF 'a test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment' <<<"$line" \
-    || fail "the before-you-finish rule does not rule out source-text-only tests, with the stylesheet exception and its one-line reason: $line"
-  grep -qF 'can a check you added be skipped or fooled by an input it trusts' <<<"$line" \
-    || fail "the before-you-finish rule does not ask whether a check can be skipped or fooled: $line"
-  grep -qF 'is any comment or doc left untrue' <<<"$line" \
-    || fail "the before-you-finish rule does not ask for untrue comments or docs: $line"
-  grep -qF 'Fix what you find; that is part of the issue.' <<<"$line" \
-    || fail "the before-you-finish rule does not say to fix what it finds: $line"
-  # The reply's [likely] tag is about what the session verified, not about inputs, so it is left out of this search.
-  ! sed 's/\[likely\]//g' "$f" | grep -qiE 'likely|probab|plausib|realistic|\brare\b|review\.proof' \
-    || fail "the core card rules name a bar for how likely an input is: $(sed 's/\[likely\]//g' "$f" | grep -iE 'likely|probab|plausib|realistic|\brare\b|review\.proof')"
+# This repository's own pack (.conveyor/card-rules.md) with the rule Only the Test step runs tests on. Bug it catches:
+# the pack's test-run paragraph started with a line other than the header, or a `timeout 240` line sat outside that
+# paragraph, so a session still got the TESTSTEP paragraph twice or was told to run its cases with `timeout 240`.
+t_teststeponlypack() {
+  setup "[]"
+  cp "$SRC/../.conveyor/card-rules.md" "$R/.conveyor/card-rules.md" && loop control rules teststeponly=on > /dev/null \
+    || fail "the pack's card rules could not be copied, or the rule could not be set on"
+  fx_in 'cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$T/$CASE/rules.on"'; [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
+  local r; r=$(cat "$T/$CASE/rules.on")
+  [ "$(grep -cxF 'The tests, in a build or fix session:' <<<"$r")" = 1 ] \
+    || fail "with this pack and the rule on, the rules do not give the TESTSTEP paragraph once: $r"
+  # fixed limit: not a timeout this case runs, the text of the pack's test-run rule that must not reach the session.
+  ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
+}
+
+# The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
+# and this project's docs rule, word for word as the issue gives them (#1900).
+SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these five. Fix what you find; that is part of the issue.
+  1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
+  2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment.
+  3. Every caller and every sibling of each shared function you changed is still right and covered.
+  4. Each doc, comment and rule text that names what you changed is still true.
+  5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.'
+ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
+GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
+DOCSRULE='- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
+  change.'
+# The build prompt cardopen() makes (cardprompt() with the rules of cardrules()), for a card of issue 7, to $T/$CASE/prompt.
+selfprompt() {
+  fx_in 'r=$(cardrules "{\"title\": \"t\", \"body\": \"\"}") && cardprompt c7 HDR "$r" BRIEF > "$T/$CASE/prompt"'
+  [ "$RC" = 0 ] || fail "the build prompt could not be made: $(cat "$T/$CASE/run.out")"
+}
+# How many times the prompt holds <text> as whole lines, one after another.
+promptholds() { # <text>
+  local p n=0 w=$'\n'"$1"$'\n'
+  p=$'\n'$(cat "$T/$CASE/prompt")$'\n'
+  while [[ $p == *"$w"* ]]; do n=$((n + 1)); p=$'\n'${p#*"$w"}; done
+  echo "$n"
+}
+
+# Bug (#1900): the reviewer checked each change against rules the build and fix sessions were never given (odd data
+# and timing cases, gate readers as allowlists, docs in the same change), so first reviews found what the builder could
+# have checked. With this project's pack, the build prompt holds the five-point self-check once, the odd-data and
+# gate-reader rules, and the project's docs rule.
+t_selfcheck() {
+  setup "[]"
+  cp "$SRC/../.conveyor/card-rules.md" "$R/.conveyor/card-rules.md" || fail "the pack's card rules could not be copied"
+  selfprompt
+  [ "$(promptholds "$SELFCHECK")" = 1 ] || fail "the build prompt does not hold the five-point self-check once: $(grep -n 'Before you end, read' "$T/$CASE/prompt")"
+  [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
+    || fail "the build prompt does not hold the odd-data and the gate-reader rules once each: $(grep -nE 'Paged, background|guards a gate' "$T/$CASE/prompt")"
+  [ "$(promptholds "$DOCSRULE")" = 1 ] || fail "with this project's pack, the build prompt does not hold the docs-in-the-same-change rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
+}
+
+# Bug it catches: the self-check sat in a paragraph the rule Only the Test step runs tests leaves out, or was given
+# twice. With the rule on, the build prompt still holds it once, and no test-run paragraph.
+t_selfcheckteststep() {
+  setup "[]"
+  loop control rules teststeponly=on > /dev/null || fail "the rule Only the Test step runs tests could not be set on"
+  selfprompt
+  [ "$(promptholds "$SELFCHECK")" = 1 ] || fail "with the rule on, the build prompt does not hold the self-check once: $(grep -n 'Before you end, read' "$T/$CASE/prompt")"
+  ! grep -qF 'Your own test runs' "$T/$CASE/prompt" || fail "with the rule on, the build prompt still holds a test-run paragraph: $(grep -n 'Your own test runs' "$T/$CASE/prompt")"
+}
+
+# Bug it catches: the self-check lived in one project's own rules, so a project with none built without it; and the
+# docs rule, whose paths are this project's, reached other projects. A pack with no card-rules.md gets the self-check
+# and the two review rules, and not the docs rule.
+t_selfchecknopack() {
+  setup "[]"
+  rm "$R/.conveyor/card-rules.md" || fail "the test pack's card rules could not be removed"
+  selfprompt
+  [ "$(promptholds "$SELFCHECK")" = 1 ] && [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
+    || fail "a pack with no card rules of its own does not get the self-check and the two review rules: $(cat "$T/$CASE/prompt")"
+  ! grep -qF 'A change to what a user sees' "$T/$CASE/prompt" || fail "a pack with no card rules of its own gets this project's docs rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
 }
 
 # Bug: a card session waited on one command for longer than its saved context lasts (five minutes of silence), so the
 # next turn paid for the whole context again; and a run still going was reported as passed. The header every session
 # starts with gives the four-minute rule, the background form with an output file and an exit-status file, a wait that
 # ends within four minutes and runs on Linux and macOS alike, and says a run that has not ended is never passed.
-t_longwait() {
+longwait() { # <the brief a build session was given>
   local h w b c n s seg ok='sleep timeout date stat find sed grep flock'
-  setup "[$(issue 7 2026-01-01)]"
-  # The build changes nothing: the card ends after the session that read the header, with no review, tests or landing.
-  echo : > "$STUB/build"
-  loop run 1 >/dev/null || fail "run exited non-zero"
-  [ -s "$STUB/brief" ] || fail "the build session was not given a brief"
-  h=$(tr '\n' ' ' < "$STUB/brief")
+  h=$(tr '\n' ' ' < "$1")
   grep -qF 'Never wait on one command for more than 4 minutes.' <<<"$h" || fail "the header has no four-minute rule: $h"
   # fixed limit: the brief's own text, which the case looks for word for word
   b='rm -f /tmp/<name>.rc; (timeout 600 <command> > /tmp/<name>.out 2>&1; echo $? > /tmp/<name>.rc) &'
@@ -176,15 +237,18 @@ t_longwait() {
 # Bug (#628): a build session ran whole area files and ran failing cases again on a second checkout of HEAD, with sleep
 # loops waiting on them, until it hit its time limit; the Test step does both jobs, and no rule told the session so.
 # The prompt a build session and a fix session are given holds the three lines that say what to run and what not to.
+# The build brief's header is checked by longwait() on the same run.
 t_ownruns() {
   local f l
   setup "[$(issue 7 2026-01-01)]"
   echo 'cp "$STUB/brief" "$STUB/brief.$(wc -l < "$STUB/sessions")"; echo "fix$(wc -l < "$STUB/sessions")" >> a.txt' > "$STUB/build"
   printf '%s\n' '[P1] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
+  # loop: the briefs a real build and fix session are given, header and rules, exist only in a run of the loop.
   loop run --only 7 >/dev/null || fail "run exited non-zero"
   [ -s "$STUB/brief.1" ] && grep -qF '# Reviewer findings: fix these findings' "$STUB/brief.2" \
     || fail "no build brief, or the second session was no fix session: $(cat "$STUB/sessions" 2>&1)"
+  longwait "$STUB/brief.1"
   for f in "$STUB/brief.1" "$STUB/brief.2"; do
     for l in '- Run only the cases the change adds or changes, by name: `bash conveyor/conveyor.test.sh <case>`. Also run the existing cases that cover the changed code. For a project with no case runner, run the test file the change touches.' \
       '- Do not run a whole area file, the whole suite, or many files to look for failures. The Test step selects and runs them.' \

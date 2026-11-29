@@ -4,21 +4,23 @@
 // It knows no panel. A panel is one file in panels/ that calls DASH_APP.panel({...}) and one entry in
 // panels/index.js; it is handed its own part of data.js (`panels.<id>`, written by .claude/scripts/dashboard.sh)
 // and nothing else. Everything a source wrote reaches the page as text, never as markup.
-// The page has tabs, Overview (what reports), 3D View, Control (what changes the loop), Rules and Tests; a panel states its tab
+// The page has tabs, Overview (what reports and what changes the loop), 3D View, Rules, Tests, Self-heals and Benchmarks; a panel states its tab
 // and is drawn only on it, and each tab keeps its own layout. A panel states its default length in rows (`rows`, a
 // number or 'all'); the owner sets it with the handle on its lower edge (or its keyboard), a longer list scrolls inside the
 // body under a head that stays, and the panel says "6 of 23" with one control to show all. The panels are packed on a
 // fine row grid, each placed at the first place it fits, so no column has an empty block between panels.
 (function () {
   'use strict';
-  const STORE_KEY = 'conveyor-board-layout';  // the layout of each tab, density, theme, time and date, in this browser only
+  // The layout of each tab, density, theme, time and date, in this browser only. The suffix -2 came with the Overview
+  // and Rules pages: each browser starts once from their defaults.
+  const STORE_KEY = 'conveyor-board-layout-2';
   const TAB_KEY = 'conveyor-board-tab';        // the tab in view last
   const SEEN_KEY = 'conveyor-board-seen';     // the "Needs you" items already shown once
   const TIME_SENT_KEY = 'conveyor-board-time-sent';  // set once this browser has sent a Time to the server
-  // Overview first, with 3D View, the one to look at rather than act on, beside it (#87); then Control and Rules; then
-  // Tests, the test files and the test limits (#520); then Benchmarks, the SWE-bench runs and their arms (#326); then
-  // Self-heals, the self-heals list (#1562).
-  const TABS = [['overview', 'Overview'], ['belt3d', '3D View'], ['control', 'Control'], ['rules', 'Rules'], ['tests', 'Tests'], ['bench', 'Benchmarks'], ['selfheals', 'Self-heals']];
+  // Overview first, the live page where the owner sees a thing and acts on it, with 3D View, the one to look at rather
+  // than act on, beside it (#87); then Rules, each thing set once; then Tests, the test files and the test limits
+  // (#520); then Self-heals, the self-heals list (#1562); then Benchmarks, the SWE-bench runs and their arms (#326).
+  const TABS = [['overview', 'Overview'], ['belt3d', '3D View'], ['rules', 'Rules'], ['tests', 'Tests'], ['selfheals', 'Self-heals'], ['bench', 'Benchmarks']];
   // A tab whose count is not of things that need the owner: what its count is of, for the tab's spoken name.
   const COUNTED = { selfheals: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} on the list` };
   const SIZES = ['small', 'wide', 'full'];
@@ -204,7 +206,7 @@
     const resume = name ? `Resume ${name}` : 'Resume all projects';
     if (state === 'paused' && reason) return `Paused by Conveyor for the reason shown. Fix it, then ${resume} to pick again.`;
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
-    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}. Raise or turn off "Weekly pause" in Rules to pick again.`;
+    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}. Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
     return null;
   }
@@ -451,7 +453,7 @@
       },
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, get answerer() { return answerer(); }, details, since, clock, when, stamp, dur, took, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked,
+      pausedSaid, refusal, depPicked, copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
@@ -475,7 +477,7 @@
       title(text) { heading.textContent = text || mod.title; },
       // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again.
       relength() { clip(p); arrangeSoon(); },
-      // expand(id): panel id opened when it is collapsed, for a link that jumps into it (Rules' View N held issues).
+      // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
       redraw() { p.json = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); },
@@ -535,14 +537,11 @@
       if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
       const t = e.target;
       if (t && t.closest && t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-      const n = '12345'.indexOf(e.key);
+      const n = '123456'.indexOf(e.key);
       if (e.key.length === 1 && n >= 0) setTab(TABS[n][0], true);
       else if (e.key === 'n') goTo('needs');
       else if (e.key === '/') {
-        goTo('board');
-        // A collapsed Board is opened, as its filter is in the body the collapse hides.
-        const b = panels.get('board');
-        if (b && !b.el.hidden && lay().collapsed.includes('board')) toggle('collapsed', 'board', false);
+        goTo('board');  // a collapsed Board is opened, as its filter is in the body the collapse hides
         const f = panels.has('board') && panels.get('board').el.querySelector('[data-filter="text"]');
         if (f) f.focus();
       } else if (e.key === '?') show(sheet.hidden);
@@ -585,20 +584,27 @@
     });
   }
 
-  // A panel module: {id, title, size (small, wide or full), tab (overview, belt3d, control or rules: the one tab it is drawn on), rows
+  // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // render, empty, error, isEmpty, and optionally count, tick, same and attention(data) (how many things on it need
   // the owner: the count on its tab), and projects (true: it lists rows of every project, each naming its repo, so
-  // the machine head's filter and sort apply to its part: shownData), and declinedOf (the address parameter that cuts
+  // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
+  // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded
   // (true: a report panel that starts collapsed to its heading on a phone, until the owner opens it: defaults()), and
+  // closed (true: it starts collapsed to its heading at every width: defaults()), and order (its place in its tab's
+  // default order, a number; a panel with none follows those with one, in the list's order: start()), and
   // older(live, history) (its live part with the older entries of the history laid in: withOlder())}, and part (the id
   // of the panel on the list whose part it is drawn from: one file's part shown as more than one panel, such as the
   // Rules tab's; default its own id), and widths (the sizes it can take, its size among them; default every size:
-  // the head's width control offers only these, and a kept layout's other width is read as its default: tidy()).
+  // the head's width control offers only these, and a kept layout's other width is read as its default: tidy()), and
+  // help (its help lines, each [selector, 'afterend' or 'beforeend', text]: '.panel-head' is its head, any other
+  // selector the first match in its body; drawn only while it shows its data: helpLines() in parts/app-feed.js).
   function panel(mod) {
     const need = ['render', 'empty', 'error', 'isEmpty'];
     if (!mod || typeof mod.id !== 'string' || typeof mod.title !== 'string' || !need.every((k) => typeof mod[k] === 'function')) throw new Error('a panel needs id, title, render, empty, error and isEmpty');
+    const helpOk = (x) => Array.isArray(x) && x.length === 3 && typeof x[0] === 'string' && x[0] !== '' && ['afterend', 'beforeend'].includes(x[1]) && typeof x[2] === 'string' && x[2] !== '';
+    if (mod.help !== undefined && !(Array.isArray(mod.help) && mod.help.every(helpOk))) throw new Error(`panel ${mod.id}: help is a list of [selector, 'afterend' or 'beforeend', text]`);
     modules.set(mod.id, Object.assign({}, mod, {
       part: typeof mod.part === 'string' && mod.part ? mod.part : mod.id,
       size: SIZES.includes(mod.size) ? mod.size : 'small',
@@ -665,7 +671,9 @@
     // take its place on the list, in the order its file registered them; one drawn from a part not on the list is not shown.
     const ordered = (window.DASH_PANELS || []).flatMap((part) => Array.from(modules).filter(([id]) => partOf(id) === part));
     modules.clear();
-    ordered.forEach(([id, mod]) => modules.set(id, mod));
+    // A panel that states its order takes that place on its tab: the Overview mixes the panels of three parts.
+    const rank = ([, mod]) => (Number.isFinite(mod.order) ? mod.order : Number.MAX_SAFE_INTEGER);
+    ordered.sort((a, b) => rank(a) - rank(b)).forEach(([id, mod]) => modules.set(id, mod));
     readLayout();
     sendKeptTime();
     let kept = null;
@@ -705,7 +713,7 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-steps.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
@@ -754,6 +762,17 @@
     if (!panelParts.has(name)) throw new Error(`parts/${name}.js did not load`);
     return panelParts.get(name)(shared);
   }
-  window.DASH_APP = { panel, head, start, core, part, use, parts: PARTS, stamp, form, get overlay() { return overlay; },
-    get pack() { return pack; }, get joined() { return joined; }, get text() { return findingText; } };
+  // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
+  // the Rules'), so a whole `control order` sent from either starts from the newest pins, not from its own older
+  // record. While a change of one is out, an order from another waits for it: both would start from the same pins.
+  const ctlHear = new Set();
+  let ctlOut = 0;
+  const control = {
+    hear(fn) { ctlHear.add(fn); },
+    answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },
+    sending(by) { ctlOut += by; },
+    get out() { return ctlOut > 0; },
+  };
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, get overlay() { return overlay; },
+    get pack() { return pack; }, get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; } };
 }());

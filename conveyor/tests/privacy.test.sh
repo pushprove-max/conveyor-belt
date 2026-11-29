@@ -95,7 +95,7 @@ t_privjson() {
   out=$(loop gh-write issue edit 7 -m -Foo 2>&1) || fail "a milestone that starts with -F was read as a file: $out"
   # A group of short options gives its value option the next argument (-cb <text>), and an alias (new) its options.
   out=$(loop gh-write pr review 7 -cb -Foo 2>&1) || fail "pr review -cb's body that starts with -F was read as a file: $out"
-  out=$(loop gh-write issue new --title t --body b -m -Foo 2>&1) || fail "issue new's milestone that starts with -F was read as a file: $out"
+  out=$(loop gh-write issue new --title t --body $'b\n## Done when\n- x' -m -Foo 2>&1) || fail "issue new's milestone that starts with -F was read as a file: $out"
   # A repository option before the command leaves the command's own value options in force, and api still api.
   out=$(loop gh-write --repo o/r issue close 7 --comment -Foo 2>&1) || fail "issue close's comment after --repo was read as a file: $out"
   out=$(loop gh-write -R o/r api repos/o/r/issues/7/comments -Fbody=@"$T/$CASE/body" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" \

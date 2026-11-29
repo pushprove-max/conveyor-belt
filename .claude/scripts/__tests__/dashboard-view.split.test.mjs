@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The rule Split large issues on the Board (#270): its row on the Rules tab (the control record's rules.split: off,
-// shadow or on), what a card shows of the split, the umbrella in Held, and the Health measure of the checked cards.
+// shadow or on), the umbrella in Held, and the Health measure of the checked cards.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, deliver, next, settle, full, act, rulesP, ruled, panel, withOpen, dragTo, P, cases } from './dashboard-view.helpers.mjs';
@@ -54,26 +54,6 @@ test('Setup: a project not yet onboarded is asked Split large issues, with On as
   assert.equal(act(box, 'split-on').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(box, 'split-on').click()), [{ action: 'rules', args: ['split=on'], repo: 'sample' }]);
   assert.equal(box.querySelector('[data-rule="split"]').dataset.set, 'true');
-});
-
-// Bugs this guards: the trial's verdict could not be seen on a card; a split issue's closed card read "already fixed".
-test('Board: a card shows "Would have split into N" in shadow and its slices On', () => {
-  const w = boot({ tab: 'control' });
-  const d = withOpen({ held: [{ repo: 'sample', issue: 9, title: 'Big one', url: `${P}/9`, priority: 'P2', labels: [], reasons: [{ kind: 'you' }], umbrella: [101, 102] }] });
-  const b = d.panels.board.data;
-  b.control = { ...b.control, held: [9] };
-  b.landed = [
-    { repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', url: `${P}/7`, step: 'landed', usd: 2.5, reviews: 2, split: { result: 'split', slices: 3, filed: null } },
-    { repo: 'sample', card: 'c6-9', issue: 9, title: 'Big one', url: `${P}/9`, step: 'closed', usd: 0, reviews: 0, split: { result: 'split', slices: 2, filed: [101, 102] } },
-    { repo: 'sample', card: 'c6-8', issue: 8, title: 'Kept', url: `${P}/8`, step: 'landed', usd: 0.5, reviews: 1, split: { result: 'kept', slices: 0, filed: null } },
-  ];
-  deliver(w, d);
-  const inCol = (k, n) => panel(w, 'board').querySelector(`.board-col[data-col="${k}"] .bcard[data-issue="${n}"]`), landed = (n) => inCol('landed', n);
-  assert.match(landed(7).textContent, /Would have split into 3/);
-  assert.match(landed(9).textContent, /Split into #101, #102/);
-  assert.match(landed(9).textContent, /split, not built/);
-  assert.doesNotMatch(landed(9).textContent, /already fixed/);
-  assert.doesNotMatch(landed(8).textContent, /split/i, 'a kept issue shows nothing');
 });
 
 // Bugs this guards (#1130): an umbrella of a split showed as a plain held issue with a Queue button that cleared the

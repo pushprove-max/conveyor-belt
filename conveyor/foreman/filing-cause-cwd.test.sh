@@ -36,8 +36,11 @@ refused() {
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause") and (contains("cannot be read") | not))' <<<"$out" >/dev/null \
     || fail "a body with no Cause section in the command's folder was not refused; command: $1; cwd: ${2:-none}; output: $out"
 }
-# filed <command> [<cwd>]: the hook lets it through with no word.
-filed() { out=$(hook "$@"); [ -z "$out" ] || fail "a body with a Cause section in the command's folder was refused; command: $1; cwd: ${2:-none}; output: $out"; }
+# lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check, after the Cause check these cases
+# are about (filing-donewhen.test.sh checks that one).
+lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null; }
+# filed <command> [<cwd>]: the hook lets it through with no word, or with lastonly.
+filed() { out=$(hook "$@"); [ -z "$out" ] || lastonly || fail "a body with a Cause section in the command's folder was refused; command: $1; cwd: ${2:-none}; output: $out"; }
 
 # The issue's own command: `cd` to a folder whose body.md has no Cause section, then `"$(cat body.md)"`.
 # Bug: the `cd` text before a `"$(cat ...)"` word was cut at the word's place in the filing command, not in the whole
@@ -123,7 +126,7 @@ case_ utf8
 local u c
 u=$(locale -a 2>/dev/null | grep -im1 'utf-\{0,1\}8$') || u=${LC_ALL:-${LANG:-C}}
 c="gh issue create --title $(printf 'é%.0s' {1..40}) --label bug --body-file body.md; cd ../order"
-out=$(LC_ALL=$u hook "$c" "$M"); [ -z "$out" ] || fail "a cd after the body file moved its folder in $u; command: $c; cwd: $M; output: $out"
+out=$(LC_ALL=$u hook "$c" "$M"); [ -z "$out" ] || lastonly || fail "a cd after the body file moved its folder in $u; command: $c; cwd: $M; output: $out"
 }
 # A cd in one issue's part moves the folder for the next issue the command files.
 t_parts() {

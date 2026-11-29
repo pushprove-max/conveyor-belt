@@ -95,22 +95,47 @@ lanequeue() { # <control record> <held> <open issues json> <retried or "">
   lanejq "$1" "$2" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")" || return 1
   [ -z "$up" ] || printf '%s\n' "$up"
 }
-# The issue the pick takes, of lanequeue()'s lines on the input: the first whose kind a free lane starts (the plan's
-# take), as pick()'s own loop over them takes it. The same-file check (overlap(), lib/pick.sh) judges that one.
-lanefirst() {
-  local p n k
+# unserved($c; $cap0; $max; $queued): the kinds of the cards queued ($queued: [{id, kind}]) that no lane of the control
+# record $c takes, as [{kind, count, cards: their ids}], by kind: the lanes 1 to the cap ($cap0 when the record names
+# none) as laneplan() reads them, with laneLend off. [] with laneLend on, an open lane among them, a cap under 2, or a
+# record that is not an object (not read). The snapshot's queue.unserved; lanesunserved() prints it.
+LANEUNSERVED='def unserved($c; $cap0; $max; $queued):
+  if ($c | type) != "object" or $c.laneLend == true then [] else
+    ($c.cap // $cap0) as $cap | (if $cap >= 2 then $c.lanes // [] else [] end) as $ls
+    | [range(1; $cap + 1) | if . <= $max then $ls[. - 1] // [] else [] end] as $k
+    | if $k == [] or any($k[]; . == []) then [] else
+        ($k | add | unique) as $take
+        | [$queued[] | select(.kind | IN($take[]) | not)] | group_by(.kind) | map({kind: .[0].kind, count: length, cards: map(.id)}) end end;'
+# lanesunserved <control record> <the cards queued, a json list of {id, kind}>: each kind of them no lane takes
+# (unserved(), above), one a line, as "<kind> TAB <count>". A record that does not read is said once on stderr, and
+# no kind is named: the lanes' own fallback is the pick's.
+lanesunserved() {
+  local r
+  r=$(jq -r --argjson q "$2" --argjson d "$CAP0" --argjson max "$LANESMAX" "$LANEUNSERVED"'unserved(.; $d; $max; $q)[] | "\(.kind)\t\(.count)"' <<<"$1" 2>/dev/null) \
+    || { echo "lanesunserved: the control record does not read: no kind is named unserved" >&2; return 0; }
+  [ -z "$r" ] || printf '%s\n' "$r"
+}
+# The issues the picks take, of lanequeue()'s lines on the input: the first <count> (1 when not given) whose kind a free
+# lane starts (the plan's take), as pick()'s own loop over them takes them. The same-file check (overlap(),
+# lib/pick.sh) judges those.
+lanefirst() { # [<count>]
+  local p n k c=${1:-1}
   read -r p && p=" $(jq -r '.take | join(" ")' <<<"$p") " || return 1
-  while read -r n k; do [[ $p != *" $k "* ]] || { echo "$n"; return 0; }; done
+  while [ "$c" -gt 0 ] && read -r n k; do [[ $p != *" $k "* ]] || { echo "$n"; c=$((c - 1)); }; done
 }
 # The main-red fix cards the pick would start ahead of the queue (redpick(), lib/mainred.sh), for the Board's view of
 # the lanes (the snapshot's queue.red): each entry of the main-red record with a case or a push block whose card is not
 # picked yet, or was given back (no line of it in the card records or the ended list), as {title, sha: main's commit}, oldest first. []
-# when the record or the records cannot be read.
+# when the record or the records cannot be read. An entry with only a push block whose commit origin holds now
+# (atorigin(), lib/push.sh: pushed by hand) is left out: redpick() drops it and starts no card.
 redqueued() {
-  local r e
+  local r e s at=()
   [ -s "${MAINRED:-}" ] && r=$(jq -c --slurpfile s <(turncards) "$REDTITLE"'[$s[].card] as $on
-    | [.reds[]? | select((.cases // []) != [] or .push != null) | select(.card == null or (.card | IN($on[]) | not)) | {title: redtitle, sha, card}]' "$MAINRED" 2>/dev/null) \
+    | [.reds[]? | select((.cases // []) != [] or .push != null) | select(.card == null or (.card | IN($on[]) | not))
+      | {title: redtitle, sha, card, pushonly: ((.cases // []) == [])}]' "$MAINRED" 2>/dev/null) \
     || { echo '[]'; return 0; }
+  while read -r s; do [ -z "$s" ] || ! atorigin "$s" || at+=("$s"); done < <(jq -r '.[] | select(.pushonly) | .sha' <<<"$r")
   e=$(endedrecs | grep -oE '^\{"card":"[^"]+",' | sort -u) || e=''
-  jq -c --arg e "$e" 'map(select(.card == null or (.card as $c | $e | contains("{\"card\":\"\($c)\",") | not)) | {title, sha})' <<<"$r" || echo '[]'
+  jq -c --arg e "$e" --args 'map(select(.card == null or (.card as $c | $e | contains("{\"card\":\"\($c)\",") | not))
+    | select(.pushonly and (.sha | IN($ARGS.positional[])) | not) | {title, sha})' "${at[@]}" <<<"$r" || echo '[]'
 }

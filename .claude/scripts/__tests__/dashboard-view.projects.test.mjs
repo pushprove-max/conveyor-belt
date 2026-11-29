@@ -3,9 +3,15 @@
 // Rules tab follow, each change sent for that project. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, clone, P, boot, deliver, next, settle, CONTROL, full, tabBtn,
-  board, bcard, column, inCol, act, record, dragTo, rulesP, rulesAll, panel, fig, cases, pickProject, heading } from './dashboard-view.helpers.mjs';
+  bcard, column, inCol, act, record, dragTo, rulesAll, panel as panelOf, fig, cases, pickProject, heading, TAB } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// The Rules panel is on the Rules tab, All open issues and the Board on Overview: a panel is read on its own tab.
+const panel = (w, id) => { const b = tabBtn(w, TAB(id)); if (b.getAttribute('aria-selected') !== 'true') b.click(); return panelOf(w, id); };
+const board = (w) => panel(w, 'board');
+const rulesP = (w) => panel(w, 'rules');
+// The project Show names: the one the Board and the Rules show (their headings name none).
+const shown = (w) => w.document.querySelector('#machine-head [data-act="project"]').value;
 
 // ---- every project on the host: picked on the Board and the Rules tab, each change sent for that project ----
 // Bug: the Board and the Rules tab showed and steered only the record on the host's main, so a second project's
@@ -58,28 +64,26 @@ const listP = (w) => panel(w, 'rules-issues');
 const rows = (w) => Array.from(listP(w).querySelectorAll('.rules-issue'), (r) => [Number(r.dataset.issue), r.dataset.state]);
 
 test('every project: the Board shows the picked project\'s cards and rules, and a hold from it is sent for that project alone', async () => {
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, two());
   pickRepo(w, 'sample');
   assert.equal(act(board(w), 'repo'), null, 'the Board has no picker of its own');
   assert.deepEqual(Array.from(w.document.querySelectorAll('#machine-head [data-act="project"] option'), (o) => o.value), ['', 'sample', 'widgetshop'], 'Show lists every record of the host file');
-  assert.equal(heading(board(w)), 'Board: sample', 'it shows the project Show picks, and says so');
-  assert.deepEqual(inCol(w, 'building'), [5]);
+  assert.deepEqual([heading(board(w)), shown(w)], ['Held and queued issues', 'sample'], 'it shows the project Show picks, and Show says so');
+  assert.deepEqual(inCol(w, 'queue'), [20, 21, 22]);
   pickRepo(w, 'widgetshop');
   assert.equal(new URL(w.location.href).searchParams.get('repo'), 'widgetshop', 'the choice is kept in the address');
-  assert.deepEqual(['queue', 'building', 'needs'].map((k) => inCol(w, k)), [[46, 49], [5], [41, 42, 43]], 'its queue, its belt and its blocked cards');
+  assert.deepEqual(inCol(w, 'queue'), [46, 49], 'its queue');
   assert.deepEqual(inCol(w, 'held').sort((a, b) => a - b), [41, 42, 43, 44, 45, 47, 48], 'its open issues not queued, each with why');
-  assert.equal(heading(board(w)), 'Board: widgetshop');
+  assert.equal(shown(w), 'widgetshop');
   act(bcard(w, 46), 'hold').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'hold', args: ['46'], repo: 'widgetshop' } }], 'the hold names the project picked, never main');
-  // Its blocked card is answered in Needs you (which names the card's own repository), the column linking there.
-  assert.ok(act(column(w, 'needs').querySelector('.bcard[data-issue="41"]'), 'needs-open'), 'the blocked card links into Needs you');
   // The Rules tab shows the same project: its rules, and its changes go to it.
   w.document.getElementById('tab-rules').click();
-  assert.ok(rulesAll(w).every((p) => act(p, 'repo') === null), 'the Rules have no picker of their own');
-  assert.equal(heading(rulesP(w)), 'Rules: widgetshop');
-  assert.equal(rulesP(w).querySelector('.rules-row[data-rule="order"]').textContent.includes('#46 Widget next'), true, 'its pinned order');
+  assert.ok(rulesAll(w).filter(Boolean).every((p) => act(p, 'repo') === null), 'the Rules have no picker of their own');
+  assert.equal(heading(rulesP(w)), 'Rules');
+  assert.equal(rulesP(w).querySelector('[data-rule="never"] .rules-list').textContent, 'none', 'its own rules: widgetshop never builds nothing, sample never builds area:infra');
   act(rulesP(w), 'rule-P1').click();
   act(rulesP(w), 'rule-P1').click();  // P1 skips its queued issues: the second click turns it off
   await settle();
@@ -87,18 +91,18 @@ test('every project: the Board shows the picked project\'s cards and rules, and 
   // A reload, or a link, keeps the project.
   const again = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
   deliver(again, two());
-  assert.equal(heading(rulesP(again)), 'Rules: widgetshop');
+  assert.equal(shown(again), 'widgetshop');
   assert.deepEqual(rows(again).map((r) => r[0]).sort((a, b) => a - b), [5, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
 });
 
 test('every project: a host file with one record shows no picker and steers that record as today', async () => {
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, full());
   assert.equal(act(board(w), 'repo'), null, 'no picker');
   const r = boot({ tab: 'rules' });
   deliver(r, full());
-  assert.ok(rulesAll(r).every((p) => act(p, 'repo') === null), 'no picker on Rules either');
-  assert.deepEqual([heading(board(w)), heading(rulesP(r))], ['Board', 'Rules'], 'one project: the heading names none');
+  assert.ok(rulesAll(r).filter(Boolean).every((p) => act(p, 'repo') === null), 'no picker on Rules either');
+  assert.deepEqual([heading(board(w)), heading(rulesP(r))], ['Held and queued issues', 'Rules'], 'one project: the heading names none');
   act(bcard(w, 21), 'hold').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'hold', args: ['21'], repo: 'sample' } }]);
@@ -197,7 +201,7 @@ function gated(w) {
 
 test('every project: a change in several requests names the project it began in, whichever is picked before they are answered', async () => {
   // The Board: a held card dropped on a queued one is ordered, then released, both in its project.
-  const w = boot({ query: '?tab=control&repo=widgetshop&project=widgetshop' });
+  const w = boot({ query: '?tab=overview&repo=widgetshop&project=widgetshop' });
   deliver(w, two());
   const open = gated(w);
   dragTo(w, bcard(w, 44), bcard(w, 46));
@@ -218,8 +222,8 @@ test('every project: a change in several requests names the project it began in,
   assert.deepEqual(r.posts.splice(0).map((p) => p.body), [{ action: 'retry', args: ['41'], repo: 'widgetshop' }, { action: 'retry', args: ['42'], repo: 'widgetshop' }]);
 });
 
-test('every project: Order first pins the picked issues in that project\'s order; Move up and down reorder the pins; Unpin removes one', async () => {
-  const w = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
+test('every project: Order first pins the picked issues in that project\'s order', async () => {
+  const w = boot({ query: '?tab=overview&repo=widgetshop&project=widgetshop' });
   deliver(w, two());
   const pick = (n) => { const b = listP(w).querySelector(`.rules-issue[data-issue="${n}"] [data-act="pick"]`); b.checked = true; b.dispatchEvent(new w.Event('change')); };
   pick(49);
@@ -227,27 +231,6 @@ test('every project: Order first pins the picked issues in that project\'s order
   act(listP(w), 'bulk-order').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['49', '46'], repo: 'widgetshop' } }], 'first, ahead of the pin already there');
-  w.reply = record({ held: [44], order: [49, 46], rules: { ...CONTROL.rules, never: [] }, guard: null });
-  const pins = () => rulesP(w).querySelector('.rules-row[data-rule="order"]');
-  const pin = (n, a) => pins().querySelector(`[data-issue="${n}"] [data-act="${a}"]`);
-  // The answer is not in yet; a snapshot with the two pins.
-  const d = two();
-  d.panels.rules.data.others.widgetshop.control.order = [49, 46];
-  next(w, d);
-  // Bug (UX38): the first pin offered Move up and the last Move down, greyed; neither is shown.
-  assert.equal(pin(49, 'pin-up'), null, 'the first offers no Move up');
-  assert.equal(pin(46, 'pin-down'), null, 'the last offers no Move down');
-  pin(49, 'pin-down').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['46', '49'], repo: 'widgetshop' } }]);
-  next(w, d);
-  pin(46, 'pin-up').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['46', '49'], repo: 'widgetshop' } }]);
-  next(w, d);
-  pin(46, 'unpin').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'unpin', args: ['46'], repo: 'widgetshop' } }]);
 });
 
 // Bug it catches (#1798): with no pins before, Undo of Order first sent `control order` with no issues, which the
@@ -268,13 +251,8 @@ test('every project: Undo of Order first, with no pins before, unpins the issues
 });
 
 test('every project: the Board filters every column by priority, area and label and sorts it, the choice kept in the address', async () => {
-  const w = boot({ query: '?tab=control&repo=widgetshop&project=widgetshop' });
-  // Two cards building: #5 picked up two hours ago and in its tests for a minute, #50 picked up an hour ago and still
-  // in its build. Time in Building is from the pick-up, not the step in progress.
+  const w = boot({ query: '?tab=overview&repo=widgetshop&project=widgetshop' });
   const d = two();
-  d.panels.board.data.others.widgetshop.building = [
-    wi(5, 'Plugin thing', { card: 'c4-5', step: 'tests', pickedAt: iso(T0 - 7200000), stepAt: iso(T0 - 60000), usd: null, reading: false }),
-    wi(50, 'Still building', { card: 'c4-50', step: 'build', priority: 'P2', labels: ['P2', 'shop:pay'], pickedAt: iso(T0 - 3600000), stepAt: iso(T0 - 3600000), usd: null, reading: false })];
   // Time in Held or Queue is the snapshot's since, against the order the issues were opened in: #42, the oldest
   // issue, came to Held a day ago, #43, the newest, 30 days ago; #49 was opened after #46 and queued before it.
   const wb = d.panels.board.data.others.widgetshop;
@@ -283,15 +261,12 @@ test('every project: the Board filters every column by priority, area and label 
   deliver(w, d);
   choose(w, board(w), 'bsort', 'number');
   choose(w, board(w), 'bdir', 'desc');
-  assert.deepEqual(inCol(w, 'needs'), [43, 42, 41], 'sorted by number, highest first');
+  assert.deepEqual(inCol(w, 'queue'), [49, 46], 'sorted by number, highest first');
   choose(w, board(w), 'bsort', 'time');
-  assert.deepEqual(inCol(w, 'needs'), [42, 41, 43], 'by time in the column, descending: the shortest blocked first');
   assert.deepEqual(inCol(w, 'queue'), [46, 49], 'the queue, the latest queued first, not the newest issue');
   assert.deepEqual(inCol(w, 'held'), [44, 45, 48, 42, 41, 43, 47], 'held, in its groups, the latest held first in each (#42, #41, #43 the blocked), not the newest issue');
-  assert.deepEqual(inCol(w, 'building'), [50, 5], 'building, the latest picked up first');
   choose(w, board(w), 'bdir', 'asc');
-  assert.deepEqual(inCol(w, 'needs'), [43, 41, 42], 'by time in the column: the longest there first');
-  assert.deepEqual(['queue', 'held', 'building'].map((k) => inCol(w, k)), [[49, 46], [44, 45, 48, 43, 41, 42, 47], [5, 50]], 'the longest held or queued first, not the oldest issue');
+  assert.deepEqual(['queue', 'held'].map((k) => inCol(w, k)), [[49, 46], [44, 45, 48, 43, 41, 42, 47]], 'the longest held or queued first, not the oldest issue');
   // #49, queued two days ago, held now (the host answers at T0) beside #44, held a day ago: it came to Held when the
   // hold was answered, not when it came to the Queue, so #44 has been held longer.
   w.reply = record({ ...wb.control, held: [44, 49] });
@@ -312,16 +287,13 @@ test('every project: the Board filters every column by priority, area and label 
   await answer(49, 'release', [44], T0 + 300000);
   assert.deepEqual(['queue', 'held'].map((k) => inCol(w, k)), [[46, 49], [44, 45, 48, 43, 41, 42, 47]], 'held and released again: queued since the release, not the snapshot\'s time');
   choose(w, board(w), 'barea', 'shop:cart');
-  assert.deepEqual(['building', 'needs', 'queue'].map((k) => inCol(w, k)), [[5], [41], []]);
+  assert.deepEqual(['held', 'queue'].map((k) => inCol(w, k)), [[41], []]);
   choose(w, board(w), 'barea', '');
   choose(w, board(w), 'bprio', 'P0');
-  assert.deepEqual(inCol(w, 'needs'), [43]);
-  assert.deepEqual(inCol(w, 'landed'), [], 'a landed card, its issue closed and its priority not known, matches no priority: the filter hides it');
+  assert.deepEqual(inCol(w, 'held'), [43]);
   choose(w, board(w), 'bprio', '');
-  assert.deepEqual(inCol(w, 'landed'), [30], 'with no filter the landed card shows');
   choose(w, board(w), 'blabel', 'backlog');
   assert.deepEqual(inCol(w, 'held'), [45]);
-  assert.deepEqual(inCol(w, 'landed'), [], 'nor a label filter: every filter applies to Landed');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('repo'), u.get('blabel'), u.get('bsort'), u.get('bdir')], ['widgetshop', 'backlog', 'time', 'asc']);
   const again = boot({ query: `?${u.toString()}` });
@@ -353,25 +325,25 @@ test('every project: Order first is not offered when the order would be longer t
 });
 
 test('every project: a name in the address that is no record of the host file is no filter: the Board asks for a project', () => {
-  const w = boot({ query: '?tab=control&repo=__proto__&project=__proto__' });
+  const w = boot({ query: '?tab=overview&repo=__proto__&project=__proto__' });
   deliver(w, two());
-  assert.equal(heading(board(w)), 'Board');
+  assert.equal(shown(w), '', 'Show is at every project');
   assert.equal(board(w).querySelector('.bcard'), null, 'no project\'s cards');
   assert.ok(panel(w, 'board-loop').querySelector('[data-act="pick-project"]'), 'the project choice, in the first panel of the tab');
 });
 
 test('every project: Back to an address with another project shows that project again', () => {
-  const w = boot({ query: '?tab=control&repo=sample&project=sample' });
+  const w = boot({ query: '?tab=overview&repo=sample&project=sample' });
   deliver(w, two());
   tabBtn(w, 'rules').click();
   pickRepo(w, 'widgetshop');
-  tabBtn(w, 'control').click();
-  assert.equal(heading(board(w)), 'Board: widgetshop');
+  tabBtn(w, 'overview').click();
+  assert.deepEqual(inCol(w, 'queue'), [46, 49], 'widgetshop\'s cards');
   // Back twice: the Board for the project it was first opened on.
-  w.history.replaceState(null, '', 'https://dash.test/index.html?tab=control&repo=sample&project=sample');
+  w.history.replaceState(null, '', 'https://dash.test/index.html?tab=overview&repo=sample&project=sample');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
-  assert.equal(heading(board(w)), 'Board: sample', 'the project the address names');
-  assert.deepEqual(inCol(w, 'needs').length, 2, 'its own cards');
+  assert.equal(shown(w), 'sample', 'the project the address names');
+  assert.deepEqual(inCol(w, 'queue'), [20, 21, 22], 'its own cards');
 });
 
 test('every project: the head says how many cards need the owner in each project', () => {
@@ -386,7 +358,7 @@ test('every project: the head says how many cards need the owner in each project
 // Bug: the Board kept the released cards by issue number alone and never forgot them, so a card released in one
 // project said "Released from hold" on the card with the same number in another project picked after it.
 test('every project: a card released in one project gives no release notice to the same number in another', async () => {
-  const w = boot({ query: '?tab=control&repo=sample&project=sample' });
+  const w = boot({ query: '?tab=overview&repo=sample&project=sample' });
   const d = two(), b = d.panels.board.data, wb = b.others.widgetshop;
   b.control = { ...clone(CONTROL), held: [76, 44] };
   b.held = b.held.concat([{ repo: 'sample', card: null, issue: 44, title: 'Second half', url: `${P}/44` }]);
@@ -404,7 +376,7 @@ test('every project: a card released in one project gives no release notice to t
   await settle(); await settle();
   assert.match(bcard(w, 44).textContent, /Released from hold\. Still waits on #20\./, 'released here: it says so');
   pickRepo(w, 'widgetshop');
-  assert.equal(heading(board(w)), 'Board: widgetshop');
+  assert.equal(shown(w), 'widgetshop');
   assert.ok(bcard(w, 44), 'widgetshop #44 is drawn');
   assert.doesNotMatch(bcard(w, 44).textContent, /Released from hold/, 'nothing was released in widgetshop');
 });

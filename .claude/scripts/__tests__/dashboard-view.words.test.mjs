@@ -21,12 +21,12 @@ test('settings the build machine could not read: Rules, the Board and Projects s
   deliver(r, d);
   assert.equal(rulesP(r).querySelector('.rules-side .warn-note').textContent,
     "Conveyor could not read its settings on the build machine. You cannot see or change the rules here, and Conveyor picks no new card. Run Conveyor's control command on the build machine: it says what is wrong.");
-  const c = boot({ tab: 'control' });
+  const c = boot();
   deliver(c, d);
   assert.equal(panel(c, 'board-loop').querySelector('.board-state .chip').textContent, 'Settings not read');
-  const p = panel(c, 'machine').querySelector('.project');
+  const p = panel(r, 'machine').querySelector('.project');
   assert.equal(p.querySelector('.project-head .chip').textContent, 'Settings not read');
-  assert.match(p.querySelector('.project-acts').textContent, /^Conveyor could not read its settings on the build machine\. You cannot pause it from here, and it picks no new card\. Run Conveyor's control command on the build machine: it says what is wrong\./);
+  assert.equal(p.querySelector('.unknown').textContent, "Conveyor could not read its settings on the build machine, so it picks no new card. Run Conveyor's control command on the build machine: it says what is wrong.");
   assert.doesNotMatch(r.document.body.textContent + c.document.body.textContent, /control record/i);
   assert.doesNotMatch(rulesP(r).querySelector('.rules-side').textContent + p.textContent, /cannot reach|Restart/, 'a restart cannot repair settings that do not read');
 });
@@ -35,7 +35,7 @@ test('settings the build machine could not read: Rules, the Board and Projects s
 // #20" named the issue as plain text.
 test('the Board: a rule-skipped card links to Rules, which opens the Rules tab; a waiting card links to each issue it waits on', () => {
   const wait = { repo: 'sample', issue: 44, title: 'Second half', url: `${P}/44`, priority: 'P2', labels: [], reasons: [{ kind: 'waits', waitsFor: [20, 22] }] };
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, withOpen({ count: 10, split: { ...OPEN.split, labelOrRule: 4 }, held: clone(OPEN.held).concat([wait]) }));
   const chip = bcard(w, 44).querySelector('.chip[data-reason="waits"]');
   assert.equal(chip.textContent, 'Waiting on #20, #22');
@@ -46,27 +46,17 @@ test('the Board: a rule-skipped card links to Rules, which opens the Rules tab; 
   assert.equal(w.document.getElementById('tab-rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
 });
 
-// UX21. Bug: Control's Queue column said a bare "Nothing is queued." with issues held, and the Queue panel's empty
-// state "The loop has no open issue to pick", neither saying whether issues are held. The Queue panel counts what the
-// Board holds (by you, a label, a rule or a wait), as the collector sends it (dashboard-cards.test.sh).
-test('an empty queue says how many issues are held and links to Held, on Control and in the Queue panel; with none held, that none are', () => {
+// UX21. Bug: the Board's Queue column said a bare "Nothing is queued." with issues held, not saying whether issues are
+// held.
+test('an empty queue says how many issues are held and links to Held', () => {
   const d = withOpen();
   Object.assign(d.panels.board.data, { queue: [], waits: [] });
-  const c = boot({ tab: 'control' });
+  const c = boot();
   deliver(c, d);
   const held = column(c, 'held').querySelectorAll('.bcard').length;
   const line = column(c, 'queue').querySelector('.board-queue-empty');
   assert.equal(line.textContent, `Nothing queued. Holds keep ${held} issues back: see Held.`);
   assert.equal(line.querySelector('a[data-act="held-see"]').getAttribute('href'), '#board-col-held');
-  const q = full();
-  Object.assign(q.panels.queue.data, { next: [], awaitingDeploy: [], waiting: [], held: 3 });
-  const o = boot();
-  deliver(o, q);
-  assert.match(panel(o, 'queue').textContent, /The queue is emptyHolds keep 3 issues back: see Held on the Control tab\./);
-  q.panels.queue.data.held = 0;
-  const none = boot();
-  deliver(none, q);
-  assert.match(panel(none, 'queue').textContent, /The queue is emptyNothing holds an open issue either: Conveyor has no issue to build\./);
 });
 
 // UX5, live check. Bug: Health showed "the usage read failed (rate limited (429); retry after 3536 s); showing the last

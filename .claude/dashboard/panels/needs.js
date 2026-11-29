@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you: what waits on the owner, and the one place it is answered (the Control tab's Needs you column links here).
+// Needs you: what waits on the owner, and the one place it is answered (the Overview's On the belt and Held and queued issues link here).
 // Blocked cards with the reason, visible changes waiting for their yes, and the open decisions, each with its project
 // (repo) and answered here (POST answer, to the page's own host). A blocked card leads with why it failed, in one plain
 // sentence and its first finding or failing test (ctx.failureShort), then its next step and its buttons; the rest of
@@ -38,7 +38,7 @@
 // A project whose test rules matched more test files in one run than one day's cap (testRules: the burst guard) filed
 // none of them: one line says how many and the cap, until a later run of the rules files or stops below it.
 // A project whose loop runs or offers models with no price (prices) has one line that counts them and links to the
-// list of them in the Rules tab's Model prices, where adding each price clears it.
+// list of them in the Rules tab's Model prices, where adding each price clears it. Each kind of queued card no lane takes (unserved) has one line, its count and a link to Lanes.
 // A landed card whose push fails and is tried again by the loop (retrying: each with the fix card building for it, if
 // any) needs nothing of the owner: with nothing else here, the line under the tick says so, so a red "Failing" in
 // Health is never beside a bare "Nothing needs you".
@@ -94,6 +94,7 @@ const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
 const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
 const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);
 const pricesOf = (d) => (Array.isArray(d.prices) ? d.prices.filter((x) => x && Array.isArray(x.models) && x.models.length) : []);
+const unservedOf = (d) => (Array.isArray(d.unserved) ? d.unserved.filter((x) => x && typeof x.kind === 'string' && Number.isInteger(x.count) && x.count > 0) : []);
 // The kinds of Needs you, in order (kinds: .claude/scripts/dashboard_needs.json, the list the Foreman watcher reads too), each
 // a group here. A kind with a row of its own below reads its own part; any other (one added to the list later) shows
 // its entries (entries[kind]), so no kind is on the list and missing here.
@@ -103,11 +104,11 @@ const pricesOf = (d) => (Array.isArray(d.prices) ? d.prices.filter((x) => x && A
 const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typeof c.foreman.note === 'string' ? c.foreman : null);
 const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
 const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
-const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
+const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
   waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards ? d.cards.blocked : []) };
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
 // wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
-// through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. The held list's Read and queue… (Rules tab)
+// through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. An address with walk
 // opens it on one group: the address's walk (collaborator or outside), read once. An issue a label also holds (holds) stays out of the queue after its
 // release, and the note says so. A walk-through is of the project Show showed when it began: a change of Show ends it, so it never releases one out of view.
 const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
@@ -172,8 +173,8 @@ const itemsOf = (d) => Object.fromEntries([...kindsOf(d).map(({ kind }) => [kind
 window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
-  size: 'wide',
-  tab: 'overview',
+  size: 'wide', help: [['.behind', 'afterend', 'This list can be older than the belt. The Health panel shows the age of the data.']],  // app.js, panel(): under ctx.behind's lines
+  tab: 'overview', order: 2,
   projects: true,
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
@@ -184,7 +185,7 @@ window.DASH_APP.panel({
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
-  // The same part drawn again: the walk-through still reads the address (the held list's Read and queue…).
+  // The same part drawn again: the walk-through still reads the address (its walk).
   same(el, d, ctx) { needsOpened(el, d, ctx); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && this.count(d) === 0; },
@@ -238,7 +239,7 @@ window.DASH_APP.panel({
     // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried,
     // or the whole card read after its records) is drawn anew, and opens it again (blockedRow).
     const opened = new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean));
-    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`,before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}${c.fromRecords === true ? ':records' : ''}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}${keyNote(c) ? `:foreman:${keyNote(c).ask === true}@${keyNote(c).since}\n${keyNote(c).note}` : ''}${c.fromRecords === true ? ':records' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}${c.fromRecords === true ? ':records' : ''}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}${keyNote(c) ? `:foreman:${keyNote(c).ask === true}@${keyNote(c).since}\n${keyNote(c).note}` : ''}${c.fromRecords === true ? ':records' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     const items = itemsOf(d);
     // An entry of a kind with no row of its own (entryRow) is drawn once for its key, so the key holds its title and
     // reason: an entry whose text changes under the same since (the counts of a Pick settings decision) is drawn anew.
@@ -261,8 +262,7 @@ window.DASH_APP.panel({
       return ctx.issueLink(unnamed ? { ...c, name: `card ${c.card}` } : c);
     };
     const cardRow = (kind) => (c) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main');
       const again = kind === 'blocked' && !c.push && isRetried(c);
       head.append(cardLink(c), h('span', 'title', c.title || 'untitled'), kind === 'waiting' ? ctx.chip('Waiting for your yes', 'warn')
         : again ? ctx.chip('Retried, waiting for its turn', 'quiet') : kind === 'blocked' && hasNote(c) ? foremanChip() : ctx.chip('Blocked', 'bad'));
@@ -462,8 +462,7 @@ window.DASH_APP.panel({
     // The whole test of a project, failing on main: the issue filed for it, the cases and the commits it failed between.
     const short = (s) => (typeof s === 'string' && s ? s.slice(0, 12) : null);
     const testsRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main');
       const cases = Array.isArray(x.cases) ? x.cases.filter((c) => typeof c === 'string') : [];
       const filed = typeof x.issue === 'number' && x.issue > 0;
       if (filed) head.append(ctx.issueLink(x));
@@ -479,10 +478,8 @@ window.DASH_APP.panel({
     };
     // A commit of the plugin's main a following project did not take: the commit and why; the project stays on its engine.
     const engineRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
       head.append(h('span', 'title', `The project did not take Conveyor commit ${short(x.commit) || 'not recorded'}`), ctx.chip('Engine update refused', 'bad'));
-      const meta = h('p', 'row-meta');
       meta.append(h('span', null, x.repo), ctx.since(x.since, ' ago'));
       li.append(head, h('p', 'reason', typeof x.reason === 'string' && x.reason ? x.reason : 'Conveyor recorded no reason'),
         h('p', 'hint', 'The project stays on the Conveyor it has. It takes a later commit of the plugin’s main by itself when the check of that commit succeeds.'), meta);
@@ -490,46 +487,52 @@ window.DASH_APP.panel({
     };
     // A run of the test rules that matched more files than one day's cap: it filed none. One line, the counts.
     const testRuleRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
       head.append(h('span', 'title', `The test rules matched ${x.matched} test files in one run, more than the ${x.cap} a day. Conveyor filed none of them.`), ctx.chip('Nothing filed', 'warn'));
-      const meta = h('p', 'row-meta');
       meta.append(h('span', null, x.repo), ctx.since(x.time, ' ago'));
       li.append(head, h('p', 'hint', 'See them with conveyor.sh testrules preview. Then change the rules, or raise perDay with conveyor.sh testrules guard perDay.'), meta);
       return li;
     };
+    // A link to the Rules tab's panel id for the row's project. The Rules tab shows one project (?project= and ?repo=): the
+    // link names this row's, and the click picks it in the head's picker (ctx.pickRepo, as Projects' "open its Board" does),
+    // which draws every panel again, so the Rules tab drawn before for another project shows this one's. rule: the rule whose
+    // group the Rules panel opens (?rule=, read once there: rules-rows.js), put in the address before that draw.
+    const rulesLink = (x, id, act, text, rule) => {
+      const a = h('a', 'needs-rules-link', text), q = `&project=${encodeURIComponent(x.repo)}&repo=${encodeURIComponent(x.repo)}${rule ? `&rule=${rule}` : ''}#`;
+      a.href = ctx.panelHref(id).replace('#', q); a.dataset.act = act;
+      a.addEventListener('click', (e) => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); if (rule) ctx.params({ rule }); ctx.pickRepo(x.repo); ctx.goTo(id); });
+      return a;
+    };
     // The models a project runs or offers with no price: one line, the count, and a link to the list in Model prices.
     const pricesRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
-      const n = x.models.length;
+      const li = h('li', 'row'), head = h('div', 'row-main'), n = x.models.length;
       head.append(h('span', 'title', `${n} ${n === 1 ? 'model has' : 'models have'} no price, so the Board cannot show what ${n === 1 ? 'it costs' : 'they cost'}.`));
-      const a = h('a', 'needs-prices-link', 'View in Model prices');
-      // The Rules tab shows one project (?project= and ?repo=): the link names this row's, and the click picks it in the head's
-      // picker (ctx.pickRepo, as Projects' "open its Board" does), which draws every panel again, so the Rules tab drawn
-      // before for another project shows this one's list.
-      a.href = ctx.panelHref('rules-prices').replace('#', `&project=${encodeURIComponent(x.repo)}&repo=${encodeURIComponent(x.repo)}#`); a.dataset.act = 'prices-see'; a.title = x.models.join(', ');
-      a.addEventListener('click', (e) => { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); ctx.pickRepo(x.repo); ctx.goTo('rules-prices'); });
-      const meta = h('p', 'row-meta');
-      meta.append(ctx.tag(x.repo));
+      const a = rulesLink(x, 'rules-prices', 'prices-see', 'View in Model prices'), meta = h('p', 'row-meta');
+      a.title = x.models.join(', '); meta.append(ctx.tag(x.repo));
       li.append(head, h('p', 'hint', 'Add each price there.'), a, meta);
+      return li;
+    };
+    // A kind of queued card that no lane takes while lanes do not lend themselves (queue.unserved of the snapshot): one
+    // line a kind, with its count, and a link to Lanes on the Rules tab, where a lane can be given that kind.
+    const unservedRow = (x) => {
+      const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
+      head.append(h('span', 'title', `No lane takes ${x.kind} cards: ${x.count} queued.`), ctx.chip('No lane', 'warn'));
+      meta.append(ctx.tag(x.repo));
+      li.append(head, h('p', 'hint', 'Give a lane this kind, or let lanes lend themselves to any card.'), rulesLink(x, 'rules', 'lanes-see', 'View in Lanes', 'lanes'), meta);
       return li;
     };
     // An issue whose section names a change, waiting for the yes before it is built: the section as written.
     const beforeRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip('Approve before build', 'warn'));
-      const meta = h('p', 'row-meta');
       meta.append(ctx.tag(x.repo), ctx.since(x.since, ' ago'));
       const text = typeof x.section === 'string' && x.section.trim() ? x.section : 'the Board could not read the section';
-      li.append(head, h('p', 'reason', 'What customers or staff will see, as the issue says:'), h('pre', 'seen', text), meta, yesActions(x, true));
+      li.append(head, h('p', 'reason', 'What customers or staff will see, as the issue says:'), ctx.textRows(text, 'seen', 'Copy the section'), meta, yesActions(x, true));
       return li;
     };
     // A follow-up that changes a pipeline file, held until the owner releases it: what its fix costs every card.
     const pipelineRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main');
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip('Pipeline change: held', 'warn'));
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(x.repo), ctx.since(x.since, ' ago'));
@@ -539,12 +542,11 @@ window.DASH_APP.panel({
     };
     // An issue that depends on another repository's issue GitHub would not give: it waits, as if that one were open.
     const farDepRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main');
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip(`Waits on ${x.ref || 'another repository'}`, 'warn'));
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(x.repo));
-      li.append(head, h('pre', 'seen', x.line || 'the Depends on: line was not read'), h('p', 'reason', `GitHub did not give its state: ${x.reason || 'no reason given'}`),
+      li.append(head, ctx.textRows(x.line || 'the Depends on: line was not read', 'seen', 'Copy the line'), h('p', 'reason', `GitHub did not give its state: ${x.reason || 'no reason given'}`),
         h('p', 'hint', 'Conveyor does not build this issue until that issue can be read and is closed. Give gh access to that repository, or remove it from the line.'), meta);
       return li;
     };
@@ -680,8 +682,7 @@ window.DASH_APP.panel({
         .then(({ ok, msg }) => { if (!ok) lock(false); note.textContent = msg; });
     };
     const decisionRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main');
       head.append(h('span', 'title', x.question), ctx.chip('Decision', 'info'));
       const meta = h('p', 'row-meta');
       // Each decision names its project: the Board reads the ledger of every record that names one.
@@ -726,8 +727,7 @@ window.DASH_APP.panel({
     };
     // An entry of a kind with no row of its own: its issue, title, reason, project and age, as the snapshot gives them.
     const entryRow = (x) => {
-      const li = h('li', 'row');
-      const head = h('div', 'row-main');
+      const li = h('li', 'row'), head = h('div', 'row-main');
       if (Number.isInteger(x.issue) && x.issue > 0) head.append(ctx.issueLink(x));
       head.append(h('span', 'title', typeof x.title === 'string' && x.title ? x.title : 'untitled'));
       const meta = h('p', 'row-meta');
@@ -738,7 +738,7 @@ window.DASH_APP.panel({
       li.append(meta);
       return li;
     };
-    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), decisions: decisionRow };
+    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), decisions: decisionRow };
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');
@@ -769,8 +769,8 @@ window.DASH_APP.panel({
         const a = document.activeElement;
         ctx.list(rows, xs, keyOf[key], make[key], (li, x) => {
           li.classList.toggle('is-new', isNew.has(keyOf[key](x)));
-          if (key === 'blocked') { outputOf(li, x); onMainOf(li, x); heldNote(li, x); }
-          if (key === 'waiting') shotsIn(li, x);
+          if (key === 'blocked') { outputOf(li, x); onMainOf(li, x); heldNote(li, x); } else if (key === 'waiting') shotsIn(li, x);
+          if (key === 'blocked' || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });
         recs.forEach((was, k) => {
           const now = was.isConnected ? null : Array.from(rows.children).find((n) => n.dataset.key && idOf(n) === k);

@@ -4,7 +4,7 @@
 // the feed's events of one version draw the tabs and the head once, at the next frame; the head is measured only when
 // what it shows changed; a feed that opens or closes draws Health alone. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, withOpen, panel, key, iso, clone, tick, T0, OVERVIEW, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, withOpen, panel, key, iso, clone, tick, T0, STORE, OVERVIEW, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -23,7 +23,8 @@ const body = (w, id) => panel(w, id).querySelector('.panel-body');
 test('a refresh measures the rows of each cut panel once, in arrange(), not also when the panel is drawn', () => {
   const w = boot({ reducedMotion: true });
   deliver(w, full());
-  const cut = ['needs', 'queue', 'cost'];
+  const cut = ['needs', 'belt', 'cost'];
+  panel(w, 'cost').querySelector('.tool.collapse').click();  // Cost starts closed on Overview
   for (const id of cut) key(w, panel(w, id).querySelector('.panel-length'), 'Home');
   for (const id of cut) assert.equal(body(w, id).classList.contains('scrolls'), true, `${id} is cut to one row`);
   const asked = counted(w);
@@ -35,7 +36,7 @@ test('a refresh measures the rows of each cut panel once, in arrange(), not also
   w.Element.prototype.getBoundingClientRect = function () { if (cut.some((id) => body(w, id) !== this && body(w, id).contains(this))) seen.push(renders() - before); return plain.call(this); };
   const d = full();
   d.panels.needs.data.decisions[0].question = 'Which port does the page server use?';
-  d.panels.queue.data.next[0].title = 'A new title';
+  d.panels.belt.data.cards[0].title = 'A new title';
   d.panels.cost.data.cards.perCard[0].title = 'A new title';
   next(w, d);
   assert.equal(renders() - before, 3, 'the three panels were drawn again');
@@ -79,32 +80,32 @@ test('the feed\'s events of one version draw the head once, at the next frame; a
   const top = w.document.querySelector('.top');
   const inHead = () => asked.filter((el) => top.contains(el));
   const version = iso(w.clock), d = full();
-  d.panels.queue.data.next = d.panels.queue.data.next.slice(0, 1);
+  d.panels.belt.data.cards = d.panels.belt.data.cards.slice(0, 1);
   d.panels.belt.data.cards[0].title = 'A new title';
   d.panels.landed.data.cards[0].title = 'A new title';
   // Today and 7 days both rise: with no motion a count lands at once, and a fit there comes before 7 days is written.
   d.panels.cost.data.cards.todayUsd = 6.25;
   d.panels.cost.data.cards.weekUsd = 16;
-  for (const id of ['queue', 'belt', 'landed', 'cost']) es.emit('panel', { id, part: clone(d.panels[id]), updatedAt: version });
+  for (const id of ['belt', 'landed', 'cost']) es.emit('panel', { id, part: clone(d.panels[id]), updatedAt: version });
   // An event that clears Stale hides Restart: a fit at once measures the head before the queued draw.
   assert.equal(restart.hidden, true, 'the new data clears Stale');
   assert.equal(inHead().length, 0, 'nothing in the head is measured before the frame');
   // One frame for the panels' arrange() and one for the tabs and the head, not one for each event.
-  assert.equal(w.frames.length, 2, `the four events ask for two frames: ${w.frames.length}`);
-  assert.equal(w.document.querySelector('#stats > .stat[data-stat="queued"]').textContent.startsWith('2'), true, 'nor drawn');
+  assert.equal(w.frames.length, 2, `the three events ask for two frames: ${w.frames.length}`);
+  assert.equal(w.document.querySelector('#stats > .stat[data-stat="belt"]').textContent.startsWith('2'), true, 'nor drawn');
   frame(w);
-  assert.match(w.document.querySelector('#stats > .stat[data-stat="queued"]').textContent, /^1/, 'the frame draws the head');
+  assert.match(w.document.querySelector('#stats > .stat[data-stat="belt"]').textContent, /^1/, 'the frame draws the head');
   assert.equal(inHead().filter((el) => el === top).length, 1, 'the head is measured once, after the frame');
   const tiles = w.document.querySelectorAll('#stats > .stat');
   for (const t of tiles) assert.equal(inHead().filter((el) => el === t).length, 1, `${t.dataset.stat} is measured once`);
   assert.equal(w.frames.length, 0, 'and the frame asks for no other');
-  // A part of the Rules tab changes nothing on Overview and nothing in the head: no read of the layout at all.
+  // A part of the Tests tab changes nothing on Overview and nothing in the head: no read of the layout at all.
   asked.length = 0;
-  const rules = clone(d.panels.rules);
-  rules.data.state = 'paused';
-  es.emit('panel', { id: 'rules', part: rules, updatedAt: iso(w.clock) });
+  const tests = clone(d.panels.tests);
+  tests.data.readAt = iso(w.clock);
+  es.emit('panel', { id: 'tests', part: tests, updatedAt: iso(w.clock) });
   frame(w);
-  assert.equal(w.document.getElementById('tab-rules').querySelector('.tab-count').textContent, '· 1', 'the tabs were drawn');
+  assert.equal(w.frames.length, 0, 'the frame ran');
   assert.deepEqual(asked.map((el) => el.className), [], 'nothing was measured');
   // Compact changes the tiles' padding and figures (app.css): the head is fitted again at the same window width.
   w.document.getElementById('customize-open').click();
@@ -137,17 +138,18 @@ test('a resize of the window\'s height alone measures nothing in the head; a new
 test('a drag of a panel\'s length grip cuts it at once, with the new count in its foot', () => {
   const w = boot({ rects: true });
   const d = full();
-  d.panels.queue.data.next = Array.from({ length: 23 }, (_, i) => ({ repo: 'sample', issue: 100 + i, title: `Issue ${i}`, priority: 'P2', followup: false, retried: false, url: null }));
-  d.panels.queue.data.awaitingDeploy = [];
+  const c = d.panels.belt.data.cards[0];
+  d.panels.belt.data.cards = Array.from({ length: 23 }, (_, i) => ({ ...clone(c), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` }));
+  d.panels.belt.data.cap = 23;
   deliver(w, d);
-  const g = panel(w, 'queue').querySelector('.panel-length');
+  const g = panel(w, 'belt').querySelector('.panel-length');
   g.dispatchEvent(Object.assign(new w.Event('pointerdown', { bubbles: true }), { button: 0, clientY: 500 }));
   w.document.dispatchEvent(Object.assign(new w.Event('pointerup'), { clientY: 300 }));
-  const v = JSON.parse(w.localStorage.getItem('conveyor-board-layout')).tabs.overview.lengths.queue;
+  const v = JSON.parse(w.localStorage.getItem(STORE)).tabs.overview.lengths.belt;
   assert.ok(Number.isInteger(v) && v < 23, `the drag set a length: ${v}`);
   // No frame is run: the cut is made at once (draw() no longer cuts, the length change still does).
-  assert.equal(panel(w, 'queue').querySelector('.panel-rows').textContent, `${v} of 23`);
-  assert.equal(body(w, 'queue').classList.contains('scrolls'), true);
+  assert.equal(panel(w, 'belt').querySelector('.panel-rows').textContent, `${v} of 23`);
+  assert.equal(body(w, 'belt').classList.contains('scrolls'), true);
 });
 
 test('a feed that closes and opens again draws Health again; every other panel keeps its nodes', () => {

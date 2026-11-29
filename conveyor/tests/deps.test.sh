@@ -447,10 +447,11 @@ overlapsetup() { # <the judgement's command>
 # or no comment naming the file and the card; #3 or #4 held back; the judgement not shown the queued issue and the
 # belt card's own text, or asked about the same issue again at every turn.
 t_overlap() {
-  # A stand-in for the model: DEPENDS when the queued issue names upnext(), as #1's card does; else NONE.
+  # A stand-in for the model: a DEPENDS line for each queued issue that names upnext(), as #1's card does; else NONE.
   overlapsetup '. "$STUB/judge"'
-  printf '%s\n' 'p=$(cat); n=$(sed -n "/^# The queued issue$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"; printf "%s\n" "$p" > "$STUB/prompt.${n#\#}"' \
-    'if sed -n "/^# The queued issue$/,/^# The cards on the belt$/p" <<<"$p" | grep -q "upnext()"; then echo "DEPENDS #1: conveyor/lib/pick.sh"; else echo NONE; fi' > "$STUB/judge"
+  printf '%s\n' 'p=$(cat); s=$(sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p")' \
+    'for n in $(grep -oE "^#[0-9]+" <<<"$s"); do echo "$n" >> "$STUB/judged"; printf "%s\n" "$p" > "$STUB/prompt.${n#\#}"; done' \
+    'a=$(awk "/^#[0-9]+ /{n=\$1} /upnext[(][)]/ && n {print n \" DEPENDS #1: conveyor/lib/pick.sh\"}" <<<"$s"); echo "${a:-NONE}"' > "$STUB/judge"
   # loop: only a run shows the cards started beside #1's, and each queued issue judged once across the loop's turns
   loop run >/dev/null 2>&1
   [ "$(picks)" = "3 4 " ] || fail "the issue changing the same function was picked, or one sharing only a folder or README.md was not: $(picks)"
@@ -477,10 +478,10 @@ t_overlapfail() {
 t_overlapseat() {
   setup "[$(issue 1 2026-01-01), $(issue 2 2026-01-02)]"
   printf '%s\n' '#!/usr/bin/env bash' 'cat > "$STUB/asked"; echo "$*" > "$STUB/args"' \
-    'j=$(jq -cn '"'"'{type: "result", is_error: false, subtype: "success", result: "DEPENDS #1: conveyor/lib/pick.sh", num_turns: 1}'"'"')' \
+    'j=$(jq -cn '"'"'{type: "result", is_error: false, subtype: "success", result: "#2 DEPENDS #1: conveyor/lib/pick.sh", num_turns: 1}'"'"')' \
     '[[ " $* " == *" --output-format json "* ]] && echo "$j" || jq -r .result <<<"$j"' > "$STUB/claude"
-  fx_in 'unset CONVEYOR_OVERLAP_CMD; overlapcall 2 "[1]" "$(cat "$STUB/issues.json")" ""'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'1\tconveyor/lib/pick.sh' ] \
+  fx_in 'unset CONVEYOR_OVERLAP_CMD; overlapcall "[2]" "[1]" "$(cat "$STUB/issues.json")" ""'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'2\t1\tconveyor/lib/pick.sh' ] \
     || fail "the same-file check on the Claude seat gave no answer (exit $RC): $(cat "$T/$CASE/run.out") (asked with: $(cat "$STUB/args" 2>/dev/null))"
-  grep -q '^# The queued issue$' "$STUB/asked" || fail "the seat was not asked the same-file question: $(head -c 300 "$STUB/asked")"
+  grep -q '^# The queued issues$' "$STUB/asked" || fail "the seat was not asked the same-file question: $(head -c 300 "$STUB/asked")"
 }

@@ -118,7 +118,8 @@ t_judgeoutsidefiled() {
     || fail "while the judge ran, the review's fields with its usage were not beside the worktree, or were left there once the card landed: $(cat "$STUB/reviewed" 2>&1) $(rev 7 '.usage | tojson')"
   jq -e '.alone == true' "$STUB/ready" >/dev/null 2>&1 || fail "the card with an outside finding to file waited to land not marked alone, so a batch could take it: $(cat "$STUB/ready" 2>&1)"
   [ "$(jq -cs 'map([.title, (.labels | map(.name) | join(" "))])' "$STUB/filed")" = "$(jq -cn --arg f "$f" '[[$f, "conveyor-followup bug P2"]]')" ] \
-    && jq -rs '.[0].body' "$STUB/filed" | grep -q '^Follow-up to #7 (Conveyor card c[^)]*)\. The judge of that card'"'"'s review found the finding below real, but not caused by that card'"'"'s change: '"$why"'$' \
+    && jq -rs '.[0].body' "$STUB/filed" | grep -q '^Follow-up to #7 (Conveyor card c[^)]*)\. ' \
+    && jq -rs '.[0].body' "$STUB/filed" | grep -qxF "Why: the judge of that card's review found it real, but not caused by that card's change: $why" \
     && jq -rs '.[0].body' "$STUB/filed" | grep -qxF "Finding: $f" \
     || fail "not one follow-up filed with the finding, its level and the card's issue as parent: $(cat "$STUB/filed" 2>&1)"
   [ "$(st 'select(.issue == 7 and .step == "filed") | [.followups, .outside] | tojson')" = "$(jq -cn --arg f "$f" '[[100101], [{finding: $f, issue: 100101}]]')" ] \
@@ -163,15 +164,14 @@ t_judgedecline() {
   jr 7 | grep -qxF "DECLINED: $f (judge: the proof needs a stub built to misbehave)" && [ "$(jf 7 '.counts | add')" = 0 ] \
     || fail "the review's text does not show the declined finding with its reason, or it is counted as a finding: $(jr 7)"
   grep -qxF "F1 [inside the diff; proof line: none] $f" "$STUB/judge-asked" && grep -q '^body of 7$' "$STUB/judge-asked" || fail "the judge was not given the finding marked as inside the diff, or the issue"
-  # Bug (#534): the findings were asked for by the old ASD-STE100 rule list, not by the pinned STE80 Humanizer: the review's
-  # prompt names the engine's rules/ste80.md (there, and the same as this checkout's), asks for both passes, holds none of
-  # the old rules. The judge's reasons are one line each: its prompt has its own writing rules, no copy of the method (#1381).
-  local a=$STUB/asked s
-  s=$(grep -o 'by the method in the file [^ ]*/rules/ste80\.md (STE80 Humanizer)' "$a") && s=${s#by the method in the file } && s=${s% (STE80 Humanizer)} \
-    && cmp -s "$s" "$SRC/rules/ste80.md" && grep -qF 'Apply both' "$a" && ! grep -qF 'Use common, simple words that have one meaning each' "$a" \
+  # Bug (#534): the findings were asked for by the old ASD-STE100 rule list: the review's prompt holds none of the old
+  # rules (its short writing rule is t_reviewprompt's). The judge's reasons are one line each: its prompt has its own
+  # writing rules, no copy of the method (#1381).
+  local a=$STUB/asked
+  ! grep -qF 'Use common, simple words that have one meaning each' "$a" \
     && ! grep -qF 'Write a sentence that tells the reader to do something in 20 words or fewer' "$a" \
     && ! grep -qi 'ste80' "$STUB/judge-asked" && grep -qF 'Write each reason in plain, short sentences' "$STUB/judge-asked" \
-    || fail "the review's prompt does not name rules/ste80.md and its two passes, holds the old STE rules, or the judge's prompt names the method or lacks its own rules: $(grep -ci ste80 "$a" "$STUB/judge-asked")"
+    || fail "the review's prompt holds the old STE rules, or the judge's prompt names the method or lacks its own rules: $(grep -ci ste80 "$STUB/judge-asked")"
   # The reviewer is Codex's x: the judge is the first Claude model the pack lists for the review.
   [ "$(jf 7 .judge.model)" = claude-opus-5-5 ] && grep -q -- '--model claude-opus-5-5 ' "$STUB/judges" && [ "$(jf 7 .judge.tokens.claude)" = 5 ] \
     || fail "the judge did not run on a model of another family than the reviewer's, or what it used is not recorded: $(jf 7 '.judge | tojson')"

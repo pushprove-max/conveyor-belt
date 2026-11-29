@@ -40,12 +40,6 @@
 #           issue, title, url, time, usd, its reviews' rounds and its track, as belt's but no records), and deck (what the deck behind
 #           the floor reads out: host, state (the machine's, as machine's), used (the belt cards holding a slot, every
 #           project's) and cap (the slots in force, as machine's); the page's project filter leaves it whole, as the head).
-#   queue   next (the issues the loop takes next, in its order), held (how many open issues are held: the snapshot's
-#           open.held, the Board's Held column, less those landed and not pushed; null when a record does not list them),
-#           awaitingDeploy (the open issues labelled awaiting-deploy: built, waiting for the owner's PROD deploy; each with
-#           issue, title, since) and waiting (the open issues that wait on an open issue they depend on and that the
-#           loop would pick once it lands, as the snapshot's queue.waiting has them: none held or skipped, each with
-#           waitsFor); all null when GitHub did not list the issues.
 #   The lists that grow with landed cards (landed's cards, declined's rest, metrics' cards, cost's perCard and
 #   unpriced) hold the newest the snapshot keeps (conveyor/README.md, The snapshot); --history builds these four
 #   parts again from every entry, for the page server's GET /history.
@@ -95,13 +89,18 @@
 #           record's last judge replay study and its judge settings, of an engine that runs the study), sessions
 #           (every session on this machine: todayUsd, weekUsd, at list prices).
 #   board   the Board, of the record on host.json's main (repo null when none is), with repos (every record's repo, in
-#           host.json's order) and others ({repo: the same part, of that record} for every other record): state (running, paused,
+#           host.json's order) and others ({repo: the same part, of that record} for every other record): repoUrl (its
+#           repository's address, for the file links of a held card's title; null when not known), state (running, paused,
 #           stopped, paused by guard, control record unreadable), reason (why it picks nothing; null when
 #           health gives none), loop, commit (the Conveyor commit the running loop started on, else null), control (the control record), cap (in force), guard ({at, reading, readAt,
 #           missing}), modelSettings (the build and review models: the snapshot's, null from one without them), areaPrefix, limit
 #           ({pct, from: loop (the guard's reading) or dashboard (this machine's reading)} | null), and the columns:
 #           held, queue (pick order), skipped and waits (the issues that wait on an open issue they depend on,
-#           with waitsFor; each null, with issuesError, when GitHub did not list the issues), building and review (each
+#           with waitsFor; each null, with issuesError, when GitHub did not list the issues), cards (the snapshot's
+#           queue.cards, the waiting cards with no GitHub issue: the Held column shows the held ones; null when their
+#           record was not read), awaitingDeploy (the open issues labelled awaiting-deploy: built, waiting for the
+#           owner's PROD deploy, each with issue, title and since; the Queue column shows them in a group of their own;
+#           null when GitHub did not list the issues), building and review (each
 #           card with stays: Stop now leaves it running, so it is not counted as requeued, and beyond: why it took a
 #           slot beyond the cap, else null; a building card also files and tests, a running test run's progress as its
 #           track has it), waiting
@@ -184,7 +183,7 @@
 #   A card's usd in belt, belt3d and board has estimate beside it (true when one of its steps is priced as an
 #   estimate), as does board's today; machine's todayUsd has todayEstimate and metrics' compare usd has usdEstimate
 #   (how many of the priced steps are estimates). The page marks such a figure as an estimate.
-#   belt, belt3d, queue and cost's cards also carry byRepo ({repo: the fields that are one project's}: belt's cap and building, queue's held,
+#   belt, belt3d and cost's cards also carry byRepo ({repo: the fields that are one project's}: belt's cap and building,
 #   belt3d's queue while the queue of all is unknown,
 #   cost's figures), which the
 #   page shows in their place when it is filtered to one project.
@@ -269,14 +268,15 @@ PANELS_JQ='
   # Every open issue of a record (open.issues, null from a snapshot without it) beside its held ones, each linked.
   def openOf($r): $r.snap.open | if type == "object" then {count, split, held: (.held | few($r)), issues: (.issues | if . == null then null else few($r) end),
     umbrellas: (.umbrellas | if type == "array" then few($r) else null end)} else null end;
-  # The Board of one record: the loop as its control record steers it, in six columns.
+  # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
+  # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
   # or landing, or has filed them, or has filed the slices of a split (split.filed, or track.grown).
   def stays: .landed == true or (.done.step | IN("file", "land"))
     or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
     or (.split.filed | type == "array" and length > 0) or .track.grown != null;
   def boardOf($r): $r.snap as $s | ([$s.landed[].card]) as $today
-    | {repo: $r.repo, state: $s.health.state, reason: ($s.health.reason // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
+    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
        guard: $s.health.guard, modelSettings: ($s.modelSettings // null), areaPrefix: ($s.areaPrefix // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
@@ -295,7 +295,8 @@ PANELS_JQ='
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if .card | IN($r.retried | arrays | .[] | objects | .card) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)},
+       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null),
+       awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
        open: openOf($r)};
@@ -364,6 +365,8 @@ PANELS_JQ='
   | ($R // [] | map(. as $r | .snap.needsYou.testRules | objects | tag($r) | {repo, time, matched, cap})) as $testRules
   # The models the loop of a record runs or offers with no price (needsYou.prices), which Model prices lists.
   | ($R // [] | map(. as $r | .snap.needsYou.prices | objects | select(.models | arrays | length > 0) | tag($r) | {repo, models})) as $prices
+  # Each kind of the queued cards of a record that no lane takes (queue.unserved, lib/snapshot.sh), with its count.
+  | ($R // [] | map(. as $r | .snap.queue.unserved | arrays | .[] | objects | select((.kind | strings) and (.count | numbers) > 0) | tag($r) | {repo, kind, count})) as $unserved
   # The card that lands the Fast lane of a record (conveyor.sh land-branch), one of the cards of that record: a branch named as a card id of the record
   # (c<time>-<project>-<issue>) is a card of that issue, and any other branch, a number in its name or not, is a card of issue 0 titled with the first commit of the branch. The landed list
   # holds only the cards of today, so a card that landed on an earlier day is found in the branches of the snapshot (the
@@ -390,7 +393,7 @@ PANELS_JQ='
   [$belt[] | select(pushFailed) | . as $c | {repo, card, issue, name: (.name // null), title, url,
        fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
-      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices,
+      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.
@@ -411,22 +414,6 @@ PANELS_JQ='
         behind: [$behind[] | {repo, at}],
         byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
           building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
-   queue: (if $R == null then {error: $cerr, data: null} else {error: null, data: (
-        # held: how many open issues the Board holds (the snapshot open.held: by you, a label, a rule or a wait), the
-        # count of its Held column but for the landed, not pushed ones (a card reason notPushed: done, waiting for the
-        # push, not held back); null when a record does not list them.
-        def heldN: .open.held | if type == "array" then map(select(any(.reasons[]?; .kind == "card" and .notPushed == true) | not)) | length else null end;
-        # A record whose issues GitHub did not list leaves the queue of every project unknown; byRepo then holds the
-        # whole queue of each record apart, so the page filtered to a project that was read shows its own.
-        if any($R[]; .snap.queue.next == null) then {next: null, held: null, awaitingDeploy: null, waiting: null, issuesError: "GitHub did not list the open issues on \($conv.host).",
-              byRepo: ($R | map(. as $r | {key: .repo, value: (if .snap.queue.next == null then {next: null, held: null, awaitingDeploy: null, waiting: null, issuesError: "GitHub did not list the open issues of \(.repo) on \($conv.host)."}
-                else {next: [.snap.queue.next[] | tag($r)], held: (.snap | heldN), awaitingDeploy: [.snap.awaitingDeploy | arrays | .[] | tag($r)],
-                      waiting: [.snap.queue.waiting | arrays | .[] | tag($r)], issuesError: null} end)}) | from_entries)}
-        else {next: ($R | map(. as $r | .snap.queue.next[] | tag($r))),
-              held: (if any($R[]; .snap | heldN == null) then null else $R | map(.snap | heldN) | add end),
-              awaitingDeploy: ($R | map(. as $r | .snap.awaitingDeploy | arrays | .[] | tag($r))),
-              waiting: ($R | map(. as $r | .snap.queue.waiting | arrays | .[] | tag($r))), issuesError: null,
-              byRepo: ($R | map({key: .repo, value: {held: (.snap | heldN)}}) | from_entries)} end)} end),
    landed: (if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed}} end),
    # Release: the main of each record as its Release panel shows it, and its whole-suite runs (release and suites of
    # the snapshot; null from a snapshot from before them), with the address of its repository for the issue links.
@@ -527,7 +514,7 @@ PANELS_JQ='
         cardsError: $cerr,
         sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), weekUsd: ($lim.limit.cost.week // null)} end),
         sessionsError: $lim.error}} end),
-   # The Board: the loop on the main of host.json, as the control record steers it, in six columns.
+   # The Board: the loop on the main of host.json, as the control record steers it (boardOf, above).
    # Its checkRuns: the check run of each record whose pack names checks.progress, as its snapshot gives it, with its
    # repo (a record that steers nothing runs checks too, so they come when no record is steered as well); no field
    # when no pack names one.

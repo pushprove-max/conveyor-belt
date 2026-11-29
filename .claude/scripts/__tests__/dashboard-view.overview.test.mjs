@@ -245,53 +245,25 @@ test('metrics: a step priced from an override says so on its cost line', () => {
   assert.ok(lines.slice(1).every((x) => !x.includes('override')), lines.join(' | '));
 });
 
-test('the queue lists the issues built and waiting for a PROD deploy on their own, and says nothing of them when there are none', () => {
-  const w = boot();
-  const data = full();
-  deliver(w, data);
-  const lists = () => Array.from(panel(w, 'queue').querySelectorAll('.rows')).map((l) => Array.from(l.children, (li) => li.querySelector('.title').textContent));
-  assert.deepEqual(lists(), [['Next up', 'Later'], ['Stack split', 'No label time']], 'they are a list apart from the queue');
-  assert.equal(panel(w, 'queue').querySelector('.panel-count').textContent.trim(), '2', 'the count is the queue alone');
-  assert.ok(!panel(w, 'queue').textContent.includes('time not read'), 'an issue whose label time GitHub did not give shows no time');
-  const none = clone(data); none.panels.queue.data.awaitingDeploy = [];
-  next(w, none);
-  assert.deepEqual(lists(), [['Next up', 'Later']]);
-  assert.ok(!panel(w, 'queue').textContent.includes('PROD deploy'), 'an empty list draws nothing');
-  const old = clone(data); delete old.panels.queue.data.awaitingDeploy;
-  next(w, old);
-  assert.ok(!panel(w, 'queue').textContent.includes('PROD deploy'), 'a part without the list draws nothing');
-  const only = clone(data); only.panels.queue.data.next = [];
-  next(w, only);
-  assert.equal(state(w, 'queue'), 'ready', 'an empty queue with issues waiting for a deploy is not the empty panel');
-  assert.match(panel(w, 'queue').textContent, /Nothing queued\. Holds keep 2 issues back: see Held\..*Built, waiting for your PROD deploy \(2\).*Stack split/s);
-});
-
-// An issue that depends on one still open is shown as "Waits on #N" in the queue and on the Board, after
+// An issue that depends on one still open is shown as "Waits on #N" in the Board's Queue column, after
 // the issues pick takes and never numbered or moved among them; a dependency cycle is a problem in Health.
-test('an issue waiting on another is "Waits on #N" in the queue and on the Board, and a cycle is a Health problem', () => {
-  const w = boot();
+test('an issue waiting on another is "Waits on #N" on the Board, and a cycle is a Health problem', () => {
   const data = full();
   const wait = { repo: 'sample', card: null, issue: 24, title: 'Second half', url: `${P}/24`, priority: 'P1', followup: false, retried: false, waitsFor: [20, 22] };
-  data.panels.queue.data.waiting = [wait];
   data.panels.board.data.waits = [wait];
   data.panels.health.data.records[0].cycles = [[40, 41]];
-  deliver(w, data);
-  const rows = Array.from(panel(w, 'queue').querySelectorAll('.rows')).map((l) => Array.from(l.children, (li) => li.textContent));
-  assert.equal(rows.length, 3, 'next, waiting and the PROD deploys are three lists');
-  assert.match(rows[1][0], /Second half.*Waiting on #20, #22/);
-  assert.equal(panel(w, 'queue').querySelector('.panel-count').textContent.trim(), '3', 'the count is the queue pick takes and the issue waiting on another');
-  assert.match(panel(w, 'health').textContent, /Dependency cycles.*1 cycle.*#40 ↔ #41/s);
-  const c = boot({ tab: 'control' });
+  const c = boot();
   deliver(c, data);
+  assert.match(panel(c, 'health').textContent, /Dependency cycles.*1 cycle.*#40 ↔ #41/s);
   const cards = Array.from(panel(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
   assert.deepEqual(cards.map((x) => x.dataset.issue), ['20', '21', '22', '24'], 'after the pick order (the rule-skipped are in Held)');
   const waiting = cards[3];
   assert.match(waiting.textContent, /Waiting on #20, #22/);
   assert.ok(!waiting.textContent.includes('next:'), 'not numbered in the pick order');
   assert.ok(!waiting.querySelector('[data-act="up"], [data-act="down"]') && !/Move up/.test(waiting.textContent), 'it cannot be moved in the order');
-  const none = clone(data); delete none.panels.queue.data.waiting; delete none.panels.board.data.waits;
-  next(w, none); next(c, none);
-  assert.ok(!panel(w, 'queue').textContent.includes('Waiting on') && !/Waiting on #\d/.test(panel(c, 'board').textContent), 'a part without the list draws none');
+  const none = clone(data); delete none.panels.board.data.waits;
+  next(c, none);
+  assert.ok(!/Waiting on #\d/.test(panel(c, 'board').textContent), 'a part without the list draws none');
 });
 
 // A card the machine holds back (its cap or its pause) says so on its Board row, with the count, so the owner sees
@@ -300,7 +272,7 @@ test('a card the machine holds back says why on its Board row', () => {
   const data = full();
   const why = 'waiting for a machine slot: 2 of the machine cap 2 in use';
   data.panels.board.data.queue[0].room = why;
-  const c = boot({ tab: 'control' });
+  const c = boot();
   deliver(c, data);
   const cards = Array.from(panel(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
   assert.ok(cards[0].textContent.includes(why), `the held-back row says why: ${cards[0].textContent}`);
@@ -308,39 +280,33 @@ test('a card the machine holds back says why on its Board row', () => {
 });
 
 // Issue 1711. Bug it catches: an issue the release limit kept off the belt showed as plainly queued on the Board,
-// so nothing said why the loop did not build it. Its Control tab card and its Overview Queue row name the release it
-// waits for; a row with no release (the release out or stopped) says nothing of it.
+// so nothing said why the loop did not build it. Its card in the Queue column names the release it waits for; a card
+// with no release (the release out or stopped) says nothing of it.
 test('a queued issue the release limit keeps off the belt says it waits for release <version>', () => {
   const data = full();
   data.panels.board.data.queue[0].release = '1.12.0';
-  data.panels.queue.data.next[0].release = '1.12.0';
-  const c = boot({ tab: 'control' }), w = boot();
-  deliver(c, data); deliver(w, data);
+  const c = boot();
+  deliver(c, data);
   const cards = Array.from(panel(c, 'board').querySelectorAll('[data-col="queue"] .bcard'));
   assert.ok(cards[0].textContent.includes('Waits for release 1.12.0'), `the Board card names the release: ${cards[0].textContent}`);
   assert.ok(cards.slice(1).every((x) => !x.textContent.includes('Waits for release')), 'no other Board card says it');
-  const rows = Array.from(panel(w, 'queue').querySelectorAll('.queue-next > li'));
-  assert.ok(rows[0].textContent.includes('Waits for release 1.12.0'), `the Queue row names the release: ${rows[0].textContent}`);
-  assert.ok(rows.slice(1).every((x) => !x.textContent.includes('Waits for release')), 'no other Queue row says it');
 });
 
 test('a part read only in part says which piece is missing, and is never shown as empty', () => {
   const w = boot();
   const data = full();
   Object.assign(data.panels.needs.data, { cards: null, cardsError: 'buildhost did not answer', decisions: [] });
-  Object.assign(data.panels.queue.data, { next: null, held: null, awaitingDeploy: null, issuesError: 'GitHub did not list the open issues on buildhost.' });
   Object.assign(data.panels.cost.data, { cards: null, cardsError: 'buildhost did not answer', sessions: null, sessionsError: 'no reading' });
   Object.assign(data.panels.health.data, { host: { name: 'buildhost', reachable: false, error: 'buildhost did not answer' }, records: null, limit: null, limitError: 'no login token', limits: null });
   data.panels.lanes.data.records[0].fast.landing = null;
   data.panels.lanes.data.cardsError = 'buildhost did not answer';
   deliver(w, data);
-  for (const id of ['needs', 'queue', 'cost', 'health', 'lanes']) assert.equal(state(w, id), 'ready', `${id} is neither empty nor failed`);
+  for (const id of ['needs', 'cost', 'health', 'lanes']) assert.equal(state(w, id), 'ready', `${id} is neither empty nor failed`);
   // Issue 415 (UX5): each says what is not seen and what to try; the reader's own reason is on tap, never in the text.
   const retry = 'Make sure that the build machine is on. Then press Restart the Board\'s feed in this panel.';
   const note = (id, re) => Array.from(panel(w, id).querySelectorAll('[data-tip]')).find((el) => re.test(el.textContent));
   assert.equal(note('needs', /could not read the cards/).textContent, `The Board could not read the cards, so it shows none. ${retry}`);
   assert.equal(note('needs', /could not read the cards/).dataset.tip, 'Details: buildhost did not answer');
-  assert.match(panel(w, 'queue').textContent, /GitHub did not list the open issues/);
   assert.equal(note('cost', /card costs/).textContent, `The Board could not read the card costs, so it shows none. ${retry}`);
   assert.equal(note('cost', /every session/).dataset.tip, 'Details: no reading');
   assert.match(panel(w, 'health').textContent, /Unreachable.*buildhost did not answer.*Usage limit.*Not read.*no reading/);

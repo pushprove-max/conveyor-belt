@@ -42,10 +42,10 @@ function open(over) {
 
 // Bugs: the list had no page of its own, so its entries were read only as a plain list on Overview; the tab showed no
 // count; a tile, area card or row read the wrong field (the days left from the time when the entry was seen since).
-test('Self-heals: the tab after Benchmarks draws the title line, the tiles, the area cards, the rows and the docs list', () => {
+test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the area cards, the rows and the docs list', () => {
   const { w } = open();
   const tabs = Array.from(w.document.querySelectorAll('#tabs .tab'), (b) => b.dataset.tab);
-  assert.deepEqual(tabs.slice(-2), ['bench', 'selfheals'], 'the tab is after Benchmarks');
+  assert.deepEqual(tabs.slice(-2), ['selfheals', 'bench'], 'the tab is before Benchmarks, the last');
   const tab = w.document.getElementById('tab-selfheals');
   assert.equal(tab.querySelector('.tab-count').textContent, '· 5', 'the count badge: the entries on the list');
   assert.equal(tab.getAttribute('aria-label'), 'Self-heals: 5 entries on the list');

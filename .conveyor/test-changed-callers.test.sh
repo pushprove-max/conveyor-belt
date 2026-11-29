@@ -56,6 +56,23 @@ p_callers() {
     || no "lib/w.sh target() changed: ran '$got', want 'wcmd wone wtwo wup', exit $(cat "$T/rc"): $(cat "$T/out")"
   grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): callersof' "$T/out" \
     && ok "the run says callersof picked the changed function's tests" || no "lib/w.sh target() changed: no callersof rule line: $(cat "$T/out")"
+  # The list mode hands the loop the same case files (CONVEYOR_TEST_ALSO). Bug it catches: the loop takes a file of
+  # the list into a card's list only when the area or a link gives it already, so a caller's test outside them never
+  # ran (a change to slot_take() of lib/slots.sh, and machinehold.test.sh).
+  (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_ALSO=$T/also bash .conveyor/test-changed.sh) > "$T/out" 2>&1
+  got=$(sed 's|^conveyor/tests/||; s|[.]test[.]sh$||' "$T/also" 2>&1 | paste -sd ' ' -)
+  [ "$got" = "wcmd wone wtwo wup" ] && ok "the list mode hands the loop the case files callersof picked" \
+    || no "lib/w.sh target() changed, CONVEYOR_TEST_LIST and CONVEYOR_TEST_ALSO set: the file of CONVEYOR_TEST_ALSO holds '$got', want 'wcmd wone wtwo wup': $(cat "$T/out")"
+}
+# Bug it catches: a case file that runs a caller's command went to the loop (CONVEYOR_TEST_ALSO) only when no earlier
+# pick had put it in area: a change outside the functions of commands/go.sh (its area w, wcmd and wup with it) and to
+# target() of lib/w.sh handed the loop wone and wtwo alone, so the loop's cap could drop the command cases.
+p_callersalso() {
+  cfix; echo 'export G=1' >> "$R/conveyor/commands/go.sh"; edit 's/echo one/: one/'
+  (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_ALSO=$T/also bash .conveyor/test-changed.sh) > "$T/out" 2>&1
+  got=$(sed 's|^conveyor/tests/||; s|[.]test[.]sh$||' "$T/also" 2>&1 | paste -sd ' ' -)
+  [ "$got" = "wcmd wone wtwo wup" ] && ok "the list mode hands the loop the command cases callersof picked, though the area held them" \
+    || no "commands/go.sh 'export G=1' added and lib/w.sh target() changed, CONVEYOR_TEST_LIST and CONVEYOR_TEST_ALSO set: the file of CONVEYOR_TEST_ALSO holds '$got', want 'wcmd wone wtwo wup': $(cat "$T/out")"
 }
 # Issue 1830 (the owner's order, in place of issue 1775's cap of 25 callers): a function with 26 callers (cfix 24 is
 # helper(), v0 to v23 and upmain() of commands/up.sh) runs its callers' case files as one with two does, not its area.
@@ -180,5 +197,5 @@ p_doctests() {
     || no "note.md changed: the list is '$(paste -sd ' ' "$T/list" 2>&1)', want tool/wtool.test.sh: $(cat "$T/out")"
 }
 
-for p in callers callersmany callerstop callersstartup callerstable callerscomment doctests; do part "$p"; done
+for p in callers callersalso callersmany callerstop callersstartup callerstable callerscomment doctests; do part "$p"; done
 results

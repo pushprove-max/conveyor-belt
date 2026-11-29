@@ -35,8 +35,9 @@ test('Tests actions: Optimize shows the preview and files only on the second but
   const title = act(more, 'issue-title'), body = act(more, 'issue-body');
   assert.equal(title.value, `Optimize the test file ${MERGE}`);
   assert.match(body.value, /CPU s in its last run: 12\.0\n- Median of its runs: 6\.0 CPU s \(\+100% against its median\)/);
-  assert.match(body.value, /The judge's verdict .*: speed up\.\n\nThe end of its text:\nIt waits on a sleep\. Cut it\.\nVERDICT: speed up$/, 'the verdict kept, with its text');
-  assert.doesNotMatch(body.value, /done.when/i, 'no Done-when line');
+  assert.match(body.value, /The judge's verdict .*: speed up\.\n\nThe end of its text:\n> It waits on a sleep\. Cut it\.\n> VERDICT: speed up\n\n## Done when\n/, 'the verdict kept, with its text');
+  // The Done-when section gh_write asks of every issue: one item, with no run count or time target (no number).
+  assert.match(body.value, /\n## Done when\n- [^\n\d]+$/, 'a Done-when item with a number in it');
   assert.deepEqual(w.posts, [], 'the preview files nothing');
   act(more, 'issue-cancel').click();
   assert.deepEqual(w.posts, []);

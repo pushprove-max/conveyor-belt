@@ -83,6 +83,15 @@ t_track() {
   A='test:pass:{"before":"review","rerun":{"exit":1,"failures":{"of":null,"files":[{"file":"a.test.sh","cases":[{"name":"one","line":"FAIL [one]: wrong"}]}],"timeout":null}}}'
   card 73 picked worktree deps brief b build "$P" "$A" r "review:GO:$Z" t 'test:pass:{"ran":["a.test.sh"],"ranCases":{"a.test.sh":["two"]}}'
   card 74 picked worktree deps brief b build "$P" "$A" r "review:GO:$Z" t 'test:pass:{"ran":["a.test.sh"],"ranCases":{"a.test.sh":["one"]}}'
+  # Bug: a.test.sh ran out of time before the review and passed on re-run; the entry had no cases, and a runner logs
+  # each case of a file it runs whole, so the Test step's run of every case first time (75) kept the badge. The line's
+  # ranCases name the cases the re-run ran: 76 ran one of them and keeps the badge; with no ranCases on the line (77)
+  # the cases are not known, so a run that names some cases keeps it.
+  A='test:pass:{"before":"review","ranCases":{"a.test.sh":["one","two"],"b.test.sh":["x"]},"rerun":{"exit":124,"failures":{"of":null,"files":[],"timeout":{"file":"a.test.sh","sec":30}}}}'
+  card 75 picked worktree deps brief b build "$P" "$A" r "review:GO:$Z" t 'test:pass:{"ran":["a.test.sh"],"ranCases":{"a.test.sh":["one","two","three"]}}'
+  card 76 picked worktree deps brief b build "$P" "$A" r "review:GO:$Z" t 'test:pass:{"ran":["a.test.sh"],"ranCases":{"a.test.sh":["two"]}}'
+  A='test:pass:{"before":"review","rerun":{"exit":124,"failures":{"of":null,"files":[],"timeout":{"file":"a.test.sh","sec":30}}}}'
+  card 77 picked worktree deps brief b build "$P" "$A" r "review:GO:$Z" t 'test:pass:{"ran":["a.test.sh"],"ranCases":{"a.test.sh":["one","two"]}}'
   # Issue 261: a lint fix is named by the gate on the lint line before it (lint.gate): the review gate's, after the
   # build, is Build's, running (38), then done (39); the landing gate's is a Fix round, running (48).
   lintl() { printf 'lint:%s:{"lint":{"commands":[],"asInstalled":false,"gate":"%s"},"reason":"%s"}' "$@"; }
@@ -134,8 +143,8 @@ t_track() {
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[.belt[] | select(.card | IN("c66", "c69")) | [.card, .step]] | sort' <<<"$out")" = '[["c66","review"],["c69","fix"]]' ] \
     || fail "the step of cards after tests before their first review: $(jq -c '[.belt[] | select(.card | IN("c66", "c69")) | [.card, .step, .track.records]]' <<<"$out")"
-  [ "$(jq -c '[.belt[] | select(.card | IN("c71", "c72", "c73", "c74")) | [.card, .track.steps[3].state, .track.steps[3].rerun]] | sort' <<<"$out")" = '[["c71","done",true],["c72","done",null],["c73","done",true],["c74","done",null]]' ] \
-    || fail "the Test step's re-run badge after a pass on re-run before the review: $(jq -c '[.belt[] | select(.card | IN("c71", "c72", "c73", "c74")) | [.card, .track.steps[3]]]' <<<"$out")"
+  [ "$(jq -c '[.belt[] | select(.card | IN("c71", "c72", "c73", "c74", "c75", "c76", "c77")) | [.card, .track.steps[3].state, .track.steps[3].rerun]] | sort' <<<"$out")" = '[["c71","done",true],["c72","done",null],["c73","done",true],["c74","done",null],["c75","done",null],["c76","done",true],["c77","done",true]]' ] \
+    || fail "the Test step's re-run badge after a pass on re-run before the review: $(jq -c '[.belt[] | select(.card | IN("c71", "c72", "c73", "c74", "c75", "c76", "c77")) | [.card, .track.steps[3]]]' <<<"$out")"
   [ "$(jq -c '.belt[] | select(.card == "c34") | .track.records[6:9] | map([.name, .reason])' <<<"$out")" \
     = '[["fix 1","the Done-when check failed: D1 not met"],["review 1 (NO-GO)",null],["fix 2",null]]' ] \
     || fail "a fix lost the reason that started it: $(jq -c '.belt[] | select(.card == "c34") | .track.records' <<<"$out")"

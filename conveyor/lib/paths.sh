@@ -142,7 +142,7 @@ CONTROL=${STATE%/*}/control.json  # the control record; the snapshot reads its o
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
-# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue closes.
+# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 RELBODIES=${STATE%/*}/released-bodies
 # What the running loop makes of the control record: {pid, started (p_started: with pid, it names the loop's
@@ -295,11 +295,13 @@ EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low
 # are Claude's, OpenCode's (opencode:<provider>/<model>) and the Codex models listed for the build (codex-builder); the
 # reviewer's are Codex's, the Claude models listed for the review (a backup when Codex usage runs out) and the OpenCode
 # ones (opencode:<provider>/<model>, OpenCode's provider/model). A reviewer's model is OpenCode's by that name alone:
-# one listed under another program is not that program's, and one with no provider is no model.
-OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | if $s == "builder" then {claude: ($a.claude // [] | map(strings)), opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/]+/.")))),
-    codex: ($a["codex-builder"] // [] | map(strings))}
+# one listed under another program is not that program's, and one with no provider is no model. Both seats have the
+# Antigravity models (antigravity: agy's slugs, as `agy models` lists them; a name of another shape is none).
+# shellcheck disable=SC2034 # read by lib/control.sh and lib/pick.sh, which conveyor.sh sources beside this file
+OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antigravity // [] | map(strings | select(test("^[A-Za-z0-9][A-Za-z0-9._:-]*$")))) as $agy | if $s == "builder" then {claude: ($a.claude // [] | map(strings)), opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/]+/.")))),
+    codex: ($a["codex-builder"] // [] | map(strings)), antigravity: $agy}
   else {codex: ($a.codex // [] | map(strings | select(oc | not))), claude: ($a["claude-reviewer"] // [] | map(strings | select(oc | not))),
-    opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/[:space:]]+/[^[:space:]]+$"))))} end;
+    opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/[:space:]]+/[^[:space:]]+$")))), antigravity: $agy} end;
   def seed($s): {model: ([okmodels($s)[][]] | first), effort: "medium"};'
 # The models.allowed of a pack that sets none (modelsallowed()): Claude's are this list, as Claude Code reports no
 # list of the models an account can use; Codex's are the ones Codex reports (climodels()), none when it is not

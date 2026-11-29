@@ -28,11 +28,11 @@ refused() { # <command>: the refusal says what the Cause section holds
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause") and test("where the bad data or behaviour comes from and why it is there at all") and test("already solves the same problem, or that none was found") and test("stale or missing"))' <<<"$out" >/dev/null \
     || fail "a fix issue with no Cause section was not refused with what the section holds; command: $1; output: $out"
 }
-# passes <command>: the Cause and Design checks let it through: the hook prints nothing, or only the benefit refusal,
-# which comes after them (t_benefit checks that one; the bodies here are about the sections).
+# lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check: every check here let it through.
+lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null; }
+# passes <command>: the Cause and Design checks let it through: no word, or only the later benefit refusal or lastonly.
 passes() {
-  out=$(hook "$1")
-  [ -z "$out" ] || jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:")' <<<"$out" >/dev/null \
+  out=$(hook "$1"); [ -z "$out" ] || lastonly || jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:")' <<<"$out" >/dev/null \
     || fail "the command was refused though it needed no Cause section; command: $1; output: $out"
 }
 # nobenefit <command>: the hook refuses it, saying a benefit line is missing.
@@ -41,8 +41,8 @@ nobenefit() {
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("needs a line \"Benefit: <the live case it fixes, or the gain as measured>\" or \"Guards: <the risk>\""))' <<<"$out" >/dev/null \
     || fail "an issue with no benefit line was not refused for it; command: $1; output: $out"
 }
-# filed <command>: the hook lets it through with no word.
-filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with a benefit line was refused; command: $1; output: $out"; }
+# filed <command>: the hook lets it through with no word, or with lastonly (filing-donewhen.test.sh checks that check).
+filed() { out=$(hook "$1"); [ -z "$out" ] || lastonly || fail "an issue with a benefit line was refused; command: $1; output: $out"; }
 body() { printf 'gh issue create --title "Fix it" %s --body "$(cat <<'"'EOF'"'\n%s\nEOF\n)"' "${2:-}" "$1"; }
 
 # D1: `## What happens now` with no `## Cause` is refused (gh and `ask <project> testissue`); the same body with one passes.
@@ -270,7 +270,7 @@ passes $'gh issue create --label bug --title Example --body "The form fails. `tr
 # command at that many characters, so the `é` in the title moved the cut into the body: `## Cause` read as `# Cause`.
 # mb, not c: the runner below names each case in c, and its `.passed` mark is written with it.
 mb=$'gh issue create --label bug --title \'Café fails\' --body-file - <<EOF\n## Cause\nThe cache is stale.\nBenefit: the form works.\nEOF'
-out=$(LC_ALL=C.UTF-8 hook "$mb"); [ -z "$out" ] || fail "a Cause section after a multibyte title was refused in C.UTF-8; command: $mb; output: $out"
+out=$(LC_ALL=C.UTF-8 hook "$mb"); [ -z "$out" ] || lastonly || fail "a Cause section after a multibyte title was refused in C.UTF-8; command: $mb; output: $out"
 # The body of a split `<\` `<EOF` here-document is still read: its real Cause section lets the issue through.
 passes $'gh issue create --label bug --title Example --body-file - <\\\n<EOF\nThe form fails.\n## Cause\nx\nEOF'
 # Bug (#1623): a `#` after a line continuation starts a comment as bash reads it (the continuation is no character).
@@ -429,7 +429,7 @@ done
 u=$(locale -a 2>/dev/null | grep -im1 'utf-\{0,1\}8$') || u=${LC_ALL:-${LANG:-C}}
 for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api -X PATCH repos/example/alpha/issues/7 -F title='Café' -F body=@$T/good.md"; do
   out=$(LC_ALL=$u hook "$c")
-  [ -z "$out" ] || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
+  [ -z "$out" ] || lastonly || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
 done
 nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -F title=x -F body=@$T/bad.md"
 # Bug (E3): another command's `--body-file` gave a `gh api` PATCH the Benefit line its own body file does not have.

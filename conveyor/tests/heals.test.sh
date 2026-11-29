@@ -47,10 +47,11 @@ t_healsfollowup() {
       '[["c7", 7, "area:engine", $a, "the next turn picks it up", "self-heals", "review"], ["c7", 7, "area:engine", $b, "the next poll corrects it, and b.txt is not the change'"'"'s", "self-heals", "review"]]')" ] \
     || fail "the self-heals list does not hold the two self-heals findings with their card, issue, area and reason: $(cat "$ST/selfheals.jsonl" 2>&1)"
   fx_in 'followups c7 "$(cat "$T/$CASE/issue7")" "$T/$CASE/cards/c7.review"'
-  [ "$RC" = 0 ] && [ "$(jq -cs 'map(.title)' "$STUB/filed")" = "$(jq -cn --arg a "${lost:0:200}" --arg b "${seen:0:200}" '[$a, $b]')" ] \
+  # The two share one follow-up (#1893), each in its block with its own Kind: line.
+  [ "$RC" = 0 ] && [ "$(jq -cs 'map([.body | split("\n")[] | select(startswith("Finding: ")) | ltrimstr("Finding: ")])' "$STUB/filed")" = "$(jq -cn --arg a "$lost" --arg b "$seen" '[[$a, $b]]')" ] \
     || fail "the follow-up card's last review did not file its two harm findings alone: $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
   jq -rs '.[0].body' "$STUB/filed" | grep -qxF 'Kind: harm: the line is lost' \
-    && jq -rs '.[1].body' "$STUB/filed" | grep -qxF 'Kind: harm: the slot frees at the next turn (its Proof says it was seen in real logs or records, so it is harm)' \
+    && jq -rs '.[0].body' "$STUB/filed" | grep -qxF 'Kind: harm: the slot frees at the next turn (its Proof says it was seen in real logs or records, so it is harm)' \
     || fail "a follow-up's body does not name its kind and the judge's reason: $(jq -r '.body' "$STUB/filed")"
   # The review's line as the snapshot gives it to the Board (rows.jq): each accepted finding with its kind and reason.
   jq -cn --argjson j "$(jf 7 .judge)" '{card: "c7", issue: 7, step: "review", time: "2026-11-01T00:00:00Z", result: "NO-GO", judge: $j}' > "$T/$CASE/rec"
@@ -185,7 +186,7 @@ t_healsunread() {
   [ "$(jf 8 .judge.failed)" = 'the answer of the judge holds no decision line that could be read' ] && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "the unreadable answer did not fail the judge, or F2's entry stayed on the self-heals list: $(jf 8 .judge) $(cat "$ST/selfheals.jsonl" 2>&1)"
   fx_in 'followups c8 "$(cat "$T/$CASE/issue8")" "$T/$CASE/cards/c8.review"'
-  [ "$RC" = 0 ] && [ "$(jq -cs 'map(.title)' "$STUB/filed")" = "$(jq -cn --arg a "$slow" --arg b "$out" '[$a, $b]')" ] && [ ! -s "$ST/selfheals.jsonl" ] \
+  [ "$RC" = 0 ] && [ "$(jq -cs 'map([.body | split("\n")[] | select(startswith("Finding: ")) | ltrimstr("Finding: ")])' "$STUB/filed")" = "$(jq -cn --arg a "$slow" --arg b "$out" '[[$a, $b]]')" ] && [ ! -s "$ST/selfheals.jsonl" ] \
     && [ "$(jq -r '.body' "$STUB/filed" | grep -c '^Kind: harm (the judge gave it no kind')" = 2 ] \
     || fail "the findings the review kept after the unreadable answer were not both filed as harm, or went to the list: $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" "$ST/selfheals.jsonl" 2>&1)"
 }

@@ -18,7 +18,7 @@ const kv = (el) => Array.from(el.querySelectorAll('dt'), (d) => [d.textContent, 
 const box = (w, title) => Array.from(page(w).querySelectorAll('.bench-box')).find((b) => b.querySelector('.bench-h') && b.querySelector('.bench-h').firstChild.textContent.trim() === title);
 // store: what Customize left in this browser (the Board's Time and Date).
 async function opened(set, p, store) {
-  const w = boot({ tab: 'bench', store: store ? { 'conveyor-board-layout': JSON.stringify(store) } : {} });
+  const w = boot({ tab: 'bench', store: store ? { 'conveyor-board-layout-2':JSON.stringify(store) } : {} });
   BH.open(w, set);
   await settle(); await settle();
   if (p) { BH.go(w, p); await settle(); await settle(); }

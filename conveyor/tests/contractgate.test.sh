@@ -227,33 +227,65 @@ contractborrow() { # [<checker>]
 # Gizmo and readWidget) lands with a leftover finding and no filed follow-up; the batch of #7 (src/seven.ts) then #8
 # (shared/gizmo.ts) moves main once. #9 adds "// Gizmo" beside readWidget: it passes from origin/main and from #8's
 # commit (the checker's answer from #6's), the bases a push can start at, and is refused from #7's commit, where main
-# never was, and from #6's, where no push starts. Through land(): #9 lands, and main's pre-push hook passes the push of
-# #6 and then the push of #9 from it.
+# never was, and from #6's, where no push starts. Through land(): #9 lands, then the docs-only #10, and main's pre-push
+# hook passes the push of #6 and then the push of #10 from it.
 t_contractbatchstart() {
+  contractbatch
+}
+# Bug it catches: an older installed checker, which has no <from>, answers --base-only #9 #6 from origin/main, so the
+# engine started at #6 and refused #9 on #8's shared/gizmo.ts, though once #6 is pushed that checker answers #8 (it
+# moves past the docs-only #7 and the reviewed #8) and #8..#9 passes. Here #7 edits only notes7.md and lands with the
+# leftover line of #6, so no review record covers it: the engine stopped at #6 on it, though the checker skips a docs
+# commit. The cards of t_contractbatchstart with such a checker: #9 and #10 land.
+t_contractbatchold() {
+  # shellcheck disable=SC2016 # expanded in the checker's shell
+  contractbatch '[ "$1" != --base-only ] || set -- "$1" "$2"; exec bash "$SRC/../.claude/hooks/adversarial-review-gate.sh" "$@"' \
+    'echo "a note" > notes7.md' '{"leftover":true,"followups":[]}'
+  grep -qx '9 from #6: origin/main' "$T/$CASE/run.out" \
+    || fail "the older checker does not answer --base-only #9 #6 from origin/main, so this case proves nothing: $(cat "$T/$CASE/run.out")"
+}
+# The cards of t_contractbatchstart, checked by the installed checker or by <checker> (a script, $SRC set); #7 makes
+# <change> and lands with <landed line>, in place of src/seven.ts and a reviewed line.
+contractbatch() { # [<checker> [<change> <landed line>]]
+  local -x seven=${2:-'echo "export const seven = 7;" > src/seven.ts'} rec7=${3:-'{}'}
   contractmain '[]'
   CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
   for n in 6 7 8 9; do landed "$n" | jq -c --arg c "c$n-$n" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"; done
+  [ -z "${1-}" ] || printf '%s\n' "SRC='$SRC'" "$1" > "$T/$CASE/checker.sh" || fail "the checker"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" || exit 9
+  fx_in 'real=$(contracthook); [ ! -e "$T/$CASE/checker.sh" ] || contracthook() { echo "$T/$CASE/checker.sh"; }
+    cd "$R" || exit 9
     wt() { git worktree add -q --detach "$CARDS/c$1-$1" main && (cd "$CARDS/c$1-$1" && eval "$2") && git -C "$CARDS/c$1-$1" add -A; }
     wt 6 "echo \"export const six = 6;\" > src/six.ts && mkdir -p src/repositories/__tests__ && echo \"Gizmo readWidget\" > src/repositories/__tests__/gizmo.test.ts" \
       && land c6-6 6 "$CARDS/c6-6" "title 6 (#6)" "{\"leftover\":true,\"followups\":[]}" || exit 9
-    wt 7 "echo \"export const seven = 7;\" > src/seven.ts" && wt 8 "mkdir -p shared && echo \"export interface Gizmo { id: string }\" > shared/gizmo.ts" \
-      && land c7-7 7 "$CARDS/c7-7" "title 7 (#7)" "{}" c8-8 8 "$CARDS/c8-8" "title 8 (#8)" "{}" || exit 9
+    wt 7 "$seven" && wt 8 "mkdir -p shared && echo \"export interface Gizmo { id: string }\" > shared/gizmo.ts" \
+      && land c7-7 7 "$CARDS/c7-7" "title 7 (#7)" "$rec7" c8-8 8 "$CARDS/c8-8" "title 8 (#8)" "{}" || exit 9
     b6=$(git rev-parse main~2) && b7=$(git rev-parse main~1) \
       && wt 9 "awk '\''{ print } /^export function readWidget/ { print \"  // Gizmo\" }'\'' src/repositories/widget-repository.ts > w && mv w src/repositories/widget-repository.ts" \
       && h=$(cd "$CARDS/c9-9" && git commit-tree "$(git write-tree)" -p HEAD -m 9) || exit 9
     for p in origin/main main "$b7" "$b6"; do bash "$(contracthook)" --contract-range "$p" "$h" < /dev/null > /dev/null 2>&1; echo "from $p: $?"; done | sed "s|$b7|#7|; s|$b6|#6|"
+    [ "$(git rev-parse -q --verify "$(bash "$(contracthook)" --base-only "$h" "$b6" 2> /dev/null < /dev/null)")" != "$(git rev-parse origin/main)" ] || echo "9 from #6: origin/main"
     land c9-9 9 "$CARDS/c9-9" "title 9 (#9)" "{}"; echo "land 9: $?"
-    git push -q origin "$b6:refs/heads/main"; echo "push #6: $?"; git push -q origin main; echo "push #9: $?"'
+    wt 10 "echo \"a note\" > notes.md" && h=$(cd "$CARDS/c10-10" && git commit-tree "$(git write-tree)" -p HEAD -m 10) || exit 9
+    [ "$(bash "$real" --base-only "$h" "$b6" 2> /dev/null < /dev/null)" = "$h" ] && echo "10 from #6: its own tip"
+    bash "$(contracthook)" --contract-range "$b6" "$h" < /dev/null > /dev/null 2>&1; echo "10 checked from #6: $?"
+    land c10-10 10 "$CARDS/c10-10" "title 10 (#10)" "{}"; echo "land 10: $?"
+    git push -q origin "$b6:refs/heads/main"; echo "push #6: $?"; git push -q origin main; echo "push #10: $?"'
   [ "$(grep -c '^from \(origin/main\|main\): 0$' "$T/$CASE/run.out")" = 2 ] && [ "$(grep -c '^from #[67]: 2$' "$T/$CASE/run.out")" = 2 ] \
     || fail "#9 (// Gizmo beside readWidget) does not pass from origin/main and #8's commit, or is not refused from #7's and #6's commits, so this case proves nothing: $(cat "$T/$CASE/run.out")"
   grep -qx 'land 9: 0' "$T/$CASE/run.out" && git -C "$R" show main:src/repositories/widget-repository.ts | grep -qx '  // Gizmo' \
     || fail "#9 (// Gizmo beside readWidget) did not land, refused from #7's or #6's commit, which no push starts at: $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the checker's answer for the docs-only #10 (notes.md) from #6 is #10's own tip, as it moves past
+  # the reviewed #7, #8 and #9 and the docs change, so a push from #6 checks nothing; the engine replaced that answer
+  # with #6 and refused #10 on #8's shared/gizmo.ts without #6's test.
+  grep -qx '10 from #6: its own tip' "$T/$CASE/run.out" && grep -qx '10 checked from #6: 2' "$T/$CASE/run.out" \
+    || fail "the checker does not answer #10's own tip from #6, or #6..#10 is not refused, so this part proves nothing: $(cat "$T/$CASE/run.out")"
+  grep -qx 'land 10: 0' "$T/$CASE/run.out" && git -C "$R" show main:notes.md | grep -qx 'a note' \
+    || fail "the docs-only #10 (notes.md) did not land, refused from #6's commit on the range #6..#10 that a push from #6 skips: $(cat "$T/$CASE/run.out")"
   # Bug it catches: main's pre-push hook started the check at Git's remote commit, so once #6 was pushed (Push landed
-  # pushes a commit main has been at), the push of #9 checked #6..#9 and was refused, though #9 had landed.
-  grep -qx 'push #6: 0' "$T/$CASE/run.out" && grep -qx 'push #9: 0' "$T/$CASE/run.out" && [ "$(git -C "$R" rev-parse origin/main)" = "$(git -C "$R" rev-parse main)" ] \
-    || fail "the push of #6 (git push origin #6:main), then of main at #9 (git push origin main), was refused by main's pre-push hook, so #9 landed on a commit main cannot push: $(cat "$T/$CASE/run.out")"
+  # pushes a commit main has been at), the push of main checked #6..main and was refused, though #9 had landed.
+  grep -qx 'push #6: 0' "$T/$CASE/run.out" && grep -qx 'push #10: 0' "$T/$CASE/run.out" && [ "$(git -C "$R" rev-parse origin/main)" = "$(git -C "$R" rev-parse main)" ] \
+    || fail "the push of #6 (git push origin #6:main), then of main at #10 (git push origin main), was refused by main's pre-push hook, so #9 and #10 landed on commits main cannot push: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: in a batch, the checker has no landed line yet for the cards before the card, so its answer stopped
 # at one of them, though the push, which reads their lines, starts after them. One batch of three reviewed cards: #5

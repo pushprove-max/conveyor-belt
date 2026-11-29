@@ -196,7 +196,7 @@ test('Presets: the editor offers the seat the CLIs, models and efforts of the bu
   act(panel(w, 'rules-presets'), 'preset-new').click();
   const ed = () => panel(w, 'rules-preset-edit'), opts = (act1) => Array.from(act(ed(), act1).options, (o) => o.value);
   assert.deepEqual(opts('preset-seat-model-cli'), ['', 'claude', 'codex', 'opencode', 'antigravity'], 'the builder: every CLI installed for it');
-  assert.deepEqual(opts('preset-seat-reviewer-cli'), ['', 'claude', 'codex', 'opencode'], 'the reviewer: no antigravity, which runs only the builder');
+  assert.deepEqual(opts('preset-seat-reviewer-cli'), ['', 'claude', 'codex', 'opencode'], 'the reviewer: the CLIs its own clis list, not the builder\'s');
   const pick = (a, v) => { act(ed(), a).value = v; act(ed(), a).dispatchEvent(new w.Event('change')); };
   pick('preset-seat-reviewer-cli', 'codex');
   assert.deepEqual(opts('preset-seat-reviewer-model'), ['', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', '*other'], "Codex's own models, then Other…");
@@ -234,12 +234,43 @@ test('Presets: Duplicate opens the editor, and Save sends the rules in the prese
   const cb = act(ed, 'preset-in-cap');
   cb.checked = false; cb.dispatchEvent(new w.Event('change'));
   act(ed, 'preset-set-teststep-On').click();
+  // F2 of the #1883 follow-up: "The file" was a raw JSON block (pre). Now the JSON is reachable only through Copy, and it
+  // is the file at the press: a name typed since the last draw is in it.
+  assert.equal(ed.querySelector('pre'), null, 'no raw JSON block in Edit preset');
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  const name = act(ed, 'preset-name');
+  name.value = 'Solo copy'; name.dispatchEvent(new w.Event('input'));
+  Array.from(ed.querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
+  await settle();
+  assert.deepEqual(copied.map((t) => JSON.parse(t)), [{ conveyorPreset: 1, id: '(made from the name)', name: 'Solo copy', from: 'solo', version: 1,
+    set: { pushCheck: true, rules: { teststep: 'on', teststeponly: false, pushbatch: false } } }], `Copy the file gives the preset file: ${copied.join(' | ')}`);
+  name.value = 'Solo'; name.dispatchEvent(new w.Event('input'));
   const out = await sent(w, () => act(ed, 'preset-save').click());
   assert.equal(out.length, 1);
   const a = out[0].args;
   assert.deepEqual([out[0].action, out[0].repo, ...a.slice(0, 7)], ['preset', 'sample', 'save', 'Solo', '--what', 'One card at a time.', '--from', 'solo', '--set'], 'a new preset (no --id), from Solo');
   assert.equal(a.length, 8);
   assert.deepEqual(JSON.parse(a[7]), { pushCheck: true, rules: { teststep: 'on', teststeponly: false, pushbatch: false } }, 'the set has no cap and the Test step On');
+});
+
+// Bug this guards (E1 of the #1883 follow-up): on another tab the setup overlay gives the Rules parts its ctx, which they
+// keep until the next snapshot; that ctx had no copyActs, so Duplicate on Rules before a new snapshot drew no editor.
+test('Presets: Duplicate after a switch from Tests to Rules, with no new snapshot, opens the editor with Copy the file', async () => {
+  const w = boot({ query: '?tab=tests&project=sample' });
+  deliver(w, data());
+  w.document.getElementById('tab-rules').click();
+  act(panel(w, 'rules-presets'), 'preset-duplicate-solo').click();
+  const ed = panel(w, 'rules-preset-edit');
+  assert.equal(ed.querySelector('.panel-title').textContent, 'New preset: Solo', 'Duplicate on Rules, from Tests, opens the editor');
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  const copy = Array.from(ed.querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file');
+  assert.ok(copy, `Duplicate on Rules, from Tests: Copy the file shows: ${ed.textContent.slice(0, 200)}`);
+  copy.click();
+  await settle();
+  assert.equal(copied.length, 1);
+  assert.equal(JSON.parse(copied[0]).name, 'Solo');
 });
 
 // Bug this guards: a preset of yours could be deleted on one click, or the projects that use a preset were not shown.

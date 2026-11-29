@@ -244,7 +244,7 @@ cardrules() { # <issue json>
 # file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from their pinned path, the
 # engine's own checkout: a generic command starting "$CLAUDE_PROJECT_DIR" starts with that checkout instead, so a
 # project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
-# Then each PreToolUse command hook marked `onFailure: block`, the generic ones and the pack's, runs behind the guard
+# Then each PreToolUse and Stop command hook marked `onFailure: block`, the generic ones and the pack's, runs behind the guard
 # runner, the engine's guardrun.sh: `bash <runner> <its timeout> <its command, quoted>`, so a hook that fails to run
 # refuses the call naming itself and why, and a second failure blocks the card. The runner keeps the hook's timeout (Claude Code's 60 s
 # when it sets none); the hook's own timeout is 10 s longer, so the runner, not Claude Code, ends a hook that hangs.
@@ -256,22 +256,19 @@ cardsettings() { # <file>
           then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
           else . end))))
       | .hooks = reduce ($p.hooks | to_entries[]) as $e (.hooks; .[$e.key] = (.[$e.key] // []) + $e.value)
-      | if .hooks.PreToolUse == null then . else .hooks.PreToolUse |= map(.hooks |= map(
+      | reduce ("PreToolUse", "Stop") as $e (.; if .hooks[$e] == null then . else .hooks[$e] |= map(.hooks |= map(
           if .type == "command" and .onFailure == "block" and (.command | type) == "string"
-          then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end
+          then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end)
     else error("\($h) is not {\"hooks\": {<event>: [...]}}") end' --arg h "$h" "$CARD_SETTINGS" > "$1"
 }
-# The writing method: the pinned copy of the STE80 Humanizer in this engine (rules/ste80.md, its licence beside it).
-# STE is the block the reviewer (REVIEWT) is given, so the findings and the issue bodies made of them read plainly on
-# the Board. The judge writes one-line reasons and is given a few lines of its own (JUDGE, review.sh), not this file.
-# A session with no shell reads its copy of the file in the folder beside the worktree (noshell(), review.sh). The
-# block holds no single quote.
-STE80=$HERE/rules/ste80.md
-STE='Write all the text that you write by the method in the file '"$STE80"' (STE80 Humanizer). Apply both
-of its passes: Pass 1 removes the signs of AI writing, and Pass 2 rebuilds each sentence 80% of the way to
-ASD-STE100. Keep the form that these instructions give each line: `[P1] file:line what. Proof: ...` for a finding,
-`F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of files, commands, settings
-and functions.'
+# STE is the reviewer's writing rule (REVIEWT, and so FIXREVIEW's review too), so the findings and the issue bodies
+# made of them read plainly on the Board. It is a few lines, not the pinned STE80 Humanizer (rules/ste80.md, which
+# the docs pages follow): that file cost every review its whole size. The judge has its own few lines (JUDGE,
+# review.sh). The block holds no single quote.
+STE='Write in plain English: short sentences, one idea in each, active voice, the same word for the same thing
+each time, no filler and no hedging. Keep the form these instructions give each line: `[P1] file:line what.
+Proof: ...` for a finding, `F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of
+files, commands, settings and functions.'
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
 # Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW,
 # card()) is given FIXREVIEW in its place.
@@ -539,6 +536,12 @@ DWFIX='# The Done-when check failed: fix these items, and end your reply with th
 Each line of the issue'"'"'s `## Done when` needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
 or [VERIFY] marker the change adds is named in the reply, on a line with its file.'
+# The docs check (donewhen.sh docschecked()): what the one fix session is told, after the brief; the hits follow it.
+# shellcheck disable=SC2034 # used in lib/donewhen.sh
+DOCSFIX='# Docs lines that name a changed name
+This change removes, renames or adds a name, and these docs lines name the old name, or no page names the new one.
+For each line, change the page so it is true again, or end your reply with one line `Docs kept: <page>:<line> <why>`
+(`Docs kept: <name> <why>` for a name no page names) when the page is right as it is.'
 # The project's checks (donewhen.sh treecheck(), checked() and the Test step): what the one fix session after they fail is told,
 # after the brief; their output follows it.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/card.sh
@@ -580,7 +583,8 @@ NORUNNER='the pack sets no test.fileCommand, and Conveyor cannot run <file> itse
 NONELINKED='no test file is linked to the files the change touches, so no test ran; the release'"'"'s whole-suite run covers this change'
 # What a card's test step says when its change adds or changes no test file, so it runs <n> of
 # the <all> test files linked to its change, at most CARDLINKED (the owner, 2026-11-18: listcmd(),
-# testcap()), or more when the changed-tests command leaves out a linked file and selects more (SELALL, SELLINKED).
+# testcap()), or more when the changed-tests command narrows its list (leaves out a linked file, or says so) and selects
+# more (SELALL, SELLINKED).
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 CARDLINKED=5
 # shellcheck disable=SC2034 # used in lib/testrun.sh
@@ -603,11 +607,15 @@ OWNCASES='the card ran <n> changed case<s> of <m> test file<s>'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 OWNWHOLE=', and <w> test file<s> whole'
 # Added to OWNCASES (or after "the card ran ") when the test map gives <k> more test files to the other files of a
-# change that has test files of its own (listcmd()), with MAPLEFT when the cap of <max> left <left> of the <all> out.
+# change that has test files of its own (listcmd()), with MAPLEFT when the cap of <max> left <left> of the <all> out,
+# and MAPREAD when <k> more of them ran past the cap because their last pass read a changed file (testlist.sh
+# readersin()); <its> is "its" for 1 and "their" for more.
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 MAPOWN='<k> more test file<s> for the other files that the change touches'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 MAPLEFT=' (<left> of the <all> did not run, as a card runs at most <max> of them, those that failed most recently first)'
+# shellcheck disable=SC2034 # used in lib/testrun.sh
+MAPREAD=', and <k> more of them past the cap of <max>, because <its> last pass read a file that the change touches'
 # Added to a card's list note (after "the card ran ", after ", and ", or as a sentence " It also ran ... .") when the
 # pack's changed-tests command names <k> test files for the change that the list did not hold (testlist.sh alsoin()).
 # shellcheck disable=SC2034 # used in lib/testrun.sh

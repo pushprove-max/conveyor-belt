@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the fast lane.
+# Engine cases: the fast lane, and each lane's move to main at a session's start.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || exec bash "$(dirname "$0")/../conveyor.test.sh" $(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0")
@@ -280,4 +280,85 @@ t_lanetell() {
   kill "$sp"
   [ "$rc" = 2 ] && [ "$(cat "$T/$CASE/wake")" = 'Message from the fast lane: a finding: the rule misses the case' ] \
     || fail "the Foreman's wake (exit $rc) does not carry $cmd \"$m\" as one line naming the lane: $(cat "$T/$CASE/wake")"
+}
+
+# Bug (issue 1908): nothing moved a lane, so the research lane read and the fast lane changed code weeks behind main.
+# Each session's start fetches origin's main and moves the lane to it; main moves here in another clone and reaches
+# origin only, so a lane that moves without a fetch stays behind. The fast lane moves only with no work of the owner's.
+followclone() { git clone -q "$T/$CASE/origin" "$T/$CASE/other" && git -C "$T/$CASE/other" config user.email lane@example.com && git -C "$T/$CASE/other" config user.name Lane; }
+originmoves() { # <commit message>: a commit on origin's main, made in the other clone, that writes it to main.txt
+  echo "$1" > "$T/$CASE/other/main.txt" && git -C "$T/$CASE/other" add main.txt && git -C "$T/$CASE/other" commit -q -m "$1" && git -C "$T/$CASE/other" push -q origin HEAD:main || fail "origin's main could not move ($1)"
+}
+# The start text of a session in the fast lane, as the plugin's SessionStart hook runs foreman.sh: <source>.
+faststart() { jq -cn --arg d "$L" --arg s "$1" '{session_id: "lane-follow", source: $s, transcript_path: "", cwd: $d}' \
+  | (cd "$L" && CONVEYOR_MAIN=$R bash "$SRC/foreman/foreman.sh" start --rules-apart) | jq -r '.hookSpecificOutput.additionalContext // empty'; }
+t_lanefollow() {
+  lane_start; followclone || fail "the other clone"
+  originmoves 'main moves on origin'; to=$(git -C "$T/$CASE/other" rev-parse HEAD)
+  out=$(faststart startup); [ "$(git -C "$L" rev-parse HEAD)" = "$to" ] && [ "$(git -C "$L" symbolic-ref --short HEAD)" = fast-lane ] \
+    && grep -qxF "# Your code is main at $(git -C "$L" rev-parse --short HEAD)." <<<"$out" && [ "$(cat "$L/main.txt" 2>/dev/null)" = 'main moves on origin' ] \
+    || fail "startup in a lane with no own work did not move it, its files too, to origin's main $to: $out"
+  # After a compaction the session goes on: its code stays, and no line on it is added.
+  originmoves 'main moves again'; out=$(faststart compact)
+  [ "$(git -C "$L" rev-parse HEAD)" = "$to" ] && ! grep -q 'Your code' <<<"$out" || fail "compact moved the lane or spoke of its code: $out"
+  # A new file git does not ignore, not yet added, is the owner's work too: the lane stays, and the file with it.
+  echo new > "$L/b.txt"; out=$(faststart startup)
+  [ "$(git -C "$L" rev-parse HEAD)" = "$to" ] && grep -qF '# The fast lane is 1 commit behind main and has your own changes' <<<"$out" \
+    && [ "$(cat "$L/b.txt")" = new ] || fail "startup in a lane with a new untracked b.txt moved it or did not say how far behind it is: $out"
+  rm "$L/b.txt"
+  # A changed tracked file is the owner's work: the lane stays, and the start says how far behind it is.
+  echo dirty >> "$L/a.txt"; out=$(faststart startup)
+  [ "$(git -C "$L" rev-parse HEAD)" = "$to" ] && grep -qxF '# The fast lane is 1 commit behind main and has your own changes; bring main in with `git merge origin/main` or `git rebase origin/main`.' <<<"$out" \
+    && [ "$(tail -1 "$L/a.txt")" = dirty ] || fail "startup in a lane with a changed a.txt moved it or did not say how far behind it is: $out"
+  # A commit main lacks, the tree clean: the lane stays too.
+  git -C "$L" commit -qam 'fix(tooling): own work' && tip=$(git -C "$L" rev-parse HEAD) && originmoves 'main moves a third time' || fail "the lane's own commit"
+  out=$(faststart startup); [ "$(git -C "$L" rev-parse HEAD)" = "$tip" ] && grep -qF '# The fast lane is 2 commits behind main and has your own changes' <<<"$out" \
+    || fail "startup in a lane with a commit of its own moved it or did not say how far behind it is: $out"
+}
+t_lanefollowfail() {
+  lane_start; at=$(git -C "$L" rev-parse HEAD); was="# Your code is at $(git -C "$L" rev-parse --short HEAD) from $(git -C "$L" log -1 --format=%cs HEAD); the update from main failed:"
+  # Origin cannot be reached: the lane stays, and the start says where its code is and why.
+  git -C "$R" remote set-url origin "$T/$CASE/nowhere" || fail "origin's URL"
+  out=$(faststart startup); [ "$(git -C "$L" rev-parse HEAD)" = "$at" ] && grep -qF "$was" <<<"$out" && grep -qF nowhere <<<"$out" \
+    || fail "startup in a fast lane whose origin $T/$CASE/nowhere is not there did not stay and say so: $out"
+  # The pack's remote is no remote of the repository (a URL, a name gone): refused by name, nothing fetched.
+  git -C "$R" remote rename origin gone || fail "origin's rename"
+  out=$(faststart startup); [ "$(git -C "$L" rev-parse HEAD)" = "$at" ] && grep -qF "$was the pack's remote origin is no remote of this repository." <<<"$out" \
+    || fail "startup in a fast lane with no remote origin did not stay and say so: $out"
+}
+# The fetch's 20 s limit, the one the issue sets: a fetch that hangs (upload-pack stalled by its remote's setting)
+# ends at it, and the session starts with the lane where it was. Its own case, as it takes those 20 s.
+t_lanefollowslow() {
+  lane_start; at=$(git -C "$L" rev-parse HEAD)
+  # The stall, 22 s, ends before a limit of 22 s or more would; the start must take 20 s at least and end before 22 s,
+  # so a limit under 20 s or over 21 s fails too.
+  git -C "$R" config remote.origin.uploadpack 'sleep 22; git-upload-pack' || fail "the stalled upload-pack" # sleep: the fetch must outlast its 20 s limit, the behaviour under test
+  local t0=${EPOCHREALTIME/[.,]/} ms
+  out=$(faststart startup); ms=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
+  [ "$(git -C "$L" rev-parse HEAD)" = "$at" ] && grep -qF '; the update from main failed: the fetch from origin took over 20 s.' <<<"$out" && [ "$ms" -ge 20000 ] && [ "$ms" -lt 22000 ] \
+    || fail "startup in a fast lane whose fetch hangs did not stop at 20 s (it took $ms ms) and say so: $out"
+}
+# The research lane: a detached worktree whose tracked files and folders are read-only, as create leaves it.
+t_laneresearchfollow() {
+  setup "[$(issue 7 2026-01-01 area:billing)]"; followclone || fail "the other clone"
+  local o=$T/$CASE/other rw=$T/$CASE/research to
+  mkdir -p "$o/gone" && echo x > "$o/gone/x.txt" && git -C "$o" add gone && git -C "$o" commit -qm 'a folder the move removes' && git -C "$o" push -q origin HEAD:main \
+    && git -C "$R" fetch -q origin && git -C "$R" worktree add -q --detach "$rw" origin/main && mkdir "$rw/reports" && echo found > "$rw/reports/r.md" \
+    && (cd "$rw" && git ls-files -z | xargs -0 chmod a-w && git ls-tree -r -d -z --name-only HEAD | xargs -0 chmod a-w && chmod a-w .) || fail "the research lane"
+  git -C "$o" rm -rq gone && mkdir -p "$o/new" && echo deep > "$o/new/deep.txt" && echo changed > "$o/a.txt" && git -C "$o" add -A \
+    && git -C "$o" commit -qm 'main moves' && git -C "$o" push -q origin HEAD:main && to=$(git -C "$o" rev-parse HEAD) || fail "origin's main could not move"
+  rstart() { jq -cn --arg d "$rw" --arg s "${1:-startup}" '{source: $s, cwd: $d}' | (cd "$rw" && CONVEYOR_LANE=research CONVEYOR_MAIN=$R CONVEYOR_FOREMAN_DIR=$T/$CASE/rld bash "$SRC/lanes/research.sh" start 2>&1); }
+  out=$(rstart); [ "$(git -C "$rw" rev-parse HEAD)" = "$to" ] && grep -qxF "# Your code is main at $(git -C "$rw" rev-parse --short HEAD)." <<<"$out" \
+    && [ ! -e "$rw/gone" ] && [ "$(cat "$rw/a.txt")" = changed ] || fail "startup in a research lane behind main did not move it to origin's main $to: $out"
+  # Read-only after the move: the folder itself, a changed file, a new file and its new folder; reports/ kept, writable.
+  [ -z "$(find "$rw" "$rw/a.txt" "$rw/new" "$rw/new/deep.txt" -prune -perm -200)" ] || fail "tracked paths writable after the move: $(ls -ld "$rw" "$rw/a.txt" "$rw/new" "$rw/new/deep.txt")"
+  [ "$(cat "$rw/reports/r.md")" = found ] && [ -n "$(find "$rw/reports" -prune -perm -200)" ] || fail "the move lost reports/ or made it read-only: $(ls -la "$rw/reports")"
+  # After a compaction the session goes on: its code stays, and no line on it is added.
+  originmoves 'main moves during the session'; out=$(rstart compact)
+  [ "$(git -C "$rw" rev-parse HEAD)" = "$to" ] && ! grep -q 'Your code' <<<"$out" || fail "compact moved the research lane or spoke of its code: $out"
+  # Origin cannot be reached: the lane stays, read-only, and the start says where its code is and why.
+  git -C "$R" remote set-url origin "$T/$CASE/nowhere" || fail "origin's URL"
+  out=$(rstart); [ "$(git -C "$rw" rev-parse HEAD)" = "$to" ] && [ -z "$(find "$rw" "$rw/a.txt" -prune -perm -200)" ] \
+    && grep -qF "# Your code is at $(git -C "$rw" rev-parse --short HEAD) from $(git -C "$rw" log -1 --format=%cs HEAD); the update from main failed:" <<<"$out" \
+    || fail "startup in a research lane whose origin $T/$CASE/nowhere is not there did not stay and say so: $out"
 }

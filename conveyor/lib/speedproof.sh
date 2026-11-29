@@ -494,11 +494,11 @@ HOLLOWDONE='HOLLOW-CHECK: done'
 # inside a string, a heredoc or a comment; null for Python, whose case ends before the next line of code, not a comment
 # nor in a triple-quoted string, at most as far in as its start line); row($f) is the row of file $f, or null. plain
 # drops the escapes of a line (name\'s to name's), so a case title is read as it shows. ind is how far in a line is;
-# tq is the triple quotes in a line. shin and jsin read an array of lines of shell or JavaScript and give, for each, true
-# when it starts inside text: a quoted string or a heredoc (shell), or a template string, a block comment or a code part
-# ${...} of a template (JavaScript; a ' or " string ends with its line). A regular expression is read as code. shin
-# gives true also for a shell line that cannot close a case: one with a comment, one that ends inside text, and one
-# whose last bracket of code closes a bracket or a $( opened on that line or inside a $( (x=$(f), a() { :; }, [ -s f ]).
+# tq is the triple quotes in a line. jsin, and shst of shell, read an array of lines and give, for each, true when it starts
+# inside text (shst: .q of its state): a quoted string or a heredoc (shell), or a template string, a block comment or a code part
+# ${...} of a template (JavaScript; a ' or " string ends with its line). A regular expression is read as code. shin of a state of
+# shst gives true also inside a $( and for a line that cannot close a case: one with a comment, one that ends inside text, and
+# one whose last bracket of code closes a bracket or a $( opened on that line or inside a $( (x=$(f), a() { :; }, [ -s f ]).
 HOLLOW_JQ='def cases: [table[] | any(.ext[]; . == "py") as $py
     | . + {note: (if any(.ext[]; . == "sh") or $py then "^\\s*(#|$)" else "^\\s*(//|/\\*|\\*(\\s|/|$)|$)" end),
       close: (if $py then null else "[)\\]}]\\s*;?\\s*$" end), sh: any(.ext[]; . == "sh")}];
@@ -515,9 +515,9 @@ HOLLOW_JQ='def cases: [table[] | any(.ext[]; . == "py") as $py
   def plain: gsub("\\\\(?<c>.)"; .c);
   def ind: match("^\\s*").length;
   def tq: [scan("\"\"\"|\u0027\u0027\u0027")] | length;
-  def shin: foreach .[] as $l ({s: [], h: null, t: false, in: false};
-      if .h then .in = true | if (if .t then $l | sub("^\t+"; "") else $l end) == .h then .h = null else . end
-      else .in = (.s | length > 0) | .p = null | .x = false | .d = 0 | .c = true
+  def shst: foreach .[] as $l ({s: [], h: null, t: false, in: false};
+      if .h then .in = true | .q = true | if (if .t then $l | sub("^\t+"; "") else $l end) == .h then .h = null else . end
+      else .in = (.s | length > 0) | .q = (.s[-1] // "" | test("^\\$?[\"\\x27]$")) | .p = null | .x = false | .d = 0 | .c = true
         | reduce ($l | [scan("\\\\.|\\$\\(|\\$\u0027|\u0027|\"|[(){}\\[\\]]|<<<|<<-?\\s*[\"\u0027]?[A-Za-z_][A-Za-z0-9_]*[\"\u0027]?|(?<!\\S)#")][]) as $k (.; .s[-1] as $top
           | if .x then .
             elif $top == "\u0027" then (if $k | endswith("\u0027") then .s |= .[:-1] else . end)
@@ -531,7 +531,7 @@ HOLLOW_JQ='def cases: [table[] | any(.ext[]; . == "py") as $py
             elif $k | IN(")", "}", "]") then (if .d > 0 then .d -= 1 | .c = false else .c = true end)
             elif ($k | startswith("<<<")) or ($k | startswith("\\")) or .p then .
             else .p = ($k | sub("^<<-?\\s*[\"\u0027]?"; "") | sub("[\"\u0027]$"; "")) | .t = ($k | startswith("<<-")) end)
-        | .h = .p end; .in or .x or (.c | not) or (.s | length > 0));
+        | .h = .p end); def shin: .in or .x or (.c | not) or (.s | length > 0);
   def jsin: foreach .[] as $l ({s: [], in: false};
       .in = (.s | length > 0) | .x = false
       | reduce ($l | [scan("\\\\.|`|\u0027|\"|//|/\\*|\\*/|\\$\\{|[{}]")][]) as $k (.; .s[-1] as $top
@@ -546,22 +546,22 @@ HOLLOW_JQ='def cases: [table[] | any(.ext[]; . == "py") as $py
             elif $k == "}" then .s |= .[:-1]
             else . end)
       | .s |= until(length == 0 or (.[-1] | . != "\u0027" and . != "\""); .[:-1]); .in);'
-# The lines of a test file that start a case (hollowproof(), optproof()), by HOLLOW_JQ: "row", then each start line
-# with its line number and the number of the case's last line first (<n><tab><e><tab><line>), each plain; "none" for
-# a language with no row, as a line of it is not a case. A case ends at its close
-# line (the row's close; for Python the line before the next line of code at most as far in as its start line), and
-# at the latest on the line before the next start line, so the code between two cases (a table of values set up for
-# a later case) is in no case (#606). A line of fixture text in a case (a JSON record in a heredoc, the end of a
-# template string, a comment or a docstring at the left edge) does not end it, as it starts inside text (shin, jsin,
-# tq); brackets are not counted across lines, as one in a regular expression or a case pattern closes nothing. In
-# shell a comment or a line of code whose last bracket closes one it opened (shin) does not end it either (#612),
-# and a shell case ends on its start line when the bracket that closes its opener (shopen) is on it, after a trailing
-# comment is dropped (shstart: from a "#" after a blank outside quotes): t_x() { f; } # it's a note, or t_x() { f; }; t_y() { g; }.
+# The lines of a test file that start a case (hollowproof(), optproof()), by HOLLOW_JQ: "row", then each start line with its line
+# number and the number of the case's last line first (<n><tab><e><tab><line>), each plain; "none" for a language with no row, as
+# a line of it is not a case, nor is one in a heredoc or a quoted string of shell or a triple-quoted string of Python. A case
+# ends at its close line (the row's close; for Python the line before the next line of code at most as far in as its start line),
+# and at the latest on the line before the next start line, so the code between two cases (a table of values set up for a later
+# case) is in no case (#606). A line of fixture text in a case (a JSON record in a heredoc, the end of a template string, a
+# comment or a docstring at the left edge) does not end it, as it starts inside text (shin, jsin, tq); brackets are not counted
+# across lines, as one in a regular expression or a case pattern closes nothing. In shell a comment or a line of code whose last
+# bracket closes one it opened (shin) does not end it either (#612), and a shell case ends on its start line when the bracket
+# that closes its opener (shopen) is on it, after a trailing comment is dropped (shstart: from a "#" after a blank outside
+# quotes): t_x() { f; } # it's a note, or t_x() { f; }; t_y() { g; }.
 casestarts() { # <worktree> <test file>
   jq -Rsr --arg f "$2" "$TESTEDIT_TABLE$HOLLOW_JQ"'row($f) as $t
-      | if $t == null then "none" else split("\n") as $ls | [range(0; $ls | length) | select($ls[.] | test($t.case))] as $k
-        | [$ls[] | if $t.sh and test($t.case) then shstart else {text: ., one: false} end] as $sl | [$sl[].text] as $lc
-        | (if $t.close == null then [] elif $t.sh then [[$lc[] | if test($t.case) then sub(shopen; "") else . end] | shin] else [$ls | jsin] end) as $tx | [$ls[] | tq] as $tq
+      | if $t == null then "none" else split("\n") as $ls | [$ls[] | if $t.sh and test($t.case) then shstart else {text: ., one: false} end] as $sl | [$sl[].text] as $lc | [$ls[] | tq] as $tq
+        | (if $t.sh then [[$lc[] | if test($t.case) then sub(shopen; "") else . end] | shst] else [] end) as $st | (if $t.close == null then [] elif $t.sh then [$st[] | shin] else [$ls | jsin] end) as $tx
+        | (if $t.sh then [$st[].q] elif $t.close then [$ls[] | false] else [foreach $tq[] as $n ({s: 0}; {p: .s, s: (.s + $n)}; .p % 2 == 1)] end) as $fx | [range(0; $ls | length) | select(($ls[.] | test($t.case)) and ($fx[.] | not))] as $k
         | ["row"] + [range(0; $k | length) as $i | $k[$i] as $a | (if $i + 1 < ($k | length) then $k[$i + 1] else ($ls | length) end) as $z
           | ($ls[$a] | ind) as $in
           | (if $sl[$a].one then $a

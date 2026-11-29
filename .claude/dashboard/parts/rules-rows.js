@@ -5,10 +5,10 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+  let KIND, MODEL, KINDS_MAX, STANDING, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -214,7 +214,7 @@
     sel.addEventListener('change', () => send(action, sel.value ? [sel.value] : []));
     return sel;
   }
-  function rules(all) {
+  function rules() {
     const h = S.ctx.h, d = S.d, c = ctl(), el = h('section', 'rules-side');
     el.append(h('h3', 'board-head', 'Rules'));
     // The machine answered (one it cannot reach gives the panel its error state), but the settings it holds do not
@@ -226,7 +226,7 @@
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
-    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); rulesHeld(el, all); rulesPins(el, c, d); presetMarks(el); rulesIndexed(el);
+    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); presetMarks(el); rulesIndexed(el);
     return el;
   }
   // The rows of the Rules panel (rules), a function each, in the panel's order: each appends its rows to el. d: the
@@ -312,13 +312,13 @@
   }
   function rulesGuard(el, d, c) {
     const h = S.ctx.h;
-    // Weekly pause: Off and three percents (and the one set, when it is another), beside the use now.
+    // Pause at the weekly Claude limit: Off and three percents (and the one set, when it is another), beside the use now.
     const guard = num(c.guard);
     const pcts = GUARDS.concat(guard !== null && !GUARDS.includes(guard) ? [guard] : []).sort((a, b) => a - b);
     const lim = d.limit && num(d.limit.pct) !== null ? d.limit.pct : null;
     const reading = h('span', 'board-from', lim === null ? 'the Board does not know the use now' : `${Math.round(lim * 10) / 10}% used`);
-    el.append(row('guard', 'Weekly pause', 'pause when the weekly Claude limit reaches',
-      seg('Weekly pause', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
+    el.append(row('guard', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.',
+      seg('Pause at the weekly Claude limit', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
       ...pcts.map((p) => choice(`${p}%`, `guard-${p}`, `Pause Conveyor when the weekly limit reaches ${p} percent`, guard === p, () => { if (guard !== p) send('guard', [String(p)], null, ['guard', [guard === null ? 'off' : String(guard)]]); }))),
       reading, guard === null ? S.ctx.chip('no guard set', 'warn') : null));
   }
@@ -364,7 +364,7 @@
       seg('Judge', choice('On', 'judge-on', 'Judge: on', judgeOn, () => { if (!judgeOn) send('judge', ['on'], null, ['judge', ['off']]); }),
         choice('Off', 'judge-off', 'Judge: off', !judgeOn, () => { if (judgeOn) send('judge', ['off'], null, ['judge', ['on']]); })),
       m && m.judge ? modelCtl('Judge', 'judge', m.judge) : h('span', 'board-from', 'The build machine names no model for the reviewer, so none for the judge.'), judgeRare(c)));
-    el.append(row('judge-always', 'Always accept', 'Finding kinds the Judge accepts every time.', always, kindForm));
+    el.append(row('judge-always', 'Findings the Judge always accepts','Finding kinds the Judge accepts every time.', always, kindForm));
   }
   function rulesAccounts(el, c) {
     // Account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
@@ -375,20 +375,20 @@
     // Your issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
   }
-  // Dependency guard, Push on landing and Approve visible changes: the words under each name say what
+  // Wait for the issues it depends on, Push on landing and Approve visible changes: the words under each name say what
   // it does, whichever choice is set; what Off means shows beside the switch only while Off is set. An engine that
   // does not know one (its record has no depGuard, rules.push or rules.visible) is sent neither choice.
   const offLine = (on, text) => (on ? null : S.ctx.h('span', 'board-from rules-off', `off: ${text}`));
   const newer = (known) => (known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor'));
   function rulesGates(el, c, r) {
-    // Dependency guard: On (a record without it reads as On) never picks an issue while one it depends on is open; Off
+    // Wait for the issues it depends on: On (a record without it reads as On) never picks an issue while one it depends on is open; Off
     // lets "Queue anyway" force one.
     const guardOn = c.depGuard !== false, knows = depKnown();
-    const gOn = choice('On', 'dep-guard-on', 'Dependency guard: on', guardOn, () => { if (!guardOn) send('dep-guard', ['on'], null, ['dep-guard', ['off']]); });
-    const gOff = choice('Off', 'dep-guard-off', 'Dependency guard: off', !guardOn, () => { if (guardOn) send('dep-guard', ['off'], null, ['dep-guard', ['on']]); });
+    const gOn = choice('On', 'dep-guard-on', 'Wait for the issues it depends on:on', guardOn, () => { if (!guardOn) send('dep-guard', ['on'], null, ['dep-guard', ['off']]); });
+    const gOff = choice('Off', 'dep-guard-off', 'Wait for the issues it depends on:off', !guardOn, () => { if (guardOn) send('dep-guard', ['off'], null, ['dep-guard', ['on']]); });
     gOn.disabled = gOff.disabled = !knows;
-    el.append(row('dep-guard', 'Dependency guard', 'an issue waits while one it depends on is open',
-      seg('Dependency guard', gOn, gOff), knows ? offLine(guardOn, 'Conveyor can build a waiting issue all the same') : newer(knows)));
+    el.append(row('dep-guard', 'Wait for the issues it depends on', 'an issue waits while one it depends on is open',
+      seg('Wait for the issues it depends on', gOn, gOff), knows ? offLine(guardOn, 'Conveyor can build a waiting issue all the same') : newer(knows)));
 
     // Push on landing: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
     // Push landed on the Board.
@@ -397,26 +397,26 @@
     const pOff = choice('Off', 'push-off', 'Push on landing: off', !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
     pOn.disabled = pOff.disabled = !pushKnown;
     el.append(row('push', 'Push on landing', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Push after a combined test run is On',
-      seg('Push on landing', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Control tab pushes them') : newer(pushKnown)));
+      seg('Push on landing', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
   }
   function rulesLand(el, c) {
     const h = S.ctx.h;
-    // Land as: Main pushes main to the default branch; Pull request pushes it to conveyor/landing and keeps one pull
+    // Send landed cards to: Main pushes main to the default branch; Pull request pushes it to conveyor/landing and keeps one pull
     // request open into the default branch. The record's value, else the pack's (landNow).
     const land = landNow(c), landK = landKnown();
-    const lMain = choice('Main', 'land-as-main', 'Land as: main', land === 'main', () => { if (land !== 'main') send('land-as', ['main'], null, ['land-as', ['pr']]); });
-    const lPr = choice('Pull request', 'land-as-pr', 'Land as: one pull request', land === 'pr', () => { if (land !== 'pr') send('land-as', ['pr'], null, ['land-as', ['main']]); });
+    const lMain = choice('Main', 'land-as-main', 'Send landed cards to:main', land === 'main', () => { if (land !== 'main') send('land-as', ['main'], null, ['land-as', ['pr']]); });
+    const lPr = choice('Pull request', 'land-as-pr', 'Send landed cards to:one pull request', land === 'pr', () => { if (land !== 'pr') send('land-as', ['pr'], null, ['land-as', ['main']]); });
     lMain.disabled = lPr.disabled = !landK;
-    el.append(row('land-as', 'Land as', 'where the push sends the cards that landed',
-      seg('Land as', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
-    // Merge PR: who merges that pull request. Button (the default): only you, with Merge on the Control tab; Release:
+    el.append(row('land-as', 'Send landed cards to', 'where the push sends the cards that landed',
+      seg('Send landed cards to', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
+    // Merge PR: who merges that pull request. Button (the default): only you, with Merge the pull request on the Overview tab; Release:
     // the release merges it before it tags; Idle: Conveyor merges it when nothing is on the belt and nothing can be
     // picked, once the test files linked to its cards succeed. The record's value, else the pack's (prNow).
     const pm = prNow(c), pmK = prKnown();
     const pms = [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle']].map(([v, t]) =>
       choice(t, `pr-merge-${v}`, `Merge PR: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
     pms.forEach((b) => { b.disabled = !pmK; });
-    el.append(row('pr-merge', 'Merge PR', 'who merges the pull request of Land as',
+    el.append(row('pr-merge', 'Merge PR', 'who merges the pull request of Send landed cards to',
       seg('Merge PR', ...pms), pmK ? h('span', 'board-from', `merged ${PRMERGE[pm]}`) : newer(pmK)));
   }
   function rulesCheck(el, c, r) {
@@ -503,13 +503,13 @@
   }
   function rulesPick(el, d, r) {
     const h = S.ctx.h;
-    // Pick settings: Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
+    // Settings by card group (the pack's pick): Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
     // on the builder as before; On builds and reviews the card on the Judge's seats, and lets a card of an eligible
     // group build on the group's challenger as a trial (lib/modelpick.sh); Off (the default) records none. An engine
     // whose record has no rules.pick is sent none of them.
     const pickAt = ['off', 'shadow', 'on'].includes(r.pick) ? r.pick : null;
     const pickTo = (v, label) => {
-      const b = choice(label, `pick-${v}`, `Pick settings: ${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
+      const b = choice(label, `pick-${v}`, `Settings by card group:${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
       b.disabled = pickAt === null;
       return b;
     };
@@ -518,8 +518,8 @@
     // no bound on that side. A snapshot with no packPick shows none.
     const lists = pickShown(), ms = d.modelSettings && typeof d.modelSettings === 'object' ? d.modelSettings : {};
     const effs = d.packPick && typeof d.packPick === 'object' && d.packPick.efforts && typeof d.packPick.efforts === 'object' ? d.packPick.efforts : {};
-    el.append(row('pick', 'Pick settings', 'Conveyor puts each card in a group before its build, and the Judge chooses its builder, reviewer and judge from the models you let it give each seat, each in its effort range; a seat you set for a card always wins',
-      seg('Pick settings', pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
+    el.append(row('pick', 'Settings by card group', 'Conveyor puts each card in a group before its build, and the Judge chooses its builder, reviewer and judge from the models you let it give each seat, each in its effort range; a seat you set for a card always wins',
+      seg('Settings by card group', pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
       pickAt === null ? newer(false) : pickAt === 'off' ? offLine(false, 'no pick is recorded')
         : h('span', 'board-from rules-off', pickAt === 'shadow' ? 'shadow: the pick is recorded, and the card builds on its builder as before'
           : 'on: the card builds and is reviewed on the Judge\'s seats. A card of an eligible group can build on the group\'s challenger as a trial, one trial card at a time, and is reviewed on the project\'s reviewer and judge. A seat you set for a card always wins'),
@@ -538,7 +538,7 @@
     }));
     return models;
   }
-  // The three seats of Pick settings side by side, with the one Save and Cancel under them. lists: the pack's pick
+  // The three seats of Settings by card group side by side, with the one Save and Cancel under them. lists: the pack's pick
   // lists as shown. Unsaved changes stay in S.pickDraft over a redraw, and mark the box data-draft (the setup keeps no
   // row as shown with one: onbConfirm). Save sends only the seats that changed (`pick models`; clear when none is listed).
   function pickSeats(lists, ms, effs) {
@@ -548,7 +548,7 @@
     const save = button('Save', 'btn-primary', 'pick-save', 'Save the models the pick may give each seat', () => {
       // One batch for the seats that changed, each undone by its saved list; a refused seat keeps its draft.
       const mine = picks.filter((P) => P.changed());
-      run(mine.map((P) => ['pick-models', P.words(P.cur, true)]), `Pick settings: ${mine.map((P) => P.k).join(', ')}`,
+      run(mine.map((P) => ['pick-models', P.words(P.cur, true)]), `Settings by card group:${mine.map((P) => P.k).join(', ')}`,
         () => mine.forEach((P) => S.pickDraft.delete(P.dk)), mine.map((P) => ['pick-models', P.words(P.saved, false)]));
     });
     const cancel = button('Cancel', 'btn-quiet', 'pick-cancel', 'Put the models the pick may give each seat back as saved',
@@ -561,7 +561,7 @@
   }
   // A list as one string, to tell whether a seat's list changed (the order of the models does not count).
   const pickKey = (o) => JSON.stringify(Object.keys(o).sort().map((id) => [id, (o[id] && o[id].min) || '', (o[id] && o[id].max) || '']));
-  // Seat k's box in Pick settings: its head, a table of the models the pick may give it, and an Add a model menu.
+  // Seat k's box in Settings by card group:its head, a table of the models the pick may give it, and an Add a model menu.
   // sync() tells the row a list changed. Returns the box (el), the list as picked (cur) and saved, its words, changed().
   function pickSeat(k, lists, ms, effs, sync) {
     const h = S.ctx.h, name = k[0].toUpperCase() + k.slice(1), one = h('div', 'rules-pick-seat'), saved = lists && lists[k] && typeof lists[k] === 'object' ? lists[k] : {};
@@ -653,81 +653,16 @@
       el.append(row(`standing-${k}`, name, what, seg(name, sOn, sOff), standingOn ? offLine(on, 'the Foreman asks you first') : newer(false)));
     });
   }
-  function rulesHeld(el, all) {
-    const h = S.ctx.h;
-    // Held issues: the count, as a link to the list in the Held panel, which a click opens first when it is collapsed.
-    const link = h('a', 'rules-link', `View ${plural(all.length, 'held issue', 'held issues')}`);
-    link.href = '#rules-held'; link.dataset.act = 'held-link'; link.addEventListener('click', () => { if (typeof S.ctx.expand === 'function') S.ctx.expand('rules-held'); });
-    el.append(unlisted() ? row('held', 'Held issues', 'parked issues', h('span', 'board-from', heldUnknown()))
-      : row('held', 'Held issues', 'parked issues', all.length ? link : h('span', 'board-value', 'No issue is held.')));
-  }
-  // The pinned order, when there is one: one row a pin, the issues first and then the card ids (pick() takes a pinned issue before every card; a stable sort), with its number (a card id as text) and title (as the snapshot's queue, held,
-  // waiting, skipped and open issues give it), a drag handle and a menu of Move up (not on the first), Move down (not on the
-  // last) and Unpin; the first PINS_SHOWN, then "View remaining N pins". unpin takes this one issue out of the
-  // record's order on the host, under its lock: an order sent whole from here would drop a pin set elsewhere (the Board).
-  // A pin the snapshot's open issues lack is closed, and is not shown (the engine drops it at its next read of them), unless
-  // its number is above every listed one: it may be newer than the list, and the engine keeps it. No list: every pin shows.
-  function rulesPins(el, c, d) {
-    const h = S.ctx.h, opened = d.open && Array.isArray(d.open.issues) ? new Set(d.open.issues.map((x) => x && x.issue)) : null;
-    const order = list(c.order).filter((n) => typeof n === 'string' || !opened || opened.has(n) || n > Math.max(0, ...opened)).sort((x, y) => (typeof x === 'string') - (typeof y === 'string'));
-    if (!order.length) return;
-    const titles = new Map(list(d.queue).concat(list(d.held), list(d.waits), list(d.skipped), list(d.open && d.open.issues), list(d.open && d.open.held))
-      .filter((x) => x && typeof x.title === 'string' && x.title).map((x) => [x.issue, x.title]));
-    const pins = h('ol', 'rules-pins');
-    // Move up, Move down and a drop send the pinned order with the one pin moved: a move to the next place is the
-    // two swapped. Undo, of a move or an unpin, sends the pinned order as it was.
-    const move = (i, j) => { const o = order.slice(); o.splice(j, 0, o.splice(i, 1)[0]); send('order', o.map(String), null, ['order', order.map(String)]); };
-    order.forEach((n, i) => {
-      if (i >= PINS_SHOWN && !S.pinsAll) return;
-      pins.append(pinRow(n, i, order, titles, move));
-    });
-    const rest = order.length - PINS_SHOWN;
-    // The redraw takes "View remaining" away, so the focus goes to the menu of the first pin it shows.
-    const showRest = (e) => {
-      const box = e.currentTarget.closest('.rules');
-      S.pinsAll = true;
-      draw();
-      const next = box && box.querySelectorAll('[data-rule="order"] .rules-pin-row')[PINS_SHOWN];
-      if (next) next.querySelector('.rules-menu > summary').focus({ preventScroll: true });
-    };
-    el.append(row('order', 'Pinned issues', 'Picked first, from top to bottom: the issues, then the cards with no GitHub issue.', pins,
-      rest > 0 && !S.pinsAll ? button(`View remaining ${plural(rest, 'pin', 'pins')}`, 'btn-quiet', 'pins-all', null, showRest) : null));
-  }
-  // The row of pin n, at place i of the pinned order (rulesPins); move(i, j) moves a pin.
-  function pinRow(n, i, order, titles, move) {
-    const h = S.ctx.h, item = h('li', 'rules-item rules-pin-row');
-    item.dataset.issue = String(n);
-    item.draggable = true;
-    item.addEventListener('dragstart', (e) => { S.dragPin = i; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ref); } });
-    item.addEventListener('dragend', () => { S.dragPin = null; });
-    item.addEventListener('dragover', (e) => { if (S.dragPin !== null) e.preventDefault(); });
-    item.addEventListener('drop', (e) => {
-      const from = S.dragPin;
-      S.dragPin = null;
-      if (from === null) return;
-      e.preventDefault();
-      if (from !== i && !S.busy) move(from, i);
-    });
-    const ref = typeof n === 'string' ? n : `#${n}`, grip = h('span', 'rules-grip', '⠿'), pin = titles.has(n) ? `${ref} ${titles.get(n)}` : ref;  // a card id as text
-    grip.setAttribute('aria-hidden', 'true');
-    const menu = h('details', 'rules-menu'), sum = h('summary', 'btn btn-quiet', '⋯'), acts = h('span', 'rules-menu-acts');
-    sum.setAttribute('aria-label', `Actions for ${ref}`); sum.dataset.act = 'pin-menu';  // a redraw gives the focus back by data-act
-    menu.open = S.pinMenu === n;
-    menu.addEventListener('toggle', () => { if (menu.open) S.pinMenu = n; else if (S.pinMenu === n) S.pinMenu = null; });
-    acts.append(...[i > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${ref} up in the pinned order`, () => move(i, i - 1)) : null,
-      i < order.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${ref} down in the pinned order`, () => move(i, i + 1)) : null,
-      button('Unpin', 'btn-quiet', 'unpin', `Unpin ${ref}: pick takes it in its own order`, () => send('unpin', [String(n)], null, ['order', order.map(String)]))].filter(Boolean));
-    menu.append(sum, acts);
-    item.append(grip, Object.assign(h('span', 'rules-pin', pin), { title: pin }), menu);  // the whole title on hover: a long one ends in an ellipsis (app.css, .rules-pin)
-    return item;
-  }
   function rulesIndexed(el) {
     const h = S.ctx.h;
-    // The six groups (SETS), each with its rows, and a group of rows inside one under its own name; the index and the
+    // The five groups (SETS), each with its rows, and a group of rows inside one under its own name; the index and the
     // search pick which show (index()). The setup takes the rows by their rule from here, so a row stays a .rules-row
     // of its own.
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row'), (x) => [x.dataset.rule, x]));
     const rowsOf = (keys) => keys.filter((x) => byRule.has(x)).map((x) => byRule.get(x));
+    // The address's rule (?rule=, as Needs you's View in Lanes gives it), read once: the group that holds its row is picked.
+    const want = S.ctx.param('rule'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : null;
+    if (want !== null) { S.ctx.params({ rule: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; } }
     const sets = h('div', 'rules-sets');
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');
@@ -773,7 +708,8 @@
       let hits = 0;
       set.querySelectorAll('.rules-row').forEach((r) => {
         const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent.toLowerCase() : '';
-        const hit = !q || name.includes(q) || (g && gname.includes(q)) || r.dataset.rule.includes(q) || r.querySelector('.board-label').textContent.toLowerCase().includes(q);
+        const hit = !q || name.includes(q) || (g && gname.includes(q)) || r.dataset.rule.includes(q) || r.querySelector('.board-label').textContent.toLowerCase().includes(q)
+          || (r.dataset.find || '').toLowerCase().includes(q);  // a row's own search words (the Split large issues limits)
         r.hidden = !hit;
         if (hit) hits += 1;
       });
@@ -787,10 +723,10 @@
     return el;
   }
   window.DASH_APP.part('rules-rows', function (shared) {
-    ({ KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+    ({ KIND, MODEL, KINDS_MAX, STANDING, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-      fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw,
+      fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
     return { rules, index, pickModels }; // pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
   });

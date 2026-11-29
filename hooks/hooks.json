@@ -58,6 +58,12 @@
           },
           {
             "type": "command",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/machine-service-guard.sh",
+            "timeout": 30,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/adversarial-review-gate.sh",
             "timeout": 120,
             "onFailure": "block"

@@ -35,6 +35,16 @@ FRAMEJQ='def frame: [(capture($rx) | . + {py: false}), (select($pyrx != "") | ca
 # more spaces in than the result line; it holds the actual and expected values of an assertion, which may have lines in
 # the shape of a result: `ok 1 - x`, `not ok 1 - x`, node's `✔ x (1ms)` or `✖ x (1ms)`) that begins as one gets `# ` before it, as TAP marks a line a test printed: no case's.
 tapjq() { printf '%s' 'def tapname: .c |= gsub("\\\\(?<c>[\\\\#])"; .c); def tapyaml: reduce .[] as $l ({e: null, p: "", o: []}; (if .e != null then (if $l == .e then .e = null | .o += [$l] else .o += [$l | if test("^\\s*((not )?ok |[✔✖] )") then "# " + . else . end] end) else (if ($l | test("^ *---$")) and (.p | test("^ *(not )?ok ")) and (($l | length) == (.p | match("^ *").length) + 5) then .e = ($l | sub("---$"; "...")) else . end) | .o += [$l] end) | .p = $l) | .o;'; }
+# partjq prints the jq of the parts of a failure that are no case name or place, for the lines of a test's output
+# (testfails(), after its tapjq, named and cut). tapvals: of the lines, {<case>: {expected, actual}} of each failed TAP
+# case, the values its YAML block gives on a line of their own (testfails() keeps only those at the indent of the
+# block itself); a block scalar (`|-`, `>`) is no value, and a case keeps its first. A key with no value on its line
+# (node's TAP reporter so prints an array or an object) has the lines below it that are two spaces further in, less
+# that indent, joined with newlines and cut ("" for an empty one); a line tapyaml marked `# ` is read without the
+# mark. faillines($fs; $f): of the lines,
+# {<file>: <line>}, the first `FAIL: <why>` line after the `== ` line of each file of $fs (a shell test's own check
+# names no case), or of $f before any such line (the command, when no runner log names a file).
+partjq() { printf '%s' 'def tapvals: reduce .[] as $l ({c: null, d: null, k: null, ea: {}}; (if .d then .d as $d | ($l | if startswith("# ") then .[2:] else . end) | if startswith($d) then .[($d | length):] else null end else null end) as $in | if $in != null then .ea[.c][.k] += [$in] else .d = null | ([$l | capture("^\\s*not ok [0-9]+ (- )?(?<c>.*\\S)") | tapname][0].c) as $c | if $c then .c = (if .ea[$c] then null else $c end) elif ($l | test("^\\s*(ok |✔ )|^ *[.][.][.]$")) then .c = null elif .c then ([$l | capture("^(?<i> *)(?<k>expected|actual):$")][0]) as $bk | ([$l | capture("^ *(?<k>expected|actual): (?<v>[^|>\\s].*\\S|[^|>\\s])$")][0]) as $kv | if $bk then .ea[.c][$bk.k] = [] | .k = $bk.k | .d = $bk.i + "  " elif $kv then .ea[.c][$kv.k] = ($kv.v | cut) else . end else . end end) | .ea | map_values(map_values(if type == "array" then join("\n") | cut else . end)); def faillines($fs; $f): reduce .[] as $l ({f: $f, fl: {}}; ([$l | split("== ")[1:][] | named($fs) // empty] | last) as $mf | if $mf then .f = $mf elif .f and ($l | startswith("FAIL: ")) and (.fl[.f] | not) then .fl[.f] = ($l | cut) else . end) | .fl;'; }
 # Line <n> of <file>, a path in <dir>: only of a regular file whose path below <dir> has no symbolic link in it, as one
 # there (a commit's, or one a test made) could name a file outside <dir>, which a failure report would then show
 # (testfails(), failat()). Prints nothing else.

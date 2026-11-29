@@ -32,6 +32,7 @@
     if (p.json === json && !older) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
+        helpLines(p, p.state);  // same() can draw the body again, and take a line in it out
       }
       return true;
     }
@@ -73,11 +74,32 @@
     p.el.dataset.renders = String(p.renders);
     const fault = partFault(part);
     if (keptThrough(p, fault.state, fault.raw)) return;
+    helpLines(p, null);
     const state = drawBody(p, part, fault);
+    helpLines(p, state);
     retitle(p.body);
     p.state = state;
     p.el.dataset.state = state;
     if (p.mod.id !== 'health') faultsChanged();
+  }
+  // The help lines of panel p (its mod's help: app.js, panel()): each old one taken out, so the body is drawn as it was
+  // without them and a second draw adds none twice; then, only in the state 'ready', each line at its place. A line's
+  // place is the panel's head, or the first element of the body its selector finds: a part that is not drawn has no
+  // line, and an empty, error or project-choice state has none. Lines at one place keep the order of the list. A help
+  // line a panel draws itself (no data-help) is its own.
+  function helpLines(p, state) {
+    Array.from(p.el.querySelectorAll('.help-line[data-help]')).forEach((x) => x.remove());
+    if (state !== 'ready' || !p.mod.help) return;
+    const last = new Map();
+    p.mod.help.forEach(([sel, where, text]) => {
+      const at = sel === '.panel-head' ? p.el.querySelector('.panel-head') : p.body.querySelector(`${sel}:not(.help-line)`);
+      if (!at) return;
+      const line = h('p', 'board-from help-line', text), key = `${sel}|${where}`;
+      line.dataset.help = 'panel';
+      if (where === 'afterend' && last.has(key)) last.get(key).insertAdjacentElement('afterend', line);
+      else at.insertAdjacentElement(where, line);
+      last.set(key, line);
+    });
   }
   // The project choice of panel p, built once for each pickKey (see drawBody); the panel's state is then 'empty'.
   function drawPick(p, pick) {
@@ -195,12 +217,14 @@
   // drawn on every tab from the last data, whichever tab the parts are for, and count like a panel's figures.
   const DASH = '—';
   const panelHref = (id) => `index.html?tab=${modules.has(id) ? tabOf(id) : 'overview'}#panel-${id}`;
-  // Opens the tab a panel is on and takes the focus to it; a panel the owner hid says where to bring it back.
+  // Opens the tab a panel is on, expands the panel when it is collapsed (a jump goes to what the panel shows) and takes
+  // the focus to it; a panel the owner hid says where to bring it back.
   function goTo(id) {
     if (!modules.has(id)) return;
     setTab(tabOf(id), true);
     const p = panels.get(id);
     if (p.el.hidden) { say(`${p.mod.title} is not on the page. Use Customize to show it again.`); return; }
+    if (lay().collapsed.includes(id)) toggle('collapsed', id, false);
     p.el.tabIndex = -1;
     if (typeof p.el.scrollIntoView === 'function') p.el.scrollIntoView({ block: 'start', behavior: motion() ? 'smooth' : 'auto' });
     p.el.focus({ preventScroll: true });
@@ -295,6 +319,9 @@
         // it says by its ctx.picking(): the overlay draws no project over that choice.
         mod.draw(part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
           since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
+          // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
+          // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js).
+          copyActs: (...a) => app.copyActs(...a),
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }
     });
@@ -342,7 +369,7 @@
     tiles.filter((t) => t.spec.drop).sort((a, b) => a.spec.drop - b.spec.drop).forEach((t) => {
       if (total > room) { total -= width.get(t); t.a.hidden = true; }
     });
-    // The sticky head's height, for a box that fits the window under it (the Rules' "What these rules produce", app.css).
+    // The sticky head's height, for a box that fits the window under it (Queue forecast, app.css).
     const top = box.closest('.top');
     if (top) doc.documentElement.style.setProperty('--head-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);
   }

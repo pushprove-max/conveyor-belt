@@ -9,8 +9,10 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, its tests/y.test.mjs with
-# the case "Queue: one", and the pack's test.fileCommand $STUB/td-file, a runner that runs the cases its run list
+# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, and a t_three() only in
+# the text of a heredoc, its tests/y.test.mjs with the case "Queue: one", the cases "Queue: a waits" and "Queue: b
+# waits" of one template, "Release: a ends" and "Release: b ends" of a loop whose rows hold a regular expression with
+# an apostrophe, and "Plan: ${k} works", whose k comes from Object.entries() of a PLANS it never defines, and the pack's test.fileCommand $STUB/td-file, a runner that runs the cases its run list
 # (CONVEYOR_TEST_RERUN) names of the file, or every case when it names none, each case writing its name to
 # $STUB/td-ran.<the worktree's name> (of y.test.mjs, the names the list gives). claude and codex
 # are one debugger, $STUB/td-cli: it keeps its CLI and arguments ($STUB/td-args.<id>), its prompt ($STUB/td-prompt.<id>),
@@ -18,8 +20,11 @@
 # alone; writes fix.txt; waits for $STUB/td-go; and ends with a report in its CLI's output form.
 tdsetup() {
   tasetup
-  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' > "$R/tests/x.test.sh" \
-    && printf '%s\n' "test('Queue: one', () => {});" > "$R/tests/y.test.mjs" && git -C "$R" add tests/y.test.mjs && git -C "$R" commit -qam 'two cases' \
+  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' 'fixture() {' "  cat <<'EOF'" 't_three() { echo three; }' 'EOF' '}' > "$R/tests/x.test.sh" \
+    && printf '%s\n' "test('Queue: one', () => {});" "for (const n of ['a', 'b']) {" '  test(`Queue: ${n} waits`, () => {});' '}' \
+      "for (const [n, want] of [['a', /it's/], ['b', /x/]]) {" '  test(`Release: ${n} ends`, () => {});' '}' \
+      'for (const [k] of Object.entries(PLANS)) {' '  test(`Plan: ${k} works`, () => {});' '}' > "$R/tests/y.test.mjs" \
+    && git -C "$R" add tests/y.test.mjs && git -C "$R" commit -qam 'two cases' \
     || fail "the test files' cases could not be committed"
   # A pass-through timeout that keeps the limit a CLI is started under ($STUB/td-limit.<the worktree's name>).
   local real; real=$(type -P timeout) || fail "no timeout command"
@@ -104,14 +109,26 @@ t_tadebug() {
     && grep -qxF 'Test file: tests/x.test.sh' <<<"$out" && grep -qxF 'Case: one' <<<"$out" || fail "the debugger's brief does not ask for Cause, Evidence, Fault, Runs and Fix in that order in at most 80 lines, for the case one: $out"
 }
 
-# Bugs it catches: a 4th debugger started past the limit of 3; a case the file does not define, or the first word of
-# one ("Queue" of "Queue: one", which a runner runs as no case), sent to debuggers, who would each spend their time on
-# nothing. Each is refused, saying why, before any record, worktree or session.
+# Bugs it catches: a 4th debugger started past the limit of 3; a case the file does not define (three, whose t_three()
+# is the text of a heredoc the file does not run), or the first word of one ("Queue" of "Queue: one", "Queue: a" of
+# the template "Queue: ${n} waits"; a runner runs either as no case), or a name that fits the template but that its
+# loop never builds ("Queue: c waits": n is only a or b), sent to debuggers, who would each spend their time on nothing.
+# Each is refused, saying why, before any record, worktree or session. A name the template builds ("Queue: b waits")
+# is a case: the CLI check after the case check is what refuses it. So is "Release: b ends", whose row followed /it's/,
+# once read as the start of a string. "Plan: report works" fits a template whose values Object.entries() of a PLANS
+# the file never defines gives: no name of it is known, so it was taken although the file may build no such case; it
+# is refused, naming the template's line ("Plan works", which fits no template, has no case).
 t_tadebugrefuse() {
   tdsetup
   tdrefused '1 to 3 debuggers, not 4' tests/x.test.sh one claude:m:low claude:m:low claude:m:low claude:m:low
   tdrefused 'has no case "three"' tests/x.test.sh three claude:m:low
   tdrefused 'has no case "Queue"' tests/y.test.mjs Queue claude:m:low
+  tdrefused 'has no case "Queue: a"' tests/y.test.mjs 'Queue: a' claude:m:low
+  tdrefused 'has no case "Queue: c waits"' tests/y.test.mjs 'Queue: c waits' claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Queue: b waits' opencode:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Release: b ends' opencode:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:9, whose names cannot be read' tests/y.test.mjs 'Plan: report works' claude:m:low
+  tdrefused 'has no case "Plan works"' tests/y.test.mjs 'Plan works' claude:m:low
 }
 
 # Bug it catches: a debugger whose diff could not be written (a full disk) marked done and its worktree, the one copy

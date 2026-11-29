@@ -16,8 +16,8 @@ brief() { # <card> <issue json> <header>
   printf '\n# Decision records for this area\n'
   jq -cR --argjson a "$(jq -c --arg p "$AREA" '[.labels[].name | select(startswith($p)) | ltrimstr($p)]' <<<"$2")" \
     'fromjson | select(.void != true) | select(((.question // "") + " " + (.answer // "")) as $t | $a | any(. as $w | $t | test("\\b" + $w + "\\b"; "i")))
-     | {id, question: ((.question // "")[0:200]), answer: ((.answer // "")[0:400])}' "$log" | tail -n 20
-  # The newest 20, each cut short: a common area word matched 701 rulings (2 MB) and the review refused the brief.
+     | {id, question: ((.question // "")[0:200]), answer: ((.answer // "")[0:400])}' "$log" | tail -n 6
+  # The newest 6, each cut short: a common area word matched 701 rulings (2 MB) and the review refused the brief.
 }
 
 # The logs a test run wrote to the folder CONVEYOR_TEST_LOG names (tests() below): a test command may write its
@@ -53,42 +53,41 @@ endall() { # <pid>
   done
   kill -KILL -- "-$1" 2>/dev/null; kill -KILL "${ps[@]}" 2>/dev/null; :
 }
-# The files of a test run so far, as watch() counts them below: {run, of, cases}, from its output and the logs it wrote
-# (cases null when its `TESTRUN cases=` lines add up to 0), and now, the file that runs now: the last a `== <file>` line
-# began that no `-- ok|FAIL <file>` line has ended since (left out when none);
-# run is never above of: a run that ran more test files than it selected has over too, how many more.
-# Each test file counts once, by its name (a file run again, or named in two logs, is one). A runner that prints both
-# a `-- ok|FAIL <file>` line and vitest's line for each file names it in two ways (web/src/a.test.ts and
-# src/a.test.ts, #360): of a file whose `-- ok|FAIL` lines name its test files, the vitest lines are left out.
+# The files of a test run so far, as watch() counts them below: {run, of, cases}, from its output and the logs it wrote (cases null when its `TESTRUN cases=` lines add up to 0;
+# beside logs, only the output's count and that of the output a run on slots still holds, used when the logs' is 0), and now, the file that runs now: the last a `== <file>` line
+# began that no `-- ok|FAIL <file>` line ended (or none); run is never above of: a run that ran more test files than it selected has over too, how many more.
+# Each test file counts once, by its name (a file run again, or named in two logs, is one). A runner that prints both a `-- ok|FAIL <file>` line and vitest's line for each file names it in two ways (web/src/a.test.ts and src/a.test.ts, #360): of a file whose `-- ok|FAIL` lines name its test files, the vitest lines are left out.
 testprogress() { # <output file> [log...]
-  local f=$1 x; shift
-  # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart.
-  for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done | awk -v logs="$#" '
+  local f=$1 x o i=1; shift
+  # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart; then, after a line `\037 <n> <k>`, the output a run on slots still holds of log n's k-th begun file (<log>.out/<k>, fileeach()): its `TESTRUN cases=` lines count while the output, read first, has no `== ` line of that file, so a file's count shows while it runs, and once. The group ends with `:`: a log with no held output (test-changed.log has no .out) ends its loop on a false test, and with pipefail (conveyor.sh) that failed the call, so watch() kept no live record.
+  { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
+    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | awk -v logs="$#" '
     $0 == "\036" { n++; next }
+    substr($0, 1, 1) == "\037" { split($0, q, " "); pk = q[2] SUBSEP q[3]; next }
+    pk != "" { if (/^TESTRUN cases=[0-9]+/) { sub(/^TESTRUN cases=/, ""); pc[pk] += $1 } next }
     /^test-changed: [0-9]+ web test file\(s\) selected/ { of += $2; seen = 1; next }
-    n == 1 && logs > 0 { next }
+    n == 1 && logs > 0 { if (/^TESTRUN cases=[0-9]+/) { sub(/^TESTRUN cases=/, ""); oc += $1 } else if (sub(/^== +/, "")) { sub(/[ \r]+$/, ""); shown[$0] = 1 } next }
     /^-- (ok|FAIL) / { # the name without the padding and the times a runner may put around it (`-- ok   a.test.ts 0s`)
       k = $0; sub(/^-- (ok|FAIL) +/, "", k); sub(/[ \r]+$/, "", k); while (sub(/ +[0-9][0-9.]*m?s$/, "", k)) ;
       if (k != "") { named[n, k] = 1; names[n] = 1; delete open[k] } }
-    /^== / { k = $0; sub(/^== +/, "", k); sub(/[ \r]+$/, "", k); if (k != "") open[k] = ++began }
+    /^== / { k = $0; sub(/^== +/, "", k); sub(/[ \r]+$/, "", k); if (k != "") { open[k] = ++began; bg[n, ++bc[n]] = k } }
     /^ (✓|❯|×|↓) [^ ]+ \([0-9]+ tests?[ |)]/ { vitest[n, $2] = 1 }
     /^TESTRUN files=[0-9]+/ { sub(/^TESTRUN files=/, ""); of += $1; seen = 1 }
     /^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); cof += $1 }
     END {
+      for (i in pc) if (!((i in bg) && (bg[i] in shown))) oc += pc[i]
       for (i in named) { split(i, p, SUBSEP); if (!(p[2] in ran)) { ran[p[2]] = 1; run++ } }
       for (i in vitest) { split(i, p, SUBSEP); if (!(p[1] in names) && !(p[2] in ran)) { ran[p[2]] = 1; run++ } }
       over = seen && run > of ? run - of : 0
       # now: the file begun last that has not ended (the backslash doubled by "&&", as each awk reads it alike).
       last = 0; for (k in open) if (open[k] > last) { last = open[k]; cur = k }
       if (last) { gsub(/\\/, "&&", cur); gsub(/"/, "\\\"", cur); cur = ",\"now\":\"" cur "\"" }
-      printf "{\"run\":%d,\"of\":%s,\"cases\":%s%s%s}\n", (over ? of : run), (seen ? of + 0 : "null"), (cof > 0 ? cof + 0 : "null"), (over ? ",\"over\":" over : ""), cur }'
+      printf "{\"run\":%d,\"of\":%s,\"cases\":%s%s%s}\n", (over ? of : run), (seen ? of + 0 : "null"), (cof > 0 ? cof + 0 : oc > 0 ? oc + 0 : "null"), (over ? ",\"over\":" over : ""), cur }'
 }
 
-# Waits for a running step and keeps its live record (README.md) while it runs; returns the step's exit. Only
-# the whole lines the output file has gained since the last look are read, so a long session costs no more each
-# time. A session's tokens are those of each answer of the model, counted once (an answer is several events with one
-# id, the same usage on each); its output tokens are reported in full only when the session ends, so the reading
-# runs a little low. A test run is counted whole each time, from its output and the logs it wrote (testlogs): files
+# Waits for a running step and keeps its live record (README.md) while it runs; returns the step's exit. Only the whole lines the output file has gained since the last look are read,
+# so a long session costs no more each time. A session's tokens are those of each answer of the model, counted once (an answer is several events with one id, the same usage on each);
+# its output tokens are reported in full only when the session ends, so the reading runs a little low. A test run is counted whole each time, from its output and the logs it wrote (testlogs): files
 # selected are the `TESTRUN files=N` lines and the web half's `N web test file(s) selected`, files run the distinct
 # files the `-- ok|FAIL <file>` lines and vitest's line a file name, never more than those selected (over: how many
 # more ran; testprogress()). A runner that also prints its log's lines is counted once. A run that names no files
@@ -125,7 +124,7 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
     | awk -v n="$EPOCHSECONDS" '{t = int($1)} t <= n && t > m {m = t} END {print m + 0}' # a time after now is a wrong clock, not progress
 }
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at]
-  local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false wn wb wk=0 gk='' cpu=0 cpt=0
+  local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false wn wb wk=0 gk='' cpu=0 cpt=0
   [ "${6:-}" != codex ] || cx=true
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }
@@ -150,7 +149,8 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     [ "$4" = test ] || [ ! -s "$wt.guardfail" ] || ! awk -F'\t' '++n[$1] == 2 { f = 1 } END { exit !f }' "$wt.guardfail" || { [ -z "$gk" ] && gk=1 || { kill "$pid" 2>/dev/null; wait "$pid"; rc=$?; break; }; }
     if [ "$4" = test ]; then
       mapfile -t logs < <(testlogs "${f%.test}")
-      now=$(p_stat "$f" "${logs[@]}" | awk '{s = s "," $1; if ($2 > t) t = $2} END {if (NR) print s " " t}')
+      mapfile -t outs < <(find "${f%.test}.testlog" -mindepth 2 -maxdepth 2 -type f -path '*.out/*' 2>/dev/null) # the output a run on slots holds of each file (fileeach()), so a count it prints shows live
+      now=$(p_stat "$f" "${logs[@]}" "${outs[@]}" | awk '{s = s "," $1; if ($2 > t) t = $2} END {if (NR) print s " " t}')
       cs=$(testcases "${f%.test}"); dn=$(testdone "${f%.test}")
       [ -n "$now" ] && [ "${now% *} $cs $dn" != "$size" ] || continue
       # A case that began or ended (its runner's cases folder) is progress, though nothing was printed.
@@ -288,7 +288,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 }
 # An OpenCode session's output (`opencode run --format json`) gives the same fields (opencoderead.jq), a Codex session's
 # (`codex exec --json`) too (codexread.jq), and an agy one's (AGYREAD: lib/agy.sh, sourced here, holds its CLI's parts).
-. "$HERE/lib/agy.sh" || return 1
+. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" || return 1 # claudelast.sh: the card's last Claude session, which a fix resumes (claudelast(), fixresume(), fixlost())
 OPENCODEREAD=$(<"$HERE/jq/opencoderead.jq")
 CODEXREAD=$(<"$HERE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
@@ -426,14 +426,13 @@ apihold() { # <worktree> <step> <output file>
 }
 apitries() { # <worktree> <step> <output file> <command ...>
   local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false said APIRESUME='' APIRESUMED=''; shift 3
-  # Codex's words are read as Codex's (APISAID) for a Codex review and for a session on a Codex builder model alike.
-  case $1 in
-    codexreview) codex=true ;;
-    session1) [ "$(seat "${5:-builder}" | jq -r .agent 2>/dev/null)" != codex ] || codex=true ;; # its seat (session1's 4th argument)
-  esac
+  # Codex's words are read as Codex's (APISAID) for a Codex review and for a session a try of which ran on Codex
+  # (<worktree>.out.codex, session1()): not the seat before the first try, as `control model` can move it in a wait.
+  [ "$1" != codexreview ] || codex=true
   apihold "$wt" "$st" "$o"
   while :; do
     rm -f "$wt.spent"; t=$("$@"); rc=$?
+    [ "$1" != session1 ] || [ ! -e "$wt.out.codex" ] || codex=true
     # What the tries the API refused before this one used is on the step's line too, or on the blocked one's spent.
     if [ "$used" != null ]; then
       if [ $rc = 0 ]; then s=$(jq -c --argjson p "$used" "$APIFOLD" <<<"$t") && t=$s
@@ -468,8 +467,8 @@ apitries() { # <worktree> <step> <output file> <command ...>
 # changed tests), else the builder's. With up as its 5th argument it runs one effort level above the seat's (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh).
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix] [up]
   local p=$2; newtexts p; usdstop "$1" || return 1
-  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced"
-  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced"; replyout "$1"; return $rc # replyout: the draft reply precheck left out, out of the change (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
+  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"
+  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex"; replyout "$1"; return $rc # replyout: the draft reply precheck left out, out of the change (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
 # order of its switches (switchcode(), lib/card.sh); newtexts() puts the new ones in a prompt, in that order.
@@ -560,7 +559,7 @@ cxready() { # <worktree>
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
 }
 session1() {
-  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder}
+  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost=''
   s=$(seat "$role") && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; }
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
   # A second fix round (5th argument up) runs one effort level above the seat's, inside the pack's range (effortup()).
@@ -570,17 +569,18 @@ session1() {
     opencode) effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
-    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; } ;;
+    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ "${3:-build}" != fix ] || [ "$role" != fix ] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix resumes (lib/claudelast.sh)
   esac
+  [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
-  local KEEP bp p rid rd='' k; slot_keepwords
+  local KEEP bp p rid rd='' rt k; slot_keepwords
   # A session that stalls (watch()) is ended and runs once more after REVIEW_PAUSE, as a review with no verdict does
   # (reviewed()), on what it left in the worktree; the stalled try is firstTry on the step's line (BOTHTRIES), its output kept (outfirst(), lib/records.sh) when it has no price to read, for outkeep() (apitries() does the same for each try the API refused), and stalls counts the stalls. A second stall fails the step. Each try starts with no guard failure (<worktree>.guardfail): one of the stalled try does not count against the next.
-  # A Claude build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, told RESUMEBRIEF), not run again from nothing: its line has resumed 1.
+  # A Claude build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, told RESUMEBRIEF), not run again from nothing: its line has resumed 1. A Claude review fix (step fix, seat fix) resumes the card's last Claude session while its cache is warm (fixresume(), lib/claudelast.sh), on the same fix prompt: its line has resumedFix true; a resumed try with no result runs once more fresh (fixlost()), its line resumeLost true and no resumedFix; a resumed try that stalls runs again fresh, its line still resumedFix true. When the step ends, <worktree>.claudelast holds its session (claudelast()).
   # What a try left running in the card's folders as it ends (a test it started under timeout, in a process group of its own) is ended then (leftin(), lib/run.sh), before the next try reads the worktree or block() takes it away.
   while :; do
-    sec=$SECONDS; p=$2 rid=''; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "$agent" = claude ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && rid=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null) && [ -n "$rid" ] && p=$RESUMEBRIEF rd=1
+    sec=$SECONDS; p=$2 rid='' rt=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx=''; }; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "$agent" = claude ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && rid=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null) && [ -n "$rid" ] && p=$RESUMEBRIEF rd=1
     builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$!
     watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec))
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }
@@ -593,12 +593,12 @@ session1() {
       || f=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the session output could not be read", ok: false}
           | if $e == "" then del(.effort) else . end')
     [ "$agent" != claude ] || [ -n "$rid" ] || f=$(transcribed "$f" "$1.out" "$1" "$dir"); rm -f "$1.out.unpriced"; ! jq -e "$UNPRICED" <<<"$f" >/dev/null 2>&1 || : > "$1.out.unpriced" # transcribed not for a resumed try (rid): its transcript holds the earlier try, which BOTHTRIES or APIFOLD adds; a fresh try after it has its own. <worktree>.out.unpriced: this try's own price, before BOTHTRIES or APIFOLD adds an earlier try's, is not to read, so its output is kept for that (outfirst(), lib/records.sh), and not one an earlier try lacked usage for
-    [ -z "$x" ] && [ -e "$1.stalled" ] || break
+    ! fixlost "$1" "$rt" "$rc" || { rf=''; continue; }; [ -z "$x" ] && [ -e "$1.stalled" ] || break # rt: this try resumed; rf: the step did (its line has resumedFix true, after a stall too), unless the resume was lost
     x=$(jq -c --arg r "stalled at ${3:-build}: no progress since $(<"$1.stalled")" '{reason: $r, spent: del(.ok)}' <<<"$f")
     echo "conveyor: card ${1##*/}: its ${3:-build} made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
-  [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f")
+  [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" # claudelast: the session a fix after this one resumes (lib/claudelast.sh)
   [ "$agent" != claude ] || proxypack
   [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent")
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guardrun.sh: blocks the card

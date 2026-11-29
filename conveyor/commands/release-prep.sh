@@ -542,9 +542,9 @@ relsuite() { # <command name> <commit>
       jq -r '.[] | "conveyor: '"$n"': \(.case): \(.verdict)\(if .line then " (\(.line))" else "" end): \(if .together then "passed when run again with the other failed cases" else "runs alone \(.runs | join(", "))" end)\(if .why then "; " + .why else "" end)"' <<<"$al" >&2
     fi
   fi
-  m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr)
+  m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr); the record's suiteResult, as the end written before the map (relend() below) makes the state refused when that fails
   relrec --slurpfile p <(printf '%s' "$p") --argjson mv "$([ "$m0" = "$m1" ] && echo false || echo true)" --arg st "$([ $rc = 0 ] && echo passed || echo failed)" --slurpfile al <(printf '%s' "$al") \
-    '. + $p[0] | .moved = $mv | .state = $st | .alone = $al[0] | .rerun = null | del(.counts)'
+    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'
   [ "$m0" = "$m1" ] || echo "conveyor: $n: $BRANCH moved while the suite ran, from ${m0:0:12} to ${m1:0:12}: a card landed; the suite tested ${sha:0:12}"
   # The test map is of the suite run alone here: a red one, though its failed cases then passed alone, refreshes none.
   if [ "$SH_KIND" != local ]; then :; elif [ $sr = 0 ]; then maprefresh "$wt" || :; else mapstop "$wt" "the release's whole run failed"; fi
@@ -575,7 +575,7 @@ releaseprep() { # <version>
   [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   last=$(lasttag)
-  d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
+  d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   # `release` releases the remote's head and reads the status of that commit, so the suite runs only on a head that
   # holds the notes, in the notes style: a status posted on another commit is on one the release does not use.
   if [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then

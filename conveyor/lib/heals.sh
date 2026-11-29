@@ -108,16 +108,21 @@ healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <t
     title=${name:-"$kind: $k finding$([ "$k" = 1 ] || echo s) of ${a:-no area}"}
     # The type label only for a batch with a self-heals entry (above); an entry with no effect was written as self-heals.
     t=''; [ "$lf" = "$DOCSDRIFT" ] || ! jq -e 'any(.[]; (.effect // "self-heals") == "self-heals")' <<<"$es" >/dev/null || t=$TYPE
+    # The Done-when bullet (gh_write files no issue without one, lib/issueform.sh) asks only what the batch's kind asks.
+    local dw='- The fault each self-heals finding above names cannot come back, and a test shows it.'
     if [ "$lf" = "$DOCSDRIFT" ]; then
+      dw='- Each finding above that still holds is fixed: the docs say what the code does.'
       body="Conveyor's docs list holds the findings below, of ${a:-no area}. The judge sorted each as docs drift: a guide or README omits or misdescribes what the code does correctly. Make the docs match what users see, in this card. Check each one against main first: fix one that still holds; name in the reply one that is already fixed or no longer true, and why. Change no code."
     else
       body="Conveyor's self-heals list holds the findings below, of ${a:-no area}. The judge sorted each by what its failure does, its kind under it: self-heals (its failure heals itself: a card waits longer, a step runs again, text the next poll corrects, extra work with no wrong result), cleanup (its fix changes no behaviour) or already guarded (another check, which its reason names as file:line, already stops the bad outcome). Fix them together in this card. Check each one against main first: fix one that still holds, a self-heals one with a test that fails without the fix; name in the reply one that is already fixed or no longer true, and why. For an already-guarded one, check first that the check its reason names still stops the outcome: when it no longer does, the finding is harm, so fix it here with a test that fails without the fix."
       # The Cleanup: line (a change to what the code does is a finding: REVIEWER, lib/prompts.sh) only when every entry is
       # cleanup: an already-guarded entry whose guard no longer holds asks for such a change.
       ! jq -e 'all(.[]; .effect == "cleanup")' <<<"$es" >/dev/null \
-        || body+=$'\nCleanup: each finding here is cleanup, so no test has to fail on main for it. The change must keep what the code does: the review judges that it does.'
+        || { body+=$'\nCleanup: each finding here is cleanup, so no test has to fail on main for it. The change must keep what the code does: the review judges that it does.'
+          dw='- Each finding above that still holds is fixed, and the code does what it did before.'; }
     fi
     body+=$'\n\n## Findings\n'$(jq -r 'map("- \(.finding)\n  - Kind: \(.effect // "self-heals"). From: card \(.card), issue #\(.issue). The judge: \(.why) (list entry \(.id))") | join("\n")' <<<"$es")
+    body+=$'\n\n## Done when\n'"$dw"
     if [ -z "$lvl" ]; then prio=$(jq -r '.[-1] // empty' <<<"$PRIOS")
     else prio=$(jq -r --argjson i "$lvl" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] // "" end' <<<"$PRIOS"); fi
     # Its area label: the area's, else (a batch of no area) that of the file its first finding names, else the map's other (lib/areas.sh).
@@ -226,6 +231,9 @@ healsharm() { # <id>...
         || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
       [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
       [ -z "$cost" ] || body+=$'\nCost to every card: not assessed'
+      # Its Done-when item (gh_write files no issue without one): a cleanup entry (no type label, above) has no fault to test.
+      if [ -n "$t" ]; then body+=$'\n\n## Done when\n- The fault this self-heal mended cannot come back, and a test shows it.'
+      else body+=$'\n\n## Done when\n- The finding no longer holds, and the code does what it did before.'; fi
       if [ "$noissue" = 1 ]; then
         num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "Self-heals moved up to harm" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
       else
@@ -262,18 +270,20 @@ healsholdnow() { # <n>...
   exit "$rc"
 }
 # The loop's docs sweeps (turnask(), lib/run.sh, at each turn while it runs, at most once a minute: HEALSSWEPT, this
-# process's): for each area of the docs list with an open entry, no docs sweep card of that area open
+# process's), only while the control record's rules.docsweeps is true (`control rules docsweeps=on`; false at first
+# and in a record with no such key): for each area of the docs list with an open entry, no docs sweep card of that area open
 # (healssweepopen()) and none filed in the last HEALSSWEEPGAP seconds (healssweptnow()), one docs sweep card
 # (healsbatch() docs) with all the area's open entries, so docs drift is fixed between releases, never all at once by
 # release-prep, and an area gets at most one sweep card a day. An area whose entries all wait for their card (exit 2)
 # files none. Prints what it filed; a card that could not be filed is said on stderr, and a later turn tries again.
-# The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so this limit does not hold it.
+# The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
 declare -gA HEALSENDED=() # the docs sweep cards seen ended (closed, or landed or closed in the card records), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || return 0
   HEALSSWEPT=$SECONDS
+  [ "$(ctl 2>/dev/null | jq -r '.rules.docsweeps' 2>/dev/null)" = true ] || return 0 # the rule is off, or the record cannot be read: no card
   local a out recent
   recent=$(healssweptnow) || { echo "conveyor: the docs list could not be read; no docs sweep card was filed" >&2; return 0; }
   while IFS= read -r a; do
@@ -288,13 +298,17 @@ healssweep() {
 # The areas ("" for no area), as a JSON list, with a docs sweep card filed in the last HEALSSWEEPGAP seconds: the area
 # and time each entry of the docs list keeps of the last sweep card that took it (swept, healsbatch()), so a restart
 # of the loop does not reset the limit, nor does a sweep shut before it lands (healsfree() keeps swept), a sweep issue
-# closed before its pick, or an entry the Board's sweep added from another area. Fails when the list cannot be read,
-# so no card is filed on no answer.
+# closed before its pick, or an entry the Board's sweep added from another area. An entry with no swept that a card
+# with no GitHub issue holds (batched: its id in TACARDS) counts with its own area at that card's time there (when it was filed), so the
+# card stops a second sweep of the area for the day too. The Tests page's cards go to jq as a file, as they grow
+# (healsbatch()). Fails when the list or a TACARDS that is there cannot be read, so no card is filed on no answer.
 healssweptnow() {
-  local now
+  local now tc='{}'
   now=$(clock) || return 1
-  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
-    ($now | sec) as $n | [.[] | objects | .swept | objects | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
+  [ ! -e "$TACARDS" ] || tc=$(jq -c '[.cards[]? | select(.id | type == "string") | {key: .id, value: .time}] | from_entries' "$TACARDS") || return 1
+  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" --slurpfile tc <(printf '%s' "$tc") 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
+    ($now | sec) as $n | $tc[0] as $tc | [.[] | objects | if (.swept | type) == "object" then .swept elif (.batched | type) == "string" then {area, time: $tc[.batched]} else empty end
+      | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
 # issue GitHub does not say is closed, or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or

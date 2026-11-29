@@ -48,18 +48,19 @@ test('Setup: a project with no onboarded opens the modal; Later closes it for th
   const dlg = box(w).querySelector('[role="dialog"]');
   assert.equal(dlg.getAttribute('aria-modal'), 'true');
   assert.equal(box(w).querySelector('.onboard-title').textContent, 'Set up Conveyor for example/sample-project');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. Your yes']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. What needs your yes']);
   assert.equal(step(w), '1. What to build');
   assert.deepEqual(asked(w), ['build', 'never']);
   assert.equal(count(w), '0 of 16 rules set');
   assert.ok(w.document.activeElement && dlg.contains(w.document.activeElement), 'the focus is in the modal');
-  assert.equal(line(w).hidden, false);
-  assert.match(line(w).textContent, /Conveyor is not set up for this repository yet/);
+  assert.equal(line(w).hidden, true, 'the setup line is on the Rules tab only');
   leavesNothing(w, () => act(box(w), 'onboard-later').click(), 'Later');
   assert.ok(!shown(w), 'Later closes it');
   next(w, snap());
   assert.ok(!shown(w), 'a new snapshot in the same visit keeps it closed');
-  assert.equal(line(w).hidden, false, 'the line stays while not onboarded');
+  w.document.getElementById('tab-rules').click();
+  assert.equal(line(w).hidden, false, 'the line stays on Rules while not onboarded');
+  assert.match(line(w).textContent, /Conveyor is not set up for this repository yet/);
   act(line(w), 'onboard-open').click();
   assert.ok(shown(w), 'Set up opens it again');
   // Escape is Later.
@@ -220,7 +221,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
     }
     if (i < 4) { assert.equal(nextB(w).textContent, 'Next'); nextB(w).click(); }
   }
-  assert.equal(step(w), '5. Your yes');
+  assert.equal(step(w), '5. What needs your yes');
   assert.equal(count(w), '16 of 16 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
   const on = { at: '2026-11-09T17:00:00.000Z', rules: ALL };
@@ -274,7 +275,7 @@ test('Setup: an onboarded project does not open the modal on a Board load', () =
 // the box popped up on each visit of a project set up before. Such a record shows a line naming the new rule, no box;
 // Review opens the box at that rule's step alone.
 test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, and Review opens only that rule\'s step', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'visible') }));
   assert.ok(!shown(w), 'a project set up before gets no box by itself');
   assert.equal(line(w).hidden, false);
@@ -286,7 +287,7 @@ test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, 
   review(w);
   assert.ok(shown(w));
   assert.match(box(w).querySelector('.onboard-title').textContent, /^New rules for /);
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What needs your yes']);
   assert.deepEqual(asked(w), ['visible']);
   assert.equal(count(w), '0 of 1 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
@@ -304,9 +305,24 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   deliver(w, d);
   review(w);
   assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Your yes']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What needs your yes']);
   assert.deepEqual(asked(w), ['flakyheld']);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
+});
+
+// Bug: rules.docsweeps was in NOT_ASKED, so neither a new project's setup nor a project set up before it asked it. A
+// record with rules.docsweeps, onboarded with every other rule, is asked it in What to build, at Off.
+test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic docs sweeps in What to build, its default Off', async () => {
+  const w = boot();
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
+  d.panels.rules.data.control.rules.docsweeps = false;
+  deliver(w, d);
+  assert.match(line(w).textContent, /1 new rule to review\./, 'the line counts docsweeps as a new rule');
+  review(w);
+  assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build']);
+  assert.deepEqual(asked(w), ['docsweeps']);
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-docsweeps').click()), [{ action: 'rules', args: ['docsweeps=off'], repo: 'sample' }]);
 });
 
 // Bug guarded: a project on an engine with no onboarding was asked to set up, and its Finish had nowhere to go.
@@ -319,7 +335,7 @@ test('Setup: a record with no onboarded key is never asked', () => {
 // Bug guarded: after another project was picked under Show on Overview, with no new snapshot, Set up still sent to
 // the project picked before.
 test('Setup: a project picked under Show is the one Set up sends to', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });  // a tab that lists every project: no project choice under the box
   const d = snap();
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
@@ -335,38 +351,38 @@ test('Setup: a project picked under Show is the one Set up sends to', async () =
 
 // Bug guarded (issue 1430): Show at All projects clears ?project= and keeps ?repo=, so on a reload the setup of the
 // project left in ?repo= opened over the Rules tab's project choice, though no project is in view. Also: a switch to
-// the Rules tab (key 4) from a tab where that setup was open drew no overlay, so the box stayed over the choice.
+// the Rules tab (key 3) from a tab where that setup was open drew no overlay, so the box stayed over the choice.
 test('Setup: with every project shown, the setup of the project left in ?repo= does not open over the project choice', () => {
-  const w = boot({ query: '?tab=overview&repo=widgetshop' });
+  const w = boot({ query: '?tab=belt3d&repo=widgetshop' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   other.control = { ...other.control, onboarded: null };
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
-  assert.ok(shown(w), 'on Overview, which shows no project choice, widgetshop\'s setup opens');
-  key(w, act(box(w), 'onboard-next') || w.document.activeElement, '4');
+  assert.ok(shown(w), 'on 3D View, which shows no project choice, widgetshop\'s setup opens');
+  key(w, act(box(w), 'onboard-next') || w.document.activeElement, '3');
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-act="pick-project"]'), (b) => b.dataset.project), ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
   assert.ok(!shown(w), 'no setup opens over the choice');
   pickProject(w, 'widgetshop');
   assert.ok(shown(w), 'picked, widgetshop\'s setup opens');
 });
 
-// Bug guarded: with every project shown, a save from the setup on Overview whose reply came after a switch to the
-// Rules tab (key 4) drew the tab again, and that draw opened the setup over the project choice.
+// Bug guarded: with every project shown, a save from the setup on a tab with no project choice whose reply came after
+// a switch to the Rules tab (key 3) drew the tab again, and that draw opened the setup over the project choice.
 test('Setup: a reply to a setup save after a switch to the project choice does not open the box over it', async () => {
-  const w = boot({ query: '?tab=overview&repo=widgetshop' });
+  const w = boot({ query: '?tab=belt3d&repo=widgetshop' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   other.control = { ...other.control, onboarded: null };
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
-  assert.ok(shown(w), 'on Overview, widgetshop\'s setup opens');
+  assert.ok(shown(w), 'on 3D View, widgetshop\'s setup opens');
   let answer;
   w.reply = new Promise((r) => { answer = r; });
   act(box(w), 'rule-P0').click();
-  key(w, w.document.activeElement, '4');
+  key(w, w.document.activeElement, '3');
   assert.ok(!shown(w), 'the switch to the project choice shuts the box');
   answer(record({ onboarded: null }));
   await settle();
@@ -377,7 +393,7 @@ test('Setup: a reply to a setup save after a switch to the project choice does n
 // Bug guarded: a switch to an onboarded project left the box of the one before open, its controls sending to the
 // project now shown.
 test('Setup: a switch to an onboarded project shuts the box of the one before', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });  // a tab that lists every project: no project choice under the box
   const d = snap();
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   other.control = { ...other.control, onboarded: { at: '2026-11-01T00:00:00Z', rules: ALL } };

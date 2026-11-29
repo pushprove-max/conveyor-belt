@@ -184,7 +184,7 @@ speedretry() {
 # card whose worktree line or split check's start line (stuckcard()) names its process (pid, start) counts, none of the
 # loop's own (given, one a line): one with neither is still starting. One whose process runs is never touched.
 # Each is blocked as a card that stops is (block()): its worktree's change, staged, unstaged and untracked, kept as a
-# patch. One stopped in its test run keeps what that run had passed, as a run cut short does (testlist.sh rerunlist()), beside the
+# patch. One stopped in its test run keeps what that run had passed, as a run cut short does (testlist.sh rerunlist()), and the commit it passed on (testlist.sh keptadd(), read with the run's own list), beside the
 # patch: its next card's run goes on from there (card()); so does a list an earlier run of it left. Then its issue is
 # given back as `retry` gives it, with no one asked, so it is picked again from its kept work, or from the start when
 # its worktree was gone too. One whose change could not be kept stays blocked, its worktree where it is, and so does a
@@ -192,7 +192,7 @@ speedretry() {
 GONE='its process was gone: the machine or the loop stopped'
 # The worktree of a card whose process is gone, made ready for block() to keep (revive(), and run() for a card of its
 # own). Stopped in its batch's tests (batch(), rebatch()): its worktree holds the batch's changes, not its own; its own
-# goes back first, on the commit it was on; the batch run's .rerun (batchlist()) goes, and its .testlog (tests()) gets
+# goes back first, on the commit it was on; the batch run's .rerun (batchlist()) and .keptat (testlist.sh keptadd()) go, and its .testlog (tests()) gets
 # a folder batch, or .lent stays where that cannot be made: block() keeps the log, and a later caller puts the change
 # back again, never keeping its passes as the card's own. It fails, saying so, when its change cannot be put back: the card is left open, as block() would keep the batch's changes as its work.
 # `retry` (endcard()) and the loop (turnended(), revive()) can end the same card at once: it holds the card's block lock (<cards>/<card>.block, block()) from its look at the worktree to its end, so no block() reads the worktree between one caller's reset and apply, sees no change, and removes the worktree and the .bpatch.
@@ -200,9 +200,10 @@ gonewt() { # <card> <worktree> <its last step>
   local c=$1 wt=$2 f bl rc=0
   { exec {bl}>>"$CARDS/$c.block" && flock "$bl"; } 2>/dev/null || { [ -z "${bl:-}" ] || exec {bl}>&-; bl=''; }
   if [ -s "$wt.lent" ] && [ -d "$wt" ]; then
-    git -C "$wt" reset -q --hard "$(<"$wt.lent")" 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null && rm -f "$wt.rerun" && { [ -d "$wt.testlog" ] && ! mkdir -p "$wt.testlog/batch" 2>/dev/null || rm -f "$wt.lent"; } || {
+    git -C "$wt" reset -q --hard "$(<"$wt.lent")" 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null && rm -f "$wt.rerun" "$wt.keptat" && { [ -d "$wt.testlog" ] && ! mkdir -p "$wt.testlog/batch" 2>/dev/null || rm -f "$wt.lent"; } || {
       echo "conveyor: card $c had an open record and its process was gone mid-batch, and its change could not be put back in its worktree; it is left open: its change is the patch $wt.bpatch on commit $(<"$wt.lent")"; rc=1; }
   elif [ "$3" = test ] && [ -d "$wt" ] && [ -d "$wt.testlog" ] && [ ! -d "$wt.testlog/batch" ] && f=$(testfails "$wt.test" 137); then
+    keptadd "$wt" 137 "$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)"
     rerunlist "$wt" "$(git -C "$wt" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)" "$f" \
       "$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" "$(git -C "$wt" write-tree 2>/dev/null)" || rc=$?
   fi; [ -z "$bl" ] || exec {bl}>&-; return $rc
@@ -623,7 +624,7 @@ seatissues() { # <control record> <open issues, a json list>
   jq -r --slurpfile i <(printf '%s' "$2") '$i[0] as $i | .cards // {} | keys[] | select(tonumber | IN($i[].number))' <<<"$1" 2>/dev/null
 }
 turnask() {
-  healsexpire; [ "$now" != running ] || healssweep # an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
+  healsexpire; [ "$now" != running ] || healssweep # an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
@@ -690,9 +691,9 @@ turnpick() {
   # With the cap reached, a main-red fix card takes the one slot beyond it: red's commit's, else a Tests page card of redtc (pick.sh redtests()); no queued issue does.
   [ -n "$picked" ] || [ "$asking" != 1 ] || [ -z "$red${redtc:-}" ] \
     || { picked=$(BEYOND='main is red' REDONLY=$red REDFILES=${redtc:-} lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
-  # Below the cap, the issue it would take is first read beside the cards on the belt (overlap(), outside the lock); the pick takes nothing when the release limit (OVLREL) or the lanes of $ctl (LANESEEN) it judged under changed since.
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || { LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl"; issues=$OVL; }
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || exit 1; picked=''; }
+  # Below the cap, the issues the free slots would take are first read beside the cards on the belt and each other (overlap(), outside the lock), once a turn (OVLTURN, turnpicks(), lib/pick.sh): later picks of the turn reuse its open issues, OVLREL and OVLN. A pick takes nothing when the release limit (OVLREL) or the lanes of $ctl (LANESEEN) it judged under changed since, nor once the turn has started as many as it judged with no dependency added (OVLN).
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" = 'done' ] || { LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl" "$((cap - building))"; issues=$OVL; [ -z "${OVLTURN+x}" ] || OVLTURN='done'; }
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "${OVLN:-1}" -le 0 ] || { picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") lockedfor pick fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || exit 1; picked=''; }; [ -z "$picked" ] || [ "$picked" = wait ] || [ "$picked" = stale ] || [ -z "${OVLN:-}" ] || OVLN=$((OVLN - 1)); }
   [ -n "$picked" ] || [ -z "$urgent" ] || [ -z "$lh" ] || [ "$lh" = - ] || { picked=$(ONLY=$urgent lockedfor pick fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   [ "$picked" != stale ] || return 2 # the next turn says so and stops picking
   [ "$picked" != wait ] || { waits=1; picked=''; }

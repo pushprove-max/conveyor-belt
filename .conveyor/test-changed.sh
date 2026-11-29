@@ -6,7 +6,8 @@
 # longest source name its name starts with: a change to <stem> does not select it when another source file beside it
 # or beside its __tests__ folder, or a name in NAMED, is named <stem>-<part>… and the test's name starts with that
 # (issue 463). And the test files .conveyor/test-links.json links to a changed file (issue 598: LINKS, below). And the
-# Board test files that import a changed module beside them, or draw a changed panel (issue 544: boardtests, below).
+# Board test files that import a changed module beside them, or draw a changed panel (issue 544: boardtests, below),
+# and those that load a module under the folder of a changed package.json (pkgtests, below).
 # Exit 1 if any fails or none ran for a changed source file that has tests.
 # The engine: each engine source file is in one area of .conveyor/engine-areas.json, which names the case files
 # (conveyor/tests/) that cover it ("all": every one). In a build or fix session an engine change runs only the cases of
@@ -22,8 +23,9 @@
 # a Board file under .claude/dashboard/ (issues 512, 513: textonly) runs neither its area nor the tests named after it:
 # only the tests that hold a text it changed, the tests of each source file that holds an old text, and its parse check.
 # Ahead of every rule here, a change to the comment and blank lines alone of a shell, Python, YAML, JS, TS, CSS or HTML
-# file (issue 640: commentonly) selects no test, not even itself when it is a test file (one that passed before stays
-# passed), only a shell file's parse check; the run prints `comment-only change: <file>, no tests selected` for each.
+# file (issue 640: commentonly) selects only its linked tests (.conveyor/test-links.json), not even itself when it is a
+# test file (one that passed before stays passed), and a shell file's parse check; the run prints `comment-only change:
+# <file>, no tests selected` for each, or `<file>, its linked tests alone` for one with a link.
 # A shell file's `# timeout: <seconds>` line is its time limit, not a comment, here and in a case file's shared part.
 # A changed case file whose shared part (its lines outside its t_<case> functions) is the same but for comments and
 # blanks runs only its changed and added cases (issue 513: casesof); else it runs whole.
@@ -148,10 +150,13 @@ TCASES=${CONVEYOR_TEST_CASES:-}; unset CONVEYOR_TEST_CASES
 # none of them: issue 1829); unset, as the list is.
 NOCASE=${CONVEYOR_TEST_NOCASE:-}; unset CONVEYOR_TEST_NOCASE
 # The file the loop names for the test files this script adds for the change that no map, link or pass gives the loop
-# (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page; issue 1829), a line
+# (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page, issue 1829, and those callersof gives), a line
 # `<file>` for a file to run whole or `<file><TAB><case>` for each case of it to run. The loop lists them
 # (conveyor/lib/testlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
 ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
+# The file the list mode makes when the coverage map chose its cases (cnarrow, below; CONVEYOR_TEST_NARROWED): the loop
+# then runs each file the list names past its cap (conveyor/lib/testlist.sh selfirst()); unset, as the list is.
+NARROWED=${CONVEYOR_TEST_NARROWED:-}; unset CONVEYOR_TEST_NARROWED
 # onecases <engine case file> <chosen cases, words> [narrow]: the cases of that file a run of it alone runs, one a line:
 # the chosen ones it holds, else all its cases (with narrow, none: cnarrow, below), and of those the cases the loop
 # names of it (TCASES) when it names any. Fails when the file holds no case.
@@ -473,13 +478,16 @@ declare -A npart=() tparts=() twhole=()
 # covpick: each changed file whose tests the coverage map picked with no stale row (covof); COVCASES: the engine cases
 # the map holds as units, one a line (mapcases).
 declare -A larea=() covpick=() CALLERIN=()
+# CALLHIT: each case file callers or areaof gives, though area held it already; callersof empties it and reads it.
+declare -A CALLHIT=()
 PICKALL=; DOCALSO=
 COVCASES=
 oparts=
 COVTESTS=
 # COVSEL: set when the coverage map chose the tests of a changed file (covof, in pick), for cnarrow (below). COVSTALE:
-# set when a changed function of the file pick reads has a stale row (covof), for callersof in pick.
-COVSEL=; COVSTALE=
+# set when a changed function of the file pick reads has a stale row (covof), for callersof in pick. AREAWHOLE: set
+# when the selection holds an engine file's whole area (areaof, or a change to the map's areas), for cnarrow (below).
+COVSEL=; COVSTALE=; AREAWHOLE=
 # CFN: the changed functions of the file pick reads (covof, callersof); RULES: which rule picked each one's tests
 # (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covlines), COVBRANCH of
 # each of those picked by the code a changed condition line guards.
@@ -547,6 +555,27 @@ hooklibtests() {
   { grep -lF -- "$b" .claude/hooks/__tests__/*.test.* 2>/dev/null
     for h in $(grep -lF -- "$b" .claude/hooks/*.sh 2>/dev/null); do grep -lF -- "/${h##*/}" .claude/hooks/__tests__/*.test.* 2>/dev/null; done
   } | LC_ALL=C sort | uniq -c | LC_ALL=C sort -k1,1nr -k2,2 | awk '{ print $2 }'
+}
+# pkgtests <package.json>: the Board test files (.claude/scripts/__tests__/) a change to a package.json reaches: each
+# one with a line that loads through node's loader (import, `from`, require) a .js file of the name of one under the
+# package.json's folder. Node reads the nearest package.json above a .js file to know how to load it (its "type"), so
+# adding, changing or deleting one can make such a module fail to load; a page script read into jsdom is not loaded
+# that way. Bug: a change that added .claude/dashboard/package.json with {"type":"commonjs"} selected no test, so the
+# failed import of belt3d-scene.js in dashboard-view.belt3d-scene.test.mjs went unseen: no map or link names the file,
+# and a pass on record from before the engine kept what a test looked for (`TESTRUN reads`) names no package.json.
+pkgtests() {
+  local p=${1%package.json} t n
+  local -A js=()
+  local -a tests=()
+  while IFS= read -r t; do js[${t##*/}]=1; done < <(git ls-files -co --exclude-standard -- "${p:-.}" | grep -E '[.]js$')
+  [ ${#js[@]} != 0 ] || return 0
+  mapfile -t tests < <(git ls-files -co --exclude-standard .claude/scripts/__tests__ | grep -E '[.]test[.](mjs|js|ts|tsx)$')
+  for t in "${tests[@]}"; do
+    [ -f "$t" ] || continue
+    while IFS= read -r n; do
+      [ -z "${js[${n##*/}]:-}" ] || { echo "$t"; break; }
+    done < <(grep -E "import[(]|from +['\"]|require[(]" -- "$t" | grep -oE "['\"][^'\"]*[.]js['\"]" | tr -d "'\"")
+  done
 }
 boardtests() {
   local f=$1 d=.claude/scripts/__tests__ b re e='([^A-Za-z0-9_]|$)'
@@ -952,8 +981,8 @@ lang == "html" && blk("<!--", "-->") { if (keep) print "\001"; next }
   else if (lang == "py") { if (gsub(/"""/, "", x) % 2) q = "\"\"\""; else if (gsub(/\047\047\047/, "", x) % 2) q = "\047\047\047" }
   else if (lang == "js" && gsub(/`/, "", x) % 2) q = "`" }'
 # commentonly <file> (issue 640): when the change of <file> (TXFROM to TXTO, as textonly reads it) adds, removes or
-# edits its comment and blank lines alone (CODE the same both sides): it selects no test, only a shell file's parse
-# check (bash -n), and the run says so (conly). It fails, and pick goes on as for any change, for another file type
+# edits its comment and blank lines alone (CODE the same both sides): it selects its linked tests alone (pick), and a
+# shell file's parse check (bash -n), and the run says so (conly). It fails, and pick goes on as for any change, for another file type
 # (Markdown, JSON and the rest), a file new or gone, or one whose content is the same (a change of its mode alone).
 declare -A conly=()
 commentonly() {
@@ -1045,23 +1074,25 @@ casesof() {
     < <(LC_ALL=C comm -13 <(grep '^K' <<<"$a" | LC_ALL=C sort) <(grep '^K' <<<"$b" | LC_ALL=C sort) | cut -f2)
 }
 # areaof <engine file>: its area's case files into area, or all when its tests are "all" (and the area's name into
-# allby: why the runner runs).
+# allby: why the runner runs), and into CALLHIT.
 areaof() {
   local a t
-  while IFS=$'\t' read -r a t; do if [ "$t" = all ]; then all=1; allby[$a]=1; else area[conveyor/tests/$t]=1; fi; done \
+  AREAWHOLE=1
+  while IFS=$'\t' read -r a t; do
+    if [ "$t" = all ]; then all=1; allby[$a]=1; else area[conveyor/tests/$t]=1; CALLHIT[conveyor/tests/$t]=1; fi; done \
     < <(jq -r --arg f "$1" '.areas | to_entries[] | select(.value.files | index($f)) | .key as $k | .value.tests
       | if . == "all" then [$k, "all"] else .[] | [$k, .] end | @tsv' <<<"$AMAP")
 }
 # callers <ERE> <file> (issue 514): the engine test of each file of the map and case file under conveyor/tests/, but
 # <file>, with a line that matches <ERE> and is no comment line: a case file into area, any other file's area
-# (areaof: so conveyor/tests/lib.sh, which every case runs through, runs the whole engine test).
+# (areaof: so conveyor/tests/lib.sh, which every case runs through, runs the whole engine test); each also into CALLHIT.
 callers() {
   local t
   local -a files
   mapfile -t files < <({ jq -r '.areas[].files[]' <<<"$AMAP"; git ls-files -co --exclude-standard 'conveyor/tests/*.test.sh'; } \
     | LC_ALL=C sort -u | while read -r t; do [ "$t" = "$2" ] || [ ! -f "$t" ] || echo "$t"; done)
   [ ${#files[@]} -gt 0 ] || return 0
-  while read -r t; do case $t in conveyor/tests/*.test.sh) area[$t]=1 ;; *) areaof "$t" ;; esac; done \
+  while read -r t; do case $t in conveyor/tests/*.test.sh) area[$t]=1; CALLHIT[$t]=1 ;; *) areaof "$t" ;; esac; done \
     < <(awk -v p="$1" '!/^[ \t]*#/ && $0 ~ p { print FILENAME; nextfile }' "${files[@]}" < /dev/null)
 }
 # callersof <file> (issue 1775): when the change of an engine shell file (a .sh file of the map under conveyor/, not
@@ -1142,9 +1173,15 @@ callersof() {
   [ ${#who[@]} = 0 ] || w+="|$(IFS='|'; echo "${!who[*]}")"
   mapfile -t files < <(git ls-files -co --exclude-standard 'conveyor/tests/*.test.sh' '.claude/scripts/__tests__/*' \
     '.claude/hooks/__tests__/*' | grep -E '[.]test[.][a-z]+$' | while read -r t; do [ ! -f "$t" ] || echo "$t"; done)
-  [ ${#files[@]} = 0 ] || while read -r t; do case $t in conveyor/tests/*) area[$t]=1 ;; *) run[$t]=1 ;; esac; done \
+  # Each test file it gives goes into DOCALSO too, which the list mode hands the loop (CONVEYOR_TEST_ALSO): the loop
+  # takes a file of the selection into a card's list only when the list holds it already, its area or a link (bug: a
+  # change to slot_take() of lib/slots.sh did not run machinehold.test.sh, which calls it).
+  [ ${#files[@]} = 0 ] || while read -r t; do case $t in conveyor/tests/*) area[$t]=1 ;; *) run[$t]=1 ;; esac; DOCALSO+=$t$'\n'; done \
     < <(awk -v p="(^|[^A-Za-z0-9_])($w)([^A-Za-z0-9_]|\$)" '!/^[ \t]*(#|\/\/)/ && $0 ~ p { print FILENAME; nextfile }' "${files[@]}" < /dev/null)
-  [ ${#cmds[@]} = 0 ] || cmdtests "${cmds[@]}"
+  # The case files cmdtests gives (CALLHIT), each one though an earlier pick put it in area already (bug: a change to
+  # relsources() and to a line of release-prep.sh outside its functions handed the loop none of the release cases).
+  [ ${#cmds[@]} = 0 ] || { CALLHIT=(); cmdtests "${cmds[@]}"
+    for t in "${!CALLHIT[@]}"; do DOCALSO+=$t$'\n'; done; }
   parse[$f]=1
 }
 # TABLE, an awk program, reads conveyor/conveyor.sh as its command table and the rest: a `K<TAB><command><TAB><line>`
@@ -1598,20 +1635,35 @@ mapcases() {
   [ -n "$COVCASES" ] && [ -f "$1" ] \
     && [ -z "$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s\n' "$COVCASES"))" ]
 }
+# addedsrc <file>: whether spdx.test.sh is here and the file is a source file the change adds (none at HEAD), of the
+# kinds spdx.test.sh checks; pick() then selects spdx.test.sh and puts it in DOCALSO, which the list mode hands the
+# loop (CONVEYOR_TEST_ALSO), as no map or link gives it the loop. Bug: only a traced pass of it named the folders as
+# inputs; a full-suite run traces nothing, so with no such pass no map, link or name selected it, and a new
+# hooks/new.sh with no SPDX line ran no test that fails on it.
+addedsrc() {
+  [ -f spdx.test.sh ] && [ -f "$1" ] && ! git cat-file -e "HEAD:$1" 2>/dev/null || return 1
+  case $1 in
+    .claude/dashboard/vendor/*) return 1 ;;
+    *.sh | *.py | *.js | *.mjs | *.cjs | *.ts | *.tsx | *.css | *.html | .github/*.yml | .github/*.yaml) return 0 ;;
+    *) [[ ${1##*/} != *.* ]] && [ "$(head -c 2 "$1")" = '#!' ] ;;
+  esac
+}
 # The tests of the changed files <file>...: into run (test files), area (engine case files) and all (the whole engine
 # test), then (but in textonly's pick) pick's cases (the engine runner's cases, none for all of them) and run[the runner].
 pick() {
-local f t s named stem dir cov cal cpart helpers of nmap
+local f t s named stem dir cov cal cfn cpart helpers of nmap co
 # PICKING: the files this pick reads, one a line, for callersof (not in textonly's pick, NOTEXT: its files are not changed).
 # A pick of one file of a change (freshen) reads the files of the whole change (PICKALL), so that it selects what the
 # pick of the whole change selects for the file.
 [ -n "$NOTEXT" ] || { npart=(); PICKING=${PICKALL:-$(printf '%s\n' "$@")}; }
 for f; do
-  # A change to its comment and blank lines alone: no test, its linked ones and itself, a test file, too (commentonly).
-  [ -n "$NOTEXT" ] || ! commentonly "$f" || continue
+  # A change to its comment and blank lines alone (co): its linked tests alone, not itself, a test file, too
+  # (commentonly). A link can name a test that reads the file's comments (dashboard-local.test.sh's retired-word scan).
+  # Bug: the file was skipped before its links were read, so a retired word added in a comment landed unscanned.
+  co=; [ -n "$NOTEXT" ] || ! commentonly "$f" || co=1
   # A case file: its changed and added cases alone when its shared part is the same (casesof, cpart), else all of them.
-  # Then helpers: the functions its shared part defines, one a line.
-  cpart=; helpers=; case $f in conveyor/tests/*.test.sh) [ ! -f "$f" ] || ! casesof "$f" || { cpart=1
+  # Then helpers: the functions its shared part defines, one a line (co: its comments alone changed, so its cases too).
+  cpart=; helpers=; case $f in conveyor/tests/*.test.sh) [ ! -f "$f" ] || { [ -z "$co" ] && ! casesof "$f"; } || { cpart=1
     helpers=$(awk "$CASES" "$f" | sed -n 's/^S\t\([A-Za-z_][A-Za-z0-9_]*\)() *{.*/\1/p'); } ;; esac
   # Its linked test files (LINKS), whatever else it selects; not in textonly's pick (NOTEXT): its files are not changed.
   # When its cases alone run (cpart), not a link to a case file that names one of its helpers: that link is for a change
@@ -1625,8 +1677,14 @@ for f; do
     case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
+  [ -n "$NOTEXT" ] || ! addedsrc "$f" || { run[spdx.test.sh]=1; DOCALSO+=spdx.test.sh$'\n'; }
+  [ -z "$co" ] || continue
   # A page: the tests that name its path (doctests), whatever else selects.
   [ -n "$NOTEXT" ] || case $f in *.md) doctests "$f" ;; esac
+  # A package.json, added, changed or deleted: the Board tests that load a module under its folder (pkgtests), whatever
+  # else selects, handed to the loop too (DOCALSO): no map or link gives them.
+  [ -n "$NOTEXT" ] || case $f in package.json|*/package.json)
+    while read -r t; do [ -z "$t" ] || { run[$t]=1; DOCALSO+=$t$'\n'; }; done < <(pkgtests "$f") ;; esac
   if [ "$f" = "$MAP" ]; then
     # The map's own tests (MAPTESTS), and the case files whose naming changed: each one an area lists now that it did
     # not list at HEAD, and each one of an area whose files changed (in the map now, else at HEAD). "all", or a map either side
@@ -1640,7 +1698,8 @@ for f; do
         | (($n.areas[$k].tests | arrays) - ($o.areas[$k].tests | arrays // []))[],
           (select($o.areas[$k].files != $n.areas[$k].files)
             | ($n.areas[$k] // $o.areas[$k]).tests | if . == "all" then "all\t\($k)" else .[] end)' 2>/dev/null); then
-      while read -r t; do [ -z "$t" ] || if [[ $t == all$'\t'* ]]; then all=1; allby[${t#all$'\t'}]=1; else area[conveyor/tests/$t]=1; fi; done <<<"$named"
+      # A case file of an area: all its cases, as areaof gives them (AREAWHOLE, for cnarrow below).
+      while read -r t; do [ -z "$t" ] || if [[ $t == all$'\t'* ]]; then all=1; allby[${t#all$'\t'}]=1; else area[conveyor/tests/$t]=1; AREAWHOLE=1; fi; done <<<"$named"
     else
       all=1
     fi
@@ -1667,9 +1726,9 @@ for f; do
   # A change to functions alone that the coverage map holds: the cases it lists (issue 527), and of the tests below,
   # those the map names nowhere (a test the trace did not run); not its area.
   cov=; COVSTALE=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; [ -n "$COVSTALE" ] || covpick[$f]=1; }
-  # Else, or with a stale row (COVSTALE, issue 1822), a change to functions alone of an engine shell file: the tests that
-  # name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
-  cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1
+  # Else, or with a stale row (COVSTALE, issue 1822), a change to functions alone of an engine shell file: the tests that name them or their
+  # callers, and the tests named after the file or listed for it; not its area (issue 1775). A failed callersof puts covof's CFN back (callersof clears it, also for a path it refuses: a Board or hook file).
+  cfn=$CFN; cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1; [ -n "$cal" ] || CFN=$cfn
   [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+${cov:++}callersof}"
   # A change to commands of conveyor.sh alone: the tests that run them (issue 514). A change to the control record's
   # defaults: the tests of the code that reads the keys it changed (issue 530).
@@ -1739,7 +1798,12 @@ casefiles() { [ -n "${1// /}" ] && grep -lE "^t_($(tr ' ' '\n' <<<"$1" | grep . 
 # selection again, 26 s of clock for a file that then ran no case, and a step has a run for each file.
 selmake() {
   pick "${changed[@]}"
-  for f in "${!conly[@]}"; do echo "comment-only change: $f, no tests selected"; done | LC_ALL=C sort
+  local k l
+  for f in "${!conly[@]}"; do
+    l=; for k in "${!linked[@]}"; do [ "${k#*$'\t'}" != "$f" ] || { l=1; break; }; done
+    if [ -n "$l" ]; then echo "comment-only change: $f, its linked tests alone"
+    else echo "comment-only change: $f, no tests selected"; fi
+  done | LC_ALL=C sort
   covrules
 }
 # selsnap: each variable as bash declares it, a line of one \001 character after each; not bash's own, which change by
@@ -1779,8 +1843,12 @@ else selmake; fi
 # of it (TCASES), and with none of them it runs no case. Else a change to one function ran every case of each case file
 # of the file's area, as the engine lists those (bug: the map's selection never narrowed a card's run). Before its cap
 # of linked files, the engine puts the files this list mode selects of them first (conveyor/lib/testlist.sh selfirst()).
+# Nor when the selection holds an engine file's whole area (AREAWHOLE: areaof, or a map change to an area): the list then leaves out no linked file, so the
+# engine's cap keeps its count of them. Bug: a change to one function of busy.sh beside a change of bugproof.sh that is
+# not its functions alone left out a busy test file that held no chosen case, and the engine, which reads a linked file
+# left out as a narrowed list, ran each of the 88 case files of bugproof.sh's area past its cap.
 # BYLIST: the other files the loop's list brings that the selection above did not choose, which the list names last.
-cnarrow=; [ -z "$COVSEL" ] || { [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -z "$cases" ]; } || cnarrow=1
+cnarrow=; [ -z "$COVSEL" ] || [ -n "$AREAWHOLE" ] || { [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -z "$cases" ]; } || cnarrow=1
 declare -A BYLIST=()
 while IFS= read -r t; do
   case $t in
@@ -1990,10 +2058,8 @@ done
 # conveyor/commands/release-prep.sh): with CONVEYOR_TEST_LIST, it writes the test files it selected to that file, one
 # a line, and runs none: each file it selected whole or in parts (a whole-only one too), and of the engine's runner the
 # case files that hold its chosen cases, or with none chosen the runner and every case file. The files of RANKED still
-# selected come first, in its order, then by name those a link of a changed file names (linked), then by name the rest
-# the selection chose, then those only the loop's list brought (BYLIST): a card that runs only the first few runs those
-# (conveyor/lib/testlist.sh selfirst()). Bug: a link named a test for one file of a large area (testruns.test.sh for
-# conveyor/jq/check.jq), and the area's case files that sort before it filled the card's few, so it never ran.
+# selected come first, in its order, then by name the rest the selection chose, then those only the loop's list brought
+# (BYLIST): a card that runs only the first few runs those (conveyor/lib/testlist.sh selfirst()).
 if [ -n "${CONVEYOR_TEST_LIST:-}" ]; then
   lsel=$(for t in "${!run[@]}"; do
       if [ "$t" != conveyor/conveyor.test.sh ]; then echo "$t"
@@ -2001,10 +2067,11 @@ if [ -n "${CONVEYOR_TEST_LIST:-}" ]; then
       else grep -lE "^t_($(tr ' ' '\n' <<<"$cases" | grep . | paste -sd'|' -))\(\) \{" conveyor/tests/*.test.sh; fi
     done | LC_ALL=C sort -u) || exit 1
   { while IFS= read -r t; do [ -z "$t" ] || [ -z "${run[$t]:-}" ] || echo "$t"; done <<<"$RANKED"
-    for k in "${!linked[@]}"; do echo "${k%%$'\t'*}"; done | LC_ALL=C sort -u | grep -xF -f <(printf '%s\n' "$lsel")
     while IFS= read -r t; do [ -z "$t" ] || [ -n "${BYLIST[$t]:-}" ] || echo "$t"; done <<<"$lsel"
     while IFS= read -r t; do [ -z "$t" ] || [ -z "${BYLIST[$t]:-}" ] || echo "$t"; done <<<"$lsel"
   } | awk '!seen[$0]++' > "$CONVEYOR_TEST_LIST" || exit 1
+  # The list is the coverage map's choice, not a whole area, though it keeps every file the loop gave (NARROWED, above).
+  [ -z "$NARROWED" ] || [ -z "$cnarrow" ] || : > "$NARROWED" || exit 1
   # Of the files the loop gave (CONVEYOR_TEST_FILELIST) that the list keeps something of (a `pass`, `ok` or `off` line, no `fail`
   # line: as conveyor/lib/testlist.sh runfiles() reads it) and does not name, the loop starts none: the cases a run of each alone
   # would count as kept (below) are logged here, once.
@@ -2298,8 +2365,9 @@ else TRACE=(); fi
 # only the tracked paths (lists(): its options -z, -c, --cached, --full-name, --error-unmatch and --exclude-standard,
 # and paths) reads the list of tracked files alone: its inputs name every folder that holds a tracked file, so a file
 # added or deleted anywhere changes them, and the engine runs the test for it. Bug: spdx.test.sh lists the tracked
-# files so and named no inputs, and no map, link or name selects it for a new file, so a new hooks/new.sh with no SPDX
-# line ran no test that fails on it. A trace that read a path here that is not tracked and was there (a dependency
+# files so and named no inputs, so a new hooks/new.sh with no SPDX line ran no test that fails on it after a traced
+# pass (pick() also selects it for a source file the change adds, and hands it the loop, so it runs with no traced
+# pass too). A trace that read a path here that is not tracked and was there (a dependency
 # folder linked from main, such as node_modules, or a file a test left) gives the same list as a `TESTRUN reads` line:
 # no input names that path's content, so the engine keeps no pass on it (a pass kept could stand after a file in it
 # changed or was deleted), but it still picks the file for a change to one of its inputs (conveyor/lib/testcache.sh

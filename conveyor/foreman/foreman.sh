@@ -39,8 +39,8 @@
 #   yes each record's pack turns on, asked of the record: `conveyor.sh auto standing`), then its saved state: the DONE items of state.md archived
 #   (archive.py), a warning line when the project runs an old engine here (`conveyor.sh take stale`), a live summary
 #   built fresh (never saved), then state.md, cut to its cap. The output is JSON: that text as additionalContext, and
-#   sessionTitle "<project> - foreman", the Foreman session's name (the first project mine names). Any other session
-#   in the project's fast lane gets one line: how to send the Foreman a message (fastlane).
+#   sessionTitle "<project> - foreman", the Foreman session's name (the first project mine names). A fast lane session
+#   gets how to send the Foreman a message, and where its code is except after a compaction (fastlane).
 # start --rules-apart: the start without rules.md (see rules); the plugin's hook passes it. An engine from before the
 #   rules hook ignores it and puts rules.md before the rest when the whole fits, or a Read line in its place when it does
 #   not; a start without it here puts rules.md after the rest, cut to what the limit leaves.
@@ -63,7 +63,7 @@
 #   command holding `issue create` or `issue new`: gh's, or the engine's gh-write) starts held, so nothing it files is
 #   built before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. A fix
 #   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused first (no_cause); an
-#   issue with a `## What to build` section and no `## Design` section is refused next (no_design), and after that an issue filed by `issue create` (or `new`), `ask <project> testissue`, `conveyor.sh testissue` or another filing command that carries a body or posts fields to an issues list, with no line `Benefit: <text>` or `Guards: <text>` (no_benefit).
+#   issue with a `## What to build` section and no `## Design` section is refused next (no_design), and after that an issue filed by `issue create` (or `new`), `ask <project> testissue`, `conveyor.sh testissue` or another filing command that carries a body or posts fields to an issues list, with no line `Benefit: <text>` or `Guards: <text>` (no_benefit), and last such an issue with no `## Done when` section that holds a `- <text>` bullet (no_donewhen).
 #   filing, before the command runs, marks every record (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to start them held
 #   (another project's too, as the command may file there) (conveyor.sh control start held), so an issue is held from its first sight, however long the command runs on;
 #   when a record cannot be set, or the command is to run in the background, the command is refused. filed holds every
@@ -278,13 +278,13 @@ start_() {
 # lane's push refusal in its own config (lib/lane.sh laneseal), once it printed the line that tells the session how to
 # send the Foreman a message (`conveyor.sh lane fast tell`, tell.sh). Bug (issue 1641): the lane had no way to.
 # The command runs through the plugin's shim, which finds the project's engine at each call: this install's path could
-# be pruned (lib/install.sh prune) while the session is open.
+# be pruned (lib/install.sh prune) while the session is open. The lane's line on where its code is: lanes/follow.sh.
 fastlane() {
-  local d c
-  d=$(jq -r '.cwd // empty | strings' <<<"$IN" 2>/dev/null)
+  local c at='' d; d=$(jq -r '.cwd // empty | strings' <<<"$IN" 2>/dev/null)
   [ "$(git -C "${d:-.}" config --worktree --get protocol.allow 2>/dev/null)" = never ] || return 1
+  [ "$(jq -r '.source // empty | strings' <<<"$IN" 2>/dev/null)" = compact ] || { . "$FHERE/../lanes/follow.sh" && at=$(fastfollow "$(git -C "${d:-.}" rev-parse --show-toplevel)"); }
   printf -v c '%q/shim.sh conveyor/conveyor.sh lane fast tell' "${CLAUDE_PLUGIN_ROOT:-$(cd "$FHERE/../.." && pwd -P)}"
-  jq -cn --arg c "# Fast lane: send a message to the project's $NAME (a finding, a question, a card to file or watch) with $c '<message>'. It reaches the $NAME in its next wake, named as the fast lane's." \
+  jq -cn --arg c "# Fast lane: send a message to the project's $NAME (a finding, a question, a card to file or watch) with $c '<message>'. It reaches the $NAME in its next wake, named as the fast lane's.${at:+$'\n'$at}" \
     '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
 }
 # inmain: 0 when this runs in a project's main checkout (one with a pack, .conveyor/project.json), never a worktree
@@ -622,7 +622,7 @@ context_state() {
 # The program is files.jq, which the plugin's hook lines (filing-hook.sh) read too, so a command that files no issue
 # ends there, before the shim looks for the engine.
 files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
-# filing_read, no_cause, no_design and no_benefit, and their refusals NO_CAUSE, NO_DESIGN and benefit_refusal: filing-cause.sh.
+# filing_read, no_cause, no_design, no_benefit and no_donewhen, and their refusals NO_CAUSE, NO_DESIGN, benefit_refusal and donewhen_refusal: filing-cause.sh (no_donewhen and donewhen_refusal in filing-donewhen.sh, which it sources).
 . "$FHERE/filing-cause.sh" || exit 1
 # Every Foreman of the host file, and every lane's filer, files against the same records, so what filing set held is
 # kept in one list for all ($SF/held, beside the host file), and each filing in flight adds a line to $SF/in (the
@@ -635,7 +635,7 @@ filing() {
   in=$IN
   if foreman "$SID" && filing_read "$in"; then
     if no_cause; then deny "$(cause_refusal)"; return 0; fi
-    if no_design; then deny "$NO_DESIGN"; return 0; elif no_benefit; then deny "$(benefit_refusal)"; return 0; fi
+    if no_design; then deny "$NO_DESIGN"; return 0; elif no_benefit; then deny "$(benefit_refusal)"; return 0; elif no_donewhen; then deny "$(donewhen_refusal)"; return 0; fi
   fi
   files "$in" || return 0
   # A command run in the background has its filed hook as soon as it starts: the records would start new issues in

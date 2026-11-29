@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shell-text readers shared by bash-guardrails.sh and mac-test-refusal.sh: split_search_segments, seg_words,
-# load_words and shq. Sourced, never run; nothing here expands or runs the text it reads.
+# Shell-text readers shared by bash-guardrails.sh, machine-service-guard.sh and mac-test-refusal.sh:
+# split_search_segments, seg_words, load_words and shq. Sourced, never run; nothing here expands or runs the text it
+# reads.
 
 # Split a command line into segments at `;`, `&`, `|` and newlines, one per
 # line, each prefixed 1 when it reads a pipe, 2 when it is the `||` alternative
@@ -9,16 +10,18 @@
 # for segment boundaries (`rg 'a|b' src` is one segment). `$2 = \0` ends each
 # segment with NUL instead, for a reader that must keep a multi-line quote whole.
 split_search_segments() {
-  local TEXT=$1 SEG="" QUOTE="" CHAR NEXT PIPE=0 I END=${2:-\\n} OP="" # OP = the last char if it is an unescaped, unquoted < or >
+  local TEXT=$1 SEG="" QUOTE="" CHAR NEXT PIPE=0 I END=${2:-\\n} OP="" ANSI=0 # OP = the last char if it is an unescaped, unquoted < or >
   for ((I=0; I<${#TEXT}; I++)); do
     CHAR=${TEXT:I:1}; NEXT=${TEXT:I+1:1}
     # A backslash escapes the next character everywhere except inside single
     # quotes, so `"[^ \"]*|b"` stays one quoted span and its `|` is pattern
     # text, not a pipe. Without this the escaped quote closed the span early.
-    if [ "$CHAR" = '\' ] && [ "$QUOTE" != "'" ]; then SEG+=$CHAR$NEXT; I=$((I+1)); OP=""; continue; fi
-    if [ -n "$QUOTE" ]; then SEG+=$CHAR; [ "$CHAR" = "$QUOTE" ] && QUOTE=""; continue; fi
+    # In a `$'...'` quote (ANSI=1) a backslash escapes too: `$'\';'` is one span.
+    if [ "$CHAR" = '\' ] && { [ "$QUOTE" != "'" ] || [ "$ANSI" = 1 ]; }; then SEG+=$CHAR$NEXT; I=$((I+1)); OP=""; continue; fi
+    if [ -n "$QUOTE" ]; then SEG+=$CHAR; [ "$CHAR" = "$QUOTE" ] && QUOTE="" ANSI=0; continue; fi
     case "$CHAR" in
       "'"|'"') QUOTE=$CHAR; SEG+=$CHAR; OP="" ;;
+      '$') SEG+=$CHAR; OP=""; [ "$NEXT" = "'" ] && { QUOTE="'" ANSI=1; SEG+=$NEXT; I=$((I+1)); } ;;
       '|') [ "$OP" = '>' ] && { SEG+=$CHAR; OP=""; continue; } # `>|` is the clobber redirect
            printf "%s%s$END" "$PIPE" "$SEG"; SEG=""; PIPE=1
            if [ "$NEXT" = '|' ]; then PIPE=2; I=$((I+1)); elif [ "$NEXT" = '&' ]; then I=$((I+1)); fi ;;
@@ -39,6 +42,7 @@ split_search_segments() {
 # Deleting every quote and splitting on spaces turned `rg 'foo bar' src` into
 # a pattern plus a stray `bar` path. An unquoted `>` also ends a word unless an
 # fd number, `&`, `<` or `>` leads it: `foo>src/x` is `foo` plus a redirect.
+# An unquoted `$'...'` or `$"..."` loses its `$` as in bash, with the escapes of `$'...'` decoded.
 seg_words() {
   local TEXT=$1 W="" QUOTE="" HAVE=0 CHAR NEXT I
   for ((I=0; I<${#TEXT}; I++)); do
@@ -54,6 +58,17 @@ seg_words() {
     fi
     case "$CHAR" in
       "'"|'"') QUOTE=$CHAR; HAVE=1 ;;
+      # `$'...'` gives its text with backslash escapes decoded (`${RAW@E}` decodes, and runs nothing), and `$"..."`
+      # gives its text as `"..."` does: bash passes `$'restart'` and `$"restart"` as `restart`, never `$restart`.
+      '$') HAVE=1
+           if [ "$NEXT" = '"' ]; then continue; fi
+           if [ "$NEXT" != "'" ]; then W+=$CHAR; continue; fi
+           local RAW="" J
+           for ((J=I+2; J<${#TEXT}; J++)); do
+             CHAR=${TEXT:J:1}
+             if [ "$CHAR" = '\' ]; then RAW+=${TEXT:J:2}; J=$((J+1)); elif [ "$CHAR" = "'" ]; then break; else RAW+=$CHAR; fi
+           done
+           I=$J; W+=${RAW@E} ;;
       ' '|$'\t') [ "$HAVE" = 1 ] && printf '%s\n' "$W"; W=""; HAVE=0 ;;
       '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { printf '%s\n' "$W"; W=""; }; W+=$CHAR; HAVE=1 ;;
       *) W+=$CHAR; HAVE=1 ;;

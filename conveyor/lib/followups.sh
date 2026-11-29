@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-# The last review said NO-GO: each of its finding lines becomes its own issue, filed before the card lands; a line
-# the review repeats word for word is filed once. So does each finding the judge found real but not caused by the
-# card's change (an OUTSIDE answer, judged(): <worktree>.outside), after the review's, whatever the last verdict; its
-# body says so and gives the judge's reason, and each goes to <worktree>.outfiled as {finding, issue} (issue: the
-# number, or the card id of a follow-up card) for the filed line. Prints the new issue numbers as a JSON array.
+# The last review said NO-GO: its finding lines are filed as follow-up issues before the card lands; a line the review
+# repeats word for word is filed once. So is each finding the judge found real but not caused by the card's change
+# (an OUTSIDE answer, judged(): <worktree>.outside), after the review's, whatever the last verdict; its block of the
+# body gives the judge's reason (its Why line), and each goes to <worktree>.outfiled as {finding, issue} (issue: the
+# number, or the card id of a follow-up card) for the filed line. One follow-up holds every finding of a group, in its
+# ## Findings section (fufile(), lib/fufile.sh): those held for the owner, those released (rl), and the rest; a group of
+# more than FUMAX is filed as follow-ups of FUMAX, in the review's order. Prints the new issue numbers as a JSON array.
 # A finding its judge last sorted as self-heals, cleanup, already guarded or docs drift (HARMRULE, lib/review.sh) is
 # never filed: it goes to the self-heals list or the docs list (healsadd()), and a review whose findings all went there
 # files nothing and prints []. Each follow-up's body names the finding's kind and the judge's reason ("Kind:"); a finding with no kind is harm.
 # With the control record's rules.followupissues false (the Rules tab's Cards with no GitHub issue: Review follow-ups On)
-# each finding becomes a card with no GitHub issue instead (tcadd(), lib/testaction.sh), its body the issue's, naming its
+# each follow-up is a card with no GitHub issue instead (tcadd(), lib/testaction.sh), its body the issue's, naming its
 # parent, and a `Depends on:` line with the parent card's id, so it is picked only once the parent has landed. A card on a finding that names a pipeline file is held as the issue is (`control release <card id>`). None is
-# an issue, so the array is empty; each card's id and finding go to <worktree>.fucards, one a line, so unfile() can
-# take them back out of the record. When a filing fails it prints the reason instead, and withdraws (closes) the ones
+# an issue, so the array is empty. Each finding's card id, or #<issue>, and the finding go to <worktree>.fucards, one
+# a line, so unfile() can take them back out of the record. When a filing fails it prints the reason instead, and withdraws (closes) the ones
 # it had already filed: the card will not land, and an open follow-up would be built against a main that never got its parent's change.
 # A withdrawn follow-up is closed as "not planned", never "completed": nothing fixed its finding. The finding
 # goes to <worktree>.withdrawn, in the order filed (the review's finding lines, as followups() reads them), and from
@@ -61,6 +63,7 @@
 # and files none, whatever failed in the runs between; one whose issue GitHub says nothing of writes nothing, and
 # keeps the issue (and, as any failure not written, is tried again).
 . "$HERE/lib/standing.sh" || exit 1
+. "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
 MAIN_TEST_EVERY=3600 MAIN_ALONE=3
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() {
@@ -149,7 +152,7 @@ $(if [ -n "$pass" ]; then echo "Commits since the last pass (${pass:0:12}..${sha
     title=$(jq -r --arg s "${sha:0:12}" --arg short "$short" 'if $short != "" then "The whole test on main " + $short + " at " + $s else
       "The whole test fails on main" + (if . == [] then " at " + $s
       else ": " + (.[:3] | join(", ")) + (if length > 3 then " and \(length - 3) more" else "" end) end) end | .[0:200]' <<<"$cases")
-    n=$(printf '%s' "$body" | gh_write issue create --title "$title" --label "$TYPE" --label "$prio" ${a:+--label "$a"} --body-file - 2>&1 | grep -oE '/issues/[0-9]+' | tail -n 1); n=${n##*/}
+    n=$(printf '%s\n\n## Done when\n- %s' "$body" "$([ -z "$short" ] && [ "$cases" != '[]' ] && echo 'The cases named above pass on main, and a test covers their cause.' || echo 'The whole test on main passes and runs at least 90% of the cases of its last full run.')" | gh_write issue create --title "$title" --label "$TYPE" --label "$prio" ${a:+--label "$a"} --body-file - 2>&1 | grep -oE '/issues/[0-9]+' | tail -n 1); n=${n##*/} # its Done-when item: a short run, or one that named no case, asks for the whole run
     [ -n "$n" ] || { told=false; echo "conveyor: the whole test on main failed; its issue could not be filed" >&2; }
   else
     told=false; echo "conveyor: the whole test on main failed again; the state of #$n could not be read" >&2
@@ -168,6 +171,7 @@ fudepth() {
 }
 # shellcheck disable=SC2034 # read by card() (lib/card.sh)
 FUCAP="its issue is a follow-up at the depth cap of $MAX_DEPTH, so no deeper follow-up is filed" # the reason of a finding put on the self-heals list at the cap (capheals())
+FUMAX=8 # the most findings one follow-up holds (fufile()): a group of more is filed as cards of FUMAX, in the review's order
 FULOW="its issue is a follow-up, so a P2 or P3 harm finding of it goes on the self-heals list, not to a follow-up of its own" # the reason of such a finding (followups())
 leftovers() { { grep -Ev "$NOTFINDING" "$1" 2>/dev/null || [ $? = 1 ]; } | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++'; } # <review file>: its finding lines, each once; none (a GO) is no failure, a file not read is
 # <review file>: the findings followups() files, in its order: the review's finding lines (leftovers()), then the
@@ -272,24 +276,28 @@ privown() {
 # <text>: a follow-up's title, the text cut at 200 characters; a word the cut falls in is dropped, unless it is the title's only word, and a
 # code span the cut leaves open is closed with its own backticks, or dropped when nothing of it is left. Bugs: an example.com address cut at its
 # last letter read as another address, so the privacy check did not file the follow-up; a lone backtick showed as text on the Board (fill()).
-futitle() {
-  local t=${1:0:200} s o='' in='' re='^[^`]*(`+)(.*)$'; [ ${#1} -le 200 ] || [[ ${1:200:1} == [[:space:]] ]] || [[ $t != *[[:space:]]* ]] || t=${t%[[:space:]]*}
-  s=$t; while [ ${#1} -gt 200 ] && [[ $s =~ $re ]]; do s=${BASH_REMATCH[2]}; if [ -z "$o" ]; then o=${BASH_REMATCH[1]} in=$s; elif [ "${BASH_REMATCH[1]}" = "$o" ]; then o=''; fi; done
-  [ -z "$o" ] || { t=${t%"${t##*[![:space:]]}"}; if [[ $in == *[![:space:]]* ]]; then t+=$o; else t=${t%"$o"}; t=${t%"${t##*[![:space:]]}"}; fi; }; printf '%s' "$t"
+# The closing backticks fit inside the 200: a title they push past it is cut again, shorter by as much (the second argument, the cut). Bug:
+# tcput() and the snapshot cut the title at 200 characters and dropped a closing backtick added at character 201.
+futitle() { # <text> [<cut>]
+  local n=${2:-200} t s o='' in='' re='^[^`]*(`+)(.*)$'; t=${1:0:n}; [ ${#1} -le "$n" ] || [[ ${1:n:1} == [[:space:]] ]] || [[ $t != *[[:space:]]* ]] || t=${t%[[:space:]]*}
+  s=$t; while [ ${#1} -gt "$n" ] && [[ $s =~ $re ]]; do s=${BASH_REMATCH[2]}; if [ -z "$o" ]; then o=${BASH_REMATCH[1]} in=$s; elif [ "${BASH_REMATCH[1]}" = "$o" ]; then o=''; fi; done
+  [ -z "$o" ] || { t=${t%"${t##*[![:space:]]}"}; if [[ $in == *[![:space:]]* ]]; then t+=$o; else t=${t%"$o"}; t=${t%"${t##*[![:space:]]}"}; fi; }
+  [ ${#t} -le 200 ] || { futitle "$1" $((n - ${#t} + 200)); return; }; printf '%s' "$t"
 }
+# Withdraws the follow-ups followups() filed: each <follow-up issue> and each card or #<issue> of <review>.fucards (one
+# line a finding: one follow-up holds several), each once. An issue is closed; a card with no GitHub issue is taken
+# out of the record while no card has picked it. Each finding goes to <review>.withdrawn, so the next brief carries it.
 unfile() { # <parent issue> <review file> <follow-up issue>...
-  local n=$1 r=$2 i j=0 found=(); shift 2
-  mapfile -t found < <(tofile "$r")
-  for i; do
-    gh_write issue close "$i" --reason "not planned" --comment "Conveyor: the card this follows up did not land; withdrawn. The next build of #$n carries this finding in its brief." >/dev/null 2>&1
-    printf '#%s %s\n' "$i" "${found[j]:-}" >> "${r%.review}.withdrawn"; j=$((j + 1))
-  done
-  # The follow-ups that are cards with no GitHub issue (followups() noted each, with its finding, in <review>.fucards) are
-  # taken out of the record while no card has picked them, and their findings go to the brief as an issue's do.
+  local n=$1 r=$2 i j; local -A shut=(); shift 2
+  for i; do fushut "$i"; done
   [ ! -s "${r%.review}.fucards" ] || while IFS=$'\t' read -r i j; do
-    tcdrop "$i"; printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn"
+    if [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || tcdrop "$i"; shut[$i]=1; fi
+    printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn"
   done < "${r%.review}.fucards"
   rm -f "${r%.review}.fucards"
+}
+fushut() { # <issue>: unfile() closes it, once (its shut and n)
+  [ -n "${shut[$1]:-}" ] || gh_write issue close "$1" --reason "not planned" --comment "Conveyor: the card this follows up did not land; withdrawn. The next build of #$n carries its findings in its brief." >/dev/null 2>&1; shut[$1]=1
 }
 # rlpick <finding> <held>: what followups() does with the finding whose fix did not hold on a card the owner's
 # standing order lands (rlfind: resumeplan(), lib/card.sh; landable(), commands/retry.sh), on any file. "rl" when the
@@ -303,8 +311,8 @@ rlpick() {
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 followups() { # <card> <issue json> <review file>
-  local f mark where out num n pn nums=() more=() found=() pipe cost own='' free rl held='' res pm g masked depth kind clean body area fa nocard='' fc=${3%.review}.fucards
-  local why ofc=${3%.review}.outfiled ek healed=0 lw from; [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
+  local f mark where n pn nums=() more=() found=() pipe cost own='' free rl held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
+  local why ofc=${3%.review}.outfiled ek healed=0 lw from lv k kept=() go=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
   packget privacy.mode pm || { echo "cannot read the pack's privacy mode"; return 1; }
@@ -342,7 +350,7 @@ followups() { # <card> <issue json> <review file>
         || masked=$'\n\nConveyor masked the parts of the finding that the privacy check flags.'
     fi
     where=$(grep -oE '[^[:space:]]+:[0-9]+' <<<"$g" | head -n 1)
-    mark=$(jq -r --argjson i "${mark:-1}" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] end' <<<"$PRIOS")
+    lv=${mark:-1} # P1 when it names none; its card's level label is that of its group's highest (fufile())
     # A finding that holds a word or phrase of auto.reserved (in any case, as auto decide reads it) is never let
     # through: it waits for the owner. Bug: a follow-up on the card's own file about security went unheld.
     free=''; [ -z "$cost" ] || [ -z "$own" ] \
@@ -351,13 +359,10 @@ followups() { # <card> <issue json> <review file>
     rl=$(rlpick "$f" "$held"); [ "$rl" != hold ] || free=''; [ "$rl" = rl ] || rl='' # the finding of a retry by review-land, released or held
     cost=${cost:+$'\nCost to every card: not assessed'}
     # A finding the reviewer marks [cleanup] (REVIEWT: its fix changes no behaviour, as a comment, dead code or a
-    # redundant check) is filed without the pack's type label, so its card skips the bug-card check (card.sh): no test
-    # can fail on main for it. Its body says so, and its review judges that the change keeps behaviour. A finding with
-    # no such mark is a bug, as before. Bug: such a follow-up was built as a bug and blocked for having no failing test.
-    kind=$TYPE clean=''
-    if grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$f"; then
-      kind='' clean=$'\nCleanup: the finding changes no behaviour, so no test has to fail on main for it. The change must keep what the code does: the review judges that it does.'
-    fi
+    # redundant check) needs no type label: a card of such findings alone has none, so it skips the bug-card check
+    # (card.sh): no test can fail on main for them. Its body says so (Cleanup:), and its review judges that the change
+    # keeps behaviour. A finding with no such mark is a bug: its card has the type label (fufile()). Bug: such a follow-up was built as a bug and blocked for having no failing test.
+    kind=$TYPE; ! grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$f" || kind=''
     # An outside finding (<worktree>.outside) that the review does not hold as a finding: the judge's reason is its why.
     why=''; leftovers "$3" | grep -Fxq -- "$f" || why=$(jq -r --arg f "$f" 'select(.finding == $f) | .reason' "${3%.review}.outside" 2>/dev/null | head -n 1)
     # Its kind (judged(): the last ruling kept in <worktree>.effects or .outside) and the judge's reason; with none, harm.
@@ -368,37 +373,18 @@ followups() { # <card> <issue json> <review file>
       || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed: the privacy check could not be made (finding: ${f:0:200})"; return 1; }
     [ "$pm" != public ] || ek=$(privmask "$ek") \
       || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed: the privacy check could not be made (finding: ${f:0:200})"; return 1; }
-    if [ -n "$why" ]; then
-      body="Follow-up to $pn (Conveyor card $1). The judge of that card's review found the finding below real, but not caused by that card's change: $why
-The card landed without a fix for it. Fix it in this issue."
-    else
-      body="Follow-up to $pn (Conveyor card $1). The last review of that card said NO-GO. The card landed without a fix for the finding below. Fix it in this issue."
-    fi
-    body+="
-
-Finding: $g
+    # Its group (fufile() files one card for each, of FUMAX findings at most): held for the owner (it names a pipeline
+    # file and nothing frees it), released (rl), or plain. Its block of the card's ## Findings section, with the judge's why.
+    k=plain; [ -z "$cost" ] || [ -n "$free" ] || k=held; [ -z "$rl" ] || k=rl
+    fg+=("$k") ff+=("$f") ft+=("$g") fz+=("$fa") fl+=("$lv") fb+=("$kind") fw+=("$why") fr+=("$free") fm+=("$masked")
+    fx+=("Finding: $g
 Where: ${where:-the finding names no file:line}
-Kind: $ek$clean$cost$masked
-Follow-up depth: $((depth + 1))$(fuattempts "$1" "$2" "$pn" "$pm")${from:+$'\n'$from}"
-    if [ -n "$nocard" ]; then
-      # The standing yes is logged before the card exists (it has no id yet); one that cannot be logged is held, as an issue is.
-      [ -z "$free" ] || standinglog review-followup "a follow-up card of $pn (card $1) was not held: its finding names only files of that card's change: ${f:0:200}" >/dev/null 2>&1 || free=''
-      # Its parent's card is filed before it lands: the card waits on that id, as an issue waits on its parent's landed line (jq/upnext.jq).
-      # It has the area label the follow-up issue has (fa), so an area set to Never build holds it too.
-      num=$(tcadd "" "$(futitle "$g")" "$body"$'\n'"Depends on: $1" "$([ -z "$cost" ] || [ -n "$free$rl" ] || echo held)" "Review follow-up of $pn" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
-        && printf '%s\t%s\n' "$num" "$f" >> "$fc" && { [ -z "$why" ] || jq -cn --arg f "$f" --arg i "$num" '{finding: $f, issue: $i}' >> "$ofc"; } || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed (finding: ${f:0:200}): its card could not be started"; return 1; }
-      continue
-    fi
-    out=$(gh_write issue create --title "$(futitle "$g")" --label "$FOLLOWUP" ${kind:+--label "$kind"} ${mark:+--label "$mark"} ${fa:+--label "$fa"} "${more[@]}" --body "$body" 2>&1) && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
-      || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed (finding: ${f:0:200}): ${out:0:400}"; return 1; }
-    nums+=("$num")
-    [ -z "$why" ] || jq -cn --arg f "$f" --argjson i "$num" '{finding: $f, issue: $i}' >> "$ofc" \
-      || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up #$num filed, but the engine could not note it as an outside finding's, so nothing landed (finding: ${f:0:200})"; return 1; }
-    [ -z "$free" ] || standinglog review-followup "#$num, a follow-up of $pn (card $1), was not held: its finding names only files of that card's change: ${f:0:200}" >/dev/null 2>&1 || free=''
-    [ -z "$cost" ] || [ -n "$free$rl" ] || out=$(locked control hold "$num" 2>&1 >/dev/null) \
-      || { unfile "$n" "$3" "${nums[@]}"; echo "a follow-up that changes a pipeline file could not be held, so nothing landed (finding: ${f:0:200}): ${out:0:400}"; return 1; }
-    [ -z "$rl" ] || out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$num" 2>&1 >/dev/null) \
-      || { unfile "$n" "$3" "${nums[@]}"; echo "the follow-up of the finding that blocked the card could not be released, so nothing landed (finding: ${f:0:200}): ${out:0:400}"; return 1; }
+Kind: $ek$cost${why:+$'\n'"Why: the judge of that card's review found it real, but not caused by that card's change: $why"}")
+  done
+  for g in "${!ff[@]}"; do [ -n "${gi[${fg[g]}]+x}" ] || go+=("${fg[g]}"); gi[${fg[g]}]+="$g "; done # the groups, in the order of their first finding
+  for g in "${go[@]}"; do
+    read -ra kept <<<"${gi[$g]}"
+    for ((k = 0; k < ${#kept[@]}; k += FUMAX)); do fufile "$1" "$2" "$3" "$g" "$from" "${kept[@]:k:FUMAX}" || return 1; done
   done
   jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}"
 }
@@ -556,8 +542,11 @@ declinedbuild() { # <id>
     num=$(jq -r '.built // empty' <<<"$l"); [ -z "$num" ] || { echo "conveyor: this finding is already filed as #$num; nothing filed"; exit 0; }
     src=$(jq -r '.issue' <<<"$l")
     state=$(timeout 20 gh issue view "$src" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''; a=$(filearea "" "$(jq -r .finding <<<"$l")") || a=''
-    out=$(gh_write issue create --title "$(jq -r '.finding[0:200]' <<<"$l")" ${a:+--label "$a"} --body "$(jq -r --arg dep "$([ "$state" = CLOSED ] || echo "Depends on: #$src")" \
-      '"Conveyor declined this review finding. Then the owner asked on the Board to build it.\n\nFinding: \(.finding)\nFrom: Conveyor card \(.card), issue #\(.issue)\nWho declined it: \(.by)\nThe reason to decline it: \(.why)" + if $dep == "" then "" else "\n\n" + $dep end' <<<"$l")" 2>&1) \
+    # Its Done-when item (gh_write files no issue without one): a [cleanup] finding, as followups() reads the mark, has no fault to test.
+    dw="The finding's proof input no longer shows the problem, and a test runs that input."
+    ! jq -r .finding <<<"$l" | grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' || dw='The finding no longer holds, and the code does what it did before.'
+    out=$(gh_write issue create --title "$(jq -r '.finding[0:200]' <<<"$l")" ${a:+--label "$a"} --body "$(jq -r --arg dep "$([ "$state" = CLOSED ] || echo "Depends on: #$src")" --arg dw "$dw" \
+      '"Conveyor declined this review finding. Then the owner asked on the Board to build it.\n\nFinding: \(.finding)\nFrom: Conveyor card \(.card), issue #\(.issue)\nWho declined it: \(.by)\nThe reason to decline it: \(.why)\n\n## Done when\n- \($dw)" + if $dep == "" then "" else "\n\n" + $dep end' <<<"$l")" 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: the issue was not filed: ${out:0:400}" >&2; exit 1; }
     stdb ask lines declined | jq -c --arg id "$1" --argjson n "$num" 'if .id == $id then .built = $n else . end' > "$DECLINED.new" \
       && stdb rewrite declined < "$DECLINED.new" && rm -f "$DECLINED.new" \

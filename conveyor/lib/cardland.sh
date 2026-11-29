@@ -22,20 +22,22 @@ cardready() {
   # A change of lint policy (lintpolicy(), lib/lint.sh) needs the owner's yes too, with the rule Lint check on,
   # whatever the rule on visible changes says. The card that stops for it keeps the hash of its policy diff in its
   # .body (policy), and the yes covers that diff only (lintyes()): an approval line after that stop. A card that
-  # stops for a visible change as well stops once, its reason naming the policy files (pf) too.
-  yesfrom='' ph='' pf=''
-  if lintrule; then
-    pb=$fromk/$from.body; [ -n "$from" ] && [ -e "$pb" ] || pb=$CARDS/$from.body
+  # stops for a visible change as well stops once, its reason naming the policy files (pf) too. A main-red fix card
+  # is built from nothing on a retry (resumeplan()): its body is that of its entry's last given-back card (redwas()).
+  yesfrom='' ph='' pf=''; if lintrule; then
+    pb=''; [ -z "$from" ] || { pb=$fromk/$from.body; [ -e "$pb" ] || pb=$CARDS/$from.body; }
+    [ -n "$pb" ] || [ "$n" != 0 ] || { pb=$(prior 0 "$(redwas "$c")") && pb=$(jq -r --arg cs "$CARDS" 'select(.card != "") | if .kept != "" then .kept else $cs end + "/\(.card).body"' <<<"$pb"); } || pb=''
     # The places of the diff are widened at least as far as in the hash the owner approved (lintpolicy()): all after
     # its hash, as a path in its widths can hold a space.
-    ph=''; [ -z "$from" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
+    ph=''; [ -z "$pb" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
     { packget lint pl && pf=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl" "$ph"); } || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
     ph=${pf%%$'\n'*}; pf=$(tail -n +2 <<<"$pf" | jq -Rrs 'split("\n") | map(select(. != "")) | join(", ")')
-    [ -z "$pf" ] || [ -z "$from" ] || ! lintyes "$issue" "$pb" "$ph" || { echo "conveyor: card $c: its lint policy change is the one $OWNER approved"; pf=''; }
+    [ -z "$pf" ] || [ -z "$pb" ] || ! lintyes "$issue" "$pb" "$ph" || { echo "conveyor: card $c: its lint policy change is the one $OWNER approved"; pf=''; }
     # A new stop keeps the widths this diff needs on this main, never the old approval's: a width kept from it (one
     # number for every file, from before each file had its own) hashed the lines next to an edit, and a later main
-    # edit of one of them asked for the yes again.
-    [ -z "$pf" ] || [ -z "$from" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
+    # edit of one of them asked for the yes again. So too when the yes covers the diff: ph is what a stop for a visible
+    # change saves (visgate()) and what a fast merge widens from (settle(), lib/claim.sh).
+    [ -z "$ph" ] || [ -z "$pb" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
       || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
   fi
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
@@ -54,8 +56,7 @@ cardready() {
     git -C "$wt" add -A && [ "$(git -C "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { go=next; return; }
   fi
   [ -z "$owe" ] || { block "$c" "$n" "$wt" "a commit trailer the pack requires is missing after its one fix session; nothing landed: $(jq -rs 'map("\(.token) (it adds \(.paths | join(", ")))") | join("; ")' <<<"$owe")"; return; }
-  # The trailers the commit carries are these, read here where they were reviewed and checked: nothing after (the
-  # tests) changes them.
+  # The trailers the commit carries are these, read here where they were reviewed and checked: nothing after changes them.
   cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
   # Its rollout actions (rollouts()): those of its newest review that decides them, its last review's file (the kept
   # review, for a card that lands from a kept patch with no review line of its own) when it names any, else its own
@@ -101,9 +102,11 @@ cardready() {
   # passed while it waited on what its worktree still holds are not run again (testedhere()). A card that files a
   # last NO-GO's follow-ups, or of findings the judge found outside its change (<worktree>.outside), keeps its pass
   # there too, marked alone: no batch takes it or is taken by it, as a batch would land it with none of them filed.
+  # Its pass before the review (pretest()) on this change, not in doubt (.whole), stands (pre: the Test step reuses it, testedhere()), marked alone too:
+  # tested() marks it before its landing gates ran, so settle() runs none of them while it waits, and no batch takes it, or runs its tests again; they run at its turn (cardtest()).
   # Its extra's waitSec is what it has waited so far; settle() keeps it up to date while it waits (a batch lands it).
-  rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
-    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"
+  pre=''; [ -e "$wt.whole" ] || ! jq -e --arg p "$(cardpatch "$wt")" '$p != "" and .patch == $p' "$wt.pretest" > /dev/null 2>&1 || pre=1; rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ] || [ -n "$pre" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
+    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"; [ -z "$pre" ] || tested "$wt" || :
   go=''
 }
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
@@ -141,7 +144,7 @@ cardlanding() {
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
     # Not run again when they passed on what its worktree still holds (that run has its own line): this line says it
-    # reused that pass.
+    # reused that pass, and names each file that pass kept and the commit of the run that passed it (testcache.sh reusedrec()).
     # A batch's run (batch(): TEST_BATCH) says in selected how many passes it kept, and no case ran when it ran none.
     # A card the repair lane passed (mainred.sh repairlane()): its line says so, with the clean run of its changed tests;
     # a main-red fix card whose failures are other entries' (redelse()) says why it goes on.
@@ -151,7 +154,7 @@ cardlanding() {
     elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}')"
     elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --argjson b "${TEST_BATCH:-null}" \
       --slurpfile s <([ -z "$own" ] && echo '{}' || slowrec "$wt") '$x[0] + $r[0] + $s[0] | if $b then .selected += $b else . end')"
-    else record "$c" "$n" test pass "$(jq -cn --argjson s "$sec" '{sec:$s,usage:{input:0,write:0,write1h:0,read:0,output:0},reused:true}')"; fi
+    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec")"; fi
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
@@ -207,7 +210,8 @@ cardtest() {
   mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # The landing gate (lintgate(), lib/lint.sh), before any check or test: a fix of lint findings goes round to a review, a last review (lfix), and back here, where a finding left on the change
   # that fix left blocks. Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
-  lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" land && contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && pushgate "$c" "$n" "$wt"; case $? in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
+  lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" land; sx=$?; [ $sx != 2 ] || lintfixed=1 # lintfixed: the review after this fix gets no P1 fix round (afterreview(), lib/card.sh)
+  [ $sx != 0 ] || { contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && pushgate "$c" "$n" "$wt"; sx=$?; }; case $sx in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
   # The product checks, on every pass that would land: a failure blocks the card, never a finding to fix. Not on
   # the pass that runs again on main as it is now what failed in a red run (tmain): there a failing check is that
   # red run failing again, as a check that fails on a batch's change is a red run (batch()), and goes to the one
@@ -340,7 +344,8 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
 # The card's changed tests, before its first review session (cardreview(), lib/card.sh: after the bug-card check and
 # growcheck()), so a change whose tests fail goes to its test-fix round before a review is paid for. They run as cardtest()
 # runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch. A pass writes a test
-# line marked before: "review", and the Test step keeps its passes (tests(): <worktree>.rerun); a fail writes such a line too and goes the way
+# line marked before: "review" and <worktree>.pretest ({patch}: cardpatch() of the change that passed), and the Test step
+# keeps its passes (tests(): <worktree>.rerun), or reuses the pass whole when the review lets that change land (cardready()); a fail writes such a line too and goes the way
 # of a failed Test step (cardfailed()): the same verdicts, fix session and limit of fix rounds (tfix), and this runs again
 # after the fix. It runs once a card (pretested): never for a card that starts from a kept review (cardreview()'s land,
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
@@ -367,7 +372,7 @@ pretest() {
     # too, so no test runs here: on to the review, with no test line.
     treecheck "$wt" > /dev/null || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
-    sec=$SECONDS; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
+    sec=$SECONDS; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop" "$wt.pretest"; red='' # <worktree>.pretest: only a pass of this run writes it
     tests "$wt" '' pretest; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; sec=$((SECONDS - sec))
     [ -z "$red" ] || { tmain=''; go=''; return 0; } # main went red while it waited for its test slot (pretestok()): no test ran, on to the review
     [ ! -s "$wt.stop" ] || { block "$c" "$n" "$wt" "test: $(<"$wt.stop")"; return; }
@@ -384,6 +389,10 @@ pretest() {
     record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --slurpfile s <(slowrec "$wt") --arg why "$repaired" \
       '$x[0] + $r[0] + $s[0] + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
     : > "$wt.timesrec" # its times are on this line: the Test step that keeps this pass carries none of them (tests())
+    # The change whose tests passed here, as cardpatch() names it: {patch}. Not when a file of the run did not run
+    # (testfails() notRun): that file has no pass for the Test step to reuse (cardready()).
+    testfails "$wt.test" 0 | jq -e '(.notRun // []) == []' > /dev/null 2>&1 \
+      && jq -cn --arg p "$(cardpatch "$wt")" '{patch: $p}' > "$wt.pretest" || rm -f "$wt.pretest" # no half-written file
     testrulespass > /dev/null
     tmain=''; go=''; return 0
   done
@@ -411,7 +420,10 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # all fail on main, but are its own to fix (redelse() 2, read as $? by the elif after its call), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
 # whose card it took before, its own or one that landed or closed (run.sh redfix()), so with no other landing under
-# way nothing would end that wait. Its failure goes to a fix round instead.
+# way nothing would end that wait. Its failure goes to a fix round instead. A run with no result because a file did not
+# start for a problem of the host (voidrun()'s hostonly() reason, as no room in the temp space) is not counted among
+# the runs with no result in a row: the runner waits for room on each run (testTmpWaitSec), and a block would keep the
+# card in Needs you after the room comes back.
 cardfailed() {
   # The worktree lacks a dependency folder main has (depsmissing(), lib/push.sh): the failure is the project's setup,
   # not the change, and no run on main or fix session mends it. The card is blocked saying so, with no test failures.
@@ -419,12 +431,12 @@ cardfailed() {
   # A run with no result (voidrun(): killed by a signal, as by the service stopping or restarting, also under a
   # loop that adopted the card) proves nothing: nothing of it runs on main, goes to the main-red record, a wait
   # for main or a fix session. Its test line says so, and the test step runs again; the third such run in a row
-  # blocks the card (a run with a result, a pass too, starts the count again: above).
+  # blocks the card (a run with a result, a pass too, starts the count again: above). A host problem's run is not counted (above cardfailed()).
   # Its own run's files kept as passed and not run, and those it ran some cases of (testlist.sh carriedrec()): the
   # step that ran them whole is an earlier one.
   cr='{}'; [ -z "$own" ] || cr=$(carriedrec "$wt")
   if t=$(voidrun "$wt" "$rc"); then
-    voids=$((voids + 1))
+    [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] || voids=$((voids + 1))
     record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
       '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
     [ "$voids" -lt 3 ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests gave no result 3 times in a row ($t); nothing landed."; return; }
@@ -502,7 +514,7 @@ cardfailed() {
   if [ "$route" = block ] || [ "$route" = fix ]; then
     tmain=''
     [ "$route" != block ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again after their $tfix fix rounds (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
-    tfix=$((${tfix:-0} + 1)); locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
+    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     # On the testFix seat (seat(): the builder's unless the control record sets testFix); the card's second fix session of any kind runs one effort level up. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's.
     redbrief "$c" "$n" "$br"; t=$(testfixprompt "$sprompt" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")"); testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$t" fix testFix "$([ "$fixed" = 0 ] || echo up)") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }

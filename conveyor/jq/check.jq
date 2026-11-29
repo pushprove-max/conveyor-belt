@@ -3,17 +3,18 @@
 # "(not JSON)", "(not an object)", or "step" when only the fields together are refused for that step.
 # A test run's failures (testfails(), lib/testrun.sh); stopped, only of a run that timed out: the files begun and not
 # ended (testaction.sh testfacts() reads it); notRun, only of a run that stopped at its first failure: the files it did
-# not run or did not finish; ownLimit, only when there is one: the files each stopped by its own time limit.
+# not run or did not finish; ownLimit, only when there is one: the files each stopped by its own time limit. A case
+# has its name and line, and a failed TAP case's expected and actual when its block gives them, each a string.
 def fails: type == "object" and (keys - ["stopped", "notRun", "ownLimit"]) == ["files", "of", "timeout"] and (.of | . == null or type == "number")
   and (.stopped // [] | type == "array" and all(type == "string"))
   and ((has("ownLimit") | not) or (.ownLimit | type == "array" and all(type == "string")))
   and (.notRun // [] | type == "array" and all(type == "string"))
-  and (.files | type == "array" and all((.file | type == "string") and (.cases | type == "array" and all(keys == ["line", "name"] and all(type == "string")))))
+  and (.files | type == "array" and all((.file | type == "string") and (.cases | type == "array" and all(type == "object" and (keys - ["actual", "expected"]) == ["line", "name"] and all(type == "string")))))
   and (.timeout | . == null or (type == "object" and keys == ["file", "sec"]));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "answers",
-  "wait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "resumed", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "handed"];
+  "wait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "handed", "tip"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -54,6 +55,8 @@ def ok: . as $r | (keys - known) == need
         and (.rollout == null or ((.step | IN("review", "landed")) and (.step == "review" or (.rollout | length > 0))
           and (.rollout | type == "array" and all(type == "object" and keys == ["action", "fails", "place"] and all(type == "string")))))
         and (.visible // "" | type == "string") and (.branch // "" | type == "string") and (.base // "" | type == "string") and (.mainRed // "" | type == "string")
+        # tip: a land-branch card's picked line names the branch's commit it lands (pickbranch(), lib/lane.sh).
+        and (.tip == null or (.step == "picked" and (.tip | type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$"))))
         # testFile: a Tests page card's picked line names its test file (testpick(), lib/testaction.sh).
         and (.testFile == null or (.step == "picked" and (.testFile | type == "string")))
         # noIssue: the picked line of another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card or a split part) names what the Board shows it as.
@@ -75,6 +78,8 @@ def ok: . as $r | (keys - known) == need
         # brokeMain: a test line's card whose landing turned main red (verdicts()); class: a blocked line's block class (block()).
         and (.brokeMain == null or (.step == "test" and (.brokeMain | type == "string")))
         and (.class == null or (.step == "blocked" and (.class | type == "string")))
+        # waitsOn: the sibling card, shut without landing, a blocked card with no GitHub issue waits on (partshut(), lib/partwait.sh).
+        and (.waitsOn == null or (.step == "blocked" and (.waitsOn | type == "string")))
         # doneLines: the reply's D<n> lines on a session's line with a Done-when check (checked(), lib/donewhen.sh).
         and (.doneLines // [] | type == "array" and all(type == "string"))
         # checks: a test line of a Test step the project's checks ended before any test ran (card(), donewhen.sh treecheck()).
@@ -88,7 +93,7 @@ def ok: . as $r | (keys - known) == need
         and (.flaky == null or (.step == "pushed" and (.flaky | type == "object" and keys == ["files", "issues"]
           and (.files | type == "array" and length > 0 and all(type == "string")) and (.issues | type == "array" and all(type == "number")))))
         # cost: the dollars an OpenCode review's own usage report gave (OCREVIEWREAD).
-        and (.sec // 0 | type == "number") and (.cost // 0 | type == "number") and (.limit // 0 | type == "number") and (.depth // 0 | type == "number") and (.yesFrom // 0 | type == "number") and (.stalls // 0 | type == "number") and (.resumed // 0 | type == "number")
+        and (.sec // 0 | type == "number") and (.cost // 0 | type == "number") and (.limit // 0 | type == "number") and (.depth // 0 | type == "number") and (.yesFrom // 0 | type == "number") and (.stalls // 0 | type == "number") and (.resumed // 0 | type == "number") and (.resumedFix // true | type == "boolean") and (.resumeLost // true | type == "boolean")
         and (.paths // [] | type == "array" and all(type == "string")) and (.batch // [] | type == "array" and all(type == "string"))
         and (.pid // 0 | type == "number") and (.repo // "" | type == "string") and (.started // "" | type == "string") and (.tail // "" | type == "string")
         and (.account // "" | type == "string") and (.reviewAccount // "" | type == "string") and (.engine // "" | type == "string")
@@ -111,6 +116,8 @@ def ok: . as $r | (keys - known) == need
         and (.answers // [] | type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.answer | type == "string") and (.first | type == "object")))
         and ([.wait, .run, .slotsFree] | all(. == null or type == "number"))
         and (.selected // {files: null, filesOf: null, cases: null, casesOf: null} | type == "object" and keys - ["kept"] == ["cases", "casesOf", "files", "filesOf"] and all(. == null or type == "number"))
+        # The cases the run counted as it ran them (testrec()): a whole number above 0, or no field.
+        and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
         and (.ended // "passed" | IN("passed", "failed", "killed", "timed out", "nothing selected"))
         # How a test step's first run picked its files (testlist(), testrun.sh): the whole suite and why, or the
         # changed tests, how many and by what (the test map or names), with the map's age when known.
@@ -243,10 +250,11 @@ def ok: . as $r | (keys - known) == need
             and (.reported == null or (.reported | type == "array" and all(type == "object" and keys == ["file", "line", "text"] and (.line | type == "number") and ([.file, .text] | all(type == "string"))))))))))
         # A grown line (growcheck(), lib/slices.sh): a change past split.growFiles files, the judge's verdict on it, the
         # slices of a split, the issues filed for them and the files left (On), the open slices of earlier cards
-        # closed in place of its slices (withdrawn, On), the answer that broke the rules.
+        # closed in place of its slices (withdrawn, On), the cards made for a split part's slices (cards, On), the answer that broke the rules.
         and ((.step == "grown") == (.grown != null))
         and (.grown == null or ((.result | IN("kept", "split")) and (.grown | type == "object"
-          and (keys - ["core", "slices", "filed", "withdrawn", "after", "answer"]) == ["files", "limit", "mode", "verdict", "why"]
+          and (keys - ["core", "slices", "filed", "cards", "withdrawn", "after", "answer"]) == ["files", "limit", "mode", "verdict", "why"]
+          and (.cards // [] | type == "array" and all(type == "string"))
           and (.mode | IN("shadow", "on")) and ([.why, .answer // ""] | all(type == "string")) and ([.files, .limit, .after // 0] | all(type == "number"))
           and (.verdict | IN("keep", "split", "invalid", "failed")) and ((.verdict == "split") == ($r.result == "split"))
           and (.core // [] | type == "array" and all(type == "string"))

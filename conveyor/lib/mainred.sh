@@ -204,7 +204,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
   [ -z "$rc" ] || m=$(jq -cn --arg sha "$sha" --argjson s "$s" --argjson rc "$rc" '{sha: $sha, sec: $s, exit: $rc}')
 }
 # Keeps in $MAINPROBE, under a lock of its own, the results of mainprobe()'s run of <units> (its sha, dk, hits, ctl,
-# mf, mp): those of a file cachehits() names, that ran out of time (testfails() timeout and stopped) or that did not start
+# mf, mp): those of a file cachehits() names, that ran out of time (testfails() timeout and stopped), that still waited for temp space then (waiting) or that did not start
 # for want of room in the temp space (testfails() host: kept, it was a pass for the next probe, #1662) are not kept. Results at main's kept commit and
 # dependency state are added to the kept ones; those of another commit or state replace them only while it is main's commit.
 mainkeep() { # <name> <units, json>
@@ -213,7 +213,7 @@ mainkeep() { # <name> <units, json>
   jq -cn --slurpfile o <(jq -ce objects "$MAINPROBE" 2>/dev/null) --arg s "$sha" --arg d "${dk-}" --arg now "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" \
     --slurpfile u <(printf '%s' "$2") --slurpfile h <(printf '%s' "$hits") --slurpfile c <(printf '%s' "$ctl") --slurpfile m <(printf '%s' "$mf") --slurpfile p <(printf '%s' "${mp:-[]}") \
     '($o[0] // {}) as $o | $h[0] as $h | $m[0] as $m
-      | ([$u[0][].file] | unique - $h - ($m.stopped // []) - [$m.timeout.file // empty] - ($m.host // []) | map({key: ., value: {ctl: $c[0], res: (. as $f | first($m.files[]? | select(.file == $f)) // null), ok: [. as $f | $p[0][] | select(.file == $f) | .case]}}) | from_entries) as $new
+      | ([$u[0][].file] | unique - $h - ($m.stopped // []) - ($m.waiting // []) - [$m.timeout.file // empty] - ($m.host // []) | map({key: ., value: {ctl: $c[0], res: (. as $f | first($m.files[]? | select(.file == $f)) // null), ok: [. as $f | $p[0][] | select(.file == $f) | .case]}}) | from_entries) as $new
       | if $o.sha == $s and $o.deps == $d then $o | .files += $new elif $s == $now then {sha: $s, deps: $d, hits: $h, files: $new} else empty end' > "$MAINPROBE.new" \
     && { [ ! -s "$MAINPROBE.new" ] || mv -f "$MAINPROBE.new" "$MAINPROBE"; } || echo "conveyor: card $1: its run on main could not be kept for the other cards" >&2
   rm -f "$MAINPROBE.new"; exec {k}>&-
@@ -462,7 +462,7 @@ redrun() { # <worktree> <cases json>
 # the owner, 2026-11-15: 13 issues filed in 9 hours, three by one landing): one card per broken main commit, holding
 # every case that fails there. $MAINRED keeps {reds: [{sha, cases: [{case, file, by, files, last}], card}]}: by, the
 # card that found the case; files, the case's files; last, the last commit that changed them ("%h %s"); card, the fix
-# card, null until the loop picks it (redpick()). One writer at a time (a lock of its own). A case found failing on a
+# card, null until the loop picks it (redpick(); was, the cards `retry` gave back before it, first to last, also read from the retried table's picked lines of the commit, as an entry made before was has none). One writer at a time (a lock of its own). A case found failing on a
 # commit that has an entry is added to it, while its card runs too (its brief and commit are made from the entry as
 # they are made: redissue()); one an open fix card of an earlier commit holds (redopen()) starts nothing; else the
 # commit gets an entry of its own, which the loop picks ahead of the queue. When the case's file is one file and the
@@ -516,21 +516,20 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
     || { exec {lock}>&-; echo "conveyor: main is red: $2: the main-is-red record could not be written" >&2; return 1; }
   exec {lock}>&-
 }
-# The landing that broke a test file on main without its card running it (issue 598; mainred()): of main's commits
-# up to <main's commit>, newest first, back to the last landing whose card's test step ran the file (its test lines
-# name it in why or times, or say the whole engine suite ran, for an engine case file, or its ranCases name <case>
-# under the file its run named it under: a run of only some cases of the file, issue 604; when <case> is given and
-# the line's ranCases list the test file itself, its why or times stand for a run of those cases only, so they count
-# only through ranCases; ranCases of any other file leave them as a whole run) and so passed it. A landing after that
-# one is named only when it is the one commit since then that changes a file (a merge is not counted, the commits it
-# brings are; of several, nor is one that changes only documents the test file does not read: testdocs()): neither
-# their order nor the test map shows which of several broke it (issue 1720). Prints {sha, card,
-# issue, links: {<each file that landing changed>: [<test file>]}, since: <the commit of the landing that ran <case>,
-# or the whole file when no case is given>} for it, else {since} alone. Fails when no landing ran the file in the last
-# TESTLINK_DEPTH commits (when it last passed is not known) or no landing is after it. Given <after>, a commit of main,
-# it searches every commit after <after> in place of the last TESTLINK_DEPTH (verdicts(): did the case pass on main
-# after an older break's landing, however many commits ago), and when a landing ran the file but none is after it,
-# prints {since} alone (the case passed on main after <after>, and no landing broke it).
+# The landing that broke a test file on main without its card running it (issue 598; mainred()): of main's commits up to
+# <main's commit>, newest first, back to the last landing whose card's test step ran the file (its test lines name it in
+# why or times, or say the whole engine suite ran, for an engine case file, or its ranCases name <case> under the file
+# its run named it under: a run of only some cases of the file, issue 604; when <case> is given and the line's ranCases
+# list the test file itself, its why or times stand for a run of those cases only, so they count only through ranCases;
+# ranCases of any other file leave them as a whole run) and so passed it. A landing after it is named when it is the one
+# commit since that changes a file (merges not counted, the commits they bring are; of several, nor one that changes only
+# documents the test does not read: testdocs()), or of several still, the one that changes each file the test reads
+# (testinputs()) that any other changes, and more: order shows no cause (issue 1720). Prints {sha, card, issue, links:
+# {<each file it changed>: [<test file>]}, since: <the commit of the landing that ran <case>, or the whole file when no
+# case is given>} for it, else {since} alone. Fails when no landing ran the file in the last TESTLINK_DEPTH commits (when
+# it last passed is not known) or no landing is after it. Given <after>, a commit of main, it searches every commit after
+# <after> in place of the last TESTLINK_DEPTH (verdicts(): did the case pass on main after an older break's landing,
+# however many commits ago), and when a landing ran the file but none is after it, prints {since} alone.
 TESTLINK_DEPTH=500
 brokeby() { # <test file> <main's commit> [<the file its run named the case under> <case> [<after>]]
   local l s by='' ran='' card iss rn tx hit=() doc=()
@@ -551,11 +550,12 @@ brokeby() { # <test file> <main's commit> [<the file its run named the case unde
   [ -n "$ran" ] && [ -n "$by${5:-}" ] || return 1
   # The commits since the pass that change a file (:/ leaves out empty ones), a commit pushed by hand among them.
   mapfile -t hit < <(git rev-list --no-merges --full-history -n 2 "$ran..$2" -- :/ 2>/dev/null)
-  # Of several, one that changes only documents is no cause, but for a document the test file reads (testdocs()).
+  # Of several: no commit that changes only unread documents; then the one that changes every input any of them changes.
   if [ ${#hit[@]} -gt 1 ]; then
     mapfile -t doc < <(testdocs "$1" "$2" "$tx" 2>/dev/null)
     mapfile -t hit < <({ git rev-list --no-merges --full-history -n 2 "$ran..$2" -- :/ ':(top,exclude,icase)*.md' ':(top,exclude,icase)*.txt' ':(top,exclude,icase)*.rst'
       [ ${#doc[@]} = 0 ] || git rev-list --no-merges --full-history -n 2 "$ran..$2" -- "${doc[@]}"; } 2>/dev/null | sort -u)
+    [ ${#hit[@]} -le 1 ] || mapfile -t hit < <(mapfile -t doc < <(testinputs "$1" "$2" "$tx" 2>/dev/null); git log --no-merges --full-history --format=@%H --name-only "$ran..$2" -- "${doc[@]}" 2>/dev/null | awk '/^@/ { c = substr($0, 2); n[c] = 0; next } NF && !((c, $0) in f) { f[c, $0]; n[c]++; if (!($0 in u)) { u[$0]; t++ } } END { for (c in n) if (n[c] == t) { w = c; k++ }; if (k == 1) print w }')
   fi
   [ ${#hit[@]} = 1 ] && by=$(grep -m 1 "^${hit[0]} " <<<"$l") || { jq -cn --arg r "$ran" '{since: $r}'; return; }
   read -r s card iss _ <<<"$by"
@@ -655,7 +655,7 @@ redopen() { # <card id, or "">
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
 # no commit waits for a card; asked to look only (REDPROBE, lanequeue(), lib/cardlanes.sh), red when it would pick one, picking none.
 redpick() {
-  local lock rec s c l p card='' o=()
+  local lock rec s c l p w card='' o=()
   [ -s "$MAINRED" ] || return 0
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
@@ -683,7 +683,7 @@ redpick() {
     [ -z "${REDPROBE:-}" ] || { exec {lock}>&-; echo red; return 0; }; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
     # A card id is its second, its project and its issue: a card of issue 0 picked in the same second waits for the next.
     while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; do sleep 1; done
-    jq -c --arg s "$s" --arg c "$card" '{reds: map(if .sha == $s then .card = $c else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+    w=$(stdb ask lines retried | jq -sc --arg s "$s" 'map(select(.step == "picked" and .mainRed == $s) | .card | strings | select(. != ""))') && jq -c --arg s "$s" --arg c "$card" --argjson w "$w" '{reds: map(if .sha == $s then .was = ((.was // []) + $w + [.card | strings | select(. != "")] | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)) | (if .was == [] then del(.was) else . end) | .card = $c else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
       && l=$(line "$card" 0 picked ok "$(jq -c --arg s "$s" --arg b "${BEYOND:-}" --argjson of "${LANEOF:-null}" "$REDTITLE"'.[] | select(.sha == $s) | {title: redtitle, mainRed: $s}
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
       && append "$l" || { exec {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
@@ -701,25 +701,25 @@ redlisted() { # <case>...
     < <(jq -r --args '.reds[]? | select(any(.cases[]?; .case | IN($ARGS.positional[]))) | .card // ""' "$@" < "$MAINRED" 2>/dev/null)
   return 1
 }
-# Whether main is red as a card starts its tests: the main-red record holds an entry for main's commit now whose fix
-# card is not landed or closed (redopen()). Prints main's commit, then each case of that entry, one a line; fails when
-# main is not red. With a worktree as the second argument, it asks about the commit that worktree is on (its base, which
-# main may have moved past): the record holds an entry for it, its fix card landed or not, as a test run on it fails there still.
-# Three kinds of card never wait on main. A main-red fix card (an entry of the record names it, of any
-# commit) tests its own fix, and another fix card's wait on it could hold both for good (the card cap bars a fix card
-# from the slot beyond it, run.sh redfix()); other cards of issue 0 (a branch's, a Tests page card's) wait as any card.
-# A run limited by --only (ONLY) starts no fix card (pick.sh, run.sh redfix()), so no card of it waits for one. Nor does a
-# card that a loop with no limit on its picks does not run (LOOPFIX, set by run.sh cardrun()): `land-branch` runs no loop
-# and may land the very repair, and a run of a number of cards may have spent its picks (run.sh turnpick()), so each
-# would wait for a fix card that is never started.
+# Whether main is red as a card starts its tests: the main-red record holds an entry for main's commit now whose fix card is not landed
+# or closed (redopen()). Prints main's commit, then each case of that entry, one a line; fails when main is not red. With a worktree as
+# the second argument, it asks about the commit that worktree is on (its base, which main may have moved past): the record holds an
+# entry for it, its fix card landed or not, as a test run on it fails there still. Four kinds of card never wait on main. A main-red fix
+# card (an entry of the record names it, of any commit) tests its own fix, and another fix card's wait on it could hold both for good
+# (the card cap bars a fix card from the slot beyond it, run.sh redfix()). Nor does a Tests page card ($TACARDS; one that cannot be read
+# names none) about a file a case of the entry fails in (`<file>: <name>`, or a file): the fix a Foreman files for main, started beyond
+# the cap for the cards that wait (pick.sh redtests()), would wait for its own repair. Other cards of issue 0 (a branch's, another Tests
+# page card's) wait as any card. A run limited by --only (ONLY) starts no fix card (pick.sh, run.sh redfix()), so no card of it waits for
+# one. Nor does a card that a loop with no limit on its picks does not run (LOOPFIX, set by run.sh cardrun()): `land-branch` runs no
+# loop and may land the very repair, and a run of a number of cards may have spent its picks (run.sh turnpick()), so each would wait for good.
 redhere() { # <the card's id> [<a worktree>]
-  local sha out now
-  [ -n "${LOOPFIX:-}" ] && [ -z "${ONLY:-}" ] && [ -s "$MAINRED" ] || return 1
+  local sha out now; [ -n "${LOOPFIX:-}" ] && [ -z "${ONLY:-}" ] && [ -s "$MAINRED" ] || return 1
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1
   now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || return 1
   sha=$now; [ -z "${2:-}" ] || sha=$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null) || return 1
   out=$(jq -r --arg s "$sha" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
   [ "$(wc -l <<<"$out")" -gt 1 ] && { [ "$sha" != "$now" ] || redopen "$(head -n 1 <<<"$out")"; } || return 1
+  [ ! -s "${TACARDS:-}" ] || ! tail -n +2 <<<"$out" | jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1 || return 1
   printf '%s\n' "$sha"; tail -n +2 <<<"$out"
 }
 # A card waits here, in its test step, for main to change as long as main is red at its commit (redhere()): it ends when

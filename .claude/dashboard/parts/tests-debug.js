@@ -143,10 +143,13 @@
   // A part of the body at most n characters long, cut with a mark.
   const cutTo = (s, n) => (s.length <= n ? s : `${s.slice(0, Math.max(0, n - 11))} [cut here]`);
   // File this fix: the report's Cause, Evidence, Fault and Runs, each cut to its share of the body (a long Evidence
-  // never pushes out the parts after it), then as much of the diff as the body holds.
+  // never pushes out the parts after it), then as much of the diff as the body holds. The "## Done when" section the
+  // engine's GitHub write asks of every issue (issueform.sh) comes first, ended by a heading: a fence the cut parts leave
+  // open after it hides no part of it, and no bullet of the report is read as an item of it (donewhen.sh).
   function fileFix(r, a, rep, diff) {
     const title = `Fix ${r.case} in ${a.file}`.slice(0, TITLE_MAX).trim(), part = (k, share) => cutTo(clean(rep[k] || ''), Math.floor(BODY_MAX * share));
     const head = clean([`A debug run of the case "${r.case}" of ${a.file} (${a.cli} · ${a.model} · ${a.effort}) found this.`, '',
+      '## Done when', `- The case ${r.case} fails no more for the cause below, and a test forces that cause.`, '', '## The debug report', '',
       'Cause:', part('Cause', 0.2), '', 'Evidence:', part('Evidence', 0.35), '', `Fault: ${part('Fault', 0.05)}`, '', `Runs: ${part('Runs', 0.05)}`, '', 'Fix:', ''].join('\n'));
     const cut = '\n[the diff is cut here]', d = clean(diff || '(no diff)'), room = BODY_MAX - head.length - '```diff\n\n```'.length;
     const shown = d.length <= room ? d : d.slice(0, Math.max(0, room - cut.length)) + cut;

@@ -137,6 +137,7 @@ failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/tes
 units=$(failsof "$W.test" 1 | jq -c '.files[] | .file as $f | .cases[] | {file: $f, case: .name}')
 [ "$(jq -sc 'map("\(.file) \(.case)")' <<<"$units")" = '["conveyor/tests/fx-c.test.sh three","conveyor/tests/fx-c.test.sh four"]' ] \
   || no "a red suite's failed cases are not each under their engine case file: $units $(cat "$W.test")"
+git init -q "$W" || no "the fixture could not be made" # fullalone() puts the worktree back to its commit first: a git checkout
 while IFS= read -r u; do
   rm -f "$R/ran"
   got=$( eval "$(sed -n '/^fullalone() {/,/^}/p' "$HERE/../conveyor/lib/fulltest.sh")"
@@ -151,9 +152,16 @@ git -C "$R" rm -q conveyor/tests/fx-c.test.sh && git -C "$R" commit -qm green
 # the engine took that file for the run's timeout, and its run alone (all the others listed as passed) could pass the
 # release though the suite never reached the files after it. A stopped run leaves no log: the timeout is the suite's.
 # This stops the real suite, as the test step's timeout does: what it leaves is what a stop of no function shows.
-echo 'sleep 60' > "$R/lib/fx-slow.test.sh" && git -C "$R" add -A && git -C "$R" commit -qm slow
+printf ': > "%s"; sleep 60\n' "$T/slow.ready" > "$R/lib/fx-slow.test.sh" && git -C "$R" add -A && git -C "$R" commit -qm slow
 W=$T/stop; mkdir "$W.testlog"
-(cd "$R" && CONVEYOR_TEST_LOG=$W.testlog timeout "$(loadlimit 5 60)" bash -c "$full") > "$W.test" 2>&1 # under fx-slow's 60 s
+(cd "$R" && CONVEYOR_TEST_LOG=$W.testlog exec timeout "$(loadlimit 60)" bash -c "$full") > "$W.test" 2>&1 &
+pid=$!
+# The suite is stopped once fx-slow has started, by SIGALRM to its timeout as the test step's clock stops it: only a
+# real stopped run shows what its exit leaves, and a fixed wait for the timeout idled seconds, so this polls the mark.
+n=$(loadlimit 200); i=0; while [ ! -e "$T/slow.ready" ] && [ $i -lt "$n" ]; do sleep 0.1; i=$((i + 1)); done
+[ -e "$T/slow.ready" ] || no "the suite did not start fx-slow: $(cat "$W.test")"
+kill -ALRM "$pid"; wait "$pid"; rc=$?
+[ "$rc" = 124 ] || no "the stopped serial suite did not end by its timeout (124) but $rc: $(cat "$W.test")"
 got=$(failsof "$W.test" 124 | jq -r '.timeout.file')
 [ "$got" = "$full" ] || no "a stopped serial suite's timeout is not the suite's but $got: $(cat "$W.test")"
 git -C "$R" rm -q lib/fx-slow.test.sh && git -C "$R" commit -qm fast
@@ -175,14 +183,15 @@ got=$(sort "$R/ran" 2>/dev/null | tr '\n' ' ')
 # start the runner with its cases (swebenchshow.test.sh only defined them) exits 0 having run none of them, while the
 # suite's total still counts them. Each of this checkout's case files, run alone, starts the runner with its own cases.
 E=$T/engine; mkdir -p "$E/tests"; cp "$HERE"/../conveyor/tests/*.test.sh "$E/tests/"
-# A stub runner that notes the cases it is given, by CONVEYOR_SHELL_TEST_CASE or as arguments.
-echo 'echo "${CONVEYOR_SHELL_TEST_CASE:-} $*" > "$(dirname "$0")/cases"' > "$E/conveyor.test.sh"
-for f in "$E"/tests/*.test.sh; do
-  want=$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$f" | sort | tr '\n' ' ')
-  [ -n "$want" ] || continue
-  rm -f "$E/cases"; (cd "$T" && bash "$f" < /dev/null > /dev/null 2>&1)
-  got=$(tr ' ' '\n' < "$E/cases" 2>/dev/null | grep . | sort | tr '\n' ' ')
-  [ "$got" = "$want" ] || no "conveyor/tests/${f##*/}, run alone, did not run its cases ($want) but: $got"
-done
+# A stub runner that notes the cases it is given, by CONVEYOR_SHELL_TEST_CASE or as arguments, in the file CASES names.
+echo 'echo "${CONVEYOR_SHELL_TEST_CASE:-} $*" > "$CASES"' > "$E/conveyor.test.sh"
+# One pass lists each file's cases (`<file> <case>`), and one reads what each run noted: a few processes for all the
+# case files, where a sed, sort and tr for each file's list and its notes cost more CPU than the runs themselves.
+awk '/^t_[a-z0-9]*\(\) \{/ { n = substr($0, 3); sub(/\(.*/, "", n); f = FILENAME; sub(/.*\//, "", f); print f, n }' \
+  "$E"/tests/*.test.sh | sort > "$T/want"
+mkdir "$E/cases"; cd "$T" || exit 1
+for f in $(cut -d' ' -f1 "$T/want" | uniq); do CASES=$E/cases/$f bash "$E/tests/$f" < /dev/null > /dev/null 2>&1; done
+(cd "$E/cases" && awk '{ for (i = 1; i <= NF; i++) print FILENAME, $i }' ./*.sh 2>/dev/null) | sed 's|^\./||' | sort > "$T/got"
+got=$(diff "$T/want" "$T/got") || no "an engine case file, run alone, did not run its own cases (< not run, > run but not its own): $got"
 
 [ $fails = 0 ] && echo "ok - test-full" || exit 1

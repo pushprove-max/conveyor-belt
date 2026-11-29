@@ -142,8 +142,7 @@ def control_ok(body):
     if a == 'judge' and v[:1] == ['rare']:  # the levels at which it may decline a finding as a rare case, whole; none clears them
         return v[1:] == ['none'] or (2 <= n <= 5 and all(x in ('P0', 'P1', 'P2', 'P3') for x in v[1:]))
     if a in ('model', 'reviewer', 'judge', 'tests'):  # tests: the Tests seat of the Tests page's actions
-        clis = globals()['BUILDER_CLIS'] if a == 'model' else globals()['CLIS']  # the base part's: antigravity runs the builder alone
-        return v == ['default'] or (n in (2, 3) and v[0] in clis and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or v[2] in globals()['EFFORTS']))
+        return v == ['default'] or (n in (2, 3) and v[0] in globals()['SEAT_CLIS'] and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or v[2] in globals()['EFFORTS']))
     if a == 'card':  # one issue's own seat: a model (the host checks the pack allows it) and an effort, or clear; or Pick for me
         if n < 2 or not ISSUE.fullmatch(v[0]):
             return False
@@ -428,7 +427,9 @@ NOTE_CARDS = globals()['re'].compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-
 def note_issue(line):
     """The issue a Plugin problems note proposes, as (title, body): the title is the note's first clause (its text before
     the first ' · ', cut at the first , ; : or . that ends a clause); the body is the note, then the plugin's version,
-    the engine commit and the system of the checkout this Board runs from. Card ids stay out: one names a project, so
+    the engine commit and the system of the checkout this Board runs from, then the "## Done when" section with one
+    bullet that the engine's GitHub write asks of every issue it files (issueform(), conveyor/lib/issueform.sh).
+    Card ids stay out: one names a project, so
     each card id the note's text or evidence says (its own card's, another card it compares, a card's evidence file
     name), whatever its card field is, is <card> in the body. An issue number names no project and stays.
     The note's ' · evidence: <path>' part (the last one, as foreman/stop.sh reads it) is not in the body as it is: the
@@ -467,7 +468,7 @@ def note_issue(line):
     body = '%s\n\n%sPlugin version: %s\nEngine commit: %s\nSystem: %s %s %s\n' % (
         text, 'Noted: %s\n' % m.group('at') if m else '', version if isinstance(version, str) and version else 'not known',
         commit or 'not known', platform.system(), platform.release(), platform.machine())
-    return title, body
+    return title, body + '\n## Done when\n- The problem this note names does not occur, and a test shows it.\n'
 
 
 def plugin_repo():

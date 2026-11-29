@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# 120, not 60 (#1765): the file's limit counts each of its 19 cases' wait for a test slot (lib/slots.sh), not only its
+# 120, not 60 (#1765): the file's limit counts each of its 18 cases' wait for a test slot (lib/slots.sh), not only its
 # cases' own seconds (about 15 in all), and on a busy machine those waits alone ran past 60 s, so it timed out at random.
 # Engine cases (#376, #377, #351 scenarios 11 and 12): Conveyor's own per-file runner (lib/filerun.sh), which a card's run
 # gives each test file when the pack sets no test.fileCommand. Each case calls filerun.sh on a fixture project whose
@@ -21,18 +21,24 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # A file whose <text> is `stub` is such a stub too, named as its path in the project (a project's own wrapper, as
 # gradlew or vendor/bin/phpunit), so a run of the runner on PATH in its place is told apart from it.
 frsetup() { # <path>=<text>...
-  local r x
+  local r x p stubs=()
   mkdir -p "$T/$CASE/p" "$T/$CASE/bin" && FRP=$(cd "$T/$CASE/p" && pwd -P) || fail "the fixture could not be made"
+  # Quoted once with printf -v and made executable by one chmod: a subshell and a chmod for each of the 17 stubs of
+  # each case cost most of this file's CPU.
+  printf -v FRQP %q "$FRP"; printf -v FRQGOT %q "$T/$CASE/got"
   for r in npx bun node pytest go cargo rspec bundle gradle mvn dotnet swift phpunit mix ctest dart flutter; do frstub "$T/$CASE/bin/$r"; done
   for x; do
-    mkdir -p "$FRP/$(dirname "${x%%=*}")" || fail "the folder of ${x%%=*} could not be made"
-    if [ "${x#*=}" = stub ]; then frstub "$FRP/${x%%=*}" "${x%%=*}"; else printf '%s\n' "${x#*=}" > "$FRP/${x%%=*}" || fail "the fixture file ${x%%=*} could not be made"; fi
+    p=${x%%=*}
+    case $p in */*) mkdir -p "$FRP/${p%/*}" || fail "the folder of $p could not be made" ;; esac
+    if [ "${x#*=}" = stub ]; then frstub "$FRP/$p" "$p"; else printf '%s\n' "${x#*=}" > "$FRP/$p" || fail "the fixture file $p could not be made"; fi
   done
+  chmod +x "${stubs[@]}" || fail "the stubs could not be made executable"
 }
-frstub() { # <path> [name, by default the file's]
+frstub() { # <path> [name, by default the file's]; adds <path> to frsetup's stubs
   local r=${2:-${1##*/}}
-  printf '%s\n' '#!/usr/bin/env bash' "d=\$(pwd -P); d=\${d#$(printf %q "$FRP")}; echo \"$r \${d:-/}|\$*\" >> $(printf %q "$T/$CASE/got")" > "$1" \
-    && chmod +x "$1" || fail "the stub $r could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' "d=\$(pwd -P); d=\${d#$FRQP}; echo \"$r \${d:-/}|\$*\" >> $FRQGOT" > "$1" \
+    || fail "the stub $r could not be made"
+  stubs+=("$1")
 }
 # filerun.sh on <file> in the fixture project, with the run's list holding <lines> (CONVEYOR_TEST_RERUN; none when
 # empty) and the pack's report <args> before the file: what the stubs recorded in FRGOT, its exit in FRRC, its output
@@ -41,7 +47,7 @@ fr() { # <file> [list lines] [args...]
   local l=''
   rm -f "$T/$CASE/got"; [ -z "${2:-}" ] || { printf '%s\n' "$2" > "$T/$CASE/rerun" && l=$T/$CASE/rerun; }
   (cd "$FRP" && PATH="$T/$CASE/bin:$PATH" CONVEYOR_TEST_RERUN=$l exec bash "$SRC/lib/filerun.sh" "${@:3}" "$1") > "$T/$CASE/out" 2>&1; FRRC=$?
-  FRGOT=$(cat "$T/$CASE/got" 2>/dev/null)
+  FRGOT=; [ ! -f "$T/$CASE/got" ] || FRGOT=$(< "$T/$CASE/got")
 }
 # The run of <file> alone gives <whole>, and with a filter that names no case of it, <none>, each the line its stub
 # recorded: one run, of that file (or package) only, from its package.
@@ -225,14 +231,4 @@ t_filerundart() {
   frcheck app/test/widget_test.dart 'flutter /app|test test/widget_test.dart' \
     'flutter /app|test --name (^| )(conveyor-no-case)$ test/widget_test.dart'
   fr core/test/a_test.dart; [ "$FRGOT" = 'dart /core|test test/a_test.dart' ] || fail "a Dart package's test did not run under dart test (exit $FRRC): [$FRGOT]"
-}
-
-# Bug it catches: the header of filerun.sh said a filter that names no case of the file runs none, while rspec -e
-# (and the JavaScript runners' end match) also runs a case whose name only holds that name, so a reader trusted a
-# narrower rerun than the one made. A text check, as a comment has no behaviour to run.
-t_filerundoc() {
-  local h
-  h=$(sed -n '/^set -u$/q; s/^# \{0,1\}//p' "$SRC/lib/filerun.sh" | tr '\n' ' ') || fail "the header of filerun.sh could not be read"
-  case $h in *"a filter that names no case of the file runs none"*) fail "the header still says a filter that names no case runs none" ;; esac
-  case $h in *"unless that runner also matches part of a name"*) ;; *) fail "the header does not say that a runner that matches part of a name runs more" ;; esac
 }

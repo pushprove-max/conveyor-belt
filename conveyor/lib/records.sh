@@ -147,6 +147,8 @@ cardall() { # <card>
 . "$HERE/lib/archive.sh" || exit 1
 # The attempts record of each issue (attempt(), attempts()): its writers and readers are in several files.
 . "$HERE/lib/attempts.sh" || exit 1
+# A card with no GitHub issue that waits on a sibling shut without landing (partshut(), testpick(); partback(), retry()).
+. "$HERE/lib/partwait.sh" || exit 1
 # The findings the judge ruled OUTSIDE on the cards of an issue (and on a card), from their review lines: the
 # judge.outside ones, and the judge.selfheals ones marked outside (an OUTSIDE ruling whose effect sends it to the
 # self-heals list), the last 50, each with its effect and reason, as the judge is given them (judged(): a repeat of one

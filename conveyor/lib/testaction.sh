@@ -10,8 +10,8 @@
 # each time as the Board that asked shows it (tawhen()), and the window of the rise in its time and the commits in it that changed
 # the file or a file linked to it too (tachanges()). It reads a copy of main as it is at the ask, a worktree of
 # that commit whose files it cannot write ($CARDS/testactions/<id>, removed when it ends), and finds a gh that refuses
-# every call first on its PATH; a Claude session has only Read, Grep and Glob, a Codex one its read-only sandbox and an
-# OpenCode one the review's read-only agent (ocrun()). The ask returns once the session has started, or is queued
+# every call first on its PATH; a Claude session has only Read, Grep and Glob, a Codex one its read-only sandbox, an
+# OpenCode one the review's read-only agent (ocrun()) and an agy one the read-only guard hook (agyready(), lib/agy.sh). The ask returns once the session has started, or is queued
 # behind TAMAX running actions (taqueue()).
 # Each action keeps, in $TESTACTS: <id>.json, its record: {id, action, file, project, commit (main's commit at the
 # ask, the one it reads), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
@@ -28,11 +28,10 @@ TESTACTS=${STATE%/*}/testactions
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
 MUTS=$TESTACTS/mutations # the mutation checks' records (lib/mutate.sh)
 TAVERDICTS='keep|speed up|split|merge|delete|stabilise|indirect'
-# The text of a session's output line: Claude's assistant text (stream-json), Codex's agent message (exec --json),
-# OpenCode's text part (run --format json); each ended by a newline.
+# The text of a session's output line: Claude's assistant text (stream-json), Codex's agent message (exec --json), OpenCode's text part (run --format json), agy's result response (stream-json); each ended by a newline.
 TATEXT='fromjson? // empty | objects | if .type == "assistant" then .message.content[]? | select(.type == "text") | .text | strings | . + "\n"
   elif .type == "item.completed" and .item.type == "agent_message" then .item.text | strings | . + "\n"
-  elif .type == "text" then .part.text | strings | . + "\n" else empty end'
+  elif .type == "text" then .part.text | strings | . + "\n" elif .event == "result" then .result.response? | strings | . + "\n" else empty end'
 # What the judge is asked of the hollow cases; the check of a Fix hollow cases card asks it too (hollowproof(), lib/speedproof.sh).
 TAHOLLOWASK="name each hollow case of the file, a case that passes without proving anything, on a line of its own: HOLLOW: <case> | <kind> | <one-line reason>. The kind is one of: mock-echo (it only checks that a mock returned what the mock was told to return), text-only (it only checks that a file contains some text), no-assert (it has no assertion), defined-only (it only checks that a value is defined or truthy). Give no HOLLOW line when no case is hollow."
 # What it is asked of the waits (#189): the Tests page marks a file Waits when its last run took more than 2 times its
@@ -79,8 +78,7 @@ tadirectin() { # <text file> <worktree> <test file>
     | .direct |= map((.cases - $g) as $k | (.cases - $k) as $x | .cases = $k | if $x == [] then . else .dropped = $x end)' <<<"$d"
 }
 # A judge's fields of its record (tarun()), from its text: verdict (taverdict()), hollow and hollowSkipped
-# (tahollow()), causes (tacauses()), waits (tawaits()) and direct (tadirectin() of the judged <test file> in
-# <worktree>).
+# (tahollow()), causes (tacauses()), waits (tawaits()) and direct (tadirectin() of the judged <test file> in <worktree>).
 tajudged() { # <text file> <worktree> <test file>
   local v hv
   v=$(taverdict "$1")
@@ -182,8 +180,8 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
-  # The record goes to jq on its input: Linux refuses an argument over 128 KiB.
-  jq -c --arg f "$1" --arg t "${2:0:200}" --arg b "$3" --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --argjson drop "$drop" \
+  # The record goes to jq on its input, and the body as a file: Linux refuses an argument over 128 KiB.
+  jq -c --arg f "$1" --arg t "${2:0:200}" --rawfile b <(printf '%s' "$3") --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --argjson drop "$drop" \
     --arg area "$(filearea "" "${1:-$3}" 2>/dev/null)" --arg ap "${AREA:-}" --arg ty "${TYPE:-}" --argjson pr "${PRIOS:-[]}" \
     '. + [{file: (if $f == "" then null else $f end), title: $t, body: $b, time: $at, id: $id, card: null}
       + (if $held == "held" then {held: true} else {} end) + (if $label == "" then {} else {label: $label} end)
@@ -254,8 +252,8 @@ tcfree() { # <the record's cards json>
 # the machine holds it back, nothing when no card waits. With the lanes (pick(), lib/cardlanes.sh) only a card of a kind a free lane starts (LANETAKE), its line naming its kind and lane (LANEOF); asked to look only (TCPROBE), the kind of each ready card, picking none. A card whose lines left the card records (`retry <card id>`,
 # lib/issues.sh, or a stop of the loop, lib/run.sh) is given back: its entry is picked again, the card it was added
 # to was, so the new card starts from its kept work (resumeplan(), lib/card.sh). First, a card blocked the first time
-# is given back so, with no one asked (TCRETRY on its blocked line); blocked again, it stays blocked, for the owner in
-# Needs you. Not one stopped for the owner's yes: that waits on the owner, not on a second try. With the records of
+# is given back so, with no one asked (TCRETRY on its blocked line; TACARDSHELD tells retry() this holds TACARDS.lock); blocked again, it stays blocked, for the owner in
+# Needs you (a card blocked only waiting on a shut sibling, in its entry's depBlocks, lib/partwait.sh, was no try). Not one stopped for the owner's yes: that waits on the owner, not on a second try. With the records of
 # issue 0 unread, nothing is retried, nor when asked to look only (TCPROBE) outside the records' lock (LOCKHELD unset: overlap(), lib/pick.sh), as retry() rewrites the card records and a line another card adds meanwhile would be lost: that look reads each card due for its retry as given back, as the pick under the lock gives it back, so the same-file check judges the queue that pick reads; and only a card not picked yet is picked. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked.
 TCRETRY='retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner'
 # A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
@@ -289,8 +287,8 @@ testpick() { # <the open issues json> [the first ready issue]
   if [ "$h" = 1 ] && [ -z "${ONLY:-}" ]; then
     mapfile -t rl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries) as $end
-      | $r[] | select(.card != null and (.was // []) == []) | $end[.card] | select(. != null and .step == "blocked" and ((.reason // "") | startswith($yes) or startswith($lintyes) | not)) | .card')
-    if [ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2; done
+      | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) | not)) | .card')
+    if [ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2; done
       [ ${#rl[@]} = 0 ] || have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0
     elif [ ${#rl[@]} != 0 ]; then have=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${rl[@]}" <<<"$have") || h=0; fi
   fi
@@ -298,6 +296,7 @@ testpick() { # <the open issues json> [the first ready issue]
   while read -r old; do
     [ -z "$old" ] || have+=$'\n'$(stdb ask card "$old" 2>/dev/null)
   done < <(jq -r '.[] | (.body // "") | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[1-9][0-9]*(?![A-Za-z0-9_])")' <<<"$rec" | sort -u)
+  [ "$h" = 0 ] || { have=$(partfree "$rec" "$have" "$([ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ] || echo look)"); [ -n "${TCPROBE:-}" ] && [ -z "${LOCKHELD:-}" ]; } || rec=$(partshut "$rec" "$have") # a card blocked on a shut sibling that has landed since is given back; one waiting on a sibling shut without landing is blocked once, not picked (lib/partwait.sh)
   while read -r i k; do
     [ -z "${TCPROBE:-}" ] || { echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
     card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
@@ -340,7 +339,7 @@ tcparent() { # <card>
 # issue is kept on the entry (filed, filedUrl), which Landed today links; a second ask files none and prints it again.
 # One ask at a time (a lock of its own). Prints the issue's address.
 cardissue() { # <card id>
-  local lock fl rec e sha out n u a
+  local lock fl rec e sha out n u a b
   [ $# = 1 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "usage: conveyor.sh cardissue <card id>" >&2; return 2; }
   { exec {fl}>>"$TACARDS.file.lock"; } 2>/dev/null && flock "$fl" || { echo "conveyor: the File on GitHub lock could not be taken; nothing filed" >&2; return 1; }
   e=$(jq -ce --arg c "$1" 'first(.cards[]? | select(.card == $c))' "$TACARDS" 2>/dev/null) \
@@ -349,8 +348,8 @@ cardissue() { # <card id>
   [ -n "$sha" ] || { exec {fl}>&-; echo "conveyor: card $1 has not landed; nothing filed" >&2; return 2; }
   u=$(jq -r '.filedUrl // empty' <<<"$e")
   [ -z "$u" ] || { exec {fl}>&-; echo "conveyor: card $1 was filed before, as $u" >&2; echo "$u"; return 0; }
-  # With the built label from the start (the belt skips an open issue with it), and the entry's area label, else its file's.
-  a=$(jq -r --arg p "${AREA:-}" 'first(select($p != "") | .labels[]? | strings | select(startswith($p))) // empty' <<<"$e"); a=$(filearea "$a" "$(jq -r '.file // .body' <<<"$e")") || a=''; out=$(gh_write issue create --title "$(jq -r .title <<<"$e")" ${a:+--label "$a"} --label "$BUILT" --body "$(jq -r .body <<<"$e")" 2>&1); u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
+  # With the built label from the start (the belt skips an open issue with it), and the entry's area label, else its file's. A body with no Done-when section, which gh_write() refuses (issueform()), gets one that names the landing.
+  b=$(jq -r .body <<<"$e"); issueform "$b" > /dev/null || b+=$'\n\n## Done when\n'"- Conveyor card $1 landed this change on main as ${sha:0:12}."; a=$(jq -r --arg p "${AREA:-}" 'first(select($p != "") | .labels[]? | strings | select(startswith($p))) // empty' <<<"$e"); a=$(filearea "$a" "$(jq -r '.file // .body' <<<"$e")") || a=''; out=$(gh_write issue create --title "$(jq -r .title <<<"$e")" ${a:+--label "$a"} --label "$BUILT" --body "$b" 2>&1); u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
   [ -n "$n" ] || { exec {fl}>&-; echo "conveyor: the issue of card $1 could not be filed: $out" >&2; return 1; }
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     && jq -c --arg c "$1" --argjson n "$n" --arg u "$u" '{cards: map(if .card == $c then .filed = $n | .filedUrl = $u else . end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
@@ -393,7 +392,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   s=$(jq -ce '.tests | objects' <<<"$c") \
     || { echo "conveyor: no Tests seat is set (conveyor.sh control tests <cli> <model> [effort], or the Board's Rules tab); no session started" >&2; return 2; }
   jqget "$s" cli cli model model effort effort || return 1
-  [ "$effort" != null ] || effort=medium
+  [ "$effort" != null ] || { effort=medium; [ "$cli" != antigravity ] || effort=''; } # agy with none: its default for the model (agyexec())
   out=$(seatready "Tests seat" "$(jq -c '{model, agent: .cli}' <<<"$s")") || { echo "conveyor: $out; no session started" >&2; return 2; }
   [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
   # A path of the repo as main has it now (sha, the commit the session reads, even when it is queued): no absolute
@@ -439,8 +438,8 @@ tagh() { [ -x "$CARDS/testactions/bin/gh" ] || { mkdir -p "$CARDS/testactions/bi
 # A queued action <id>, started (taqueue(), which holds the lock): its runner is started with its record, now running
 # from now (start), and is waited for until it has written it. One that cannot start is failed, with the reason.
 tastart() { # <id>
-  local f=$TESTACTS/$1 r how t sha wt=$CARDS/testactions/$1 p facts shown out i zone hours
-  r=$(jq -ce 'objects | .state = "running"' "$f.json" 2>/dev/null) && jqget "$r" action how file t commit sha || return 1
+  local f=$TESTACTS/$1 r how t sha wt=$CARDS/testactions/$1 p facts shown out i zone hours tc
+  r=$(jq -ce 'objects | .state = "running"' "$f.json" 2>/dev/null) && jqget "$r" action how file t commit sha cli tc || return 1
   zone=$(jq -r '.zone | strings' <<<"$r") hours=$(jq -r '.hours | strings' <<<"$r")
   r=$(jq -c --arg t "$(clock)" '.start = $t' <<<"$r")
   if [ "$how" = run ]; then
@@ -456,7 +455,7 @@ tastart() { # <id>
     shown=$facts
     [ "$how" = judge ] || shown=$([ -z "$zone" ] || export TZ=$zone; jq -c "$(tawhen "$hours")"' walk(if type == "object" and has("time") then .time |= when else . end)' <<<"$facts") \
       || { tafail "$1" "the records of $t could not be read"; return; }
-    out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && chmod -R a-w "$wt" 2>&1) \
+    out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; else p=$TAEXPLAIN; fi
     p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
@@ -638,6 +637,7 @@ tarun() { # <the record> <worktree> <prompt>
           --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose ;;
       codex) cd "$wt" && codexargs && exec timeout --kill-after=30 "$lim" codex exec --json -s "$sb" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" - ;;
       opencode) REVIEW_TIMEOUT=$TESTACTION_TIMEOUT ocrun "$wt" "$model" "$effort" ;;
+      antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
     esac ) <<<"$3" >&"$tx" 2>> "$f.err" & tp=$!
   [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
   if [ -n "$stopped" ]; then

@@ -18,9 +18,9 @@
 logfails() { # <exit> [<testTimeout>]
   allfails "$@" | jq -c 'del(.passed, .okcases, .passcases)'
 }
-# The readers of a test's output (lib/failat.sh): the frame patterns, their jq, tapjq() (the jq of TAP's result lines), atsource()
-# and wtline(), for eval.
-frameread() { sed -n '/^FRAMERX=/p; /^PYFRAMERX=/p; /^FRAMEJQ=/p; /^tapjq() {/p; /^atsource() {/,/^}/p; /^wtline() {/,/^}/p' "$SRC/lib/failat.sh"; }
+# The readers of a test's output (lib/failat.sh): the frame patterns, their jq, tapjq() (the jq of TAP's result lines),
+# partjq() (a failure's other parts), atsource() and wtline(), for eval.
+frameread() { sed -n '/^FRAMERX=/p; /^PYFRAMERX=/p; /^FRAMEJQ=/p; /^tapjq() {/p; /^partjq() {/p; /^atsource() {/,/^}/p; /^wtline() {/,/^}/p' "$SRC/lib/failat.sh"; }
 # logfails() with the files and cases the run passed.
 allfails() { # <exit> [<testTimeout>]
   local w=$T/$CASE/wt; mkdir -p "$w.testlog"
@@ -327,8 +327,9 @@ EOF
 
 # Bug: an end line of one runner's log was read as the end of a file another runner had begun and not ended: with one
 # runner still in `tests/b 0s` and another's `tests/b` failing in 0s (`-- FAIL tests/b 0s`), the failure named
-# `tests/b 0s` and the timeout named `tests/b`, each the other's file. And a file two runners ran, ended by one, read
-# as ended in both: the timeout did not name the runner still in it. A log's end lines are of its own files.
+# `tests/b 0s` and the timeout named `tests/b`, each the other's file. A log's end lines are of its own files. A file
+# one log left open and another ended ok passed (#1594: its runner logged the pass, then cleaned up), so the timeout
+# names no file and `tests/b 0s` is passed, not blamed for the timeout too (#1594 follow-up).
 t_testfailsown() {
   mkdir -p "$T/$CASE"; cat > "$T/$CASE/cmd" <<'EOF'
 L=$CONVEYOR_TEST_LOG
@@ -337,8 +338,8 @@ echo "== tests/b" | tee -a "$L/b.log"; echo "-- FAIL tests/b 0s" >> "$L/b.log"
 echo "== tests/b 0s" | tee -a "$L/c.log"; echo "-- ok tests/b 0s" >> "$L/c.log"
 EOF
   # Exit 124: the run was cut by its timeout (2 s) in a test file that hung.
-  f=$(logfails 124 2 | jq -c '[.timeout, (.files | map(.file))]') || fail "the failures could not be read"
-  [ "$f" = '[{"sec":2,"file":"tests/b 0s"},["tests/b"]]' ] \
+  f=$(allfails 124 2 | jq -c '[.timeout, (.files | map(.file)), .passed]') || fail "the failures could not be read"
+  [ "$f" = '[{"sec":2,"file":null},["tests/b"],["tests/b 0s"]]' ] \
     || fail "an end line in one runner's log ended a file another runner had open: the failed file or the file the timeout names is the other runner's: $f"
 }
 
@@ -422,15 +423,17 @@ EOF
 # Bug it catches: the run's limit fired while tests/b.test.sh, the last file begun, still waited for its temp space
 # (share_run's `TESTRUN wait` line and no `TESTRUN start` line), so the timeout named b, whose tests never started,
 # and a run again that passed b called it flaky (NOTPASSED, PASSEDAGAIN). The timeout names a, which was running.
+# Bug it catches too (E3, #1594 follow-up): stopped named b, so verdicts() sent b, whose tests never ran, to main as a
+# failure. stopped names a alone, and waiting names b.
 t_testfailswaiting() {
   mkdir -p "$T/$CASE"; cat > "$T/$CASE/cmd" <<'EOF'
 L=$CONVEYOR_TEST_LOG/run.log
 echo "== tests/a.test.sh" | tee -a "$L"; printf 'TESTRUN wait\ttests/a.test.sh\nTESTRUN start\ttests/a.test.sh\n' >> "$L"
 echo "== tests/b.test.sh" | tee -a "$L"; printf 'TESTRUN wait\ttests/b.test.sh\n' >> "$L"
 EOF
-  f=$(logfails 124 2 | jq -c '.timeout') || fail "the failures could not be read"
-  [ "$f" = '{"sec":2,"file":"tests/a.test.sh"}' ] \
-    || fail "a run (exit 124) with tests/a.test.sh running and tests/b.test.sh still waiting for its temp space: the timeout does not name a: $f"
+  f=$(logfails 124 2 | jq -c '[.timeout, .stopped, .waiting]') || fail "the failures could not be read"
+  [ "$f" = '[{"sec":2,"file":"tests/a.test.sh"},["tests/a.test.sh"],["tests/b.test.sh"]]' ] \
+    || fail "a run (exit 124) with tests/a.test.sh running and tests/b.test.sh still waiting for its temp space: the timeout and stopped do not name a alone, or waiting does not name b: $f"
 }
 
 # Bug: a test command that writes no runner log (a pack that runs one test file itself) had its failing cases under
@@ -583,10 +586,10 @@ EOF
   [ "$noisy" = "$clean" ] || fail "30000 noise lines changed the result: clean $clean, noisy $noisy"
   [ "$(command jq -c '[.passed, .timeout.file]' <<<"$clean")" = '[["b.test.mjs"],"c.test.mjs"]' ] || fail "b is not the passed file or c the timeout file: $clean"
   [[ $clean == *'(at a.test.mjs:3: line three)'* ]] || fail "the failing case has no place: $clean"
-  # The jq gets the lines it acts on and no other: not a noise line, and not the YAML lines (`  actual: 1`, `  stack: |-`)
-  # of the failed case, which it does not use either.
+  # The jq gets the lines it acts on and no other: not a noise line, and not a YAML line it does not use (`  stack: |-`)
+  # of the failed case; its `  actual: 1` is the case's actual value.
   local want
-  want=$(printf '%s\n' '== b.test.mjs' 'ok 1 - fine' '== a.test.mjs' 'ok 1 - first' 'not ok 2 - second' '  ---' \
+  want=$(printf '%s\n' '== b.test.mjs' 'ok 1 - fine' '== a.test.mjs' 'ok 1 - first' 'not ok 2 - second' '  ---' '  actual: 1' \
     "    at Context.<anonymous> ($T/$CASE/wt/a.test.mjs:3:7)" '  ...' 'ok 3 - third' '== c.test.mjs')
   [ "$(cat "$T/$CASE/seen")" = "$want" ] \
     || fail "the jq of testfails() was given lines other than those it acts on (cmd: $(head -c 300 "$T/$CASE/cmd")): want $(printf '%q' "$want"), got $(head -c 600 "$T/$CASE/seen" | tr '\n' '|')"

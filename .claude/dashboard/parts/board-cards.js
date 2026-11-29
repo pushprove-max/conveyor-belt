@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let STEP, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
+  let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
     draw;
 
@@ -185,33 +185,6 @@
       card.append(p);
     }
   }
-  // The Foreman's note on a blocked card (foreman: {note, ask, since}, which the snapshot gives while the Foreman's
-  // session that wrote it lives and the card stays blocked: foreman/note.sh), else null. foremanHas: the Foreman works
-  // on the card (a note that is not a question to the owner), so it is shown apart from the cards that wait for the owner.
-  const foremanOf = (x) => (x && !x.waiting && x.foreman && typeof x.foreman === 'object' && typeof x.foreman.note === 'string' ? x.foreman : null);
-  const foremanHas = (x) => { const f = foremanOf(x); return !!f && f.ask !== true; };
-  // The note and its age, in place of the block reason: "Foreman: <note> · 5 min ago", or "Waits for your answer: <note>".
-  function foremanLine(f) {
-    const h = S.ctx.h, p = h('p', `board-why board-foreman${f.ask === true ? ' is-ask' : ''}`, f.ask === true ? `Waits for your answer: ${f.note}` : `Foreman: ${f.note}`);
-    p.append(' · ', S.ctx.since(f.since, ' ago'));
-    return p;
-  }
-  // A card in the Needs you column leads with why it stopped (a blocked card's reason in one sentence, its explanation
-  // under it, shown; a visible change's sentence; the Foreman's note, when it has one), and links into Overview's
-  // Needs you panel, the one place it is answered.
-  function needs(card, item, waitingYes) {
-    const h = S.ctx.h, f = foremanOf(item);
-    card.append(waitingYes ? h('p', 'board-why', `Visible change: ${item.sentence || 'the reviewer gave no sentence'}`) : f ? foremanLine(f) : S.ctx.failureLine(item));
-    const a = h('a', 'board-answer', waitingYes ? 'Answer it in Needs you' : 'Retry or close it in Needs you');
-    a.href = S.ctx.panelHref('needs');
-    a.dataset.act = 'needs-open';
-    a.addEventListener('click', (e) => {
-      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;  // a new tab or window opens it as a link
-      e.preventDefault();
-      S.ctx.goTo('needs');
-    });
-    card.append(a);
-  }
   // ---- a card's own builder, reviewer and judge ----
   // Settings: the card's (or queued issue's) builder, reviewer and judge, each its own (the control record's cards,
   // `conveyor.sh control card`) or the project's (modelSettings); one of its own is marked. Opened, each seat has a
@@ -287,7 +260,7 @@
   function judgeWhy(s, k, x, by) {
     const a = s && s[k] && typeof s[k] === 'object' ? s[k] : null, am = a && seatStr(a.model) ? a : null;
     const other = am && by !== 'judge' && !(x && x.model === am.model && seatStr(x.effort) === seatStr(am.effort));
-    return a ? [].concat(other ? [`The Judge chose ${seatNamed(am)}; the card does not run on it${s.mode === 'shadow' ? ', as the rule Pick settings is in Shadow' : ''}.`] : [],
+    return a ? [].concat(other ? [`The Judge chose ${seatNamed(am)}; the card does not run on it${s.mode === 'shadow' ? ', as the rule Settings by card group is in Shadow' : ''}.`] : [],
       seatStr(a.why) ? [a.why] : am ? ['no reason given'] : [], seatStr(a.clamp) ? [`Clamped: ${a.clamp}`] : []) : [];
   }
   // The row of seat k (its name) in seatList.
@@ -314,7 +287,7 @@
       // (an Apply while the form is open).
       const at = () => Object.fromEntries(SEATS.map(([k]) => [k, { model: own[k] ? own[k].model : '', effort: own[k] && own[k].effort ? own[k].effort : '' }]));
       S.seats = open ? null : { issue: n, repo: S.d.repo, draft: at(), base: at() };
-      draw();
+      drawn();
     });
     b.setAttribute('aria-expanded', String(!!open));
     const pk = S.picks.get(n);
@@ -366,7 +339,7 @@
       const changes = SEATS.map(([k]) => k).filter((k) => !d[k].stale && (d[k].model !== was[k].model ||(d[k].model && d[k].effort !== was[k].effort)))
         .map((k) => (d[k].model ? [String(n), k, d[k].model].concat(d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
       if (!changes.length) { say('Nothing changed.'); return; }
-      sendAll(changes, S.seats.repo).then((ok) => { if (ok) S.seats = null; });
+      sendAll(changes, S.seats.repo).then((ok) => { if (ok) { S.seats = null; drawn(); } });
     }));
     return f;
   }
@@ -378,7 +351,7 @@
   function pick(item) {
     const n = item.issue, repo = S.d.repo, ask = { busy: true, repo };
     S.picks.set(n, ask);
-    draw();
+    drawn();
     const keep = (v) => { if (S.picks.get(n) === ask) S.picks.set(n, { ...v, repo }); };
     S.ctx.post('control', { action: 'card', args: [String(n), 'pick'], repo }).then((r) => r.text().then((t) => {
       const said = String(t).trim();
@@ -387,14 +360,14 @@
       const ok = r.ok && x && typeof x === 'object' && SEATS.every(([k]) => x[k] && typeof x[k].model === 'string' && typeof x[k].why === 'string');
       keep(ok ? { data: x } : { error: r.ok ? 'the judge gave no settings that the Board can read' : (said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`) });
     })).catch(() => { keep({ error: 'the build machine did not answer. Make sure that it is on. Then try again' }); })
-      .then(() => { if (S.d && S.d.repo === repo) draw(); });
+      .then(() => { if (S.d && S.d.repo === repo) drawn(); });
   }
   function picked(item, pk) {
     const h = S.ctx.h, n = item.issue, box = h('div', 'board-seats-picked');
     box.setAttribute('role', 'status');
     if (pk.busy) { box.append(h('p', 'board-from', 'Asking the judge…')); return box; }
     if (pk.error) {
-      box.append(h('p', 'board-from', `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(n); draw(); }));
+      box.append(h('p', 'board-from', `Not picked: ${pk.error}.`), button('Close', 'btn-quiet', 'seats-discard', 'Close this line', () => { S.picks.delete(n); drawn(); }));
       return box;
     }
     const x = pk.data;
@@ -406,8 +379,8 @@
     });
     const acts = h('div', 'board-acts');
     acts.append(button('Apply', 'btn-quiet', 'seats-apply', `Apply the picked settings to #${n}`, () => {
-      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo).then((ok) => { if (ok) { S.picks.delete(n); draw(); } });
-    }), button('Discard', 'btn-quiet', 'seats-discard', 'Discard the picked settings', () => { S.picks.delete(n); draw(); }));
+      sendAll(SEATS.map(([k]) => [String(n), k, x[k].model].concat(x[k].effort ? [x[k].effort] : [])), pk.repo).then((ok) => { if (ok) { S.picks.delete(n); drawn(); } });
+    }), button('Discard', 'btn-quiet', 'seats-discard', 'Discard the picked settings', () => { S.picks.delete(n); drawn(); }));
     box.append(acts);
     return box;
   }
@@ -418,15 +391,8 @@
     const head = h('div', 'row-main');
     head.append(ctx.issueLink(item));
     el.append(head, h('p', 'board-title', item.title || 'untitled'));
-    if (col === 'held' || col === 'queue') waitingCard(el, col, item);
-    else if (col === 'building' || col === 'review') workingCard(el, col, item);
-    else if (col === 'needs') {
-      const mine = foremanHas(item);
-      el.classList.add(item.waiting ? 'is-waiting' : mine ? 'is-foreman' : 'is-blocked');
-      el.append(ctx.chip(item.waiting ? 'Waiting for your yes' : mine ? 'Foreman has it' : 'Blocked', item.waiting ? 'warn' : mine ? 'info' : 'bad'));
-      needs(el, item, item.waiting);
-    } else el.append(landedMeta(item));
-    cardFoot(el, col, item);
+    waitingCard(el, col, item);
+    cardFoot(el, item);
     return el;
   }
   // The tags of a card in Held or Queue: its priority, a follow-up, a retry, and why it is held or what it waits on.
@@ -480,62 +446,140 @@
     }
     if (col === 'held') heldWhy(el, item);
     moves(el, item, col);
+    if (col === 'held') changeView(el, item);
   }
-  // The line of a card in Building or Review: its step, the time in it and its cost so far.
-  function workMeta(col, item) {
-    const h = S.ctx.h, ctx = S.ctx, meta = h('p', 'row-meta');
-    // A card that let another land first reads "Waiting behind #N"; what it does meanwhile is on hover and tap.
-    const behind = num(item.gaveWay) !== null ? ctx.tip(h('span', null, `Waiting behind #${item.gaveWay}`),
-      `It let #${item.gaveWay} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`) : null;
-    // A running test run says how far it has got ("testing, 4 of 6 test files": ctx.testProgress).
-    const prog = col === 'building' && item.step === 'tests' ? ctx.testProgress({ files: item.files, tests: item.tests }) : null;
-    meta.append(behind || h('span', null, col === 'review' ? `review ${item.review || '?'} of ${item.of || 3}`
-      : (item.step === 'waiting' ? waitsOn(item.waitsOn) : (STEP[item.step] || item.step || 'in progress')) + (prog ? `, ${prog}` : '')), ctx.since(item.stepAt, ''),
-      h('span', null, item.reading === false ? (item.atEnd === true ? 'cost shown when the step ends' : 'no reading yet') : ctx.money(item.usd, item.estimate === true)));
-    return meta;
+  // A card the pick held again after someone changed its text since your release (the snapshot's open.held changed:
+  // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to beside the text now. The issues
+  // whose change is open stay so across redraws.
+  const changeOpen = new Set();
+  function changeView(el, item) {
+    const h = S.ctx.h, c = item.changed;
+    if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return;
+    const open = changeOpen.has(item.issue);
+    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes beside the text now`,
+      () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
+    b.setAttribute('aria-expanded', String(open));
+    // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
+    // for dragging; nothing stands in for this button, so it shows at every width.
+    const acts = h('div', 'board-acts');
+    acts.append(b);
+    el.append(acts);
+    if (!open) return;
+    // Each side one row a line, with Copy for its raw text (textRows): no raw text block.
+    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
+    const box = h('div', 'rules-change');
+    box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
+      side('Now', typeof c.now === 'string' ? c.now : ''));
+    el.append(box);
   }
-  // A card in Building or Review (card).
-  function workingCard(el, col, item) {
-    const ctx = S.ctx;
-    el.append(workMeta(col, item));
-    // A main-red fix the loop started with the cap reached takes one slot beyond it: the Board says so.
-    if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}`, 'warn'));
-    // A card landed on an earlier day whose push failed stays here, with why.
-    if (typeof item.reason === 'string' && item.reason) el.append(ctx.chip(`Push failed: ${item.reason}`, 'bad'));
-  }
-  // The line of a landed card: its reviews and cost, or why it was closed with no build.
-  function landedMeta(item) {
-    const r = num(item.reviews);
-    return S.ctx.h('p', 'row-meta', item.step === 'closed' ? (splitFiled(item).length ? 'split, not built' : 'already fixed') : `${r === null ? '?' : r} review${r === 1 ? '' : 's'} · ${S.ctx.money(item.usd, item.estimate === true)}`);
-  }
-  // What a card has under its own lines (card): its Done-when check, stalls and split, and its seats.
-  function cardFoot(el, col, item) {
-    if (col !== 'held' && col !== 'queue') { doneWhen(el, item); stalls(el, item); splitNote(el, item); }
-    // A landed card has no step left to run; a main-red fix card has no issue to keep settings by. A card in Needs you
-    // has them too, so a blocked card's are set before its Retry; it is still answered in the Needs you panel (issue
-    // 407): its settings are no answer. A card of another project is not set from here: its seats are in that project's record.
+  // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
+  // card of another project is not set from here: its seats are in that project's record.
+  function cardFoot(el, item) {
     const mine = typeof item.repo !== 'string' || !item.repo || item.repo === S.d.repo;
-    if (col !== 'landed' && mine && num(item.issue) !== null && item.issue > 0) seats(el, item);
-    else if (col !== 'held' && col !== 'queue') seatsNote(el, item, mine);
+    if (mine && num(item.issue) !== null && item.issue > 0) seats(el, item);
   }
-  // The cards of one batch (batch: the cards that landed together, itself among them) are one landing: its cards are
-  // one list, in the column's order, where its first card stands; a card that landed alone stays itself.
-  function landings(list) {
-    const out = [], batches = new Map();
-    list.forEach((x) => {
-      if (!Array.isArray(x.batch) || x.batch.length < 2) { out.push(x); return; }
-      const k = JSON.stringify([x.repo, x.batch]);
-      if (!batches.has(k)) { batches.set(k, []); out.push(batches.get(k)); }
-      batches.get(k).push(x);
-    });
-    return out;
+
+  // ---- a card's own lines on the rows of On the belt, Needs you and Landed today ----
+  // The cards being built, in review, that need the owner or that landed today have no column here: their rows are in
+  // Overview's On the belt, Needs you and Landed today, and each such row shows the card's own lines under it (foot):
+  // its Done-when check, stalls and split, and its seats; a card on the belt also says when it let another card land
+  // first ("Waiting behind #N") and when it took a slot beyond the cap. A card of the project shown that has an issue
+  // and has not landed has Settings and Pick for me, so a blocked card's are set before its Retry (its Retry is still
+  // in Needs you: its settings are no answer); a row its panel says has no buttons (acts false: a retried card, a push
+  // that fails) and any other card show the seats the rule Pick settings gave it, with no buttons. A card that landed
+  // (in Landed today, or on the belt for its push or the close of its issue) has no step left to set.
+  // The card is read from this part (unshaped: building, review, needs, landed; first in the panel's own columns), by
+  // its project and card id; a card this part does not list (another project's, or an older card of the day) shows
+  // none of them, and with every project shown (the Board asks for a project) no card shows them: this part then holds
+  // the last project picked. A belt row then shows only "Waiting behind #N" and the slot beyond the cap, from its own
+  // snapshot. Every panel that shows them (its redraw, by its id) is drawn again with the Board when one
+  // of them changes (drawn). A control in the lines keeps the keyboard focus through that draw, and the line that says
+  // what a change did shows under the card's own lines (say, by where: the card's row in that panel).
+  const footers = new Map();
+  let late = false;  // a row asked for its lines before this part had its data, or while every project was shown
+  const drawn = () => { draw(); footers.forEach((f) => f()); };
+  const FOOT_COLS = ['building', 'review', 'needs', 'landed'];
+  const OWN_COLS = { belt: ['building', 'review'], needs: ['needs'], landed: ['landed'] };
+  const FOCUSABLE = 'a[href], button, input, textarea, select, summary';
+  const sigOf = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.dataset.seat || ''}`;
+  const sameIn = (box, x) => Array.from(box.querySelectorAll(FOCUSABLE)).filter((y) => sigOf(y) === sigOf(x));
+  // The focused control of the lines drawn before (was), as [it, the nth of its kind (tag, data-act, seat) there], or null.
+  const focusIn = (was, a) => (was && a && a !== was && was.contains(a) ? [a, sameIn(was, a).indexOf(a)] : null);
+  function foot(li, panel, c, redraw, acts = true, own = null) {
+    if (typeof redraw === 'function') footers.set(panel, redraw);
+    const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
+    if (was) was.remove();
+    if (!S.d || S.ctx.picking()) {
+      late = true;
+      // This part holds no card of the row (no data yet, or every project shown): a belt row still says from its own
+      // snapshot (c) that it let another land first or took a slot beyond the cap, drawn with its panel's ctx (own):
+      // a page opened at every project has never drawn this part.
+      const ctx = own || S.ctx;
+      if (panel === 'belt' && ctx && c && typeof c === 'object') put(li, beltNote(ctx.h('div', 'board-foot'), c, ctx), focus);
+      return;
+    }
+    const got = footItem(panel, c);
+    if (!got) return;
+    const { k, item, repo, landed } = got, box = S.ctx.h('div', 'board-foot'), where = `foot:${panel}:${repo}:${c.card}`;
+    // An action in the lines says what it did here (say), not in the Board panel clicked last.
+    ['click', 'input', 'change', 'keydown'].forEach((t) => box.addEventListener(t, () => { S.from = where; }, true));
+    doneWhen(box, item); stalls(box, item); splitNote(box, item);
+    if (k === 'building' || k === 'review') beltNote(box, item, S.ctx);
+    const mine = repo === S.d.repo;
+    if (acts && !landed && mine && num(item.issue) !== null && item.issue > 0) { seats(box, item); box.append(footNote(where)); } else seatsNote(box, item, mine);
+    put(li, box, focus);
   }
-  // One landing of a batch: a head with how many cards it landed, then each of its cards.
-  function landing(cs) {
-    const h = S.ctx.h, li = h('li', 'board-batch'), ul = h('ul', 'board-cards');
-    ul.append(...cs.map((x) => card('landed', x)));
-    li.append(h('p', 'board-batch-head', `One landing of ${cs[0].batch.length} cards`), ul);
-    return li;
+  // The lines (box) under the row li, when there are any, with the keyboard focus back on the control it was on (focus).
+  function put(li, box, focus) {
+    if (!box.firstChild) return;
+    li.append(box);
+    const to = focus ? sameIn(box, focus[0])[focus[1]] : null;
+    if (to) to.focus({ preventScroll: true });
+  }
+  // The card c of a row in panel, as this part lists it: {k: its column, first in the panel's own, item, repo, landed:
+  // it landed (in landed, or on the belt for its push or the close of its issue)}, else null.
+  function footItem(panel, c) {
+    if (!c || typeof c.card !== 'string' || !c.card) return null;
+    const raw = unshaped(), repoOf = (x) => (typeof x.repo === 'string' && x.repo ? x.repo : S.d.repo), repo = repoOf(c);
+    const all = FOOT_COLS.flatMap((col) => issues(raw[col]).filter((x) => x.card === c.card && repoOf(x) === repo).map((x) => [col, x]));
+    const own = OWN_COLS[panel] || [];
+    const [k, item] = all.find(([col]) => own.includes(col)) || all[0] || [];
+    if (!k) return null;
+    return { k, item, repo, landed: all.some(([col, x]) => col === 'landed' || x.step === 'push' || x.step === 'issue') };
+  }
+  // The line under a card's seats that says what a change made there did (say, by where).
+  function footNote(where) {
+    const note = S.ctx.h('p', 'board-note'), s = S.said;
+    note.setAttribute('aria-live', 'polite');
+    note.dataset.where = where;
+    if (s && s.where === where && s.text) note.append(s.undo ? S.ctx.undoLine(s.text, s.undo) : s.text);
+    return note;
+  }
+  // A card on the belt that let another land first: "Waiting behind #N", and what it does meanwhile on hover and tap;
+  // a main-red fix the loop started with the cap reached: the slot beyond the cap it takes, and why. Gives el back.
+  function beltNote(el, item, ctx) {
+    const h = ctx.h;
+    if (num(item.gaveWay) !== null) {
+      const p = h('p', 'board-from board-gaveway');
+      p.append(ctx.tip(h('span', null, `Waiting behind #${item.gaveWay}`),
+        `It let #${item.gaveWay} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
+      el.append(p);
+    }
+    if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}`, 'warn'));
+    return el;
+  }
+  // After each draw of this part: when what the rows' lines are drawn from changed (a card's check, step or time, its
+  // stalls, split or seats, the control record's seats, the project's models, the project shown), or a row asked
+  // before this part had its data, the panels that show them are drawn again, once the page's draw is done: their
+  // own part can stay as it was while this one changes.
+  let seen = null;
+  function footChanged() {
+    const raw = unshaped(), c = ctl();
+    const now = JSON.stringify([S.d.repo, c && c.cards, S.d.modelSettings, FOOT_COLS.map((k) => issues(raw[k]).map((x) =>
+      [x.repo, x.card, x.issue, x.waiting, x.doneWhen, x.step, x.stepAt, x.time, x.stalls, x.split, x.seats, x.gaveWay, x.gaveWayFixing, x.beyond]))]);
+    if (now === seen && !late) return;
+    seen = now; late = false;
+    if (footers.size) Promise.resolve().then(() => footers.forEach((f) => f()));
   }
   // A card's last Done-when check (the engine's, of its session's reply: doneWhen {items, met, failed}): how many of the
   // issue's Done-when items are met, and, opened, each failed one and each item with its text, the builder's D<n> line
@@ -543,9 +587,8 @@
   // server (GET donewhen: `conveyor.sh history donewhen <card>` on the build machine) each time the owner opens the
   // line, and again while it is open when the card's check or step changes (its stamp: a review's answer leaves the
   // check's count as it was, but moves the card's step). The summary keeps the focus across the draw (data-act).
-  // The line stays open by card, not by column: a card that moves (Review to Building for tests) keeps it open and
-  // reads the reviewer's answer. A card in two columns (Needs you and Landed today) can show two stamps: its lines open
-  // together, and each stamp is read and kept on its own. A card with no check shows nothing.
+  // The line stays open by card, not by panel: a card that moves (On the belt to Landed today) keeps it open, and each
+  // stamp is read and kept on its own. A card with no check shows nothing.
   function doneWhen(el, item) {
     const h = S.ctx.h, d = item.doneWhen;
     if (!d || typeof d !== 'object' || num(d.items) === null) return;
@@ -584,12 +627,12 @@
     if (typeof repo !== 'string' || (was && (was.busy || (was.data && !again)))) return;
     const o = { busy: true, data: null, error: null };
     S.dw.set(k, o);
-    draw();
+    drawn();
     window.fetch(`donewhen?repo=${encodeURIComponent(repo)}&card=${encodeURIComponent(card)}`)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${r.status}`)))))
       .then((x) => { if (x && typeof x === 'object' && Array.isArray(x.items)) o.data = x; else o.error = 'the answer did not read'; },
         (e) => { o.error = e && e.message ? e.message : 'no answer'; })
-      .then(() => { o.busy = false; if (S.dw.get(k) === o) draw(); });
+      .then(() => { o.busy = false; if (S.dw.get(k) === o) drawn(); });
   }
   // Each item of a card's check: `D<n>: <its text>`, then who gave each line: the builder's D<n> line, and the
   // reviewer's answer when the review gave one.
@@ -614,9 +657,8 @@
   }
   // What the rule Split large issues made of the card's issue (split {result, slices, filed}): with the rule On, the
   // follow-ups it was split into; in shadow, how many slices the judge would have made. A kept issue shows nothing.
-  function splitFiled(item) { return issues(item.split && item.split.filed).filter((x) => num(x) !== null); }
   function splitNote(el, item) {
-    const s = item.split, f = splitFiled(item), n = num(s && s.slices);
+    const s = item.split, f = issues(s && s.filed).filter((x) => num(x) !== null), n = num(s && s.slices);
     if (!s || s.result !== 'split') return;
     el.append(S.ctx.h('p', 'board-from board-split', f.length ? `Split into ${f.map((x) => `#${x}`).join(', ')}` : `Would have split into ${n}`));
   }
@@ -630,9 +672,9 @@
     el.append(box);
   }
   window.DASH_APP.part('board-cards', function (shared) {
-    ({ STEP, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
+    ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
       draw } = shared);
-    return { chipsOf, rulesLink, card, landings, landing, foremanHas };
+    return { chipsOf, rulesLink, card, foot, footChanged };
   });
 })();

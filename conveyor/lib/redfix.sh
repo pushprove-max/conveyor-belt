@@ -67,6 +67,12 @@ redissue() { # <card, or main's commit>
          + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
          + ((.yes // []) | map("\n\n" + .) | join("")))}' "$MAINRED" 2>/dev/null
 }
+# The fix cards of the entry of a main-red fix card that `retry` gave back (its was: redpick() adds the card it
+# replaces), oldest first, one a line; nothing for any other card, or a record that cannot be read. The lint gate
+# (cardready(), lib/cardland.sh) reads the policy hash the last one's stop kept, as the owner's yes covers that diff.
+redwas() { # <card>
+  [ -n "$1" ] && jq -r --arg c "$1" 'first(.reds[]? | select(.card == $c)) | (.was // [])[] | strings' "$MAINRED" 2>/dev/null
+}
 # The titles of the main-red fix cards as their entries are now ({<card>: "Main is red: <cases>"}): the Board shows a
 # case added while the card runs (mainred()), which its picked line's title does not name.
 redtitles() {

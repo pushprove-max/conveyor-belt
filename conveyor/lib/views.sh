@@ -260,7 +260,7 @@ cards() {
 # else null, and needsYou: whether the owner must act (no loop runs to pick it or push it; or it is blocked, closed or
 # gone, or not picked yet while the loop is not running by its control record (state: paused, stopped; pick() picks
 # none), or it landed while the rule Push when a card lands is off, so no loop pushes it: owed(), lib/push.sh); the last failed push since the oldest of those landed, else null), pushFailingSince (the first such failure, else null) and pushFails (how many such failures); pushFlaky (time, card,
-# issue, files, issues: the last pushed line whose push went on over a pre-push hook that failed naming test files that
+# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on over a pre-push hook that failed naming test files that
 # each passed alone, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
 # {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", stale: its process is gone and it did not end,
@@ -681,7 +681,7 @@ health() {
              then {held: "the loop has made no turn since \($w.at): a step of its turn has not ended", turns: null}
            else null end
          | if . == null then null else {card: $u.card, issue: $u.issue, sha: $u.sha, since: $un[0].since, lastTurn: ($w.at // null)} + . end),
-       pushFlaky: ([.[] | select(.step == "pushed" and (.flaky | type) == "object" and $now - (.time | fromdate) < 86400)] | last | if . then {time, card, issue, files: .flaky.files, issues: .flaky.issues} else null end),
+       pushFlaky: ([.[] | select(.step == "pushed" and (.flaky | type) == "object" and $now - (.time | fromdate) < 86400)] | last | if . then {time, card, issue, files: .flaky.files, issues: .flaky.issues, held: [.flaky.issues | arrays | .[] | select(IN($ctl | objects | .held | arrays | .[]))]} else null end),
        gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread, diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
        refused: [.[] | select(.step == "test" and (.refused | type) == "string" and $now - (.time | fromdate) < 86400) | {card, issue, reason: .refused, since: .time}],
        untimed: untimed, split: splitm([.[], $old[]]),

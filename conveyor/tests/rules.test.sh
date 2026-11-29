@@ -80,17 +80,19 @@ t_packrules() {
     || fail "#7 names web/src/a.tsx, the root file package.json and the top-level directory tools/: its rules are not the core rules, the pack's, then web.md, npm.md and tools.md"
   [ "$(cat "$T/$CASE/rules.8")" = "$(printf '%s\n\n%s' "$(cat "$SRC/rules/card-core.md")" "$(cat "$SRC/lib/test-card-rules.md")")" ] || fail "#8 names no area path and was given an area rule"
   # Bug: a blocking hook that fails to run refuses with no word of which hook or why (guardrun.t_guardrun). Each hook
-  # marked blocking (the generic seven) runs behind this checkout's guard runner at its own timeout, which Claude Code
+  # marked blocking (the generic eight) runs behind this checkout's guard runner at its own timeout, which Claude Code
   # is given 10 s more of; the pack's, not marked blocking, run as written. $u: the settings with those unwrapped,
   # a hook not wrapped so left out of them.
   u=$T/$CASE/unwrapped
-  jq --arg run "$SRC/guardrun.sh" --arg q "'" '.hooks.PreToolUse |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
+  # The Stop hook (lintstop.sh) too: a Stop hook that fails to run names itself, as a PreToolUse guard does.
+  jq --arg run "$SRC/guardrun.sh" --arg q "'" '(.hooks.PreToolUse, .hooks.Stop) |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
       | select(.command | startswith($p)) | .command |= (ltrimstr($p) | .[1:-1] | gsub($q + "\\\\" + $q + $q; $q)) | .timeout -= 10 else . end))' "$s" > "$u" \
-    && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,60,30,30,null,null,null]' ] \
-    || fail "a blocking hook of the card's settings does not run behind the guard runner at its own timeout: $(jq -c '.hooks.PreToolUse' "$s")"
+    && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,30,60,30,30,null,null,null]' ] \
+    && [ "$(jq -c '[.hooks.Stop[].hooks[].timeout]' "$u")" = '[180]' ] \
+    || fail "a blocking hook of the card's settings does not run behind the guard runner at its own timeout: $(jq -c '[.hooks.PreToolUse, .hooks.Stop]' "$s")"
   s=$u
   [ "$(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | "\($m) \(.command | split("/")[-1])"]' "$s")" \
-    = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
+    = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Bash machine-service-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
     && [ "$(jq -cS 'del(.hooks)' "$s")" = "$(jq -cS 'del(.hooks)' "$SRC/card-settings.json")" ] \
     || fail "the card's settings are not the generic ones with the pack's hooks after them: $(jq -c . "$s")"
   # The pack's entries whole, not only their commands (#1435): one that lost its `type: "command"` is a hook Claude Code
@@ -104,8 +106,9 @@ t_packrules() {
     || fail "the card's settings carry a SessionStart hook or the Board opener: $(jq -c .hooks "$s")"
   # The generic hooks by their pinned path (the engine's checkout, quoted), each a file there; the pack's as written.
   r=$(cd "$SRC/.." && pwd -P)
-  [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cvF -e "'$r'/.claude/hooks/" -e '"$CLAUDE_PROJECT_DIR"/.claude/hooks/')" = 0 ] \
-    && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 7 ] \
+  [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cvF -e "'$r'/.claude/hooks/" -e '"$CLAUDE_PROJECT_DIR"/.claude/hooks/' -e "'$r'/conveyor/lintstop.sh")" = 0 ] \
+    && [ "$(jq -r '.hooks.Stop[] | .hooks[].command' "$s")" = "'$r'/conveyor/lintstop.sh" ] \
+    && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 8 ] \
     && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -F '"$CLAUDE_PROJECT_DIR"' | sed 's|.*/||' | tr '\n' ' ')" = "pack-bash-guard.sh pack-test-guard.sh pack-edit-guard.sh " ] \
     || fail "the generic hooks are not named by their pinned path, or the pack's not as written: $(jq -c '[.hooks[][] | .hooks[].command]' "$s")"
   for x in $(jq -r '.hooks[][] | .hooks[].command' "$s" | sed -n "s|^'$r'||p"); do [ -f "$r$x" ] || fail "the pinned generic hook $r$x is not a file"; done
@@ -123,6 +126,35 @@ t_guardsblock() {
   local s=$SRC/card-settings.json
   jq -e '[.hooks.PreToolUse[].hooks[]] | length > 0 and all(.onFailure == "block")' "$s" > /dev/null \
     || fail "a PreToolUse hook of the card's settings lets a call through when it fails to run: $(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | select(.onFailure != "block") | "\($m) \(.command)"]' "$s")"
+}
+
+# Bugs: the card's command guard told a card session, which has no Serena, to use serena replace_content, so a refused
+# shell write cost the session one more turn; and a change to that message stops refusing a shell write, or refuses a
+# write under /tmp. In a card session the message names the Edit tool and replace_all and no Serena tool; outside one it
+# is the message it was; each shell write to a code file is still refused. The guard screens the command and runs
+# nothing, so it is given this checkout, where conveyor/ is a tracked folder.
+t_guardwrites() {
+  local hook=${SRC%/*}/.claude/hooks/bash-guardrails.sh c e py out
+  mkdir -p "$T/$CASE/guard"
+  gw() { # <card or ''> <command>: the guard's exit and its stderr
+    jq -cn --arg c "$2" --arg d "${SRC%/*}" '{tool_input: {command: $c}, cwd: $d, session_id: "s"}' \
+      | ( cd "${SRC%/*}" && env -u CONVEYOR_CARD ${1:+CONVEYOR_CARD=$1} CLAUDE_PROJECT_DIR="${SRC%/*}" CONVEYOR_GUARD_STATE="$T/$CASE/guard" \
+        bash "$hook" 3>&1 1> /dev/null 2>&3; echo "rc=$?" )
+  }
+  py=$'python3 - <<\'EOF\'\np = "conveyor/lib/x.sh"\ns = open(p).read()\nopen(p, "w").write(s.replace("a", "b"))\nEOF'
+  out=$(gw c1 "$py")
+  [[ $out == *rc=2 && $out == *'Use the Edit tool'* && $out == *replace_all* ]] && ! grep -qi serena <<<"$out" \
+    || fail "in a card session, the guard given [$py] did not refuse it naming the Edit tool and replace_all and no Serena tool: $out"
+  e='BLOCKED: an in-place write to "conveyor/lib/x.sh" from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body. Writes under /tmp stay allowed.'
+  out=$(gw '' "$py")
+  [ "$out" = "$e"$'\nInstead: make this change with the Edit tool, not a shell write.\nrc=2' ] \
+    || fail "outside a card session, the guard given [$py] did not refuse it with the message it had: $out"
+  for c in 'sed -i s/a/b/ conveyor/lib/x.sh' $'cat > conveyor/lib/x.sh <<\'EOF\'\nx\nEOF'; do
+    out=$(gw c1 "$c"); [[ $out == *rc=2 && $out == *'in-place write to conveyor/lib/x.sh'* ]] \
+      || fail "in a card session, the guard given [$c] did not refuse the shell write to a code file: $out"
+  done
+  c=$'cat > /tmp/x.sh <<\'EOF\'\nx\nEOF'; out=$(gw c1 "$c")
+  [[ $out == *rc=0 ]] || fail "in a card session, the guard given [$c] refused a write under /tmp: $out"
 }
 
 # Bugs: a change that fails a product check (here two of the case's own: a baseline raised, a schema added) passes,

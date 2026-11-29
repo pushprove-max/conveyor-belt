@@ -2,7 +2,6 @@
 // The Rules tab's Model prices: the built-in prices and the pack's prices, added models and aliases, grouped and
 // searched, each changed in its row through `conveyor.sh prices` (POST control). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +45,7 @@ function open(over = {}) {
 // Bug: one flat list of every model, old and current mixed, nothing marking the ones this project uses, and a fast
 // mode as a row of its own. Models in use come first with their marks (a role, or sessions through an alias), then
 // Claude and OpenAI by family, newest first, the older versions folded; a fast mode is its model's second line.
-test('Rules: Model prices groups the models, in use first with its marks, older ones folded, a fast mode as a second line', () => {
+test('Rules: Model prices groups the models, in use first with its marks, older ones folded, a fast mode as a second line, and its search filters by ID, name or alias and opens a folded match', () => {
   const w = open();
   assert.deepEqual(Array.from(prices(w).querySelectorAll('[data-price-group]'), (g) => g.dataset.priceGroup), ['use', 'claude', 'openai', 'opencode']);
   assert.deepEqual(modelsIn(groupOf(w, 'use')), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6.1-sol']);
@@ -69,12 +68,9 @@ test('Rules: Model prices groups the models, in use first with its marks, older 
   assert.deepEqual(fastLine(opus), [':fast', '$2', '$10', '$0.2', '$2.5', 'twice your price']);
   assert.ok(!rowOf(w, 'claude-opus-5-5:fast'), 'a fast mode is no row of its own');
   assert.ok(act(opus, 'price-reset').textContent.startsWith('Reset to built-in ($4 / $20 / $0.2 / $5)'));
-});
-
-// Bug: no way to find a model in a long list. The search matches an ID, a name or an alias as it is typed, and opens a
-// folded group with a match.
-test('Rules: the Model prices search filters by ID, name or alias and opens a folded match', () => {
-  const w = open();
+  // Bug: no way to find a model in a long list. The search matches an ID, a name or an alias as it is typed, and opens
+  // a folded group with a match. It reads the same page as above, which nothing above changed, so it needs no page of its own.
+  assert.equal(older.open, false, 'the older Claude models start folded');
   type(act(prices(w), 'price-search'), 'proxy/sonnet');
   assert.deepEqual(shown(prices(w)), ['claude-sonnet-5-5']);
   assert.ok(groupOf(w, 'openai').hidden, 'a group with no match hides');
@@ -663,11 +659,4 @@ test('Rules: Undo of Remove of a fast mode\'s own rate stops when the host refus
   await settle();
   assert.deepEqual(posted(w), [['add', FAST, 'other', FAST, '0', '0', '0']], 'Undo refused at its check: no set over the newer price');
   assert.match(said(w).textContent, /^Not done: .*already/);
-});
-
-// Bug: the page head covered the section as it scrolled. jsdom has no layout, so this reads the rule that keeps a part
-// the page scrolls to below the head.
-test('Board: a part the page scrolls to stops below the page head', () => {
-  const css = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
-  assert.match(css, /html \{ scroll-padding-top: calc\(var\(--head-h, 64px\) \+ var\(--sp-2\)\); \}/);
 });

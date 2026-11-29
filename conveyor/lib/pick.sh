@@ -37,15 +37,27 @@
 # write or edit an issue's text, so the line alone is no yes; an issue with no benefitYes stays held. A `Visible change approved:` line is no
 # yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
-# names no risk the issue guards. A risk is named only in a clause
-# (cut at . ; ! ? a line end or "but") with no word of denial (no, not, never, none, nothing, without, cannot, n't):
-# `This change does not affect security.` names none. Such an issue gets the rule
+# names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end,
+# "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
+# a comma, "and" or "or" not followed by a risk word, so a list of risks stays one part) that has a risk word
+# (benefitrisk) and does not deny it (benefitdenies): a plain denial (no, not, never, none, nothing, nor, neither,
+# cannot, n't) anywhere in the part; "without", "unrelated", "irrelevant", "independent" or "regardless" with a risk
+# word or "risk" after it; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
+# itself (`Security is unaffected.`, `leaves security unchanged`). So `This change is unrelated to security.` and
+# `The security review ended without finding any risk.` name none, and `data loss without a crash`, `Without a crash,
+# the old write order can still cause data loss.` and `prevents data loss and leaves the public API unchanged` name one.
+# Such an issue gets the rule
 # NOBENEFIT, as the run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
-BENEFIT='def benefitwait: [.body // "" | splits("\r?\n")] as $l
+BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
+def benefitparts: splits("[.;!?\n]|\\b(but|when|if|unless|because|while|whereas|although|though)\\b|(,|\\b(and|or)\\b)(?!\\s*((and|or|nor)\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk)))"; "i");
+def benefitdenies: test("\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b"; "i")
+    or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b.*(\(benefitrisk)|\\brisks?\\b)"; "i")
+    or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
+    or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
+def benefitwait: [.body // "" | splits("\r?\n")] as $l
     | ($l | map(select(test("^(Visible change|Benefit) approved:") | not)) | join("\n")) as $b
     | ($b | test("no live cases? (is |are |was |were )?known|\\b(not|never) (been )?measured"; "i"))
-    and ([$b | splits("[.;!?\n]|\\bbut\\b"; "i")] | any(test("security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud"; "i")
-      and (test("\\b(no|not|never|none|nothing|without|cannot)\\b|n[^[:alnum:][:space:]]t\\b"; "i") | not)) | not)
+    and ([$b | benefitparts] | any(test(benefitrisk; "i") and (benefitdenies | not)) | not)
     and ((.benefitYes == true and ($l | any(.[]; startswith("Benefit approved:")))) | not);'
 NOBENEFIT='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
 # A run limited by --only that finds nothing to pick hears `wait` when an issue of its list is held, waits or
@@ -111,6 +123,14 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
 # run() before a pick; a pick outside a loop (none) never asks. A card a card on the belt waits on (urgent()), and a
 # main-red fix (redfix()), go past their project's cap, never past the machine's.
 MACH=${HOST%/*}/machine; MSLOT=$MACH/slots/$RTAG.json; RUNNING=''
+# The restart's marker (machinerestart(), lib/machine.sh): {pid, started, since} of the machine-restart that waits for
+# every project's cards to end. While that process lives, no project starts a new card (roomed()); one left by a
+# machine-restart that was killed holds nothing. restarting prints the marker's pid when it holds.
+RESTARTF=$MACH/restart.json
+restarting() {
+  local p t; [ -s "$RESTARTF" ] || return 1
+  IFS=$'\t' read -r p t <<<"$(jq -r '[.pid, .started] | map(tostring) | join("\t")' "$RESTARTF" 2>/dev/null)" && p_alive "$p" "$t" && echo "$p"
+}
 ROOMF=${STATE%/*}/room.json # the card held back by the machine, while one is: {issue, reason, since}
 # A host file that is there and does not read as one object is {unread: true}: the machine's cap and pause are
 # not known, so no new card starts until it reads (roomed()). No host file (nohost(): a link that leads nowhere is
@@ -135,7 +155,7 @@ slotturn() { # <running> [asking]
   mlocked slotput "$1" "$([ -n "${2:-}" ] && jq -r '.wants // false' "$MSLOT" 2>/dev/null || echo false)"
 }
 # The machine's yes to one more card of this project, for <issue>: 0 and its slot taken, or 1 with why on stdout
-# (kept in ROOMF for health and the Board). The order: the machine paused, the cap, then the turn: among the
+# (kept in ROOMF for health and the Board). The order: the machine paused, a restart that waits (restarting()), the cap, then the turn: among the
 # projects with a card waiting for a slot, the one that got its last slot longest ago goes first. No host file holds
 # nothing back.
 room() { # <issue>
@@ -152,6 +172,7 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
   local h=$1 r why='' used s p t mine f c
   if [ "$(jq -r .unread <<<"$h")" = true ]; then why="waiting for a machine slot: the host file could not be read, so the machine's cap and pause are not known"
   elif [ "$(jq -r .paused <<<"$h")" = true ]; then why="the machine's Conveyor is paused (the host file's mode)"
+  elif restarting >/dev/null; then why="the machine's Conveyor restarts once every project's cards are done (conveyor.sh machine-restart): no new card starts until then"
   fi
   c=$(jq -r .cap <<<"$h")
   if [ -z "$why" ] && [ "$c" != null ]; then
@@ -195,9 +216,14 @@ cardheld() { # <control record> <issue>
 # itself (one at a time), or with --only.
 redtests() { # <the loop's own cards in progress, card ids one a line>
   [ -z "${ONLY:-}" ] && [ -s "$TACARDS" ] || return 0
-  jq -c --slurpfile lv <(live) --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '([$own[] | $lv[0][.].mainWait.cases[]? | strings
+  # Not picked is as testpick() reads it: no card yet, or a card given back (retry() moved its lines out: no line in the
+  # card records or the ended list). Those lines unread: only an entry with no card, as testpick() then takes only those.
+  local had h=true; had=$(stdb ask issue cards 0 && echo && endedrecs) || { had=''; h=false; }
+  jq -c --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '([$own[] | $lv[0][.].mainWait.cases[]? | strings
     | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.file | strings | IN($f[]))] as $tc
-    | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null)) | select(any($tc[]; (.held | not) and .card == null)) | $f' "$TACARDS" 2>/dev/null
+    | ([$had | splits("\n") | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
+    | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null))
+    | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
 }
 # The release limit (docs/releases.md): while a release run is under way (its record, $CARDS/release/run.json, has not
 # ended, or makes its coverage map, coverage: "running", and its process runs conveyor.sh) or a red one waits on a fix
@@ -213,9 +239,10 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # given, the Tests page's cards and the card records: a fix filed since relfixes() last wrote the record's fixes holds
 # the queue at once, and an open issue or a card that no longer says `Release fix: <version>` is no fix at once. An
 # issue the control record holds (held, with adopted()'s holds: one an outsider opened) cannot start, so it never turns
-# the limit on: else anyone could hold the whole queue by filing an issue that says `Release fix: <version>`. The
+# the limit on: else anyone could hold the whole queue by filing an issue that says `Release fix: <version>`. An
+# issue the owner released is read with the text of the yes (relfixtexts(), lib/relfix.sh). The
 # record's fixes add only the fixes not read now (a landed fix closed on GitHub), for their follow-ups; those not read in the last IDLE seconds (fixesRead) are read first (`relfixes record`), as `run` never
-# reads them. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
+# reads them, and read again when the limit would go off just after a pick that saw an open fix. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
 # in RELLIMITF). A card on the belt is never stopped. A dry pick (DRYPICK) reads only: no `relfixes record`, no log.
 RELLIMITF=${STATE%/*}/release-limit.txt
 # Whether a release run is under way: a process of it holds the release lock (CARDS/release/lock), which release-run
@@ -246,10 +273,10 @@ relgone() {
   exec {lk}>&-; return $rc
 }
 rellimit() { # <the open issues json, as the pick was given them>
-  local f=$CARDS/release/run.json r k p v why set='' fc ta hd
+  local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd='' ys
   if [ -z "${DRYPICK:-}" ] && jq -e --argjson idle "${IDLE:-0}" 'objects | (.ended | type) == "string" and .restarted == null and .waitStopped == null and (.state | IN("failed", "waiting"))
     and (.fixesRead | numbers // 0) + $idle <= now' "$f" > /dev/null 2>&1; then
-    relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
+    rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
   fi
   if [ ! -e "$f" ]; then why="the release limit is off: no release has run; pick takes the queue in its order"
   elif ! r=$(jq -cer 'objects | [(if .ended == null or .coverage == "running" then "run" elif (.state | IN("failed", "waiting")) and .restarted == null and .waitStopped == null then "red" else "off" end),
@@ -264,10 +291,11 @@ rellimit() { # <the open issues json, as the pick was given them>
     # The file is read only when it is there, so a dry pick makes none.
     if [ "$k" = off ] && [ -e "$RELHOLD" ] && relheld; then k=held; fi
     if [ "$k" = red ]; then
+      while :; do
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
       fc=$(endedrecs) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
-        && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") \
-        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$RELFIXJQ"'
+        && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
+        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile ys <(printf '%s' "$ys") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$RELFIXJQ"'
             $ta[0] as $ta | ($lines | map(select(.followups))) as $fc | def grow: . as $s
               | ($s.issues + [$fc[] | select((.issue | IN($s.issues[])) or (.card | IN($s.cards[]))) | .followups[] | numbers]
                   + [$is[0][] | select(.number | IN($s.issues[])) | (.parts // [])[] | .number | numbers]
@@ -278,17 +306,29 @@ rellimit() { # <the open issues json, as the pick was given them>
               | {issues: $i, cards: $c} | if . == $s then . else grow end;
             ($is[0] | map(.number)) as $open | [$ta[] | .id, .card, (.was // [])[] | strings] as $tids
             | .version as $v | .ended as $e | (.notes.card // "") as $n
+            | (.fixesOwn // [] | if type == "array" and all(.[]; type == "number") then . else error("its fixesOwn is not a list of issue numbers") end) as $own
             | (if .fixes | type == "array" then .fixes else [] end
               | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
-            | (if $n != "" then [] else $is[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
+            | (if $n != "" then [] else $ys[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
             | if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $old + $now
               | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
-            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and any($lines[]; .issue == $i))) then "wait" else empty end' "$f") \
+            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and (($i | IN($own[])) or any($lines[]; .issue == $i)))) then "wait" else empty end' "$f") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
+      # No fix holds the limit, but the last pick saw an open fix, or the record's last read (within IDLE, as `run`
+      # reads it in the background with no pick) lists a fix issue open that is no longer open: it closed since that
+      # read, and who opened it (fixesOwn) is not yet known. The limit goes off only on a fresh read, once a call.
+      [ -z "$set" ] && [ -z "${DRYPICK:-}" ] && [ -z "$rd" ] && { [[ $(cat "$RELLIMITF" 2>/dev/null) == "the release limit is on: $v waits on its fix cards;"* ]] \
+        || jq -e --slurpfile is <(printf '%s' "${1:-[]}") '($is[0] | map(.number)) as $open
+          | any(.fixes | arrays | .[]; .state == "open" and (.issue | numbers | IN($open[]) | not))' "$f" > /dev/null 2>&1; } || break
+      rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
+      done
       # Each fix landed or closed, and the run neither started again (restarted, relfixes()) nor its wait stopped: the
       # run is about to start again, so the limit stays on (issue 1846: the queue started between the two). Only a fix
-      # the loop built counts: a Tests page card, or an issue a card record names (the owner let it start), so an
-      # outsider's issue that says `Release fix: <version>` and closed before adopted() held it holds nothing.
+      # the owner let start counts: a Tests page card, an issue a card record names, or one the record's fixesOwn lists
+      # (relfixes(): the owner's, closed before a card took it), so an outsider's issue that says
+      # `Release fix: <version>` and closed before adopted() held it holds nothing. A fixesOwn of another shape stops the pick.
+      # An issue the owner released whose body changed after the yes (relfixtexts(), lib/relfix.sh) is no fix, open or
+      # closed: a `Release fix: <version>` line added to it after a card built it holds nothing.
       case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
     fi
     case $k in
@@ -334,29 +374,80 @@ edited() { # <control record> <open issues json>
     '[$x[] | select(.n | IN($ch[])) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
     | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
 }
-# The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) of issues no longer open removed.
+# The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) removed of issues no longer open
+# whose released entry has no sum now (a hold took it out). A closed issue's is kept while its entry has the sum: the
+# release limit reads a closed fix with the text of the yes (relfixtexts(), lib/relfix.sh).
 rehold() { # <open issues json>
   local c new f n o
   c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
-    [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") " || return 1
+    [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
   done
 }
-# The issue as a card is built from it (cardissueof(), lib/card.sh). An issue not the owner's that the owner released
+# The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
+# not held again, still has the sum of the body depends() read before its edit (no one else changed the text since the
+# release), the entry gets the sum of the body it wrote, and RELBODIES that body; else the pick would hold the issue
+# again for the engine's own edit (edited()). Any other entry (none, the owner's own issue's time, the sum of another
+# text) is left as it is. Under the records' lock. A file that is not {was, now} with two strings is refused.
+relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
+  local c new s w
+  jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
+    || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
+  c=$(ctl) && w=$(jq -j .was "$2" | p_sha256) && s=$(jq -j .now "$2" | p_sha256) && [ -n "$w" ] && [ -n "$s" ] || return 1
+  jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
+  new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new" || return 1
+  # After the record: a kept text that is not the new sum's then only fails a build after a later edit (relbody()).
+  mkdir -p "$RELBODIES" && jq -j .now "$2" > "$RELBODIES/$1.md.new" && mv -f "$RELBODIES/$1.md.new" "$RELBODIES/$1.md"
+}
+# The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
 # body can change after the pick read it, while the same-file check runs or before the card's brief, and a change
 # after the owner's yes never reaches the builder; the next pick holds the issue again (edited()), unless a card of it
-# is on the belt. Fails when that body is not kept as released.
+# is on the belt. The `Visible change approved:` lines added since the release that the owner wrote follow that body
+# (relyes()), so visplan() and lintyes() (lib/card.sh, lib/lint.sh), and approved() (lib/issues.sh), which gives the
+# card back for them, count the owner's later yes, and no line of anyone else. Fails when that body is not kept as
+# released, and when the issue has a kept body but no released sum: a `control hold` after the pick takes the entry
+# out and leaves the card on the belt, and the body GitHub shows then is not the one the owner said yes to.
 relbody() { # <issue> <the issue json, as gh issue view prints it>
   local r s
   r=$(ctl) && r=$(jq -r --arg k "$1" '.released[$k] | objects | .sum' <<<"$r") || return 1
+  [ -n "$r" ] || [ ! -e "$RELBODIES/$1.md" ] || { echo "conveyor: #$1 was held after your yes, so its text is not read; release it again" >&2; return 1; }
   [ -z "$r" ] || { s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] || return 1; }
   [ -n "$r" ] && [ "$s" != "$r" ] || { printf '%s\n' "$2"; return 0; }
   [ "$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null)" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
-  jq -c --rawfile b "$RELBODIES/$1.md" '.body = $b' <<<"$2"
+  relyes "$1" "$2"
 }
+# relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
+# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
+# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
+# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). History that cannot be read whole (more
+# than 100 versions, a version deleted, a newest version that is not the text, a first not saved by the author) adds
+# no line, nor does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
+relyes() { # <issue> <the issue json>
+  local q
+  [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
+  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
+    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
+    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
+  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
+    | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
+    def times($a): [yes[] | select(. == $a)] | length;
+    ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
+    | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
+    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
+      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, text: (if .deletedAt == null then .diff else null end)}) end) as $v
+    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; .text | type == "string")
+        and $v[-1].text == $now and $v[0].by == $i.author.login?
+      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        | select([range($v | length) | select(. as $j | ($v[$j].text | times($a)) > (if $j == 0 then 0 else $v[$j - 1].text | times($a) end))] | last as $j | $v[$j].by | IN($who[]))
+        | range($more) as $_ | $a]
+      else [] end) as $add
+    | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
+}
+# The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept().
+. "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
 # picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
@@ -476,24 +567,26 @@ drypick() { # <open issues file> <state folder>
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
 
-# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: up to TURNSTARTS cards while the belt
-# stays below the cap. Each pick after a start counts the card on the belt, reads the cap again from the control
+# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the
+# belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
 # fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
-# the first one ran (turnpick(): the same-file check beside the belt, the lanes, the machine's room, the control record
-# under the records' lock). The turn's own control record (ctl) is kept: the guard's reading (pct) was taken for it.
+# the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
+# same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
+# slot in one model call (overlap()); the picks after it start those it judged, OVLN at most. The turn's own control
+# record (ctl) is kept: the guard's reading (pct) was taken for it.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
 # more picks this turn; the next one restarts).
-TURNSTARTS=3
 turnpicks() {
-  local s=1 r k
+  # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh
+  local r k OVLTURN=open OVLN=''
   turnpick || return
-  while [ "$s" -lt "$TURNSTARTS" ]; do
+  while :; do
     building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
     k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] && ! apifresh || break
-    stdbkeeps; s=$((s + 1))
+    stdbkeeps
     turnpick; r=$?
     [ "$r" != 2 ] || return 2
     [ "$r" = 0 ] || break
@@ -503,33 +596,37 @@ turnpicks() {
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
 # call takes seconds and every card's line waits on that lock. Cards on the belt that change the same lines of a file
 # clash when the second lands, and that card goes back to a fix session; holding every card that might share a file
-# waits far longer. So the issue pick would take now (upnext's first) is read beside the cards on the belt (a card of
-# an issue with a picked line and no landed, closed or blocked one) by one short judgement: the builder's CLI on the
+# waits far longer. So the issues the free slots would take now (upnext's first <free slots>, in queue order) are read
+# beside the cards on the belt (a card of an issue with a picked line and no landed, closed or blocked one) and beside
+# each other by one short judgement, once a turn (turnpick(), lib/run.sh): the builder's CLI on the
 # last model the pack's models.allowed lists for that CLI (the pack lists them best first: the seed is the first; none
-# listed, the builder's own) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that the issue
-# and card #N clearly change the same part of the same file does the issue get `Depends on: #N` (depends(), the Board's
-# "Depends on…", which refuses a cycle) and a one-line comment naming the file and the card; the open issues the pick
-# reads then hold that line, so it takes the next issue, and this one waits on the card as any dependency does. A
-# call that fails, times out or answers anything else, or a dependency that cannot be written, leaves the issue to be
-# picked as it is. An issue is judged once against the same cards on the belt (OVL_SEEN), so a pick the machine holds
-# back is not asked again at every turn; one that got a dependency is never judged again by this loop, so the
-# owner's × on the Board is not undone. CONVEYOR_OVERLAP_CMD runs in place of the CLI, the prompt on its stdin and the
-# answer on its stdout (the tests' seam).
+# listed, the builder's own) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
+# and card #N, or an issue #N before it in that list, clearly change the same part of the same file does the issue get
+# `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
+# and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as
+# any dependency does. OVLN is the count of judged issues with no dependency added: the turn starts no more than that
+# (turnpick()). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
+# the issues to be picked as they are (OVLN empty: no count). An issue is judged once against the same cards on the
+# belt (OVL_SEEN), so a pick the machine holds back is not asked again at every turn; one that got a dependency is
+# never judged again by this loop, so the owner's × on the Board is not undone. That line is the engine's own edit: an
+# issue the owner released, whose text no one else changed, is not held again for it (relkeep()). CONVEYOR_OVERLAP_CMD runs in place of
+# the CLI, the prompt on its stdin and the answer on its stdout (the tests' seam).
 OVERLAP_TIMEOUT=90
 declare -gA OVL_SEEN=()
-OVERLAP='A queued issue is about to be built while other cards are being built (the cards on the belt). Two cards that
-change the same lines of a file clash when the second one lands. Decide whether the queued issue must wait for one of
-the cards on the belt.
-Answer DEPENDS only when the queued issue and that card clearly change the same part of the same file: both name the
-same function, the same test file or the same panel, for example. Sharing an area, a folder, or a file many changes
-touch such as README.md is not enough. When in doubt, answer NONE.
-Answer with exactly one line and nothing else, one of:
-DEPENDS #<the number of the card'"'"'s issue>: <the file both change>
+OVERLAP='Queued issues are about to be built while other cards are being built (the cards on the belt). Two cards that
+change the same lines of a file clash when the second one lands. Decide, for each queued issue in order, whether it
+must wait for one of the cards on the belt or for a queued issue listed before it.
+Answer DEPENDS only when the queued issue and that card or issue clearly change the same part of the same file: both
+name the same function, the same test file or the same panel, for example. Sharing an area, a folder, or a file many
+changes touch such as README.md is not enough. When in doubt, leave the issue out.
+Answer with one line for each queued issue that must wait, and nothing else:
+#<the queued issue> DEPENDS #<the number of the card'"'"'s issue, or of a queued issue before it>: <the file both change>
+When no queued issue must wait, answer with exactly one line:
 NONE'
-overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL to the open issues, with the lines it added, and OVLREL
-  local all n belt ans d f r ln c
-  OVL=$1 OVLREL=-
-  [ -n "$1" ] && all=$(turncards 2>/dev/null) && [ -n "$all" ] || return 0
+overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL and OVLN
+  local all n belt ans d f r ln c q k=${4:-1} todo='' w b l=()
+  OVL=$1 OVLREL=- OVLN=''
+  [ -n "$1" ] && all=$(turncards 2>/dev/null) || return 0
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
   # takes one (rehold()): else the check judges an issue the pick then holds, and the pick takes the next one unjudged.
   # When it cannot be applied, the pick's own rehold() fails too, and nothing is picked.
@@ -541,23 +638,45 @@ overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL 
   r=$(rellimit "$1") || return 0
   OVLREL=$r
   belt=$(jq -cs '[group_by(.card)[] | select(.[0].issue != 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not)) | .[0].issue] | unique' <<<"$all" 2>/dev/null) || return 0
-  [ "$belt" != '[]' ] || return 0
   # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
-  # issue the pick takes is the first one a free lane starts (lanefirst()), so that one is judged: under the lanes of
-  # <the control record>, which the pick after this check compares with its own (LANESEEN, lanekey()).
+  # issues the picks take are the first ones a free lane starts (lanefirst()), so those are judged: under the lanes of
+  # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()).
   ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
-  while if [ "$ln" = true ]; then n=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst); else
-      n=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r '.[0].number // empty'); fi && [ -n "$n" ]; do
-    [ -z "${OVL_SEEN[$n]+1}" ] && [ -z "${OVL_SEEN[$n $belt]+1}" ] || return 0
-    OVL_SEEN[$n $belt]=1
-    ans=$(overlapcall "$n" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of #$n failed ($ans); it is picked without it" >&2; return 0; }
-    [ "$ans" != NONE ] || return 0
-    d=${ans%%$'\t'*}; f=${ans#*$'\t'}
-    ans=$(depends "$n" add "$d" 2>&1) || { echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; return 0; }
-    OVL_SEEN[$n]=1
-    gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which is being built and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
+  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst "$k"); else
+    q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number'); fi || return 0
+  q=$(jq -Rcn '[inputs | select(test("^[0-9]+$")) | tonumber]' <<<"$q") && [ "$q" != '[]' ] || return 0
+  OVLN=$(jq length <<<"$q")
+  # One issue and no card on the belt: nothing to judge it beside. Every issue judged against these cards already: no call.
+  [ "$belt" != '[]' ] || [ "$OVLN" -gt 1 ] || return 0
+  for n in $(jq -r '.[]' <<<"$q"); do [ -n "${OVL_SEEN[$n]+1}" ] || [ -n "${OVL_SEEN[$n $belt]+1}" ] || todo=1; OVL_SEEN[$n $belt]=1; done
+  [ -n "$todo" ] || return 0
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of $(jq -r 'map("#\(.)") | join(", ")' <<<"$q") failed ($ans); they are picked without it" >&2; OVLN=''; return 0; }
+  [ "$ans" != NONE ] || return 0
+  # One "<issue> TAB <#N> TAB <file>" line for each issue that waits, in queue order. Read from a list, not stdin:
+  # depends() and gh_write ask GitHub.
+  mapfile -t l <<<"$ans"
+  for r in "${l[@]}"; do
+    IFS=$'\t' read -r n d f <<<"$r"
+    [ -z "${OVL_SEEN[$n]+1}" ] || continue # the owner's × on the Board is not undone
+    b=$(mktemp) || b=''
+    ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
+    OVL_SEEN[$n]=1 OVLN=$((OVLN - 1))
+    w='is being built'; jq -e --argjson d "$d" 'index($d) != null' <<<"$belt" >/dev/null || w='is queued before it'
+    gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which $w and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
       || echo "conveyor: #$n now waits on #$d; no comment could be added to it" >&2
-    OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL") || return 0
+    # The body written (depends(): DEPSBODY; the body read when the line was there already), which the pick reads: a
+    # released issue's kept sum follows it (relkeep()), else the pick holds the issue again for this edit and takes the
+    # next one unjudged. It is that body only when the body depends() read is the one the check judged: an edit made
+    # while the check ran (a Depends on line of its own puts the issue it names first, upnext's named) is not read by
+    # this turn, so the pick takes only issues the check judged. Else, or with no file (it could not be made or
+    # written), the line is added to the issue the pick reads.
+    if [ -n "$b" ] && [ -s "$b" ]; then
+      if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else locked relkeep "$n" "$b"; fi \
+        || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
+      OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" \
+        'map(if .number == $n then .body = (if (.body // "") == $b[0].was then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
+    else OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL")
+    fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
   done
 }
 # One answer from a model with no tools: the builder's CLI on the last model the pack's models.allowed lists for that
@@ -583,6 +702,10 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
         -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
     opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
+    # agy reads only, in the scratch folder (agyready readonly, lib/agy.sh).
+    antigravity) s=$(agyready "$d" readonly) || { echo "$s"; return 1; }
+      (REVIEW_TIMEOUT=$2 agyro "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
+      [ $rc != 0 ] || jq -Rrn "$AGYANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
     *) rc=1 ;;
   esac
   # Its login failed and the proxy is the builder's fallback: asked again at once through the proxy.
@@ -606,11 +729,12 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
     + (if $e == "" then "; no error output" else "; its error output: " + $e end)'
   [ "$rc" = 0 ] && return 1 || return $rc
 }
-# One same-file judgement (overlap()): prints "<card's issue>\t<file>" or NONE, else why not and fails.
-overlapcall() { # <issue> <the belt's issues, a JSON array> <open issues json> <the control record>
+# One same-file judgement of every queued issue (overlap()): prints NONE, or one "<issue>\t<#N>\t<file>" line for each
+# issue that waits, else why not and fails. #N is a card's issue on the belt or a queued issue before it.
+overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's issues, a JSON array> <open issues json> <the control record>
   local p d rc s a
-  p=$OVERLAP$'\n\n'$(jq -r --argjson n "$1" --argjson b "$2" 'def show: "#\(.number) \(.title // "")\n\((.body // "")[0:4000])\n";
-    "# The queued issue\n" + (map(select(.number == $n)) | map(show) | join("")) + "\n# The cards on the belt\n" + (map(select(.number | IN($b[]))) | map(show) | join("\n"))' <<<"$3") \
+  p=$OVERLAP$'\n\n'$(jq -r --argjson q "$1" --argjson b "$2" 'def show: "#\(.number) \(.title // "")\n\((.body // "")[0:4000])\n"; . as $is |
+    "# The queued issues\n" + ([$q[] as $n | $is[] | select(.number == $n)] | map(show) | join("\n")) + "\n# The cards on the belt\n" + (map(select(.number | IN($b[]))) | map(show) | join("\n"))' <<<"$3") \
     || { echo "the issues could not be read"; return 1; }
   d=$(mktemp -d) || { echo "no scratch folder"; return 1; }
   if [ -n "${CONVEYOR_OVERLAP_CMD:-}" ]; then
@@ -619,12 +743,17 @@ overlapcall() { # <issue> <the belt's issues, a JSON array> <open issues json> <
     s=$(askmodel "$d" "$OVERLAP_TIMEOUT" low "$4" "$p"); rc=$?
     [ -z "$s" ] || { rm -rf "$d"; echo "$s"; return 1; }
   fi
-  # Exactly one line (backticks and spaces around it dropped): NONE, or DEPENDS on a card of the belt and one file.
-  a=$(jq -Rrsn --argjson b "$2" 'input | split("\n") | map(gsub("^[[:space:]`*]+|[[:space:]`*]+$"; "") | select(. != ""))
-      | select(length == 1) | .[0] | if . == "NONE" then . else capture("^DEPENDS #(?<n>[0-9]+):[[:space:]]*(?<f>[^[:space:]].{0,199})$")
-      | select(.n | tonumber | IN($b[])) | "\(.n)\t\(.f)" end' "$d/answer" 2>/dev/null)
+  # Its lines (backticks and spaces around each dropped): NONE alone, or DEPENDS lines, each of a queued issue named
+  # once, on a card of the belt or a queued issue before it, and one file. Any other line fails the whole answer.
+  a=$(jq -Rrsn --argjson b "$2" --argjson q "$1" 'input | split("\n") | map(gsub("^[[:space:]`*]+|[[:space:]`*]+$"; "") | select(. != "")) as $l
+      | if $l == ["NONE"] then "NONE" else
+        [$l[] | capture("^#(?<q>[0-9]+) DEPENDS #(?<n>[0-9]+):[[:space:]]*(?<f>[^[:space:]][^\t]{0,198})$") | .q |= tonumber | .n |= tonumber] as $c
+        | select($l != [] and ($c | length) == ($l | length) and ($c | map(.q) | unique | length) == ($c | length))
+        | select(all($c[]; .n as $y | ($q | index($y)) as $j | .q as $x | ($q | index($x)) as $i
+          | $i != null and (($y | IN($b[])) or ($j != null and $j < $i))))
+        | $c | sort_by(.q as $x | $q | index($x)) | .[] | "\(.q)\t\(.n)\t\(.f)" end' "$d/answer" 2>/dev/null)
   rm -rf "$d"
   [ "$rc" = 0 ] || { echo "exit $rc; 124 is the ${OVERLAP_TIMEOUT}s timeout"; return 1; }
-  [ -n "$a" ] || { echo "the answer was not NONE or one DEPENDS line naming a card on the belt"; return 1; }
+  [ -n "$a" ] || { echo "the answer was not NONE or DEPENDS lines, each of a queued issue on a card on the belt or an issue queued before it"; return 1; }
   printf '%s\n' "$a"
 }

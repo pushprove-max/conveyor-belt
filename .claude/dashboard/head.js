@@ -14,8 +14,6 @@
   const count = (a) => (Array.isArray(a) ? a.length : null);
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-  // The most issues a host lists in the queue's `next` (conveyor.sh, `.[:10]`).
-  const QUEUE_LISTED = 10;
   // A cost figure with steps left out for want of a price says so: never a bare low figure. A cost that was read and is
   // null was not priced (the price table could not be run), or, per landed card, no card landed in the 7 days
   // (snapshot.sh, perLanded): its dash says which, not that it was not read.
@@ -31,7 +29,7 @@
   }
   // The machine head, on every tab: the machine's one Conveyor over every project (the machine part, dashboard.sh):
   // its state, the slots in use across all projects of the slots in force ("7 of 10", the figure Belt 3D's deck gives:
-  // dashboard_panels.sh, slots; the "On the belt" tile counts against the card cap instead), today's cost across projects, and
+  // dashboard_panels.sh, slots; the "Cards building" tile counts against the card cap instead), today's cost across projects, and
   // the one control that pauses or resumes the whole machine, "Pause all projects" (POST machine: it names no project
   // and changes no project's own record), and when paused who paused it and how to resume. With more than one project, the filter that shows one project only on every list (the one
   // project picker: the Board and the Rules show the project it picks), and the
@@ -54,7 +52,7 @@
     const name = h('span', 'machine-name', d.host ? `${where} ${d.host}` : where);
     const slots = h('span', 'machine-slots'), cost = h('span', 'machine-cost');
     slots.append(h('strong', null, n(d.used) === null ? '—' : n(d.cap) !== null ? `${d.used} of ${d.cap}` : String(d.used)),
-      h('span', null, n(d.cap) !== null ? ' cards at once' : ' cards at once, no limit for the machine'));
+      h('span', null, n(d.cap) !== null ? ' cards building now' : ' cards building now, no limit for the machine'));
     cost.append(h('strong', null, n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0)),
       h('span', null, n(d.todayLeftOut) > 0 ? ` today, every project (${plural(d.todayLeftOut, 'step has', 'steps have')} no price)` : ' today, every project'));
     // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown.
@@ -113,16 +111,16 @@
     label: 'At a glance',
     machine: { part: 'machine', draw: machine },
     tiles: [
-      { key: 'today', label: 'Today', panel: 'cost',
+      { key: 'today', label: 'Cost today', panel: 'cost',
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'todayUsd', 'todayLeftOut', 'todayEstimate', ctx) },
-      { key: 'week', label: '7 days', panel: 'cost', drop: 1,
+      { key: 'week', label: 'Cost, 7 days', panel: 'cost', drop: 1,
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'weekUsd', 'weekLeftOut', 'weekEstimate', ctx) },
-      { key: 'per', label: 'Per landed card', panel: 'cost', drop: 2,
+      { key: 'per', label: 'Cost per landed card', panel: 'cost', drop: 2,
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'perLandedUsd', 'perLandedLeftOut', 'perLandedEstimate', ctx) },
       // Cards on the belt of the card cap (the Belt part's cap: dashboard_panels.sh, cardcap), in any step and waiting
       // or not; a card that lands (offCap), or has landed and waits for its push, does not count against the card cap
       // (belt.js), though a landing card still holds a machine slot.
-      { key: 'belt', label: 'On the belt', panel: 'belt', drop: 5,
+      { key: 'belt', label: 'Cards building', panel: 'belt', drop: 5,
         read: (part) => {
           const b = part('belt');
           const all = b && Array.isArray(b.cards) ? b.cards.filter((c) => !(c && (c.landed || c.offCap))).length : null;
@@ -130,19 +128,17 @@
           const cards = all !== null && n(b.building) !== null ? b.building : all;
           return { value: cards, sub: cards !== null && n(b.cap) !== null ? `of ${b.cap}` : null };
         } },
-      // Issues ready to be picked, then those held: by the owner, by a label or by a rule as the Board splits the open
-      // issues, or, without that split, as the queue counts them. The queue's `next` lists only the first
-      // QUEUE_LISTED of each host, so the count of ready issues is the Board's split when it has one; without it, a
-      // list that may have been cut short is no count: a dash.
-      { key: 'queued', label: 'Queued', panel: 'queue', drop: 4,
+      // Issues ready to be picked, then those held: by the owner, by a label or by a rule, as the Board splits the open
+      // issues, summed over every project on the host (the record the Board steers, when one is, and each of its
+      // others); without a project's split (GitHub did not list its issues), a dash. It links to Held and queued issues.
+      { key: 'queued', label: 'Waiting to build', panel: 'board', drop: 4,
         read: (part) => {
-          const q = part('queue'), board = part('board');
-          const split = board && board.open && board.open.split;
-          const listed = q ? count(q.next) : null;
-          const queued = split && n(split.queued) !== null ? split.queued : listed !== null && listed < QUEUE_LISTED ? listed : null;
-          let held = null;
-          if (split && n(split.you) !== null && n(split.labelOrRule) !== null) held = split.you + split.labelOrRule;
-          else if (q && n(q.held) !== null) held = q.held;
+          const board = part('board');
+          const recs = board ? [board.repo ? board : null].concat(Object.values(board.others || {})).filter(Boolean) : [];
+          const splits = recs.map((r) => (r && r.open && r.open.split) || {});
+          const sum = (f) => (splits.length && splits.every((s) => f(s) !== null) ? splits.reduce((k, s) => k + f(s), 0) : null);
+          const queued = sum((s) => n(s.queued));
+          const held = sum((s) => (n(s.you) !== null && n(s.labelOrRule) !== null ? s.you + s.labelOrRule : null));
           return { value: queued, sub: queued !== null && held !== null ? `· ${held} held` : null };
         } },
       { key: 'landed', label: 'Landed today', panel: 'landed', drop: 3,

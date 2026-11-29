@@ -204,9 +204,10 @@ t_tcland() {
     || fail "the Tests page does not show f.test.sh as removed by card $c of no issue: $(jq -c '.tests.files[] | select(.file == "f.test.sh") | {removed, optimize}' <<<"$out")"
   [ "$(jq -c --arg c "$c" '.landed[] | select(.card == $c) | [.title, .body, .filed, (.track.steps | length), .step]' <<<"$out")" = "$(jq -cn --arg b "$body" '["Optimize the test file f.test.sh", $b, null, 6, "landed"]')" ] \
     || fail "Landed today lost the record of card $c of no issue (title, body, steps, result): $(jq -c '.landed' <<<"$out")"
+  # Its body has no Done-when section, which gh_write() refuses: the issue gets one that names the landing.
   out=$(loop cardissue "$c" 2>&1) && [ "$out" = https://github.com/o/r/issues/100101 ] \
-    && [ "$(jq -c '[.title, .body]' "$STUB/filed")" = "$(jq -cn --arg b "$body" '["Optimize the test file f.test.sh", $b]')" ] \
-    || fail "cardissue $c did not file an issue with its title and body: $out $(cat "$STUB/filed" 2>&1)"
+    && [ "$(jq -c '[.title, .body]' "$STUB/filed")" = "$(jq -cn --arg b "$body"$'\n\n## Done when\n'"- Conveyor card $c landed this change on main as ${sha:0:12}." '["Optimize the test file f.test.sh", $b]')" ] \
+    || fail "cardissue $c did not file an issue with its title, its body and a Done-when section naming its landing: $out $(cat "$STUB/filed" 2>&1)"
   # Bug it catches (R129): the issue was made with no built label and closed after, so a pick in between built the landed work again.
   [ "$(jq -c '.labels | map(.name)' "$STUB/filed")" = '["awaiting-deploy"]' ] \
     || fail "cardissue $c did not make the issue with the built label: $(cat "$STUB/filed")"
@@ -320,15 +321,15 @@ t_nioff() {
   # Bug caught (#1347): with foremanissues on, a Foreman order filed a bug-labelled issue with no `## Cause` section, which the Foreman's filing hook refuses for any other fix issue.
   if loop card 'Fix the empty Board' 'The Board shows no cards.' > "$STUB/c.out" 2> "$STUB/c.err"; then fail "card with foremanissues on filed a fix issue with no Cause section: $(cat "$STUB/c.out" "$STUB/filed")"; fi
   [ ! -e "$STUB/filed" ] || fail "card with no Cause section filed an issue all the same: $(cat "$STUB/filed")"
-  out=$(loop card 'Add a Rules row' $'Make it so.\n## Cause\nNo row exists.' 2> "$STUB/c.err") || fail "card with the default rules failed: $out $(cat "$STUB/c.err")"
+  out=$(loop card 'Add a Rules row' $'Make it so.\n## Cause\nNo row exists.\n## Done when\n- x' 2> "$STUB/c.err") || fail "card with the default rules failed: $out $(cat "$STUB/c.err")"
   n=${out##*/}
   [ "$(jq -rs 'map(.title) | join("|")' "$STUB/filed")" = 'Add a Rules row' ] && [ "$(loop control | jq -c --argjson n "$n" '.held | index($n) != null')" = true ] && [ ! -e "$(nicards)" ] \
     || fail "card with foremanissues on did not file its issue #$n held, or started a card: $out $(cat "$STUB/filed" 2>&1) $(loop control | jq -c .held)"
   # Bug caught (#1347): with releaseissues on the card command filed a bug-labelled fix issue with no `## Cause` section, which the Foreman's filing hook refuses for any other fix issue.
   if loop card --release 1.1.0 'Fix a.test.sh' 'Make it pass.' > "$STUB/c.out" 2> "$STUB/c.err"; then fail "card --release with releaseissues on filed a fix issue with no Cause section: $(cat "$STUB/c.out" "$STUB/filed")"; fi
   [ "$(jq -rs 'length' "$STUB/filed")" = 1 ] || fail "card --release with no Cause section filed an issue all the same: $(cat "$STUB/filed")"
-  out=$(loop card --release 1.1.0 'Fix a.test.sh' $'Make it pass.\n## Cause\nA stale file.' 2> "$STUB/c.err") || fail "card --release with the default rules failed: $out $(cat "$STUB/c.err")"
-  [ "$(jq -rs 'last | .body' "$STUB/filed")" = $'Make it pass.\n## Cause\nA stale file.\n\nRelease fix: 1.1.0' ] && [ ! -e "$(nicards)" ] \
+  out=$(loop card --release 1.1.0 'Fix a.test.sh' $'Make it pass.\n## Cause\nA stale file.\n## Done when\n- x' 2> "$STUB/c.err") || fail "card --release with the default rules failed: $out $(cat "$STUB/c.err")"
+  [ "$(jq -rs 'last | .body' "$STUB/filed")" = $'Make it pass.\n## Cause\nA stale file.\n## Done when\n- x\n\nRelease fix: 1.1.0' ] && [ ! -e "$(nicards)" ] \
     || fail "card --release with releaseissues on did not file an issue with the Release fix line: $(cat "$STUB/filed") $(cat "$(nicards)" 2>&1)"
   printf '%s\n' '[P2] a.txt:1 the word is wrong. Proof: a.txt line 1 reads "one"' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'

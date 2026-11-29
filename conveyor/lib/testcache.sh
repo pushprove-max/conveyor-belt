@@ -117,3 +117,14 @@ cacheoff() { # <worktree>
     $1 == "fail" { delete w[$2] } END { for (f in w) print f }' | sort)
   [ -z "$add" ] || printf '%s' "$add" >> "$1.rerun"
 }
+# The test line of a card that reuses the whole pass its tests had on the change it still holds (testedhere(),
+# cardlanding() in lib/cardland.sh): no run, so no cacheoff(). Its why names, as cacheoff() names a file it keeps
+# off, each test file that pass kept (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
+# of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
+# of only documentation sets with no run (docstested()), nor its units, which hold passes of files the card did not
+# select (<worktree>.rerun); no why when the pass names no file.
+reusedrec() { # <worktree> <sec>
+  jq -c --argjson s "$2" '{sec: $s, usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true}
+    + ((.kept | objects | select(. != {}) | {why: .}) // {})' "$1.ready" 2>/dev/null \
+    || jq -cn --argjson s "$2" '{sec: $s, usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true}'
+}

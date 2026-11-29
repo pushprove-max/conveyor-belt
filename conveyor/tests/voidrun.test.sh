@@ -150,16 +150,20 @@ t_voidhost() {
 # for want of room (in the first run and in the run again, which starts b.test as a file its list holds no line of);
 # the run was a result, so c.test ran on main and the card did not run its step again. Now the step's test line says
 # "no result", naming why, nothing runs on main, and the step runs again (run 3, with room) and passes.
+# Follow-up of issue 1696. Bug it catches too: the want of room lasted through three Test steps (runs 1 to 6), and the
+# third run with no result in a row blocked the card, so the room that came back for run 7 started no Test step. A
+# run with no result for a host problem is not counted: the card runs its step a fourth time and passes.
 t_voidhostcard() {
-  voidsetup '1 fail three' '2 fail three'
+  voidsetup '1 fail three' '2 fail three' '3 fail three' '4 fail three' '5 fail three' '6 fail three'
   # The runner's log of a file it did not start for want of room, as .conveyor/test-changed.sh writes it; the file's
   # end mark ($S/<its place>) is left, as the stub's files after it wait for it.
   # shellcheck disable=SC2016 # expanded where the test command sources it
-  echo '[ "$CONVEYOR_TEST_FILE" != b.test ] || case $n in 1 | 2) mkdir -p "$S" && : > "$S/${CONVEYOR_TEST_N:-1}"; printf "== b.test\nTESTRUN host\tb.test\tb.test did not start: no room\n-- notrun b.test\n" >> "$L"; exit 1 ;; esac' > "$STUB/pre"
+  echo '[ "$CONVEYOR_TEST_FILE" != b.test ] || case $n in 1 | 2 | 3 | 4 | 5 | 6) mkdir -p "$S" && : > "$S/${CONVEYOR_TEST_N:-1}"; printf "== b.test\nTESTRUN host\tb.test\tb.test did not start: no room\n-- notrun b.test\n" >> "$L"; exit 1 ;; esac' > "$STUB/pre"
   # loop: only a whole card shows its test line and the test step run again after a run with no result
   loop run 1 > "$STUB/run.out" 2>&1 || fail "run exited non-zero: $(cat "$STUB/run.out")"
-  [ "$(voidsteps)" = "test fail no result,test pass," ] \
-    || fail "the card whose run failed c.test and did not start b.test for want of room did not write a no-result test line and run its step again: $(voidsteps) $(cat "$STUB/run.out")"
+  [ "$(voidsteps)" = "test fail no result,test fail no result,test fail no result,test pass," ] \
+    || fail "the card whose runs 1 to 6 failed c.test and did not start b.test for want of room did not write three no-result test lines and run its step a fourth time: $(voidsteps) $(cat "$STUB/run.out")"
+  [ -z "$(st 'select(.step == "blocked") | .reason')" ] || fail "the card blocked on runs with no result for want of room: $(st 'select(.step == "blocked") | .reason')"
   [ "$(tline 1 .reason)" = "no result: exit 1: a problem of the host, not of a test: b.test did not start: no room" ] \
     || fail "the no-result test line does not name the file that did not start: $(tline 1 .reason)"
   [ ! -e "$STUB/rerun.main" ] && [ ! -e "$ST/mainred.json" ] || fail "the run with no result ran on main: $(cat "$STUB/rerun.main" "$ST/mainred.json" 2>&1)"
@@ -179,4 +183,19 @@ t_voidhosttimeout() {
     packget() { return 1; }; TEST_TIMEOUT=60 testfails "$w.test" 124 | jq -c '{timeout: .timeout.file, stopped, files: [.files[].file], passed, host}' ) )
   [ "$got" = '{"timeout":"a.test.sh","stopped":["a.test.sh"],"files":[],"passed":[],"host":["h.test.sh"]}' ] \
     || fail "the failures of a run that timed out in a.test.sh with h.test.sh not started for want of room (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) do not name a.test.sh alone as stopped and h.test.sh as host: $got"
+}
+
+# Bug it catches (#1594 follow-up): the run's limit fired (exit 124) while .conveyor/test-changed.sh cleaned up after it
+# logged `-- FAIL a.test.sh` for the only file, so the run's own log `files` has a.test.sh begun and not ended.
+# testfails() names no file as the timeout's (a.test.sh ended), and voidrun() took the run as one with no test file
+# running, so cardfailed() ran the step again and the failure never reached verdicts(). The failure is a result.
+t_voidshutfail() {
+  local w=$T/$CASE/wt got
+  mkdir -p "$w.testlog" && printf '%s\n' 'TESTRUN files=1' '== a.test.sh' > "$w.testlog/files" \
+    && printf '%s\n' '== a.test.sh' 'not ok one' '-- FAIL a.test.sh' > "$w.testlog/test-changed.log" \
+    && : > "$w.test" || fail "the run's logs could not be made"
+  got=$( ( eval "$(sed -n '/^voidrun() {/,/^}/p; /^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^hostonly() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
+    packget() { return 1; }; TEST_TIMEOUT=60 voidrun "$w" 124 && echo void; TEST_TIMEOUT=60 testfails "$w.test" 124 | jq -c '{timeout: .timeout.file, files: [.files[].file]}' ) )
+  [ "$got" = '{"timeout":null,"files":["a.test.sh"]}' ] \
+    || fail "a run (exit 124) whose only file logged -- FAIL in its runner's log before the limit fired in cleanup (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) was taken as one with no result, or its failure is lost: $got"
 }

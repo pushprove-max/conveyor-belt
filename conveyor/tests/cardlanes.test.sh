@@ -194,6 +194,17 @@ t_lanesred() {
   lanepick '[1]' > /dev/null && [ "$(pickline 'lane, cardKind, red: (.mainRed != null)')" = '{"lane":2,"cardKind":"red","red":true}' ] \
     || fail "Card 2 (main-red fixes) free: $(pickline 'issue, lane, cardKind, mainRed') $(cat "$T/$CASE/err")"
 }
+# Bug it catches: a push block's entry (no case) stayed in queue.red, and so in queue.unserved as a red card no lane
+# takes, after its commit was pushed by hand, while redpick() drops that entry and starts no card. Commit a is on
+# origin, b is not: only b's push block is queued.
+t_lanesredpushed() {
+  local a b
+  setup '[]'; : > "$ST/cards.jsonl"
+  a=$(git -C "$R" rev-parse HEAD) && git -C "$R" commit -q --allow-empty -m b && b=$(git -C "$R" rev-parse HEAD) || fail "commit b could not be made"
+  jq -cn --arg a "$a" --arg b "$b" '{reds: [{sha: $a, cases: [], push: {check: "typecheck", card: "c1", issue: 1}}, {sha: $b, cases: [], push: {check: "typecheck", card: "c2", issue: 2}}]}' > "$ST/mainred.json"
+  fx_in 'cd "$R" && redqueued | jq -c "map(.sha)"'
+  [ "$(cat "$T/$CASE/run.out")" = "[\"$b\"]" ] || fail "redqueued with push blocks at $a (on origin) and $b (not pushed): $(cat "$T/$CASE/run.out")"
+}
 
 # A card picked on <lane> of <issue>, as the loop's pick writes its line, in the card records or <file>.
 heldline() { # <card> <issue> <lane> [<file>]
@@ -318,4 +329,84 @@ t_lanesonlyturn() {
   TURNONLY='[5]' laneturn '[5]' '[["issue"], ["test", "red"]]'
   [ "$(cat "$T/$CASE/run.out")" = 'started: 5' ] && [ "$(pickline 'issue, lane')" = '{"issue":5,"lane":2}' ] && [ ! -e "$T/$CASE/asked" ] \
     || fail "--only 5, cA on Card 1 waiting on #5, Card 2 (test fixes, main-red fixes) free: the urgent pick did not start #5 on Card 2: $(cat "$T/$CASE/run.out") $(pickline 'issue, lane'), the same-file check asked: $([ -e "$T/$CASE/asked" ] && echo yes || echo no)"
+}
+
+# The queue of #1890's case: 10 lanes, none of which takes "test", two Tests page cards and one review follow-up
+# queued; laneLend <true or false>.
+unservedqueue() {
+  setup '[]'; : > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "a.test.sh", title: "Split the test file a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", id: "c20261101T000000-p-0", card: null},
+    {file: "b.test.sh", title: "Split the test file b.test.sh", body: "Split it.", time: "2026-11-01T00:00:01Z", id: "c20261101T000001-p-0", card: null},
+    {title: "Review follow-up of #4", body: "Fix it.", label: "Review follow-up of #4", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z", id: "c20261101T000002-p-0", card: null}]}' > "$ST/testactions/cards.json"
+  ctlset ".cap = 10 | .lanes = [range(10) | [\"issue\", \"followup\"]] | .laneLend = $1"
+}
+# #1890 D1, D3. Bug it catches: 17 Tests page cards sat queued for good, as no lane took "test" and laneLend was off,
+# and nothing said so. The snapshot names the kind with its count and cards (queue.unserved), and `foreman status`
+# (watch-conveyor.sh --status on that snapshot) prints its line; the follow-up, which the lanes take, is not named.
+t_lanesunserved() {
+  local snap out want='[{"kind":"test","count":2,"cards":["c20261101T000000-p-0","c20261101T000001-p-0"]}]'
+  unservedqueue false
+  snap=$T/$CASE/snap.json; loop snapshot --fresh > "$snap" || fail "the snapshot failed"
+  [ "$(jq -c '[.queue.cards[].cardKind]' "$snap")" = '["test","test","followup"]' ] || fail "the queued cards' kinds: $(jq -c '.queue.cards' "$snap")"
+  [ "$(jq -c '.queue.unserved' "$snap")" = "$want" ] || fail "10 lanes of issue and followup, laneLend off: queue.unserved $(jq -c '.queue.unserved' "$snap"), not $want"
+  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "the host file could not be written"
+  out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1)
+  # Once: the queue's line, with no second "needs you:" copy of it from the wake's list of Needs you kinds.
+  grep -qxF 'no lane takes test cards: 2 queued (Rules, Lanes)' <<<"$out" && [ "$(grep -cF 'no lane takes test cards' <<<"$out")" = 1 ] \
+    && ! grep -qF 'no lane takes followup' <<<"$out" \
+    || fail "foreman status (watch-conveyor.sh --status on a snapshot with queue.unserved $want) does not print the test kind's line once and alone: $out"
+}
+# Bug it catches: lanesunserved() named a kind an open lane takes, or the lanes past the record's list (open, at the
+# default cap), or a record that does not read named nothing and said nothing.
+t_lanesunfn() {
+  eval "$(grep '^LANE' "$SRC/lib/control.sh")"; . "$SRC/lib/cardlanes.sh"
+  local CAP0=6 got q='[{"id":"c1","kind":"test"},{"id":"c2","kind":"test"},{"id":3,"kind":"issue"}]'
+  got=$(lanesunserved '{"cap":2,"lanes":[["issue"],["followup"]]}' "$q")
+  [ "$got" = $'test\t2' ] || fail "lanesunserved on lanes issue and followup, queue $q: '$got', not 'test<TAB>2'"
+  got=$(lanesunserved '{"cap":2,"lanes":[["issue"],[]]}' "$q")$(lanesunserved '{"lanes":[["issue"],["issue"]]}' "$q")
+  [ -z "$got" ] || fail "lanesunserved with an open lane (Card 2, or Cards 3 to 6 past the list at the default cap), queue $q: '$got', not nothing"
+  got=$(lanesunserved '{"lanes":' "$q" 2>&1)
+  [ "$got" = 'lanesunserved: the control record does not read: no kind is named unserved' ] || fail "lanesunserved on the record '{\"lanes\":', queue $q: '$got'"
+}
+# #1890 D2. Bug it catches: a kind no lane names was called stuck while laneLend lets a free lane start it.
+t_lanesunlend() {
+  local out
+  unservedqueue true
+  out=$(loop snapshot --fresh) || fail "the snapshot failed"
+  [ "$(jq -c '.queue.unserved' <<<"$out")" = '[]' ] || fail "10 lanes of issue and followup, laneLend on: queue.unserved $(jq -c '.queue.unserved' <<<"$out"), not []"
+}
+# Bug it catches: queue.unserved left out the queued GitHub issues (queue.order) and the main-red fixes (queue.red),
+# so a flaky-test issue, a release fix or a main-red fix no lane takes was not named. And the kept snapshot, read while
+# a new build runs, still counted the cards started since (recordsNow's started) as queued. Lanes for issues and
+# follow-ups, lend off: #6 (test) and #7 (release) of the issues, the Tests page card and a main-red fix are named.
+t_lanesunkept() {
+  local out t lk now c=c20261101T000400-p-0 r=1111111111111111111111111111111111111111
+  kindsqueue
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$c" '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", id: $c, card: null}]}' > "$ST/testactions/cards.json"
+  jq -cn --arg r "$r" '{reds: [{sha: $r, cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
+  ctlset '.cap = 2 | .lanes = [["issue"], ["followup"]] | .laneLend = false'
+  out=$(loop snapshot --fresh) || fail "no snapshot"
+  [ "$(jq -c '.queue.unserved' <<<"$out")" = '[{"kind":"red","count":1,"cards":["'"$r"'"]},{"kind":"release","count":1,"cards":[7]},{"kind":"test","count":2,"cards":[6,"'"$c"'"]}]' ] \
+    || fail "lanes issue and followup, lend off, issues #5 #6 #7, card $c and the fix of $r queued: queue.unserved $(jq -c '.queue.unserved' <<<"$out")"
+  # #6, the Tests page card and the main-red fix start after the build; the kept snapshot is read (its lock held: no
+  # build replaces it) with them. Only #7 is still queued.
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+  jq -cn --arg t "$now" --arg c "$c" --arg r "$r" '{card: "c20261101T000500-p-0", issue: 6, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Flaky test: a.test.sh fails at random"},
+    {card: "c20261101T000600-p-0", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Split the test file f.test.sh", testFile: "f.test.sh", entry: $c},
+    {card: "c20261101T000700-p-0", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Main is red: x.test.sh: t_x", mainRed: $r}' >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot) || fail "the reader exited non-zero"
+  exec {lk}>&-
+  [ "$(jq -c '[(.recordsNow.started | length), .queue.unserved]' <<<"$out")" = '[3,[{"kind":"release","count":1,"cards":[7]}]]' ] \
+    || fail "the kept snapshot with #6, card $c and the fix of $r started since: started $(jq -c '.recordsNow.started' <<<"$out") queue.unserved $(jq -c '.queue.unserved' <<<"$out")"
+}
+# Bug (issue 1906): the turn's one same-file check judged only the first issue a free lane starts, so the picks after
+# it started the next ones unjudged. lanefirst <count> gives the first <count> issues whose kind a free lane starts,
+# in queue order, passing over the kinds no free lane takes.
+t_lanefirstcount() {
+  setup '[]'
+  local got
+  got=$(printf '%s\n' '{"take": ["issue", "test"]}' '5 release' '6 issue' '7 test' '8 issue' | lanefn lanefirst 2 | tr '\n' ' ')
+  [ "$got" = '6 7 ' ] || fail "lanefirst 2 on #5 (release), #6 (issue), #7 (test), #8 (issue) with issue and test lanes free gave '$got', not #6 and #7; $(cat "$T/$CASE/err")"
 }

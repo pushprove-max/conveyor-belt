@@ -7,7 +7,6 @@
   project only as an example.
 - bash 5.1 + jq for the engine, Python 3 standard library for the Board unless a card names a pinned library; macOS and
   Linux both supported (lib/portable.sh).
-- The smallest change that fully solves the issue; no feature flags; no compatibility code for old data.
 - A test encodes why the behaviour matters and fails if the behaviour breaks; never weaken an existing test to pass.
 - A new engine test case goes in the area file it belongs to under `conveyor/tests/`, or a new file there; never in
   the runner, `conveyor/conveyor.test.sh`. No case file over 600 lines.
@@ -16,13 +15,6 @@
   the idle merge after its last rule read, change the rule, resume, and assert no merge was asked. The test asserts the
   stored state or the outside action, never after a sleep, and never by forcing the order inside a helper: the real
   command can stay racy while such a test passes.
-- No wrapper that only runs other tests again: the test run already runs them, so it proves nothing and doubles their
-  time (#357 removed two, 31 s of every run cut).
-- A case that runs several fixtures one after another is split into one case per fixture: the runner runs cases side
-  by side, so the file takes about its slowest fixture (`metrics` 79% cut, `stall` 71%).
-- A case that proves one engine function calls that function; a whole card run is kept for what only a whole card
-  proves: a card run pays for the loop, its sessions and waits (`testfails` 76% cut, #362; `testrec` 89%, #371).
-- These three rules, with their measurements, are also in `conveyor/tests/speed/README.md`.
 - A card changes the suite's runner `.conveyor/test-full.sh`, the engine's runner `conveyor/conveyor.test.sh` or the
   pack's `test` settings only when its issue names that file or setting: such a change makes the next release run
   every test file, not only the files that changed or failed (`conveyor/commands/release-prep.sh`). When the card must
@@ -44,10 +36,11 @@
   spans), never as plain text of its own: text in backticks shows as a code span, never with its backticks.
 - To find a bash function of the engine, its callers and its tests, run `bash .conveyor/where.sh <function>` before you
   grep.
+- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
+  change.
 
 Your own test runs, in a build or fix session:
-- In a build or fix session, run the cases you added or changed and the existing cases that cover the code you changed.
-  Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
+- Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).
 - Run `.conveyor/test-changed.sh` at most once in a session, and only when the change touches code shared across areas
   of the engine. Do not run the whole `conveyor/conveyor.test.sh`: the Test step

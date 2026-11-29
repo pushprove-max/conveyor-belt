@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: the form of an issue the engine files (issueform(), lib/issueform.sh). gh_write() (lib/issues.sh)
+# refuses an `issue create` whose body has no "## Done when" section with a bullet, and each engine template files a
+# body with one. An issue with no such section has no Done-when items, so its card's reply is checked for nothing.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$SRC/lib/issueform.sh" || exit 1
+
+# The helpers are named if*: every case file is sourced into one shell, so a name another file uses would replace its.
+ifbody() { sed -n "${1}p" "$STUB/filed" 2>/dev/null | jq -r .body; } # <n>: the body of the nth issue filed
+ifsect() { awk '/^## Done when[ \t]*$/ { s = 1; next } /^#/ { s = 0 } s' <<<"$1"; } # <body>: the lines of its Done-when section
+# <what filed it> <bullet> [<n>]: the nth issue filed (the first by default) has a body issueform passes, with the
+# bullet as a line of its Done-when section (a bullet above the heading is no item of it).
+ifform() {
+  local b; b=$(ifbody "${3:-1}")
+  [ -n "$b" ] && issueform "$b" > /dev/null && grep -qxF -- "$2" <<<"$(ifsect "$b")" \
+    || fail "$1 filed no body that issueform passes with the line '$2' in its Done-when section (exit ${RC:-}): $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
+}
+# Bug caught: gh_write filed an issue with no "## Done when" section, so no card of it checked a reply. The refusal
+# comes before the privacy check: the body refused holds a home path, which a public pack's privacy check refuses
+# (exit 3) and keeps the text of; neither happens here.
+t_issueformgate() {
+  local H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, so this file holds none itself; no host file
+  local no="Fix $H/user/notes.txt."$'\n\nDone when: it works.' ok=$'Fix it.\n\n## Done when\n- x' bare=$'Fix it.\n\n## Done when\n\n## Notes\n- x'
+  local fenced=$'Fix it.\n\n- ~~~\n  ## Done when\n  - x\n  ~~~' # a section quoted in a list item's fenced block is none
+  setup '[]';tune '.privacy.mode = "public"'
+  fx_in "gh_write issue create --title t --body $(printf %q "$no")"
+  [ "$RC" = 1 ] && grep -qxF "$ISSUEFORM_WHY" "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] && [ -z "$(ls "$ST/privacy" 2>/dev/null)" ] \
+    || fail "gh_write issue create --body '$no' was not refused with ISSUEFORM_WHY before the privacy check (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1) $(ls "$ST/privacy" 2>&1)"
+  fx_in "printf %s $(printf %q "$no") | gh_write issue create --title t --body-file -"
+  [ "$RC" = 1 ] && grep -qxF "$ISSUEFORM_WHY" "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] \
+    || fail "gh_write issue create --body-file - of '$no' was not refused with ISSUEFORM_WHY (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+  fx_in "gh_write issue create --title t -b $(printf %q "$bare")"
+  [ "$RC" = 1 ] && grep -qxF "$ISSUEFORM_WHY" "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] \
+    || fail "gh_write issue create -b '$bare' (a heading with no bullet before the next) was not refused (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+  fx_in "gh_write issue create --title t --body $(printf %q "$fenced")"
+  [ "$RC" = 1 ] && grep -qxF "$ISSUEFORM_WHY" "$T/$CASE/run.out" && [ ! -e "$STUB/filed" ] \
+    || fail "gh_write issue create --body '$fenced' (the section only in a list item's fenced block) was not refused (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+  fx_in "gh_write issue create --title t --body $(printf %q "$ok")"
+  [ "$RC" = 0 ] && [ "$(ifbody 1)" = "$ok" ] \
+    || fail "gh_write issue create --body '$ok' did not reach the gh stub (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+}
+# Bug caught: issueform passed a section that the Done-when check of a card's reply (DONEWHEN, lib/donewhen.sh) reads
+# no item of: an indented heading (DONEWHEN reads one at the start of a line), or a second section after the first
+# (DONEWHEN reads the first alone, so the items of the second are never checked).
+t_issueformshapes() {
+  local b out
+  # Bug caught (tab after a list marker): unfenced() took a list marker only with a space after it, so `-\t~~~` (and
+  # `2.\t~~~`) was read as more text of the item above. The fence under it, indented less than the tabbed item's text,
+  # was then read as in that item and closed at the heading, so the quoted section in it passed. It ends the tabbed
+  # item and is a fence outside the list, as GitHub shows it. The Foreman's filing hook reads through it too.
+  for b in $'Fix it.\n\n  ## Done when\n- x' $'- a\n-\t~~~\n  ```\n## Done when\n- x\n```' $'1. a\n2.\t~~~\n   ```\n## Done when\n- x\n```'; do
+    ! out=$(issueform "$b") && [ "$out" = "$ISSUEFORM_WHY" ] || fail "issueform passed the body '$b': $out"
+  done
+  # Bug caught: a body with two Done-when headings was told to add a section, which still fails, and not which line to
+  # fix. The refusal names the line of each heading, a fenced one too, and says to take out the extra headings.
+  for b in $'Fix it.\n\n## Done when\n- x\n\n## Done when\n- y|3, 6' $'```\n## Done when\n- an example\n```\n\n## Done when\n- x\n# done when|2, 6, 8'; do
+    ! out=$(issueform "${b%|*}") && [ "$out" = "${ISSUEFORM_TWICE//<lines>/${b##*|}}" ] \
+      && [[ $out == *"at lines ${b##*|} of its body"* && $out == *'take out each other "Done when" heading'* ]] \
+      && [[ $out != *'Add the section'* ]] \
+      || fail "issueform of the body '${b%|*}' did not refuse it naming the lines ${b##*|} and telling to take out the extra headings: $out"
+  done
+  b=$'Fix it.\r\n\r\n## DONE WHEN\r\n  - x\r\n' # any case, CRLF and an indented bullet pass, as DONEWHEN reads them
+  out=$(issueform "$b") || fail "issueform refused the body '$b': $out"
+  b=$'-\tA list item with a tab after its marker.\n\n## Done when\n-\tx' # a tab after a marker hides no section of its own
+  out=$(issueform "$b") || fail "issueform refused the body '$b': $out"
+}
+
+# Each engine template files a body issueform passes, with the bullet the issue's design names for it. Each case files
+# through the template's own function, as the loop calls it: a template with no section is refused by gh_write.
+t_issueformflaky() {
+  setup '[]';fx_in 'for s in a b c; do flaky "$s" "[{\"case\": \"one\"}]" || exit 1; done'
+  ifform "flaky of the case one from three sources" '- The case fails no more for the cause found, and a case forces that cause.'
+}
+t_issueformflakypush() {
+  setup '[]';fx_in 'flakypush 0123456789abcdef "lib/tests/x.test.sh failed" lib/tests/x.test.sh'
+  ifform "flakypush of lib/tests/x.test.sh" '- The case fails no more for the cause found, and a case forces that cause.'
+}
+t_issueformfollowup() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P2] lib/a.sh:1 the word is wrong' 'VERDICT: NO-GO' > "$STUB/r.review"
+  jq -cn '{number: 7, title: "t", body: "b", labels: [], milestone: null}' > "$STUB/parent.json"
+  fx_in 'followups c1-7 "$(cat "$STUB/parent.json")" "$STUB/r.review"'
+  ifform "followups of '[P2] lib/a.sh:1 ...'" "- The finding's proof input no longer shows the problem, and a test runs that input."
+}
+# Bug caught: each finding of a follow-up of several had a section of its own, and the Done-when check of a card's
+# reply reads the first alone: a cleanup finding's item stood for them all, and the bug finding after it asked no test.
+t_issueformfugroup() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P3][cleanup] lib/a.sh:1 a dead line' '[P2] lib/a.sh:2 the word is wrong' 'VERDICT: NO-GO' > "$STUB/r.review"
+  jq -cn '{number: 7, title: "t", body: "b", labels: [], milestone: null}' > "$STUB/parent.json"
+  fx_in 'followups c1-7 "$(cat "$STUB/parent.json")" "$STUB/r.review"'
+  [ "$(grep -c '' "$STUB/filed" 2>/dev/null)" = 1 ] || fail "the two findings were not filed as one follow-up: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
+  ifform "followups of a cleanup finding, then a bug" '- F1: The finding no longer holds, and the code does what it did before.'
+  ifform "followups of a cleanup finding, then a bug" "- F2: The finding's proof input no longer shows the problem, and a test runs that input."
+}
+# A [cleanup] finding, as followups() reads the mark, asks for no test (bug: its item asked for a test of a fault).
+t_issueformdeclined() {
+  setup '[]';loop declined add c1-7 7 judge 'no proof' '[P2] lib/a.sh:1 a nit' > /dev/null && loop declined add c1-7 7 judge 'no proof' '[P3][cleanup] lib/a.sh:2 a dead line' > /dev/null \
+    || fail "the findings were not declined"
+  local id; for id in $(jq -r .id "$ST/declined.jsonl"); do loop declined build "$id" >> "$T/$CASE/run.out" 2>&1; done
+  ifform "declined build of '[P2] lib/a.sh:1 a nit'" "- The finding's proof input no longer shows the problem, and a test runs that input."
+  ifform "declined build of '[P3][cleanup] lib/a.sh:2 a dead line'" '- The finding no longer holds, and the code does what it did before.' 2
+}
+# The whole test on main (maintest(), lib/followups.sh), through the loop's main-test, as the loop runs it.
+t_issueformmaintest() {
+  export XDG_CONFIG_HOME=$T/$CASE/config # the host file it changes is the case's own
+  setup '[]';tune '.test.main = ". \"$STUB/main-cmd\""'; echo 'echo "FAIL [one]: no word"; exit 1' > "$STUB/main-cmd"
+  CONVEYOR_NOW=1800000000 loop main-test > "$T/$CASE/run.out" 2>&1
+  ifform "main-test whose whole test failed in case one" '- The cases named above pass on main, and a test covers their cause.'
+}
+# The full test suite's fix card (lib/fulltest.sh): its body is made only inside the run, so the case runs it, with a
+# suite of one file that always fails, and ftland() and ftended() of fulltest.test.sh.
+t_issueformfulltest() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test.full = ". \"$STUB/full-cmd\""'
+  cat > "$STUB/full-cmd" <<'EOF'
+log=$CONVEYOR_TEST_LOG/run.log; echo "== old.test"; echo "== old.test" >> "$log"
+echo "FAIL [old]: expected 1, got 2"; echo "-- FAIL old.test" >> "$log"; exit 1
+EOF
+  ftland
+  # ftended polls: `loop full-test push` returns once it has started the run in the background (lib/fulltest.sh).
+  loop full-test push > "$T/$CASE/run.out" 2>&1 || fail "push landed did not start: $(cat "$T/$CASE/run.out")"; ftended 1
+  ifform "the full test suite failing in old.test: old" '- The cases named above pass on main, and a test covers their cause.'
+}
+t_issueformhealsbatch() {
+  setup '[]'
+  jq -cn '{id: "h00000000a1", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: null, finding: "[P2] a slow poll", why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
+  loop heals batch - > "$T/$CASE/run.out" 2>&1
+  ifform "heals batch - of one entry" '- The fault each self-heals finding above names cannot come back, and a test shows it.'
+}
+# Bug: a batch of cleanup entries alone got a Done-when item that asked for a test of a fault, which a cleanup has none of.
+t_issueformhealscleanup() {
+  setup '[]'
+  jq -cn '{id: "h00000000c1", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: null, finding: "[P3] lib/a.sh:1 a dead line", why: "no effect", effect: "cleanup", from: "review"}' >> "$ST/selfheals.jsonl"
+  loop heals batch - > "$T/$CASE/run.out" 2>&1
+  ifform "heals batch - of one cleanup entry" '- Each finding above that still holds is fixed, and the code does what it did before.'
+}
+# A cleanup entry moved up to harm has no type label, as no test can fail for it (t_healsharm): bug: its item asked for one.
+t_issueformhealsharm() {
+  setup '[]'
+  jq -cn '{id: "h00000000b1", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, area: null, finding: "[P2] lib/a.sh:1 a late line", why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
+  jq -cn '{id: "h00000000b2", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, area: null, finding: "[P3] lib/a.sh:2 a dead line", why: "no effect", effect: "cleanup", from: "review"}' >> "$ST/selfheals.jsonl"
+  loop heals harm h00000000b1 h00000000b2 > "$T/$CASE/run.out" 2>&1
+  ifform "heals harm h00000000b1" '- The fault this self-heal mended cannot come back, and a test shows it.'
+  ifform "heals harm h00000000b2 (cleanup)" '- The finding no longer holds, and the code does what it did before.' 2
+}
+# The survey keeps its own two bullets: the design's bullet for it names a test file, and a survey names none.
+t_issueformsurvey() {
+  setup '[]';fx_in 'surveyfile "Test-speed survey, first" "$(surveybody 3 first)"'
+  ifform "surveyfile of surveybody 3 first" "- The survey report lists each test file's clock and CPU seconds, measured alone by this card, with each shared helper the measurements point to named for the Foreman."
+  ifform "surveyfile of surveybody 3 first" '- The slowest lists and .conveyor/test-times.json are rewritten from the same times.'
+}
+t_issueformtestrule() {
+  setup '[]';fx_in 'testrulefile "{\"rule\": \"failed\", \"measure\": \"failed\", \"file\": \"lib/tests/x.test.sh\", \"values\": {\"count\": 3, \"days\": 7}, \"limit\": 2, \"cards\": []}"'
+  ifform "testrulefile of a match of lib/tests/x.test.sh" '- The test file named above meets its rule, and its cases pass.'
+}

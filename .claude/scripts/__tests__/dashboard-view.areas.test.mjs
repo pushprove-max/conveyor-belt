@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // An area's name on the Board from a pack whose area prefix does not hold the separator (`labels.areaPrefix` "area",
-// labels "area:x"). Bug (issue 289): the name kept the colon, so the held list grouped an area as ":x".
+// labels "area:x"). Bug (issue 289): the name kept the colon, so the lists named an area ":x".
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, full, act, panel, board, groupsOf, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, full, act, panel, board, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -20,17 +20,8 @@ function bare() {
 }
 const texts = (sel) => Array.from(sel.options, (o) => o.textContent);
 
-test('Areas: with the prefix "area", the held list groups the label area:x as x, not :x', () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, bare());
-  // The held list grouped by Area (its default is Opened by).
-  const by = w.document.querySelector('#panel-rules-held [data-act="held-by"]');
-  by.value = 'area'; by.dispatchEvent(new w.Event('change'));
-  assert.deepEqual(groupsOf(w).map((g) => g[0]).sort(), ['web', 'x']);
-});
-
 test('Areas: with the prefix "area", the open-issues list and its area filter name the area without the colon', () => {
-  const w = boot({ tab: 'rules' });
+  const w = boot();
   deliver(w, bare());
   const list = panel(w, 'rules-issues');
   assert.match(list.querySelector('.rules-issue[data-issue="76"] .board-from').textContent, /^x$/);
@@ -38,7 +29,7 @@ test('Areas: with the prefix "area", the open-issues list and its area filter na
 });
 
 test('Areas: with the prefix "area", the Board\'s area filter names the area without the colon', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, bare());
   assert.deepEqual(texts(act(board(w), 'barea')), ['Any area', 'x']);
 });

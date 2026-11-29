@@ -47,6 +47,7 @@
 #   every other entry of the Board's Needs you: .claude/scripts/dashboard_needs.json is the one list of its kinds,
 #     which the Board reads too, each with the snapshot field it is read from (the whole test failing on main, an engine
 #     update not taken, test issues held, a pipeline change held for the owner, a dependency that cannot be read,
+#     a queued kind no lane takes (queue.unserved: "no lane takes test cards: 2 queued (Rules, Lanes)", once a kind),
 #     and any kind added to the list later, under its kind). A held pipeline change's line names it, its parent and
 #     its finding: "pipeline change held: #615 (follow-up of #597): <finding>"
 #   no loop running, a push failing for over 10 minutes or listed under the Board's blocked cards (needsYou.blocked:
@@ -214,10 +215,13 @@ PROBLEMS=$SUITE$PUSHED$REF'def one: tostring | gsub("\\s+"; " ") | .[0:240];
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
     # A push that went on over a pre-push hook that failed naming test files that each passed alone (health pushFlaky,
-    # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone.
-    (.pushFlaky | objects | (.issues | arrays | map("#\(.)")) as $i
+    # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
+    # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh) is
+    # "held for the owner"; a snapshot without that list (of an older engine) holds none.
+    (.pushFlaky | objects | [.held | arrays | .[] | numbers] as $h | (.issues | arrays | map("#\(.)")) as $i
+      | ($i - ($i - ($h | map("#\(.)")))) as $hi | ($i - $hi) as $fi
       | ["pushflaky:\(.time)", "push flaky", ($i | join(" ")),
-         "push went on: the pre-push hook failed naming \(.files | arrays | join(", ")), flaky: passed alone\(if $i == [] then "" else "; held for the owner: \($i | join(", "))" end)" | one]),
+         "push went on: the pre-push hook failed naming \(.files | arrays | join(", ")), flaky: passed alone\(if $fi == [] then "" else "; flaky issue: \($fi | join(", "))" end)\(if $hi == [] then "" else "; held for the owner: \($hi | join(", "))" end)" | one]),
     (.refused | arrays | .[] | objects | ["refused:\(.card):\(.since)", "full test run refused", ref, "\(ref): the test step \(.reason | one)"]),
     # The machine hold (health machineHold, conveyor/lib/mainred.sh machinehold()): once a hold, by when it began,
     # naming the failing cases too (issue 1613), each whole: one cuts only the part before them, as a case name cut
@@ -275,6 +279,7 @@ PROBLEMS=$SUITE$PUSHED$REF'def one: tostring | gsub("\\s+"; " ") | .[0:240];
         elif $k == "testRules" then ["testRules\($id)", "test issues held", "", "the test rules matched \(.matched) files, over the cap of \(.cap) a day, so they filed none" | one]
         elif $k == "prices" then (.models | arrays | map(tostring)) as $m | ["prices:\($m | join(","))", "models with no price", "",
           "\($m | length) models the belt runs or offers have no price: \($m | join(", ")); add them on the Board, Rules, Model prices" | one]
+        elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]
         else ["\($k)\(if $id == "" then ":" + (tojson | one) else $id end)", $k, $n, "\($k): \($n) \(.title // .reason // tojson)" | one] end),
@@ -312,8 +317,8 @@ unreported() {
 # now (loop.json's cards and the landed cards not yet pushed, recordsNow) with "the snapshot, as of <snapshotAt>, is behind the card records", and while the loop runs its cards
 # against the cap, loop.json's count now while the snapshot is behind (recordsNow, commands/snapshot.sh); then, while the card folder's free disk is under the floor, "loop: paused: free disk <n> GB under the <floor> GB floor" (health's state, lib/control.sh state()); then, when the
 # snapshot names the engine stopped and ps no longer shows it stopped, "the engine (pid <n>) runs" or "has ended"; then a card a line: issue, or a main-red fix card's name, step, time in step, title cut to 60 characters), the
-# cards waiting on other issues, the queued issues the release limit keeps off the belt (queue.order release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card id> ..."), and the held issues as issue numbers, the self-heals list's line (lib.sh healsdef), the whole-suite run under way (else the last one that ended),
-# then every problem a wake names (the blocked cards as NOWBLOCKED gives them), the push failing at once, the suite that ended left out (its line is above), and a release-prep started again by its landed fixes (it needs no one), each "needs you: <text>", then each card unreported names, "not yet reported: blocked #N (card <id>)" (or a card's name and id, who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why
+# cards waiting on other issues, each queued kind no lane takes (queue.unserved: "no lane takes <kind> cards: <count> queued (Rules, Lanes)"), the queued issues the release limit keeps off the belt (queue.order release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card id> ..."), and the held issues as issue numbers, the self-heals list's line (lib.sh healsdef), the whole-suite run under way (else the last one that ended),
+# then every problem a wake names (the blocked cards as NOWBLOCKED gives them), the push failing at once, the suite that ended and each queued kind no lane takes left out (their lines are above), and a release-prep started again by its landed fixes (it needs no one), each "needs you: <text>", then each card unreported names, "not yet reported: blocked #N (card <id>)" (or a card's name and id, who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why
 # never empty and one line (the last the engine said: of a stack trace, its error); when one read before (keepsnap),
 # "<repo>: the last snapshot, made <age> ago (a new one failed: <why>):" in its place, and that snapshot's lines as above. <project> names one
 # record of mine; with none, every one of them. Then the watcher's last poll, from
@@ -351,6 +356,9 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   (.belt | arrays | .[] | objects | "  \(ref) \(.step)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
     + " \((.stepAt | fromdate? | $now - .) // null | if . == null then "?" else took end) \(.title // "" | tostring | gsub("\\s+"; " ") | .[0:60] | sub(" $"; ""))"),
   (.queue.waiting | arrays | select(length > 0) | "waiting: " + (map(objects | "\(.issue | num) on \(.waitsFor | arrays | map(num) | join(" "))") | join(", "))),
+  # Each queued kind no lane takes while laneLend is off (queue.unserved, snapshot.sh). Not "cannot start": the loop can
+  # still start one with no lane (a retried issue a card waits on, a main-red fix past the cap: lib/run.sh turnpick()).
+  (.queue.unserved | arrays | .[] | objects | "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)"),
   ([.queue.order | arrays | .[] | objects | select(.release | strings | . != "")] | group_by(.release)[] | "waits for release \(.[0].release): " + (map(.issue | num) | join(" "))), (.control.order | arrays | select(length > 0) | "pinned: " + (map(num) | join(" "))), # the pinned order (control order), first to last: an issue as #<n>, a card id as its text
   # Each held issue with what holds it and the step that clears it, from its reasons (snapshot.sh, open.held), then when the owner released it (released, #1627); none: the number alone. Then each other open issue the owner released (control.released): one released into the queue.
   (.open.held | arrays | select(length > 0) | "held: " + (map(objects | . as $h | ([($h.reasons | arrays | .[] | objects | heldwhy($h)), ($h.released | strings | "you released it \(.)")] | join("; ")) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
@@ -422,7 +430,7 @@ if [ "${1:-}" = --status ]; then
     jq -r --arg repo "$repo" --argjson now "$now" "$STATUS" <<<"$rec" 2>/dev/null || echo "$repo: the snapshot's belt does not read"
     [ -z "$eng" ] || echo "$eng"
     if probs=$(jq -r --argjson push -1 --argjson now "$now" --argjson poll "$POLL" --argjson await '[]' --argjson hist '[null]' --slurpfile kinds "$KINDS" "$NOWBLOCKED$PROBLEMS" <<<"$rec" 2>/dev/null); then
-      awk -F'\t' '$1 != "" && $2 != "suite ended" && $2 != "release started again" { print "needs you: " $4 }' <<<"$probs"
+      awk -F'\t' '$1 != "" && $2 != "suite ended" && $2 != "release started again" && $2 != "kind no lane takes" { print "needs you: " $4 }' <<<"$probs"
       awk -v r="$repo" '$0 != "" { print r "\t" $0 }' <<<"$probs" | unreported "$now" | cut -d' ' -f2-
     else echo "needs you: unknown, the snapshot holds no health record"; fi
   done <<<"$RECS"

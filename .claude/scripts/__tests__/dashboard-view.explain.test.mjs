@@ -4,7 +4,7 @@
 // controls) is open to a phone, which shows no hover text.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, tick, key, full, trackOf, tile, tabBtn, STORE, $, css, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, next, tick, key, full, trackOf, tile, tabBtn, STORE, $, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const tipEl = (w) => w.document.getElementById('tip');
@@ -17,7 +17,7 @@ test('Needs you cannot be hidden: no hide control, a fixed ticked box in Customi
   deliver(w, full());
   assert.equal(panel(w, 'needs').querySelector('.tool.hide'), null, 'Needs you has no hide control');
   w.document.getElementById('customize-open').click();
-  assert.equal(w.document.getElementById('show-queue').disabled, false, 'every other panel can be hidden from Customize (issue 408: no panel head has a hide control)');
+  assert.equal(w.document.getElementById('show-health').disabled, false, 'every other panel can be hidden from Customize (issue 408: no panel head has a hide control)');
   const box = w.document.getElementById('show-needs');
   assert.ok(box.checked && box.disabled, 'its box in Customize is ticked and cannot be changed');
   assert.equal(box.closest('label').textContent, 'Needs you (always shown)');
@@ -25,9 +25,9 @@ test('Needs you cannot be hidden: no hide control, a fixed ticked box in Customi
   assert.equal(panel(w, 'needs').hidden, false);
   assert.equal(w.localStorage.getItem(STORE), null, 'nothing was kept');
 
-  const kept = boot({ store: { [STORE]: JSON.stringify({ tabs: { overview: { hidden: ['needs', 'queue'] } } }) } });
+  const kept = boot({ store: { [STORE]: JSON.stringify({ tabs: { overview: { hidden: ['needs', 'health'] } } }) } });
   assert.equal(panel(kept, 'needs').hidden, false, 'a layout kept with Needs you hidden shows it');
-  assert.equal(panel(kept, 'queue').hidden, true, 'and still hides what it may');
+  assert.equal(panel(kept, 'health').hidden, true, 'and still hides what it may');
   assert.equal($(kept, '#customize-open .label').textContent, 'Customize (1 hidden)');
 });
 
@@ -108,7 +108,7 @@ test('an open step pill kept in its place shows its new words when its step chan
 // Bug (review of UX24): a head tile's mark is kept and hidden when its figure no longer leaves anything out; its open
 // words stayed showing what was left out before.
 test('an open head mark closes when its figure no longer leaves anything out, and shows new words when they change', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   const data = full();
   Object.assign(data.panels.cost.data.cards, { unpricedSteps: 2, todayLeftOut: 2 });
   deliver(w, data);
@@ -131,7 +131,7 @@ test('an open head mark closes when its figure no longer leaves anything out, an
 // Bug (UX24): a cost figure that leaves out steps with no price said so only on hover over its mark; and the mark sits
 // in a link, so a tap went to the Cost panel's tab and never showed the words.
 test('a head tile\'s mark opens its words on a tap and does not follow the tile\'s link; the rest of the tile still does', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   const data = full();
   Object.assign(data.panels.cost.data.cards, { unpricedSteps: 2, todayLeftOut: 2 });
   deliver(w, data);
@@ -139,7 +139,7 @@ test('a head tile\'s mark opens its words on a tap and does not follow the tile\
   assert.equal(mark.hidden, false);
   mark.click();
   assert.equal(shown(w), '2 steps have no price', 'the mark opens what the figure leaves out');
-  assert.equal(tabBtn(w, 'control').getAttribute('aria-selected'), 'true', 'and the tab did not change');
+  assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'and the tab did not change');
   today.querySelector('.stat-label').click();
   assert.equal(shown(w), null);
   // Issue 408: the tile's first tap says its gap under the figure; the next opens its panel.
@@ -148,24 +148,21 @@ test('a head tile\'s mark opens its words on a tap and does not follow the tile\
   assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true', 'the tile itself still opens its panel');
 });
 
-// Bug (UX24): what Pause after current and Stop now do, and what pausing the machine or a project does, was only in
-// hover text. At phone width it is printed under the controls; wider, the hover text stays and nothing is printed.
-test('the loop\'s controls print what they do under them at phone width only', () => {
-  const w = boot({ tab: 'control' });
+// Bug (UX24): what Pause after current and Stop now do, and what pausing the machine does, was only in hover text. At
+// It is printed under the controls, at each width since issue 1883 (that it shows at desktop width is in
+// dashboard-view.words-b.test.mjs).
+test('the loop\'s controls print what they do under them', () => {
+  const w = boot();
   deliver(w, full());
   const note = panel(w, 'board-loop').querySelector('.board-bar .phone-note');
   assert.equal(note.textContent, 'Pause after current: the cards in progress finish, and Conveyor picks nothing new. Stop now: the cards in progress end and go back to the queue.');
-  assert.match(panel(w, 'machine').querySelector('.project-acts .phone-note').textContent, /^sample picks no new card; its cards running finish/);
   assert.match(w.document.querySelector('#machine-head .phone-note').textContent, /^No project starts a new card; cards running finish/);
-  assert.match(css, /\n\.phone-note \{ display: none; \}/, 'hidden by default');
-  const phone = /@media \(max-width: 700px\) \{([\s\S]*?)\n\}/.exec(css)[1];
-  assert.match(phone, /\.phone-note \{ display: block;/, 'shown at phone width');
 });
 
 // Bug (#15): stopped, the note said "Start: Conveyor picks again", a button the bar does not have (it is "Resume
 // <repo>"), and explained Stop now, which is disabled while stopped.
 test('the stopped loop\'s phone note names Resume and says nothing of the disabled Stop now', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot();
   const data = full();
   Object.assign(data.panels.board.data, { state: 'stopped', control: { ...data.panels.board.data.control, mode: 'stop' } });
   deliver(w, data);

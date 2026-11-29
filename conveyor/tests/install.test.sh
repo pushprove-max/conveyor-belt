@@ -198,7 +198,9 @@ t_leaninstall() {
   [ "$(jq -c . "$CLAUDE_CONFIG_DIR/settings.json")" = '{"env":{}}' ] && [ "$(cat "$SERENA_HOME/serena_config.yml")" = 'web_dashboard: true' ] \
     && [ ! -e "$XDG_DATA_HOME/conveyor/lean-settings.json" ] \
     || fail "an install on a machine with no lean settings' record changed the Claude settings or Serena's config: $(cat "$CLAUDE_CONFIG_DIR/settings.json" "$SERENA_HOME/serena_config.yml")"
-  echo '{"answer": "yes", "added": ["env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "serena:web_dashboard"], "at": "2026-11-27T00:00:00Z"}' > "$XDG_DATA_HOME/conveyor/lean-settings.json"
+  # The record as leanput writes it (v 2, each file named): leanpath refuses one that names no file.
+  jq -n --arg c "$CLAUDE_CONFIG_DIR/settings.json" --arg s "$SERENA_HOME/serena_config.yml" \
+    '{v: 2, answer: "yes", added: ["env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "serena:web_dashboard"], claude: $c, serena: $s, at: "2026-11-27T00:00:00Z"}' > "$XDG_DATA_HOME/conveyor/lean-settings.json"
   bash "$X" install "$B" > "$T/$CASE/out" 2>&1 || fail "the install of $B failed: $(cat "$T/$CASE/out")"
   [ "$(jq -cS . "$CLAUDE_CONFIG_DIR/settings.json")" = '{"env":{"CLAUDE_CODE_ENABLE_AWAY_SUMMARY":"0"},"skillListingMaxDescChars":400}' ] \
     || fail "the install of a new commit on the machine's yes did not write the keys never written, or wrote again the one the user took away: $(cat "$CLAUDE_CONFIG_DIR/settings.json"); $(cat "$T/$CASE/out")"

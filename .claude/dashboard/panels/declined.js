@@ -200,9 +200,12 @@
   const noAnswer = () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' });
   window.DASH_APP.panel({
     id: 'declined',
-    title: 'Declined',
+    title: 'Declined findings',
+    help: [['.panel-head', 'afterend', 'The judge did not send these findings to the builder. P0 is the most serious level, P3 the least.']],  // app.js, panel()
     size: 'wide',
     tab: 'overview',
+    order: 13,
+    closed: true,
     projects: true,
     declinedOf: 'declined',
     rows: 5, // the step of its list (ctx.more)
@@ -263,9 +266,9 @@
         if (x.dismissed) return li;
         const box = h('div', 'answer'), note = h('p', 'answer-note');
         note.setAttribute('aria-live', 'polite');
-        // File as issue costs a build: it asks for a second click (ctx.twice: the first click arms it for 5 s). Dismiss
+        // "Build this finding (costs a build)" files it as an issue, so it costs a build: it asks for a second click (ctx.twice: the first click arms it for 5 s). Dismiss
         // cannot be undone: a second click too.
-        const b = h('button', 'btn', 'File as issue'), off = h('button', 'btn btn-quiet', 'Dismiss');
+        const b = h('button', 'btn', 'Build this finding (costs a build)'), off = h('button', 'btn btn-quiet', 'Dismiss (do not build)');
         b.type = 'button'; off.type = 'button';
         b.dataset.act = 'build'; off.dataset.act = 'dismiss';
         const draw = () => {

@@ -55,7 +55,8 @@ t_autoport() {
   grep -qx '# This review is of a port alone' "$STUB/prompt.4" && grep -qxF "The difference is the file $(cat "$STUB/portwt" 2>&1).port." "$STUB/prompt.4" \
     && ! grep -q '^# This review is of a port alone' "$STUB/prompt.3" \
     || fail "the port's review, and it alone, was not told it reviews the port and handed the .port file: $(grep -n 'port' "$STUB/prompt.4" 2>&1 | tail -n 4)"
-  [ "$(tr '\n' ' ' < "$STUB/closed")" = "100101 100102 100103 " ] && [ "$(st 'select(.issue == 8 and .step == "landed") | [.leftover, .followups] | tojson')" = '[true,[100104,100105,100106]]' ] \
+  # The loop's findings share one follow-up (#1893): withdrawn at the port, then filed again.
+  [ "$(tr '\n' ' ' < "$STUB/closed")" = "100101 " ] && [ "$(st 'select(.issue == 8 and .step == "landed") | [.leftover, .followups] | tojson')" = '[true,[100102]]' ] \
     && [ "$(tr '\n' ' ' < "$R/a.txt")" = "ONE two " ] || fail "the port did not withdraw the follow-ups and file the loop's findings again at its landing: $(st 'select(.issue == 8 and .step == "landed")')"
   # Bug: the filed line after the port's GO said the loop ended on that GO, not on review 3's max-reviews whose
   # findings it files.

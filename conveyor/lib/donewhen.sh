@@ -111,21 +111,24 @@ trailerview() { # <worktree>
 # be at its root or in any folder; an absolute path, or one under ~, is not in it) does not fail the item: it is a note
 # the review is shown beside the D<n> lines, as a reply often names a missing file on purpose (the owner, 2026-11-12).
 # The items are the bullets at the section's least indent (a nested bullet is part of its
-# item). Every TODO or [VERIFY]
+# item). An issue whose section gives no item, or that has none, is read in the old inline form ("Done when: <text>",
+# each piece of it cut at "; " one item: dwinline, lib/issueform.sh). Every TODO or [VERIFY]
 # marker the staged change adds (more lines holding it added than removed, so a moved line is not added) must be
 # named in the reply, on a line that names its file exactly. DONEWHEN reads the
 # issue (its input), $r (the reply), $m (the added markers, [<file>, <marker>] pairs) and $wt; it prints nothing for
-# an issue with no such section or no bullet in it, else {items, met (the items met so far), failed, paths ({n, p}:
+# an issue with no item in either form, else {items, met (the items met so far), failed, paths ({n, p}:
 # the files each met line names), lines (the reply's D<n> lines), detail (each item {n, text: the issue's bullet,
 # said: the reply's D<n> line, null with none}, each cut to 500 characters)}.
-DONEWHEN='def sect($t; $atend): [$t | splits("\r?\n")] as $l
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
+DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
     | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
     | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
   def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; "") | capture("^(?<p>.*?)(?<l>:[0-9]+(-[0-9]+)?)?[.,:;]*$")
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
-  (sect(.body // ""; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
-    | map(select((.i | length) == $min) | .t)) as $texts | ($texts | length) as $items
+  (.body // "") as $b
+  | (sect($b; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
+    | map(select((.i | length) == $min) | .t) | if . == [] then $b | dwinline else . end) as $texts | ($texts | length) as $items
   | select($items > 0)
   | [sect($r; true) // [] | .[] | . as $x | capture("^\\s*(?:[-*+]\\s+)?`?D(?<n>[0-9]+)`?\\s+(?<k>met|not met)\\s*(?:\\[[^\\]]*\\]\\s*)?:\\s*(?<e>.*?)\\s*$"; "i")
       | .n |= tonumber | .k |= ascii_downcase | .line = $x] as $d
@@ -167,6 +170,74 @@ addedmarks() { # <worktree>
       [[ $t = 0 || $k != *TODO* ]] || printf '%s\0TODO\0' "$p"; [[ $v = 0 || $k != *'[VERIFY]'* ]] || printf '%s\0[VERIFY]\0' "$p"
     done | jq -Rsc 'split("\u0000") | .[:-1] | [range(0; length; 2) as $i | .[$i:$i + 2]]'
 }
+# Docs lines the staged change (the index in use) leaves untrue: a shell function whose `name() {` line it removes and
+# adds nowhere (renamed when the same hunk adds another function, else removed), a command whose `cmd <name>` line of
+# conveyor/conveyor.sh it removes, renames or adds, a pack setting whose `"<name>": {` property of
+# conveyor/schema/pack.schema.json it removes, renames or adds, and a control rule key `rules.<key>` its removed lines
+# name and its added lines do not. A removed function or setting the index still defines (in another file or place),
+# and a removed rule key that a file of the index other than a Markdown page still names (as `rules["<key>"]`, or
+# where the rule is set), is not removed. The pages are README.md, */README.md and docs/**/*.md of the index, so a
+# file it leaves out (precheck's draft reply) is no page. Each line of a page the change does not change that names a
+# removed or renamed name (whole word) is a hit `<page>:<line>: names <name>, which this change <removed|renamed>`;
+# an added name no page names is one hit `<name>: no page names it`. With a reply file, a hit whose `<page>:<line>`
+# (or `<name>` for an added one) a reply line `Docs kept: <that> <why>` names is answered and not printed. At most 50
+# hits print, then `and <n> more`.
+# A name match can be a false hit (a page that names an old name on purpose, a common word), so a hit never blocks:
+# precheck lists it, and checked() gives it one fix session. Fails when git cannot read the change.
+docdrift() { # <worktree> [<reply file>]
+  local r names pages=() changed p q how k n hits=() kept=''
+  names=$(git -C "$1" diff --cached --no-renames --no-color -U0) || return 1
+  names=$(awk '
+    /^diff --git / { f = ""; inh = 0; next }
+    !inh && /^--- / { if ($0 != "--- /dev/null") f = substr($0, 7); next }
+    !inh && /^\+\+\+ / { if ($0 != "+++ /dev/null") f = substr($0, 7); next }
+    /^@@/ { inh = 1; h++; next }
+    !inh || !/^[-+]/ { next }
+    { s = substr($0, 1, 1); l = substr($0, 2) }
+    f ~ /\.sh$/ && match(l, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*\(\)[ \t]*\{/) { n = l; sub(/^[ \t]*/, "", n); sub(/\(.*/, "", n); key("f", n) }
+    f == "conveyor/conveyor.sh" && match(l, /^cmd[ \t]+[A-Za-z0-9_-]+[ \t]/) { n = substr(l, 4); sub(/^[ \t]+/, "", n); sub(/[ \t].*/, "", n); key("c", n) }
+    f == "conveyor/schema/pack.schema.json" && match(l, /^[ \t]*"[A-Za-z0-9_]+"[ \t]*:[ \t]*\{/) { n = l; sub(/^[ \t]*"/, "", n); sub(/".*/, "", n)
+      if (n !~ /^(properties|items|additionalProperties|patternProperties|default|definitions|if|then|else|not|contains|propertyNames)$/) key("s", n) }
+    { t = l; while (match(t, /(^|[^A-Za-z0-9_\/.-])rules\.[A-Za-z][A-Za-z0-9_]*/)) { n = substr(t, RSTART, RLENGTH); sub(/^.*rules\./, "rules.", n); t = substr(t, RSTART + RLENGTH)
+        if (n !~ /^rules\.(md|sh|json|js|py|txt)$/) { if (s == "-") rr[n] = 1; else ra[n] = 1 } } }
+    function key(k, n) { if (s == "-") { rm[k, n] = h; kind[k, n] = k; name[k, n] = n } else { ad[k, n] = h; kind[k, n] = k; name[k, n] = n } }
+    END {
+      for (x in ad) if (!(x in rm)) hnew[kind[x], ad[x]] = 1
+      for (x in kind) { k = kind[x]; n = name[x]
+        if ((k, n) in rm && !((k, n) in ad)) print (((k, rm[k, n]) in hnew) ? "renamed" : "removed") "\t" k "\t" n
+        else if (k != "f" && (k, n) in ad && !((k, n) in rm)) print "added\t" k "\t" n }
+      for (n in rr) if (!(n in ra)) print "removed\tr\t" n
+    }' <<<"$names" | sort -u)
+  [ -n "$names" ] || return 0
+  while IFS= read -r -d '' p; do [ -f "$1/$p" ] && pages+=("$p"); done < <(git -C "$1" ls-files -cz -- README.md '*/README.md' 'docs/*.md')
+  changed=$(git -C "$1" diff --cached --no-renames --name-only -- README.md '*/README.md' 'docs/*.md') || return 1
+  [ -z "${2:-}" ] || kept=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?`?Docs kept:`?[[:space:]]+`?([^[:space:]`]+)`?[[:space:]]+[^[:space:]].*$/\2/p' "$2")
+  while IFS=$'\t' read -r how k n; do
+    # A removed name the index still defines or names (git grep: 0 found, 1 none, else an error) is not removed.
+    case $how:$k in
+      added:*) r=1 ;;
+      *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh'; r=$? ;;
+      *:s) git -C "$1" grep --cached -qE "^[[:space:]]*\"$n\"[[:space:]]*:[[:space:]]*\{" -- conveyor/schema/pack.schema.json; r=$? ;;
+      *:r) git -C "$1" grep --cached -qwF -- "${n#rules.}" -- . ':(exclude)*.md'; r=$? ;;
+      *) r=1 ;;
+    esac
+    [ $r = 1 ] || { [ $r = 0 ] && continue; return 1; }
+    if [ "$how" = added ]; then
+      [ ${#pages[@]} != 0 ] && (cd "$1" && grep -qwF -- "$n" "${pages[@]}") || hits+=("$n"$'\t'"$n: no page names it")
+    elif [ ${#pages[@]} != 0 ]; then
+      while IFS= read -r p; do q=${p#*:}; p=${p%%:*}; ! grep -qxF -- "$p" <<<"$changed" || continue
+        p=$p:${q%%:*}; hits+=("$p"$'\t'"$p: names $n, which this change $how")
+      done < <(cd "$1" && grep -HnwF -- "$n" "${pages[@]}")
+    fi
+  done <<<"$names"
+  n=0; r=0
+  for p in "${hits[@]}"; do
+    ! grep -qxF -- "${p%%$'\t'*}" <<<"$kept" || continue
+    r=$((r + 1)); [ $r -gt 50 ] || { printf '%s\n' "${p#*$'\t'}"; continue; }
+    n=$((n + 1))
+  done
+  [ $n = 0 ] || echo "and $n more"
+}
 # Each draft reply `conveyor.sh precheck` left out of the change (commands/precheck.sh; their paths in
 # <worktree>.briefs/reply, one a line) is left out of the card's change too, after the session (session(),
 # lib/session.sh), before anything stages the worktree: moved beside it, to <worktree>.reply.kept (then .reply.kept-2
@@ -188,7 +259,7 @@ replyout() { # <worktree>
 # The check of the last session's reply (its stream in <worktree>.out) against the staged change: prints
 # {items, met, failed} (and notes, the files named that are not there, when there is one), and detail (DONEWHEN's),
 # nothing when it is skipped
-# (no such section, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
+# (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
 # in <worktree>.donewhen for the review.
 donewhen() { # <worktree> <issue json>
   local m k n p miss='[]'
@@ -288,10 +359,11 @@ asks() { # <worktree>
 # lines: doneLines). A session that changed nothing and asks the owner a question (asks()) blocks the card with that
 # question, before the check; so does each fix session below that changed nothing and asks one. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# Then the project's checks (treecheck()), before any review or test: a failure goes to one fix session told their
+# Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
+# (treecheck()), before any review or test: a failure goes to one fix session told their
 # output, and they run again on its change; a second failure blocks the card with that output. Fails when the card blocked.
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
-  dwchecked "$@" || return 1
+  dwchecked "$@" && docschecked "$1" "$2" "$3" "$5" || return 1
   local out t r
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
@@ -303,6 +375,18 @@ checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <ste
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
   [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }
+}
+# The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
+# session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be
+# a false hit), so the card goes on after that session whatever it did. Fails when the card blocked.
+docschecked() { # <card> <issue> <worktree> <the sessions' prompt>
+  local h t
+  h=$(docdrift "$3" <(lastreply "$3.out" whole)) || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
+  [ -n "$h" ] || return 0
+  began "$1" "$2" fix
+  t=$(session "$3" "$4"$'\n\n'"$DOCSFIX"$'\n'"$h" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  record "$1" "$2" fix ok "$(jq -c --arg r "docs lines name a changed name: ${h//$'\n'/; }" '. + {reason: $r}' <<<"$t")"
+  [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "fix: the session changed nothing and asks the owner: $t"; return 1; }
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
   local k t f
@@ -388,9 +472,11 @@ numbered() { # <worktree>
 }
 # Where a diff puts line <n> of the file <p> (a path, or its end after a /, as a finding names it): "<path>:<line>",
 # the same file:line when the diff does not change that file or the lines above it, the new path when it renames the
-# file, or null when it removes or replaces that line or deletes the file. The file is the path <p> names exactly, in
-# the worktree's files ($ls) or the diff; else the one file whose path ends in "/<p>"; when more than one does, which
-# file it names is not known, so null too.
+# file, or null when it removes or replaces that line or deletes the file. A line the diff removes and adds again with
+# the same text, in that file or another, moved: the k-th removed line with that text in the diff is at the k-th added
+# one (marked()). When the diff removes that text more or fewer times than it adds it, which line moved is not known,
+# so null too. The file is the path <p> names exactly, in the worktree's files ($ls) or the diff; else the one file
+# whose path ends in "/<p>"; when more than one does, which file it names is not known, so null too.
 # shellcheck disable=SC2016 # jq's $ names, not the shell's
 MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     if $l | startswith("diff --git ") then . + [{old: null, new: null, hunks: []}]
@@ -401,24 +487,31 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     elif .[-1].hunks == [] and ($l | startswith("rename to ")) then .[-1].new = $l[10:]
     elif $l | test("^@@ -[0-9]+(,[0-9]+)? \\+[0-9]+(,[0-9]+)? @@") then ($l | capture("^@@ -(?<a>[0-9]+)(,(?<b>[0-9]+))? \\+(?<c>[0-9]+)(,(?<d>[0-9]+))? @@")) as $m
       | .[-1].hunks += [{a: ($m.a | tonumber), b: ($m.b // "1" | tonumber), c: ($m.c | tonumber), d: ($m.d // "1" | tonumber), m: []}]
-    elif .[-1].hunks != [] and ($l | test("^[ +-]")) then .[-1].hunks[-1].m += [$l[:1]]
+    elif .[-1].hunks != [] and ($l | test("^[ +-]")) then .[-1].hunks[-1].m += [$l]
     else . end);
+  def marked($fs; $k): [$fs[] as $f | $f.hunks[] as $h | foreach $h.m[] as $m ({o: ($h.a - 1), w: ($h.c - 1)};
+      if $m[:1] == "-" then .o += 1 elif $m[:1] == "+" then .w += 1 else .o += 1 | .w += 1 end;
+      select($m == $k) | {old: $f.old, new: $f.new, o, w})];
   def moveto($fs; $ls; $p; $n): ($p | ltrimstr("./")) as $q
     | ($ls + [$fs[].old | strings] | unique) as $all
     | (if any($all[]; . == $q) then [$q] else [$all[] | select(endswith("/" + $q))] end) as $c
     | ([$fs[] | select(.old == $c[0])] | first) as $f
     | if ($c | length) > 1 then null elif $f == null then "\($p):\($n)" elif $f.new == null then null
-      else reduce $f.hunks[] as $h ({off: 0, at: null, gone: false};
-          if .at != null or .gone then .
+      else reduce $f.hunks[] as $h ({off: 0, at: null, gone: null};
+          if .at != null or .gone != null then .
           elif ($h.b > 0 and $n < $h.a) or ($h.b == 0 and $n <= $h.a) then .at = $n + .off
           elif $h.b == 0 or $n >= $h.a + $h.b then .off += $h.d - $h.b
           else reduce $h.m[] as $k (. + {o: $h.a, w: $h.c};
-              if .at != null or .gone then .
-              elif $k == "+" then .w += 1
-              elif .o == $n then if $k == " " then .at = .w else .gone = true end
-              elif $k == "-" then .o += 1
+              if .at != null or .gone != null then .
+              elif $k[:1] == "+" then .w += 1
+              elif .o == $n then if $k[:1] == " " then .at = .w else .gone = $k[1:] end
+              elif $k[:1] == "-" then .o += 1
               else .o += 1 | .w += 1 end) end)
-        | if .gone then null else "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))" end end;'
+        | if .gone == null then "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))"
+          else marked($fs; "-" + .gone) as $rm | marked($fs; "+" + .gone) as $ad
+          | if ($rm | length) != ($ad | length) then null
+            else $ad[$rm | map(.old == $f.old and .o == $n) | index(true)]
+              | "\(if .new == $f.new and $f.new == $f.old then $p else .new end):\(.w)" end end end;'
 # Records the findings fix round <round> was told to fix, with the ids numbered() gave them, in findings.jsonl: each
 # {round, id, line, level, at, words, key} with, after the round's diff (<round>.diff), moved (the file:line its
 # location is at now, moveto()) and mkey (moved and its words), or location "needs review" when the diff removed or

@@ -572,13 +572,13 @@ lintyes() { # <issue json> <kept body file> <hash>
   [ -n "$3" ] && jq -en --argjson now "$1" --slurpfile was "$2" --arg h "$3" "$SEE"'
     ($was[0] | objects) as $w | ($w.policy | split(" ")[0]) == ($h | split(" ")[0]) and ($now | approvals) > ($w | approvals)' >/dev/null 2>&1
 }
-# The brief's # Lint section, with the rule Lint check on and a pack that sets lint commands; nothing otherwise.
-lintbrief() {
-  local l
-  lintrule || return 0
-  packget lint l || return 1
-  [ -n "$l" ] || return 0
-  printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`bash $HERE/conveyor.sh lint\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."
+# The brief's # Lint section, with the rule Lint check on and a pack that sets lint commands; nothing otherwise. Given
+# the worktree, it writes the section's lint command line to <worktree>.briefs/lint.cmd (lintstop.sh), else removes it.
+lintbrief() { # [<worktree>]
+  local l c="bash $HERE/conveyor.sh lint" f=${1:+$1.briefs/lint.cmd}; [ -z "$f" ] || rm -f "$f" || return 1
+  lintrule || return 0; packget lint l || return 1; [ -n "$l" ] || return 0
+  [ -z "$f" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$c" > "$f"; } || return 1
+  printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`$c\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."
   jq -r '.commands // [] | to_entries[] | "- lint command \(.key + 1): \(.value | if .size then "no file over \(.size.file) lines unless the exempt file `\(.size.exempt)` names it"
     else "`\(.run)`" end), on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
 }

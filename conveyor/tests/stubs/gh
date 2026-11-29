@@ -10,11 +10,18 @@ case $2 in
   list) j=; for a; do [ "$j" != 1 ] || { j=$a; break; }; [ "$a" != --json ] || j=1; done
     [ "$j" != 1 ] || { echo 'flag needs an argument: --json' >&2; exit 1; }
     case $j in ''|-*) printf '#7\tTitle\n'; exit 0 ;; esac
+    # A field gh issue list does not have (authorAssociation among them) is refused with gh's error, as gh refuses it.
+    for a in ${j//,/ }; do case $a in assignees|author|body|closed|closedAt|comments|createdAt|id|isPinned|labels|milestone|number|projectCards|projectItems|reactionGroups|state|stateReason|title|updatedAt|url) ;;
+      *) echo "Unknown JSON field: \"$a\"" >&2; exit 1 ;; esac; done
     # Each issue with the fields --json names alone, as gh gives them: a caller that asks for too few is not given more.
     fields() { jq -c --arg f "$j" '($f | split(",")) as $k | map(with_entries(select(.key | IN($k[]))))'; }
     if [ "$4" = closed ]; then echo "$*" >> "$STUB/closed-asked"; [ ! -e "$STUB/closed-fail" ] || exit 1; { cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]'; } | fields; else [ ! -f "$STUB/list-cmd" ] || . "$STUB/list-cmd"
-    # all: newest first, as on GitHub, each issue's state CLOSED when it is in $STUB/closed (gh issue close), else OPEN.
-    if [ "$4" = all ]; then issues | jq -c --rawfile cl <(cat "$STUB/closed" 2>/dev/null) "(\$cl | split(\"\n\")) as \$cl | map(.state //= (if .number | tostring | IN(\$cl[]) then \"CLOSED\" else \"OPEN\" end)) | sort_by(-.number) | .[:$6]" | fields
+    # all: newest first, as on GitHub, each issue's state CLOSED when it is in $STUB/closed (gh issue close), else OPEN;
+    # with --search '"<text>" in:body', only the issues whose body now has that text, as GitHub's search reads it.
+    if [ "$4" = all ]; then q=; for a; do [ "$q" != 1 ] || { q=$a; break; }; [ "$a" != --search ] || q=1; done
+      [[ $q =~ ^\"(.*)\"\ in:body$ ]] && q=${BASH_REMATCH[1]} || q=
+      issues | jq -c --arg q "$q" --rawfile cl <(cat "$STUB/closed" 2>/dev/null) "(\$cl | split(\"\n\")) as \$cl | map(.state //= (if .number | tostring | IN(\$cl[]) then \"CLOSED\" else \"OPEN\" end))
+        | map(select(\$q == \"\" or (.body // \"\" | contains(\$q)))) | sort_by(-.number) | .[:$6]" | fields
     else issues | jq -c ".[:$6]" | fields; fi; fi ;;
   # Another repository's issue (gh issue view <n> --repo <owner/repo> --json state): $STUB/repo.<owner_repo>.<n> holds
   # its state, else CLOSED; with $STUB/repo-fail.<owner_repo>, that repository cannot be read. Each ask is a line <owner/repo>#<n> of $STUB/far-viewed.
@@ -41,14 +48,14 @@ case $2 in
         ! grep -qx "$n" "$STUB/deleted" 2>/dev/null || { echo "{\"data\": {\"repository\": {\"nameWithOwner\": \"o/r\", \"issue\": null}}, \"errors\": [{\"type\": \"NOT_FOUND\", \"path\": [\"repository\", \"issue\"], \"message\": \"Could not resolve to an Issue with the number of $n.\"}]}"; exit 1; }
         { cat "$STUB/subs" 2>/dev/null || :; } | jq -cRn --argjson n "$n" '[inputs | split(" ") | select(.[0] == ($n | tostring))]
         | {data: {repository: {nameWithOwner: "o/r", issue: {subIssues: {nodes: map({number: (.[1] | tonumber), state: .[2], repository: {nameWithOwner: "o/r"}})}}}}}' ;;
-      # The benefit approvals (lib/benefit.sh benefityes()):the issues the question names, as GitHub's viewer m (the
+      # The benefit approvals (lib/benefit.sh benefityes()) and the owner's lines since a release (lib/pick.sh relyes()): the issues the question names, as GitHub's viewer m (the
       # account gh is signed in as) in the repository of the user o. An issue's text is its gqlBody, else its body (a
-      # gqlBody differs when the text changed after the list); its author is its author login, else o; its edit history
+      # gqlBody differs when the text changed after the list); its author is its author login ({login} or a login), else o; its edit history
       # is its edits ([{by, at, text, deleted}], oldest first, the first the text as opened, as GitHub keeps it; a
       # deleted version has no text), of editTotal versions, else as many as it has.
       *userContentEdits*) n=$(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$' | jq -cs .)
         issues | jq -c --argjson ns "$n" '{data: {viewer: {login: "m"}, repository: ({owner: {login: "o"}}
-          + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: (.author // "o")},
+          + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: ((.author | objects | .login) // .author // "o")},
             userContentEdits: {totalCount: (.editTotal // (.edits // [] | length)), nodes: [.edits // [] | .[]
               | {editedAt: .at, deletedAt: (if .deleted then .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]}}}) | from_entries))}}' ;;
       *authorAssociation*) s=$(jq -cRn '[inputs | split(" ") | map(tonumber)]' "$STUB/subs" 2>/dev/null) || s='[]'
@@ -64,9 +71,19 @@ case $2 in
   # 6488700000 + its number, as gh api graphql's fullDatabaseId gives it, above).
   repos/*/sub_issues) p=${2%/sub_issues}; p=${p##*/}; for a; do [[ $a != sub_issue_id=* ]] || echo "$p $((${a#*=} - 6488700000))" >> "$STUB/subs"; done ;;
   # gh api repos/<o>/<r>/issues/<n> -X PATCH -f body=<text>: the issue's body in $STUB/issues.json is that text, and gh
-  # prints the issue, its html_url among its fields (a path below the issue, as .../comments, does nothing here).
+  # prints the issue, its html_url among its fields (a path below the issue, as .../comments, does nothing here), and
+  # who opened it: user.login (its author, else "o") and author_association (its authorAssociation, else OWNER), with
+  # body, created_at and state (lower case, as GitHub gives it), from $STUB/issues.json; an issue not there has none of
+  # these; gh issue list has no authorAssociation field. Each ask is a line of $STUB/issue-asked. An issue named in
+  # $STUB/deleted (a number a line) was deleted: gh prints GitHub's error body, says
+  # `gh: This issue was deleted (HTTP 410)` and fails, as gh does.
   repos/*/issues/[0-9]*) n=${2##*/issues/}; [[ $n =~ ^[0-9]+$ ]] || exit 0; for a; do [[ $a != body=* ]] || { jq -c --argjson n "$n" --arg b "${a#body=}" 'map(if .number == $n then .body = $b else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json"; }; done
-    echo "{\"number\":$n,\"html_url\":\"https://github.com/o/r/issues/$n\"}" ;;
+    echo "$*" >> "$STUB/issue-asked"
+    ! grep -qx "$n" "$STUB/deleted" 2>/dev/null || { echo '{"message":"This issue was deleted","status":"410"}'; echo 'gh: This issue was deleted (HTTP 410)' >&2; exit 1; }
+    jq -c --argjson n "$n" '{number: $n, html_url: "https://github.com/o/r/issues/\($n)"} + (first(.[] | select(.number == $n)) // null
+      | if . == null then {} else {user: {login: (.author.login? // (.author | strings) // "o")}, author_association: (.authorAssociation // "OWNER"),
+        body, created_at: .createdAt, state: (.state // "OPEN" | ascii_downcase)} end)' "$STUB/issues.json" 2>/dev/null \
+      || echo "{\"number\":$n,\"html_url\":\"https://github.com/o/r/issues/$n\"}" ;;
   # gh auth token: the token gh holds, read without the network (none, with gh's error text, with $STUB/signed-out;
   # timed out, exit 124 as `timeout` gives, with $STUB/token-timeout; an empty token with $STUB/token-empty). gh auth status: the
   # network check, which fails with $STUB/signed-out, and times out (as a GitHub that does not answer) with $STUB/unreached.

@@ -126,10 +126,12 @@ t_rerunretry() {
   rerunsetup '1 fail flaky' '2 fail flaky' '3 fail flaky' '4 fail flaky' '5 fail flaky' '6 fail flaky' '7 fail flaky' '8 fail flaky'; rerunfiles
   for i in 4 5 6 7; do echo "$GO" > "$STUB/review.$i"; done
   echo 'grep -qx two a.txt || echo two >> a.txt' > "$STUB/build"
+  # Each run's record of the commit that passed each kept file (testlist.sh keptadd()), as the run starts.
+  echo 'cp "${RR%.rerun}.keptat" "$STUB/keptat.$n" 2>/dev/null || :' > "$STUB/pre"
   # loop: the block is a card's whole path through its test runs and fix, whose passes block() keeps with the patch
   loop run 1 > /dev/null || fail "run exited non-zero"
   [ "$(st 'select(.step == "blocked") | .issue')" = 7 ] && [ "$(ran 8)" = flaky ] || fail "#7 did not block after failing flaky through its 3 fix rounds: $(st '"\(.step) \(.result)"' | tr '\n' ,)"
-  blocked=$(st 'select(.step == "blocked") | .card')
+  blocked=$(st 'select(.step == "blocked") | .card'); h=$(git -C "$R" rev-parse HEAD)
   echo z > "$R/z.txt"; git -C "$R" add z.txt; git -C "$R" commit -qm "main moves"
   loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
   # The next card starts at its tests from the kept patch (testkept(): its block kept the review and the issue body): no build
@@ -143,6 +145,11 @@ t_rerunretry() {
   [[ $(st 'select(.issue == 7 and .step == "worktree") | .reason' | tail -n 1) == "starting at the tests from the kept patch of card $blocked: no build and no review"* ]] \
     || fail "the retried card's worktree line does not say it starts at the tests: $(st 'select(.issue == 7 and .step == "worktree") | .reason')"
   [ "$(ran 9)" = flaky ] || fail "the retried card's first test run did not keep the passes of its last run, and run flaky alone: $(ran 9): $(cat "$STUB/rerun.9" 2>&1)"
+  # Those kept passes keep the commit they ran on, main before it moved (block() keeps <worktree>.keptat with the list,
+  # resumeplan() copies it), for the line of a later reuse of the pass (testcache.sh reusedrec()). Bug it catches:
+  # only the list came back, so that line named neither a.test nor c.test.
+  [ "$(jq -c . "$STUB/keptat.9" 2>&1)" = "{\"a.test\":[\"kept from the run at $h\"],\"c.test\":[\"kept from the run at $h\"]}" ] \
+    || fail "the retried card's first run, keeping a.test and c.test from #7's runs at $h, does not have their commit: $(cat "$STUB/keptat.9" 2>&1)"
   [ "$(grep -E $'^(main|changed)\t' "$STUB/rerun.9" | tr '\t\n' ':|')" = "main:z.txt|" ] || fail "the retried card was not told what main changed, and that alone: $(cat "$STUB/rerun.9")"
 }
 
@@ -206,4 +213,23 @@ t_rerunfixtimeoutpass() {
   [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:a.test|pass:c.test|fail:a.test:one|" ] \
     || fail "the run again after the timeout was not told a.test passed but for one: $(cat "$STUB/rerun.4" 2>&1)"
   [ "$(ran 4)" = "one flaky" ] || fail "the run again after the timeout did not run just what had not passed: $(ran 4)"
+}
+
+# Bug it catches: the changed-tests command (test.command, with test.changed set) left b.test and c.test out after a
+# fix and logged their two kept cases (b.test's flaky, c.test's three); a.test then failed `one`, and the run again
+# deleted that log with the first run's, so the card's test line and its passes (passlist()) counted the run again's
+# one case and one kept, not the card's four cases. The stub command lists a.test alone and logs `TESTRUN kept=2`.
+t_rerunkeptselect() {
+  rerunwt 'echo two >> a.txt' '2 fail one'
+  echo 'echo a.test > "$CONVEYOR_TEST_LIST"; [ -z "${CONVEYOR_TEST_LOG:-}" ] || echo "TESTRUN kept=2" >> "$CONVEYOR_TEST_LOG/select.log"' > "$STUB/select"
+  tune --arg s "$STUB/select" '.test.changed = "select" | .test.command = "bash \($s)"'
+  rerunstep || fail "the first test step failed: $(ran 1)"
+  rerunedit 'echo fix >> a.txt'; rerunstep || fail "the step after the fix did not pass on its run again: $(ran 2) / $(ran 3)"
+  [ "$(ran 2)" = "one two" ] && [ "$(ran 3)" = one ] \
+    || fail "the step after the fix did not run a.test, then a.test's failed case alone: run 2 '$(ran 2)', run 3 '$(ran 3)'"
+  local w=$T/$CASE/cards/c7
+  [ "$(jq -c '[.selected.cases, .selected.kept]' "$w.testrec")" = '[1,3]' ] \
+    || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run again's test line did not count them as kept: $(jq -c .selected "$w.testrec")"
+  [ "$(jq -c .cases "$w.passed")" = 4 ] \
+    || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run's passes do not count the card's four cases: $(cat "$w.passed" 2>&1)"
 }

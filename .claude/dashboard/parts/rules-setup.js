@@ -4,23 +4,23 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, held, rules, CAP0, onbMake,
+  let BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
     lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
 
   // ---- the setup of a repository not yet onboarded ----
   // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names, each in its step here by its rule; a
   // row no step names (a rule added to the Rules tab later) is asked in a last step, Other rules. At most 7 steps.
   const ONBOARD = [
-    ['What to build', ['build', 'never', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays']],
+    ['What to build', ['build', 'never', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps']],
     ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start', 'start-collaborator']],
     ['Models', ['builder', 'reviewer', 'judge', 'account', 'review-account', 'serena']],
     ['Limits', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststep', 'teststeponly', 'testskip', 'cardusd', 'issueusd']],
-    ['Your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
+    ['What needs your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
       'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld']],
   ];
   const OTHER_STEP = 'Other rules';
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
-  // and the rows not asked: held and order (the queue's live state), by their key, and cores. The pack's own setup
+  // and the row not asked: cores. The pack's own setup
   // answers stay with /conveyor-belt:setup.
   const NOT_ASKED = {
     mode: 'the loop\'s state: run, pause or stop',
@@ -31,8 +31,8 @@
     forced: 'state: the issues let past their open dependencies',
     onboarded: 'the setup\'s own record',
     preset: 'state: the Rules preset in force, set by the preset bar; the rules it sets are asked by their own rows',
-    pickBack: 'state: why Pick settings was turned back',
-    picks: 'state: the trial and promotion decisions of Pick settings',
+    pickBack: 'state: why Settings by card group was turned back',
+    picks: 'state: the trial and promotion decisions of Settings by card group',
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
@@ -51,7 +51,7 @@
   // A rule the project's engine has: one whose switch is drawn disabled for an older engine (rules()) is not asked.
   function onbHas(k, c) {
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    if (k === 'push' || k === 'visible' || k === 'flakyheld') return typeof r[k] === 'boolean';
+    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return typeof r[k] === 'boolean';
     if (k === 'split') return ['off', 'shadow', 'on'].includes(r.split);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
@@ -67,7 +67,7 @@
   function onbAsked(c) {
     let drawn;
     S.probe = true;
-    try { drawn = Array.from(rules(held()).querySelectorAll('.rules-row')); } finally { S.probe = false; }
+    try { drawn = Array.from(rules().querySelectorAll('.rules-row')); } finally { S.probe = false; }
     const asked = drawn.filter((row) => {
       const k = row.dataset.rule, ks = (row.dataset.keys || '').split(' ').filter(Boolean), ctls = Array.from(row.querySelectorAll('button, select, input'));
       return !own(NOT_ASKED, k) && k !== 'judge-always' && onbHas(k, c)
@@ -102,7 +102,7 @@
     return onbRuleDefault(k, r, at) || onbSettingDefault(k, at, role);
   }
   // onbDefault of a rule of the record's rules (r): What to build, Never build, Push on landing, Approve visible
-  // changes, Flaky-test issues start held, Split large issues; null for another. at: the record with that rule at its default.
+  // changes, Flaky-test issues start held, Automatic docs sweeps, Split large issues; null for another. at: the record with that rule at its default.
   function onbRuleDefault(k, r, at) {
     if (k === 'build') return [BUILDS.map(([, n]) => n).join(', '), [['rules', BUILDS.map(([b]) => `${b}=on`)]], at({}, Object.fromEntries(BUILDS.map(([b]) => [b, true])))];
     if (k === 'never') {
@@ -110,7 +110,7 @@
       for (let i = 0; i < n.length; i += 10) steps.push(['rules', n.slice(i, i + 10).map((a) => `${a}=on`)]);
       return ['none', steps, at({}, { never: [] })];
     }
-    if (k === 'push' || k === 'visible' || k === 'flakyheld') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
+    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
     return null;
@@ -371,11 +371,24 @@
     const only = ks.includes('teststeponly') && ks.includes('teststep') ? onbValue('teststeponly', ctl())[2].rules.teststeponly : true;
     return only !== false ? ks : ks.filter((k) => k !== 'teststeponly').flatMap((k) => (k === 'teststep' ? ['teststeponly', k] : [k]));
   }
+  // Next on a step with Lanes and Cards at once both not set, and no Cards at once copied, sends the default of Cards
+  // at once (cap off), which cuts the lanes past the default's count, while the Lanes row shows them at the value now.
+  // A lane cut that has kinds would be lost (an open one loses nothing, listed or not): Next waits, and says so, until
+  // Lanes is kept as shown (onbSet sets both). The box names only that way out: the Cards at once row shows the
+  // default, so its default button or the first step of its stepper saves a cap below the lanes and cuts them too.
+  function onbCut() {
+    const c = ctl(), todo = onbSteps()[OB.step][1].filter((k) => !OB.set.has(k));
+    if (!todo.includes('lanes') || !todo.includes('cap') || onbCopy('cap', c)) return false;
+    const n = Number(onbDefault('cap', c)[0]);
+    const cut = list(onbValue('lanes', c)[2].lanes).map((l, i) => (list(l).length ? `Card ${i + 1}` : null)).slice(n).filter(Boolean);
+    if (cut.length) say(`Lanes: the default of Cards at once, ${n}, cuts the kinds of ${cut.join(', ')}. Click Keep this value on Lanes first.`, null, ONB);
+    return cut.length > 0;
+  }
   // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
   // from a project or its default (onbValue), in one batch; the step moves on only once the host saved them all, and
-  // not while a row of it shows a draft (onbDrafted).
+  // not while a row of it shows a draft (onbDrafted) nor while Next would cut the lanes shown (onbCut).
   function onbNext() {
-    if (onbDrafted(null)) return;
+    if (onbDrafted(null) || onbCut()) return;
     const steps = onbSteps(), [name, ks] = steps[OB.step], repo = S.d.repo;
     const todo = ks.filter((k) => !OB.set.has(k)), sends = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
     const copied = todo.some((k) => onbCopy(k, ctl()));
@@ -414,9 +427,9 @@
     S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
     try {
       S.ctl = drawn; S.d = shown;
-      rows = new Map(Array.from(rules(held()).querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
+      rows = new Map(Array.from(rules().querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
       S.ctl = cap ? cap[2] : lanes ? lanes[2] : keep; S.d = keepD;
-      if (keys.includes('lanes')) real = rules(held()).querySelector('.rules-row[data-rule="lanes"]');
+      if (keys.includes('lanes')) real = rules().querySelector('.rules-row[data-rule="lanes"]');
     } finally { S.ctl = keep; S.d = keepD; S.probe = false; }
     if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }
     const label = (k) => rows.get(k).querySelector('.board-label').textContent, from = onbFrom();
@@ -425,7 +438,7 @@
       const row = rows.get(k), [text] = onbDefault(k, c), name = label(k);
       row.dataset.set = String(set(k));
       row.querySelector('.rules-key').append(text === null
-        ? button('keep as shown', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep it as shown`, () => onbConfirm(k, name))
+        ? button('Keep this value', 'btn-quiet onboard-default', `onboard-keep-${k}`, `${name}: keep this value`, () => onbConfirm(k, name))
         : button(`default: ${text}`, 'btn-quiet onboard-default', `onboard-default-${k}`, `${name}: the default, ${text}`, () => onbConfirm(k, name, true)),
         set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${from[0]}: click a choice to change it` : 'Click a choice to set it'));
       // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
@@ -483,7 +496,8 @@
       OB.box.hidden = true;
     }
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
-    OB.line.hidden = !todo.length;
+    // The line is on the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
+    OB.line.hidden = !todo.length || window.DASH_APP.tab !== 'rules';
     if (!todo.length) { if (OB.open) onbClose(false); return; }
     const setUp = onbSetUp(c), open = OB.line.querySelector('button');
     OB.line.querySelector('span').textContent = setUp
@@ -498,7 +512,7 @@
     onbFocusStep();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
-    ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, held, rules, CAP0, onbMake,
+    ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
     return { onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };

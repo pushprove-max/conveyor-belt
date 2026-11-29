@@ -55,7 +55,8 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
 # limit, setupsize() writes a size entry in the pack's lint.commands, the exempt file .conveyor/size-exempt.txt naming
 # each file the entry reads that is over the limit now, and that file in lint.policy; at its end each run, setup names the
 # pack and that file there too when the entry reads them and they are over the limit by then (sizeself()). The entry is
-# written last, after every other file setup writes, and only on the run that finds the pack with none.
+# written last, after every other file setup writes, and only on the run that finds the pack with none; a later run names
+# only a file it creates itself (.conveyor/test-machine.sh) that the entry finds over the limit, as it writes it (sizenew()).
 # Before the host file names the project, the control record is written when there is none, with new issues and every
 # open issue held (heldstart()).
 # With --foreman it then sets up Foreman mode (foreman/foreman.sh setup), which `conveyor.sh foreman` starts.
@@ -359,28 +360,32 @@ heldstart() {
   echo "conveyor: wrote the control record $CONTROL: new issues start held; $(heldline "$(jq length <<<"$open")")"
 }
 # `conveyor.sh setup desktop`: /units for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
-# folder's desktop/: a zip of manifest.json (written here) and the plugin's desktop/units-mcp/server.py and view.html.
-# The manifest runs server.py with the python3 found here (3.11 or newer, as server.py needs) and this PATH, as Desktop
-# starts it with neither, and with its one user config value, the checkout, set to this project's main checkout, where
+# folder's desktop/: a zip of manifest.json (written here), the plugin's desktop/units-mcp/server.py and view.html, and
+# its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit.
+# The manifest runs server.py with the python3 found here (3.11 or newer, as server.py needs), this PATH and the
+# XDG_DATA_HOME and XDG_CONFIG_HOME set here (the engine's folder, read by fetch_path() in server.py, and the host file,
+# read by hooks/units-fetch.sh), as a Desktop started from the Dock has none of them, and with its one user config value, the checkout, set to this project's main checkout, where
 # the server runs the fetch. On macOS it opens the bundle, so Claude Desktop asks to install it; elsewhere it prints
 # the path.
 desktopbundle() {
-  local src=$HERE/../desktop/units-mcp d=$ST/desktop py v t rc
+  local src=$HERE/../desktop/units-mcp tsx=$HERE/../hooks/units.tsx d=$ST/desktop py v t rc
   [ $# = 0 ] || { echo "usage: conveyor.sh setup desktop" >&2; return 2; }
   [ -f "$src/server.py" ] && [ -f "$src/view.html" ] || { echo "conveyor: $src has no server.py or view.html: the Desktop bundle is not built" >&2; return 1; }
+  [ -f "$tsx" ] || { echo "conveyor: $tsx is not there: the Desktop bundle is not built" >&2; return 1; }
   py=$(command -v python3) && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
     || { echo "conveyor: the Desktop bundle needs python3 3.11 or newer on PATH: the bundle is not built" >&2; return 1; }
   v=$(jq -er '.version | strings' "$HERE/../.claude-plugin/plugin.json") || { echo "conveyor: the plugin's version cannot be read: the Desktop bundle is not built" >&2; return 1; }
   mkdir -p "$d" && t=$(mktemp -d "$d/build.XXXXXX") || return 1
-  jq -n --arg v "$v" --arg py "$py" --arg path "$PATH" --arg main "$MAIN" '{manifest_version: "0.3", name: "conveyor-units",
+  jq -n --arg v "$v" --arg py "$py" --arg path "$PATH" --arg xd "${XDG_DATA_HOME-}" --arg xc "${XDG_CONFIG_HOME-}" --arg main "$MAIN" '{manifest_version: "0.3", name: "conveyor-units",
     display_name: "Conveyor /units", version: $v, description: "Conveyor'"'"'s board in the Chat tab: what needs you, the belt, the queue and today'"'"'s dollars. It only reads.",
     author: {name: "Conveyor"}, license: "Apache-2.0",
     server: {type: "python", entry_point: "server.py",
-      mcp_config: {command: $py, args: ["${__dirname}/server.py", "${user_config.checkout}"], env: {PATH: $path}}},
+      mcp_config: {command: $py, args: ["${__dirname}/server.py", "${user_config.checkout}"],
+        env: ({PATH: $path} + ({XDG_DATA_HOME: $xd, XDG_CONFIG_HOME: $xc} | with_entries(select(.value != ""))))}},
     user_config: {checkout: {type: "directory", title: "Project checkout",
       description: "The main checkout of a project that Conveyor runs, where /units reads the board.", required: true, default: $main}},
     compatibility: {platforms: ["darwin", "win32", "linux"], runtimes: {python: ">=3.11"}}}' > "$t/manifest.json" \
-    && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
+    && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html" "$tsx") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
   rm -rf "$t"
   [ "$rc" = 0 ] || { echo "conveyor: the Desktop bundle could not be written in $d" >&2; return 1; }
   if p_darwin; then
@@ -565,7 +570,7 @@ exemptadd() {
 # stops only what grows past it. A file under a folder that a pathspec excludes is not read, so it is not named. A line
 # already in SIZE_EXEMPT stays. The pack and SIZE_EXEMPT are counted last, once the entry is written (sizeself(), which
 # setupsize() runs). A pathspec git refuses writes nothing. A pack that already has a size entry is left as it is, and
-# so is its exempt file: a later run never names a file the owner's edits made grow.
+# so is its exempt file: a later run never names a file the owner's edits made grow, only a file it writes itself (sizenew(), which machineoffer() runs).
 setupsize() {
   local p=$1 lim=$2 out rc f t new=''; shift 2
   local -a fs
@@ -601,6 +606,23 @@ sizeself() {
     grep -qxF -- "$f" <<<"$l" || continue
     exemptadd "$f" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
   done
+}
+# sizenew <file>: the file setup has just created (.conveyor/test-machine.sh: machineoffer()), which a size entry an
+# earlier run wrote has not counted, named in SIZE_EXEMPT when a size entry of the pack that has SIZE_EXEMPT as its
+# exempt file reads it and it is over its limit (lintsizelist()); then SIZE_EXEMPT too, when that line took it over the
+# limit. Run as the file is written, so a stop later in the run (after which the next run finds the file there and
+# leaves it) does not leave it unnamed. SIZE_EXEMPT is not named when it was over the limit before: that growth is the
+# owner's, which the size check must report.
+sizenew() { # <file>
+  local l
+  jq -e --arg e "$SIZE_EXEMPT" 'any(.lint.commands[]?; .size.exempt == $e)' "$PACK" >/dev/null || return 0
+  l=$(lintsizelist "$MAIN") || return 1
+  grep -qxF -- "$1" <<<"$l" && ! grep -qxF -- "$1" "$MAIN/$SIZE_EXEMPT" 2>/dev/null || return 0
+  exemptadd "$1" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
+  ! grep -qxF -- "$SIZE_EXEMPT" <<<"$l" || return 0
+  l=$(lintsizelist "$MAIN") || return 1
+  grep -qxF -- "$SIZE_EXEMPT" <<<"$l" || return 0
+  exemptadd "$SIZE_EXEMPT" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
 }
 # lintlangs: the languages with no ready lint entry of the paths on stdin, one a line, as one list "Go, Rust".
 lintlangs() {
@@ -677,49 +699,32 @@ cmdbare() { # <command>
 # test step reads `TESTRUN cases=` lines and a mark for each ended case (testprogress(), testdone(): lib/session.sh).
 # test.fileCommand is the command a card runs its test files with (tests(), lib/testrun.sh; a card never runs
 # test.command for its tests); with none set, a card runs them with Conveyor's own runner, which this does not change.
-# The runner is read from the command, from the package.json script each part of it runs (npm, yarn, pnpm or bun) and
-# from each shell script of the project the command or such a script names (a word ending in .sh that is a file).
-# Each reporter needed is copied to .conveyor/reporters/ (again when the copy differs), which pack-commit commits with
+# The runner is read from the command and from each package.json script and shell script that it runs, at any depth,
+# where a part of one runs it, not in comments or messages (progresstexts()). Each reporter needed is copied to
+# .conveyor/reporters/ (again when the copy differs), which pack-commit commits with
 # the pack: a card's worktree has only what is committed. node:test and pytest are wired by an environment prefix
 # before a command of one part, which a runner a script starts inherits; its path is from $PWD, the checkout, so a
 # script that changes folder still finds it. The node prefix adds the spec reporter, node's own output, only when
 # NODE_OPTIONS names no reporter at the run (the pack's test.report.env may name spec already); a command or script
 # that gives node --test-reporter itself is not wired, as node stops when its reporters and destinations do not pair.
 # vitest and jest are wired by their options at the command's end, only when the command runs the runner itself and
-# has one part. Where it cannot wire one, it prints the setting and where it goes: it never changes the project's
+# has one part. Where it cannot wire one, it prints the setting and where it goes (each script that runs the runner,
+# with the reporter's path from the folder it runs in): it never changes the project's
 # scripts, nor the pack's test.report. A reporter the command (or, for vitest and jest, the script) names already is
 # left as it is.
 progresswire() { # <commit> yes|no
-  local p=$1 cmd bare w f r rx at nm i n x rw me="the pack's test.fileCommand" ws=() wh=() tx=() pre='' post='' any=''
+  local p=$1 cmd bare w f r k at nm i rw rp me="the pack's test.fileCommand" wh=() tx=() hr=() hi=() hp=() ms=() pre='' post='' any=''
+  local -A said=()
   [ "$2" != no ] || return 0
   packget test.fileCommand cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: the pack sets no test.fileCommand, so a card runs each of its test files with Conveyor's own runner, which setup gives no test reporter: cards show file or step progress only"; return 0; }
-  bare=$(cmdbare "$cmd")
-  while IFS= read -r x; do
-    x=$(cmdbare "$x")
-    [[ $x =~ ^(npm|yarn|pnpm|bun)[[:space:]]+(run[[:space:]]+)?([A-Za-z0-9:_-]+)([[:space:]]|$) ]] || continue
-    n=${BASH_REMATCH[3]}; x=$(jq -r --arg n "$n" '.scripts[$n] | strings' "$MAIN/package.json" 2>/dev/null) && [ -n "$x" ] || continue
-    wh+=("the package.json script $n"); tx+=("$x")
-  done <<<"${bare//[;&|]/$'\n'}"
-  for x in "$bare" "${tx[@]}"; do
-    read -ra ws <<<"$x"
-    for w in "${ws[@]}"; do
-      w=${w//[\"\']/}; w=${w%%[;&|)]*}; [[ $w == *.sh ]] || continue
-      f=$w; [[ $f == /* ]] || f=$MAIN/$f; [ -f "$f" ] || continue
-      wh+=("$w"); tx+=("$(<"$f")")
-    done
-  done
+  bare=$(cmdbare "$cmd"); tx=("$bare"); wh=("$me")
+  progresstexts || return 1
   for r in node pytest vitest jest; do
-    case $r in
-      node) f=node-test.mjs rx='node([[:space:]]+-[^[:space:]]+)*[[:space:]]+--test' ;;
-      pytest) f=conveyor_pytest.py rx='(pytest|py\.test)' ;;
-      vitest) f=vitest.mjs rx=vitest ;;
-      jest) f=jest.cjs rx=jest ;;
-    esac
-    rx="(^|[;&|[:space:](])$rx([[:space:]]|$)"; at=''
-    if [[ $bare =~ $rx ]]; then at=$me
-    else for w in "${!tx[@]}"; do [[ ${tx[w]} =~ $rx ]] && { at=${wh[w]}; break; }; done; fi
-    [ -n "$at" ] || continue
+    case $r in node) f=node-test.mjs ;; pytest) f=conveyor_pytest.py ;; vitest) f=vitest.mjs ;; jest) f=jest.cjs ;; esac
+    ms=(); for k in "${!hr[@]}"; do [ "${hr[k]}" != "$r" ] || ms+=("$k"); done
+    [ ${#ms[@]} -gt 0 ] || continue
+    at=${wh[${hi[${ms[0]}]}]}
     any=1; reportercopy "$f" "$r" || return 1
     nm=.conveyor/reporters/$f; [ "$r" != pytest ] || nm='-p conveyor_pytest'
     [[ $cmd != *"$nm"* ]] || continue
@@ -730,18 +735,26 @@ progresswire() { # <commit> yes|no
       jest) w="--reporters=default --reporters=./.conveyor/reporters/$f" ;;
     esac
     # node takes reporters from NODE_OPTIONS and its command line together, and stops when they do not pair with
-    # destinations: a command or script that names its own is told the options to add there.
-    rw=''; [ "$r" != node ] || [[ $cmd != *--test-reporter* ]] || rw=$me
+    # destinations: a command or script that names its own is told the options to add there, with the reporter's
+    # path from the folder that node runs in.
+    rw=''; rp=./; [ "$r" != node ] || [[ $cmd != *--test-reporter* ]] || rw=$me
+    for k in "${ms[@]}"; do [ "$r" != node ] || [ -n "$rw" ] || [[ ${tx[${hi[k]}]} != *--test-reporter* ]] || { rw=${wh[${hi[k]}]}; rp=${hp[k]}; }; done
     for i in "${!tx[@]}"; do [ "$r" != node ] || [ -n "$rw" ] || [[ ${tx[i]} != *--test-reporter* ]] || rw=${wh[i]}; done
     if [ -n "$rw" ]; then
-      echo "conveyor: $rw gives node its own --test-reporter, so setup does not change the test command: add --test-reporter=./.conveyor/reporters/$f --test-reporter-destination=stdout to the node --test command there, with a --test-reporter-destination after each of its own --test-reporter options, so cards show case progress"
+      echo "conveyor: $rw gives node its own --test-reporter, so setup does not change the test command: add --test-reporter=$rp.conveyor/reporters/$f --test-reporter-destination=stdout to the node --test command there, with a --test-reporter-destination after each of its own --test-reporter options, so cards show case progress"
     elif [[ $bare != *[\;\&\|]* ]] && { [ "$at" = "$me" ] || [[ $r == node || $r == pytest ]]; }; then
       if [[ $r == node || $r == pytest ]]; then pre+="$w "; else post+=" $w"; fi
     elif [[ $r == node || $r == pytest ]]; then
       echo "conveyor: $me has several parts, so setup does not change it: put $w before the part that runs $r, so cards show case progress"
     else
-      for i in "${!tx[@]}"; do [ "${wh[i]}" != "$at" ] || [[ ${tx[i]} != *"$nm"* ]] || continue 2; done
-      echo "conveyor: $at runs $r, which setup does not change: add $w to its $r command there, so cards show case progress"
+      # Each script that runs the runner is named, with the reporter's path from the folder the runner runs in.
+      for k in "${ms[@]}"; do
+        i=${hi[k]}; [[ ${tx[i]} != *"$nm"* ]] || continue
+        w=--reporter; [ "$r" != jest ] || w=--reporters; w="$w=default $w=${hp[k]}$nm"
+        [ -z "${said[$i:${hp[k]}]-}" ] || continue
+        said[$i:${hp[k]}]=1
+        echo "conveyor: ${wh[i]} runs $r, which setup does not change: add $w to its $r command there, so cards show case progress"
+      done
     fi
   done
   [ -n "$any" ] || { echo "conveyor: $me runs no runner Conveyor has a reporter for (node:test, pytest, vitest, jest): cards show file or step progress only"; return 0; }
@@ -749,6 +762,96 @@ progresswire() { # <commit> yes|no
   jq --arg c "$pre$cmd$post" '.test.fileCommand = $c' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
     || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written with the test reporters" >&2; return 1; }
   echo "conveyor: changed $me, so cards show case progress: it was $cmd; it is now $pre$cmd$post"
+}
+# progresstexts: the texts progresswire() reads for runners, added to its arrays tx (each text) and wh (what setup calls
+# it), whose one item is the command: then, in turn, each package.json script that a part of a text runs and each shell
+# script of the project that a text names, so a script that runs another script, or a package.json script in another
+# folder, is read too. A part runs a script by npm, yarn, pnpm or bun; its package.json is in the folder of its
+# --prefix, -C, --dir or --cwd option, else in the folder of a `cd <folder>` part before it in the text (up to the
+# case arm's `;;`), else in the text's own folder. A shell script is a path ending in .sh that is a file under the
+# checkout, from the text's folder, the folder of the script that names it or the checkout; a path after a variable
+# (`"$(dirname "$0")/x.sh"`, `$ROOT/x.sh`) is read without the variable. A shell script is read without its comments,
+# so a runner that a comment names is not taken as run. Each text is added once, and at most 40 are read, so scripts
+# that run each other end. A line that ends in `\` is read with the next as one. A part runs a runner only when the
+# runner is its command, or follows npx, bunx, pnpx, npm, pnpm, yarn or bun (exec, x, dlx), uv, poetry, pipenv, pdm
+# or hatch run, or python -m: so a message that names a runner (`echo "jest runner"`) is not taken as run. Each part
+# that runs one is added to hr (the runner), hi (the text's index) and hp (the path from the part's folder to the
+# checkout, progressrel()).
+progresstexts() {
+  local root i t d part c n j f k r ws=() cs=() td=() fd=()
+  local -A seen=() rx=()
+  local l='^(([^[:space:]]*/)?(npx|bunx|pnpx)([[:space:]]+-[^[:space:]]+)*[[:space:]]+|(npm|pnpm|yarn|bun)[[:space:]]+(exec|x|dlx)?([[:space:]]+-[^[:space:]]+)*[[:space:]]*|(uv|poetry|pipenv|pdm|hatch)[[:space:]]+run[[:space:]]+|python3?[[:space:]]+-m[[:space:]]+)?["'\'']?([^[:space:]]*/)?'
+  rx=([node]='^["'\'']?([^[:space:]]*/)?node["'\'']?([[:space:]]+-[^[:space:]]+)*[[:space:]]+--test([[:space:]]|$)' [pytest]="$l(pytest|py\\.test)[\"']?([[:space:]]|\$)"
+    [vitest]="${l}vitest[\"']?([[:space:]]|\$)" [jest]="${l}jest[\"']?([[:space:]]|\$)")
+  root=$(cd "$MAIN" && pwd -P) || { echo "conveyor: $MAIN could not be read for the test runners" >&2; return 1; }
+  td=("$root"); fd=("$root")
+  for ((i = 0; i < ${#tx[@]} && i < 40; i++)); do
+    t=${tx[i]//$'\\\n'/ }; t=${t//;;/$'\n\x1f\n'}; d=${td[i]}
+    while IFS= read -r part; do
+      [ "$part" != $'\x1f' ] || { d=${td[i]}; continue; }
+      part=$(progresslead "$part")
+      for r in node pytest vitest jest; do
+        [[ $part =~ ${rx[$r]} ]] || continue
+        hr+=("$r"); hi+=("$i"); hp+=("$(progressrel "$d" "$root")")
+      done
+      if [[ $part =~ ^cd[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]]; then
+        c=${BASH_REMATCH[1]//[\"\']/}; [[ $c == /* ]] || c=$d/$c
+        [[ $c == *'$'* || $c == *'`'* ]] || ! [ -d "$c" ] || d=$(cd "$c" && pwd -P)
+        continue
+      fi
+      read -ra ws <<<"$part"; n=''; cs=()
+      [[ ${ws[0]-} =~ ^(npm|yarn|pnpm|bun)$ ]] || continue
+      for ((j = 1; j < ${#ws[@]}; j++)); do
+        c=${ws[j]//[\"\']/}
+        case $c in
+          --prefix|-C|--dir|--cwd) j=$((j + 1)); c=${ws[j]-}; cs=("${c//[\"\']/}") ;;
+          --prefix=*|--dir=*|--cwd=*) cs=("${c#*=}") ;;
+          -*|run|run-script) ;;
+          *) [[ ! $c =~ ^[A-Za-z0-9:_-]+$ ]] || n=$c; break ;;
+        esac
+      done
+      [ -n "$n" ] || continue
+      if [ ${#cs[@]} = 1 ]; then [[ ${cs[0]} == /* ]] || cs=("$d/${cs[0]}"); else cs=("$d" "${td[i]}"); fi
+      for c in "${cs[@]}"; do
+        [ -f "$c/package.json" ] && c=$(cd "$c" && pwd -P) || continue
+        k=$c/package.json:$n; [ -z "${seen[$k]-}" ] || break
+        f=$(jq -r --arg n "$n" '.scripts[$n] | strings' "$c/package.json" 2>/dev/null) && [ -n "$f" ] || continue
+        seen[$k]=1; tx+=("$f"); td+=("$c"); fd+=("$c")
+        f=${c#"$root"}; f=${f#/}; wh+=("the ${f:+$f/}package.json script $n"); break
+      done
+    done <<<"${t//[;&|]/$'\n'}"
+    while [[ $t =~ ([A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh)([^A-Za-z0-9_.-]|$) ]]; do
+      f=${BASH_REMATCH[1]}; t=${t#*"$f"}
+      for c in "$f" "$d/${f#/}" "${fd[i]}/${f#/}" "$root/${f#/}"; do
+        [[ $c == /* ]] && [ -f "$c" ] && c=$(cd "${c%/*}/" && pwd -P)/${c##*/} && [[ $c == "$root"/* ]] || continue
+        [ -z "${seen[$c]-}" ] || break
+        seen[$c]=1; tx+=("$(sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$c")"); td+=("$d"); fd+=("${c%/*}")
+        wh+=("${c#"$root"/}"); break
+      done
+    done
+  done
+}
+# progresslead <part>: a part of a command or script without what comes before the command that it runs: spaces, `(`,
+# `{`, `!`, a case pattern (`web/*)`), the words if, then, do, else, elif, while, until, exec and time, and the
+# environment prefix (cmdbare()).
+progresslead() {
+  local s=$1 o='' a='^([({!]|[^[:space:]()]*[)])[[:space:]]*' k='^(if|then|do|else|elif|while|until|exec|time)([[:space:]]+|$)'
+  while [ "$s" != "$o" ]; do
+    o=$s; s=$(cmdbare "$s")
+    [[ ! $s =~ $a ]] || s=${s:${#BASH_REMATCH[0]}}
+    [[ ! $s =~ $k ]] || s=${s:${#BASH_REMATCH[0]}}
+  done
+  printf '%s' "$s"
+}
+# progressrel <folder> <root>: the path from the folder to the checkout's root, ending in /, for a reporter's path
+# that a runner run in that folder reads: ./ for the root, ../ for each folder below it, the root itself from elsewhere.
+progressrel() {
+  local d=$1 r=''
+  [ "$d" != "$2" ] || { printf './'; return 0; }
+  [[ $d == "$2"/* ]] || { printf '%s/' "$2"; return 0; }
+  d=${d#"$2"/}
+  while [ -n "$d" ]; do r+=../; [[ $d == */* ]] && d=${d#*/} || d=''; done
+  printf '%s' "$r"
 }
 # reportercopy <file> <runner>: Conveyor's reporter tools/reporters/<file> copied to the project's .conveyor/reporters/,
 # when it is not there or differs.
@@ -1327,6 +1430,8 @@ machineoffer() { # <yes|no|empty>
     printf 'set -euo pipefail\n'
   } > "$f.new" 2>/dev/null && mv "$f.new" "$f" || { rm -f "$f.new"; echo "conveyor: .conveyor/test-machine.sh could not be written" >&2; return 1; }
   n=${#t[@]}
+  # A script left unnamed would be kept as it is by the next run, so it goes when it cannot be named.
+  sizenew .conveyor/test-machine.sh || { rm -f "$f"; return 1; }
   echo "conveyor: wrote .conveyor/test-machine.sh with $n # needs: line(s) from the pack's test commands; it installs nothing yet: the project must finish it with the commands that install what the suite needs, and commit it"
 }
 # Doctor's warning of a pack whose cards cannot run their test files (listcmd(), lib/testrun.sh): a card runs each
@@ -1524,11 +1629,13 @@ doctor() {
     else no "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
       codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g opencode-ai, a 1.x release, then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"; fi
   done
-  # agy on PATH: the builder seat can run on antigravity (control model), so its sign-in is checked (agysignin(), lib/agy.sh).
-  # One that is missing is a missing line only while a seat runs on antigravity: else a warning, so setup still
-  # offers to start the service on a project whose seats need no agy.
+  # agy on PATH: every seat can run on antigravity (control model, reviewer, judge or tests), so its sign-in is checked
+  # (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on antigravity (the
+  # builder's, a fix's, the reviewer's, the judge's or the Tests seat, the control record's tests): else a warning, so
+  # setup still offers to start the service on a project whose seats need no agy.
   if command -v agy >/dev/null; then
-    s=''; for t in builder fix testFix; do c=$(seat "$t" 2>/dev/null) && [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1; done
+    s=''; for t in builder fix testFix reviewer judge; do c=$(seat "$t" 2>/dev/null) && [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1; done
+    c=$(ctl 2>/dev/null) && [ "$(jq -r '.tests.cli? // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1
     if e=$(agysignin); then echo "$e"
     elif [ -n "$s" ]; then echo "$e"; bad=1
     else echo "warning: no seat runs on antigravity now, so agy needs no sign-in yet: ${e#missing: }"; fi

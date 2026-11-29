@@ -7,8 +7,7 @@ import { boot, deliver, next, panel, withOpen, P, cases } from './dashboard-view
 
 const test = cases(import.meta.url);
 
-// #90 has three parts: #91 landed (closed, its card the last of six in Landed today, past the column's first page
-// of five), #92 building (testing), #93 queued. #95 has the blocked #13 (the fixture's Needs you card), #96, still
+// #90 has three parts: #91 landed (closed, its card in Landed today), #92 building (testing), #93 queued. #95 has the blocked #13 (the fixture's Needs you card), #96, still
 // open and not picked, and #97, which waits on #92 (in Queue).
 function snap() {
   const d = withOpen({ umbrellas: [
@@ -55,18 +54,15 @@ test('Board: opening a parent row lists its three parts with their states and a 
   assert.equal(w.document.activeElement, card, 'the link brings the part\'s card in the Queue column to the focus');
 });
 
-// Bug this guards: a closed part, and a part that waits on another issue, had no link though their cards were on the
-// Board; and Show its card did nothing when the filter or the column's first page hid the card.
-test('Board: Show its card on a closed part and on a waiting part shows the card that a page or the filter hid', () => {
+// Bug this guards: a part that waits on another issue had no link though its card was on the Board; Show its card did
+// nothing when the filter hid the card. Redesign B: this panel draws Held and Queue only, so a part landed or being
+// built has no link to a card the panel does not draw.
+test('Board: Show its card on a waiting part shows the card the filter hid; a landed or building part has no link', () => {
   const w = boot({ tab: 'control' });
   deliver(w, snap());
   const board = panel(w, 'board'), link = (n, r) => row(w, n).querySelector(`.board-part[data-part="${r}"] [data-act="part-card"]`);
-  assert.equal(board.querySelector('.board-col[data-col="landed"] .bcard[data-issue="91"]'), null, 'the closed part\'s card is past the first page');
-  link(90, '#91').click();
-  assert.equal(w.document.activeElement, board.querySelector('.board-col[data-col="landed"] .bcard[data-issue="91"]'), 'the closed part\'s card in Landed today');
-  // On a phone app.css hides a folded Landed today (or Held) but its heading: the link opens the column, as its button does.
-  assert.ok(board.querySelector('.board-col[data-col="landed"]').classList.contains('open'), 'Landed today is unfolded');
-  assert.equal(board.querySelector('[data-act="fold-landed"]').getAttribute('aria-expanded'), 'true', 'its button says it is open');
+  assert.equal(link(90, '#91'), null, 'the closed part (in Landed today) has no link');
+  assert.equal(link(90, '#92'), null, 'the part being built (on the belt) has no link');
   const text = board.querySelector('[data-filter="text"]');
   text.value = '93'; text.dispatchEvent(new w.Event('input'));
   assert.equal(board.querySelector('.board-col[data-col="queue"] .bcard[data-issue="97"]'), null, 'the filter hides the waiting part');
@@ -118,5 +114,20 @@ test('Board: a blocked part shows in its parent\'s row and in Needs you', () => 
   deliver(w, snap());
   assert.deepEqual(parts(row(w, 95)), [['#13', 'blocked'], ['#96', 'waiting'], ['#97', 'waiting']]);
   assert.match(row(w, 95).querySelector('summary').textContent, /0 of 3 done.*no part being built/);
-  assert.match(panel(w, 'board').querySelector('.board-col[data-col="needs"] .bcard[data-issue="13"]').textContent, /Blocked/, 'the blocked part is in the Needs you column');
+  assert.equal(row(w, 95).querySelector('.board-part[data-part="#13"] [data-act="part-card"]'), null, 'no link to a card this panel does not draw');
+  assert.ok(panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"]'), 'the blocked part is in the Needs you panel');
+});
+
+// Bug this guards: a blocked part that Held also lists (the snapshot gives its open issue a card reason) lost Show
+// its card: its state was read from Needs you first, a list this panel does not draw.
+test('Board: a blocked part that Held lists keeps Show its card, to its card in Held', () => {
+  const w = boot({ tab: 'control' });
+  const d = snap();
+  d.panels.board.data.open.held.push({ repo: 'sample', issue: 13, title: 'Broken build', url: `${P}/13`, priority: 'P2', labels: [], reasons: [{ kind: 'card', step: 'blocked', card: 'c2-13' }] });
+  deliver(w, d);
+  assert.deepEqual(parts(row(w, 95))[0], ['#13', 'blocked'], 'the part #13 is still said as blocked');
+  const link = row(w, 95).querySelector('.board-part[data-part="#13"] [data-act="part-card"]');
+  assert.ok(link, 'the blocked part #13, in Held as card c2-13, has Show its card');
+  link.click();
+  assert.equal(w.document.activeElement, panel(w, 'board').querySelector('.board-col[data-col="held"] .bcard[data-issue="13"]'), 'the link brings #13 in Held to the focus');
 });

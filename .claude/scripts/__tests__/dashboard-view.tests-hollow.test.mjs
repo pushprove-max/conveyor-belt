@@ -36,6 +36,7 @@ test('Tests hollow: the Hollow chip counts the files with hollow cases, a row li
     && body.includes('- has a value (defined-only): its only assertions are toBeDefined or toBeTruthy'), body);
   act(open(w, E2E), 'optimize').click();
   const long = act(open(w, E2E), 'issue-body').value, listed = long.split('\n').filter((l) => l.startsWith('- case number ')).length;
-  assert.ok(long.length <= 2500 && listed > 0 && long.endsWith(`- and ${80 - listed} more`), long);
+  // The cut list keeps room for the Done-when section, which gh_write refuses an issue without (issueform.sh).
+  assert.ok(long.length <= 2500 && listed > 0 && /\n- and \d+ more\n\n## Done when\n- [^\n]+$/.test(long) && long.includes(`- and ${80 - listed} more`), long);
   assert.ok(rowOf(w, X).querySelector('.rules-marks').textContent.includes('Hollow'), 'the row\'s status says Hollow');
 });

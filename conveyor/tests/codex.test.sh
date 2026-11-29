@@ -125,8 +125,9 @@ t_codexstopreview() {
 t_codexguard() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
   cxsetup
-  # The calls, one a line: the tool and its input, as Codex names them.
-  jq -cn '["Bash", {command: "node --test a.test.js"}], ["Bash", {command: "rg two"}], ["Bash", {command: "cat a.txt"}], ["spawn_agent", {message: "x"}],
+  # The calls, one a line: the tool and its input, as Codex names them. The test run asks for a larger heap than the
+  # cap, which the guard refuses: one with no heap flag is run capped, not refused.
+  jq -cn '["Bash", {command: "node --max-old-space-size=8192 --test a.test.js"}], ["Bash", {command: "rg two"}], ["Bash", {command: "cat a.txt"}], ["spawn_agent", {message: "x"}],
     ["apply_patch", {command: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}],
     ["apply_patch", {command: "*** Begin Patch\n*** Add File: b.txt\n+x\n*** Add File: package.json\n+{\"dependencies\": {\"leftpad\": \"1.0.0\"}}\n*** End Patch"}]' > "$STUB/calls"
   cat > "$STUB/cx-cmd" <<'EOF'
@@ -142,7 +143,7 @@ EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   g=$(cat "$STUB/cx-guard"); c=$(st 'select(.step == "picked") | .card')
   grep -qx 'Bash rc=2 out= err=BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
-    || fail "an uncapped test run was not refused with the guard's message: $g"
+    || fail "the call Bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   grep -qxF "Bash rc=0 out=$(jq -cn --arg c "( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: {command: $c}}}') err=" <<<"$g" \
     || fail "an unbounded search was not rewritten as the guard rewrites it: $g"
@@ -241,7 +242,7 @@ t_codexapiwords() {
 t_codexapiproxy() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
-  fx_in 'session1() { echo x >> "$STUB/cx-tries"; echo "{\"step\":\"build\",\"sec\":1}" > "$1.spent"; : > "$1.err"
+  fx_in 'session1() { echo x >> "$STUB/cx-tries"; : > "$1.out.codex"; echo "{\"step\":\"build\",\"sec\":1}" > "$1.spent"; : > "$1.err"
       echo "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}" > "$1.out"
       printf "%s\n" "on the subscription login, the Codex sign-in expired (exit 1): run codex login; through the proxy, session failed (exit 1)" \
         "token expired at https://demo:pw123@example.com/" "API Error: 429; its events are kept in https://demo:pw123@example.com/"; return 1; }
@@ -250,6 +251,25 @@ t_codexapiproxy() {
     && head -n 1 "$T/$CASE/run.out" | grep -q '^the model API refused (429) at each of 5 tries, .*, through the proxy; on the subscription login, the Codex sign-in expired (exit 1)' \
     || fail "a Codex build refused through the proxy did not fail after 5 tries naming the status and the login's cause: $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
   ! grep -qE 'pw123|example\.com|token expired' "$T/$CASE/run.out" || fail "the Codex build refused through the proxy holds Codex's words in its reason: $(cat "$T/$CASE/run.out")"
+}
+# Bug: apitries() read the builder seat once, before the first try. A Claude build the API refused 4 times, its seat
+# moved to Codex (`control model`) in the wait before the fifth try, ran that try on Codex, but its words were read as
+# Claude's: with no result event the reason took Codex's stderr, and block() posts the reason on GitHub. The reason
+# of the fifth refusal names the status alone.
+t_codexapiswitch() {
+  cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m
+  # shellcheck disable=SC2016 # expanded in the claude stub
+  echo 'echo x >> "$STUB/cl-tries"; echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 Overloaded\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1' > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in the codex stub
+  echo 'echo x >> "$STUB/cx-tries"; echo "API Error: 429 https://demo:pw123@example.com/" >&2; exit 1' > "$STUB/cx-cmd"
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  local moved='sleep() { [ "${FUNCNAME[1]}" != apitries ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(wc -l < "$STUB/cl-tries")" = 4 ] && [ "$(wc -l < "$STUB/cx-tries")" = 1 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
+    && head -n 1 "$T/$CASE/run.out" | grep -q '^the model API refused (429) at each of 5 tries' \
+    || fail "a Claude build moved to Codex before its fifth refused try did not run 4 Claude tries, 1 Codex try and fail naming the status: $(wc -l < "$STUB/cl-tries") and $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
+  ! grep -qE 'pw123|example\.com' "$T/$CASE/run.out" || fail "the fifth refusal, on Codex, put Codex's words in the reason: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (#495): a build that changes nothing and leaves no reply was blocked as "nothing to review", with no word that it

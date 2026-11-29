@@ -30,6 +30,45 @@ t_shimmain() {
     || fail "the shim did not keep the caller's CONVEYOR_MAIN: $out"
 }
 
+# Bug (issue 1907): a lane made before the pack named the plugin, and never moved to newer main, has a pack of its own
+# with no plugin commit or follow; the shim read it and turned the lane off, so the research lane's start ("pins no
+# Conveyor Belt commit") and the fast lane's start ("guards are off") gave no lane text. A lane (each of its two signs:
+# CONVEYOR_LANE, or protocol.allow never in its worktree config) reads the main checkout's pack, which follows main.
+t_shimlanepack() {
+  setup '[]'; local c=0123456789abcdef0123456789abcdef01234567 v rw=$T/$CASE/research fw=$T/$CASE/fast out want
+  export XDG_DATA_HOME=$T/$CASE/data XDG_CONFIG_HOME=$T/$CASE/config XDG_STATE_HOME=$T/$CASE/state
+  v=$XDG_DATA_HOME/conveyor/versions/$c
+  mkdir -p "$v" && cp -a "$SRC" "$v/conveyor" && cp "$SRC/../shim.sh" "$v/" \
+    && git -C "$R" worktree add -q --detach "$rw" && git -C "$R" worktree add -q --detach "$fw" \
+    && git -C "$R" config extensions.worktreeConfig true && git -C "$fw" config --worktree protocol.allow never \
+    || fail "the install and the two lane worktrees could not be made"
+  tune '.plugin = {follow: "main"}'
+  # The engine this machine took of main; the look is fresh, so the shim starts no take beside the call.
+  jq -n --arg c "$c" '{commit: $c}' > "$R/.git/conveyor-engine.json" && touch "$R/.git/conveyor-engine.look"
+  # Each lane's own pack, at its old commit: the project's pack before it named the plugin.
+  jq 'del(.plugin)' "$R/.conveyor/project.json" > "$STUB/old.json" && mkdir -p "$rw/.conveyor" "$fw/.conveyor" \
+    && cp "$STUB/old.json" "$rw/.conveyor/project.json" && cp "$STUB/old.json" "$fw/.conveyor/project.json" \
+    || fail "the lanes' old packs could not be written"
+  # The research lane's start hook as its settings run it (lanes/research.sh create).
+  research() { (cd "$rw" && echo '{}' | env -u CONVEYOR_MAIN -u CONVEYOR_HOOK CLAUDE_PROJECT_DIR="$rw" CONVEYOR_LANE=research \
+    CONVEYOR_FOREMAN_DIR="$T/$CASE/rld" bash "$v/shim.sh" conveyor/lanes/research.sh start 2>&1); }
+  out=$(research) || fail "the research lane $rw with an old pack did not start: $out"
+  for want in '# Research lane: you research and report' 'reports/<today, YYYY-MM-DD>' "$v/conveyor/lanes/research-file <title>" "--tell '<message>'"; do
+    grep -qF -- "$want" <<<"$out" || fail "the start of the research lane $rw with an old pack lacks $want: $out"
+  done
+  # The plugin's SessionStart hook in the fast lane, as hooks/hooks.json runs it.
+  out=$(jq -cn --arg d "$fw" '{session_id: "fast-1907", source: "compact", transcript_path: "", cwd: $d}' \
+    | (cd "$fw" && env -u CONVEYOR_MAIN CLAUDE_PROJECT_DIR="$fw" CLAUDE_PLUGIN_ROOT="$v" CONVEYOR_HOOK=1 CONVEYOR_PIN=1 \
+      bash "$v/shim.sh" conveyor/foreman/foreman.sh start --rules-apart 2>&1))
+  grep -qF 'lane fast tell' <<<"$out" || fail "the start of the fast lane $fw with an old pack does not name lane fast tell: $out"
+  ! grep -qF 'guards are off' <<<"$out" || fail "the start of the fast lane $fw with an old pack says the guards are off: $out"
+  # With the main checkout's pack naming no plugin either, the lane is still refused, and says why.
+  tune 'del(.plugin)'
+  out=$(research) && fail "the research lane $rw ran with no pack naming the plugin: $out"
+  [ "$out" = "conveyor: this project pins no Conveyor Belt commit; run /conveyor-belt:setup" ] \
+    || fail "the research lane $rw with no pack naming the plugin did not say why it stopped: $out"
+}
+
 # Bugs: from a marketplace install, the engine runs from a folder in no git checkout (Claude Code's plugin copy, which
 # setup runs) or from a version folder; the main checkout was looked up there for every command but a few, so git
 # printed `fatal: not a git repository` and the empty answer became the folder `/` (`mkdir: cannot create directory

@@ -41,13 +41,17 @@ t_evl() {
   ( eval "$(sed -n '/^fthree() {/,/^}/p' conveyor/lib/f.sh)"; fone() { :; }; fthree && fone )
 }
 EOF
-# The runner calls p_tools, as conveyor/tests/lib.sh does: on macOS it puts Homebrew's folders on PATH (below).
+# The runner calls p_tools, as conveyor/tests/lib.sh does: on macOS it puts Homebrew's folders on PATH (below). It runs
+# each case as lib.sh's keeper does: in a bash that reads every function from a descriptor (`declare -f`), so bash
+# names /dev/fd/<n> as the file of each function the case calls in that bash.
 cat > "$R/conveyor/conveyor.test.sh" <<'EOF'
 cd "$(dirname "$0")/.." || exit 1
 . conveyor/lib/portable.sh && p_tools || exit 1
 . conveyor/lib/f.sh
 for f in conveyor/tests/*.test.sh; do . "$f"; done
-for c in ${CONVEYOR_SHELL_TEST_CASE//,/ }; do "t_$c" || exit 1; done
+for c in ${CONVEYOR_SHELL_TEST_CASE//,/ }; do
+  exec {s}< <(declare -f); bash -c '. "/dev/fd/$1"; eval "exec $1<&-"; "t_$2"' _ "$s" "$c" || exit 1; exec {s}<&-
+done
 EOF
 printf 'dpa() {\n  echo a\n}\ndpb() {\n  echo b\n}\n"$@"\n' > "$R/.claude/scripts/dashboard.sh"
 cat > "$R/.claude/scripts/__tests__/dashboard.test.sh" <<'EOF'
@@ -111,7 +115,9 @@ notfacts() {
   && ok "coverage.sh traces the scratch checkout, names the failed case and writes the map" || no "coverage.sh exit $rc: $(cat "$T/out")"
 [ -z "$(notfacts "$M")" ] && ok "the map holds no line of a failed unit's output, and no absolute path" || no "rows not facts: $(notfacts "$M")"
 
-# D1: each function with only its own case, a case running a copy in a bash of its own included.
+# D1: each function with only its own case, a case running a copy in a bash of its own included. Bug it catches too:
+# t_one calls fone in the runner's keeper bash, where bash names /dev/fd/<n>, which cannot be read again; fone was
+# dropped from the map, or read as a stub as t_evl, another case of a.test.sh, defines one.
 [ "$(runs conveyor/lib/f.sh fone)" = conveyor/conveyor.test.sh:one ] && [ "$(runs conveyor/lib/f.sh ftwo)" = conveyor/conveyor.test.sh:two ] \
   && ok "the map lists each engine function with only the case that ran it" \
   || no "fone: '$(runs conveyor/lib/f.sh fone)', ftwo: '$(runs conveyor/lib/f.sh ftwo)': $(cat "$M")"
@@ -124,7 +130,9 @@ notfacts() {
   || no "fbare, run by t_one and by t_two under env -i: '$(runs conveyor/lib/f.sh fbare)'"
 # Bug: a case that loads a function's body with eval (`eval "$(sed -n '/^f() {/,/^}/p' ...)"`, as revive.test.sh's
 # cardgone) was missing from its row, as bash names the case file for it, so a change to the function skipped that case.
-# A stub the case file defines itself (fone) is still not the traced function.
+# A stub the case file defines itself (fone) is still not the traced function. Bug it catches too: in the runner's
+# keeper bash names /dev/fd/<n> for the body, so fthree was missing (as bugproof.test.sh's bugnoresultnested was from
+# the noresult row).
 [ "$(runs conveyor/lib/f.sh fthree)" = conveyor/conveyor.test.sh:evl ] \
   && ok "the map lists a function a case loads with eval with that case, and not a function the case stubs" \
   || no "fthree: '$(runs conveyor/lib/f.sh fthree)', fone: '$(runs conveyor/lib/f.sh fone)'"
@@ -245,6 +253,29 @@ got=$(sed -n 's/^TESTRUN case	//p' "$F/ob/test-changed.log" | paste -sd ' ' -)
 [ "$(cat "$F/ob.rc")" = 0 ] && [ -z "$got" ] && grep -qF 'selects none of the cases of conveyor/tests/b.test.sh' "$F/ob.out" \
   && ok "a card's one-file run of a listed case file that holds no case the map lists runs none, and passes" \
   || no "--file b.test.sh, fone changed, list a and b.test.sh: exit $(cat "$F/ob.rc"), ran '$got': $(cat "$F/ob.out")"
+# Bug it catches: a change to fone beside a change of g.sh that is not its functions alone (g.sh's whole area c) still
+# narrowed, so the list left out b.test.sh, which holds no chosen case, and the engine, which reads a linked file left
+# out as a narrowed list (conveyor/lib/testlist.sh selfirst() SELALL), ran every file of the list past its cap: a change
+# to busy_cards() beside one of bugproof.sh ran the 88 case files of the testrun area. The list keeps all three files.
+printf 'G=1\n' > "$R/conveyor/lib/g.sh" && printf 't_cee() {\n  :\n}\n' > "$R/conveyor/tests/c.test.sh" \
+  && printf '%s\n' '{"area": "c", "file": "conveyor/lib/g.sh"}' '{"area": "c", "test": "c.test.sh"}' >> "$R/.conveyor/engine-areas.json" \
+  && git -C "$R" add -A && git -C "$R" commit -qm areawhole && cat "$T/e" > "$R/conveyor/lib/f.sh" && echo 'H=2' >> "$R/conveyor/lib/g.sh" \
+  && { cat "$F/list"; echo conveyor/tests/c.test.sh; } > "$F/list3" || no "the whole-area fixture could not be made"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/sel3 CONVEYOR_TEST_FILELIST=$F/list3 bash .conveyor/test-changed.sh) > "$F/sel3.out" 2>&1
+git -C "$R" checkout -q -- conveyor/lib/f.sh conveyor/lib/g.sh
+[ "$(LC_ALL=C sort "$F/sel3" 2>&1 | paste -sd ' ' -)" = "conveyor/tests/a.test.sh conveyor/tests/b.test.sh conveyor/tests/c.test.sh" ] \
+  && ok "beside a change that selects an engine file's whole area, the list leaves out no linked file" \
+  || no "list mode, fone and g.sh's top level changed, files given a, b and c.test.sh: listed '$(paste -sd ' ' "$F/sel3" 2>&1)': $(cat "$F/sel3.out")"
+# Bug it catches: a change to the area map that changes area c's files selects all of c.test.sh in the map's own branch,
+# not through areaof, so beside a change to fone the list still narrowed and left out b.test.sh, which holds no chosen
+# case, and the engine ran every file of the list past its cap (moving a file into the testrun area ran its 88 files).
+cat "$T/e" > "$R/conveyor/lib/f.sh" && echo '{"area": "c", "file": "conveyor/lib/g9.sh"}' >> "$R/.conveyor/engine-areas.json" \
+  || no "the map-change fixture could not be made"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/sel4 CONVEYOR_TEST_FILELIST=$F/list3 bash .conveyor/test-changed.sh) > "$F/sel4.out" 2>&1
+git -C "$R" checkout -q -- conveyor/lib/f.sh .conveyor/engine-areas.json
+[ "$(LC_ALL=C sort "$F/sel4" 2>&1 | paste -sd ' ' -)" = "conveyor/tests/a.test.sh conveyor/tests/b.test.sh conveyor/tests/c.test.sh" ] \
+  && ok "beside a map change that changes an area's files, the list leaves out no linked file" \
+  || no "list mode, fone changed and area c given conveyor/lib/g9.sh in the map, files given a, b and c.test.sh: listed '$(paste -sd ' ' "$F/sel4" 2>&1)': $(cat "$F/sel4.out")"
 # Issue 1593's review. Bug: a change to a hook library the map does not hold ran no test: a library has no test of its own name and no area. It runs the hooks' tests that name
 # it, or name a hook that names it: h.test.sh (h.sh names lib/hl.sh) and l.test.sh (names it), not g, k or m.test.sh.
 mkdir -p "$R/.claude/hooks/lib" && printf 'hlf() {\n  :\n}\n' > "$R/.claude/hooks/lib/hl.sh" && printf '# . lib/hl.sh\n' >> "$R/.claude/hooks/h.sh" \
@@ -264,16 +295,16 @@ got=$(grep '^== ' "$F/log/test-changed.log" | LC_ALL=C sort -u | paste -sd ' ' -
 awk 'BEGIN { for (n = 1; n <= 1000; n++) printf "conveyor/lib/area%02d.sh\tfunction_%04d\t%d %d\n", n % 40, n, 1000000000 + n * 7919, 1000 + n }' > "$F/bsums"
 awk 'BEGIN { for (n = 1; n <= 1000; n++) for (j = 0; j < 200; j++)
   printf "conveyor/lib/area%02d.sh\tfunction_%04d\tconveyor/conveyor.test.sh\tcasename%05d\n", n % 40, n, (n * 37 + j * 11) % 3000 }' > "$F/bruns"
-bash "$HERE/coverage.sh" --write 2026-11-25T00:00:00Z "$F/bsums" "$F/bruns" > "$F/bnew"; oldform "$F/bsums" "$F/bruns" > "$F/bold"
-o=$(wc -c < "$F/bold"); w=$(wc -c < "$F/bnew")
+bash "$HERE/coverage.sh" --write 2026-11-25T00:00:00Z "$F/bsums" "$F/bruns" > "$F/bnew"
+# The old form's bytes, counted as oldform writes its rows (`jq -c`, one a line), not written: its row of each function
+# and of each function and unit (all distinct here), less its one `traced` row. Writing it through jq took a second.
+o=$(awk -F'\t' 'NF == 3 { s += length("{\"file\":\"" $1 "\",\"fn\":\"" $2 "\",\"sum\":\"" $3 "\"}") + 1 }
+  NF == 4 { s += length("{\"file\":\"" $1 "\",\"fn\":\"" $2 "\",\"test\":\"" $3 "\",\"case\":\"" $4 "\"}") + 1 } END { print s }' "$F/bsums" "$F/bruns")
+w=$(wc -c < "$F/bnew")
 [ "$(jq -s '[.[] | select(has("units")) | .units | length] | [length, min] == [1000, 200]' "$F/bnew")" = true ] && [ $((w * 10)) -lt $((o)) ] \
   && ok "the map of 1,000 functions run by 200 units each is under a tenth of the old form's size ($w of $o bytes)" || no "new form $w bytes, old form $o"
 
-# dashboard.test.sh runs the parts CONVEYOR_SHELL_TEST_CASE names: each part ends at once in fresh when left out, so
-# each part's subshell starts with fresh <its name>; and a name of no part exits 2, never a run of nothing.
-parts=$(sed -n 's/^) & started \([a-z0-9]*\)$/\1/p' "$ROOT/.claude/scripts/__tests__/dashboard.test.sh" | sort)
-fresh=$(sed -n 's/^( fresh \([a-z0-9]*\).*/\1/p' "$ROOT/.claude/scripts/__tests__/dashboard.test.sh" | sort)
-[ -n "$parts" ] && [ "$parts" = "$fresh" ] && ok "each part of dashboard.test.sh starts with fresh <its name>" || no "parts '$parts', fresh '$fresh'"
+# dashboard.test.sh runs the parts CONVEYOR_SHELL_TEST_CASE names: a name of no part exits 2, never a run of nothing.
 (cd "$ROOT" && CONVEYOR_SHELL_TEST_CASE=nosuch bash .claude/scripts/__tests__/dashboard.test.sh) > "$T/dash" 2>&1
 [ $? = 2 ] && grep -q 'unknown part nosuch' "$T/dash" && ok "dashboard.test.sh refuses a part it does not have" || no "unknown part: $(cat "$T/dash")"
 

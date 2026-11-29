@@ -198,3 +198,116 @@ machinemode() { # <pause | resume>
   if [ "$1" = pause ]; then echo "conveyor: the machine's Conveyor is paused: no project starts a new card (cards running finish)"
   else echo "conveyor: the machine's Conveyor runs again: each project picks as its own record says"; fi
 }
+# conveyor.sh machine-restart [--now | --cancel] (docs/setup.md, Run): a restart of the machine's Conveyor that ends no
+# card. It writes the restart's marker (RESTARTF, lib/pick.sh) under the machine's lock, where each loop's room()
+# reads it, so no project starts a card from then on, and a card granted a slot before it is in its project's slot
+# file. Every MACHINE_RESTART_POLL seconds it reads each project's cards (restartbusy()); once none runs, it restarts
+# the service once, then removes the marker, both under the machine's lock (restartgo()), so a loop of the old service
+# starts no card in between.
+# With a card still running at the limit (CONVEYOR_RESTART_LIMIT minutes, RESTART_LIMIT when unset), it removes the
+# marker, restarts nothing, names each project with cards and fails. A marker taken away meanwhile (--cancel, or the
+# one of --now) ends it the same way. --now restarts at once (the cards running end with the service, and are picked
+# again); --cancel removes the marker. A second machine-restart while one waits is refused.
+# What must stay true: once --cancel says the restart is stopped, no restart follows, and a restart that has begun is
+# never said to be stopped. The other writer is the other machine-restart: the go (restartgo()) and the cancel
+# (restartcancel()) each read and write the marker under the machine's lock, and the go marks it {go: true} before
+# the service is restarted; the cancel refuses a marker that is going. And no card a loop starts after the marker is
+# stopped by the restart: the other writer is each loop's roomed() (lib/pick.sh), which takes its slot under the same
+# lock. A loop on an older pin does not read the marker, so the go counts every project's cards again under the lock
+# (restartbusy()) and keeps the lock until the service is restarted: such a loop cannot take a slot in between.
+MACHINE_RESTART_POLL=15 RESTART_LIMIT=120
+machinerestart() { # [--now | --cancel]
+  local me=$BASHPID mine go end busy rc told='' lim=${CONVEYOR_RESTART_LIMIT:-$RESTART_LIMIT}
+  case ${1:-} in
+    --cancel) mlocked restartcancel; rc=$?
+      [ "$rc" != 0 ] || { echo "conveyor: the machine's Conveyor is not restarted: each project starts new cards again"; return 0; }
+      [ "$rc" = 2 ] || echo "conveyor: the machine's lock could not be taken (a restart may be running): nothing is stopped" >&2; return 1 ;;
+    --now) go=$(restartme "$me" | jq -c '.go = true') && mlocked restartgo "" "$go"; return ;;
+  esac
+  ! nohost || { echo "conveyor: there is no host file ($HOST), so the machine's Conveyor is not installed: nothing is restarted" >&2; return 1; }
+  [[ $lim =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: CONVEYOR_RESTART_LIMIT is \"$lim\", not a whole number of minutes" >&2; return 1; }
+  mine=$(restartme "$me") && go=$(jq -c '.go = true' <<<"$mine") || return 1
+  mlocked restartmark "$mine" || return 1
+  end=$((SECONDS + lim * 60))
+  while :; do
+    busy=$(restartbusy) || { mlocked restartdrop "$mine"; return 1; }
+    # No card at the look: the go, which counts the cards again under the lock (2: a card started since, so wait on),
+    # then restarts the service.
+    if [ -z "$busy" ]; then busy=$(mlocked restartgo "$mine" "$go"); rc=$?; [ "$rc" = 2 ] || break; fi
+    [ "$(cat "$RESTARTF" 2>/dev/null)" = "$mine" ] || { echo "conveyor: the restart was cancelled: the machine's Conveyor is not restarted" >&2; return 1; }
+    if [ "$SECONDS" -ge "$end" ]; then
+      mlocked restartdrop "$mine"
+      echo "conveyor: the machine's Conveyor is not restarted: cards still run after $lim minute$([ "$lim" = 1 ] || echo s) in $busy; each project starts new cards again" >&2; return 1
+    fi
+    [ -n "$told" ] || { told=1; echo "conveyor: no project starts a new card; the machine's Conveyor restarts once the cards running end: $busy"; }
+    sleep "$MACHINE_RESTART_POLL"
+  done
+  case $rc in
+    0) echo "conveyor: no card was running: the machine's Conveyor is restarted" ;;
+    3) return 1 ;; # the service's own error is out already
+    *) echo "conveyor: the restart was cancelled: the machine's Conveyor is not restarted" >&2; return 1 ;;
+  esac
+}
+restartme() { jq -cn --argjson p "$1" --arg t "$(p_started "$1")" '{pid: $p, started: $t, since: (now | todate)}'; } # <pid>: its marker
+# <marker>: under the machine's lock, the marker written, unless a machine-restart that lives waits already.
+restartmark() {
+  local p; if p=$(restarting); then echo "conveyor: a restart of the machine's Conveyor already waits (pid $p); conveyor.sh machine-restart --cancel stops it" >&2; return 1; fi
+  printf '%s\n' "$1" > "$RESTARTF.new" && mv -f "$RESTARTF.new" "$RESTARTF"
+}
+restartdrop() { [ "$(cat "$RESTARTF" 2>/dev/null)" != "$1" ] || rm -f "$RESTARTF"; } # <marker>: removed when it is still that one
+# Under the machine's lock: true when the marker's restart has begun (go) and its machine-restart lives.
+restartgoing() { restarting >/dev/null && [ "$(jq -r '.go // false' "$RESTARTF" 2>/dev/null)" = true ]; }
+# <marker, or "" for --now> <going marker>: under the machine's lock, the restart: the marker replaced by the going
+# one, so a cancel is refused, then the service restarted (machinekick()) and the marker removed, all before the lock
+# opens. It fails when the marker is no longer <marker> (cancelled), and for --now when another restart has begun
+# already. With <marker>, it fails with 2 and names the projects when one has a card (restartbusy(), read again here)
+# or when they cannot be read: a loop on a pin older than the marker reads no marker in its roomed(), but takes its
+# slot under this lock, so a card it started after the last restartbusy() is seen here, and none starts until the old
+# service is stopped. Such a card that waits by now has left its slot file's count, but its loop's turn wrote it in
+# loop.json (turncount(), lib/run.sh) before it wrote the slot file under this lock (slotturn()), so it is in one count
+# or the other. It fails with 3 when the service could not be restarted.
+restartgo() {
+  local b rc
+  if [ -n "$1" ]; then [ "$(cat "$RESTARTF" 2>/dev/null)" = "$1" ] || return 1
+    b=$(restartbusy) && [ -z "$b" ] || { echo "${b:-the projects of the host file could not be read}"; return 2; }
+  elif restartgoing; then echo "conveyor: the machine's Conveyor restarts already (pid $(restarting)): nothing more is restarted" >&2; return 1; fi
+  printf '%s\n' "$2" > "$RESTARTF.new" && mv -f "$RESTARTF.new" "$RESTARTF" || return 1
+  machinekick; rc=$?; restartdrop "$2"; [ "$rc" = 0 ] || return 3
+}
+# Under the machine's lock: the marker removed, unless its restart has begun, or fails with 2. With no marker, nothing
+# is stopped: a cancel that waited for the lock while the go restarted the service finds the marker removed.
+restartcancel() {
+  ! restartgoing || { echo "conveyor: the machine's Conveyor restarts already (pid $(restarting)): the restart cannot be stopped" >&2; return 2; }
+  [ -e "$RESTARTF" ] || { echo "conveyor: no restart of the machine's Conveyor waits (it may have restarted already): nothing is stopped" >&2; return 2; }
+  rm -f "$RESTARTF"
+}
+# The projects with a card running, "<repo> (<n> card(s) running)" joined by ", "; nothing when none has. A project's
+# count is the larger of its loop's (loop.json running: every card of it, in any step, waiting or not) and its slot
+# file's (the cards granted since that turn), each while its loop lives. A loop that lives and gives no count (its
+# record between turns, sayself() in lib/run.sh, as it moves to another engine: a card that waits is in no count then)
+# counts as busy. A loop that is gone counts while its run lock is held (its cards run on). A state folder that cannot
+# be named counts as busy: its cards are not known.
+restartbusy() {
+  local recs r m _e s n k p t f gone out=''
+  recs=$(projects) || return 1
+  while IFS=$'\t' read -r r m _e; do
+    [ -n "$r" ] || continue
+    s=$(CONVEYOR_MAIN=$m bash "$HERE/conveyor.sh" state-dir 2>/dev/null) && [ -n "$s" ] || { out+=", $r (its state folder could not be named)"; continue; }
+    n=0 gone=''
+    for f in "$s/loop.json" "$MACH/slots/$r.json"; do
+      IFS=$'\t' read -r p t k <<<"$(jq -r '[.pid, .started, .running] | map(tostring) | join("\t")' "$f" 2>/dev/null)"
+      if p_alive "$p" "$t"; then
+        if [[ $k =~ ^[0-9]+$ ]]; then [ "$k" -le "$n" ] || n=$k; elif [ "$f" = "$s/loop.json" ]; then gone=live; fi
+      elif [ "$f" = "$s/loop.json" ] && [ -e "$s/cards.jsonl.run" ] && ! ( flock -n 5 ) 5>>"$s/cards.jsonl.run" 2>/dev/null; then gone=1; fi
+    done
+    if [ "$n" != 0 ]; then out+=", $r ($n card$([ "$n" = 1 ] || echo s) running)"
+    elif [ "$gone" = live ]; then out+=", $r (its loop's cards are not known: it moves to another engine)"
+    elif [ -n "$gone" ]; then out+=", $r (cards of a loop that ended)"; fi
+  done <<<"$recs"
+  [ -z "$out" ] || echo "${out#, }"
+}
+# The machine's service started again: systemd's unit on Linux, launchd's agent on macOS (install-service).
+machinekick() {
+  if [ "$(uname -s)" = Darwin ]; then launchctl kickstart -k "gui/$(id -u)/conveyor-machine"
+  else systemctl --user restart conveyor-machine.service; fi
+}

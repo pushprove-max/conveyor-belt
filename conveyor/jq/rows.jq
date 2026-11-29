@@ -91,16 +91,20 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                rerun: (if .step == "test" and .rerun != null then true else null end),
                # A test line whose list left linked test files out (testcap(), testrun.sh), or ran only the changed cases of
                # the card's own test files (owncases(), testlist.sh): its note, which the track shows, and how many were left out.
-               list: (if .step == "test" and ((.list.left? // 0) > 0 or .list.cases? != null) then {left: .list.left, why: .list.why} else null end),
+               # Any list that ran files and has a note (listcmd(), cardlist.sh): bug, a cap whose files the links all brought
+               # back (no left, no cases) lost its note here.
+               list: (if .step == "test" and (.list.files? // 0) > 0 and .list.why? != null then {left: .list.left, why: .list.why} else null end),
                # A test line that reused the pass before it (card()): it keeps that pass's rerun on the track.
                reused: (if .step == "test" and .reused == true then true else null end),
                # again: a pass on re-run before the first review (pretest(), lib/cardland.sh), what had not passed on its first run
-               # (firstrun(): rerun), [{file, cases: the case names}] (cases [] for a whole file: one that ran out of time, or failed with no case named);
+               # (firstrun(): rerun), [{file, cases: the case names}] (cases [] for a whole file: one that failed with no case named, or ran out of time and its
+               # line names no cases of it (ranCases); one that ran out of time with cases on that line has those, as a runner logs each case it runs);
                # ranFiles and ranCases: a later pass that went first time, the files it ran and the cases of those it ran only in part
                # (testrec(): ran, ranCases). That pass kept the passes on re-run of what it did not run (tests(): <worktree>.rerun):
                # the track keeps the badge.
                again: (if .step == "test" and .result == "pass" and .before == "review" and .rerun != null
-                 then .rerun | [((.failures.files // [])[] | {file, cases: [(.cases // [])[].name]}), ((.failures.ownLimit // [])[], (.failures.timeout.file // empty) | {file: ., cases: []})]
+                 then (.ranCases | objects // {}) as $rc
+                 | .rerun | [((.failures.files // [])[] | {file, cases: [(.cases // [])[].name]}), ((.failures.ownLimit // [])[], (.failures.timeout.file // empty) | {file: ., cases: ($rc[.] | arrays // [])})]
                    | group_by(.file) | map({file: .[0].file, cases: (if any(.[]; .cases == []) then [] else map(.cases[]) | unique end)}) else null end),
                ranFiles: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ran // [] else null end),
                ranCases: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranCases // {} else null end),
@@ -135,7 +139,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                loopEnd: (if (.step == "review" or .step == "filed") and (.stop | type) == "string" then {stop, own: .pass, rounds} else null end),
                # A grown line (growcheck(), lib/slices.sh): the files of the change before, and after the split (On); its rule
                # (mode), the slices filed and the judge's why: the track names an On split with none filed "kept whole", with its why.
-               grown: (if .step == "grown" then {files: .grown.files, after: (.grown.after // null), mode: .grown.mode, filed: .grown.filed, why: .grown.why} else null end),
+               # A split part's slice cards (cards): the snapshot's sliceCards of its umbrella waits for them too (SPLITGROWN, lib/grow.sh).
+               grown: (if .step == "grown" then {files: .grown.files, after: (.grown.after // null), mode: .grown.mode, filed: .grown.filed, why: .grown.why}
+                 + (if (.grown.cards | type) == "array" then {cards: .grown.cards} else {} end) else null end),
                # A judge line takes no time between lines: the judge's seconds are part of its review line's (see fold()); its
                # own seconds are its sec (reviewlines(), lib/card.sh), which its record on the track shows.
                took: (if $i == 0 or .step == "judge" then null else (.time | fromdate) - ($pt | fromdate) end)} | with_entries(select(.value != null));

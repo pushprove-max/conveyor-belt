@@ -26,7 +26,7 @@
 # CONVEYOR_TEST_RERUN list (README.md, The test step), that every other file of the run passed and, of the case's
 # file, to run that case alone. Each run again waits first, for a bounded time, until the machine is quiet (fullquiet()). It is then judged as the nightly whole test judges a case:
 # - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>";
-#   none for a file the run stopped at its time limit, as its hang was the run's load.
+#   in a release, none for a file the run stopped at its time limit, as its hang was the run's load.
 # - it failed alone, and every run of it that failed timed out, was killed, or failed with words of the machine or the
 #   network (FULL_OUTSIDE): outside the code, a line of the declined list (declined(), by code) with that reason.
 # - else it is in the code: a fix card, an issue of the pack's second priority (P1) that names the case, its failure
@@ -386,6 +386,11 @@ fullquiet() {
 # test on main's: test.main).
 fullalone() { # <worktree> <testfails() of the run> <unit | array of units> [field]
   local rc
+  # Each run again starts from the tree of the commit tested, not the tree the suite's run or the run before left: a
+  # host's runner that writes a quarantine row when a file runs past its budget skips that file on its next run in
+  # that tree, so no rerun of it could pass. Tracked files go back to the commit and untracked ones are removed; the
+  # ignored ones (the linked dependencies, worktree.setup's output) stay. On a box, hosttests() does it there.
+  [ "${SH_KIND:-local}" != local ] || { git -C "$1" reset -q --hard && git -C "$1" clean -fdq; } || return 1
   # The units go in a file, not an argument: many units of long names pass Linux's 128 KiB limit of one argument.
   jq -r --slurpfile u <(printf '%s' "$3") '($u[0] | if type == "array" then . else [.] end) as $us
     | ([.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.timeout.file // empty)] | unique - [$us[].file] | .[] | "pass\t\(.)"),
@@ -459,8 +464,9 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
       v=flaky; why="failed in $run, passed alone $FULL_ALONE of $FULL_ALONE"
       [ "$together" = 0 ] || why="failed in $run, passed when its $n failed cases ran again together"
       # A file stopped at its time limit in the run (testfails() ownLimit or timeout) that then passes hung from the
-      # run's load, not from its own code (#1880): it goes on no flaky-test record, which would keep it off card test steps.
-      if jq -e --argjson u "$u" 'IN(.ownLimit[]?, .timeout.file; $u.file)' <<<"$4" > /dev/null 2>&1; then
+      # run's load, not from its own code (#1880): in a release only, it goes on no flaky-test record, which would keep it
+      # off card test steps. A full test run (no <release>) still records it, as conveyor/README.md promises.
+      if [ -n "${5:-}" ] && jq -e --argjson u "$u" 'IN(.ownLimit[]?, .timeout.file; $u.file)' <<<"$4" > /dev/null 2>&1; then
         why+="; it ran past its time limit only under the load of $run, so it is not on the flaky-test record"
       else
         flaky "${5:-full test} ${sha:0:12}" "$(jq -cn --arg c "$name" --arg n "$why" '[{case: $c, note: $n}]')" >/dev/null 2>&1 || why+="; the flaky-test record could not be written"
@@ -480,7 +486,8 @@ Failure: $(jq -r '.line // "the file failed naming no case"' <<<"$u")
 Runs alone at ${sha:0:12}: $(printf '%s\n' "${runs[@]}" | paste -sd, - | sed 's/,/, /g')
 Cause: $cause
 
-Done when: the case passes alone and in the full test suite."
+## Done when
+- The cases named above pass on main, and a test covers their cause."
       x=$(fullfix "$name" "$body"); issue=$(jq -c '.issue' <<<"$x"); reused=$(jq -c '.reused' <<<"$x"); why=$(jq -r '.why // ""' <<<"$x")
     fi
     out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" --argjson tg "$([ "$together" = 1 ] && echo true || echo false)" \
@@ -713,33 +720,50 @@ relstopwaiting() { # [<version> | <since>]
 # held and started again the same way, with that card, and no issue, as its one fix: the run as it was started,
 # `release-run [prep] <version> [--serial | --parallel] [--machine local]` from its notes (no mode: the control
 # record's suiteMode then), its record's by "notes landed". Each write sets fixesRead (epoch seconds). `relfixes
-# record` (the release limit, rellimit(), lib/pick.sh) only writes fixes and fixesRead: it waits up to 10 s for the
+# record` (the release limit, rellimit(), lib/pick.sh) only writes fixes, fixesOwn and fixesRead: it waits up to 10 s for the
 # lock, fails when that runs out, and never starts the run. A fix's landing is read from the card records and from the
 # ended list (endedrecs(), lib/records.sh) both: one whose lines went to the archive is landed, not open or closed.
 # The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state; [] for a run
 # that waits on its notes card), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
+# fixesOwn (relfixown(), below): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
 # A red run whose wait the owner stopped (waitStopped: relstopwaiting()) is not read, and never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
 # the fixes already read are still written, so the Board shows a fix that lands after the stop as landed.
-RELFIXJQ='def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed
-  | ("(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)") as $re | ($t | map(.filed | numbers)) as $filed
+RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
+  def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
   | ([.[] | select(.createdAt > $e and ((.body // "") | test($re)) and (.number | IN($filed[]) | not))
     | {issue: .number, state: (if .number | IN($landed[]) then "landed" elif .state == "OPEN" then "open" else "closed" end)}] | sort_by(.issue))
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
         elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
+# relfixown <fixes json> <control record>: a json list of the closed fix issues whose author the control record lets
+# start (heldnew() not true, adopted(), lib/control.sh), each asked of the REST API, as gh issue list has no author
+# association. An answer of another issue or with no author_association fails, and stderr names the issue.
+relfixown() {
+  local n a out='[]'
+  for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
+    a=$(timeout 60 gh api "repos/{owner}/{repo}/issues/$n" < /dev/null 2>/dev/null) \
+      && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
+        select(.number == $n and (.author_association | type) == "string")
+        | {authorAssociation: .author_association, author: {login: ((.user.login? | strings) // null)}}
+        | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
+      || { echo "conveyor: who opened fix issue #$n could not be read (gh api repos/{owner}/{repo}/issues/$n)" >&2; return 1; }
+  done
+  printf '%s\n' "$out"
+}
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx busy lk go='' sha hd nc m a rec=${1:-}
+  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy lk go='' sha hd nc m a rec=${1:-}
   r=$(jq -ce 'select(.kind == "release" and ((.step | IN("release-prep", "release")) and .state == "failed" or (.step == "release-prep" and .state == "waiting" and (.notes.card | type) == "string"))
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") && nc=$(jq -r '.notes.card // ""' <<<"$r") || return 1
-  { [ -n "$nc" ] || is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null); } \
-    && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
+  { [ -n "$nc" ] || { is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")"); }; } \
+    && is=$(relfixtexts "$is") && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
     && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "$nc" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
       "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is") \
+    && names && ct=$(ctl) && own=$(relfixown "$fx" "$ct") \
     && busy=$(printf '%s' "$cs" | jq -s 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
       | any(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not)') \
-    || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, or the card records)" >&2; return 1; }
+    || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, the control record, or the card records)" >&2; return 1; }
   # A landed fix whose commit the suite would not run on yet holds the run: busy. Asked only when nothing else holds
   # it, as relhead() fetches; a remote that cannot be read holds it too.
   if [ -z "$rec" ] && [ "$busy" = false ] && jq -e '.waitStopped == null' <<<"$r" > /dev/null && jq -e 'length > 0 and all(.[]; .state == "landed")' <<<"$fx" > /dev/null; then
@@ -749,8 +773,8 @@ relfixes() { # [record]
   fi
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if [ -n "$rec" ]; then flock -w 10 "$lk" || { exec {lk}>&-; return 1; }; else flock -n "$lk" || { exec {lk}>&-; return 0; }; fi
-  go=$(jq -c --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" 'select(.since == $s and .state == $st and .restarted == null)
-    | .fixes = $x | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end' "$f" 2>/dev/null) \
+  go=$(jq -c --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" 'select(.since == $s and .state == $st and .restarted == null)
+    | .fixes = $x | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end' "$f" 2>/dev/null) \
     && [ -n "$go" ] && printf '%s\n' "$go" > "$f.new" && mv -f "$f.new" "$f" || go=''
   exec {lk}>&-
   [ -z "$rec" ] || return 0

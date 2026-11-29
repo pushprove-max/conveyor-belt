@@ -81,6 +81,7 @@ HQ=$'\x01'
 HEAP_CMD=""; P=${CMD//[\'\"\\]/}; case "$P" in *--test*) HEAP_CMD=$(strip_quoted "$CMD" "$HQ" | sed -E "s/${HQ}([;&|()[:space:]]|\$)/QUOTED\1/g; s/${HQ}//g") ;; esac
 
 # With no --test there is nothing to read: an empty segment never holds a node call (four programs a call saved).
+HEAP_FIX=''
 [ -n "$HEAP_CMD" ] && while IFS= read -r SEG; do
   # An `npm` segment carries the cap inside the script it runs, and its
   # arguments may legitimately spell out a node invocation
@@ -98,12 +99,55 @@ HEAP_CMD=""; P=${CMD//[\'\"\\]/}; case "$P" in *--test*) HEAP_CMD=$(strip_quoted
   # node honours the last one, so `--max-old-space-size=4096
   # --max_old_space_size=8192` ran at 8 GB behind a guard that read one spelling.
   HEAPS=$(echo "$SEG" | grep -oE -- '--max[-_]old[-_]space[-_]size(=|[[:space:]]+)[0-9]+' | grep -oE '[0-9]+$')
+  # A plain `node` call with no heap flag has one safe form, the capped one: it is run so (HEAP_FIX, below). Not
+  # for Codex: codex-dispatch.sh drops a PreToolUse hook's stdout, so the rewrite would be lost and the call run uncapped.
+  if [ -z "$HEAPS" ] && [ "${AGENT_KIND-}" != codex ] && echo "$SEG" | grep -qE '(^|[[:space:]])node([[:space:]]+[^[:space:]]+)*[[:space:]]+--test([[:space:]]|$)'; then
+    HEAP_FIX=$((${HEAP_FIX:-0} + 1)); continue
+  fi
   if [ -z "$HEAPS" ] || [ -n "$(awk '$1 > 4096' <<<"$HEAPS")" ]; then
     echo "BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.
 Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <file>)." >&2
     exit 2
   fi
 done < <(printf '%s\n' "$HEAP_CMD" | sed -e 's/&&/\n/g' -e 's/||/\n/g' -e 's/&/\n/g' -e 's/|/\n/g' -e 's/;/\n/g')
+# HEAP_SPOTS = the index just after each `node` word in $1 that a command could start with (at the start, or after a
+# blank, ; & | or ().
+heap_spots() {
+  local S=" $1" OFF=0 M PRE RE='[[:space:];&|(]node[[:space:]]'
+  HEAP_SPOTS=()
+  while [[ ${S:OFF} =~ $RE ]]; do
+    M=${BASH_REMATCH[0]}; PRE=${S:OFF}; PRE=${PRE%%"$M"*}
+    OFF=$((OFF + ${#PRE} + 5)); HEAP_SPOTS+=($((OFF - 1)))
+  done
+}
+# The flag goes after the one `node` word of the command's code, the uncapped call's own. Each such word of the raw
+# command is marked in turn and the command stripped again as above: the word whose mark is left in code, with the
+# rest of the strip unchanged, is that one. A `node` in quoted prose, a heredoc body or a comment loses its mark, so a
+# quote elsewhere (`rg 'node --test' .claude && node --test x.test.ts`) still gets the cap on the call, and a quoted
+# `"node"` call beside a `node` in quoted prose is refused, not capped in the prose. Any other shape (two uncapped
+# calls, a second `node` word in code, no marked word left) keeps the refusal. Every later rule reads the capped
+# command, and the end of the hook runs it (updatedInput).
+HEAP_ORIG=$CMD
+if [ -n "${HEAP_FIX:-}" ]; then
+  HEAP_AT=''
+  if [ "$HEAP_FIX" = 1 ]; then
+    heap_spots "$HEAP_CMD"
+    if [ "${#HEAP_SPOTS[@]}" = 1 ]; then
+      heap_spots "$CMD"
+      for HEAP_I in "${HEAP_SPOTS[@]}"; do
+        HEAP_S=$(strip_quoted "${CMD:0:HEAP_I}"$'\x02'"${CMD:HEAP_I}" "$HQ" | sed -E "s/${HQ}([;&|()[:space:]]|\$)/QUOTED\1/g; s/${HQ}//g")
+        [[ $HEAP_S == *node$'\x02'* && ${HEAP_S//$'\x02'/} == "$HEAP_CMD" ]] && { HEAP_AT=$HEAP_I; break; }
+      done
+    fi
+  fi
+  if [ -n "$HEAP_AT" ]; then
+    CMD="${CMD:0:HEAP_AT} --max-old-space-size=4096${CMD:HEAP_AT}"
+  else
+    echo "BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.
+Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <file>)." >&2
+    exit 2
+  fi
+fi
 
 # split_search_segments, seg_words, load_words and shq, shared with mac-test-refusal.sh. Without them no segment is read.
 . "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
@@ -239,8 +283,11 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
   esac
   is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! git -C "$ROOTS_TOP" check-ignore -q -- "$R" 2>/dev/null
 }
+# Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
-  echo "BLOCKED: an in-place write to $1 from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body. Writes under /tmp stay allowed.${2:+ $2}
+  local USE='Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body.'
+  [ -z "${CONVEYOR_CARD:-}" ] || USE='Use the Edit tool: one Edit call for each place, all in one turn, and replace_all for the same text many times in one file.'
+  echo "BLOCKED: an in-place write to $1 from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). $USE Writes under /tmp stay allowed.${2:+ $2}
 Instead: make this change with the Edit tool, not a shell write." >&2
   exit 2
 }
@@ -896,8 +943,9 @@ for i in "${!SRCH_TEXT[@]}"; do
     [ "$BAD" = "(no path)" ] && CAPPED+=$(shq "$SEARCH_ROOT")
     SEARCH_RUN="{ ${CAPPED% }; } 2>&1 | { head -n 200; cat >/dev/null; }" SEARCH_CUT="capped at 200 lines"
     # In a card's session (the test below, where WR_PACK is read) the whole output goes to a file under $TMPDIR and
-    # through conveyor/tools/outbrief.sh, as the session's other calls do (issue #543): over 8,000 characters it prints
-    # its first 60 and last 40 lines and the file's path. If the file cannot be made, the 200-line cap stays.
+    # through conveyor/tools/outbrief.sh, as the session's other calls do (issue #543): over 3,500 characters it prints
+    # whole lines from its start and end, within outbrief.sh's limits, and the file's path. If the file cannot be
+    # made, the 200-line cap stays.
     SEARCH_OB=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor/tools" 2>/dev/null && pwd -P)/outbrief.sh
     if [ -n "${CONVEYOR_CARD:-}" ] && [ -r "${CLAUDE_PROJECT_DIR:-.}/.conveyor/project.json" ] && [ -x "$SEARCH_OB" ]; then
       SEARCH_RUN="if __cv_o=\$(mktemp \"\${TMPDIR:-/tmp}/outbrief.XXXXXX\"); then { ${CAPPED% }; } > \"\$__cv_o\" 2>&1; $(shq "$SEARCH_OB") \"\$__cv_o\" \"\$?\"; else $SEARCH_RUN; fi"
@@ -1229,8 +1277,9 @@ Instead: run it once, and after it name the cases or test files you changed sinc
     WR_RUN+="else __cv_test; fi"
   fi
   # A call with no test command is run with its output (both streams) in a file under $TMPDIR, then through
-  # conveyor/tools/outbrief.sh beside the wrapper: output over 8,000 characters prints its first 60 and last 40 lines,
-  # the count left out and the file's path, so a long `git diff` or log stops filling every later turn (issue #543).
+  # conveyor/tools/outbrief.sh beside the wrapper: output over 3,500 characters prints whole lines from its start and
+  # end, within outbrief.sh's limits, the range left out and the file's path, so a long `git diff` or log stops
+  # filling every later turn (issue #543).
   # The whole call is the body, so a pipe or redirect inside it still reads the whole output; only what reaches the
   # session is shortened. The call runs as a function in a subshell, so its `exit` or `set -e` still lets the brief print;
   # the subshell's EXIT trap keeps its last directory, and the session's shell moves there after it. Its exit code is
@@ -1313,6 +1362,7 @@ if [ -n "$HUNT_HINT$SEARCH_WARN" ]; then
   HINT_MSG=$SEARCH_WARN
   [ -z "$HUNT_HINT" ] || HINT_MSG+="${HINT_MSG:+ }$HUNT_HINT"
 fi
+[ -n "${WR_TIMED:-}" ] || [ "$CMD" = "$HEAP_ORIG" ] || WR_TIMED=$CMD # the heap cap's rewrite, above
 [ -z "$HINT_MSG${WR_TIMED:-}" ] || jq -cn --arg m "$HINT_MSG" --arg c "${WR_TIMED:-}" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \
   '{hookSpecificOutput: ({hookEventName: "PreToolUse"} + (if $m != "" then {additionalContext: $m} else {} end)
     + (if $c != "" then {updatedInput: ($ti + {command: $c})} else {} end))}'

@@ -3,12 +3,12 @@
 // each time the step's output grew: the redraw made every output toggle new and closed. Needs you kept its row but never
 // drew a longer output into it, and Lanes drew its rows anew, its output closed. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, outText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
-// The text inside an output toggle, as shown.
-const text = (det) => det.querySelector('pre.output-text').textContent;
+// The text inside an output toggle, as shown: its rows, one a line.
+const text = outText;
 
 test('a step\'s "Show output" on the timeline stays open, with the longer output, when the timeline is redrawn', () => {
   const w = boot();
@@ -55,22 +55,22 @@ test('an open "Show output" keeps its scroll through a refresh: the same box wit
   const out = () => panel(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
   const was = out();
   was.open = true;
-  was.querySelector('pre.output-text').scrollTop = 120;
+  was.querySelector('ol.output-rows').scrollTop = 120;
   // The reader selected "pays" to copy it: the box is taken out and put back by the redraw, which ended the selection.
-  const words = was.querySelector('pre.output-text .output-line').firstChild;
+  const words = was.querySelector('ol.output-rows .output-line .output-rows-line').firstChild;
   w.getSelection().setBaseAndExtent(words, 11, words, 15);
   blocked.reason = 'tests failed three times';  // the panel is drawn again only when its data changed
   next(w, data);
   await Promise.resolve();
   assert.equal(out(), was, 'the same output keeps the same box');
-  assert.equal(out().querySelector('pre.output-text').scrollTop, 120);
+  assert.equal(out().querySelector('ol.output-rows').scrollTop, 120);
   assert.equal(String(w.getSelection()), 'pays', 'the text selected in it stays selected');
   blocked.tail = 'not ok 1 - pays once\nnot ok 2 - refunds';
   next(w, data);
   await Promise.resolve();
   assert.notEqual(out(), was, 'more output is a new box');
   assert.equal(text(out()), 'not ok 1 - pays once\nnot ok 2 - refunds');
-  assert.equal(out().querySelector('pre.output-text').scrollTop, 120, 'scrolled where the old box was');
+  assert.equal(out().querySelector('ol.output-rows').scrollTop, 120, 'scrolled where the old box was');
 });
 
 test('a blocked landing\'s "Show output" in Lanes stays open through a refresh, and a new card\'s output starts closed', () => {

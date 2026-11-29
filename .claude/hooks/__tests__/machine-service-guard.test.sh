@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Pins the refusal of a direct restart or stop of the machine's Conveyor service: `systemctl restart` of
+# conveyor-machine.service ends every project's card sessions mid-step, so a session is sent to
+# `conveyor.sh machine-restart`, which waits until the cards are done. A look at the service still passes, and the
+# guard is registered as a PreToolUse Bash hook both in the plugin's hooks/hooks.json (every project's Foreman
+# sessions) and in conveyor/card-settings.json (card sessions, which load no plugin).
+set -u
+SRC=$(cd "$(dirname "$0")/../../.." && pwd)
+HOOK=$SRC/.claude/hooks/machine-service-guard.sh
+PIN=0123456789abcdef0123456789abcdef01234567
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export CONVEYOR_HOOK_FIRE_LOG=/dev/null CLAUDE_PLUGIN_ROOT=$SRC XDG_DATA_HOME=$T/data TMPDIR=$T/tmp
+mkdir -p "$T/tmp"
+PASS=0 FAIL=0
+. "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the command the hook was given
+check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL $1 (expected $2, got $3)$(said)"; fi }
+# run <command>: the hook's stderr, then rc=<its exit status>.
+run() { jq -cn --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' | bash "$HOOK" 2>&1; echo "rc=$?"; }
+# names <text>: yes when the text names the command conveyor.sh machine-restart, with its dot as written.
+names() { grep -qF 'conveyor.sh machine-restart' <<<"$1" && echo yes || echo no; }
+
+# Bug: a restart sent to another machine over ssh was let through, and ended that machine's card sessions.
+out=$(run "ssh devhost 'systemctl --user restart conveyor-machine.service'")
+check "a restart over ssh is refused" rc=2 "$(tail -n 1 <<<"$out")"
+check "the refusal of a restart over ssh names conveyor.sh machine-restart" yes "$(names "$out")"
+# Bug: a stop here ended this machine's card sessions with no restart after it.
+out=$(run "systemctl --user stop conveyor-machine.service")
+check "a stop is refused" rc=2 "$(tail -n 1 <<<"$out")"
+check "the refusal of a stop names conveyor.sh machine-restart" yes "$(names "$out")"
+# Bug: the unit named with no .service suffix, as systemctl accepts it, got past a check for the full name.
+check "a restart of the unit with no .service suffix is refused" rc=2 "$(run "sudo systemctl restart conveyor-machine" | tail -n 1)"
+# Bug: a verb in shell quotes, which bash passes to systemctl as the bare word, got past a check for the verb between
+# spaces.
+check "a restart with the verb in quotes is refused" rc=2 "$(run "systemctl --user 'restart' conveyor-machine.service" | tail -n 1)"
+check "a stop with the verb in quotes is refused" rc=2 "$(run 'systemctl --user "stop" conveyor-machine.service' | tail -n 1)"
+# Bug: a verb in bash's `$'...'` or `$"..."` quotes, which bash passes as the bare word, was read as `$restart` and let
+# through.
+check "a restart with the verb in \$'...' quotes is refused" rc=2 "$(run "systemctl --user \$'restart' conveyor-machine.service" | tail -n 1)"
+check "a stop with the verb in \$'...' quotes is refused" rc=2 "$(run "systemctl --user \$'stop' conveyor-machine.service" | tail -n 1)"
+check "a restart with the verb in \$\"...\" quotes is refused" rc=2 "$(run 'systemctl --user $"restart" conveyor-machine.service' | tail -n 1)"
+check "a restart with the verb as \$'...' escapes is refused" rc=2 "$(run "systemctl --user \$'\\x72estart' conveyor-machine.service" | tail -n 1)"
+# Bug: an escaped quote in `$'...'` was read as its end, so the `;` after it hid the restart in a quote that never closed.
+check "a restart after a \$'...' quote with an escaped quote is refused" rc=2 \
+  "$(run "echo \$'\\';' ; systemctl --user restart conveyor-machine.service" | tail -n 1)"
+# A look at the service stops no card, so the guard must not cost a session that check.
+check "is-active passes" rc=0 "$(run "systemctl --user is-active conveyor-machine.service")"
+# Bug: a search for the restart command, its text one quoted argument that no shell runs, was refused as a restart.
+check "a search for the restart command passes" rc=0 \
+  "$(run "git grep -nF 'systemctl --user restart conveyor-machine.service' -- conveyor/lib/machine.sh" | tail -n 1)"
+# Bug: an input redirect against the unit (bash passes only the unit to systemctl) stayed in the word the guard read,
+# so the restart got through.
+check "a restart with an input redirect against the unit is refused" rc=2 \
+  "$(run "systemctl --user restart conveyor-machine.service</dev/null" | tail -n 1)"
+check "a stop with a here-string against the bare unit is refused" rc=2 \
+  "$(run "systemctl --user stop conveyor-machine<<<x" | tail -n 1)"
+check "a restart in \$( ) with an input redirect against the unit is refused" rc=2 \
+  "$(run 'echo "$(systemctl --user restart conveyor-machine</dev/null)"' | tail -n 1)"
+check "a restart of another service with an input redirect passes" rc=0 \
+  "$(run "systemctl --user restart conveyor-machine-2.service</dev/null" | tail -n 1)"
+check "a restart of another service passes" rc=0 "$(run "systemctl --user restart conveyor-machine-2.service")"
+check "a restart after an is-active in one command is refused" rc=2 \
+  "$(run "systemctl --user is-active conveyor-machine.service && systemctl --user restart conveyor-machine.service" | tail -n 1)"
+
+# Bug: a guard not registered, or registered with a command that cannot run it, refuses nothing in that session. Each
+# registered command is run as Claude Code runs it (bash -c, in a project): the plugin's through shim.sh, in a
+# set-up Conveyor project whose pinned engine holds the guard; the card settings' with CLAUDE_PROJECT_DIR at this
+# checkout, the engine's own, as cardsettings() pins it (rules.test.sh t_packrules checks that rewrite).
+git init -q "$T/proj"; mkdir -p "$T/proj/.conveyor" "$T/data/conveyor/versions/$PIN/.claude/hooks/lib"
+jq -n --arg c "$PIN" '{plugin: {commit: $c}}' > "$T/proj/.conveyor/project.json"
+cp "$HOOK" "$T/data/conveyor/versions/$PIN/.claude/hooks/"
+cp "$SRC/.claude/hooks/lib/"*.sh "$T/data/conveyor/versions/$PIN/.claude/hooks/lib/"
+# registered <file>: each blocking PreToolUse Bash command hook of <file> that runs the guard, one a line. Claude Code
+# runs an entry as a command only when its type is command.
+registered() { jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.type == "command" and .onFailure == "block" and (.command | test("/machine-service-guard\\.sh$"))) | .command' "$1"; }
+# via <hook command> <project dir> <command>: rc=<the exit of the hook command on a Bash call of <command>>, after
+# its stderr.
+via() {
+  (cd "$2" && jq -cn --arg c "$3" '{session_id: "s-machine", tool_name: "Bash", tool_input: {command: $c}}' \
+    | said_tee | CLAUDE_PROJECT_DIR=$2 bash -c "$1" 2>&1); echo "rc=$?"
+}
+for f in hooks/hooks.json:"$T/proj" conveyor/card-settings.json:"$SRC"; do
+  mapfile -t cmds < <(registered "$SRC/${f%%:*}")
+  check "${f%%:*} registers the guard once as a blocking PreToolUse Bash hook" 1 "${#cmds[@]}"
+  [ "${#cmds[@]}" = 1 ] || continue
+  out=$(via "${cmds[0]}" "${f#*:}" "systemctl --user stop conveyor-machine.service")
+  check "${f%%:*}: its registered command refuses a stop" rc=2 "$(tail -n 1 <<<"$out")"
+  check "${f%%:*}: its registered command's refusal names conveyor.sh machine-restart" yes "$(names "$out")"
+  check "${f%%:*}: its registered command lets is-active through" rc=0 \
+    "$(via "${cmds[0]}" "${f#*:}" "systemctl --user is-active conveyor-machine.service" | tail -n 1)"
+done
+
+echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

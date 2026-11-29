@@ -2,7 +2,7 @@
 // A cost that holds a step priced as an estimate (#1585: its usage was read in part, or not at all) is shown with `~`
 // before the dollars wherever the page shows it, never as exact dollars. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, fig, panel, loopP, column, clone, settle, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, fig, panel, loopP, column, clone, settle, tabBtn, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const text = (el) => el.textContent.replace(/\s+/g, ' ');
@@ -75,22 +75,13 @@ test('the overview marks an estimated cost with ~ in the head tiles, Cost, Metri
   assert.doesNotMatch(metrics, /~\$2\.00/, 'the exact step has no ~');
 });
 
-// Bug it catches: the Board's Building and Review cards, a Landed card, its Today figure and a project's cost today
-// showed an estimated cost as exact dollars.
-test('the Control tab marks an estimated cost with ~ on the Board and a project\'s cost today', () => {
-  const w = boot({ tab: 'control' });
+// Bug it catches: a project's cost today showed an estimated cost as exact dollars.
+test('Rules marks an estimated project\'s cost today with ~', () => {
+  const w = boot();
   const data = full();
-  Object.assign(data.panels.board.data.building[0], { reading: true, usd: 0.75, estimate: true });
-  data.panels.board.data.review[0].estimate = true;
-  data.panels.board.data.landed[0].estimate = true;
-  data.panels.board.data.today.estimate = true;
   data.panels.machine.data.projects[0].todayEstimate = 1;
   deliver(w, data);
-  assert.match(loopP(w).querySelector('[data-figure="today"]').textContent, /^Today2 landed~\$3\.00$/, 'the Board\'s Today');
-  assert.match(text(column(w, 'building')), /Plugin thing.*~\$0\.75/, 'a Building card');
-  assert.match(text(column(w, 'review')), /review 2 of 3.*~\$1\.25/, 'a Review card');
-  assert.match(text(column(w, 'landed')), /2 reviews · ~\$2\.50/, 'a Landed card');
-  assert.match(text(column(w, 'landed')), /already fixed/, 'a closed card has no cost line');
+  tabBtn(w, 'rules').click();
   assert.match(text(panel(w, 'machine')), /~\$4\.25 today/, 'a project\'s cost today');
 });
 

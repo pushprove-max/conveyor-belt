@@ -12,7 +12,11 @@
 # that line's condition does; an issue that says so but guards one of the risks (each on its own) is held; an issue
 # with no benefit wording is held; a `Benefit approved:` line does not release the hold, alone or beside a visible-change
 # approval; a `Benefit approved:` line under `Nothing visible changes.` puts the issue behind the visible-change gate;
-# a risk word in a denial (`does not affect security`) frees the issue; a `Benefit approved:` line put first in the
+# a risk word in a denial frees the issue (`does not affect security`, #18's `unrelated to security`, #20's `without a
+# security risk`, #23's `review ended without finding any risk`, #25's denial of a list of risks with commas, #26's
+# `leaves security unchanged`); a risk next to a denial of something else is held (#19's `data loss without a
+# crash`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
+# #27's `not` in an `if` part); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -49,6 +53,16 @@ t_benefithold() {
     15 deps $'Speed up the cache.\n\nDepends on: # 2 3\n\nNot measured.'
     16 held $'Speed up the cache.\n\nNot measured.\n\nBenefit approved: owner, 2026-11-27'
     17 held $'Speed up the cache.\n\nNot measured.\n\nBenefit approved: owner, 2026-11-27'
+    18 held $'Speed up the cache.\n\nNo live case known. This change is unrelated to security.'
+    19 free $'Fix the write order.\n\nNo live case known. The old write order can cause data loss without a crash.'
+    20 held $'Speed up the cache.\n\nNo live case known. The step ends without a security risk.'
+    21 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and leaves the public API unchanged.'
+    22 free $'Fix the write order.\n\nNo live case known. The old write order can cause data loss regardless of whether the process crashes.'
+    23 held $'Speed up the cache.\n\nNo live case known. The security review ended without finding any risk.'
+    24 free $'Fix the write order.\n\nNo live case known. Without a crash, the old write order can still cause data loss.'
+    25 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, compliance, or data loss.'
+    26 held $'Speed up the cache.\n\nNo live case known. This change leaves security unchanged and compliance is unaffected.'
+    27 free $'Sync the file.\n\nNo live case known. Data loss can happen if the write is not synced.'
   )
   local -A who=([16]=false [17]=none)
   local i list=()
@@ -71,12 +85,13 @@ t_benefithold() {
     [ "$got" = "$want" ] || fail "issue #$n with benefitYes ${who[$n]:-true} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; whole list: $out"
   done
   # A run limited by --only to a held issue hears wait, so it polls until the owner's yes comes, not ends.
-  fx_in 'ONLY="[1]" locked pick "" "" "$(cat "$STUB/issues.json")"'
-  # run.out also holds the loop log: the release limit's reason (rellimit(), lib/pick.sh), not part of the pick's answer.
-  [ "$(grep -v '^conveyor: the release limit ' "$T/$CASE/run.out")" = wait ] || fail "pick with --only [1], #1 held by the benefit rule (body \"No live case known.\"), did not say wait: $(cat "$T/$CASE/run.out")"
+  # The loop (turnpick) reads only pick's standard output; fx_in puts both streams in run.out, so pick's stderr (the
+  # loop log, such as the release limit's reason from rellimit()) goes to pick.err: a wait sent to stderr fails here.
+  fx_in 'ONLY="[1]" locked pick "" "" "$(cat "$STUB/issues.json")" 2> "$T/$CASE/pick.err"'
+  [ "$(cat "$T/$CASE/run.out")" = wait ] || fail "pick with --only [1], #1 held by the benefit rule (body \"No live case known.\"), did not say wait on its standard output: stdout $(cat "$T/$CASE/run.out"); stderr $(cat "$T/$CASE/pick.err")"
   # ... and one limited to #15, whose Depends on: line no approval makes readable, does not wait for the benefit's yes.
-  fx_in 'ONLY="[15]" locked pick "" "" "$(cat "$STUB/issues.json")"'
-  [ -z "$(cat "$T/$CASE/run.out")" ] || fail "pick with --only [15] (body \"Depends on: # 2 3 ... Not measured.\") waits or picks, though no benefit approval can queue it: $(cat "$T/$CASE/run.out")"
+  fx_in 'ONLY="[15]" locked pick "" "" "$(cat "$STUB/issues.json")" 2> "$T/$CASE/pick.err"'
+  [ -z "$(cat "$T/$CASE/run.out")" ] || fail "pick with --only [15] (body \"Depends on: # 2 3 ... Not measured.\") waits or picks on its standard output, though no benefit approval can queue it: stdout $(cat "$T/$CASE/run.out"); stderr $(cat "$T/$CASE/pick.err")"
   # The Board names the hold as a rule of Conveyor's own (standing), not one of Rules, which cannot release it.
   got=$(loop snapshot --fresh | jq -c '.open.held | map(select(.issue == 1)) | .[0].reasons | map([.kind, .rule])')
   [ "$got" = "$(jq -cn --arg w "$why" '[["standing", $w]]')" ] || fail "the snapshot's reasons for #1 (body \"No live case known.\") are not one standing rule with the benefit reason: $got"

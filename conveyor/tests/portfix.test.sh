@@ -17,7 +17,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # Bug: after a GO on the review of a port whose earlier loop ended on a NO-GO, a test fix and the
 # GO after it landed the card with nothing filed: the earlier loop's findings were lost.
 # Bugs of the card blocked here, a last review's NO-GO whose landing conflicts, and conflicts again after its port: its
-# three follow-ups were not withdrawn as not planned each time, their findings kept. Of the retried card, whose kept
+# follow-up, which holds its three findings (#1893), was not withdrawn as not planned each time, the findings kept. Of the retried card, whose kept
 # patch no longer applies to main (resumeport takes it up with no card run): its port session was not told the
 # patch's file and the commit it was built on, or to change nothing else (its one review's prompt is resumeport's,
 # with no card run).
@@ -27,11 +27,11 @@ t_portfix() {
   echo 'cp "$STUB/brief" "$STUB/brief.$(wc -l < "$STUB/sessions")"; echo two >> a.txt; '"$AGAIN" > "$STUB/build"; echo 'ONE other' > "$STUB/move"
   # loop: only a whole card run shows a last review's NO-GO, a landing conflict and the retry that ports it
   loop run >/dev/null; st 'select(.step == "blocked") | .reason' | grep -q '^rebase onto main conflicts' || fail "#8 was not blocked on its landing conflict: $(steps 8)"
-  [ "$(tr '\n' ' ' < "$STUB/closed")" = "100101 100102 100103 100104 100105 100106 " ] && [ "$(grep -c -- '^--reason not planned --comment .*withdrawn.* #8 ' "$STUB/close-comments")" = 6 ] \
+  [ "$(tr '\n' ' ' < "$STUB/closed")" = "100101 100102 " ] && [ "$(grep -c -- '^--reason not planned --comment .*withdrawn.* #8 ' "$STUB/close-comments")" = 2 ] \
     || fail "the withdrawn follow-ups were not closed as not planned, each naming #8: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
   local k old s
   k=$(st 'select(.issue == 8 and .step == "blocked") | "\($ENV.ST)/\(.kept)"'); old=$(st 'select(.issue == 8 and .step == "blocked") | .card')
-  [ "$(sed -n 2p "$k/$old.withdrawn")" = '#100102 [P2] b.txt:22 no mark here' ] && [ -s "$k/$old.patch" ] || fail "the withdrawn findings or the patch are not in the kept folder: $(ls "$k")"
+  [ "$(sed -n 2p "$k/$old.withdrawn")" = '#100101 [P2] b.txt:22 no mark here' ] && [ -s "$k/$old.patch" ] || fail "the withdrawn findings or the patch are not in the kept folder: $(ls "$k")"
   echo "$GO" > "$STUB/review.5"; echo "$GO" > "$STUB/review.6"
   # The third run fails, and its run again too (tests()), so the test fix starts. It exits 1, so filecmd()
   # (lib/testrun.sh) reports a.test.sh failed, the one file test.fileCommand is given: a failure it reported in another file would be a run of files it was not given
@@ -47,8 +47,8 @@ t_portfix() {
     || fail "the port session of a finished loop was not told the patch and the commit it was built on, or to change nothing else: $(tail -n 6 "$STUB/brief.$s")"
   [ "$(st 'select(.issue == 8 and '"$NOMARK"') | "\(.step) \(.result)"' | tr '\n' ,)" = "picked ok,worktree ok,brief ok,build ok,review GO,test fail,fix ok,review GO,test pass,landed ok," ] \
     && [ "$(st 'select(.issue == 8 and .step == "landed") | .leftover')" = true ] \
-    && [ "$(tail -n 3 "$STUB/filed" | jq -r .title | tr '\n' '|')" = '[P2] a.txt:1 wrong word|[P2] b.txt:22 no mark here|[P2] c.txt:3 a nit|' ] \
+    && [ "$(tail -n 1 "$STUB/filed" | jq -r '.body | split("\n")[] | select(startswith("Finding: "))' | tr '\n' '|')" = 'Finding: [P2] a.txt:1 wrong word|Finding: [P2] b.txt:22 no mark here|Finding: [P2] c.txt:3 a nit|' ] \
     || fail "a test fix after the port's GO lost the earlier loop's findings: $(steps 8)"
-  [ "$(st 'select(.issue == 8 and .step == "filed") | .followups | length')" = 3 ] || fail "no filed line names the three follow-ups: $(steps 8)"
+  [ "$(st 'select(.issue == 8 and .step == "filed") | .followups | length')" = 1 ] || fail "no filed line names the follow-up of the three findings: $(steps 8)"
   recok "$ST/cards.jsonl" "a card that landed on a NO-GO (its filed line, and its landed line with leftover and followups)"
 }

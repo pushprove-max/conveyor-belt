@@ -2,8 +2,8 @@
 # The control record, whole: the file's keys over CTL0's, so a record written before a key existed still reads.
 # mode is run, pause or stop; cap and guard are a number or null; held is issue numbers, order issue numbers and card ids (a card id is a string, CARDIDRE); rules.never is
 # the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first), rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
-# needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held),rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh), picks the owner's decision on each group's trial challenger ({"<small|medium> <docs|code>": {decision: promote, keep, drop, add or next, at, challenger and promoted: {model, effort}, when the owner's next set them}}) and on the reviewer and judge seats ({"reviewer" or "judge": {decision: promote, at, choice: {model, effort}}}, `control pick`) and pickBack null or {at, reason}, the rule's own return to shadow (pickback()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
-# CLI that runs the seat (claude, codex or opencode), model, effort (null: the seed's)}, cli left out of one that names
+# needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh), picks the owner's decision on each group's trial challenger ({"<small|medium> <docs|code>": {decision: promote, keep, drop, add or next, at, challenger and promoted: {model, effort}, when the owner's next set them}}) and on the reviewer and judge seats ({"reviewer" or "judge": {decision: promote, at, choice: {model, effort}}}, `control pick`) and pickBack null or {at, reason}, the rule's own return to shadow (pickback()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
+# CLI that runs the seat (claude, codex, opencode or antigravity), model, effort (null: the seed's)}, cli left out of one that names
 # a model of the pack's models.allowed, whose program it is (seatnow()); fix (the session that repairs review
 # findings) and testFix (the one that repairs failed changed tests) are null, the card's builder, or a builder seat of
 # their own, as model is (seat()); tests (the Tests seat, the test actions'
@@ -21,7 +21,8 @@
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
 # hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
-# of its body then}, the body kept in RELBODIES (relsums()); changed is added, the login of who changed the body after
+# of its body then}, the body kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
+# body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
 # the release, once the pick holds it again for that (edited(), lib/pick.sh). The owner's own issue keeps the time alone.
 # filing is null, or the newest issue's number when the Foreman's filing hooks began a command that may file an issue
 # (`control filing on`): while it is set, adopt() holds a follow-up opened after it too.
@@ -97,7 +98,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
       and (.filing == null or (.filing | type == "number"))
       and (.startHeld | type == "array" and all(type == "object" and keys == ["from", "to"] and (.from | type == "number") and (.to == null or (.to | type == "number"))))
       and ((.start == "held") == (.startHeld | length > 0 and (last.to == null)))
-      and (.rules | (.never | type == "array" and all(type == "string")) and ([.P0, .P1, .P2, .P3, .followups, .push, .visible, .lint, .failfast, .teststeponly, .testskip, .pushbatch, .flakyheld, .testissues, .foremanissues, .followupissues, .releaseissues, .splitissues] | all(type == "boolean"))
+      and (.rules | (.never | type == "array" and all(type == "string")) and ([.P0, .P1, .P2, .P3, .followups, .push, .visible, .lint, .failfast, .teststeponly, .testskip, .pushbatch, .flakyheld, .docsweeps, .testissues, .foremanissues, .followupissues, .releaseissues, .splitissues] | all(type == "boolean"))
         and ([.split, .pick] | all(IN("off", "shadow", "on")))
         and (.healsdays | type == "number" and . >= 1 and . <= 3650 and . == floor)
         and ([.cardusd, .issueusd] | all(type == "number" and . >= 0 and . <= 100000 and . == floor))
@@ -213,15 +214,15 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
 # project's: each named by its model alone, so it runs on the CLI the pack lists it under, at its own effort, else the
 # project's seat's. One whose model the pack no longer allows the seat is passed over: the project's stands.
 # cardfit: a per-card seat that took the project's effort, and whose CLI does not take that effort ($e, EFFORTS),
-# runs at medium.
+# runs at medium (an Antigravity one at "", agy's default for the model, as it does with no effort at all).
 PERCARD='def cardset($c; $n): ($c // {} | .cards // {} | .[$n] // {});
   def percard($c; $n): cardset($c; $n) as $p | okmodels("builder") as $ob | okmodels("reviewer") as $or
     | reduce (["builder", "model", $ob], ["reviewer", "reviewer", $or], ["judge", "judge", $or]) as [$k, $f, $ok] ($c;
         if $p[$k].model != null and ([$ok[][]] | index($p[$k].model)) != null
         then .[$f] = {model: $p[$k].model, effort: ($p[$k].effort // (.[$f] // {}).effort)} else . end);
   def cardfit($c; $n; $e; $k): cardset($c; $n)[$k] as $o
-    | if . == null or $o.model == null or $o.effort != null or .effort == null then .
-      else .effort as $f | if ($e[.agent // ""] // [] | index($f)) == null then .effort = "medium" else . end end;'
+    | if . == null or $o.model == null or $o.effort != null or .effort == null or (.agent == "antigravity" and .effort == "") then .
+      else .effort as $f | if ($e[.agent // ""] // [] | index($f)) == null then .effort = (if .agent == "antigravity" then "" else "medium" end) else . end end;'
 # The seats in force, the builder's, the reviewer's and the judge's (judgeseat), worked out together in one jq run and
 # kept, keyed on the exact text of the control record and of models.allowed (SEAT_K), so a step that asks for a seat
 # again starts no program for it, nor does a subshell or card started after; any other text is worked out again.
@@ -267,15 +268,16 @@ seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the ca
 # judge is the one when it names a model, on its CLI (cli, or for one named by its model alone the program the pack
 # lists it under for the review), the reviewer's CLI too; else the first of the models the pack allows the review
 # that another program than the reviewer's runs (Claude's or OpenCode's for a Codex reviewer, and so on), at medium
-# effort. Nothing when there is none.
+# effort (an Antigravity judge, the record's with no effort or that first model: "", agy's default for the model, as
+# seatnow() gives an Antigravity seat). Nothing when there is none.
 # judgenow($c; $r) is that answer in jq, from models.allowed (its input), the control record $c and the reviewer's
 # seat $r, so the Board's settings (SETTINGS) name the same model.
 JUDGENOW='def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.agent])) as $ok
     | def of($x; $m): [$x | to_entries[] | select(.value | index($m)) | .key] | first;
     ($c // {} | .judge // {}) as $o
     | (if $o.model == null then null else $o.cli // of($all; $o.model) end) as $a
-    | if $a != null then {model: $o.model, effort: ($o.effort // "medium"), agent: $a} | ocmark
-      else ([$ok[][]] | first) as $m | select($m != null) | {model: $m, effort: "medium", agent: of($ok; $m)} end;'
+    | if $a != null then {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark
+      else ([$ok[][]] | first) as $m | select($m != null) | of($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g} end;'
 judgeseat() { seat judge; }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
@@ -1112,7 +1114,7 @@ inforce() { # [the control record, when the caller has read it]
 # allowed: the same by CLI ({<cli>: its models, OpenCode's without the opencode: mark}: the list the Board offers after
 # a CLI's own models, each once),
 # efforts: the efforts the program of the model in force takes, agent: that program (null when no model is in
-# force), clis: the CLIs installed on this host that the seat can be set to (antigravity the builder's alone), each {models: the models it has
+# force), clis: the CLIs installed on this host that the seat can be set to, each {models: the models it has
 # registered (null: it offers no list, so the Board offers allowed's alone; either way, then a typed name), efforts: the efforts it takes in this seat}, and
 # missing: why the seat in force cannot start on this host (MISSING; null when it can)}, and judge, the review's judge
 # (judgeseat()): the same fields, its choices (and allowed) the models the pack allows the review and its clis every
@@ -1121,7 +1123,7 @@ inforce() { # [the control record, when the caller has read it]
 # settings($c; $e; $h) is that answer in jq, from models.allowed (its input), the control record $c, EFFORTS ($e) and
 # the host's report $h (hostclis()).
 SETTINGS="$SEATNOW$JUDGENOW$MISSING"'def settings($c; $e; $h): . as $a | (first(seatnow("builder"; $c)) // null) as $b | (first(seatnow("reviewer"; $c)) // null) as $r
-    | def offer($s; $x): $x | (if $s == "builder" then . else del(.antigravity) end) | with_entries(.value = {models: .value, efforts: (if $s == "builder" and .key == "opencode" then [] else $e[.key] end)});
+    | def offer($s; $x): $x | with_entries(.value = {models: .value, efforts: (if $s == "builder" and .key == "opencode" then [] else $e[.key] end)});
       def gone($now): if $now == null then null else $now | missing($h) end;
       def bycli($m): $m | with_entries(.value |= map(sub("^opencode:"; "")));
       def one($s; $k; $now): ($a | [okmodels($s)[][]]) as $ok | ($c // {} | .[$k] // {}) as $o
@@ -1233,14 +1235,15 @@ pickcall() { # <issue json> <control record> [<seats' models>]
   mapfile -t x < <(SEATCARD='' cardaccts "$c")
   t0=$SECONDS
   # The project's judge, as the prompt names it: never the issue's own (SEATCARD empty), whose model the line would misname.
-  out=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PICK_TIMEOUT" "${effort:-medium}" "$(jq -c --arg a "${x[1]-${x[0]-}}" '.account = (if $a == "" then null else $a end)' <<<"$c")" "$p"); rc=$?
+  out=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PICK_TIMEOUT" "$effort" "$(jq -c --arg a "${x[1]-${x[0]-}}" '.account = (if $a == "" then null else $a end)' <<<"$c")" "$p"); rc=$?
   ans=$(cat "$d/answer" 2>/dev/null)
   # A Codex judge set by family name runs on the model id askmodel() resolved it to: the line names that one, which
   # the Board has a price for.
   [ ! -s "$d/model" ] || { model=$(head -n 1 "$d/model"); PICKMODEL=$model; }
   # The call's usage, as a session's line has it: a Claude judge's from its JSON output (askmodel() keeps it in raw),
   # split as sessionread.jq splits a session's; a Codex judge's from its events (err), as codexread.jq reads a
-  # session's; an OpenCode judge's from its events, with OpenCode's cost, as opencoderead.jq reads them. A Codex
+  # session's; an OpenCode judge's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy judge's
+  # from its events, as agyread.jq reads them. A Codex
   # judge cut off before its turn completed (the timeout) has its running total read from the session file Codex
   # kept (rollout()), as judgecall() (lib/review.sh) reads a review judge's. The file is kept: the Board reads Codex's
   # session files for its usage reading and API spend.
@@ -1248,6 +1251,7 @@ pickcall() { # <issue json> <control record> [<seats' models>]
     codex) run=''; s=$(rollout "$d/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
       PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/err" 2>/dev/null) ;;
     opencode) PICKUSE=$(jq -Rcn --arg m "$model" --argjson s $((SECONDS - t0)) "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
+    antigravity) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
     *) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s}
     + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
        | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
@@ -1256,7 +1260,7 @@ pickcall() { # <issue json> <control record> [<seats' models>]
        | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
        // {unread: "the judge'"'"'s answer holds no token usage"})' "$d/raw" 2>/dev/null) ;;
   esac
-  [ -n "$PICKUSE" ] || PICKUSE=$(jq -cn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  [ -n "$PICKUSE" ] || PICKUSE=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
   rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$out" ] || { PICKWHY="the judge ($model) did not answer: ${out:-exit $rc; 124 is the ${PICK_TIMEOUT}s timeout}"; return 1; }
   # The answer's JSON object: from its first { to its last }.
@@ -1279,7 +1283,7 @@ control() { # [action [arguments]]
   local c a=${1:-} f=. new x ag es bx sz top=0 p='' open=''
   c=$(ctl) || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> | lanes <json array> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr> | pr-merge <button|release|idle> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1432,12 +1436,12 @@ control() { # [action [arguments]]
       # (pushbatch(), lib/push.sh), pushbatchwhen when its run starts (a number of landings, 1 to 100, kept as a number, or
       # a UTC time of day, HH:MM, kept as that text: batchdue()) and pushbatchtests which tests it runs (linked or all,
       # kept as that word: pushtests(), lib/pushrun.sh), flakyheld whether a flaky-test issue filed or reopened is held
-      # (flakypush(), lib/flaky.sh),
+      # (flakypush(), lib/flaky.sh), docsweeps whether the loop files docs sweep cards (healssweep(), lib/heals.sh),
       # testissues, foremanissues, followupissues, releaseissues and splitissues whether a Tests page action, a Foreman order, a review follow-up, a release fix card or a split part files a GitHub issue for its card (testissue(), cardnew(), lib/testaction.sh); split (Split large issues) and pick (Pick
       # settings) are off, shadow or on, kept as that word; cardusd and issueusd are 1 to 100000 dollars, or off, kept as 0;
       # serena the roles whose card sessions start with Serena (lib/serena.sh), kept as a sorted list, off as [].
       packget labels.areaPrefix p || return 1
-      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ \
+      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ \
         || $x =~ ^(cardusd|issueusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ \
         || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
       f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
@@ -1503,8 +1507,6 @@ control() { # [action [arguments]]
       [ $# -ge 2 ] && [[ " $CLINAMES " == *" $ag "* ]] && [[ $2 =~ $x ]] || { bad; return; }
       x=$(hostclis) && x=$(jq -rn --argjson h "$x" --arg c "$ag" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
       [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
-      # Antigravity runs the builder seat alone: the review, the judge and the test actions have no agy run yet.
-      [ "$ag" != antigravity ] || [ "$a" = model ] || { echo "conveyor: antigravity runs only the builder seat (control model antigravity <model>); nothing changed" >&2; return 2; }
       # The OpenCode builder takes no effort (seatnow()).
       es=$(jq -c --arg a "$ag" --arg s "$a" 'if $s == "model" and $a == "opencode" then [] else .[$a] end' <<<"$EFFORTS")
       [ $# = 2 ] || jq -en --argjson e "$es" --arg x "$3" '$e | index($x)' >/dev/null \
@@ -1658,7 +1660,11 @@ depends() ( # <issue> <add|remove> <issue>...
           else $b + $e + "Depends on: \($t)" end
       else [$l[] | if dep then (reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "") | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; ""))) as $d
           | if $d == . then . elif $d | test("#[0-9]") then $d else empty end else . end] | join("\n") end' --args "$@") || exit 1
-  [ "$new" != "$body" ] || { echo "conveyor: #$n already depends on $(printf '#%s, ' "$@" | sed 's/, $//'); nothing changed"; exit 0; }
+  # With DEPSBODY (a file: overlap(), lib/pick.sh), the body read and the body written, {was, now}, go there: here both
+  # the body read, as nothing is written.
+  [ "$new" != "$body" ] || { [ -z "${DEPSBODY:-}" ] || jq -cn --argjson w "$body" '{was: $w, now: $w}' > "$DEPSBODY" \
+    || echo "conveyor: #$n: the body read could not be kept in $DEPSBODY" >&2
+    echo "conveyor: #$n already depends on $(printf '#%s, ' "$@" | sed 's/, $//'); nothing changed"; exit 0; }
   if [ "$how" = add ]; then
     # A cycle this change makes: one that holds the issue and was not there before it.
     cyc=$(jq -r --argjson n "$n" --argjson b "$new" --slurpfile cards <(recs 2>/dev/null) "$DEPS"'(cycles($cards)) as $was
@@ -1667,6 +1673,9 @@ depends() ( # <issue> <add|remove> <issue>...
     [ -z "$cyc" ] || { echo "conveyor: #$n depending on $(printf '#%s, ' "$@" | sed 's/, $//') would make a dependency cycle ($cyc): none of them would ever be picked; nothing changed" >&2; exit 2; }
   fi
   jq -j . <<<"$new" | gh_write issue edit "$n" --body-file - >/dev/null || { echo "conveyor: the body of #$n could not be written; nothing changed" >&2; exit 1; }
+  # With DEPSBODY, the body read and the body written, {was, now}, go there.
+  [ -z "${DEPSBODY:-}" ] || jq -cn --argjson w "$body" --argjson b "$new" '{was: $w, now: $b}' > "$DEPSBODY" \
+    || echo "conveyor: #$n: the body written could not be kept in $DEPSBODY" >&2
   # A first dependency it waits on, added after a release the snapshot has not judged yet (movedsaw()), is not what held
   # it then. What it waited on before is read as the snapshot reads it (waits(): open and not landed, and its follow-ups,
   # with another repository's issue in its state as asked (far); baddeps: a line that is not a list of #N holds it too).

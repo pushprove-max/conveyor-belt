@@ -43,7 +43,8 @@
 #   of them that timed out, suiteprog()), files ({done, of, failed}),
 #   moved, reasons}, and a release's rerun (while its failed cases run again: {round, case, since, judged, total, done, failed,
 #   files, at: when that pass last moved}; else null), and its coverage ("running" while its run makes the coverage
-#   map, ended or not: relcov(), lib/relcov.sh): the release
+#   map, ended or not: relcov(), lib/relcov.sh) and its suiteResult (the suite's result, passed or failed, once it
+#   ended: a run refused for its status post still says passed; none in a record from an older engine): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
 #   head, releases}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
@@ -144,6 +145,9 @@
 #   read. Given with or without the open issues.
 #   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
+#   unserved: each kind of the queued issues (order), cards (cards, less the held and those a rule skips) and main-red
+#   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), lib/cardlanes.sh), as {kind, count,
+#   cards: the issue numbers, card ids and main-red commits}; [] when every queued kind has a lane, or the control record does not read.
 # open: every open issue and where it is (issues: each with its labels), below at open; umbrellas: each open parent
 #   (an issue with GitHub sub-issues) as one entry {issue, title, parts, done, all, inFlight, closed}; null when gh cannot list the issues.
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
@@ -835,6 +839,8 @@ snappart() {
 }
 # The test owners (testowners()) as two lines, defs then refs, for snappart.
 snapowners() { local defs refs; testowners; printf '%s\n%s\n' "$defs" "$refs"; }
+# SPLITGROWN: a split's slice cards with those its parts' grown changes were cut into (sliceCards, below).
+. "$HERE/lib/grow.sh" || exit 1
 # queue.cards: the entries $e of the cards' record (null: not read) that no card of the records $c took, in the
 # record's order, each with the test file a Tests page card is about (file, else null: the Foreman's wake names a held
 # one whose file fails on main beside a card waiting for main, watch-conveyor.sh). What a card waits on, the rules that skip it and a card given back are read as testpick()
@@ -1159,8 +1165,8 @@ snapshot() (
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
-    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
-    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE"'
+    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
+    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED$SPLITGROWN"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;
     # The totals: the dollars of the steps that are priced, and how many are left out for having no price.
@@ -1359,9 +1365,11 @@ snapshot() (
             # The slices of a split made cards with no GitHub issue (splitcards(), lib/slices.sh), each {card: its id,
             # state}: landed (a card of its entry, $tid, landed with its commit on main ($soff: those main does not hold,
             # offmain()) or ended already done on main, as umbrellas() counts it), shut (the card its entry has now was
-            # shut by hand) or waiting; null for an issue no such split holds.
+            # shut by hand) or waiting; null for an issue no such split holds. The cards the grown change of a part was
+            # cut into (the cards of its grown line, SPLITGROWN, lib/grow.sh) follow those of the split.
             | ([$c[] | select(.issue == $i.number and (.x.split.cards | type) == "array" and .x.split.cards != [])] | last | .x.split.cards
-                | if . == null then null else map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
+                | if . == null then null else splitgrown(.; [$c[] | .card as $k | .x.log[]? | select(.grown.cards | type == "array") | {card: $k, cards: .grown.cards}];
+                    . as $d | ., ($tid[0][$d].all // [])[]) | map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
                     | {card: $d, state: (if any($c[]; (.card | IN($e.all[])) and ((.step == "landed" and (.sha | IN($soff[0][]) | not)) or (.step == "closed" and (.reason | IN($shuts[]) | not)))) then "landed"
                         elif any($c[]; .card == ($e.card // $d) and .step == "closed" and (.reason | IN($shuts[]))) then "shut" else "waiting" end)}) end) as $sc
             # Its own hold, once the card of the split closed, is held by the split (split: true): the Board and `foreman status` name it so, never as held by the owner.
@@ -1550,12 +1558,15 @@ snapshot() (
          # The step that runs now after a stall (stalled, in the live record) has no line yet: its stall is counted here.
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
          beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind} + umbrella + byof + times],
-       queue: {next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
+       queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
          cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $shuts; $fu; $control.rules // {}; $prio)
            | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end),
-         red: $rq},
+         red: $rq}
+         | .unserved = unserved($control; $cap0; $lmax; [(.order // [])[] | {id: .issue, kind: .cardKind}]
+           + [(.cards // [])[] | select((.held | not) and .rule == null) | {id: .card, kind: .cardKind}]
+           + [(.red // [])[] | {id: .sha, kind: "red"}])),
        open: $openpart,
        control: $control,
        modelSettings: $settings,

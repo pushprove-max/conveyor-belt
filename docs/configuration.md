@@ -8,8 +8,10 @@ the control record (what the loop does now).
 The pack is `.conveyor/project.json` in the project. You commit it. It says how Conveyor works in that project:
 the owner, the product paths, the test commands, the labels, the models, the branch (`defaultBranch`), the privacy
 mode and the engine the project runs (`plugin`, [Setup](setup.md#following-releases-or-main-or-pinning-a-commit)).
-`conveyor/schema/pack.schema.json` describes every field. When `.conveyor/card-rules.md` is present, every card also
-reads the project's own rules from it.
+`conveyor/schema/pack.schema.json` describes every field. Every card reads the plugin's rules in
+`conveyor/rules/card-core.md`, with the self-check a session does before it ends
+([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
+from it, after the plugin's rules.
 
 Some pack settings that this site names:
 
@@ -212,7 +214,7 @@ adds the path of the file at the end of the command. The files run at the same t
 a file uses the slot of the card's test run when no other file of the card uses it, else a free slot of the pool. A card never
 runs more files at once than it holds slots. A file waits until a slot is free. The output shows each file whole, in
 the order of the card's list. When the time limit of the run stops it, Conveyor stops every file that runs. The suite command (`test.full`) runs when you click Push landed or
-Run full test suite on the Control tab, and in a release. These do not always run every file. When the suite passed
+Run full test suite in Push and tests on the Overview tab, and in a release. These do not always run every file. When the suite passed
 on the same commit, no test runs. After a suite run on an earlier commit, the files that failed there run again, and
 so do the files that the commits since then add or change, and the files that `test.command` picks for those changes.
 A change to the `test` settings of the pack, or to a file that its suite commands name (`test.full` and
@@ -257,7 +259,10 @@ when no changed case is found in it. The card's test step says "the card ran 3 c
 the Board shows this note with the step. Each test file that `.conveyor/test-links.json` links to a changed file
 also runs, whole. This is true also when the changed file is a test file of which the change touches only one case:
 that change can make another test file run in full. The card also runs at most 5 of the test files linked to the
-other files of the change, as below, and the note says how many ran and how many did not.
+other files of the change, as below, and the note says how many ran and how many did not. A test file past that
+limit also runs when its last pass read a file that the change touches, and the note counts it apart. A file that
+most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
+does not make its test file run.
 
 If the change adds or changes no test file, the card runs 5 of the test files linked to the changed files:
 
@@ -302,7 +307,8 @@ Test step runs the tests, and that the session reads the result of the last Test
 `<worktree>.test` beside the card's worktree. The card's command guard also refuses each test command that the
 session gives: a named case, the changed tests or a named test file. Put your own rules about test runs in a paragraph that starts with
 that line. When the rule is off, a session gets the rules as the files hold them. The Rules tab's row in Capacity
-sets the rule, as do `conveyor.sh control rules teststeponly=on` and `teststeponly=off`.
+sets the rule, as do `conveyor.sh control rules teststeponly=on` and `teststeponly=off`. The rule never leaves out
+the self-check in `conveyor/rules/card-core.md`, as it is not in such a paragraph.
 
 The rule **Skip the Test step** is off in a new project. When it is on, a card's Test step runs no test. The run of
 the card's tests before its first review is part of the Test step: it does not run, and the card has no test line
@@ -403,8 +409,12 @@ command must print `TESTRUN cases=N` and mark each case when it ends (`conveyor/
 has a reporter that does this for four test runners: node:test, pytest, Vitest and Jest.
 
 `conveyor.sh setup` looks for these runners in the pack's `test.fileCommand`, the command that a card runs its test
-files with. It also looks in the `package.json` script that each part of that command runs, and in each shell script
-that the command or such a script names. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
+files with. It also looks in each `package.json` script and each shell script of your project that the command runs,
+and in the scripts that those scripts run. A `package.json` script can be in another folder, named by `--prefix`,
+`-C`, `--dir`, `--cwd` or a `cd` before it. A runner counts only where a command runs it: as the command itself, or
+after `npx`, `bunx`, `pnpx`, `npm`, `pnpm`, `yarn` or `bun` (with `exec`, `x` or `dlx`), `uv run`, `poetry run`,
+`pipenv run`, `pdm run`, `hatch run` or `python -m`. A runner that a comment or a message (`echo`) names does not
+count. A command that goes on to the next line with `\` counts as one line. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
 in your project and adds the reporter to `test.fileCommand`:
 
 - node:test: `NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"`
@@ -423,7 +433,9 @@ The settings for node:test and pytest also reach a runner that a script starts. 
 node its own `--test-reporter`, setup does not change the command, because node stops when its reporters and their
 destinations do not pair. It prints the options to add to that node command. Setup adds the Vitest or Jest options only
 when `test.fileCommand` runs the runner itself. When a script runs Vitest or Jest, setup does not change the script.
-It prints the options and the script, and you add the options there. When `test.fileCommand` has more than one part
+It prints the options and the script, and you add the options there. It prints one line for each script that runs
+the runner. The reporter's path in that line starts from the folder that the runner runs in, for example
+`../.conveyor/reporters/vitest.mjs` for a `package.json` script in `web/`. When `test.fileCommand` has more than one part
 (with `;`, `&&` or `|`), setup does not change it: it prints the setting and the runner that it is for. When setup
 finds none of the four runners, it changes nothing, and cards show their test files or the step only.
 
@@ -498,7 +510,10 @@ all of them, Conveyor keeps it whole and asks no model, except for the check of 
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
 When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab) one time. The judge gets the issue
-and the files that it names, as they are on main. It answers keep, or split into 2 or 3 slices:
+and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
+files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
+answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
+The judge answers keep, or split into 2 to 6 slices:
 
 - Each slice has a title, Done-when items of its own and the Done-when items of the issue that it covers.
 - Each Done-when item of the issue is in exactly one slice.
@@ -538,8 +553,15 @@ would split, and the first-review GO rate and the fix rounds of each group.
 A card's change can grow large while it is built and fixed. Before each review, Conveyor counts the files of the
 card's change, with documentation (`*.md`) left out. When the count is more than `split.growFiles` in
 `.conveyor/project.json`, the next review also asks the judge one time. The judge gets the issue and the change. It
-answers keep, or it keeps the core change of the issue on the card and names 1 to 3 slices. Each slice has a title,
+answers keep, or it keeps the core change of the issue on the card and names 1 to 5 slices. Each slice has a title,
 Done-when items of its own and the files of the change that it takes. Each file is in the core or in one slice.
+
+A split part is a card too. Its limit is `split.partFiles` in `.conveyor/project.json`, not `split.growFiles`. On, the
+slices of a split part are cards with no GitHub issue, as the parts of a split are. Each one shows as "Split part of
+#N", with N the umbrella issue. It has `Depends on:` the part's card. The slices of a held part are held. The
+umbrella stays open until these slices land too. A slice is
+a split part too, so Conveyor counts its files again before its review. Other cards with no GitHub issue, for
+example a fix card of a red main, are not counted.
 
 - **Off**: Conveyor does not count the files.
 - **Shadow**: the card's `grown` line records the answer, and the change stays as it is.
@@ -797,6 +819,10 @@ doctor` tries each one ([Commands](commands.md)). When the rule Lint check is on
 review and before it lands ([Lint](cards.md#lint)). The exception is a review of the change that a fix of lint
 findings at the landing gate left: while no other session changes it, no lint command runs before that review, because
 the landing gate checks it. Without a `lint` field, or with the rule off, no lint command runs in a card.
+
+With the rule on and a `lint` field, a Claude card session also runs `conveyor.sh lint` before it ends, from a `Stop`
+hook in `card-settings.json`. Findings that fail the check keep the session going one time, so that it can fix
+them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
 
 `lint.commands` is a list. Each entry has these keys:
 
@@ -1085,7 +1111,13 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
-  it, as does `conveyor.sh control rules flakyheld=on|off`.
+  it, as does `conveyor.sh control rules flakyheld=on|off`,
+- `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
+  `rules.docsweeps` reads as off. When it is on, the loop files one docs sweep card for each area of the docs list that
+  has entries and no open docs sweep card, at most one card for each area in 24 hours. When it is off, only
+  `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
+  `conveyor.sh control rules docsweeps=on|off` sets it
+  ([Harm or self-heals](cards.md#harm-or-self-heals)).
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
 card that waits to land after a card that changes the same files. Only a card that lands or pushes, or has landed or
@@ -1112,6 +1144,11 @@ While the queue has no card of its kinds, a lane with kinds stays free for them.
 comes. With `conveyor.sh control lanes lend on` (Lends itself to any card, on the Rules tab), such a lane starts the
 next card of any kind. Then a test fix can wait until that card ends. `conveyor.sh control lanes lend off` sets the
 default again.
+
+While lanes do not lend themselves, no lane starts a queued card of a kind that no lane takes. Such a card starts on
+no lane only when a card on the belt waits for it, or when it fixes a red main and all the cards at once are on the
+belt. Each such kind shows in Needs you on the Board, with the number of its cards in the queue and a link to Lanes on
+the Rules tab. Give a lane that kind, or let lanes lend themselves, and the item goes.
 
 A card keeps its lane until it ends. A change of the lanes applies to the next card that a lane starts. A card that
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
@@ -1223,15 +1260,23 @@ builds other issues. A held issue that you release stays released when a rule ch
 
 When you release an issue that is not yours, the control record keeps `released[<issue>]` as `{at, sum}`: the time
 of your release and the sha256 of the issue's text at that time. Conveyor keeps that text in
-`conveyor/state/released-bodies/<issue>.md`, and removes the file after the issue closes. For your own issues,
+`conveyor/state/released-bodies/<issue>.md`. It removes the file when the issue is closed and you have held it again.
+For your own issues,
 `released[<issue>]` is only the time.
 
 Before each pick, Conveyor compares the text of each such issue with the kept sum. If someone changed the text after
 your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
 after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. Conveyor does not hold your own issue again after you edit it. A card that is on the belt already is not
-stopped, but its builder gets the text that you released, not the changed text. `foreman status` shows the held
+new text. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
+check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
+as the text you released, and does not hold the issue again. A card that is on the belt already is not
+stopped, but its builder gets the text that you released, not the changed text. The card also gets each
+`Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
+yes. A line that someone else added does not count, and nor does a line when GitHub does not give the whole edit
+history of the issue. Split large issues also reads the text that you released, so it does not file parts from the
+changed text. If you hold the issue after its card was picked, Split large issues does not split that card.
+`foreman status` shows the held
 issue as "changed by @<login> after your yes".
 
 The snapshot gives `by: {login, role, pastContributor}` for each open issue, each queued and held issue, and each card
@@ -1272,7 +1317,8 @@ the id of the deleted one.
 
 On the Board, the preset bar on the Rules tab shows the preset in force. The Presets panel lists every preset, and the
 Preview panel shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
-preset editor saves your presets, and Presets on this machine shows each project's preset. The same commands work in a
+preset editor saves your presets, and its **Copy the file** button copies the preset's file as it is now. Presets on
+this machine shows each project's preset. The same commands work in a
 shell:
 
 - `conveyor.sh preset list`, `preset show <id>` and `preset diff <id>`,
@@ -1313,7 +1359,7 @@ decides when a push happens.
 
 Merge PR sets who merges the pull request of Land as `pr`.
 
-- `button` (the default): only you merge it. Use **Merge** on the Board's Control tab, or `conveyor.sh pr merge`.
+- `button` (the default): only you merge it. Use **Merge** in Push and tests on the Board's Overview tab, or `conveyor.sh pr merge`.
 - `release`: the release merges it. `release-prep` runs the whole suite on `conveyor/landing` while its pull request
   is open, and on the default branch on GitHub when none is open. `release` checks
   that head first: the checkout must be on the local default branch, at the head of `conveyor/landing`, while the pull
@@ -1330,7 +1376,7 @@ Merge PR sets who merges the pull request of Land as `pr`.
   the pack cannot run one test file, Conveyor merges with no test run first while Push after a combined test run is
   off, and does not merge while it is on ([Which tests a card runs](#which-tests-a-card-runs)).
 
-With every rule, **Merge** shows on the Control tab while a pull request is open. Conveyor merges with a merge
+With every rule, **Merge** shows in Push and tests on the Overview tab while a pull request is open. Conveyor merges with a merge
 commit. Then your local default branch moves to the remote's default branch, Conveyor closes the issues of the cards
 in the pull request, and the next push opens a new pull request.
 
@@ -1346,13 +1392,14 @@ PR on the Board's Rules tab, sets it in the control record, and the record wins 
 
 ## Models
 
-Each seat (Builder, Reviewer, Judge) is a CLI and a model. The CLI is one of `claude`, `codex` and `opencode` that is
-installed on the machine that runs the loop. The model is one that the CLI lists, or any name you type. On the Rules
+Each seat (Builder, Reviewer, Judge, Tests) is a CLI and a model. The CLI is one of `claude`, `codex`, `opencode` and
+`antigravity` (the `agy` command) that is installed on the machine that runs the loop. Each of the four seats can run
+on `antigravity`. The model is one that the CLI lists, or any name you type. On the Rules
 tab, Other… in the model list gives a field for the name, and the model in force then says "(not listed)". A model the
 CLI cannot run fails in the card, and the card shows the error.
 
 `conveyor.sh control model|reviewer|judge <cli> <model> [effort]`, or the Rules tab, sets a seat. `default` clears it.
-The effort is one that the CLI takes. The judge can run on the reviewer's CLI, and the Rules tab then says it is of
+`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. The effort is one that the CLI takes. The judge can run on the reviewer's CLI, and the Rules tab then says it is of
 the same family. Left at default, the judge runs on another CLI than the reviewer's.
 
 ### The rule Serena
@@ -1402,6 +1449,7 @@ The host asks each CLI for its models:
   host also asks the proxy for its `/v1/models` list, with the route's key. It adds the proxy's models to the Codex models, so a model that the proxy serves shows up before Codex reports it. A proxy that
   does not answer adds no models, and nothing fails. The host does not ask the OpenAI API (`kind` `api`) for its list.
 - OpenCode: `opencode models`, one `<provider>/<model>` a line.
+- Antigravity: `agy models`, one model a line.
 - Claude Code has no command and no file that lists the models your account can use (its `--model` takes an alias
   such as `opus`, or a full name). For Claude, the Board offers the pack's list, or the list that comes with Conveyor
   when you set none, and a field for any other name.
@@ -1428,9 +1476,12 @@ or not set, for OpenCode when the pack lists no OpenCode model, or for a CLI tha
 The pack's `models.allowed` limits nothing. Its first model for a seat is the seat's default, run by the CLI it is
 listed under:
 
-- for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`) and `codex-builder`
-  (`models.allowed["codex-builder"]`),
-- for the reviewer and the judge: `codex`, `claude-reviewer` and `opencode`.
+- for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex-builder`
+  (`models.allowed["codex-builder"]`) and `antigravity`,
+- for the reviewer and the judge: `codex`, `claude-reviewer`, `opencode` and `antigravity`.
+
+A model of `models.allowed.antigravity` is an `agy` model name, as `agy models` lists it. An issue's own seats
+([Settings for one card](#settings-for-one-card)) can use these models too.
 
 A model that a seat runs, or that the project's model list has, can have no price. The model list is
 `models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex
@@ -1459,6 +1510,17 @@ For the reviewer and the judge, OpenCode gets the effort as the model's variant.
 read and search, but it cannot edit files or run commands. For the OpenCode and Codex builders, see OpenCode builder
 and Codex builder in [conveyor/README.md](../conveyor/README.md).
 
+To use Antigravity for a seat:
+
+1. Install the Antigravity CLI (`agy`) on the machine that runs the loop, and sign in ([Setup](setup.md)).
+2. Set the seat: `conveyor.sh control model antigravity <model> [effort]` for the builder,
+   `conveyor.sh control reviewer antigravity <model> [effort]`, `conveyor.sh control judge antigravity <model> [effort]`
+   or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models.
+
+With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
+can read, list and search the files of the folder it runs in ([Commands](commands.md)), and Conveyor refuses every
+other tool call. A path that is a symbolic link to a file outside that folder is refused.
+
 ## Privacy
 
 Conveyor's state stays on your machine. The card records, the declined list, the decisions and the Board's users are
@@ -1469,7 +1531,11 @@ looks for email addresses, home paths, access tokens and keys, and every word of
 file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
 are not hits: they are names kept for examples. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
 `private` mode, a hit is only a warning and Conveyor posts the text. `gh-write <gh arguments>` runs a `gh` write
-through the same check.
+through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
+line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
+says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
+block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
+still counts as a second heading.
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

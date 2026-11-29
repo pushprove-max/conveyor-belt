@@ -118,8 +118,8 @@ t_relalonepass() {
   [ "$got" = 'null /,1 /,null p1/p1,2 /,null p2/p2,3 /,null p3/p3' ] \
     || fail "fulljudge on a release's failed case x named a pass beside another pass's logs, or left one named (round logs.test/testlog, each write): $got"
 }
-# quietjudge <passed | timeout>: fulljudge() and fullquiet() of lib/fulltest.sh on a release whose suite stopped h.test
-# at its time limit (ownLimit). The machine's load (fullload(), stubbed) is 20.67 on 16 CPUs for its first two reads,
+# quietjudge <passed | timeout> [release]: fulljudge() and fullquiet() of lib/fulltest.sh on a release (<release>,
+# "release 1.1.0" when not given; empty for a full test run) whose suite stopped h.test at its time limit (ownLimit). The machine's load (fullload(), stubbed) is 20.67 on 16 CPUs for its first two reads,
 # then 3.00. The run alone (fullalone(), stubbed) times out while the load is high, and once it is low prints <passed
 # | timeout>. Prints the judged cases, then the cases fulljudge put on the flaky-test record (flaky(), stubbed).
 quietjudge() {
@@ -131,7 +131,7 @@ quietjudge() {
     fullload() { echo x >> "$d/reads"; if [ "$(wc -l < "$d/reads")" -le 2 ]; then echo '20.67 16'; else echo '3.00 16'; fi; }
     fullalone() { if [ "$(wc -l < "$d/reads" 2>/dev/null || echo 0)" -le 2 ]; then echo timeout; else echo "$1"; fi; }
     flaky() { jq -r '.[].case' <<<"$2" >> "$d/flaky"; }
-    FULL_ALONE=3 FULL_QUIET=60 FULL_QUIET_POLL=0 fulljudge "$1" 0123456789abcdef 'bash t' '{"files":[{"file":"h.test","cases":[]}],"ownLimit":["h.test"]}' 'release 1.1.0'
+    FULL_ALONE=3 FULL_QUIET=60 FULL_QUIET_POLL=0 fulljudge "$1" 0123456789abcdef 'bash t' '{"files":[{"file":"h.test","cases":[]}],"ownLimit":["h.test"]}' "${2-release 1.1.0}"
     cat "$d/flaky" 2>/dev/null )
 }
 # Bug (#1880): the runs alone began at once after the suite, under its load (20.67 on 16 CPUs), so a file that hung
@@ -150,6 +150,54 @@ t_relalonehangs() {
   got=$(quietjudge timeout)
   jq -e 'length == 1 and .[0].verdict == "failed" and .[0].runs == ["timeout", "timeout", "timeout"] and (.[0].why | test("blocks the release"))' <<<"$got" > /dev/null \
     || fail "fulljudge on h.test, stopped at its limit by a release's suite and timing out alone on a quiet machine too, did not block the release: $got"
+}
+# Bug (#1880 review): the release's exception for a file stopped at its time limit also kept it off the flaky-test
+# record in a full test run (fullrun() passes no <release>), which conveyor/README.md promises an entry after 3 of 3
+# passes alone, so Conveyor never filed the issue to make that file stable.
+t_relalonefullflaky() {
+  local got
+  got=$(quietjudge passed '')
+  jq -e 'length == 1 and .[0].verdict == "flaky" and (.[0].why | test("not on the flaky-test record") | not)' <<<"$(head -n 1 <<<"$got")" > /dev/null \
+    || fail "fulljudge on h.test, stopped at its limit by a full test run (no release) and passing alone 3 of 3, did not judge it flaky or said it is not on the flaky-test record: $got"
+  [ "$(sed -n '2,$p' <<<"$got")" = 'h.test' ] || fail "fulljudge on h.test, stopped at its limit by a full test run (no release) and passing alone 3 of 3, did not put it on the flaky-test record: $got"
+}
+# quartree <checkout>: a git checkout as a suite's run leaves it, with a host runner that quarantines a file that runs
+# past its budget: q.list (tracked, with the row k.test kept at the commit) holds the row the suite's run wrote for
+# a.test too, q-new is an untracked file that run made, and deps/x an ignored dependency the checkout's setup put there.
+# The committed row must stay: a rerun that empties or deletes q.list drops the quarantine the host runner relies on.
+quartree() {
+  mkdir -p "$1/deps" && git init -q "$1" && printf 'deps/\n' > "$1/.gitignore" && echo 'k.test kept at the commit' > "$1/q.list" && git -C "$1" add -A \
+    && git -C "$1" commit -qm quarantine && echo 'a.test hung past its budget' >> "$1/q.list" && : > "$1/q-new" && : > "$1/deps/x" \
+    || fail "the fixture could not be made"
+}
+# Bug (#1880 review): the runs again of a release's failed file ran in the worktree the suite's run left, where the
+# host's runner had written a quarantine row for the file that hit its budget, so it skipped the file in every rerun
+# and even a quiet rerun could not pass. Here the runner (tests(), stubbed) skips and fails a file in q.list or under
+# q/, needs the ignored deps/x, and the first run alone also hits the budget (124) and writes q/a.test: each run alone
+# must start from the commit's tree, its dependencies kept. A worktree that is not there fails before any run.
+t_relaloneunquar() {
+  local w=$T/$CASE/wt got
+  quartree "$w"
+  got=$( eval "$(sed -n '/^fullalone() {/,/^}/p' "$SRC/lib/fulltest.sh")"
+    tests() { [ -e "$1/deps/x" ] && grep -qx 'k.test kept at the commit' "$1/q.list" || return 3
+      ! grep -q a.test "$1/q.list" && [ ! -e "$1/q/a.test" ] || return 1
+      [ -e "$1.hung" ] || { : > "$1.hung"; mkdir -p "$1/q" && : > "$1/q/a.test"; return 124; }; }
+    for _ in 1 2 3; do fullalone "$w" '{"files":[{"file":"a.test","cases":[]}]}' '{"file":"a.test","case":null}'; done
+    fullalone "$T/$CASE/none" '{"files":[]}' '{"file":"a.test","case":null}' || echo "none failed"
+    [ ! -e "$T/$CASE/none.hung" ] || echo "none ran" )
+  [ "$(paste -sd, - <<<"$got")" = 'timeout,passed,passed,none failed' ] \
+    || fail "fullalone of a.test 3 times, in a worktree whose q.list holds the suite's quarantine row for it (and a missing worktree once), did not start each run from the commit's tree with deps/x and k.test's committed row kept (timeout,passed,passed, then none failed): $got"
+}
+# #1880 review, on a box over ssh: hosttests() alone runs in the box's checkout, which the suite's run left with its
+# quarantine row too. The box's command passes only in the commit's tree with the ignored deps/x and k.test's committed row kept.
+t_relalonebox() {
+  local w=$T/$CASE/wt rc c='[ "$(cat q.list)" = "k.test kept at the commit" ] && [ ! -e q-new ] && [ -e deps/x ] && grep -q "^fail" "$CONVEYOR_TEST_RERUN"'
+  setup '[]'; boxsetup 3; quartree "$BOX/wt"
+  mkdir -p "$T/$CASE" && printf 'fail\ta.test\n' > "$w.rerun" || fail "the fixture could not be made"
+  # shellcheck disable=SC2034,SC2088 # the variables are suitehost.sh's, read by its functions; ~ is the box's home, as text
+  rc=$(cd "$R" && REPO=main; relrec() { :; }; packget() { printf -v "$2" %s "$c"; }; . "$SRC/lib/suitehost.sh" \
+    && SH_KIND=ssh SH_NAME=box.example.com SH_TARGET=tester@box.example.com SH_DIR='~/suite' SH_STEP=run && hostd && { hosttests "$w" test.full alone; echo $?; })
+  [ "$rc" = 0 ] || fail "hosttests alone on a box whose checkout holds the suite's quarantine row in q.list and an untracked q-new did not run in the commit's tree with deps/x and k.test's committed row kept: exit $rc, output $(cat "$w.test" 2>&1), box tree $(git -C "$BOX/wt" status --porcelain --ignored 2>&1)"
 }
 # Bug (#1875 review): a run together cut off part-way (a lost ssh connection: hosttests() fails with the log so far)
 # names only the failures it reached, and the cases it never reported were kept as passed: flaky with no run that

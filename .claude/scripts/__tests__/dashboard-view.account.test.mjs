@@ -20,7 +20,7 @@ async function page(me, users, layout) {
   const virtualConsole = new VirtualConsole();
   const dom = new JSDOM(read('account.html'), { url: 'https://localhost:8443/account.html', runScripts: 'outside-only', virtualConsole });
   const w = dom.window;
-  if (layout) w.localStorage.setItem('conveyor-board-layout', JSON.stringify(layout));
+  if (layout) w.localStorage.setItem('conveyor-board-layout-2',JSON.stringify(layout));
   w.navigations = 0;
   virtualConsole.on('jsdomError', (e) => { if (/navigation/.test(e.message)) w.navigations += 1; else throw e; });
   w.posts = [];

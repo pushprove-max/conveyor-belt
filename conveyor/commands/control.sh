@@ -25,7 +25,7 @@ shift; if [ "${1:-}" = depends ]; then shift; depends "$@"
 elif [ "${1:-}" = card ] && [ "${3:-}" = pick ]; then
   [ $# = 3 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control card <issue> pick" >&2; exit 2; }
   cardclis
-  # An OpenCode judge runs as a review does (ocrun(), lib/review.sh, on the cores slot_keepwords() gives, lib/slots.sh).
+  # An OpenCode or agy judge runs as a review does (ocrun(), lib/review.sh, agyro(), lib/agy.sh, on the cores slot_keepwords() gives, lib/slots.sh).
   . "$HERE/lib/slots.sh" || exit 1
   . "$HERE/lib/review.sh" || exit 1
   cardpick "$2"

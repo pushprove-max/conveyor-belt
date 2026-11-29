@@ -112,6 +112,14 @@ t_reviewlateowner() {
   rtblock c2-7
   rtlater c2-7 3 'review-retry already gave back card c0-7 of issue #7;'
 }
+# Bug: after the owner shut c0-7 (its issue still open), a stale review-retry of it took its kept blocked line and
+# gave the issue back for another pick, undoing the owner's `shut`.
+t_reviewlateshut() {
+  rtlate
+  loop shut 7 > /dev/null 2>&1 && jq -se 'any(.[]; .card == "c0-7" and .step == "closed" and .reason == "shut by the owner")' "$ST/cards.jsonl" >/dev/null \
+    || fail "\`shut 7\` did not shut c0-7: $(cat "$ST/cards.jsonl")"
+  rtlater c0-7 1 'the owner shut card c0-7 of issue #7'
+}
 # Bug: a late review-retry of c0-7, which the owner gave back first, gave back the later c1-7 in its name.
 t_reviewlategone() {
   rtlate

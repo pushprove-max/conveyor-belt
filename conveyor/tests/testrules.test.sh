@@ -62,8 +62,7 @@ t_rulesoff() {
 
 # A file that meets a rule's limit in its runs in a row gets one issue; one run short gets none. Bug it catches (#459):
 # one slow run, the machine's load, filed an issue. a.test is over in #2 and #3; b.test only in #3. The issue names
-# the rule, the measured values and the cards, and has no Done-when line (no run count or time target). The log has
-# one line for it.
+# the rule, the measured values and the cards (its Done-when section: t_issueformtestrule). The log has one line for it.
 t_rulesrun() {
   setup '[]'; tr_rules
   tr_base a.test b.test; tr_line 2 '{"a.test": 10, "b.test": 2}'; tr_line 3 '{"a.test": 11, "b.test": 12}'
@@ -73,7 +72,6 @@ t_rulesrun() {
   jq -r .body "$STUB/filed" | grep -qF 'The test rule `over` (usual) matched the test file `a.test`: 2 card test runs in a row at 10, 11 CPU s, each over 1.5 times its usual of 2 CPU s.' \
     || fail "the body does not name the rule and the values: $(jq -r .body "$STUB/filed")"
   jq -r .body "$STUB/filed" | grep -qF 'The cards of those figures: c0-2, c0-3.' || fail "the body does not name the cards: $(jq -r .body "$STUB/filed")"
-  ! jq -r .body "$STUB/filed" | grep -qi 'done when' || fail "the issue has a Done-when line: $(jq -r .body "$STUB/filed")"
   [ "$(jq -c '[.event, .rule, .file, .values, .cards, .issue, (.time | length > 0)]' "$ST/testrules.jsonl")" = '["filed","over","a.test",{"cpu":[10,11],"usual":2},["c0-2","c0-3"],100101,true]' ] \
     || fail "the log does not have one line for the issue filed: $(cat "$ST/testrules.jsonl")"
 }

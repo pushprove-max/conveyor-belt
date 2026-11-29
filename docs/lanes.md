@@ -3,7 +3,8 @@
 A lane is a worktree of the project for work outside the belt.
 
 `/conveyor-belt:setup` asks if you want a fast lane and a research lane. On yes, it makes the lane. You can also make a
-lane later with its `create` command, below. A lane that is already there stays as it is.
+lane later with its `create` command, below. A lane that is already there stays as it is. A lane runs on the project's
+engine and reads the main checkout's `.conveyor/project.json`, whatever commit the lane is at.
 
 - **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it. The fast
   lane never pushes. `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
@@ -13,6 +14,20 @@ lane later with its `create` command, below. A lane that is already there stays 
   an operating-system sandbox, with no network. The sandbox can write only `reports/`, the lane's own folder and the
   temp folder. The lane files issues only through its own filing command, and they stay held until the owner releases
   them (`conveyor/README.md`, Research lane).
+
+## Each session starts on current main
+
+When a session starts in a lane, the lane gets the project's main from origin first. A session that goes on after a
+compaction does not start again, so its lane does not move.
+
+- The research lane moves to origin's main. Its tracked files stay read-only, and `reports/` stays as it is.
+- The fast lane moves to origin's main only when it has none of your work: no changed file, no new file that git does not
+  ignore and no commit that main does not have. Otherwise it stays, and the start tells you how many commits behind main it is. Bring main
+  in yourself with `git merge origin/<branch>` or `git rebase origin/<branch>`. The lane never merges, rebases or
+  pushes by itself.
+
+The start tells the session where its code is. When origin cannot be reached within 20 seconds, the lane stays where it
+was, and the start gives its commit, its date and the reason.
 
 ## Send a message to the Foreman
 

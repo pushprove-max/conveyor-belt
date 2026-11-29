@@ -150,6 +150,30 @@ t_redtestsfull() {
     || fail "the pick turn at the cap did not start the b.test Tests page card beyond the cap: $(st 'select(.step == "picked") | "\(.testFile) \(.beyond)"')"
 }
 
+# Bug it catches: the Foreman's fix card about b.test (card cb) blocked, and `retry cb` moved its lines out and kept
+# its entry's card set, so testpick() takes it again; redtests() asked for an entry with no card, gave nothing, and
+# with both slots held by cards waiting for main the fix never got the slot beyond the cap. While cb's lines are
+# still in the records (blocked, not given back) redtests() gives nothing; after the real retry, the turn asks for
+# b.test and starts the card beyond the cap. Cap 2, held by c7 and c8 in the real mainwait(), as in t_redtestsfull.
+t_redtestsretried() {
+  setup "[$(issue 7 2026-01-01)]"
+  local s; s=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
+  fx_in 'cd "$R" || exit 8
+    cardrun() { echo "started: issue $2"; }
+    declare -A shuts=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=2 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    tcadd b.test "Tests page: b.test" "b body" > /dev/null || exit 8
+    cb=c20260101T000001-main-0; jq -c --arg c "$cb" ".cards[0].card = \$c" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 8
+    append "$(line "$cb" 0 picked ok "{\"title\":\"Tests page: b.test\",\"testFile\":\"b.test\"}")" && append "$(line "$cb" 0 blocked blocked "{\"reason\":\"build: it failed\"}")" || exit 8
+    mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
+    wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
+    echo "blocked: [$(redtests $'"'"'c7\nc8'"'"')]"
+    retry "$cb" > /dev/null 2>&1 || echo "retry failed"; turnask > /dev/null 2>&1; echo "retried: $redtc [$asking]"
+    turnpick; kill "$p7" "$p8"; wait'
+  [ "$(cat "$T/$CASE/run.out")" = $'blocked: []\nretried: ["b.test"] [1]\nstarted: issue 0' ] \
+    || fail "cap 2 held by c7 and c8 waiting for main on b.test: two, the b.test card cb blocked (redtests c7 c8), then retry cb, turnask() and turnpick(): not nothing while blocked, an ask for b.test once given back, one start: $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 1581. Bug it catches: the turn gave jq the open list, bodies and all, as one argument; over 128 KiB Linux
 # refuses it, jq never started, and no seat account of an open issue was asked for while a seat was at the guard.
 # Here #13 has a 140 KiB body; the record keeps seats for #7 (open) and #8 (not open), so only 7 is named.

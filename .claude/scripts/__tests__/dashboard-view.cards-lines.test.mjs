@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's cards, the lines a card shows: what started a fix, its reviews, its cost so far, what it waits on
-// or gave way to, and cards that landed in one batch. Shared setup: dashboard-view.helpers.mjs.
+// The dashboard page's cards, the lines a card shows: what started a fix, its reviews, its cost so far, what it waits
+// on, and cards that landed in one batch. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, panel, deliver, next, P, trackOf, counts, full, bcard, cases, openEvery } from './dashboard-view.helpers.mjs';
 
@@ -142,22 +142,13 @@ test('a card with no token read yet says no reading yet, never $0; one with a re
   assert.equal(cost({ usd: 0, reading: false }), 'no reading yet');
   assert.equal(cost({ usd: null, reading: true }), 'not priced · 412k tokens so far');
   // Bug (#391): a build whose route streams every answer with usage 0 read "no reading yet" for its whole step, which
-  // reads as a fault; the snapshot marks it atEnd, and the belt (here) and the Board (below) say when the cost comes.
+  // reads as a fault; the snapshot marks it atEnd, and the belt says when the cost comes.
   assert.equal(cost({ usd: null, reading: false, atEnd: true }), 'cost shown when the step ends');
 });
 
-test('the Board\'s building column says a card\'s cost is shown when the step ends, when its route streams usage 0 (#391)', () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  Object.assign(data.panels.board.data.building[0], { atEnd: true });
-  deliver(w, data);
-  const col = panel(w, 'board').querySelector('.board-col[data-col="building"]');
-  assert.ok(col.textContent.includes('cost shown when the step ends') && !col.textContent.includes('no reading yet'), col.textContent);
-});
-
-// Bug: a card waiting on a same-file card showed as a running review on the Board and the belt, though no reviewer
-// ran and the card it waited on was blocked or queued, so a deadlocked belt looked busy.
-test('a card waiting on a same-file card reads "waiting on #N (state)" on the belt and the Board, never review', () => {
+// Bug: a card waiting on a same-file card showed as a running review on the belt, though no reviewer ran and the card
+// it waited on was blocked or queued, so a deadlocked belt looked busy.
+test('a card waiting on a same-file card reads "waiting on #N (state)" on the belt, never review', () => {
   const w = boot();
   const data = full();
   // The belt card keeps the review track it waits to begin.
@@ -165,57 +156,6 @@ test('a card waiting on a same-file card reads "waiting on #N (state)" on the be
   deliver(w, data);
   const chip = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .row-main .chip').textContent;
   assert.ok(chip.includes('Waiting on #55 (queued)') && !/Review/.test(chip), `the belt chip: ${chip}`);
-  const b = boot({ tab: 'control' });
-  const bd = full();
-  Object.assign(bd.panels.board.data.building[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'blocked' } });
-  deliver(b, bd);
-  const meta = bcard(b, 5).querySelector('.row-meta').textContent;
-  assert.ok(meta.includes('waiting on #55 (blocked)') && !/review/.test(meta), `the Board card: ${meta}`);
-});
-
-// Bug: a card that gave up its land turn to a ready same-file card showed as a plain fix, so nobody could tell why
-// a card behind it landed first. A row a step it can be at after giving way: the Board column, what its card is
-// given, its issue, and the plain words that must not show instead.
-// Issue 415: spelled "Waiting behind #N", what it does meanwhile on hover and tap.
-test('a card that gave up its land turn reads "Waiting behind #N" on the Board', () => {
-  for (const [col, over, issue, not, what] of [
-    ['building', { step: 'fix', gaveWay: 92 }, 5, 'fixing', 'the Board card'],
-    // Reviewed again after its fit, it still reads as having given way.
-    ['review', { gaveWay: 92 }, 63, 'review 2 of 3', 'the Board card in review'],
-    // Waiting again on the card it gave way to, it still reads as having given way, not as a plain wait.
-    ['building', { step: 'waiting', gaveWay: 92, waitsOn: { card: 'c1-92', issue: 92, state: 'landing' } }, 5, 'waiting on #92', 'the waiting Board card'],
-  ]) {
-    const b = boot({ tab: 'control' });
-    const bd = full();
-    Object.assign(bd.panels.board.data[col][0], over);
-    deliver(b, bd);
-    const meta = bcard(b, issue).querySelector('.row-meta');
-    assert.ok(meta.textContent.includes('Waiting behind #92') && !meta.textContent.includes(not), `${what}: ${meta.textContent}`);
-    assert.equal(meta.firstChild.dataset.tip, 'It let #92 land first. While it waits, it fits its change onto main.', `${what}: the long form on tap`);
-  }
-});
-
-// The owner: "why are other cards waiting for it? can't they go in front". A card whose tests failed lets a ready
-// card land while it is fixed: the Board says so, not that it is being fitted onto main.
-test('a card that gave up its land turn for the fix of its failed tests says on tap that it is fixing them', () => {
-  const b = boot({ tab: 'control' });
-  const bd = full();
-  Object.assign(bd.panels.board.data.building[0], { step: 'fix', gaveWay: 92, gaveWayFixing: true });
-  deliver(b, bd);
-  const meta = bcard(b, 5).querySelector('.row-meta');
-  assert.ok(meta.textContent.includes('Waiting behind #92'), `the Board card: ${meta.textContent}`);
-  assert.equal(meta.firstChild.dataset.tip, 'It let #92 land first. While it waits, it fixes its failed tests.', 'not that it is being fitted onto main');
-});
-
-// Issue 612: a main-red fix the loop started with the cap reached runs in one slot beyond it. Without the tag the
-// owner sees one card more than the cap on the Board and no reason; a card that took no such slot shows none.
-test('a main-red fix in a slot beyond the cap reads "beyond the cap: main is red" on the Board', () => {
-  const b = boot({ tab: 'control' });
-  const bd = full();
-  Object.assign(bd.panels.board.data.building[0], { beyond: 'main is red' });
-  deliver(b, bd);
-  assert.ok(bcard(b, 5).textContent.includes('beyond the cap: main is red'), `the Board card: ${bcard(b, 5).textContent}`);
-  assert.ok(!bcard(b, 63).textContent.includes('beyond the cap'), `a card in its slot: ${bcard(b, 63).textContent}`);
 });
 
 // Same-file cards that are ready land in batches, on one test run: the owner reads a batch as one landing, its cards
@@ -255,23 +195,4 @@ test('a batch larger than a page lists all its cards, and batches of two repos s
     assert.ok(top[i].querySelector('.row-main').textContent.includes('One landing of 2 cards'), top[i].textContent);
     assert.equal(top[i].querySelectorAll('li.row').length, 2, `a repo's batch of 2 lists its own 2 cards: ${top[i].textContent}`);
   });
-});
-
-// The Board's Landed today reads a batch the same way: one landing that lists its cards, never cards that each
-// landed on their own; its count is still every card.
-test('the Board shows cards that landed in one batch as one landing in Landed today', () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  const landed = data.panels.board.data.landed;
-  const batch = ['c5-7', 'c9-9'];
-  landed.splice(1, 0, { ...landed[0], card: 'c9-9', issue: 9, title: 'Batch mate', url: `${P}/9`, batch });
-  landed[0].batch = batch;
-  deliver(w, data);
-  const col = panel(w, 'board').querySelector('.board-col[data-col="landed"]');
-  const top = Array.from(col.querySelectorAll('.board-cards > li')).filter((li) => !li.parentElement.closest('li'));
-  assert.equal(top.length, 2, 'one landing for the batch and one card for the one that closed on its own');
-  assert.ok(top[0].classList.contains('board-batch') && top[0].textContent.includes('One landing of 2 cards'), top[0].textContent);
-  assert.deepEqual(Array.from(top[0].querySelectorAll('.bcard'), (c) => Number(c.dataset.issue)), [7, 9], 'the batch lists its cards, in order');
-  assert.ok(top[1].classList.contains('bcard') && top[1].dataset.issue === '8', 'a card on its own is its own card');
-  assert.equal(col.querySelector('.board-head .panel-count').textContent, '3', 'the column counts every card');
 });

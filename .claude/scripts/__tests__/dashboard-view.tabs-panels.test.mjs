@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Control and Rules tabs as panels (issue 9): each tab's one part is drawn as more than one panel, each in the
-// frame every Overview panel has, in the order docs/board.md names them. Shared setup: dashboard-view.helpers.mjs.
+// The Overview and Rules tabs as panels (issue 9): the Board part and the Rules part are each drawn as more than one
+// panel, each in the frame every Overview panel has, in the order docs/board.md names them. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,23 +32,25 @@ const framed = (w) => order(w).map((id) => {
 
 // Bug: the Rules tab was one long column, Model prices under the rules with nothing to set it apart or fold it away.
 // Bug (#1867): the presets' four panels were drawn on the tab but not named in docs/board.md.
-test('Rules: the tab is nine panels in the order the docs give, Model prices its own, each with its own section', () => {
+// Redesign B: Rules holds each thing set once, Rules and Projects and Foremen first; what the rules produce and the
+// open issues are on Overview.
+const RULES_PART = ['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'rules-prices'];
+test('Rules: the tab is seven panels in the order the docs give, Model prices its own, each with its own section', () => {
   const w = boot({ tab: 'rules' });
   const d = full();
   d.panels.rules.data.prices = { builtIn: [{ model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2 }], overrides: {} };
   deliver(w, d);
   matchesDocs(framed(w), 'Rules');
-  assert.deepEqual(order(w), ['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects',
-    'rules-produce', 'rules-prices', 'rules-held', 'rules-issues']);
-  for (const id of order(w)) assert.equal(state(w, id), 'ready', `${id} is drawn from the Rules part`);
+  assert.deepEqual(order(w), ['rules', 'machine', ...RULES_PART.slice(1)]);
+  for (const id of order(w)) assert.equal(state(w, id), 'ready', `${id} is drawn`);
   // Each section is in its panel and in no other.
-  const home = { '.rules-row': 'rules', '.rules-produce': 'rules-produce', '.rules-prices': 'rules-prices', '.rules-held': 'rules-held', '.rules-issues': 'rules-issues' };
+  const home = { '.rules-row': 'rules', '.rules-prices': 'rules-prices', '.projects': 'machine' };
   for (const [sel, id] of Object.entries(home)) {
     assert.deepEqual(order(w).filter((x) => panel(w, x).querySelector(sel)), [id], `${sel} is in ${id} alone`);
   }
   assert.ok(act(panel(w, 'rules-prices'), 'price-add'), 'Model prices keeps its Add model');
-  // Each panel has its own line, for what an action in it did.
-  assert.deepEqual(order(w).filter((x) => panel(w, x).querySelector('.rules-note')), order(w));
+  // Each panel of the Rules part has its own line, for what an action in it did.
+  assert.deepEqual(order(w).filter((x) => panel(w, x).querySelector('.rules-note')), RULES_PART);
 });
 
 // Bug: the tab's one line was in the Rules panel alone: with Rules folded away, Save in Model prices said nothing the
@@ -59,7 +61,7 @@ test('Rules: what an action did shows in the panel it was done in, and no other'
   d.panels.rules.data.prices = { builtIn: [{ model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2 }], overrides: {} };
   deliver(w, d);
   // Each Rules panel whose line says something: [its id, the line].
-  const said = () => order(w).map((x) => [x, panel(w, x).querySelector('.rules-note').textContent]).filter(([, t]) => t);
+  const said = () => RULES_PART.map((x) => [x, panel(w, x).querySelector('.rules-note').textContent]).filter(([, t]) => t);
   act(panel(w, 'rules-prices'), 'price-add').click();
   act(panel(w, 'rules-prices'), 'price-add-save').click();
   assert.deepEqual(said(), [['rules-prices', 'Give the model ID, as sessions report it.']]);
@@ -71,8 +73,9 @@ test('Rules: what an action did shows in the panel it was done in, and no other'
 
 // Bug: the tab's one line, and its Undo, was in Board alone: with Board folded away, Pause in Loop said nothing the
 // owner could see, and its Undo was out of reach.
-test('Control: Pause\'s answer and Undo show in Loop, even when Board is used while it is out', async () => {
-  const c = boot({ tab: 'control' });
+const BOARD_PART = ['board-loop', 'board', 'board-push'];
+test('Overview: Pause\'s answer and Undo show in Pause and stop, even when Held and queued issues is used while it is out', async () => {
+  const c = boot();
   deliver(c, full());
   let answer;
   c.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }) };
@@ -83,23 +86,22 @@ test('Control: Pause\'s answer and Undo show in Loop, even when Board is used wh
   f.value = '2'; f.dispatchEvent(new c.Event('input'));
   answer(JSON.stringify(CONTROL));
   await settle();
-  const lines = order(c).filter((x) => x !== 'machine' && panel(c, x).querySelector('.board-note').textContent);
+  const lines = BOARD_PART.filter((x) => panel(c, x).querySelector('.board-note').textContent);
   assert.deepEqual(lines, ['board-loop']);
   assert.match(panel(c, 'board-loop').querySelector('.board-note').textContent, /^Done\..*Undo$/);
-  assert.ok(act(panel(c, 'board-loop').querySelector('.board-note'), 'undo'), 'its Undo is in Loop');
+  assert.ok(act(panel(c, 'board-loop').querySelector('.board-note'), 'undo'), 'its Undo is in Pause and stop');
 });
 
 // Bug: the Control tab's Board held the loop's controls, the push and the full suite, and the card columns in one panel.
-test('Control: the tab is the machine, Loop, Push landed and full test suite, and Board, in the order the docs give', () => {
-  const w = boot({ tab: 'control' });
+// Redesign B: they are three panels of Overview, among its report panels, in the order docs/board.md gives.
+test('Overview: the tab is its fourteen panels in the order the docs give, the Board part\'s controls each in its own panel', () => {
+  const w = boot();
   deliver(w, full());
-  matchesDocs(framed(w), 'Control');
-  assert.deepEqual(order(w), ['machine', 'board-loop', 'board-push', 'board']);
-  // Projects and Foremen has a Pause of its own for each project: where each of the Board part's controls is.
-  const where = (a) => order(w).filter((x) => x !== 'machine' && act(panel(w, x), a));
+  matchesDocs(framed(w), 'Overview');
+  const where = (a) => order(w).filter((x) => act(panel(w, x), a));
   assert.deepEqual(['pause', 'stop', 'push-landed', 'full-test'].map(where), [['board-loop'], ['board-loop'], ['board-push'], ['board-push']],
-    'Pause and Stop now in Loop; Push landed and Run full test suite in their own panel');
-  assert.deepEqual(order(w).filter((x) => panel(w, x).querySelector('.board-col')), ['board'], 'the cards in their columns in Board');
+    'Pause and Stop now in Pause and stop; Push landed and Run full test suite in Push and tests');
+  assert.deepEqual(order(w).filter((x) => panel(w, x).querySelector('.board-col')), ['board'], 'the cards in their columns in Held and queued issues');
 });
 
 // Bug: a part the live feed sends is drawn in every panel drawn from it, not in the part's own panel alone.

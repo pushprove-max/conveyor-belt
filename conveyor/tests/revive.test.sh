@@ -59,7 +59,7 @@ t_gonebuild() {
 # short does. The build is the same edit each time, so the change tested is the same. The stub reports only the file
 # it is given: a run that reports a file it was not given is a wide run, and its card is blocked for that.
 t_gonetest() {
-  local lp c1 out
+  local lp c1 out h
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
   echo 'grep -qx two a.txt || echo two >> a.txt' > "$STUB/build"
   echo b > "$R/b.test.sh"; git -C "$R" add b.test.sh || fail "main's test file b.test.sh could not be staged"
@@ -70,6 +70,7 @@ t_gonetest() {
   wait_fn > "$STUB/test-cmd"; cat >> "$STUB/test-cmd" <<'EOF'
 [ "$CONVEYOR_TEST_FILE" = a.test.sh ] || [ -e "$STUB/tested" ] || wait_poll grep -qsxF -- '-- ok a.test.sh' "$CONVEYOR_TEST_LOG/files"
 n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"; cp "${CONVEYOR_TEST_RERUN:-/dev/null}" "$STUB/rerun.$n"
+cp "${CONVEYOR_TEST_RERUN%.rerun}.keptat" "$STUB/keptat.$n" 2>/dev/null || :
 echo "$n $CONVEYOR_TEST_FILE" >> "$STUB/ran"
 [ "$CONVEYOR_TEST_FILE" = a.test.sh ] || [ -e "$STUB/tested" ] || { : > "$STUB/tested"; exec sleep 600; } # sleep: a test the machine stops
 echo "ok $CONVEYOR_TEST_FILE"
@@ -83,6 +84,7 @@ EOF
   [ "$(tr '\n' ' ' < "$STUB/ran")" = "1 a.test.sh 2 b.test.sh " ] || fail "the cut run did not run a.test.sh, then b.test.sh, each alone: $(cat "$STUB/ran")"
   c1=$(st 'select(.issue == 7 and .step == "picked") | .card')
   [ "$(st 'select(.issue == 7) | .of // .step' | tail -n 1)" = test ] || fail "the killed card is not left open mid-test: $(st 'select(.issue == 7)')"
+  h=$(git -C "$R" rev-parse HEAD)
   # loop: only a whole run takes the revived card from its kept work through its test run, given the passes, to landing
   out=$(loop run 2>&1) || fail "the next run exited non-zero: $out"
   grep -qF "card $c1 had an open record and its process was gone; it is blocked, its work kept, and issue #7 is given back" <<<"$out" \
@@ -91,6 +93,10 @@ EOF
     || fail "the new card did not start from the kept work: $(st 'select(.step == "worktree")')"
   [ "$(grep $'^pass\t' "$STUB/rerun.3" | tr '\t\n' ':|')" = "pass:a.test.sh|" ] \
     || fail "the new card's run was not told what the cut run had passed: $(cat "$STUB/rerun.3" 2>&1)"
+  # With the commit the cut run passed it on (gonewt(): testlist.sh keptadd()), for the line of a later reuse of the
+  # pass (testcache.sh reusedrec()). Bug it catches: the cut run never reached keptadd(), so that line left a.test.sh out.
+  [ "$(jq -c . "$STUB/keptat.3" 2>&1)" = "{\"a.test.sh\":[\"kept from the run at $h\"]}" ] \
+    || fail "the new card's run, keeping a.test.sh from the cut run at $h, does not have its commit: $(cat "$STUB/keptat.3" 2>&1)"
   [ "$(sed '1,2d' "$STUB/ran" | tr '\n' ' ')" = "3 b.test.sh " ] || fail "the new card's run did not run b.test.sh alone: $(cat "$STUB/ran")"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] \
     || fail "the new card did not land: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(st 'select(.issue == 7 and .step == "blocked") | .reason')"

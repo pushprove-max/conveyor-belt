@@ -22,6 +22,7 @@ test('a new Landed and Cost part or history with one more card keeps the other r
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', data);
   const landed = panel(w, 'landed'), cost = panel(w, 'cost');
+  for (const p of [landed, cost]) p.querySelector('.tool.collapse').click();  // each starts closed on Overview
   // A card's row found by its issue, as the page shows it now.
   const rowOf = (p, n) => Array.from(p.querySelectorAll('li.row')).find((li) => li.querySelector(':scope > .row-main > .issue').textContent === `#${n}`);
   const lrow = (n) => rowOf(landed, n), crow = (n) => rowOf(cost, n);

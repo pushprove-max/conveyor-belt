@@ -80,6 +80,8 @@ test('every shown text that says to press Restart the Board\'s feed has a visibl
   const data = full();
   data.panels.landed = { error: 'buildhost did not answer', data: null };
   deliver(w, data);
+  // Landed today, Cost and Lanes start closed on Overview: opened, their texts are shown.
+  for (const id of ['landed', 'cost', 'lanes']) panel(w, id).querySelector('.tool.collapse').click();
   data.panels.belt = { error: 'buildhost did not answer', data: null };
   Object.assign(data.panels.needs.data, { cards: null, cardsError: 'buildhost did not answer' });
   Object.assign(data.panels.cost.data, { cards: null, cardsError: 'buildhost did not answer' });

@@ -406,15 +406,43 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
 # its cases, as `<file><TAB><case>` for each case; with what the run's list (<worktree>.rerun) kept as passed, and a
 # file passed whole standing for its cases. A run whose command wrote no log is one file, the command (test.command).
 # cases: how many cases the run ran and kept (testrec()), null when its runner does not say.
+# kept: for the test line of a later reuse of this pass (testcache.sh reusedrec()), each file of units that
+# <worktree>.keptat names, with the runs that passed it there (keptadd()): never a file of <worktree>.rerun the card
+# did not select, nor a commit set later (tested() after docstested(), with no run).
 passlist() { # <worktree>
   local f cmd
   if [ -n "$(testlogs "$1")" ]; then f=$(testfails "$1.test" 0) || return 1
   else packget test.command cmd && f=$(jq -cn --arg c "$cmd" '{passed: [$c], passcases: [], okcases: []}') || return 1; fi
   { awk -F'\t' '$1 == "pass" {print $2} $1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null
     jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\(.)"), (.passed - [.passcases[].file])[]' <<<"$f"
-  } | jq -cRn --slurpfile x <(testrec "$1" 0 0) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
+  } | jq -cRn --slurpfile x <(testrec "$1" 0 0) --slurpfile k <(jq -c objects "$1.keptat" 2>/dev/null) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
     | {units: [$u[] | select((contains("\t") | not) or (split("\t")[0] | IN($w[]) | not))],
-       cases: (if $x.selected.cases == null and $x.selected.kept == null then null else ($x.selected.cases // 0) + ($x.selected.kept // 0) end)}' > "$1.passed"
+       cases: (if $x.selected.cases == null and $x.selected.kept == null then null else ($x.selected.cases // 0) + ($x.selected.kept // 0) end),
+       kept: ([$u[] | split("\t")[0]] as $uf | $k[0] // {} | with_entries(select(.key | IN($uf[]))))}' > "$1.passed"
+}
+# What each run of a card's tests passed, by the run that passed it, carried from run to run as the card's list
+# (<worktree>.rerun) is, for passlist()'s kept: <worktree>.keptat, {file: [why]}, a why `kept from the run at
+# <commit>`. Called after each run (tests(): the first run and the run again), so a file that passed in a first run
+# and is not run again, or in a run before the review that the Test step keeps (pretest()), keeps that run's commit.
+# Of each file the run ran (testrec()'s ran): ran whole, the run's HEAD when it passed or passed some cases (the list
+# keeps them: rerunlist()), else no entry; ran in part, its HEAD added to what the entry held, the cases it did not
+# run being kept from those runs: only when the run's list kept cases of it (`ok` lines) that the run did not select
+# (testrec()'s ranCases), as a runner logs `TESTRUN case` for each case it runs, of a file it ran whole too. Each file its list kept off from the cache (testrec()'s why,
+# cacheoff(): only the files the card selected) gets the run that passed it. tests() drops the file with the list
+# (testkeep()). A file that passed nothing (nopass()) is no pass. No HEAD, no list (rerunlist()): no run's entry.
+keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
+  local f
+  f=$(testfails "$1.test" "$2") && f=$(nopass "$1" "$f") || { rm -f "$1.keptat"; return 0; }
+  # The run's record goes to jq as a file: as an argument, a big project's passes Linux's 128 KiB limit of one.
+  jq -cn --slurpfile o <(jq -c objects "$1.keptat" 2>/dev/null) --slurpfile x <(testrec "$1" 0 0) --slurpfile f <(printf '%s' "$f") --arg h "$3" \
+    --rawfile ok <(awk -F'\t' '$1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null) '
+    $x[0] as $x | $f[0] as $f | ["kept from the run at \($h)"] as $at | [$ok | split("\n")[] | select(. != "") | split("\t")] as $ok
+    | reduce ($x.ran // [])[] as $r ($o[0] // {};
+        ($h != "" and (IN($f.passed[]?; $r) or any($f.okcases[]?; .file == $r))) as $p
+        | if $x.ranCases[$r] == null or ([$ok[] | select(.[0] == $r) | .[1]] - $x.ranCases[$r]) == [] then (if $p then .[$r] = $at else del(.[$r]) end)
+          elif $p then .[$r] = ((.[$r] // []) + $at | unique) else . end)
+    + ($x.why // {} | map_values(map(select(startswith("kept from the run at ")))) | with_entries(select(.value != [])))' > "$1.keptat.new" \
+    && mv -f "$1.keptat.new" "$1.keptat" || rm -f "$1.keptat.new" "$1.keptat"
 }
 # Whether the card of a worktree has a test line in the records: a run of its tests ended before (tests()).
 testedbefore() { # <worktree>
@@ -447,41 +475,53 @@ failsleft() { # <worktree>
 # Only a pack that sets test.changed (the command reads `changed` and `main` lines) is asked; with none, or when the command
 # fails or writes no list, every file is started; a list that names none of them starts none of those the list kept something of.
 # A file the list holds no line of is always started, so a file the command cannot select (an engine case file with no case) fails in its own run.
+# The command logs in a folder of its own; its lines go in <worktree>.testlog/runfiles and in rl (tests()'s), so the run again
+# (testagain()), which starts a new log folder and does not ask the command again, still has them. Bug: the run again
+# deleted that log, and the cases kept of a file the command left out were counted neither as run nor as kept.
+# shellcheck disable=SC2034 # rl is tests()'s (lib/testrun.sh), read by testagain()
 runfiles() { # <worktree>
   local cmd tc
+  rl=''
   grep -qE $'^(changed|main)\t' "$1.rerun" 2>/dev/null && [ -n "${TEST_FILES:-}" ] && packget test.changed tc && [ -n "$tc" ] \
     && packget test.command cmd && [ -n "$cmd" ] || return 0
-  rm -f "$1.runsel"; printf '%s\n' "$TEST_FILES" > "$1.runfiles" \
-    && (cd "$1" && CONVEYOR_TEST_LIST=$1.runsel CONVEYOR_TEST_RERUN=$1.rerun CONVEYOR_TEST_FILELIST=$1.runfiles CONVEYOR_TEST_CASES=${TEST_CASES:-} CONVEYOR_TEST_LOG=$1.testlog \
+  rm -rf "$1.runsel" "$1.runlog"; mkdir "$1.runlog" && printf '%s\n' "$TEST_FILES" > "$1.runfiles" \
+    && (cd "$1" && CONVEYOR_TEST_LIST=$1.runsel CONVEYOR_TEST_RERUN=$1.rerun CONVEYOR_TEST_FILELIST=$1.runfiles CONVEYOR_TEST_CASES=${TEST_CASES:-} CONVEYOR_TEST_LOG=$1.runlog \
       timeout 300 bash -c "$cmd" > "$1.runsel.out" 2>&1 < /dev/null 8>&-) \
     && [ -f "$1.runsel" ] && TEST_FILES=$(awk -F'\t' 'FILENAME == ARGV[1] { sel[$0] = 1; next }
       FILENAME == ARGV[2] { if ($1 == "pass" || $1 == "ok" || $1 == "off") p[$2] = 1; else if ($1 == "fail") f[$2] = 1; next }
       !(($0 in p) && !($0 in f) && !($0 in sel))' "$1.runsel" "$1.rerun" "$1.runfiles")
-  rm -f "$1.runsel" "$1.runsel.out" "$1.runfiles"; return 0
+  rl=$(find "$1.runlog" -maxdepth 1 -type f -exec cat {} + 2>/dev/null); [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
+  rm -rf "$1.runsel" "$1.runsel.out" "$1.runfiles" "$1.runlog"; return 0
 }
-# Of more test files linked to a card's change (fs, listcmd()) than the cap keeps (<max>: testcap()), those the
-# changed-tests command (test.command) selects a case of go first, in the order of its list, then the rest, in theirs
-# (#1723); SELN is how many it selected, for testcap()'s CAPFIRST. The command can narrow a linked file to none of its
+# Of the test files linked to a card's change (fs, listcmd()), those the changed-tests command (test.command) selects a
+# case of go first, in the order of its list, then the rest, in theirs (#1723); SELN is how many it selected, for
+# testcap()'s CAPFIRST. It is asked when the linked files fit under the cap (testcap()) too: bug, it was asked only
+# past the cap, so a change to one function's body (machinedown() of lib/machine.sh, its area 3 files) never ran the
+# case files outside them that the command's coverage map selects (serviceown.test.sh's servicereboot). The command can narrow a linked file to none of its
 # cases (.conveyor/test-changed.sh, by its coverage map), so a cap that kept the first linked files by name ran files
 # that ran no case, and left out the file of the cases it selected; and it lists first the files it ranks first (a hook
 # library's tests that run the most of its users, test-changed.sh hooklibtests()), so a cap keeps those.
-# The command is asked as runfiles() asks it, with the linked files as the list and no earlier run's list; only a pack
-# that sets test.changed is asked. With none, or when the command fails or writes no list, the order stays.
+# The command is asked as runfiles() asks it, with the linked files as the list and no earlier run's list, and with
+# CONVEYOR_TEST_NARROWED, a file it makes when its list is a narrowed choice (the cases its coverage map selects);
+# only a pack that sets test.changed is asked. With none, or when the command fails or writes no list, the order stays.
 # shellcheck disable=SC2034 # SELN and SELALL are read by listcmd() (lib/testrun.sh)
-selfirst() { # <worktree> <max>
+selfirst() { # <worktree>
   local cmd tc o=() l r=0 ks=() off
   SELN=0; SELALL=0
-  [ ${#fs[@]} -gt "$2" ] && packget test.changed tc && [ -n "$tc" ] && packget test.command cmd && [ -n "$cmd" ] || return 0
-  rm -f "$1.capsel"; printf '%s\n' "${fs[@]}" > "$1.capfiles" \
-    && (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_RERUN='' CONVEYOR_TEST_FILELIST=$1.capfiles CONVEYOR_TEST_CASES='' CONVEYOR_TEST_LOG='' \
+  [ ${#fs[@]} != 0 ] && packget test.changed tc && [ -n "$tc" ] && packget test.command cmd && [ -n "$cmd" ] || return 0
+  rm -f "$1.capsel" "$1.capnarrow"; printf '%s\n' "${fs[@]}" > "$1.capfiles" \
+    && (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NARROWED=$1.capnarrow CONVEYOR_TEST_RERUN='' CONVEYOR_TEST_FILELIST=$1.capfiles CONVEYOR_TEST_CASES='' CONVEYOR_TEST_LOG='' \
       timeout 300 bash -c "$cmd" > /dev/null 2>&1 < /dev/null 8>&-) && [ -f "$1.capsel" ] \
     && mapfile -t o < <(awk 'FILENAME == ARGV[1] { l[$0] = 1; f[++n] = $0; next } $0 != "" && !($0 in s) { s[$0] = 1; print (($0 in l) ? "s" : "x") "\t" $0 }
       END { for (i = 1; i <= n; i++) if (!(f[i] in s)) print "r\t" f[i] }' "$1.capfiles" "$1.capsel") \
     && [ "$(printf '%s\n' "${o[@]}" | grep -c $'^[sr]\t')" = ${#fs[@]} ] || o=()
-  rm -f "$1.capsel" "$1.capfiles"; [ ${#o[@]} != 0 ] || return 0
-  # SELALL: the command narrowed the list (it left out a linked file), so each file it selects runs, past the cap too, and
-  # with it each file it selects that is not linked (x) but is there (the case files of the cases its coverage map selects,
-  # .conveyor/test-changed.sh: bug, the cap left them out). A list that keeps every linked file narrowed nothing (a whole
+  [ ${#o[@]} = 0 ] || [ ! -e "$1.capnarrow" ] || r=1
+  rm -f "$1.capsel" "$1.capfiles" "$1.capnarrow"; [ ${#o[@]} != 0 ] || return 0
+  # SELALL: the command narrowed the list (it left out a linked file, or made capnarrow), so each file it selects runs,
+  # past the cap too, and with it each file it selects that is not linked (x) but is there (the case files of the cases
+  # its coverage map selects, .conveyor/test-changed.sh: bug, the cap left them out; and bug, with capnarrow unread, a
+  # change to only the body of flaky(), whose cases the map selects in all 6 linked files and in failfast.test.sh, ran 5
+  # of the 6 and not failfast.test.sh). A list that keeps every linked file with no capnarrow narrowed nothing (a whole
   # area): the cap keeps CARDLINKED of it, and a file it adds that is not linked does not run.
   # off: the test files only a link the last passes rule out gives the change (linkslive()). The command reads the links
   # file itself, so it lists them: none is added here (readersin() adds one whose last pass read a changed file).
@@ -670,19 +710,19 @@ nocaseask() { # <worktree> <testsel's output>
 # nocaseask() asks it (#1829): a line `<file>` for a file to run whole, or `<file><TAB><case>` for each case of it to
 # run. They are tests the command knows and the engine cannot (the tests that name a changed page). alsoin <worktree>
 # adds each to the list (fs) that is a test file there, that the list does not hold and that is no file of no case
-# (NOCASEOFF). ALSON: how many it added; ALSOCASES: the lines of each one all of whose lines name a case, which
+# (NOCASEOFF). ALSOFILES: the files it added; ALSOCASES: the lines of each one all of whose lines name a case, which
 # listcmd() adds to TEST_CASES, so the file runs those cases as a card's own changed cases run. One the list holds
 # already stays as it is listed. Bug: the engine took a file the command adds only into a list of more than 5 files
 # that the command narrowed (selfirst()), so a card that changed only a page ran none of the cases that read it.
 alsoin() { # <worktree>
   local f l
-  ALSON=0; ALSOCASES=''
+  ALSOFILES=(); ALSOCASES=''
   [ -n "${ALSOADD:-}" ] || return 0
   while IFS= read -r f; do
     [ -n "$f" ] && [ -f "$1/$f" ] || continue
     ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || continue
     [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
-    fs+=("$f"); ALSON=$((ALSON + 1))
+    fs+=("$f"); ALSOFILES+=("$f")
     l=$(awk -F'\t' -v f="$f" '$1 == f' <<<"$ALSOADD")
     grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$l" || ALSOCASES+=$l$'\n'
   done < <(cut -f1 <<<"$ALSOADD" | LC_ALL=C sort -u | testpaths)

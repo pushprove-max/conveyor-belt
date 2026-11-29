@@ -41,7 +41,7 @@ function reading(w, id) {
   };
 }
 const place = (w, id) => [w.scrollY, body(w, id).scrollTop];
-// Each finished bar's place and length, and where each bar's time sits (on its bar or in its lane), in a panel.
+// Each finished bar's place and length, and where each bar's time sits (its row's time column), in a panel.
 const bars = (p) => Array.from(p.querySelectorAll('.tl-item')).map((li) => {
   const bar = li.querySelector('.tl-bar'), dur = li.querySelector('.tl-dur');
   return [li.dataset.state === 'now' ? 'now' : `${bar.style.left} ${bar.style.width}`, dur.parentNode.className];
@@ -50,7 +50,7 @@ const bars = (p) => Array.from(p.querySelectorAll('.tl-item')).map((li) => {
 test('a tick moves no finished bar, and a running bar that grows past a quarter of the axis leaves its time where it was', () => {
   const w = boot();
   const data = full();
-  // Its tests have run 300 s of a 1300 s card: under a quarter of the axis at the draw, its time beside it in the lane.
+  // Its tests have run 300 s of a 1300 s card: under a quarter of the axis at the draw, its time in its row's column.
   const p0 = T0 - 1300000, ago = (s) => iso(p0 + s * 1000);
   data.panels.belt.data.cards[0].track = trackOf('++++>.', 'tests', { since: ago(1000), records: [
     { name: 'picked', state: 'done', sec: null, at: ago(0) }, { name: 'building', state: 'done', sec: 600, at: ago(600) },
@@ -59,7 +59,7 @@ test('a tick moves no finished bar, and a running bar that grows past a quarter 
   const p = panel(w, 'belt'), row = p.querySelector('li[data-key="sample:c3-63"]');
   openEvery(w, row.querySelector('details.track-detail'));
   const now =row.querySelector('.tl-item[data-state="now"]');
-  assert.equal(now.querySelector('.tl-dur').parentNode.className, 'tl-lane');
+  assert.equal(now.querySelector('.tl-dur').parentNode, now, 'the time is in its own column, never on the bar');
   const before = bars(p);
   const seen = new w.MutationObserver(() => {});
   seen.observe(p, { childList: true, subtree: true });

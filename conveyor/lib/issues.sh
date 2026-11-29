@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which gh_write() asks of each issue it files
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
 # neither: retry names one that holds a card of the issue it is asked for, and doctor names each.
 strays() {
-  local s
-  for s in "$MAIN/conveyor/state" /conveyor/state; do
+  local s; for s in "$MAIN/conveyor/state" /conveyor/state; do
     [ -s "$s/cards.jsonl" ] && [ "$(realpath -m -- "$s")" != "$(realpath -m -- "$ST")" ] && printf '%s\n' "$s"
   done
   return 0
@@ -15,8 +15,7 @@ strays() {
 # its issue was closed while it was blocked, or that the owner shut (shut()), counts as blocked. Nothing changes when the issue
 # has no card, or a card of it is still open (in flight, or stopped mid-card), has landed (or was pushed) or has closed it,
 # or a blocked card's process is still alive. The records are
-# rewritten in place, never replaced: the lock is held on the file itself, and a writer waiting for it must find
-# the same file when its turn comes.
+# rewritten in place, never replaced: the lock is held on the file itself, and a writer waiting for it must find the same file when its turn comes.
 # A main-red fix card (issue 0, mainred.sh redpick()) is given back by its card id: its lines move out the same way, and the loop
 # picks its main commit's entry again, a new card built from nothing. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
 # lib/testaction.sh): the loop picks its action again, a new card that starts from its kept work (resumeplan()). So is a land-branch card of issue 0 (branchback(), lib/lane.sh). A card of no issue with no lines that its entry of TACARDS still names was given back already (by retry, or by testpick()'s own retry): it is refused, and the refusal says so and how to hold or shut it (#1863), but with fresh its kept work (and that of the cards given back before it) moves out as below, so its next card builds from nothing, or, of a land-branch card, from its branch's tip (branchback() reads the card's lines in the retried file, and is told the card was given back, so it adds no entry: a shut that took the entry off meanwhile stays done); a held one stays held. Named by its entry's id after a later pick gave the entry a new card, the retry is of that card. The ended list's lines (endedrecs(), lib/records.sh) count as the card's: an archived card that landed is refused, and one shut is given back, its lines moving from the list (moveout()).
@@ -41,6 +40,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     what="card $1"; k='.card == $n'; a=(--arg n "$1"); l=$(stdb ask card "$1" && endedrecs | jq -c "${a[@]}" "select($k)") || return 1
     [ -z "$l" ] || jq -se 'any(.step == "picked" and (.mainRed or .testFile or .noIssue or (.issue == 0 and (.branch | type) == "string")))' <<<"$l" >/dev/null \
       || { echo "conveyor: card $1 is no main-red fix card, no land-branch card and no card with no GitHub issue: retry takes a card's issue number; nothing changed" >&2; return 1; }
+    c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
   fi
   # A card with a pushed line has landed, whatever line follows it and whatever their times: its commit is on main.
   ends=$(jq -rs "${a[@]}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "map(select($k))"' | group_by(.card)
@@ -86,7 +86,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # The blocked line carries when the owner gave the card back (retriedAt): the wait ends there, not at the next pick. A card whose kept patch branchback() made from its branch (BACKKEPT) is marked branchPatch (branchmark(), lib/lane.sh).
   MOVETAG='(if $bk != "" and .step == "blocked" then (if (.kept // "") == "" then .kept = $bk else . end) | .branchPatch = true else . end) | if .step == "blocked" and .retriedAt == null then . + {retriedAt: $at} + (if $why == "" then {} else {retriedWhy: $why} end) + (if $by == "" then {} else {retriedBy: $by} end) else . end' \
     moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYBY:-}" --arg bk "$BACKKEPT" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
-  echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"
+  echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"; [ "$k" = '.issue == $n' ] || partback "$n" # the parts blocked waiting on this card wait on it again (lib/partwait.sh)
   [ -z "${2:-}" ] || { [ ! -d "$d" ] || freshattempt "$([ "$k" = '.issue == $n' ] && echo "$n" || attemptkey "$(jq -rs 'map(.issue | numbers) | first // 0' <<<"$l")" "$n")" "$d" "$ends" || :; echo "conveyor: its next card $([ -n "$BACKKEPT" ] && echo "starts from its branch's tip" || echo 'builds from nothing'); $([ -d "$d" ] && echo "its kept work is in $d" || echo "it had no kept work")"; return 0; } # freshattempt(): the line of the attempts record of the issue, or of the key its card's lines give (attemptkey(), lib/attempts.sh)
   [ "$k" = '.issue == $n' ] || return 0
   p=$(prior "$n"); ends=$(jq -r 'select(.kept != "") | "\(.kept)/\(.card).patch"' <<<"$p")
@@ -124,8 +124,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
 # (among the issue numbers given), for whatever reason, is done waiting on the owner. It ends with a closed line whose
 # reason is SHUT, as a card that found its issue already fixed ends closed, so it leaves the blocked and waiting lists
 # and pick does not take the issue again from an open list asked before it closed. Its kept work stays where it is:
-# Once the issue is opened again, a turn of the loop gives it back as `retry` does (reopened()), the new card starting
-# from that work.
+# Once the issue is opened again, a turn of the loop gives it back as `retry` does (reopened()), the new card starting from that work.
 # A main-red fix card (issue 0, mainred.sh redpick()), which has no issue to close, is shut by its card id: its main commit then
 # starts no card again, and `retry <card id>` gives it back. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
 # lib/testaction.sh): its action then starts no card again until `retry <card id>`. So is a land-branch card of issue 0 (landbranch(), a
@@ -176,15 +175,15 @@ reopened() { # <open issues, a json list>
     | group_by(.card) | max_by(.[0].time) | select(any(.step == "closed" and .reason == $shut)) | .[0].issue' < <(endedrecs; echo; turncards) 2>/dev/null)
 }
 # At a turn of the loop, outside the lock: an issue of the open list given whose newest card stopped for the owner's
-# yes (to a visible change, YES, or to a lint policy change, LINTYES) is given back with `retry` (under the lock) once its body, as the list has it, holds more approval lines than
+# yes (to a visible change, YES, or to a lint policy change, LINTYES) is given back with `retry` (under the lock) once its body, as the list has it (relbody(), lib/pick.sh: a released outside issue's counts only the owner's lines), holds more approval lines than
 # the body that card's review read (the .body file it kept: keptway()): a line added after the stop. The next card then takes up the kept patch as `retry` would have it. A card that kept no body is left for `retry`. A card an engine before #349 stopped for a budget of its own for its test file (OLDOWN: that stop is gone) is given back with no approval line, its patch kept or not, whenever it was blocked: a project upgrades after #349 lands. Once only: an issue that approved() gave back so before (a retried blocked line with OLDOWNWHY as its retriedWhy) already waits for the yes, given back as above once its body holds a new approval line, as this engine writes no such stop and a visible change worded as one must not be built again at each turn. An old block that an older engine's retry moved to the retried file (the stop an approval with a condition followed) has no such mark and does not count. OLDOWN: a reason such an engine wrote: `<the yes form, or "the build changed nothing and proposes ">a budget of its own for the test file <file>: <CPU s> CPU s: `, `<owner>'s yes to a budget of its own for <file>, <CPU s> CPU s, gives a condition, ` or `the owner's yes to a budget of its own for <file> could not be saved in the pack: `.
 OLDOWN='def oldown($yes): . as $r | any(($yes, "the build changed nothing and proposes ") + "a budget of its own for the test file "; . as $p | $r | startswith($p) and (.[($p | length):] | test("^\\S+: [0-9.]+ CPU s: "))) or test("^.+'"'"'s yes to a budget of its own for \\S+, [0-9.]+ CPU s, gives a condition, ") or test("^the owner'"'"'s yes to a budget of its own for \\S+ could not be saved in the pack: "); '
 OLDOWNWHY='retried: a budget of its own for a test file no longer needs the owner'"'"'s yes'
 approved() { # <open issues, a json list>
-  local n c k o r w; [ -n "${YES:-}" ] || return 0
+  local n c k o r w i; [ -n "${YES:-}" ] || return 0
   while read -r n c k o; do
     w=''; if [ "$o" = old ]; then r=$(stdb ask issue retried "$n" 2>/dev/null) && ! jq -se --arg why "$OLDOWNWHY" 'any(.[]; .step == "blocked" and .retriedWhy == $why)' <<<"$r" >/dev/null 2>&1 && w=$OLDOWNWHY; fi
-    [ -n "$w" ] || { [ "$k" != - ] && jq -en --slurpfile open <(printf '%s' "$1") --argjson n "$n" --slurpfile was "$ST/$k/$c.body" "$SEE"' ($open[0] | map(select(.number == $n)) | first) as $now | $now != null and ($was[0] | type) == "object" and ($now | approvals) > ($was[0] | approvals)' >/dev/null 2>&1; } || continue
+    [ -n "$w" ] || { [ "$k" != - ] && i=$(jq -ce --argjson n "$n" 'map(select(.number == $n)) | first' <<<"$1") && i=$(relbody "$n" "$i") && jq -en --slurpfile now <(printf '%s' "$i") --slurpfile was "$ST/$k/$c.body" "$SEE"' ($was[0] | type) == "object" and ($now[0] | approvals) > ($was[0] | approvals)' >/dev/null 2>&1; } || continue
     { RETRYWHY=$w locked retry "$n"; stdbkeeps; } || true
   done < <(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --slurpfile open <(printf '%s' "$1") "$OLDOWN"'$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
     | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and .step != "closed"))
@@ -309,7 +308,8 @@ carried() { # <issue> <worktree> [<card>]
     | while IFS= read -r k; do cat "$k" 2>/dev/null; done)
   if jq -es --argjson n "$1" 'any(.issue == $n)' <<<"$old" >/dev/null 2>&1; then
     g=$(withdrawn "$1") || { g=''; miss=$'\n## The withdrawn follow-ups of this issue could not be read from GitHub\nThe list here may be short. Look for them yourself before you change anything: the closed issues labelled '"$FOLLOWUP"$' whose body starts "Follow-up to #'"$1"$' (", each with a `Finding:` line.\n'; }
-    w=$(printf '%s\n%s\n' "$w" "$g" | awk 'NF && !seen[$1]++')
+    # A follow-up holds one or more findings: each line of the files is kept; GitHub's only for a follow-up the files do not name.
+    w=$(printf '%s\n\001\n%s\n' "$w" "$g" | awk '$0 == "\001" { gh = 1; next } NF && !(gh && ($1 in file)) && !seen[$0]++ { if (!gh) file[$1] = 1; print }')
   fi
   [ -n "$f$w$miss" ] || return 0
   all=$(printf '# Findings carried over from the blocked cards of this issue\nThe change for this issue must not have these problems. Nothing else holds them now: fix each one, or leave it fixed.\n'
@@ -334,7 +334,7 @@ healsbrief() { # <issue>
       + (map("- \(.finding) (list entry \(.id)\(if .dropped then ", expired" else "" end))") | join("\n"))' 2>/dev/null || :
 }
 
-# The follow-ups withdrawn for an issue, as GitHub holds them, one line each: `#<follow-up> <its finding>`. Such a
+# The follow-ups withdrawn for an issue, as GitHub holds them, one line a finding: `#<follow-up> <its finding>`. Such a
 # follow-up is closed, labelled conveyor-followup, its body starts "Follow-up to #<issue> (" (followups() wrote it)
 # and no card of its own landed it or closed it as already fixed (a card shut() closed fixed nothing): nothing fixed its finding, however it was closed
 # (a withdrawn follow-up once closed as "completed"). Exit 1 when GitHub or the card records do not answer.
@@ -344,7 +344,7 @@ withdrawn() { # <issue>
   cards=$(stdb ask lines cards 2>/dev/null) || return 1
   jq -r --argjson n "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --slurpfile cards <(printf '%s\n' "$cards") '($cards | map(select((.step == "landed" or .step == "closed" and (.reason | IN($shut, $own, $eng) | not))) | .issue)) as $done
     | sort_by(.number)[] | select((.body // "" | startswith("Follow-up to #\($n) (")) and (.number | IN($done[]) | not))
-    | "#\(.number) \((.body | capture("(^|\n)Finding: (?<f>[^\n]*[^[:space:]])").f) // .title)"' <<<"$out" 2>/dev/null
+    | . as $i | [.body // "" | scan("(?:^|\n)Finding: ([^\n]*[^[:space:]])")[0]] | (if . == [] then [$i.title] else . end)[] | "#\($i.number) \(.)"' <<<"$out" 2>/dev/null
 }
 
 # Test files: the one place that says which paths are the project's tests. A path one of the pack's tests.patterns
@@ -511,21 +511,21 @@ UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if 
 # Every GitHub write the engine and the Board make (`gh-write`) goes through here (plan section 8, P5): a test fails on
 # a gh write anywhere else. The state and cards folders are written as <state> and <cards>, and kept work as
 # <state>/kept, never as absolute paths. The text (every argument, and every file gh would read: --body-file, -F,
-# --input, release's --notes-file, or api's -F/--field <key>=@<file>, in each of their forms: -F <x>, -F<x>, -F=<x>, -wF <x>, --field=<x>,
-# --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes decoded) is checked by
-# privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a file that cannot be read
-# posts nothing. The terms file is optional: with no host file, or one that names none, the check runs with no word
-# list. With the pack's
-# privacy.mode public, a hit, or a terms file named and not readable (or a host file that does not read, which may
-# name one), posts nothing: the text is kept in <state>/privacy/, the
-# reason goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a
-# caller's redirection does not hide), and the text is posted.
-# The argument after one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a
-# flag. GHVALUE holds the options that take a value in every gh write command; ghvalue adds those whose name
-# is a switch in another command (pr review's --comment, -c, -a; pr merge's -m). A switch named as a value option would
-# hide a real -F after it from the check, so an option goes in only for the commands where gh says it takes a value.
-# A group of short options is read as gh reads it: letter by letter, the first F or value option takes the rest of
-# the group (an = first is dropped), or the next argument when the group ends with it (-cb <text>, -wF <file>).
+# --input, release's --notes-file, or api's -F/--field <key>=@<file>, in each of their forms: -F <x>, -F<x>, -F=<x>, -wF
+# <x>, --field=<x>, --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes
+# decoded) is checked by privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a
+# file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
+# check runs with no word list. With the pack's privacy.mode public, a hit, or a terms file named and not readable (or a
+# host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
+# goes to stderr, and it returns 3. With private, a hit is a warning on the engine's own stderr (LOGFD, which a caller's
+# redirection does not hide), and the text is posted. Before that check, an `issue create` whose last --body, -b or
+# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1. The argument after
+# one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
+# options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
+# review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
+# check, so an option goes in only for the commands where gh says it takes a value. A group of short options is read as
+# gh reads it: letter by letter, the first F or value option takes the rest of the group (an = first is dropped), or the
+# next argument when the group ends with it (-cb <text>, -wF <file>).
 GHVALUE='--body --title --label --reason --assignee --milestone --project --repo --template --base --head
   --reviewer --add-label --remove-label --add-assignee --remove-assignee --add-project --remove-project --add-reviewer
   --remove-reviewer --method --raw-field --header --jq --subject --duplicate-of -b -t -l -R -T -B -H -X -q'
@@ -568,7 +568,7 @@ termsfile() {
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
-  local a st d h mode terms hits rc pre src v fld i c w want='' n=0 args=() val cmd ended='' GHGATEFD=''
+  local a st d h mode terms hits rc pre src v fld i c w want='' n=0 args=() val cmd ended='' GHGATEFD='' body=''
   val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
   st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
   mkdir -p "$d" && : > "$h" && packget privacy.mode mode || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
@@ -578,20 +578,20 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
       src) src=$a ;;
       F) v=$a ;;
       field) v=$a fld=1 ;;
-      text) ;; # literal text, though it starts with -F or --body-file=
+      text|body) [ "$w" = text ] || body=$a ;; # literal text, though it starts with -F or --body-file= (body: --body's)
       *) if [ "$a" = -- ]; then ended=text # as gh reads it: every argument after -- is literal text, not an option
          elif [[ $a == --body-file || $a == --input || $a == --notes-file ]]; then want=src
          elif [ "$a" = --field ]; then want=field
          elif [[ $a == --body-file=* || $a == --input=* || $a == --notes-file=* ]]; then pre=${a%%=*}=; src=${a#*=}
          elif [[ $a == --field=* ]]; then pre=--field=; v=${a#--field=} fld=1
-         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text
+         elif [[ $a == --* ]]; then [[ $val != *" $a "* ]] || want=text; [ "$a" != --body ] || want=body; [[ $a != --body=* ]] || body=${a#--body=}
          elif [[ $a =~ ^-[[:alpha:]] ]]; then
            for ((i = 1; i < ${#a}; i++)); do
              c=${a:i:1}; [[ $c == [[:alpha:]] ]] || break
              if [ "$c" = F ]; then
                pre=${a:0:i+1}; v=${a:i+1}; [[ $v != =* ]] || { pre+='='; v=${v#=}; }
                [ "$pre" != "$a" ] || want=F; break
-             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; break; fi
+             elif [[ $val == *" -$c "* ]]; then [ $((i + 1)) != ${#a} ] || want=text; [ "$c" != b ] || if [ -n "$want" ]; then want=body; else body=${a:i+1}; body=${body#=}; fi; break; fi
            done
          fi ;;
     esac
@@ -602,11 +602,11 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
     if [ -n "$src" ]; then
       if [ "$src" = - ]; then a=$(cat; echo .); else a=$(cat -- "$src" && echo .); fi \
         || { echo "conveyor: privacy: $src cannot be read; nothing posted" >&2; rm -f "$h".body.*; return 3; }
-      a=${a%.}; a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}
+      a=${a%.}; body=$a; a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}
       printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
     else a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}; args+=("$a"); fi
     printf '%s\n' "$a" >> "$h"
-  done
+  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && ! issueform "$body" >&2; then rm -f "$h" "$h".body.*; return 1; fi
   # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and
   # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \

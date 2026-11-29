@@ -9,7 +9,7 @@
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the notes are on
 // main and the suite passed on main's head (a full test run that passed there counts), and for a version released
 // already; and the changes since the tag, closed until opened. Each button acts on a
-// second click. Draft notes, Run suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
+// second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
 // <version>`: release-prep alone, which, when main has no notes, writes a notes draft and starts a card that adds it
 // to main (step 1 shows that card under way, and the suite runs by itself once the card's commit is on the branch the
 // suite tests, after its push, and with Land as pr and Merge PR button or idle, its pull request's merge, and no other
@@ -18,7 +18,7 @@
 // of that version passed on main's head (step 2 and the confirm say "Uses the suite that passed"), else release-prep first
 // ("Runs the suite first"); then release makes the tag and the GitHub release. Beside release-prep's red result on main's
 // head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Each button that starts the
-// suite (Run suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
+// suite (Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
 // its second click and before it sends, whether the suite runs its test files one by one or in parallel, and sends the
 // choice, `--serial` or `--parallel`, then, last, `--machine local` when the control record's suiteMachine (the record's
 // part of that name) names a devbox or an ssh box and the owner chose This machine in the question "On which machine?"
@@ -227,8 +227,8 @@
   }
   // The chip of a release's state (st: the flags stateOf() reads, passed before main moved): its text and its tone.
   function chipOf(st, run, cur, notes, green) {
-    const { going, mapping, suite, passed, failed, notStarted, moved, released, waiting } = st;
-    if (mapping) return run.state === 'failed' ? ['Suite failed', 'bad'] : ['Suite passed', 'info'];
+    const { going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting } = st;
+    if (mapping) return mapFailed ?['Suite failed', 'bad'] : ['Suite passed', 'info'];
     if (suite) return ['Suite running', 'info'];
     if (going) return ['Drafting notes', 'info'];
     if (failed) return ['Suite failed', 'bad'];
@@ -254,8 +254,11 @@
     // makes the coverage map (coverage: "running", relcov() in lib/relcov.sh) is open too.
     const going = !!(run && (run.ended === null || run.coverage === 'running'));
     // mapping: the open run's suite ended (its state passed or failed) and its coverage map is under way: the panel
-    // shows the suite's result, not a suite that runs.
-    const mapping = going && run.coverage === 'running' && (run.state === 'passed' || run.state === 'failed');
+    // shows the suite's result, not a suite that runs. The result is the record's suiteResult (relsuite() in
+    // release-prep.sh), as the run's state is refused when its status could not be posted; a record without it, its state.
+    const said = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed') ? run.suiteResult : run && run.state;
+    const mapping = going && run.coverage === 'running' && (said === 'passed' || said === 'failed');
+    const mapFailed = mapping && said === 'failed';
     const suite = going && !mapping && !(run.step === 'release-prep' && !(typeof run.sha === 'string' && run.sha)
       && !(run.machine && typeof run.machine === 'object'));
     const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha
@@ -281,11 +284,11 @@
     const stopOf = run && run.ended !== null && run.state === 'waiting' && run.notes && typeof run.notes.card === 'string'
       && run.restarted == null ? String(run.version) : '';
     const stoppable = !!stopOf;
-    const chip = chipOf({ going, mapping, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
+    const chip = chipOf({ going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
     // Release reuses a passed release-prep of v on main's head, main not moved since (release-run); else it runs the
     // suite first.
     const reuse = passed && !moved && cur.step === 'release-prep' && cur.state === 'passed';
-    return { cur, going, mapping, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, waiting, stoppable, stopOf, notesClosed, chip };
+    return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, waiting, stoppable, stopOf, notesClosed, chip };
   }
 
   // One numbered step: its mark (done, failed, in progress or to do), its name and its one line, then what else.
@@ -490,7 +493,7 @@
     // 2. The whole suite on main's head.
     let s2;
     if (s.going) {
-      const line = h('span', null, s.mapping ? `${run.state === 'failed' ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
+      const line = h('span', null, s.mapping ? `${s.mapFailed ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
         : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `release-prep of ${run.version} drafts the notes · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
       const stop = h('button', 'btn', 'Stop');
@@ -515,7 +518,7 @@
         stopBox.append(sl);
       }
       // While the map is made, the suite's counts are its result (no progress bar).
-      s2 = step(h, 'Full suite', s.mapping && run.state === 'failed' ? 'failed' : s.mapping || s.suite ? 'now' : 'todo', line, ...lines, modeLine(h, run, !s.mapping),
+      s2 = step(h, 'Full suite', s.mapFailed ? 'failed' : s.mapping || s.suite ? 'now' : 'todo', line, ...lines, modeLine(h, run, !s.mapping),
         ...(s.mapping ? counts(h, run, false) : rerunLines(h, ctx, run)), moved, stopBox);
     } else if (s.notStarted) {
       // A run that did not start: its failed step's chip says why, with one fix line, and the two ways on.
@@ -607,7 +610,7 @@
     const [label, ask, title, what] = s.moved ? ['Run again on the new main', 'Click again to run the suite on the new main',
       'Run the whole suite on main\'s head. It releases nothing.', 'The suite runs again on the new main.']
       : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of docs/releases/${v}.md and starts a card that adds it to main. The suite runs when the card's commit is on the branch the suite tests and no other card is open. A draft that breaks the notes style stops for you to edit.`, 'The notes draft is being written.']
-      : [s.passed || s.notStarted ? 'Run suite again' : 'Run suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
+      : [s.passed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
     const btn = h('button', 'btn', label);
     btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
     btn.disabled = s.going || !VERSION.test(v);
@@ -674,8 +677,12 @@
   window.DASH_APP.panel({
     id: 'release',
     title: 'Release',
+    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite pass on the newest commit of main.']],  // app.js, panel()
     size: 'small',
     tab: 'overview',
+    order: 12,
+    closed: true,
+    projects: 'each',  // a row for each project that releases with Conveyor, whatever Show picks
     rows: 'all',
     isEmpty: (d) => !releasing(d).length,
     empty(el, ctx) { el.append(ctx.state('empty', 'No project releases with Conveyor.')); },

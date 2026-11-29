@@ -10,7 +10,9 @@
 # (TADEBUG) names. Its report is <id>.txt; <id>.diff is its worktree's diff against commit, kept before the worktree
 # is removed (tadebugkeep(), from tarun()); a diff that cannot be kept fails the debugger, and its worktree is left.
 # A debugger past TADEBUGMAX, a path that is no test file of main, a case the file does not define at that commit by its
-# whole name, or a file whose cases cannot be read (casenames(), lib/speedproof.sh), or a debugger that names no CLI a writable session runs on (claude or codex: the
+# whole name (of a case a template builds, one of the names its loops build: casetemplates(); a name that fits a
+# template whose loops do not write its values is refused, naming the template's line), or a file whose
+# cases cannot be read (casenames(), lib/speedproof.sh), or a debugger that names no CLI a writable session runs on (claude or codex: the
 # OpenCode agent of a test action reads only, ocrun()), an effort that CLI does not take (EFFORTS) or a CLI this host
 # does not have (seatready()) is refused (exit 2) before any record is written: nothing starts. Sourced by
 # commands/testaction.sh, whose queue (tastart()) starts a debugger.
@@ -23,7 +25,7 @@ Fault: test or engine.
 Runs: before: <n> of <m> failed; after: <n> of 10 passed.
 Fix: your change, as a diff."
 tadebug() { # <test file> <case> <cli>:<model>:<effort>...
-  local f=${1:-} c=${2:-} sha b g x s cli model effort out id round='' rs=() ids=() rc=0
+  local f=${1:-} c=${2:-} sha b g p x s cli model effort out id round='' rs=() ids=() rc=0
   [ $# -ge 3 ] || { echo "usage: conveyor.sh testaction debug <test file> <case> <cli>:<model>:<effort> [...], 1 to $TADEBUGMAX debuggers" >&2; return 2; }
   shift 2
   [ $# -le "$TADEBUGMAX" ] || { echo "conveyor: a debug run has 1 to $TADEBUGMAX debuggers, not $#; no session started" >&2; return 2; }
@@ -36,10 +38,17 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   # new folder): the name a runner takes, t_x() as x, test('x') or a Python def test_x as x. A part of a name is no
   # case: the runner would run none (casesgone() takes one as held). A tab or a line break would break the run list's line.
   [[ -n $c && $c != *[$'\t\n\r']* ]] && b=$(mktemp -d) \
-    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}"); x=$?; rm -rf "$b"; [ "$x" = 0 ]; } \
+    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}") && p=$(casetemplates "$b" "${f##*/}"); x=$?; rm -rf "$b"; [ "$x" = 0 ]; } \
     || { echo "conveyor: the cases of $f on $BRANCH cannot be read; no session started" >&2; return 2; }
-  sed -E -e 's/^t_//' -e 's/^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z0-9_]+).*/\2/' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\\1/" -e 's/^`(.*)`$/\1/' <<<"$g" | grep -qxF -- "$c" \
-    || { echo "conveyor: $f has no case \"$c\" on $BRANCH; no session started" >&2; return 2; }
+  # A name a template builds (test(`x (${n})`)) is a case when it is one of the names its loops build. One that fits a
+  # template whose names cannot be read (a value its loops do not write: casetemplates()) is refused with that line.
+  if ! grep -qxF -- "$c" <<<"$(sed -E -e 's/^t_//' -e 's/^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z0-9_]+).*/\2/' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\\1/" -e 's/^`(.*)`$/\1/' <<<"$g")" \
+    && ! jq -Rne --arg c "$c" 'any(inputs | capture("^=\t(?<n>.*)$"); .n == $c)' <<<"$p" > /dev/null; then
+    x=$(jq -Rnr --arg c "$c" 'first(inputs | capture("^\\?\t(?<l>[0-9]+)\t(?<r>.*)$") | select(.r as $r | $c | test("^(?:" + $r + ")$")) | .l) // empty' <<<"$p") \
+      || { echo "conveyor: the case templates of $f on $BRANCH cannot be read; no session started" >&2; return 2; }
+    [ -z "$x" ] || { echo "conveyor: \"$c\" fits the case template at $f:$x, whose names cannot be read from its loops; no session started" >&2; return 2; }
+    echo "conveyor: $f has no case \"$c\" on $BRANCH; no session started" >&2; return 2
+  fi
   for s; do
     [[ $s =~ ^([a-z]+):([^[:space:]]+):([a-z]+)$ ]] || { echo "conveyor: \"$s\" is no debugger: give each as <cli>:<model>:<effort>; no session started" >&2; return 2; }
     cli=${BASH_REMATCH[1]} model=${BASH_REMATCH[2]} effort=${BASH_REMATCH[3]}
@@ -61,6 +70,49 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   done
   for id in "${ids[@]}"; do taask "$id" || rc=1; done
   return "$rc"
+}
+# The names of the cases a template builds in a JavaScript test file (test(`waits (${name})`, ...)), which casestarts()
+# (lib/speedproof.sh) leaves out, as no line holds such a name whole: one a line, plain (tadebug()), as =<tab><name>.
+# Each ${v} is a value the loops round the test give v, for (const v of [...]) or for (const [a, v] of [[...], ...]):
+# its loop heads are the nearest for lines further out, with no other code between at their indent but the ] that ends
+# a head's array. A value is one string or number of the array, written in the head; a regular expression in it (/it's/)
+# is read as one value, not as text. A template with any other ${...} (a value from a const, Object.entries(), A.name),
+# whose names cannot be read, is ?<tab><its line><tab><pattern> of jq: the name's text, with the values that can be
+# read, and .* for each other ${...}; tadebug() refuses a name that fits it, naming that line, as no name it builds is
+# known. None for another language.
+casetemplates() { # <worktree> <test file>
+  jq -Rsr --arg f "$2" "$TESTEDIT_TABLE$HOLLOW_JQ"'row($f) as $t | select($t != null and ($t.sh | not) and $t.close != null)
+  | split("\n") as $ls
+  | def head($i; $w): first(range($i - 1; -1; -1) as $k | $ls[$k] | select(test("^\\s*(//.*)?$") | not)
+      | select(ind < $w) | if test("^\\s*for\\s*\\(") then $k elif test("^\\s*\\]") then empty else -1 end) // -1;
+    def heads($i; $w): head($i; $w) as $k | if $k < 0 then empty else $k, heads($k; $ls[$k] | ind) end;
+    def lit: if test("^([\\x27\"`]).*\\1$") and (test("^`.*\\$\\{") | not) then .[1:-1]
+      elif test("^-?[0-9]+(\\.[0-9]+)?$") then . else null end;
+    def rows($k): first(range($k; $ls | length) as $m | select($ls[$m] | test("\\)\\s*\\{\\s*$")) | $m) as $m
+      | $ls[$k:$m + 1] | join(" ")
+      | capture("^\\s*for\\s*\\(\\s*(const|let|var)\\s+(?<b>\\[[^\\]]*\\]|[A-Za-z_$][A-Za-z0-9_$]*)\\s+of\\s+(?<e>.*)\\)\\s*\\{\\s*$")
+      | (if .b | startswith("[") then 2 else 1 end) as $d
+      | (if $d == 2 then .b[1:-1] | [splits(",") | gsub("\\s"; "")] else [.b] end) as $b
+      | [.e | scan("(?<=[\\[({,=:!&|?;])\\s*/(?![/*])(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+/[a-z]*|\\x27(?:\\\\.|[^\\x27\\\\])*\\x27|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`|[\\[\\]{}(),]|[^\\s\\[\\]{}(),\\x27\"`]+")] as $tk
+      | select($tk[0] == "[")
+      | reduce $tk[] as $x ({d: 0, n: 0, rows: [], row: [], el: [], bad: false};
+          .n += 1 | if .d == 0 and .n > 1 then .bad = true
+          elif $x | IN("[", "{", "(") then (if .d >= $d then .el += [$x] else . end) | .d += 1 | if .d == $d then .el = [] | .row = [] else . end
+          elif $x | IN("]", "}", ")") then
+            (if .d == $d then (if .el != [] then .row += [.el] else . end) | .el = []
+               | if $d == 2 then .rows += [.row] else .rows += [.row[] | [.]] end
+             elif .d > $d then .el += [$x] else . end) | .d -= 1
+          elif $x == "," and .d == $d then .row += [.el] | .el = [] | if $d == 1 then .rows += [.row[] | [.]] | .row = [] else . end
+          elif .d >= $d then .el += [$x] else . end)
+      | select(.bad | not) | .rows[]
+      | [range(0; $b | length) as $j | select($b[$j] != "") | {key: $b[$j], value: (.[$j] // [] | if length == 1 then .[0] | lit else null end)}]
+      | from_entries;
+    range(0; $ls | length) as $i
+    | $ls[$i] | (capture("^\\s*[xf]?(it|test)(\\.[A-Za-z]+)?\\s*\\(\\s*`(?<n>(\\\\.|[^`\\\\])*\\$\\{(\\\\.|[^`\\\\])*)`").n) as $n
+    | reduce ([heads($i; $ls[$i] | ind)] | .[] | [rows(.)] | if . == [] then [{}] else . end) as $r ([{}]; [.[] as $c | $r[] | . + $c])
+    | .[] as $c | [$n | scan("\\$\\{[^}]*\\}|(?:[^$]|\\$(?!\\{))+") | if startswith("${") then $c[.[2:-1] | gsub("^\\s+|\\s+$"; "")] else . end] as $p
+    | if all($p[]; . != null) then "=\t" + ($p | join("") | plain)
+      else "?\t\($i + 1)\t" + ($p | map(if . == null then ".*" else plain | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/])"; "\\\(.c)") end) | join("")) end' "$1/$2"
 }
 # A queued debugger <id> started (tastart(), which holds the queue's lock and waits for its runner's record): its
 # worktree of commit, writable, with the main checkout's dependencies (deps()); its run list and the script that runs

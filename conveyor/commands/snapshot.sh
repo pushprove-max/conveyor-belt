@@ -154,7 +154,8 @@ snapwriter() {
 # read the snapshot from before the retry, with the belt empty, and woke the Foreman with "Conveyor is idle").
 # While recordsNewer is true, or loop.json changed after that build began (its counts are newer than the snapshot's),
 # recordsNow (recordsnow) follows it, and each card of its started is added to the belt (its issue taken out of
-# queue.next, queue.order and queue.waiting).
+# queue.next, queue.order and queue.waiting, a card with no GitHub issue out of queue.cards, a main-red fix out of
+# queue.red, and each of them out of queue.unserved, whose counts then name only what is still queued).
 # KEPTREAD (snapkeep) is taken only when it is newer than the kept snapshot: an older one is an older build's. A newer
 # build that replaces both after this test puts its snapshot in place first, and the snapshot is read here last: its
 # counts go with the snapshot printed, and an older snapshotAt only reads lines again (recordsnow lists a card once).
@@ -233,6 +234,8 @@ snapprint() {
       | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
       | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))
       | (.queue | objects | .red | arrays) |= map(select(.sha | IN($zs[]) | not))
+      | (.queue | objects | select(.unserved | type == "array")) |= ([(.order | arrays | .[] | objects | .issue), (.cards | arrays | .[] | objects | .card), (.red | arrays | .[] | objects | .sha)] as $left
+          | .unserved |= map(.cards |= map(select(IN($left[]))) | .count = (.cards | length) | select(.count > 0)))
       | (.open | objects | select(.held | type == "array")) |= ([.held[] | select(.issue | IN($n[]))] as $g
           | .held -= $g
           | ($g | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you

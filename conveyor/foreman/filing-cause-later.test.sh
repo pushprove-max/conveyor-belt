@@ -28,8 +28,11 @@ refused() {
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause"))' <<<"$out" >/dev/null \
     || fail "a fix issue whose Cause section is only in a later command was not refused; command: $1; output: $out"
 }
-# filed <command>: the hook lets it through with no word.
-filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with its own Cause section and benefit line was refused; command: $1; output: $out"; }
+# lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check, after the ones these cases check
+# (filing-donewhen.test.sh checks that one).
+lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null; }
+# filed <command>: the hook lets it through with no word, or with lastonly.
+filed() { out=$(hook "$1"); [ -z "$out" ] || lastonly || fail "an issue with its own Cause section and benefit line was refused; command: $1; output: $out"; }
 
 # The issue's own proof: the Cause text is given to a later `printf`.
 t_inline() {
@@ -59,7 +62,7 @@ filed "gh issue create --title x --label bug --body \$'## Cause\nThe cache is st
 local u c
 u=$(locale -a 2>/dev/null | grep -im1 'utf-\{0,1\}8$') || u=${LC_ALL:-${LANG:-C}}
 c="echo $(printf 'é%.0s' {1..40}); gh issue create --title x --label bug --body \$'## Cause\nThe cache is stale.\nBenefit: The form works.'"
-out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || fail "an issue after multibyte text was refused in $u; command: $c; output: $out"
+out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || lastonly || fail "an issue after multibyte text was refused in $u; command: $c; output: $out"
 }
 
 cases=(inline subvar heredoc own)

@@ -5,7 +5,7 @@
 # only in its worktree and the temporary folders, and the engine runs them again after the session), the commit trailers
 # the pack requires of the files the change adds (owing()), and, given the issue number and a file with the reply so far
 # (a relative path is read from the folder it was called in), the form of its `## Done when` section and the markers it
-# must name (dwform()). It prints each failure and exits 1; with none it prints `precheck: passed` and exits 0. It stages
+# must name (dwform()), and the docs lines the change leaves untrue that the reply does not keep (docdrift()). It prints each failure and exits 1; with none it prints `precheck: passed` and exits 0. It stages
 # nothing: the trailers and the markers are read from a copy of the index, in which the reply file is not part of the
 # change, and the new files' objects go to a temporary folder (a session may not write in the repository's own object
 # folder). It makes no state folder; in a card's worktree it adds the reply file it left out to <worktree>.briefs/reply
@@ -57,6 +57,11 @@ if [ -n "$pcowe" ]; then
   PCBAD=1
   jq -r '"A commit trailer is missing: \(.token) (the change adds \(.paths | join(", "))). \(.ask)"' <<<"$pcowe"
   echo "Write each in $PCTOP.trailers, one line \`<Token>: <text>\`."
+fi
+pcdocs=$(GIT_INDEX_FILE=$PCIDX docdrift "$PCTOP" ${pcreply:+"$pcreply"}) || { pcclean; echo "conveyor precheck: the docs lines the change names could not be read" >&2; exit 2; }
+if [ -n "$pcdocs" ]; then
+  PCBAD=1
+  printf 'Docs lines that name a changed name (change the page, or end the reply with `Docs kept: <page>:<line> <why>`):\n%s\n' "$pcdocs"
 fi
 if [ $# = 3 ]; then
   pcform=$(GIT_INDEX_FILE=$PCIDX dwform "$PCTOP" "$pcissue" "$pcreply") || { pcclean; echo "conveyor precheck: the Done-when form could not be checked" >&2; exit 2; }

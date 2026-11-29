@@ -7,146 +7,31 @@ import { T0, iso, clone, boot, state, deliver, next, tick, later, settle, key, P
 
 const test = cases(import.meta.url);
 
-// A card whose step the engine ended for making no progress must say so, or the owner cannot tell a card that ran
-// twice from one that ran once.
-test("the Board's card shows how many times the engine ended a stalled step of it, and nothing when none did", () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  data.panels.board.data.building[0].stalls = 1;
-  data.panels.board.data.blocked[0].stalls = 2;
-  deliver(w, data);
-  assert.equal(bcard(w, 5).querySelector('.board-stalls').textContent, 'Stalled once: ended for no progress');
-  assert.equal(bcard(w, 13).querySelector('.board-stalls').textContent, 'Stalled 2 times: ended for no progress');
-  assert.equal(bcard(w, 63).querySelector('.board-stalls'), null, 'a card with no stall shows none');
-});
-
-// #305. A fully met check showed only "Done when: 2 of 2 met", so the owner could not read what each item's evidence
-// was or whether the reviewer checked it. Bugs: the line does not open to each item with its text, the builder's
-// evidence and the reviewer's answer, each saying who gave it; the items are read before the line is opened (or carried
-// in the snapshot) instead of on demand; a redraw closes the open line or reads the items again.
-test("the Board's Done-when line opens to each item, its evidence and who gave it, read from the server when opened", async () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  data.panels.board.data.landed[0].doneWhen = { items: 2, met: 2, failed: [] };
-  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
-    { n: 1, text: 'the first thing', builder: 'D1 met: lib/t.test.sh case one succeeds', reviewer: 'holds' },
-    { n: 2, text: 'the second thing', builder: 'D2 met: a.txt:2 holds it', reviewer: null }] }) };
-  deliver(w, data);
-  const det = () => bcard(w, 7).querySelector('details.board-donewhen');
-  assert.equal(det().querySelector('summary').textContent, 'Done when: 2 of 2 met');
-  assert.equal(w.donewhenAsks, undefined, 'nothing is read before the line is opened');
-  det().querySelector('summary').focus();
-  det().open = true; det().dispatchEvent(new w.Event('toggle'));
-  assert.equal(det().querySelector('.board-from').textContent, 'Reading the items…');
-  assert.equal(w.document.activeElement, det().querySelector('summary'), 'opening the line by the keyboard keeps the focus on its summary');
-  await settle();
-  assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], "the card's own items are asked for, once");
-  const items = () => Array.from(det().querySelectorAll('.board-donewhen-items > li'), (li) =>
-    [li.querySelector('.board-donewhen-item').textContent, ...Array.from(li.querySelectorAll('.board-donewhen-said > li'), (x) => x.textContent)]);
-  const want = [['D1: the first thing', 'Builder: D1 met: lib/t.test.sh case one succeeds', 'Reviewer: the evidence holds'],
-    ['D2: the second thing', 'Builder: D2 met: a.txt:2 holds it']];
-  assert.deepEqual(items(), want, 'each item: its text, the builder line, and the reviewer line where there is one');
-  next(w, data);
-  await settle();
-  assert.ok(det().open, 'a redraw keeps the line open');
-  assert.deepEqual(items(), want, 'and its items');
-  assert.equal(w.donewhenAsks.length, 1, 'a redraw of the same check reads nothing again');
-  // A review's answer leaves the check's count as it was: the line opened again reads the items again.
-  det().open = false; det().dispatchEvent(new w.Event('toggle'));
-  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
-    { n: 1, text: 'the first thing', builder: 'D1 met: lib/t.test.sh case one succeeds', reviewer: '[P1] D1 has no such case' }] }) };
-  det().open = true; det().dispatchEvent(new w.Event('toggle'));
-  await settle();
-  assert.equal(w.donewhenAsks.length, 2, 'the line opened again is read again');
-  assert.deepEqual(items(), [['D1: the first thing', 'Builder: D1 met: lib/t.test.sh case one succeeds', 'Reviewer: [P1] D1 has no such case']]);
-  // While it is open, a move of the card with the same count reads it again too: its step, the step's start, its time.
-  let asks = 2;
-  for (const [k, v] of [['step', 'push'], ['stepAt', iso(T0 + 30000)], ['time', iso(T0 + 60000)]]) {
-    data.panels.board.data.landed[0][k] = v;
-    next(w, data);
-    await settle();
-    asks += 1;
-    assert.equal(w.donewhenAsks.length, asks, `an open line of a card whose ${k} moved is read again`);
-    next(w, data);
-    await settle();
-    assert.equal(w.donewhenAsks.length, asks, `the same ${k} reads nothing again`);
-  }
-});
-
-// Bugs: a card in Needs you and in Landed today at once (its pre-push check failed after it landed) shows two
-// stamps; one shared entry made each redraw read the other stamp again, without end, and the focus on the Landed
-// today summary went to the same card in Needs you after the first redraw.
-test("the Board's Done-when line of a card in two columns reads each stamp once, and keeps the focus in its column", async () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  data.panels.board.data.landed[0].doneWhen = { items: 2, met: 2, failed: [] };
-  data.panels.board.data.blocked.push({ repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', url: `${P}/7`, reason: 'the pre-push check failed',
-    since: iso(T0), step: 'push', stepAt: iso(T0), doneWhen: { items: 2, met: 1, failed: ['D2 not met: no case'] } });
-  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [{ n: 1, text: 'the first thing', builder: 'D1 met: a.txt:1', reviewer: null }] }) };
-  deliver(w, data);
-  const det = (k) => column(w, k).querySelector('.bcard[data-issue="7"] details.board-donewhen');
-  det('landed').querySelector('summary').focus();
-  det('landed').open = true; det('landed').dispatchEvent(new w.Event('toggle'));
-  for (let i = 0; i < 5; i += 1) await settle();
-  assert.ok(det('needs').open, 'the line is open by card: the Needs you line of the same card opens too');
-  assert.equal(w.donewhenAsks.length, 2, 'each stamp is read once');
-  assert.equal(w.document.activeElement, det('landed').querySelector('summary'), 'the focus stays on the Landed today summary');
-  next(w, data);
-  for (let i = 0; i < 5; i += 1) await settle();
-  assert.equal(w.donewhenAsks.length, 2, 'a redraw reads neither stamp again');
-  assert.ok(det('landed').querySelector('.board-donewhen-items') && det('needs').querySelector('.board-donewhen-items'), 'each line shows its items');
-});
-
-// Bug: the open line was kept by column and card, so a card that moved from Review to Building for its tests drew its
-// line shut and never read the reviewer's answer.
-test("the Board's open Done-when line stays open when its card moves to another column, and reads the reviewer's answer", async () => {
+// Redesign B: On the belt, Needs you and Landed today show the cards being built, in review, that need the owner and
+// that landed today, so Held and queued issues draws Held and Queue only. Bug it catches: a column Building, Review,
+// Needs you or Landed today drawn again, or one of those cards shown in this panel, for a snapshot with a card in each.
+test('the Board: Held and Queue only, with their cards, each one empty, and the queue when GitHub did not list the issues', () => {
   const w = boot({ tab: 'control' });
   const data = full(), b = data.panels.board.data;
-  b.review[0].doneWhen = { items: 1, met: 1, failed: [] };
-  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c3-63', items: [{ n: 1, text: 'the thing', builder: 'D1 met: a.txt:1', reviewer: null }] }) };
+  assert.ok(b.building.length && b.review.length && b.waiting.length && b.blocked.length && b.landed.length, 'the snapshot has a card in each state');
   deliver(w, data);
-  const det = () => bcard(w, 63).querySelector('details.board-donewhen');
-  det().open = true; det().dispatchEvent(new w.Event('toggle'));
-  for (let i = 0; i < 5; i += 1) await settle();
-  assert.equal(w.donewhenAsks.length, 1);
-  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c3-63', items: [{ n: 1, text: 'the thing', builder: 'D1 met: a.txt:1', reviewer: 'holds' }] }) };
-  b.building.push({ ...b.review.shift(), step: 'tests', stepAt: iso(T0) });
-  next(w, data);
-  for (let i = 0; i < 5; i += 1) await settle();
-  assert.equal(bcard(w, 63).dataset.col, 'building');
-  assert.ok(det().open, 'the line is still open in Building');
-  assert.equal(w.donewhenAsks.length, 2, 'the moved card is read again');
-  assert.deepEqual(Array.from(det().querySelectorAll('.board-donewhen-said > li'), (x) => x.textContent), ['Builder: D1 met: a.txt:1', 'Reviewer: the evidence holds']);
-});
-
-test('the Board: each column with its cards, each one empty, and the queue when GitHub did not list the issues', () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  deliver(w, data);
-  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-head'), (x) => x.firstChild.textContent), ['Held', 'Queue', 'Building', 'Review', 'Needs you', 'Landed today']);
+  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-col'), (x) => x.dataset.col), ['held', 'queue'], 'the columns Held and Queue');
+  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-head'), (x) => x.firstChild.textContent), ['Held (not built)', 'Queue (builds next)']);
+  for (const k of ['building', 'review', 'needs', 'landed']) assert.equal(column(w, k), null, `no column ${k}`);
   // The rule-skipped #23 is not queued: it is in Held, with its rule.
-  assert.deepEqual(['held', 'queue', 'building', 'review', 'needs', 'landed'].map((k) => inCol(w, k)), [[76, 23], [20, 21, 22], [5], [63], [12, 13], [7, 8]]);
-  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-col > .board-head .panel-count'), (x) => x.textContent), ['2', '3', '1', '1', '2', '2']);
+  assert.deepEqual(['held', 'queue'].map((k) => inCol(w, k)), [[76, 23], [20, 21, 22]]);
+  for (const n of [5, 63, 12, 13, 7, 8]) assert.equal(bcard(w, n), null, `#${n} (building, review, needs you or landed) is not in this panel`);
+  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-col > .board-head .panel-count'), (x) => x.textContent), ['2', '3']);
   assert.equal(bcard(w, 76).getAttribute('draggable'), 'true');
   assert.equal(bcard(w, 20).getAttribute('draggable'), 'true');
-  for (const n of [5, 63, 12, 7]) assert.equal(bcard(w, n).getAttribute('draggable'), null, `#${n} is not the loop's to reorder`);
-  // Issue 407: the Needs you column carries no buttons of its own (it had a plain Yes and No and Retry alone, beside the
-  // panel's Approve, Approve with this condition, Decline, Retry and Close): each card links into the Needs you panel.
-  // Its Settings and Pick for me (issue 387) are no answer: they set the seats its Retry builds on.
-  for (const n of [12, 13]) {
-    assert.deepEqual(Array.from(bcard(w, n).querySelectorAll('button'), (b) => b.closest('.board-seats') ? null : b.textContent).filter(Boolean), [], `#${n} in the column has no answer button`);
-    assert.equal(act(bcard(w, n), 'needs-open').getAttribute('href'), 'index.html?tab=overview#panel-needs', `#${n} links into Needs you`);
-  }
-  assert.equal(act(bcard(w, 12), 'needs-open').textContent, 'Answer it in Needs you');
-  assert.equal(act(bcard(w, 13), 'needs-open').textContent, 'Retry or close it in Needs you');
   const none = clone(data);
   Object.assign(none.panels.board.data, { held: [], queue: [], skipped: [], building: [], review: [], waiting: [], blocked: [], landed: [], today: { landed: 0, usd: 0 } });
   next(w, none);
   assert.equal(state(w, 'board'), 'ready', 'a board with no card is still the loop to steer');
   assert.deepEqual(Array.from(board(w).querySelectorAll('.board-empty'), (x) => x.textContent),
-    ['Drag a card here to hold it.', 'Nothing queued, and nothing holds an issue: each open issue is on the belt, or Conveyor built it.', 'Conveyor builds no card now.', 'Nothing is in review.', 'Nothing needs you.', 'No card landed today.']);
-  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-head .panel-count'), (x) => x.textContent), ['0', '0', '0', '0', '0', '0']);
-  assert.ok(loopP(w).textContent.includes('0 landed') && act(loopP(w), 'pause'), 'the bar stays');
+    ['Drag a card here to hold it.', 'Nothing queued, and nothing holds an issue: each open issue is on the belt, or Conveyor built it.']);
+  assert.deepEqual(Array.from(board(w).querySelectorAll('.board-head .panel-count'), (x) => x.textContent), ['0', '0']);
+  assert.ok(act(loopP(w), 'pause'), 'the bar stays');
   const unlisted = clone(data);
   Object.assign(unlisted.panels.board.data, { held: null, queue: null, skipped: null, issuesError: 'GitHub did not list the open issues on buildhost.' });
   next(w, unlisted);
@@ -154,7 +39,6 @@ test('the Board: each column with its cards, each one empty, and the queue when 
     assert.equal(column(w, k).querySelector('.warn-note').textContent, 'GitHub did not list the open issues on buildhost.', `${k} says why it is not listed`);
     assert.equal(column(w, k).querySelector('.board-empty'), null, `${k} is never shown as empty`);
   }
-  assert.deepEqual(inCol(w, 'review'), [63], 'the other columns still draw');
 });
 
 // A long check run holds the loop paused: without its tile the Board looks as if nothing runs.
@@ -192,7 +76,7 @@ test('the Board: a check run shows its counts, failed and running lanes, every l
   const bad = clone(data); bad.panels.board.data.checkRuns = [{ repo: 'sample', error: 'check run: progress unreadable: jq: parse error' }];
   next(w, bad);
   assert.ok(tile().textContent.includes('check run: progress unreadable: jq: parse error'), 'an unreadable run is said');
-  assert.deepEqual(inCol(w, 'review'), [63], 'the rest of the Board still draws');
+  assert.deepEqual(inCol(w, 'queue'), [20, 21, 22], 'the rest of the Board still draws');
   assert.match(loopP(w).querySelector('.board-state .chip').textContent, /Paused$/,'paused, and not for a run it cannot read');
   // A record the Board does not steer: its run is drawn, named by its repo, and the loop is not paused for it.
   const other = clone(data); other.panels.board.data.checkRuns = [{ ...run, repo: 'widgetshop' }];
@@ -235,7 +119,6 @@ test('the Board: a card dragged between Held and Queue, or onto a queued card, s
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'release', args: ['76'], repo: 'sample' } }], 'released where the loop puts it');
   dragTo(w, bcard(w, 76), column(w, 'held'));
   dragTo(w, bcard(w, 20), bcard(w, 20));
-  assert.equal(dragTo(w, bcard(w, 76), column(w, 'review')), false, 'no other column takes a drop');
   await settle();
   assert.deepEqual(w.posts, [], 'a drop that changes nothing sends nothing');
   // The host's answer moves the card at once; the next snapshot is the loop as it stands.
@@ -456,30 +339,12 @@ test('the Board: Stop now asks for a second click, and forgets the first after a
   assert.deepEqual(w.posts, [], 'so the next click is a first one again');
 });
 
-// Issue 407: Needs you had two homes with different buttons. The column's card leads with why it stopped (a blocked
-// card's reason in one sentence, the whole reason on a tap) and its link opens Overview on the Needs you panel, where
-// it is answered; it sends nothing itself.
-test('the Board: a Needs you card leads with why it stopped and links into the Needs you panel', async () => {
-  const w = boot({ tab: 'control' });
-  const data = full();
-  Object.assign(data.panels.board.data.blocked[0], { push: true, reason: 'Push failed: exit 1 (124 is the 900s timeout): push-checks: ok typecheck-backend push-checks: FAILED typecheck-web web/pay.ts(3,7): error TS2322' });
-  deliver(w, data);
-  assert.equal(bcard(w, 12).querySelector('.board-why').textContent, 'Visible change: Staff see a new button.');
-  const why = bcard(w, 13).querySelector('.why-said');
-  assert.equal(why.textContent, 'Push refused: the check typecheck-web failed', 'the reason in one plain sentence first');
-  assert.match(bcard(w, 13).querySelector('.why-block .why-full').textContent, /^Push failed: exit 1 .*error TS2322$/, 'the whole reason, without a tap');
-  assert.equal(bcard(w, 13).firstElementChild.nextElementSibling.nextElementSibling.nextElementSibling, why, 'right under the issue, the title and the chip');
-  act(bcard(w, 13), 'needs-open').click();
-  await settle();
-  assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true', 'the link opens Overview');
-  assert.equal(w.document.activeElement, panel(w, 'needs'), 'on the Needs you panel');
-  assert.deepEqual(w.posts, [], 'it sends nothing');
-});
-
 // The Control tab repeated the settings the Rules tab has (cards at once, pause at, the build, review and judge
 // models), so the owner had two places for one setting; they are on Rules only. The bar keeps what steers the loop
-// now and what it reads: the loop's state with its two buttons, the weekly limit and today's totals.
-test('the Board: the bar pauses and starts the loop and shows the weekly limit and today; the settings are on the Rules tab only', async () => {
+// now and what it reads: the loop's state with its two buttons and the weekly limit. Redesign B: today's landed count
+// and cost are the machine head's tiles, so the bar has no Today part. Bugs it catches: a press on Pause after current
+// sent twice or not at all, or the bar not showing the mode the host answered with; the Today part drawn again.
+test('the Board: the bar pauses and starts the loop and shows the weekly limit, with no Today part; the settings are on the Rules tab only', async () => {
   const w = boot({ tab: 'control' });
   deliver(w, full());
   const sends = async (fn, body) => { fn(); await settle(); assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { ...body, repo: 'sample' } }]); };
@@ -488,7 +353,7 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit a
   const bar = () => loopP(w).querySelector('.board-bar');
   // A control anywhere on the Board part's three panels.
   const onTab = (a) => [loopP(w), pushP(w), board(w)].map((p) => act(p, a)).find(Boolean) || null;
-  for (const a of SETTINGS) assert.equal(onTab(a), null, `the Control tab draws no ${a}`);
+  for (const a of SETTINGS) assert.equal(onTab(a), null, `the Overview draws no ${a}`);
   assert.equal(bar().querySelector('.board-stepper, .board-models, .board-model, [data-role]'), null, 'no stepper, and no Build, Review or Judge row');
   assert.doesNotMatch(bar().textContent, /At once|Pause at|pause at/, 'neither cards at once nor pause at is named');
   assert.ok(bar().querySelector('.board-state').textContent.includes('Running'), 'the loop state');
@@ -500,13 +365,14 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit a
   assert.equal(meter.querySelector('.meter-fill').style.transform, 'scaleX(0.44)');
   assert.match(meter.getAttribute('aria-label'), /44 percent of the weekly limit used, Conveyor pauses when the weekly limit reaches 90 percent/);
   assert.equal(loopP(w).querySelector('[data-figure="limit"] .board-value').textContent, '44%', 'the weekly limit with its percentage');
-  assert.match(loopP(w).querySelector('[data-figure="today"]').textContent, /^Today2 landed\$3\.00$/, 'today\'s landed count and cost');
+  assert.equal(loopP(w).querySelector('.board-today, [data-figure="today"]'), null, 'Pause and stop has no Today part');
+  assert.doesNotMatch(bar().textContent, /Today|landed/, 'nor today\'s landed count');
   // The Rules tab still draws every one of them.
   tabBtn(w, 'rules').click();
   for (const a of ['cards at once-up', 'cards at once-down', 'guard-off', 'guard-90', 'guard-95', 'guard-98', 'builder-model', 'builder-effort', 'reviewer-model', 'reviewer-effort',
     'judge-on', 'judge-off', 'judge-model', 'judge-effort', 'judge-kind', 'rule-P0', 'rule-P1', 'rule-P2', 'rule-P3', 'rule-followups']) assert.ok(act(ruled(w), a), `the Rules tab draws ${a}`);
   for (const k of ['build', 'cap', 'guard', 'builder', 'reviewer', 'judge']) assert.ok(ruled(w).querySelector(`[data-rule="${k}"]`), `the Rules tab has its ${k} row`);
-  tabBtn(w, 'control').click();
+  tabBtn(w, 'overview').click();
   w.reply = record({ mode: 'pause' });
   await sends(() => act(loopP(w), 'pause').click(), { action: 'pause', args: [] });
   assert.ok(loopP(w).querySelector('.board-state').textContent.includes('Paused'), 'the host\'s answer shows at once');
@@ -517,7 +383,7 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit a
   const guarded = full(T0 + 60000);
   Object.assign(guarded.panels.board.data, { state: 'paused by guard', limit: { pct: 92, from: 'loop' }, control: { ...CONTROL, guard: null, cap: 5 }, cap: 5 });
   next(w, guarded);
-  assert.ok(loopP(w).textContent.includes('Paused by guard') && loopP(w).textContent.includes('no guard'));
+  assert.ok(loopP(w).textContent.includes('Paused by guard') && loopP(w).textContent.includes('no automatic pause set'));
   assert.equal(loopP(w).querySelector('.board-guard'), null);
   assert.equal(loopP(w).querySelector('[data-figure="limit"] .board-value').textContent, '92%');
   for (const a of SETTINGS) assert.equal(onTab(a), null, `with no guard set either, the Control tab draws no ${a}`);

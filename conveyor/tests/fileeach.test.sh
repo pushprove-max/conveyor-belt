@@ -147,6 +147,26 @@ t_fileeachkeep() {
 # does) and then cleaned up had no end line in the run's log `files` yet, so a machine that stopped in that cleanup
 # left the file open there, testfails() dropped its pass, and recovery ran it again. a.test.sh logs its pass in a log
 # of its own, then waits for $T/$CASE/go; the log as a stopped machine leaves it then (copied) reads a.test.sh passed.
+# Bug it catches too (#1594 follow-up): when the run's limit fires in that cleanup (exit 124), testfails() put a.test.sh
+# in passed but still named it as the timeout's file and in stopped, so the main-red check blamed a file that passed.
+# Bug it catches (E1): on test slots a file's output is held in files.out/<k> until it ends, so the case count its
+# runner prints as it starts (pytest at collection) reached the Board only once the run was over: the live record had
+# no tests while the file ran. b.test.sh prints its count and ends, held behind a.test.sh; a.test.sh waits until the
+# live record has b's count with a.test.sh running (watch() has looked since b ended), then prints its own count and
+# waits for go, so only its held output changes then: the live record must add that count too.
+# The real Test step (testonce(), watch()) is polled while it runs: only a live run's watch shows whether a count still
+# held reaches the Board; a call of testprogress() (testcount.test.sh testcountslotcases) cannot.
+t_fileeachlivecases() {
+  local sp lv=$T/$CASE/wt.live
+  sidewt 2
+  printf '%s\n' "$(wait_fn)" "wait_poll jq -e '.files.now.file == \"a.test.sh\" and .tests.of == 2' '$lv'" 'echo "TESTRUN cases=3"' \
+    "wait_poll [ -e '$T/$CASE/go' ]" 'echo "ok one"' > "$T/$CASE/wt/a.test.sh" # the file's own shell (no wait_until there)
+  printf '%s\n' 'echo "TESTRUN cases=2"' 'echo "ok two"' > "$T/$CASE/wt/b.test.sh"
+  siderun a.test.sh b.test.sh > "$T/$CASE/out" 2>&1 & sp=$!
+  wait_until "jq -e '.tests.of == 5' '$lv'" "cat '$lv'" || { touch "$T/$CASE/go"; wait "$sp"; fail "the live record of a run on slots never had the case counts a.test.sh (3, still running) and b.test.sh (2, ended, held) printed"; }
+  touch "$T/$CASE/go"; wait "$sp" || fail "the run of two files that pass failed: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+}
+
 t_fileeachrunnerok() {
   local rc sp l=$T/$CASE/wt.testlog/a
   sidewt 1
@@ -154,10 +174,12 @@ t_fileeachrunnerok() {
   siderun a.test.sh > "$T/$CASE/out" 2>&1 & sp=$!
   wait_until "grep -qxF -- '-- ok a.test.sh' '$l'" || { touch "$T/$CASE/go"; wait "$sp"; fail "a.test.sh did not log its pass: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"; }
   cp -R "$T/$CASE/wt.testlog" "$T/$CASE/cut.testlog" && : > "$T/$CASE/cut.test" || fail "the copy of the log"
-  rc=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && testfails "$T/$CASE/cut.test" 137 | jq -c .passed) 2>&1)
+  rc=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && testfails "$T/$CASE/cut.test" 137 | jq -c .passed \
+    && testfails "$T/$CASE/cut.test" 124 | jq -c '[.passed, .timeout.file, .stopped]') 2>&1)
   touch "$T/$CASE/go"; wait "$sp"; [ $? = 0 ] || fail "the run of a file that passes failed: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
   grep -qxF '== a.test.sh' "$T/$CASE/cut.testlog/files" && ! grep -qF -- '-- ok' "$T/$CASE/cut.testlog/files" || fail "the copy is not of a.test.sh begun and not ended in files: $(cat "$T/$CASE/cut.testlog/files")"
-  [ "$rc" = '["a.test.sh"]' ] || fail "the log of a run stopped as a.test.sh's runner cleaned up after its pass does not read a.test.sh passed: $rc $(cat "$T/$CASE/cut.testlog"/*)"
+  [ "$rc" = $'["a.test.sh"]\n[["a.test.sh"],null,[]]' ] \
+    || fail "the log of a run stopped (exit 137, then 124) as a.test.sh's runner cleaned up after its pass does not read a.test.sh passed, named neither as the timeout's file nor stopped: $rc $(cat "$T/$CASE/cut.testlog"/*)"
 }
 
 # Bug it catches (#1594): the run's limit stopped the runner but not the files beside the one it waited for, which ran

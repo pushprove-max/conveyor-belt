@@ -23,12 +23,14 @@ ATTEND='# End of the earlier attempts'
 ATTMAX=4000 # the characters attempts() prints at most, its two marker lines too
 
 # The key of <card> of <issue number>: the issue number; for a card with no GitHub issue, the first of the cards it was
-# given back from (testcardwas(), lib/testaction.sh: `retry <card id>` gives it back as a new card), else the card
-# itself, so a card given back reads and adds to the record of the cards before it.
+# given back from (testcardwas(), lib/testaction.sh: `retry <card id>` gives it back as a new card; for a main-red fix
+# card, its commit's entry's was, redpick(), lib/mainred.sh), else the card itself, so a card given back reads and adds
+# to the record of the cards before it.
 attemptkey() { # <issue number> <card>
   local w
   [ "${1:-0}" = 0 ] || { printf '%s' "$1"; return 0; }
   w=$(testcardwas "$2" 2>/dev/null | head -n 1)
+  [ -n "$w" ] || [ -z "$2" ] || w=$(jq -r --arg c "$2" 'first(.reds[]? | select(.card == $c)) | (.was // [])[0] // empty | strings' "${MAINRED:-}" 2>/dev/null)
   printf '%s' "${w:-$2}"
 }
 # The file of <key>; fails for a key that is not one issue number or card id (a path, or empty).
@@ -56,7 +58,8 @@ attemptdiff() { # <path>
 }
 # The last 3 lines of the record of <key>, newest first, as a brief section, at most ATTMAX characters in all, its last
 # line ATTEND. Each entry gets an even share of the room, and a share a short entry leaves goes to the longer ones, so
-# a long entry is cut and never hides another. A diff is named where it is now (attemptdiff()), or not when it is gone.
+# a long entry is cut and never hides another. A diff is named where it is now (attemptdiff()), or not when it is gone;
+# the cut takes its room from the text before that Diff line, so a cut entry still names its diff.
 # Nothing when the record has none.
 attempts() { # <key>
   local f p m='{}'
@@ -65,16 +68,17 @@ attempts() { # <key>
     m=$(jq -c --arg p "$p" --arg q "$(attemptdiff "$p")" '.[$p] = $q' <<<"$m") || return 0
   done < <(jq -Rrs '[split("\n")[] | fromjson? | objects][-3:][] | .diff | select(. != "")' "$f" 2>/dev/null)
   jq -Rrs --arg h "$ATTHEAD" --arg e "$ATTEND" --argjson max "$ATTMAX" --argjson m "$m" '[split("\n")[] | fromjson? | objects] as $a | select($a != [])
-    | ($a[-3:] | reverse | map("\n## \(.kind) \(if .kind == "fix" or .kind == "testfix" then "round \(.round) " else "" end)of card \(.card)"
+    | ($a[-3:] | reverse | map({b: ("\n## \(.kind) \(if .kind == "fix" or .kind == "testfix" then "round \(.round) " else "" end)of card \(.card)"
         + (if .outcome != "" then "\nOutcome: \(.outcome)" else "" end)
         + (if .approach != "" then "\nApproach: \(.approach)" else "" end)
         + (if .findings != [] then "\nFindings:" + (.findings | map("\n- \(.id): \(.reason)") | join("")) else "" end)
-        + (if .tests != "" then "\nTests:\n\(.tests)" else "" end)
-        + (($m[.diff] // "") as $q | if $q != "" then "\nDiff: \($q)" else "" end))) as $l
+        + (if .tests != "" then "\nTests:\n\(.tests)" else "" end)),
+        d: (($m[.diff] // "") as $q | if $q != "" then "\nDiff: \($q)" else "" end)})) as $l
     | "\($h)\nThe latest \($l | length) of the \($a | length) attempts the engine recorded for this issue, newest first: what each tried and how it ended. Do not try an approach again that did not hold: take another one.\n" as $top
-    | ($l | to_entries | sort_by(.value | length)) as $s
+    | ($l | to_entries | sort_by(.value.b + .value.d | length)) as $s
     | (reduce range(0; $s | length) as $i ({b: ($max - ($top | length) - ($e | length) - ($l | length)), o: {}};
-        ((.b / (($s | length) - $i)) | floor) as $c | .o[$s[$i].key | tostring] = $s[$i].value[0:$c] | .b -= ([$s[$i].value | length, $c] | min))).o as $o
+        ((.b / (($s | length) - $i)) | floor) as $c | $s[$i].value as $v
+        | ($v.b[0:([$c - ($v.d | length), 0] | max)] + $v.d)[0:$c] as $t | .o[$s[$i].key | tostring] = $t | .b -= ($t | length))).o as $o
     | $top + ([range(0; $l | length) | $o[tostring]] | join("\n")) + "\n" + $e' "$f" 2>/dev/null
 }
 # <prompt> with the section attempts() printed when it was made (in the brief: carried()) taken out, and that of <key>

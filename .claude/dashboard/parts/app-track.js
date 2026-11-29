@@ -5,12 +5,14 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, list, now, num, output, parse,
-    pathsIn, proofAt, repoOf, reviewList, since, tip, took, verdictSaid, when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, list, now, num,
-    output, parse, pathsIn, reviewList, proofAt, repoOf, since, tip, took, verdictSaid, when } = app);
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list, now, num, output,
+    parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, testFails, tip, took, verdictSaid, when;
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list,
+    now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, testFails, tip, took, verdictSaid,
+    when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
+  const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
@@ -82,106 +84,6 @@
     ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(six.steps[at])}, step ${at + 1} of 6` : 'Steps of this card');
     return true;
   }
-  // The line that sums up a failed test run: of the files run (an "of" of 0 is a run of no test files, as when the
-  // project's checks failed before any ran: it is no total to say), n failed, and the timeout when there is one.
-  function testSum(total, n, t) {
-    const of = num(total) && total > 0 ? total : 0;
-    const failed = `${n}${of ? ` of ${of}` : ''} test ${(of || n) === 1 ? 'file' : 'files'} failed`;
-    if (!t) return failed;
-    const after = num(t.sec) ? ` after ${t.sec < 60 ? took(t.sec) : `${Math.round(t.sec / 60)} min`}` : '';
-    return `Timed out${after}${typeof t.file === 'string' && t.file ? ` in ${t.file}` : ''}${n ? ` · ${failed}` : ''}`;
-  }
-  // What a failed test run says went wrong (the record's failures: {of, files: [{file, cases: [{name, line}], at}],
-  // timeout: null | {sec, file}}): one line that sums it up ("2 of 41 test files failed", or that it timed out and in
-  // which file), then a row a failing file with its failing cases, each on a line of its own with its first failure
-  // line. Never a passing file or case. null when the record names no failing file and no timeout. brief: the line that
-  // sums it up, then only the first failing file with its first failing case (Needs you, failureShort).
-  function testFails(f, brief) {
-    if (!f || typeof f !== 'object') return null;
-    const files = (Array.isArray(f.files) ? f.files : []).filter((x) => x && typeof x.file === 'string' && Array.isArray(x.cases));
-    const t = f.timeout && typeof f.timeout === 'object' ? f.timeout : null;
-    if ((!files.length && !t) || (f.of === 0 && !t)) return null;
-    const box = h('div', 'test-fails'), rows = h('ul', 'test-files');
-    box.append(h('p', 'test-sum', testSum(f.of, files.length, t)));
-    (brief ? files.slice(0, 1) : files).forEach((x) => {
-      const row = h('li', 'test-file'), cases = h('ul', 'test-cases');
-      x.cases.filter((c) => c && typeof c.name === 'string').slice(0, brief ? 1 : Infinity).forEach((c) => {
-        const line = typeof c.line === 'string' ? c.line : '', own = `FAIL [${c.name}]: `;
-        const li = h('li', 'test-case');
-        li.append(h('span', 'test-case-name', c.name), h('span', 'test-case-line', line.startsWith(own) ? line.slice(own.length) : line));
-        cases.append(li);
-      });
-      row.append(h('span', 'test-file-name', x.file || 'Test file not named'), cases);
-      // A file that failed with no case named (a Python test file): the first place its failure names (testfails()).
-      if (!cases.children.length && typeof x.at === 'string' && x.at) row.append(h('span', 'test-case-line', x.at));
-      rows.append(row);
-    });
-    if (files.length) box.append(rows);
-    const notRun = (Array.isArray(f.notRun) ? f.notRun : []).filter((x) => typeof x === 'string'); // a run that stopped at its first failure (testfails())
-    if (notRun.length) box.append(h('p', 'test-notrun', `Not run, as the run stopped at its first failure: ${notRun.join(', ')}`));
-    return box;
-  }
-  // A lint command's short name for its row: the script's file name (`bash .conveyor/lint-shell.sh {files}` is
-  // lint-shell.sh), the size check as "Size, limit 800 lines", and for an inline command its first program after a
-  // `command -v <tool> ... || { ...; }` or `[ -x <tool> ] || { ...; }` guard (ruff, eslint). The whole command is on the name's hover and focus.
-  function lintName(run) {
-    if (/^size, limit \d+ lines$/.test(run)) return `Size${run.slice(4)}`;
-    const words = run.replace(/^(?:command -v \S+|\[ [^\]]*\])[^{]*\|\|\s*\{[^}]*\}\s*;\s*/, '').split(/\s+/).filter(Boolean);
-    const lead = words[0] ? words[0].split('/').pop() : '';
-    const arg = /^(bash|sh|python3?|node)$/.test(lead) ? words.slice(1).find((w) => !w.startsWith('-')) : null;
-    return (arg ? arg.split('/').pop() : lead) || run;
-  }
-  const LINT_RESULT = { pass: ['Pass', 'ok'], 'no files': ['No files', 'quiet'], error: ['Error', 'bad'] };
-  // A lint step's commands (the record's lint: [{n, run, result, sec, findings, reported: [{file, line, text}]}]): a
-  // small table, a row a command with its short name, a chip for its result and its seconds, and under a row with
-  // findings of this change what they are, as testFails() lists a failed run's cases. A command with findings of this
-  // change (a count above 0) or an error comes first. step and mine: the step's key and the card's drawn timeline, to keep
-  // a "Show command" open through a redraw. The whole command is on the name's hover and focus, and under "Show command" for a touch screen.
-  // null when the record has no command, and the step shows its reason.
-  function lintRows(cmds, step, mine) {
-    const ran = (Array.isArray(cmds) ? cmds : []).filter((c) => c && typeof c === 'object' && typeof c.run === 'string' && typeof c.result === 'string');
-    if (!ran.length) return null;
-    const failed = (c) => c.result === 'error' || (c.result === 'findings' && num(c.findings) && c.findings > 0);
-    const table = h('table', 'lint-cmds'), body = h('tbody');
-    ran.filter(failed).concat(ran.filter((c) => !failed(c))).forEach((c) => {
-      const key = `${step}:${c.n}`;
-      const old = mine ? Array.from(mine.querySelectorAll('details.lint-cmd-show')).find((x) => x.dataset.cmd === key) : null;
-      const row = h('tr', 'lint-cmd'), name = h('td', 'lint-cmd-name'), word = h('span', 'lint-cmd-word', lintName(c.run));
-      word.tabIndex = 0;
-      tip(word, c.run);
-      const show = h('details', 'lint-cmd-show');
-      show.dataset.cmd = key;
-      show.open = Boolean(old && old.open);
-      show.append(h('summary', null, 'Show command'), h('code', null, c.run));
-      name.append(word, show);
-      const skipped = c.result.startsWith('skipped: ');
-      // A count of 0 (findings on lines the change did not touch) passes the step: quiet, as failed() above counts it. No count stays red.
-      const res = c.result === 'findings' ? [`Findings: ${num(c.findings) ? c.findings : 0} of this change`, num(c.findings) && c.findings === 0 ? 'quiet' : 'bad']
-        : LINT_RESULT[c.result] || (skipped ? [`Skipped: ${c.result.slice(9)}`, 'warn'] : [c.result, 'quiet']);
-      const result = h('td', 'lint-cmd-result');
-      result.append(chip(res[0], res[1]));
-      row.append(name, result, h('td', 'lint-cmd-sec', num(c.sec) ? took(c.sec) : ''));
-      body.append(row);
-      const found = (Array.isArray(c.reported) ? c.reported : []).filter((f) => f && typeof f.text === 'string');
-      if (c.result === 'error' && typeof c.why === 'string' && c.why) found.push({ text: c.why });
-      if (!found.length) return;
-      const more = h('td'), items = h('ul', 'lint-found');
-      more.colSpan = 3;
-      found.forEach((f) => {
-        const li = h('li', 'lint-finding');
-        const at = `${typeof f.file === 'string' ? f.file : ''}${num(f.line) ? `:${f.line}` : ''}`;
-        if (at) li.append(h('span', 'lint-finding-at', at));
-        li.append(h('span', 'lint-finding-text', f.text));
-        items.append(li);
-      });
-      more.append(items);
-      const under = h('tr', 'lint-found-row');
-      under.append(more);
-      body.append(under);
-    });
-    table.append(body);
-    return table;
-  }
   // The changed lines no test reached in a test run, from the coverage report its command wrote (the record's
   // coverage: {uncovered: [{file, lines}], count, checked} or {unknown: why}): one line that sums it up, then a row a
   // file with its lines. A lead for the reviewer, never a failure. null when the record has no coverage.
@@ -209,7 +111,7 @@
   // card: the card's id, so the output a step keeps shows its worktree as ./.
   const SETUP = /^(picked|worktree ready|dependencies linked|brief written|making the worktree|linking dependencies|writing the brief)$/;
   const BAR_NAME = { building: 'Build', landing: 'Land', pushed: 'Push', push: 'Push', 'push failed': 'Push', 'tests passed': 'Tests', 'tests failed': 'Tests' };
-  // What started a fix session, as its bar in "Every step" and the card's step pill name it ("Fix 3: main changed under it"): its
+  // What started a fix session, as its bar in "Show the time of every step" and the card's step pill name it ("Fix 3: main changed under it"): its
   // line's reason when it names one (a failed Done-when check on the reply, main moved, lint findings), else the step
   // before it (a NO-GO review's findings, a failed test run). The fix in progress has no line yet, so it is named only
   // where the step before it leaves one cause: failed tests; a lint line (lint findings, at either lint gate); a build,
@@ -330,7 +232,7 @@
   // A card's overall time with earlier attempts (the snapshot's earlier) says on hover that it includes them.
   function earlierTip(el, earlier) {
     const n = Array.isArray(earlier) ? earlier.length : 0;
-    if (n) tip(el, `Includes ${n === 1 ? 'the earlier attempt' : `the ${n} earlier attempts`}: "Every step" shows ${n === 1 ? 'its' : 'their'} steps`);
+    if (n) tip(el, `Includes ${n === 1 ? 'the earlier attempt' : `the ${n} earlier attempts`}: "Show the time of every step" shows ${n === 1 ? 'its' : 'their'} steps`);
     return el;
   }
   // earlier: the earlier cards of the same work (the snapshot's earlier, the first first), each above the steps as one
@@ -342,11 +244,11 @@
   // the judge found outside a card's change (filedOf); an earlier attempt's line is given its later cards' too, as a
   // card that lands from a kept patch files the findings of the review it kept, with no review of its own.
   function trackDetail(t, card, was, earlier, repoUrl, repo, filed) {
-    const det = h('details', 'track-detail'), sum = h('summary', null, 'Every step');
+    const det = h('details', 'track-detail'), sum = h('summary', null, 'Show the time of every step');
     if (typeof card === 'string') det.dataset.card = card;
     const total = h('p', 'tl-total'), ol = h('ol', 'timeline');
     // What was drawn before of this card's own steps, never of an earlier attempt's inside it. was may be the
-    // "Every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
+    // "Show the time of every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
     // attempts now, which keeps their open output boxes, and this card's steps take nothing from it.
     const mine = was && was.dataset.card === card ? was.querySelector(':scope > ol.timeline') : null;
     // The earlier attempts first and this card last: a later filing of a finding replaces an earlier one, as the
@@ -357,7 +259,7 @@
     const { bars, wait } = barsOf(t, all);
     bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups })));
     placeBars(det, total, bars, t, wait);
-    ol.setAttribute('aria-label', 'Every step, in order, on one time axis');
+    ol.setAttribute('aria-label', 'The time of every step, in order, on one time axis');
     det.append(sum, ...before, total, ol);
     det.hidden = !ol.children.length && !before.length;
     det.open = Boolean(was && was.open);
@@ -365,14 +267,14 @@
     det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed);
     return det;
   }
-  // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Every step" drawn over the one
+  // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Show the time of every step" drawn over the one
   // was had for it, with filed, the follow-ups of every attempt.
   function earlierLines(was, earlier, repoUrl, repo, filed) {
     return (Array.isArray(earlier) ? earlier : []).filter((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object').map((e) => {
       const prior = Boolean(was && was.dataset.card === e.card);
       const old = prior ? was : was ? Array.from(was.querySelectorAll(':scope > details.tl-earlier')).find((x) => x.dataset.card === e.card) : null;
       const d = trackDetail(e.track, e.card, old, null, repoUrl, repo, filed);
-      // The earlier card's "Every step" was the whole box, never this line: the line starts closed.
+      // The earlier card's "Show the time of every step" was the whole box, never this line: the line starts closed.
       if (prior) d.open = false;
       d.classList.add('tl-earlier');
       d.hidden = false;
@@ -430,29 +332,30 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The line of bar b in "Every step": its label, its lane on the time axis and what its steps say. at: the track (t),
-  // the card, the timeline drawn before (mine), the steps (all), and the repository for the findings (repoUrl, repo).
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (app.css,
+  // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
+  // (all), and the repository for the findings (repoUrl, repo).
   function barItem(b, at) {
-    const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar');
+    const li = h('li', 'tl-item'), label = h('span', 'tl-label', b.name), lane = h('span', 'tl-lane'), bar = h('span', 'tl-bar'), state = chip(...STEP_CHIP[b.state]);
     if (b.said) tip(label, b.said);
     li.dataset.state = b.state;
     li.tabIndex = 0;
     if (b.state === 'now') li.setAttribute('aria-current', 'step');
-    if (b.parts.some((s) => s.rerun === true)) label.append(chip('passed on re-run', 'warn'));
+    if (b.parts.some((s) => s.rerun === true)) label.append(chip('passed on re-run', 'warn')); const cs = b.parts.map((s) => s.cases).filter((n) => num(n) && n > 0).pop(); if (cs) label.append(chip(`${cs} ${cs === 1 ? 'test' : 'tests'}`, 'quiet')); // a test run's case total (track.jq cases), its last run's: kept once the run's live record goes
     lane.setAttribute('aria-hidden', 'true');
     lane.append(bar);
+    state.classList.add('tl-state');
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
-    li.append(label, lane, b.tip);
+    li.append(label, state, b.dur, lane, b.tip);
     // A review's verdict, findings count and what the judge made of it (its declined count opening the card's lines in
-    // the Declined panel) are one line under the bar: the label is too narrow for them.
-    const f = findings({ counts: b.counts }), jd = judged(b, at.card);
-    if (b.verdict || f || jd) {
-      const line = h('p', 'tl-review');
-      if (b.verdict) line.append(chip(verdictSaid(b.verdict), b.verdict === 'GO' ? 'ok' : 'warn'));
-      if (f) line.append(h('span', 'tl-findings', f));
-      if (jd) line.append(jd);
-      li.append(line);
-    }
+    // the Declined panel) are one line under the bar: the label is too narrow for them. A review with findings has that
+    // line as the summary of one closed fold that holds its findings and the copy of its raw text (reviewFold).
+    const f = findings({ counts: b.counts }), jd = judged(b, at.card), line = h('p', 'tl-review');
+    if (b.verdict) line.append(chip(verdictSaid(b.verdict), b.verdict === 'GO' ? 'ok' : 'warn'));
+    if (f) line.append(h('span', 'tl-findings', f));
+    if (jd) line.append(jd);
+    const said = b.parts.flatMap((s) => stepSaid(b, s, at)), held = said.filter((e) => e.matches('.review-findings, .review-raw'));
+    if (held.length) li.append(reviewFold(line, held, at.mine, held[0].dataset.step)); else if (line.childNodes.length) li.append(line);
     // The test run in progress says how far it has got.
     const prog = b.state === 'now' ? testProgress(at.t) : null;
     if (prog) li.append(h('p', 'tl-tests', prog));
@@ -464,19 +367,20 @@
       parts.open = Boolean(at.mine && at.mine.querySelector('.tl-parts[open]'));
       li.append(parts);
     }
-    b.parts.forEach((s) => li.append(...stepSaid(b, s, at)));
+    li.append(...said.filter((e) => !held.includes(e)));
     return li;
   }
   // What step s of bar b says under the bar. A blocked step's sentence and the output it failed on, and a NO-GO review's
   // findings, as Needs you shows them. A lint step with its commands shows a row for each in place of its reason
   // (lintRows). A reason (a judge's free text too, track.jq) draws its code as code (fill). A failed test run shows its
-  // failing files and cases in place of its reason, and its output under "Show full output". Its output stays open through
-  // a redraw: the toggle it replaces is the one of the same step (its place among the card's steps, which only grow).
+  // failing files in place of its reason, a row a file that opens to its cases (testFails), and its output under "Show
+  // full output". Its output stays open through a redraw: the toggle it replaces is the one of the same step (its place
+  // among the card's steps, which only grow).
   function stepSaid(b, s, at) {
     const els = [];
-    const fails = testFails(s.failures);
-    // Its bar's words on hover or focus say the same line, not the exit code.
     const step = `${at.all.indexOf(s)}:${s.name}`;
+    // Its bar's words on hover or focus say the same line, not the exit code.
+    const fails = testFails(s.failures, false, { step, mine: at.mine });
     const lint = lintRows(s.lint, step, at.mine);
     if (fails) { els.push(fails); b.why = fails.firstChild.textContent; }
     else if (lint) {
@@ -488,41 +392,35 @@
     const cov = testCoverage(s.coverage);
     if (cov) els.push(cov);
     const old = at.mine ? Array.from(at.mine.querySelectorAll('details.output')).find((x) => x.dataset.step === step) : null;
-    // A review's findings are one list of rows under the bar; its Show output keeps the review's text as written.
+    // A review's findings are one list of rows under the bar; in place of its Show output, a button copies its raw text.
     const review = /^review \d/.test(s.name);
     const was = review && at.mine ? Array.from(at.mine.querySelectorAll('.review-findings')).find((x) => x.dataset.step === step) : null;
     const rows = review ? reviewList(s.output, at.card, was, at.repoUrl, at.repo, s.at, at.filed, s.judge) : null;
     if (rows) { rows.dataset.step = step; els.push(rows); }
-    const out = output(s.output, at.card, s.name === 'tests failed' ? 'Show full output' : null, old, at.repoUrl, at.repo, review ? s.at : null, Boolean(rows));
+    const out = rows ? rawCopy(s.output, at.card) : output(s.output, at.card, s.name === 'tests failed' ? 'Show full output' : null, old, at.repoUrl, at.repo, review ? s.at : null);
     if (out) { out.dataset.step = step; els.push(out); }
     return els;
   }
   const barRunning = (b) => b.parts[b.parts.length - 1].state === 'now';
-  // Bar b's seconds, start and end (b.secs, b.start, b.end); the step in progress of track t counts to now.
+  // Bar b's seconds, start and end (b.secs, b.start, b.end); the step in progress of track t counts to now. b.timed:
+  // the bar has a time to show, a step that ran with its seconds read or the one in progress.
   function measureBar(b, t) {
     const sec = (s) => (s.state === 'now' ? Math.max(0, (now() - (parse(t.since) ?? now())) / 1000) : num(s.sec) ? Math.max(0, s.sec) : 0);
     b.secs = b.parts.reduce((a, s) => a + sec(s), 0);
+    b.timed = b.state !== 'todo' && b.state !== 'skipped' && b.parts.some((s) => s.state === 'now' || num(s.sec));
     b.end = barRunning(b) ? now() : parse(b.parts[b.parts.length - 1].at);
     b.start = b.end === null ? null : b.end - b.secs * 1000;
   }
-  // The time beside a bar sits after it, or before it near the axis's end; on the bar it needs no place.
-  function besideBar(b) {
-    b.dur.style.left = '';
-    b.dur.style.right = '';
-    delete b.dur.dataset.side;
-    if (b.dur.parentNode !== b.lane) return;
-    if (b.left + b.width <= 70) b.dur.style.left = `${(b.left + b.width).toFixed(2)}%`;
-    else { b.dur.style.right = `${(100 - b.left).toFixed(2)}%`; b.dur.dataset.side = 'before'; }
-  }
-  // Bar b's time and its words on hover.
+  // Bar b's time in its own column, never on the bar, and its words on hover. A step with no time shows no time and no bar.
   function barWords(b) {
-    const time = b.state === 'todo' || b.state === 'skipped' ? STEP_WORD[b.state] : took(b.secs);
+    const time = b.timed ? took(b.secs) : '';
     b.dur.textContent = time;
+    b.bar.hidden = !time;
     const clocks = b.start !== null && b.end !== null ? `, ${clock(new Date(b.start).toISOString())} to ${b.state === 'now' ? 'now' : clock(new Date(b.end).toISOString())}` : '';
     const reason = b.state === 'failed' ? `: ${b.why ? b.why.split('\n')[0] : b.parts[b.parts.length - 1].name}` : '';
-    b.tip.textContent = `${b.name}: ${STEP_WORD[b.state]}, ${time}${clocks}${reason}`;
+    b.tip.textContent = `${b.name}: ${STEP_WORD[b.state]}${time ? `, ${time}` : ''}${clocks}${reason}`;
   }
-  // The total line over "Every step" (total): the axis's length and ends, the time in steps when pauses make it
+  // The total line over "Show the time of every step" (total): the axis's length and ends, the time in steps when pauses make it
   // shorter (a judge's bar not added: its seconds are in its review's), and the queue's wait apart. ax: the axis's
   // bars, its start (from), whether its bars have their times (timed), whether a step runs (open), and the wait.
   function totalSaid(total, ax) {
@@ -534,10 +432,10 @@
     // The line is one line high and may be cut (app.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
-  // Each bar's time, place and length on the axis, its time on it and its words, at the draw. The axis is fixed then:
-  // while a step runs it has room after now (a tenth of its length, a minute at least) for that bar to grow into
-  // each second, and only that bar's length and the time texts change till the next draw. A tick that put the axis
-  // again moved every bar, and their times between bar and lane, under the reader each second.
+  // Each bar's time, place and length on the axis and its words, at the draw. The axis is fixed then: while a step
+  // runs it has room after now (a tenth of its length, a minute at least) for that bar to grow into each second, and
+  // only that bar's length and the time texts change till the next draw. A tick that put the axis again moved every
+  // bar under the reader each second.
   function placeBars(det, total, bars, t, wait) {
     const open = bars.some((b) => b.state === 'now');
     bars.forEach((b) => measureBar(b, t));
@@ -554,32 +452,28 @@
       b.width = share(b.secs * 1000);
       b.bar.style.left = `${b.left.toFixed(2)}%`;
       b.bar.style.width = `${b.width.toFixed(2)}%`;
-      // The time is on the bar when it is wide enough, else beside it.
-      (b.width >= 25 ? b.bar : b.lane).append(b.dur);
-      besideBar(b);
       barWords(b);
     });
     said();
-    // Each second: the running bar grows, to the axis's end at most; its time stays where the draw put it (a node moved
-    // under the reader moves the page), and the texts count on.
+    // Each second: the running bar grows, to the axis's end at most, and the texts count on; no node moves (a node
+    // moved under the reader moves the page).
     if (open) {
       det.retime = () => {
         bars.filter(barRunning).forEach((b) => {
           measureBar(b, t);
           b.width = Math.min(100 - b.left, share(b.secs * 1000));
           b.bar.style.width = `${b.width.toFixed(2)}%`;
-          besideBar(b);
           barWords(b);
         });
         said();
       };
     }
   }
-  // A closed "Every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
+  // A closed "Show the time of every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
   // hidden as trackDetail's is, when it has no step and no earlier attempt to show.
   function trackShell(t, card, earlier) {
     const det = h('details', 'track-detail');
-    det.append(h('summary', null, 'Every step'));
+    det.append(h('summary', null, 'Show the time of every step'));
     if (typeof card === 'string') det.dataset.card = card;
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;

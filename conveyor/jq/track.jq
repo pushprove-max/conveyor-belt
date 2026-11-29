@@ -207,7 +207,9 @@
                  sec: (if $l.step == "picked" then null elif $l.step == "judge" then $l.sec // null else $l.took // null end), at: $l.time}
                 # A filed line's outside: the findings the judge found outside the card's change, each {finding, issue}.
                 + (if $l.step == "filed" then {n: ($l.n // 0)} + (if $l.outside then {outside: $l.outside} else {} end) elif $l.step == "review" then {counts: ($l.counts // null), judge: ($l.judge // null)}
-                   elif $l.step == "test" and $l.result == "pass" and $l.rerun != null then {rerun: true} else {} end)
+                   elif $l.step == "test" then (if $l.result == "pass" and $l.rerun != null then {rerun: true} else {} end)
+                     # cases: how many cases the run counted as it ran them (testrec() caseTotal, never selected.cases, a log's count of the cases it selected), when above 0, so a run's total stays shown once its live record goes.
+                     + ($l.caseTotal? | if type == "number" and . > 0 then {cases: .} else {} end) else {} end)
                 # A blocked line's sentence (why) and the end of its output, a failed test run's, review's or issue closing's reason (why),
                 # a worktree line's reason (why: how the card took up a kept patch), a lint line's reason (why: each
                 # command's result and seconds, `skipped: missing <tool>`, `tools ran as installed`), a NO-GO review's findings (output), a failed test run's failing files (failures) and the end of its output, and a

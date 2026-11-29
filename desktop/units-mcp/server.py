@@ -293,9 +293,11 @@ MAX_LIMIT = 16 * 1024
 
 def feed_dir(checkout):
     """The Board's folder, named by units.tsx's own FEED_DIR script (read from that file, so the two never drift);
-    None when it cannot be named."""
+    None when it cannot be named. The file is the one beside the server, as `conveyor.sh setup desktop` bundles it,
+    else the plugin's own (the server run from the plugin's checkout)."""
+    beside = HERE / "units.tsx"
     try:
-        tsx = (HERE.parents[1] / "hooks" / "units.tsx").read_text(encoding="utf-8")
+        tsx = (beside if beside.is_file() else HERE.parents[1] / "hooks" / "units.tsx").read_text(encoding="utf-8")
     except OSError:
         return None
     m = re.search(r"^const FEED_DIR = String\.raw`\n(.*?)^`$", tsx, re.DOTALL | re.MULTILINE)

@@ -4,7 +4,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases, outText } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -90,7 +90,7 @@ test('Health: a failing push is one plain line with its output under "Show outpu
   const out = push.querySelector(':scope > details.output');
   assert.ok(out && !out.open, 'the output is under a closed toggle');
   assert.equal(out.querySelector('summary').textContent, 'Show output');
-  assert.equal(out.querySelector('.output-text').textContent, PUSH_OUT, 'the output is all there, as the hook printed it');
+  assert.equal(outText(out), PUSH_OUT, 'the output is all there, as the hook printed it');
   const line = Array.from(push.children).filter((n) => n !== out).map((n) => n.textContent).join(' ');
   assert.match(line, /^Failing Push failing for 8 min: typecheck-web failed Next: /);
   assert.ok(!line.includes('error TS2322'), `the row's own line carries none of the output: ${line}`);
@@ -106,7 +106,7 @@ test('Health: a failing push is one plain line with its output under "Show outpu
   const cut = host.querySelector(':scope > .detail').textContent;
   assert.equal(cut.length, 100, 'cut to 100 characters');
   assert.ok(cut.endsWith('…'));
-  assert.equal(host.querySelector(':scope > details.output .output-text').textContent, data.panels.health.data.host.error.trim(), 'the whole reason under Show output');
+  assert.equal(outText(host.querySelector(':scope > details.output')), data.panels.health.data.host.error.trim(), 'the whole reason under Show output');
 });
 
 // Issue 139: a plugin problem a Foreman noted needs the owner, who alone can fix or file it in the plugin's repository.
@@ -264,7 +264,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   es.readyState = 1; es.emit('open');
   const out = dd(w, 'Last push').querySelector(':scope > details.output');
   out.open = true;
-  out.querySelector('pre.output-text').scrollTop = 120;
+  out.querySelector('ol.output-rows').scrollTop = 120;
   panel(w, 'health').querySelector('details.checks-fine').open = true;
   const before = dd(w, 'Last push');
   const part = clone(data.panels.health);
@@ -274,7 +274,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   assert.ok(dd(w, 'Last push').querySelector(':scope > details.output').open, "the push's output stays open");
   await Promise.resolve();
   assert.equal(dd(w, 'Last push').querySelector(':scope > details.output'), out, 'the same output keeps the same box');
-  assert.equal(out.querySelector('pre.output-text').scrollTop, 120, 'and its scroll');
+  assert.equal(out.querySelector('ol.output-rows').scrollTop, 120, 'and its scroll');
   assert.ok(panel(w, 'health').querySelector('details.checks-fine').open, '"checks fine" stays open');
   assert.equal(dd(w, 'Flaky tests').querySelector(':scope > details.output').open, false, 'a toggle not opened stays shut');
 });
@@ -289,12 +289,12 @@ test('Health: the Data row that turns stale on a tick leaves "checks fine" and l
   deliver(w, data);
   es.readyState = 1; es.emit('open');
   es.emit('panel', { id: 'health', part: clone(data.panels.health), updatedAt: iso(T0) });
-  assert.ok(panel(w, 'health').querySelector('details.checks-fine dt[data-check="Data"]'), 'Live is fine');
+  assert.ok(panel(w, 'health').querySelector('details.checks-fine dt[data-check="Age of the data on this page"]'), 'Live is fine');
   tick(w, 91000); // past health.js STREAM_EXPIRE_MS (90 s)
-  assert.deepEqual(failingRows(w), ['Data']);
-  assert.match(dd(w, 'Data').textContent, /91 s old.*the live feed stopped.*Next: Reload the page.*press Restart the Board's feed, below\./);
+  assert.deepEqual(failingRows(w), ['Age of the data on this page']);
+  assert.match(dd(w, 'Age of the data on this page').textContent, /91 s old.*the live feed stopped.*Next: Reload the page.*press Restart the Board's feed, below\./);
   // Issue 115: the restart its next step names is in the row, also once the tick has drawn the row again.
-  assert.equal(dd(w, 'Data').querySelector('[data-act="restart"]')?.textContent, 'Restart the Board\'s feed');
+  assert.equal(dd(w, 'Age of the data on this page').querySelector('[data-act="restart"]')?.textContent, 'Restart the Board\'s feed');
 });
 
 // Issue 407 (UX3). Bug: three words for the same wait ("the next snapshot", "the next reading", "within a minute");
@@ -662,21 +662,21 @@ test('Health: a kept snapshot turns into a warning with its age on the tick it i
   const data = full();
   data.panels.health.data.records[0].snapshotAt = iso(T0 - 30000);
   deliver(w, data);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot"]'), null, 'no row for a snapshot 30 s old');
+  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot (state record of Conveyor)"]'), null, 'no row for a snapshot 30 s old');
   tick(w, 25000);
-  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot"]'), null, 'still no row at 55 s');
+  assert.equal(panel(w, 'health').querySelector('dt[data-check="Snapshot (state record of Conveyor)"]'), null, 'still no row at 55 s');
   tick(w, 35000);
-  assert.ok(failingRows(w).includes('Snapshot'), 'the snapshot now 90 s old is a failing row');
-  const row = dd(w, 'Snapshot');
+  assert.ok(failingRows(w).includes('Snapshot (state record of Conveyor)'), 'the snapshot now 90 s old is a failing row');
+  const row = dd(w, 'Snapshot (state record of Conveyor)');
   assert.match(row.textContent, /^Old.*made.*1 min.*ago/);
   assert.match(row.querySelector('.check-next').textContent, /^Next: .*conveyor\.sh snapshot --fresh/);
 });
 
 // Bug: a landed card not pushed sent the owner to the Rules tab for Push landed, which is on the Control tab.
-test('Health: cards not pushed name Push landed on the Control tab', () => {
+test('Health: cards not pushed name Push landed on the Overview tab', () => {
   const w = page('health');
   const data = full();
   data.panels.health.data.records[0].unpushed = [{ card: 'c1-7', issue: 7, since: iso(T0 - 600000) }];
   deliver(w, data);
-  assert.match(dd(w, 'Last push').querySelector('.check-next').textContent, /Push landed on the Control tab pushes them\.$/);
+  assert.match(dd(w, 'Last push').querySelector('.check-next').textContent, /Push landed on the Overview tab pushes them\.$/);
 });

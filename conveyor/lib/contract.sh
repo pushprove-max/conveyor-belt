@@ -35,22 +35,27 @@ contracthook() {
 # check read <base>..<tip> alone, so two cards that each passed landed and the push of both was refused; read from the
 # answer alone, a card passed on a test an earlier unpushed card changed, and the push that starts after that card was
 # refused; and read from every commit up to <base>, a card was refused from a commit inside a batch, where main never
-# was. An answer that is not under <base> (an older checker that has no --base-only, no remote branch) is <base>: no
-# range leaves out the card's own change. <covered>: the commits under <base> that the landing of <tip> lands with it
-# (the cards of its batch before it) whose landed lines the checker will read as reviewed (contractcovered()): it has no
-# record of them yet, so its answer stops at them, though the push, which reads their records, does not (contractbase()).
+# was. An answer that is neither under <base> nor from <base> to <tip> (an older checker that has no --base-only, no
+# remote branch) is <base>: no range leaves out a change of the card that the push checks. <covered>: the commits under
+# <base> that the landing of <tip> lands with it (the cards of its batch before it) whose landed lines the checker will
+# read as reviewed (contractcovered()): it has no record of them yet, so its answer stops at them, though the push,
+# which reads their records, does not (contractbase()). The reviewed landed lines of the card records are passed with
+# them: an older checker that has no <from> cannot move past them from <from>, though the push from <from> does.
 contractrange() { # <dir> <base> <tip> [<covered>, one a line]
-  local h rc b ps p ms bs
+  local h rc b ps p ms bs rv
   CONTRACT_OUT=''
   h=$(contracthook) || return 0
   [ -f "$h" ] || { CONTRACT_OUT="main's pre-push hook runs the persisted-contract check, and $h is missing"; return 1; }
-  b=$(contractbase "$1" "$h" "$2" "$3" "${4-}")
+  # The commits the push reads as reviewed: <covered>, and each landed line of the card records that is reviewed.
+  rv=${4-}$'\n'$(jq -rR 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.sha | type) == "string")
+    | select('"$CONTRACTREVIEWED"') | .sha' "$STATE" 2>/dev/null)
+  b=$(contractbase "$1" "$h" "$2" "$3" "$rv")
   ps=$(git -C "$1" rev-list --ancestry-path "$b..$2" 2>&1) || { CONTRACT_OUT="the commits from $b to $2 cannot be listed: $ps"; return 1; }
   # The commits main has been at (its reflog, and main now when it keeps none) on the path from the answer to <base>.
   ms=$( { git -C "$1" reflog show --format=%H "refs/heads/$BRANCH" -- 2>/dev/null; git -C "$1" rev-parse -q --verify "refs/heads/$BRANCH^{commit}"; } \
     | grep -Fx -f <(printf '%s\n' "$ps") | sort -u)
   bs=$b
-  for p in $ms; do bs+=$'\n'$(contractbase "$1" "$h" "$2" "$3" "${4-}" "$p"); done
+  for p in $ms; do bs+=$'\n'$(contractbase "$1" "$h" "$2" "$3" "$rv" "$p"); done
   for p in $(awk '!seen[$0]++' <<<"$bs"); do
     CONTRACT_OUT=$(cd "$1" && bash "$h" --contract-range "$p" "$3" 2>&1 < /dev/null 8>&-); rc=$?
     [ $rc = 0 ] || break
@@ -59,28 +64,38 @@ contractrange() { # <dir> <base> <tip> [<covered>, one a line]
   [ $rc = 2 ] && [[ $CONTRACT_OUT == *BLOCKED:* ]] && return 2
   CONTRACT_OUT="exit $rc: $CONTRACT_OUT"; return 1
 }
-# The checker's answer for <tip> (--base-only; with <from>, as if the remote branch were at that commit), in <dir>. With
-# no <from>: <base> when it gives none, or one that is not under <base>. With <from>: <from> when it gives none, or one
-# that is not under <base> and at or after <from>: an older checker that has no <from> gives its answer from the remote
-# branch, which can leave out a commit after <from> that the push from <from> checks (bug: a card landed on such a
-# commit's test, and that push refused it). When the commit just after the answer, toward <base>, is in <covered>, the
-# answer is the checker's from that commit, as the push reads it once those records are written (bug: a batch card was
-# refused from a commit of its batch whose record was not yet written, where no push starts).
-contractbase() { # <dir> <checker> <base> <tip> <covered, one a line> [<from>]
+# The checker's answer for <tip> (--base-only; with <from>, as if the remote branch were at that commit), in <dir>. An
+# answer from <base> to <tip> stands: the checker moves past reviewed, docs and tooling commits, so a docs-only card
+# can get its own tip back, and the push from there checks nothing (bug: that tip was replaced with <from>, and the
+# card was refused on reviewed commits the push skips). With no <from>: <base> when it gives none, or one that is
+# neither under <base> nor from <base> to <tip>. With <from>: <from> when it gives none, or one that is neither (under
+# <base> or from <base> to <tip>) nor at or after <from>: an older checker that has no <from> gives its answer from the
+# remote branch, which can leave out a commit after <from> that the push from <from> checks (bug: a card landed on such
+# a commit's test, and that push refused it). When the commit just after the answer, toward <base>, is in <reviewed>,
+# or its own change is of the checker's class docs or tooling (--class-range), the answer is the checker's from that
+# commit, as the push reads it once those records are written (bug: a batch card was refused from a commit of its batch
+# whose record was not yet written, where no push starts), and as the push from <from> reads it with a checker that has
+# no <from> (bug: that <from> stood, and a card was refused on landed reviewed commits, or a docs commit with no review
+# record, after it that the push skips).
+contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
   local a n
   while :; do
     a=$(cd "$1" && bash "$2" --base-only "$4" ${6:+"$6"} 2>/dev/null < /dev/null 8>&-) && a=$(git -C "$1" rev-parse -q --verify "${a:-none}^{commit}" 2>/dev/null) \
-      && git -C "$1" merge-base --is-ancestor "$a" "$3" 2>/dev/null && { [ -z "${6-}" ] || git -C "$1" merge-base --is-ancestor "$6" "$a" 2>/dev/null; } || a=${6:-$3}
+      && { git -C "$1" merge-base --is-ancestor "$a" "$3" 2>/dev/null \
+        || { git -C "$1" merge-base --is-ancestor "$3" "$a" 2>/dev/null && git -C "$1" merge-base --is-ancestor "$a" "$4" 2>/dev/null; }; } \
+      && { [ -z "${6-}" ] || git -C "$1" merge-base --is-ancestor "$6" "$a" 2>/dev/null; } || a=${6:-$3}
     n=$(git -C "$1" rev-list --reverse --ancestry-path "$a..$3" 2>/dev/null | head -n 1)
-    [ -n "$n" ] && grep -qxF -e "$n" <<<"$5" || break
+    [ -n "$n" ] || break
+    grep -qxF -e "$n" <<<"$5" || case $(cd "$1" && bash "$2" --class-range "$n^" "$n" 2>/dev/null < /dev/null 8>&-) in docs|tooling) ;; *) break ;; esac
     set -- "$1" "$2" "$3" "$4" "$5" "$n"
   done
   echo "$a"
 }
 # The landed line <json> (landone(), lib/claim.sh) is one the checker reads as reviewed (conveyor_reviewed() in
 # .claude/hooks/adversarial-review-gate.sh, the same rule): no leftover finding, or each one filed as a follow-up.
+CONTRACTREVIEWED='.leftover == null or ((.leftover == true) and (.followups | type) == "array" and (.followups | length) > 0)'
 contractcovered() { # <json>
-  jq -e '.leftover == null or ((.leftover == true) and (.followups | type) == "array" and (.followups | length) > 0)' <<<"$1" > /dev/null 2>&1
+  jq -e "$CONTRACTREVIEWED" <<<"$1" > /dev/null 2>&1
 }
 
 # The check on <worktree>'s staged change (HEAD to a commit of its index), in the worktree, as contractrange().

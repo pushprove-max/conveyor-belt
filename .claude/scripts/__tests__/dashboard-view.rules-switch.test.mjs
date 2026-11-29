@@ -132,12 +132,6 @@ test('Rules: the last change here is always shown, with Undo that puts the setti
     assert.equal((await sent(p, () => act(rulesP(p), a).click())).length, 1, `${a} sent`);
     assert.deepEqual(await sent(p, () => act(rulesP(p).querySelector('.rules-last'), 'undo').click()), [{ ...undo, repo: 'sample' }], `undo of ${a}`);
   }
-  // An unpin is undone (issue 407) by the pinned order as it was, from this line too.
-  const u = boot({ tab: 'rules' });
-  deliver(u, full());
-  await sent(u, () => act(rulesP(u), 'unpin').click());
-  assert.match(rulesP(u).querySelector('.rules-last').textContent, /unpinned #21/);
-  assert.deepEqual(await sent(u, () => act(rulesP(u).querySelector('.rules-last'), 'undo').click()), [{ action: 'order', args: ['21'], repo: 'sample' }], 'undo of unpin');
   // Another project shows none of this one's last change.
   const other = full();
   other.panels.rules.data = { ...other.panels.rules.data, repo: 'widgetshop' };

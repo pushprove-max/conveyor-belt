@@ -40,13 +40,16 @@ found and where.
   line, and `conveyor.sh doctor` shows a warning with the command that installs it.
 - OpenCode 1.x, only for OpenCode models (`npm install -g opencode-ai`). Setup does not install it. See
   [Models](configuration.md#models).
-- The Antigravity CLI (`agy`), only for a builder on antigravity (`conveyor.sh control model antigravity <model>`).
+- The Antigravity CLI (`agy`), only for a seat on antigravity (`conveyor.sh control model|reviewer|judge|tests
+  antigravity <model>`).
   Setup does not install it. Sign in once: run `agy` in a terminal. To use a Gemini API key, set `modelProvider` to
   `gemini` in `~/.gemini/antigravity-cli/settings.json` and set `GEMINI_API_KEY`. When `agy` is installed, setup and
   `conveyor.sh doctor` check its sign-in and show the command to run when it has none. A missing sign-in is a
   warning until a seat runs on antigravity. An `agy` session needs `node`: the card guards run before each of its tool
-  calls, from the file `.agents/hooks.json` that Conveyor writes in the card's worktree. A project that tracks its own
-  `.agents/hooks.json` cannot run an `agy` builder.
+  calls, from the file `.agents/hooks.json` that Conveyor writes in the folder where the session runs: the card's
+  worktree, a copy of main for a test action or a scratch folder for a judge call. A project that tracks its own
+  `.agents/hooks.json` cannot run an `agy` session. Neither can a folder whose `.agents` or `.agents/hooks.json` is a
+  symbolic link.
 
 Conveyor runs on macOS and Linux.
 
@@ -136,7 +139,12 @@ it did not add before. After you answer no, or when you did not answer, it adds 
 again after you remove it. To undo them, run `conveyor.sh setup --lean-settings no` in your project's checkout.
 Given alone, `--lean-settings` changes only these settings. It removes each setting that still has the value that
 Conveyor wrote, and sets Serena's line back to `web_dashboard: true` while it is still `false`. The updates and the
-undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`. A setting that you changed stays as it is. `conveyor.sh
+undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`, or point a settings link at another file. A setting that you changed stays as it is. When an older version of
+Conveyor saved your answer and the record's `added` list names a setting, Conveyor cannot know which files it
+changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
+in that case, take away only the settings that `added` names from the file that Conveyor changed. When `added`
+names `serena:web_dashboard`, set Serena's line back to `web_dashboard: true`. Keep your other changes in that file.
+Then remove the record. When `added` is empty, the updates and the undo work as they do for a new record. `conveyor.sh
 doctor` shows your answer, and each setting as `set`, `set by the user` or `missing`.
 
 Setup also reads the names of your project's tracked files and your test command, to find how your test files are
@@ -448,6 +456,22 @@ why and where the service's log is, and it exits with an error. Setup and `conve
 the project to a newer commit than the service's. Setup does this before it writes a new field in the pack. An older
 Conveyor does not know a new field, and it does not run a project whose pack has one. When the service runs a
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
+While a release run of any project of the service is in progress, setup and `take` do not start the service again,
+because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
+error. Setup then writes no new field in the pack.
+
+To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
+card, and the cards in flight go on to their end. When no project has a card running, the command restarts the
+service once (`systemctl --user restart` on Linux, `launchctl kickstart` on macOS), and each project picks cards
+again. If cards still run after 120 minutes, the command does not restart the service. It names each project that
+has cards, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
+--cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
+cannot stop it, and it says so. `conveyor.sh machine-restart --now`
+restarts the service at once: the cards in flight stop, and Conveyor picks them again with their work kept.
+In a Conveyor session, a command that restarts or stops `conveyor-machine.service` with `systemctl`, also through
+`ssh`, is refused, and the refusal names `conveyor.sh machine-restart`.
+`machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer
+commit, use `install-service`, as above.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the
 project's commit. `doctor` prints a `missing:` line, and the Board's Health shows "Conveyor's version" as "Too old for
@@ -455,7 +479,8 @@ the pack". Each tells you to run `conveyor.sh install-service` in the project's 
 
 Setup's last question is "Start Conveyor now as this machine's service?". Yes runs `install-service`. Beside it,
 when the Board is not running, setup asks "Start the Board now?". A Board that runs an older release than the
-project is not asked about: setup starts it again on the project's release. Yes runs `conveyor.sh board`, which starts the
+project is not asked about: setup starts it again on the project's release. While a release run of any project of the
+Board is in progress, setup does not start the Board again. It prints the `conveyor.sh board` command to run when the run ends. Yes runs `conveyor.sh board`, which starts the
 [Board](board.md) as this machine's user service. It asks for no password: **No login on this device** lets you in
 from this machine. When that setting is off and no admin has a password, setup asks you for one in Claude Code's
 prompt and gives it to `conveyor.sh board` in a file that it deletes. To log in from another device, add a user on the

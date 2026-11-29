@@ -351,7 +351,7 @@ t_switchsave() {
 # which card() sets only after the split check, and `set -u` ended the card ("hdr: unbound variable"). Here card c-5
 # of #5 (big, slices.test.sh) runs the engine's own card() on commit old1 with loop.json naming new2 (a copy of this
 # engine with a function newmark() of its own); the split check files the judge's two slices, its file step begins
-# (began()), and the card switches to new2 there and ends closed, its slices filed, not blocked.
+# (began()), and the card switches to new2 there and ends closed (its `closed` record names the slices), not blocked.
 t_switchsplit() {
   local new out
   slices on "$SPLIT2" "[$(big 5)]"; export XDG_DATA_HOME=$T/$CASE/data; new=$XDG_DATA_HOME/conveyor/versions/new2/conveyor
@@ -364,6 +364,10 @@ t_switchsplit() {
     || fail "c-5 did not switch to new2 in its split step and go on: $out"
   [ "$(st 'select(.step == "split") | .result')" = split ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] && [ -z "$(st 'select(.step == "blocked")')" ] \
     || fail "c-5 did not file its slices and end unblocked after the switch: $(st '"\(.step) \(.result)"' | paste -sd,) $out"
+  # card() returns 0 with or without its closing line, and this case calls it directly, so turnended() (lib/run.sh)
+  # never looks for one: a split card that switched and left no `closed` record would be blocked in the real loop.
+  [ "$(st 'select(.step == "closed") | "\(.result) \(.followups | tojson)"')" = 'ok [100101,100102]' ] \
+    || fail "c-5 left no closed record naming its slices after the switch: $(st '"\(.step) \(.result)"' | paste -sd,) $out"
 }
 
 # Bug: the loop that a restart starts adopts a card that has landed and not pushed yet; the card's process ends while

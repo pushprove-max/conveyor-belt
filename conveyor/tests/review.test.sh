@@ -190,15 +190,16 @@ t_leftover() {
   # each filed as the card files them; the depth the card reads of each issue first (fudepth()), to file or decline.
   fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json"); fudepth "$i"; followups c1-7 "$i" "$STUB/r.review"
     i=$(jq -c "select(.number == 100101)" "$STUB/filed"); fudepth "$i"; echo "$MAX_DEPTH"; followups c2-100101 "$i" "$STUB/r.review"'
-  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '0 [100101,100102,100103] 1 2 [100104,100105] ' ] \
+  # Each card's findings share one follow-up (#1893): #7's three, and the P0 and the unmarked P1 of #100101's card.
+  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '0 [100101] 1 2 [100102] ' ] \
     || fail "the follow-ups of #7, or those of its depth-1 follow-up under the cap of 2, were not filed: $(cat "$T/$CASE/run.out")"
-  [ "$(jq -rs '.[:3][] | [.title, (.labels | map(.name) | join(" ")), .milestone.title] | join(" | ")' "$STUB/filed")" = '[P0] a.txt:1 wrong word | conveyor-followup bug P0 area:billing | M1
-b.txt:22 no mark here | conveyor-followup bug P1 area:billing | M1
-[P2] c.txt:3 a nit | conveyor-followup bug P2 area:billing | M1' ] || fail "follow-ups filed: $(cat "$STUB/filed")"
-  [ "$(jq -rs --arg c c1-7 '.[:3] | map(select((.body | contains("#7")) and (.body | contains($c)) and (.body | test("(^|\n)Follow-up depth: 1(\n|$)")))) | length' "$STUB/filed")" = 3 ] \
-    && jq -rs '.[1].body' "$STUB/filed" | grep -q 'b.txt:22' || fail "a follow-up's body lacks the parent, the card, the file:line or the depth line: $(cat "$STUB/filed")"
-  [ "$(jq -rs --arg c c2-100101 '.[3:] | map(select((.body | contains("Follow-up to #100101 (Conveyor card \($c))")) and (.body | test("(^|\n)Follow-up depth: 2$")))) | length' "$STUB/filed")" = 2 ] \
-    || fail "a depth-1 follow-up's follow-ups do not name their parent, or do not carry depth 2: $(tail -n 2 "$STUB/filed")"
+  [ "$(jq -rs '.[:1][] | [.title, (.labels | map(.name) | join(" ")), .milestone.title] | join(" | ")' "$STUB/filed")" = 'Review follow-ups of #7: 3 findings | conveyor-followup bug P0 area:billing | M1' ] \
+    && [ "$(jq -rs '.[0].body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P0] a.txt:1 wrong word|Finding: b.txt:22 no mark here|Finding: [P2] c.txt:3 a nit|' ] \
+    || fail "follow-ups filed: $(cat "$STUB/filed")"
+  [ "$(jq -rs --arg c c1-7 '.[:1] | map(select((.body | contains("#7")) and (.body | contains($c)) and (.body | test("(^|\n)Follow-up depth: 1(\n|$)")))) | length' "$STUB/filed")" = 1 ] \
+    && jq -rs '.[0].body' "$STUB/filed" | grep -qx 'Where: b.txt:22' || fail "a follow-up's body lacks the parent, the card, the file:line or the depth line: $(cat "$STUB/filed")"
+  [ "$(jq -rs --arg c c2-100101 '.[1:] | map(select((.body | contains("Follow-up to #100101 (Conveyor card \($c))")) and (.body | test("(^|\n)Follow-up depth: 2(\n|$)")) and (.body | [scan("(?:^|\n)Finding: ")] | length == 2))) | length' "$STUB/filed")" = 1 ] \
+    || fail "a depth-1 follow-up's follow-up does not name its parent, hold its two findings, or carry depth 2: $(tail -n 1 "$STUB/filed")"
   [ ! -e "$ST/declined.jsonl" ] || fail "a follow-up's card declined a finding: $(cat "$ST/declined.jsonl")"
 }
 # Bugs: with one card in flight and nothing else to pick, the run stops picking, and the follow-ups that
@@ -221,7 +222,8 @@ EOF
 case $(cat) in *'# Issue #8:'*) while [ -d "$STUB" ]; do [ -e "$STUB/filed" ] && break; sleep 0.1; done; exit 1 ;; *'# Issue #7:'*) . "$STUB/build" ;; esac
 echo '{"type":"result","is_error":false,"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":999,"output_tokens":5}}'
 EOF
-  printf '[P2] a.txt:1 a nit\n[P3] c.txt:3 a style nit\nUSER-VISIBLE: no\nVERDICT: NO-GO\n' > "$STUB/codex-answer" # every review's answer
+  # Every review's answer: nine findings, so its follow-ups are two (FUMAX, 8 a follow-up: #1893).
+  { for i in 1 2 3 4 5 6 7 8; do printf '[P2] a.txt:%s a nit %s\n' "$i" "$i"; done; printf '[P3] c.txt:3 a style nit\nUSER-VISIBLE: no\nVERDICT: NO-GO\n'; } > "$STUB/codex-answer"
   loop run >/dev/null || fail "run exited non-zero"
   steps=$(st 'select(.step | IN("picked", "landed", "blocked")) | "\(.issue) \(.step)"')
   at() { grep -nx "$1" <<<"$steps" | cut -d: -f1; }
@@ -237,7 +239,9 @@ EOF
 # Bug: a blocked card's session output, error output and last review were deleted with its worktree.
 t_filefail() {
   # The last review holds no P0 and no P1 (a P1 gets its own fix round first: t_p1lastnew), so its findings are filed.
-  setup "[$(issue 7 2026-01-01)]"; for i in 1 2; do moved $i "$NOGO3" > "$STUB/review.$i"; done; n3=${NOGO3/\[P0\]/[P2]}; echo "${n3/b.txt:22/[P2] b.txt:22}" > "$STUB/review.3"; head=$(git -C "$R" rev-parse HEAD)
+  setup "[$(issue 7 2026-01-01)]"; for i in 1 2; do moved $i "$NOGO3" > "$STUB/review.$i"; done; head=$(git -C "$R" rev-parse HEAD)
+  # Nine findings, so the ninth (b.txt:22) is a follow-up of its own (FUMAX, 8 a follow-up: #1893), filed after the first eight.
+  { for i in 1 2 3 4 5 6 7 8; do printf '[P2] a.txt:%s wrong word %s\n' "$i" "$i"; done; printf '%s\n' '[P2] b.txt:22 no mark here' 'USER-VISIBLE: no' 'VERDICT: NO-GO'; } > "$STUB/review.3"
   echo '[ "$n" != 100102 ] || { echo "could not add label" >&2; exit 1; }' > "$STUB/create-cmd"
   # loop: only a whole card run files a last review's findings, then withdraws them when a filing fails
   loop run >/dev/null || fail "run exited non-zero"
@@ -252,7 +256,7 @@ t_filefail() {
   [ "$(ls "$k" | sed 's/.*\.//' | sort | tr '\n' ' ')" = "base err out patch rerun review rounds test testlog withdrawn " ] && grep -q 'wrong word' "$k"/*.review || fail "evidence not kept: $(ls "$k")"
   # Bugs: the blocked card's change went with its worktree; the withdrawn follow-up closed as completed, its finding kept nowhere.
   grep -qx '+two' "$k"/*.patch && [ "$(cat "$k"/*.base)" = "$head" ] || fail "the blocked card's change was not kept as a patch with the commit it was built on: $(ls "$k")"
-  [ "$(cat "$k"/*.withdrawn)" = '#100101 [P2] a.txt:1 wrong word' ] && grep -q -- '--reason not planned --comment .*#7 ' "$STUB/close-comments" \
+  [ "$(cat "$k"/*.withdrawn)" = "$(for i in 1 2 3 4 5 6 7 8; do echo "#100101 [P2] a.txt:$i wrong word $i"; done)" ] && grep -q -- '--reason not planned --comment .*#7 ' "$STUB/close-comments" \
     || fail "the withdrawn follow-up was not closed as not planned naming #7, or its finding was not kept: $(cat "$STUB/close-comments" "$k"/*.withdrawn 2>&1)"
 }
 
@@ -399,7 +403,7 @@ t_lastp0() {
   [ "$AFTER" = '{"res":"NO-GO","after":"last","last":"1","stop":"max-reviews","hard":"","last0":"[P0] a.txt:3 drops the payment","isfu":"","priv":"","why":""}' ] \
     && [ "$(cat "$T/$CASE/go" 2>&1)" = '[]' ] && [ -z "$(st 'select(.step == "blocked")' 2>/dev/null)" ] \
     || fail "a last NO-GO with a P0 (review 3: [P0] a.txt:3 drops the payment) did not go on to land: $AFTER go $(cat "$T/$CASE/go" 2>&1) $(st 'select(.step == "blocked")' 2>&1)"
-  [ "$(cat "$T/$CASE/ups" 2>&1)" = '[100101,100102]' ] && [ "$(jq -r .title "$STUB/filed" | tr '\n' '|')" = '[P0] a.txt:3 drops the payment|[P2] c.txt:3 a nit|' ] \
+  [ "$(cat "$T/$CASE/ups" 2>&1)" = '[100101]' ] && [ "$(jq -r '.body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P0] a.txt:3 drops the payment|Finding: [P2] c.txt:3 a nit|' ] \
     || fail "the last review's P0 and P2 were not filed as follow-ups, or its declined [P1] b.txt:1 was: $(cat "$T/$CASE/ups" "$STUB/filed" 2>&1)"
 }
 

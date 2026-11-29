@@ -85,7 +85,8 @@ testcardact() { # <hold | release | shut> <card id>...
   done
 }
 # `conveyor.sh cardyes <card id> <line>`: the Board's Approve or Decline of a card with no GitHub issue that waits for
-# the owner's yes to a visible change (control_script(), dashboard_server_control.py). The line, `Visible change
+# the owner's yes to a visible change (YES) or to a lint policy change (LINTYES, cardready(), lib/cardland.sh; its yes
+# is the same approval line, lintyes(), lib/lint.sh) (control_script(), dashboard_server_control.py). The line, `Visible change
 # approved: ...` or `Visible change declined: ...`, goes on the record that stands in for the card's issue
 # (cardissueof(), lib/card.sh), as the Board adds it to an issue, so the card's next card reads it there: at the end of
 # the body of the entry of TACARDS whose card it is (testcardissue(), lib/testaction.sh), after a blank line; for a
@@ -102,11 +103,11 @@ cardyes() { # <card id> <line>
   locked cardyeson "$1" "$2"
 }
 cardyeson() { # <card id> <line>, under the records' lock (cardyes())
-  local l br tip lock='' rec BACKID=''
+  local l br tip k kt kp moved='' lock='' rec BACKID=''
   l=$(stdb ask card "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
-  jq -se --arg y "$YES" '(map(select(.step == "picked")) | first | .issue == 0)
-    and (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked" and (.reason | strings | startswith($y)))' <<<"$l" >/dev/null \
-    || { echo "conveyor: card $1 is no card with no GitHub issue that waits for your yes to a visible change; nothing changed" >&2; return 2; }
+  jq -se --arg y "$YES" --arg ly "$LINTYES" '(map(select(.step == "picked")) | first | .issue == 0)
+    and (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked" and (.reason | strings | startswith($y) or startswith($ly)))' <<<"$l" >/dev/null \
+    || { echo "conveyor: card $1 is no card with no GitHub issue that waits for your yes to a visible change or a lint policy change; nothing changed" >&2; return 2; }
   if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then
     { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
     rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
@@ -117,12 +118,30 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
     if ! jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then
       br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
       [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
+      # The patch its block kept, which `retry` gives the next card (branchback()), gives the entry's area, and the tip
+      # it was picked at its body (branchkepttip()); with none, `retry` keeps the branch's tip as the patch. A decline
+      # of a card whose kept tip cannot be read (branchkepttip() refuses: Approve does too) is not refused, as the
+      # Board shuts the card after it: the kept patch moves to a dated folder under kept-dropped, and the entry takes
+      # the branch's tip now, so if the card is given back after all, `retry` makes its patch from the same tip as its body.
+      k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$l")
       tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
-      branchjoin "$1" "$l" "$br" "$tip" || return 1
+      if [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ]; then
+        if [[ $2 != "Visible change declined: "* ]]; then tip=$(branchkepttip "$1" "$l" "$tip") || return 1
+        elif kt=$(branchkepttip "$1" "$l" "$tip" 2>/dev/null); then tip=$kt
+        else
+          moved=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$1
+          mkdir -p "$moved" && mv "$ST/$k/$1.patch" "$moved/" \
+            || { echo "conveyor: the kept patch of card $1 could not be moved to $moved; nothing changed" >&2; return 1; }
+          moved=$moved/$1.patch; echo "conveyor: card $1 was picked before its picked line named its branch's tip, so its kept patch is moved to $moved" >&2
+        fi
+      fi
+      kp=${k:+$ST/$k/$1.patch}; [ -z "$moved" ] || kp=''
+      branchjoin "$1" "$l" "$br" "$tip" "$kp" || { [ -z "$moved" ] || mv "$moved" "$ST/$k/"; return 1; }
     fi
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
       && jq -c --arg c "$1" --arg l "$2" '{cards: map(if .card == $c then .body = ((.body // "" | sub("\n+\\z"; "")) + "\n\n" + $l + "\n") else . end)}' <<<"$rec" > "$TACARDS.new" \
       && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; [ -z "$lock" ] || exec {lock}>&-; [ -z "$BACKID" ] || branchdrop "$BACKID"
+        [ -z "$moved" ] || mv "$moved" "$ST/$k/"
         echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
     exec {lock}>&-
   fi

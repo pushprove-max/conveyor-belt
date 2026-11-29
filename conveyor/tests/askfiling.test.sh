@@ -46,7 +46,7 @@ tassh() {
 # The hold waits on the lock past the limit (10 s, the engine reaches the filing well inside it): the link is printed,
 # and the ask says the issue was filed.
 t_cardaskslow() {
-  local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.")")
+  local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.\n## Done when\n- The row shows.")")
   tasetup
   taask 10 0 lock "${a[@]}"; tafiled "${a[@]}"
   grep -qF 'after it filed' "$STUB/ask.err" && grep -qF 'do not file it again' "$STUB/ask.err" \
@@ -54,7 +54,7 @@ t_cardaskslow() {
 }
 # The same for testissue: its link was printed only after the hold.
 t_taissueaskslow() {
-  local a=(testissue tests/x.test.sh "Speed up tests/x.test.sh" "Benefit: measured 12 CPU s a run.")
+  local a=(testissue tests/x.test.sh "Speed up tests/x.test.sh" $'Benefit: measured 12 CPU s a run.\n## Done when\n- The file runs in half the time.')
   tasetup
   taask 10 0 lock "${a[@]}"; tafiled "${a[@]}"
   grep -qF 'after it filed' "$STUB/ask.err" \
@@ -67,7 +67,7 @@ t_taissueaskslow() {
 # the ask's limit and the limit gh_write() gives gh's create, then runs the real one, so the case checks the ask leaves
 # gh its whole limit past the ask limit (2 s) with no wait of gh's own length.
 t_cardaskgh() {
-  local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.")") real ask gh
+  local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.\n## Done when\n- The row shows.")") real ask gh
   tasetup; real=$(command -v timeout)
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1 $2 $4" != "-k 2 bash" ] || echo "ask $3" >> "$STUB/limits"' \
     '[ "$2 $3 $4" != "gh issue create" ] || echo "gh $1" >> "$STUB/limits"' "exec '$real' \"\$@\"" > "$STUB/timeout" \
@@ -84,7 +84,7 @@ t_cardaskgh() {
 t_cardasknolink() {
   tasetup
   echo 'sleep 4' > "$STUB/create-cmd" # sleep: a slow GitHub answer is gh's time itself, past the ask limit, which no condition stands for
-  taask 1 0 - card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.")"
+  taask 1 0 - card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.\n## Done when\n- The row shows.")"
   [[ $rc = 124 || $rc = 137 ]] && ! grep -q '/issues/' <<<"$out" \
     && grep -qF 'before it printed an issue link: look for the issue in alpha before you file it again' "$STUB/ask.err" \
     || fail "ask alpha card 'Add a Rules row', stopped before gh answered, did not end 124 with the warning to look for the issue (exit $rc): $out $(cat "$STUB/ask.err")"
@@ -92,7 +92,7 @@ t_cardasknolink() {
 # Bug this catches (an ssh record): the connection lost after the engine printed the link ended the ask 255, and the
 # Foreman, with a failed ask, filed the issue again.
 t_cardasksshafter() {
-  local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.")")
+  local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.\n## Done when\n- The row shows.")")
   tassh after; tasetup
   taask 10 0 - "${a[@]}"; tafiled "${a[@]}"
   grep -qF 'lost its connection to the host after it filed' "$STUB/ask.err" \
@@ -103,7 +103,7 @@ t_cardasksshafter() {
 # and the Foreman was told to hold that parent issue. Also: the engine had said the card was queued, yet the ask ended
 # 255 and told the Foreman to look for an issue that does not exist, so a retry queued a second card.
 t_cardasksshtitle() {
-  local a=(card "Fix the row of https://github.com/o/alpha/issues/77" "Guards: a wrong row.")
+  local a=(card "Fix the row of https://github.com/o/alpha/issues/77" $'Guards: a wrong row.\n## Done when\n- The row is right.')
   tassh after; tasetup
   loop control rules foremanissues=off > /dev/null || fail "control rules foremanissues=off was refused"
   taask 10 0 - "${a[@]}"
@@ -133,7 +133,7 @@ t_askbenefit() {
 # may have made the issue.
 t_cardasksshbefore() {
   tassh before; tasetup
-  taask 10 0 - card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.")"
+  taask 10 0 - card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.\n## Done when\n- The row shows.")"
   [ "$rc" = 255 ] && grep -qF 'lost its connection to the host before it printed an issue link: look for the issue in alpha' "$STUB/ask.err" \
     || fail "ask alpha card 'Add a Rules row' over an ssh connection lost at once did not end 255 with the warning to look for the issue (exit $rc): $out $(cat "$STUB/ask.err")"
 }
@@ -143,7 +143,7 @@ t_cardasksshbefore() {
 # went to gh (only the last argument was checked); a part filed with no `Depends on:` on the one before it, out of
 # order, not held, or not attached to #7.
 t_askparts() {
-  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.' a
+  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.\n## Done when\n- Each part lands.' a
   tasetup
   loop control rules foremanissues=off > /dev/null || fail "control rules foremanissues=off was refused"
   a=(parts 7 --new 'Part one' "$b" 'Part two' $'## Cause\nNo benefit line.' 'Part three' "$b")
@@ -151,7 +151,7 @@ t_askparts() {
   [ "$rc" = 2 ] && grep -qF 'not filed: the body has no line "Benefit: ' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with no benefit line, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   # Part three has no Cause section (a fix issue needs one): the engine refuses before it files part one.
-  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' 'Benefit: in order.')
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' $'Benefit: in order.\n## Done when\n- It lands.')
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 3 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part three with no Cause section, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
@@ -168,7 +168,7 @@ t_askparts() {
   [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Design heading only in a list item's fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   # A Cause heading only in a list item's fenced block is no Cause section either (the same bug, #1786 review).
-  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\n- ~~~\n  ## Cause\n  ~~~' 'Part three' "$b")
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\n- ~~~\n  ## Cause\n  ~~~\n## Done when\n- It lands.' 'Part three' "$b")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only in a list item's fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
@@ -178,10 +178,15 @@ t_askparts() {
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Design heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
-  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\nSee the "## Cause\nnotes" page.' 'Part three' "$b")
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\nSee the "## Cause\nnotes" page.\n## Done when\n- It lands.' 'Part three' "$b")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
+  # Part three has no Done-when bullet: the ask (issueform, foreman/lib.sh) refuses it before it runs the split.
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "${b%%$'\n## Done when'*}")
+  taask 10 0 - "${a[@]}"
+  [ "$rc" = 2 ] && grep -qF 'part 3: Not run: each issue you file needs one "## Done when" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+    || fail "ask alpha ${a[*]:0:3}, part three with no Done-when section, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "$b")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 0 ] || fail "ask alpha ${a[*]:0:3} with three parts failed (exit $rc): $out $(cat "$STUB/ask.err")"
@@ -195,7 +200,7 @@ t_askparts() {
 # gh fails to file part two of three. Bug this catches: the filing ask ended 0 on the link of part one ("do not file it
 # again", as for one issue), so the Foreman took the split as done with two parts never filed. Part one stays attached.
 t_askpartshalf() {
-  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.' a
+  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.\n## Done when\n- Each part lands.' a
   tasetup
   # The stub gh's create hook: the second issue is refused, as GitHub refusing it would be.
   echo '[ ! -s "$STUB/filed" ] || { echo "HTTP 502" >&2; exit 1; }' > "$STUB/create-cmd"
@@ -211,7 +216,7 @@ t_askpartshalf() {
 # took #7. A function stands in for `locked` to run the pick, on the open issues as the loop lists them (the parts filed
 # so far among them), at the moment each hold is asked for; the real conveyor.sh parts command does the rest.
 t_askpartsrace() {
-  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.'
+  local b=$'Benefit: the split lands in order.\n## Cause\nThe issue is too large for one card.\n## Done when\n- Each part lands.'
   tasetup
   touch "$STUB/list-filed"
   fx_in 'eval "$(declare -f locked | sed "1s/^locked/reallocked/")"

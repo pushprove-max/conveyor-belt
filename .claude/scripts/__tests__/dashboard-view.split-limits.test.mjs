@@ -34,7 +34,7 @@ test('Rules: Split large issues shows its four limits in force and a click sets 
   const order = Array.from(ruled(w).querySelectorAll('.rules-row'), (x) => x.dataset.rule);
   assert.deepEqual(order.slice(order.indexOf('split'), order.indexOf('split') + 5), ['split', ...KEYS], 'the four rows are under Split large issues');
   assert.deepEqual(KEYS.map((k) => pressed(w, k)), [['4'], ['7'], ['3'], ['3000']], 'each row has the limit in force pressed');
-  assert.match(rowOf(w, 'split-files').textContent, /set in the pack/);
+  assert.match(rowOf(w, 'split-files').textContent, /set in the project files \(\.conveyor\)/);
   assert.match(rowOf(w, 'split-chars').textContent, /default/);
   assert.equal(act(rowOf(w, 'split-chars'), 'split-chars-default'), null, 'a default limit has no Use default');
   assert.deepEqual(await sent(w, () => act(rowOf(w, 'split-files'), 'split-files-10').click()), [{ action: 'split-limits', args: ['files=10'], repo: 'sample' }]);
@@ -42,7 +42,7 @@ test('Rules: Split large issues shows its four limits in force and a click sets 
   assert.deepEqual(pressed(w, 'split-files'), ['10'], 'the saved limit shows before the next snapshot');
   assert.deepEqual(await sent(w, () => act(rowOf(w, 'split-files'), 'split-files-default').click()), [{ action: 'split-limits', args: ['files=default'], repo: 'sample' }]);
   await settle();
-  assert.doesNotMatch(rowOf(w, 'split-files').textContent, /set in the pack/, 'Use default shows the default before the next snapshot');
+  assert.doesNotMatch(rowOf(w, 'split-files').textContent, /set in the project files/,'Use default shows the default before the next snapshot');
   assert.deepEqual(pressed(w, 'split-files'), ['6'], 'Use default presses the default number before the next snapshot');
   assert.equal(act(rowOf(w, 'split-files'), 'split-files-default'), null, 'a limit set to default has no Use default');
   for (const split of ['off', 'shadow']) {

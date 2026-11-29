@@ -1,49 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // The dashboard page as a whole: the tabs and the head line's tiles. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, STORE, iso, clone, CONTROL_IDS, RULES_IDS, RULES_SIZES, BELT3D_IDS, TESTS_IDS, BENCH_IDS, OVERVIEW, boot, $, panel, state, order, kept, deliver, next, later, key, full, tabBtn, tiles, tile, fig, shownTiles, cases, setSize } from './dashboard-view.helpers.mjs';
+import { css, T0, STORE, iso, clone, OVERVIEW_IDS, RULES_IDS, RULES_SIZES, BELT3D_IDS, TESTS_IDS, BENCH_IDS, boot, $, panel, state, order, kept, deliver, next, later, key, full, withOpen, tabBtn, tiles, tile, fig, shownTiles, cases, setSize } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
-// ---- the tabs: Overview reports, Control changes the loop; Rules is a tab of its own ----
-test('Overview shows no Board or Rules panel, Control only the machine and the Board\'s panels, and Rules only the Rules panels', () => {
+// ---- the tabs: Overview, the live page, and Rules, each thing set once ----
+// Bug it catches: a panel drawn on both pages, or a Rules panel (or Projects and Foremen) left on Overview.
+test('Overview shows the Board\'s panels and no Rules panel, and Rules only the Rules panels and Projects and Foremen', () => {
   const w = boot();
   deliver(w, full());
-  assert.deepEqual(order(w), OVERVIEW);
-  assert.equal(panel(w, 'board'), null, 'the Board is not drawn and takes no space on Overview');
-  assert.equal(panel(w, 'rules'), null);
-  tabBtn(w, 'control').click();
-  assert.deepEqual(order(w), CONTROL_IDS);
-  for (const id of OVERVIEW.concat(RULES_IDS)) assert.equal(panel(w, id), null, `${id} is not on Control`);
-  assert.equal(state(w, 'board'), 'ready', 'the tab opened is drawn from the data already read');
+  assert.deepEqual(order(w), OVERVIEW_IDS);
+  for (const id of RULES_IDS) assert.equal(panel(w, id), null, `${id} is not on Overview`);
   tabBtn(w, 'rules').click();
   assert.deepEqual(order(w), RULES_IDS);
-  for (const id of OVERVIEW.concat(CONTROL_IDS)) assert.equal(panel(w, id), null, `${id} is not on Rules`);
+  for (const id of OVERVIEW_IDS) assert.equal(panel(w, id), null, `${id} is not on Rules`);
   for (const id of RULES_IDS) assert.equal(state(w, id), 'ready', `${id} is drawn from the data already read`);
-  tabBtn(w, 'control').click();
-  // Needs you stays on Overview whatever its cause.
-  const paused = full();
-  paused.panels.board.data.state = 'paused';
-  next(w, paused);
-  assert.equal(panel(w, 'needs'), null);
 });
 
 test('the tab in view is in the address and survives a reload; Back goes to the tab before', () => {
   const w = boot();
   assert.equal(new w.URL(w.location.href).searchParams.get('tab'), 'overview', 'the address names the tab');
   assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true');
-  tabBtn(w, 'control').click();
-  assert.equal(new w.URL(w.location.href).searchParams.get('tab'), 'control');
-  assert.equal(tabBtn(w, 'control').getAttribute('aria-selected'), 'true');
-  assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'false');
-  assert.equal(w.document.getElementById('grid').getAttribute('aria-labelledby'), 'tab-control');
-  // A reload of the page as it is (the browser keeps the tab too), and a link that names a tab.
-  const again = boot({ store: { 'conveyor-board-tab': w.localStorage.getItem('conveyor-board-tab') } });
-  assert.deepEqual(order(again), CONTROL_IDS, 'the tab last in view is opened again');
-  const link = boot({ tab: 'overview', store: { 'conveyor-board-tab': 'control' } });
-  assert.deepEqual(order(link), OVERVIEW, 'a link that names a tab opens that tab');
   tabBtn(w, 'rules').click();
   assert.equal(new w.URL(w.location.href).searchParams.get('tab'), 'rules');
+  assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true');
+  assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'false');
+  assert.equal(w.document.getElementById('grid').getAttribute('aria-labelledby'), 'tab-rules');
+  // A reload of the page as it is (the browser keeps the tab too), and a link that names a tab.
+  const again = boot({ store: { 'conveyor-board-tab': w.localStorage.getItem('conveyor-board-tab') } });
+  assert.deepEqual(order(again), RULES_IDS, 'the tab last in view is opened again');
+  const link = boot({ tab: 'overview', store: { 'conveyor-board-tab': 'rules' } });
+  assert.deepEqual(order(link), OVERVIEW_IDS, 'a link that names a tab opens that tab');
   assert.deepEqual(order(boot({ store: { 'conveyor-board-tab': 'rules' } })), RULES_IDS, 'Rules is kept in the browser too');
   assert.deepEqual(order(boot({ tab: 'rules' })), RULES_IDS, 'and opened by its address');
   assert.deepEqual(order(boot({ tab: 'belt3d' })), BELT3D_IDS, '?tab=belt3d opens 3D View');
@@ -54,22 +42,30 @@ test('the tab in view is in the address and survives a reload; Back goes to the 
   // Back: the browser restores the address before, and the page follows it.
   w.history.replaceState(null, '', 'https://dash.test/index.html?tab=overview');
   w.dispatchEvent(new w.PopStateEvent('popstate'));
-  assert.deepEqual(order(w), OVERVIEW);
+  assert.deepEqual(order(w), OVERVIEW_IDS);
   assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true');
 });
 
+// The Control tab's parts are on Overview: an old link or bookmark to ?tab=control must not open an empty page.
+test('an address with ?tab=control shows Overview, and the page names Overview in its address', () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, full());
+  assert.deepEqual(order(w), OVERVIEW_IDS, '?tab=control draws the Overview panels');
+  assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true', '?tab=control selects Overview');
+  assert.equal(tabBtn(w, 'control'), null, '?tab=control: no Control tab is drawn');
+});
+
 // Issue 408 (UX7): the Overview tab says the Needs you count ("Overview · 2"), so it is read from every tab.
-// #520: Tests, the fifth, after Rules. #326: Benchmarks, the sixth, after Tests (the approved plan put it on a tab of
-// its own; it was built as a small part of the Tests page).
-// #87: the 3D tab is named 3D View and sits next to Overview; this fails while it is named Belt 3D or comes after Rules.
-// #1562: Self-heals, the seventh, after Benchmarks.
-test('the tabs are Overview, 3D View, Control, Rules, Tests, Benchmarks and Self-heals, reached by keyboard, saying which one is selected; Overview counts Needs you, Rules a paused loop', () => {
+// #87: the 3D tab is named 3D View and sits next to Overview. The owner's order (redesign B): Overview, 3D View, Rules,
+// Tests, Self-heals, then Benchmarks; this fails while a Control tab is drawn or Benchmarks comes before Self-heals.
+// A paused loop is counted on Overview, where its pause is (Pause and stop).
+test('the tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks, reached by keyboard, saying which one is selected; Overview counts Needs you and a paused loop', () => {
   const w = boot();
   deliver(w, full());
   const list = w.document.querySelector('#tabs [role="tablist"]');
   assert.ok(list);
   const words = (b) => [b.querySelector('.tab-name').textContent, b.querySelector('.tab-count').textContent].filter(Boolean).join(' ');
-  assert.deepEqual(Array.from(list.querySelectorAll('[role="tab"]'), (b) => [words(b), b.tabIndex, b.getAttribute('aria-controls')]), [['Overview · 2', 0, 'grid'], ['3D View', -1, 'grid'], ['Control', -1, 'grid'], ['Rules', -1, 'grid'], ['Tests', -1, 'grid'], ['Benchmarks', -1, 'grid'], ['Self-heals', -1, 'grid']]);
+  assert.deepEqual(Array.from(list.querySelectorAll('[role="tab"]'), (b) => [words(b), b.tabIndex, b.getAttribute('aria-controls')]), [['Overview · 2', 0, 'grid'], ['3D View', -1, 'grid'], ['Rules', -1, 'grid'], ['Tests', -1, 'grid'], ['Self-heals', -1, 'grid'], ['Benchmarks', -1, 'grid']]);
   assert.equal(fig(w, 'needs'), '2', 'the count is the Needs you tile\'s');
   assert.equal(tabBtn(w, 'overview').getAttribute('aria-label'), 'Overview: 2 things need attention');
   tabBtn(w, 'overview').focus();
@@ -78,9 +74,6 @@ test('the tabs are Overview, 3D View, Control, Rules, Tests, Benchmarks and Self
   assert.deepEqual(order(w), BELT3D_IDS);
   assert.equal(words(tabBtn(w, 'overview')), 'Overview · 2', 'the count stays on the Overview tab from another tab');
   key(w, tabBtn(w, 'belt3d'), 'ArrowRight');
-  assert.equal(w.document.activeElement, tabBtn(w, 'control'));
-  assert.deepEqual(order(w), CONTROL_IDS);
-  key(w, tabBtn(w, 'control'), 'ArrowRight');
   assert.equal(w.document.activeElement, tabBtn(w, 'rules'));
   assert.deepEqual(order(w), RULES_IDS);
   assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true');
@@ -89,63 +82,66 @@ test('the tabs are Overview, 3D View, Control, Rules, Tests, Benchmarks and Self
   assert.equal(w.document.activeElement, tabBtn(w, 'tests'));
   assert.deepEqual(order(w), TESTS_IDS);
   key(w, tabBtn(w, 'tests'), 'ArrowRight');
-  assert.equal(w.document.activeElement, tabBtn(w, 'bench'));
-  assert.deepEqual(order(w), BENCH_IDS);
-  key(w, tabBtn(w, 'bench'), 'ArrowRight');
   assert.equal(w.document.activeElement, tabBtn(w, 'selfheals'));
   assert.deepEqual(order(w), ['selfheals']);
   key(w, tabBtn(w, 'selfheals'), 'ArrowRight');
+  assert.equal(w.document.activeElement, tabBtn(w, 'bench'));
+  assert.deepEqual(order(w), BENCH_IDS);
+  key(w, tabBtn(w, 'bench'), 'ArrowRight');
   assert.equal(w.document.activeElement, tabBtn(w, 'overview'), 'the arrows go round');
   key(w, tabBtn(w, 'overview'), 'End');
-  assert.equal(w.document.activeElement, tabBtn(w, 'selfheals'));
-  key(w, tabBtn(w, 'selfheals'), 'Home');
-  assert.deepEqual(order(w), OVERVIEW);
+  assert.equal(w.document.activeElement, tabBtn(w, 'bench'));
+  key(w, tabBtn(w, 'bench'), 'Home');
+  assert.deepEqual(order(w), OVERVIEW_IDS);
   const none = full();
   none.panels.needs.data.cards.waiting = []; none.panels.needs.data.cards.blocked = [];
   next(w, none);
   assert.equal(words(tabBtn(w, 'overview')), 'Overview', 'nothing stopped for the owner: no count');
-  // Running: nothing needs attention. Paused, or paused by the guard: it says so on Rules, where the pause setting is.
-  for (const t of ['control', 'rules']) assert.equal(tabBtn(w, t).querySelector('.tab-count').hidden, true);
+  assert.equal(tabBtn(w, 'rules').querySelector('.tab-count').hidden, true);
+  // Running: nothing needs attention. Paused, or paused by the guard: it says so on Overview, where the pause is.
   for (const st of ['paused', 'paused by guard']) {
-    const d = full();
+    const d = clone(none);
     d.panels.board.data.state = st;
     d.panels.rules.data.state = st;
     next(w, d);
-    assert.equal(tabBtn(w, 'rules').querySelector('.tab-count').textContent, '· 1', st);
-    assert.equal(tabBtn(w, 'rules').getAttribute('aria-label'), 'Rules: 1 thing needs attention');
-    assert.equal(tabBtn(w, 'control').querySelector('.tab-count').hidden, true, 'counted once, on Rules');
+    assert.equal(tabBtn(w, 'overview').querySelector('.tab-count').textContent, '· 1', st);
+    assert.equal(tabBtn(w, 'rules').querySelector('.tab-count').hidden, true, `${st}: counted once, on Overview`);
   }
 });
 
 // Issue 598. Bugs it catches: the page had no keys of its own, so a keyboard user tabbed through every panel to reach
 // another tab, Needs you or the Board filter; and a key handler that also ran while a field had focus would switch tabs
-// as the owner typed "3" in the Board filter, or would take a browser's own Ctrl key.
-test('page keys: 1 to 5 open the tabs in order, n Needs you, / the Board filter, ? the list of keys; none while typing in a field or with Ctrl', () => {
+// as the owner typed "3" in the Board filter, or would take a browser's own Ctrl key. Keys 1 to 6 follow the tab order.
+test('page keys: 1 to 6 open the tabs in order, n Needs you, / the Board filter, ? the list of keys; none while typing in a field or with Ctrl', () => {
   const w = boot();
   deliver(w, full());
   const body = w.document.body;
   const press = (el, k, mods = {}) => el.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
   press(body, '3');
-  assert.deepEqual(order(w), CONTROL_IDS, '3 opens the third tab, Control');
+  assert.deepEqual(order(w), RULES_IDS, '3 opens the third tab, Rules');
+  press(body, '1', { ctrlKey: true });
+  assert.deepEqual(order(w), RULES_IDS, 'Ctrl+1 is left to the browser');
+  ['belt3d', 'rules', 'tests', 'selfheals', 'bench', 'overview'].forEach((t, i) => {
+    press(body, String([2, 3, 4, 5, 6, 1][i]));
+    assert.equal(tabBtn(w, t).getAttribute('aria-selected'), 'true', `key ${[2, 3, 4, 5, 6, 1][i]} opens ${t}`);
+  });
   // A collapsed Board hides its filter: / must open the Board, or the filter it focuses is not shown.
   panel(w, 'board').querySelector('.tool.collapse').click();
   assert.equal(panel(w, 'board').dataset.collapsed, 'true');
-  press(body, '1', { ctrlKey: true });
-  assert.deepEqual(order(w), CONTROL_IDS, 'Ctrl+1 is left to the browser');
-  ['belt3d', 'control', 'rules', 'tests', 'overview'].forEach((t, i) => {
-    press(body, String([2, 3, 4, 5, 1][i]));
-    assert.equal(tabBtn(w, t).getAttribute('aria-selected'), 'true', `key ${[2, 3, 4, 5, 1][i]} opens ${t}`);
-  });
+  press(body, '3');
   press(body, '/');
   const filter = panel(w, 'board').querySelector('[data-filter="text"]');
-  assert.ok(filter && w.document.activeElement === filter, '/ opens Control and focuses the Board filter');
+  assert.ok(filter && w.document.activeElement === filter, '/ opens Overview and focuses the Board filter');
   assert.deepEqual([panel(w, 'board').dataset.collapsed, panel(w, 'board').querySelector('.panel-body').hidden], ['false', false],
     '/ opens the collapsed Board, so its filter shows');
   assert.equal(press(filter, '1'), true, 'a key typed in the filter is not taken from it');
   assert.equal(press(filter, '3'), true);
-  assert.deepEqual(order(w), CONTROL_IDS, 'typing 1 or 3 in the Board filter opens no tab');
+  assert.deepEqual(order(w), OVERVIEW_IDS, 'typing 1 or 3 in the Board filter opens no tab');
+  tabBtn(w, 'rules').click();
   press(body, 'n');
-  assert.deepEqual(order(w), OVERVIEW, 'n opens Overview');
+  assert.deepEqual(order(w), OVERVIEW_IDS, 'n opens Overview');
+  // The Keys sheet lists the keys 1 to 6 in the tab order.
+  assert.match(w.document.getElementById('keys').textContent, /1 to 6: open Overview, 3D View, Rules, Tests, Self-heals or Benchmarks/);
   assert.ok(w.document.activeElement === panel(w, 'needs'), 'and goes to Needs you');
   const keys = w.document.getElementById('keys');
   assert.equal(keys.hidden, true);
@@ -166,35 +162,37 @@ test('page keys: 1 to 5 open the tabs in order, n Needs you, / the Board filter,
 test('each tab keeps its own layout, and restore restores the tab in view', () => {
   const w = boot();
   deliver(w, full());
-  setSize(w, 'queue', 'wide');
+  setSize(w, 'cost', 'wide');
   tabBtn(w, 'rules').click();
   panel(w, 'rules').querySelector('.tool.collapse').click();
   later(w);
-  assert.deepEqual([kept(w, 'overview').sizes.queue, kept(w, 'rules').collapsed, kept(w, 'control').collapsed], ['wide', ['rules'], []]);
+  assert.deepEqual([kept(w, 'overview').sizes.cost, kept(w, 'rules').collapsed], ['wide', ['machine', 'rules']]);
   w.document.getElementById('restore-layout').click();
   assert.deepEqual(order(w), RULES_IDS, 'restore restores the tab in view');
-  assert.deepEqual(kept(w, 'rules'), { order: RULES_IDS, sizes: RULES_SIZES, lengths: {}, collapsed: [], hidden: [] });
-  assert.equal(kept(w, 'overview').sizes.queue, 'wide', 'and leaves the other tabs as they were');
+  assert.deepEqual(kept(w, 'rules'), { order: RULES_IDS, sizes: RULES_SIZES, lengths: {}, collapsed: ['machine'], hidden: [] });
+  assert.equal(kept(w, 'overview').sizes.cost, 'wide', 'and leaves the other tabs as they were');
   tabBtn(w, 'overview').click();
-  assert.equal(panel(w, 'queue').dataset.size, 'wide');
-  // A layout kept when Rules was on Control: Control keeps the Board alone, and Rules has its panel.
-  const before = JSON.stringify({ tabs: { overview: kept(w, 'overview'), control: { order: ['rules', 'board'], sizes: { board: 'full', rules: 'full' }, lengths: {}, collapsed: ['rules'], hidden: [] } }, density: 'comfortable', theme: 'system' });
+  assert.equal(panel(w, 'cost').dataset.size, 'wide');
+  // A layout kept for the tab control, which is gone, is not read: Overview keeps its own.
+  const before = JSON.stringify({ tabs: { overview: kept(w, 'overview'), control: { order: ['board', 'machine'], sizes: { board: 'small', machine: 'full' }, lengths: {}, collapsed: ['board'], hidden: [] } }, density: 'comfortable', theme: 'system' });
   const c = boot({ tab: 'control', store: { [STORE]: before } });
-  assert.deepEqual(order(c), ['board', 'machine', 'board-loop', 'board-push'], 'the Board as kept, then the panels added since, last');
+  assert.deepEqual(order(c), OVERVIEW_IDS);
+  assert.deepEqual([panel(c, 'board').dataset.size, panel(c, 'board').dataset.collapsed], ['full', 'false'], 'the Board is not sized or closed by the control layout');
   tabBtn(c, 'rules').click();
   assert.deepEqual(order(c), RULES_IDS);
 });
 
 // ---- the head line's tiles ----
 test('the head line shows seven tiles in order with the figures of the snapshot, each a link to its panel, on every tab', () => {
-  for (const tab of ['overview', 'control', 'rules']) {
+  for (const tab of ['overview', 'rules']) {
     const w = boot({ tab });
     const top = $(w, 'header.top');
     assert.deepEqual(Array.from(top.children, (c) => c.className.split(' ')[0]), ['brand', 'stats', 'top-meta', 'top-actions'], 'between the name and the Live mark');
-    deliver(w, full());
-    assert.deepEqual(tiles(w).map((t) => t.querySelector('.stat-label').textContent), ['Today', '7 days', 'Per landed card', 'On the belt', 'Queued', 'Landed today', 'Needs you']);
-    assert.deepEqual(tiles(w).map((t) => fig(w, t.dataset.stat)), ['$4.25', '$14.00', '$1.00', '2 of 3', '2 · 2 held', '2', '2']);
-    assert.deepEqual(tiles(w).map((t) => t.getAttribute('href')), ['cost', 'cost', 'cost', 'belt', 'queue', 'landed', 'needs'].map((id) => `index.html?tab=overview#panel-${id}`));
+    deliver(w, withOpen());
+    assert.deepEqual(tiles(w).map((t) => t.querySelector('.stat-label').textContent), ['Cost today', 'Cost, 7 days', 'Cost per landed card', 'Cards building', 'Waiting to build', 'Landed today', 'Needs you']);
+    assert.deepEqual(tiles(w).map((t) => fig(w, t.dataset.stat)), ['$4.25', '$14.00', '$1.00', '2 of 3', '3 · 4 held', '2', '2']);
+    // Queued links to Held and queued issues (the Queue panel is gone), On the belt to its panel.
+    assert.deepEqual(tiles(w).map((t) => t.getAttribute('href')), ['cost', 'cost', 'cost', 'belt', 'board', 'landed', 'needs'].map((id) => `index.html?tab=overview#panel-${id}`));
     for (const t of tiles(w)) assert.equal(t.tagName, 'A', 'a tile is a link, reached by keyboard');
     assert.equal(shownTiles(w).length, 7);
   }
@@ -206,21 +204,20 @@ test('the head line shows seven tiles in order with the figures of the snapshot,
   data.panels.board.data.open = { count: 186, split: { queued: 2, you: 3, labelOrRule: 180, belt: 1 }, held: [] };
   deliver(w, data);
   assert.equal(fig(w, 'queued'), '2 · 183 held');
-  // The queue lists only the first ten ready issues: the count is the Board's split, not the length of that list.
-  const many = full();
-  many.panels.queue.data.next = Array.from({ length: 10 }, (_, i) => ({ issue: 500 + i, title: `Ready ${i}`, priority: 'P2', followup: false, retried: false }));
-  many.panels.board.data.open = { count: 200, split: { queued: 13, you: 3, labelOrRule: 180, belt: 4 }, held: [] };
-  const m = boot();
-  deliver(m, many);
-  assert.equal(fig(m, 'queued'), '13 · 183 held');
-  // Without the Board's split, a list of ten may have been cut short: a dash, not 10. A shorter list is the count.
-  delete many.panels.board;
+  // Without the Board's split (GitHub did not list the issues) the count is not known: a dash, not 0.
   const cut = boot();
-  deliver(cut, many);
-  assert.equal(fig(cut, 'queued'), '—', 'ten listed with no total is no count');
-  many.panels.queue.data.next = many.panels.queue.data.next.slice(0, 4);
-  next(cut, many);
-  assert.equal(fig(cut, 'queued').split(' ')[0], '4', 'a list shorter than ten is every ready issue');
+  const none = full();
+  none.panels.board.data.open = { count: 9, held: [] };
+  deliver(cut, none);
+  assert.equal(fig(cut, 'queued'), '—', 'no split is no count');
+  // Bug it catches: with no record on the main checkout the Board part has no open of its own (repo null), only its
+  // others; the tile showed a dash where the Queue panel had counted both projects' ready issues.
+  const host = boot();
+  const two = full();
+  const split = (queued, you, labelOrRule) => ({ open: { count: 9, split: { queued, you, labelOrRule, belt: 0 }, held: [] } });
+  two.panels.board.data = { repo: null, repos: ['sample', 'widgetshop'], others: { sample: split(2, 1, 0), widgetshop: split(3, 0, 2) } };
+  deliver(host, two);
+  assert.equal(fig(host, 'queued'), '5 · 3 held', 'every project is counted when no record is steered');
 });
 
 test('the head tiles: a count moves through whole numbers only', () => {
@@ -247,7 +244,7 @@ test('the head tiles: a figure that is missing shows a dash, never 0', () => {
   data.panels.cost.data.cards = null;
   data.panels.cost.data.cardsError = 'no cards.jsonl';
   data.panels.belt = { error: 'the belt was not read', data: null };
-  data.panels.queue.data = { next: null, held: null, awaitingDeploy: null, issuesError: 'GitHub did not list' };
+  data.panels.board.data.open = null;
   data.panels.needs.data.cards = null;
   delete data.panels.landed;
   deliver(w, data);
@@ -367,16 +364,16 @@ test('the head tiles: a figure that lands wider after its count is fitted again 
 });
 
 test('the head tiles: a tile opens its panel on that panel\'s tab; a click with a modifier is left to the browser', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, full());
   tile(w, 'today').click();
   assert.equal(new URL(w.location.href).searchParams.get('tab'), 'overview');
   assert.ok(order(w).includes('cost'));
   assert.equal(w.document.activeElement, panel(w, 'cost'), 'the focus goes to the panel');
-  const c = boot({ tab: 'control' });
+  const c = boot({ tab: 'rules' });
   deliver(c, full());
   tile(c, 'needs').dispatchEvent(new c.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
-  assert.equal(new URL(c.location.href).searchParams.get('tab'), 'control', 'ctrl-click is left to the browser');
+  assert.equal(new URL(c.location.href).searchParams.get('tab'), 'rules', 'ctrl-click is left to the browser');
 });
 
 test('the head tiles move with the live feed, counting with motion on and at once under reduced motion', () => {

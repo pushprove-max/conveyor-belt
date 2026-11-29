@@ -77,6 +77,24 @@ t_resumeport2() {
     || fail "the port of a port that blocked again does not carry why the loop whose findings it files ended: $RESUMED"
 }
 
+# #1893: one withdrawn follow-up holds several findings, a .withdrawn line each. Bugs: the brief of the issue's next
+# card (carried()) kept one line a follow-up, so the second finding of #100101 was lost; GitHub's list (withdrawn())
+# gave only the first Finding: line of #55, a follow-up no .withdrawn file names. #100101's lines on GitHub are not
+# carried twice.
+t_carriedgrouped() {
+  local fu want
+  # The blocked card's line, as `retry` moves it to the retried lines.
+  resumesetup 8; K=$ST/kept/c1-8; mkdir -p "$K" && kline c1-8 8 blocked blocked '{"reason":"r","kept":"kept/c1-8"}' >> "$ST/retried.jsonl" \
+    && printf '%s\n' '#100101 [P2] a.txt:1 wrong word' '#100101 [P2] c.txt:3 a nit' > "$K/c1-8.withdrawn" || fail "card c1-8's kept folder could not be made"
+  fu='{number: $n, title: "Review follow-ups of #8: 2 findings", body: "Follow-up to #8 (Conveyor card c0-8).\n\n## Findings\n\n### F1\nFinding: \($a)\n\n### F2\nFinding: \($b)\n\nFollow-up depth: 1"}'
+  jq -cs . <(jq -cn --argjson n 100101 --arg a '[P2] a.txt:1 wrong word' --arg b '[P2] c.txt:3 a nit' "$fu") \
+    <(jq -cn --argjson n 55 --arg a '[P1] old.txt:9 an old finding' --arg b '[P1] old.txt:10 another' "$fu") > "$STUB/closed-issues.json"
+  fx_in 'carried 8 "$T/$CASE/none"'
+  want=$'#100101 [P2] a.txt:1 wrong word\n#100101 [P2] c.txt:3 a nit\n#55 [P1] old.txt:9 an old finding\n#55 [P1] old.txt:10 another'
+  [ "$RC" = 0 ] && [ "$(grep '^#[0-9]' "$T/$CASE/run.out")" = "$want" ] \
+    || fail "carried 8 with c1-8.withdrawn holding #100101's two findings and GitHub's closed follow-ups #100101 and #55 of two findings each did not carry each finding once (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: a card blocked at the visible-change check after a last review's NO-GO lands from `retry` with its
 # leftover findings filed nowhere; the card built after a retry is not told the blocked card's last findings or the
 # withdrawn follow-ups' findings; a kept patch that no longer applies to main is built from nothing; a card blocked

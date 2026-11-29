@@ -66,9 +66,11 @@
   window.DASH_APP.panel({
     id: 'lanes',
     title: 'Lanes',
+    help: [['.panel-head', 'afterend', 'A lane is a worktree of the project for work outside the belt.']],  // app.js, panel()
     size: 'small',
     tab: 'overview',
-    phoneFolded: true,  // a report: on a phone it starts as its heading (issue 413)
+    order: 5,
+    closed: true,
     projects: true,
     rows: 'all',  // every project's lanes, always all
     isEmpty: (d) => !Array.isArray(d.records) || d.records.length === 0,

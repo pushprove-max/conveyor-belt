@@ -365,7 +365,8 @@ test('Needs you: a blocked card has Hold, one click with Undo: the card leaves N
   const row = () => panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"]');
   const btn = (k) => row().querySelector(`button[data-act="${k}"]`);
   const note = () => row().querySelector('.answer-note').textContent;
-  assert.deepEqual(Array.from(row().querySelectorAll('button'), (b) => b.textContent), ['Retry', 'Hold', 'Close']);
+  // Its answers; the seats' Settings and Pick for me under the row (.board-foot) are no answer.
+  assert.deepEqual(Array.from(row().querySelectorAll('button'), (b) => b).filter((b) => !b.closest('.board-foot')).map((b) => b.textContent), ['Retry', 'Hold', 'Close']);
   assert.equal(panel(w, 'needs').querySelector('li[data-key="blocked:c20261115T120000-sample-0"] button[data-act="unblock"]'), null, 'a main-red fix card has no issue to hold');
   btn('unblock').click();
   await settle();

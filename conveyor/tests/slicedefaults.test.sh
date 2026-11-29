@@ -94,3 +94,15 @@ t_slicedefaultdod() {
   [ "$(judged)" = 1 ] && [ "$(st 'select(.step == "split") | .split.size.doneWhen')" = 4 ] \
     || fail "splitcheck c1-7 7, an issue with 4 items under '## Definition of done', asked the judge $(judged) times, not 1, or did not count 4 items: $(st 'select(.step == "split")')"
 }
+
+# Bug caught (#1903): an issue in the old inline form ("Done when: <text>", its items cut at "; ") gave 0 Done-when
+# items, so the split check counted none against split.doneWhen. The body is #1868's as filed, with its host names and
+# paths left out; it gives 2 items, read by dwinline (lib/issueform.sh).
+t_slicedefaultinline() {
+  local b out
+  b=$'A plugin update in the middle of a release suite kills the suite.\n\n- 16:21:46 ET: the loop took plugin commit e39b38fb1fb8.\n- 16:23:03 ET: the loop is back under a new pid.\n\n## Cause\nNot checked: the release run\'s processes run under the loop\'s service.\n\nBenefit: every run during a busy day on the plugin\'s main can be lost the same way.\n\nDone when: a plugin update taken while a release run is under way does not end the run (the update waits for the run\'s end, or the restart keeps it alive), proven by a test; and a release run whose process is gone is recorded as ended, with its reason.\n\nEvidence: the journal from 16:21 to 16:24 ET.'
+  out=$( (. "$SRC/lib/slices.sh" && jq -c --arg area '' "$SPLITSIZE | .doneWhen" <<<"$(jq -cn --arg b "$b" '{title: "t", body: $b}')") ) \
+    || fail "SPLITSIZE failed to run on the inline-form body of #1868"
+  [ "$out" = '["a plugin update taken while a release run is under way does not end the run (the update waits for the run'"'"'s end, or the restart keeps it alive), proven by a test","a release run whose process is gone is recorded as ended, with its reason."]' ] \
+    || fail "SPLITSIZE on the inline-form body of #1868 (\"Done when: <a>; and <b>\") did not give its 2 items: $out"
+}

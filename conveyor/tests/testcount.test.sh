@@ -137,9 +137,11 @@ t_testcountfile() {
   : > "$STUB/go"; wait $run || fail "the watch of the test run exited non-zero: $(cat "$T/$CASE/run.out")"
 }
 
-# testprogress() (lib/session.sh) over <output> and <log>... in $T/$CASE: the function itself, with no watch.
+# testprogress() (lib/session.sh) over <output> and <log>... in $T/$CASE: the function itself, with no watch, under
+# pipefail as conveyor.sh runs it; a call that fails prints ` exit <n>` after its output, so no expected line matches
+# (E2: watch() keeps no live record of a run whose testprogress() fails).
 progress() { # <output> [<log>...]
-  ( . "$SRC/lib/portable.sh"; eval "$(sed -n '/^testprogress() {/,/^}/p' "$SRC/lib/session.sh")"; cd "$T/$CASE" && testprogress "$@" )
+  ( set -o pipefail; . "$SRC/lib/portable.sh"; eval "$(sed -n '/^testprogress() {/,/^}/p' "$SRC/lib/session.sh")"; cd "$T/$CASE" && testprogress "$@" ) || echo " exit $?"
 }
 # A run in the forms of a host project's test command, in $T/$CASE: its output (out) says 75 web test files are
 # selected; a root log of 11 files, `TESTRUN files=11` and a `-- ok   <file> <seconds>s` line each; and a vitest log
@@ -169,4 +171,38 @@ t_testcountonce() {
   printf -- '-- FAIL test/r1.test.ts 3s\n-- ok   test/r1.test.ts 1s\n' >> "$T/$CASE/root.log"; echo '-- ok test/r2.test.ts' > "$T/$CASE/again.log"
   got=$(progress out root.log web.log again.log)
   [ "$got" = '{"run":86,"of":86,"cases":null}' ] || fail "a file named twice counts once: $got"
+}
+
+# Bug it catches: beside a `files` log (fileeach()), the case counts a reporter prints to the output were dropped, so
+# a card's Board had no case total. The output's two `TESTRUN cases=` lines add up and count; its file lines do not
+# (the log counts the files). A log that gives its own count wins, so a runner that also prints its log's lines is not
+# counted twice; an output and log with no count leave cases null.
+t_testcountoutcases() {
+  local got; mkdir -p "$T/$CASE" && cd "$T/$CASE" || fail "the case's folder"
+  printf 'TESTRUN files=2\n== a.test.ts\n-- ok a.test.ts\n== b.test.ts\n-- ok b.test.ts\n' > files
+  printf '== a.test.ts\nTESTRUN cases=3\nTESTRUN files=9\n== b.test.ts\nTESTRUN cases=2\n== c.test.ts\n' > out
+  got=$(progress out files); [ "$got" = '{"run":2,"of":2,"cases":5}' ] || fail "output out beside log files: $got"
+  printf 'TESTRUN cases=4 of=9\n' > own.log
+  got=$(progress out files own.log); [ "$got" = '{"run":2,"of":2,"cases":4}' ] || fail "output out beside logs files and own.log: $got"
+  : > empty; got=$(progress empty files); [ "$got" = '{"run":2,"of":2,"cases":null}' ] || fail "empty output beside log files: $got"
+  got=$(progress missing files); [ "$got" = '{"run":2,"of":2,"cases":null}' ] || fail "missing output beside log files: $got"
+}
+# Bug it catches (E1): on test slots, fileeach() holds each file's output in files.out/<k> until the file and every
+# one before it end, so a runner's count (pytest prints it at collection) never reached the Board while the file ran.
+# The output of the log's 2nd and 3rd begun files, still held, counts; the 1st's, being printed now (its `== ` line is
+# in the output already), counts once; a held count of 0, a name that is not a file's number (a red mark) and an
+# empty folder add nothing.
+t_testcountslotcases() {
+  local got; mkdir -p "$T/$CASE/files.out" && cd "$T/$CASE" || fail "the case's folder"
+  printf 'TESTRUN files=4\n== a.py\n-- ok a.py\n== b.py\n== c.py\n== d.py\n' > files
+  : > empty; got=$(progress empty files); [ "$got" = '{"run":1,"of":4,"cases":null,"now":"d.py"}' ] || fail "empty output beside log files and an empty files.out: $got"
+  printf 'collected 4 items\nTESTRUN cases=4\n' > files.out/2; printf 'TESTRUN cases=2\n....\n' > files.out/3
+  printf 'TESTRUN cases=0\n' > files.out/4; printf 'TESTRUN cases=9\n' > files.out/3.red
+  got=$(progress empty files); [ "$got" = '{"run":1,"of":4,"cases":6,"now":"d.py"}' ] || fail "empty output beside log files and held outputs 2, 3, 4 and 3.red: $got"
+  # Bug it catches (E2): a last log with no held output (test-changed.log, as .conveyor/test-changed.sh --file writes it)
+  # ended the loop over held outputs on a false test, so testprogress() failed under pipefail and the Board froze.
+  printf 'TESTRUN kept=0\n' > test-changed.log
+  got=$(progress empty files test-changed.log); [ "$got" = '{"run":1,"of":4,"cases":6,"now":"d.py"}' ] || fail "empty output beside logs files (held outputs 2, 3, 4, 3.red) and test-changed.log (none held): $got"
+  printf 'TESTRUN cases=5\n' > files.out/1; printf '== a.py\nTESTRUN cases=5\n' > out
+  got=$(progress out files); [ "$got" = '{"run":1,"of":4,"cases":11,"now":"d.py"}' ] || fail "output out (a.py printed) beside log files and held outputs 1 to 4: $got"
 }

@@ -138,8 +138,50 @@ test('Needs you: the models with no price show as one line that counts them and 
   await settle();
   assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
   assert.equal(w.document.activeElement, panel(w, 'rules-prices'), 'on Model prices');
-  assert.match(panel(w, 'rules').querySelector('.panel-title').textContent, /widgetshop/, 'of the row\'s project');
+  assert.equal(w.document.querySelector('#machine-head [data-act="project"]').value, 'widgetshop', 'of the row\'s project, as Show names it');
   assert.equal(new URL(w.location.href).searchParams.get('repo'), 'widgetshop');
+});
+
+// Bug (#1890): with laneLend off and no lane that takes a kind, the cards of that kind waited in the queue and the
+// Board said nothing. The snapshot's queue.unserved names each such kind; Needs you draws one item a kind, with a
+// No lane chip, the kind and the count, and a link that opens the Rules tab on the group that holds Lanes (Rules
+// opens on another group, so without the link's ?rule= the owner lands where Lanes is hidden).
+test('Needs you: a queued kind no lane takes shows as one No lane item that opens Lanes on the Rules tab', async () => {
+  const w = boot();
+  const data = full();
+  data.panels.needs.data.unserved = [{ repo: 'sample', kind: 'test', count: 2 }];
+  deliver(w, data);
+  const group = panel(w, 'needs').querySelector('[data-group="unserved"]');
+  assert.equal(group.hidden, false, `queue.unserved ${JSON.stringify(data.panels.needs.data.unserved)}: the group shows`);
+  assert.equal(group.querySelector('.group-title').textContent, 'Kinds no lane takes');
+  assert.equal(group.querySelectorAll('li').length, 1, 'one item for the one kind');
+  const row = group.querySelector('li[data-key="unserved:sample:test:2"]');
+  assert.equal(row.querySelector('.row-main .title').textContent, 'No lane takes test cards: 2 queued.');
+  assert.equal(row.querySelector('.row-main .chip').textContent, 'No lane');
+  const a = row.querySelector('a[data-act="lanes-see"]');
+  assert.match(a.getAttribute('href'), /\?tab=rules&project=sample&repo=sample&rule=lanes#panel-rules$/);
+  a.click();
+  await settle();
+  assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
+  assert.equal(w.document.activeElement, panel(w, 'rules'), 'on the Rules panel');
+  const lanes = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
+  assert.equal(lanes.closest('.rules-set').hidden, false, 'the group that holds Lanes is the one shown');
+  assert.equal(lanes.hidden, false, 'with the Lanes row in it');
+  assert.equal(new URL(w.location.href).searchParams.get('rule'), null, 'the rule is read once, so a later pick of a group stays');
+  // Bug: a second View in Lanes, after the owner picked Models and a refresh changed only the Rules part's readAt, kept
+  // Models open: the Rules tab drew nothing for that refresh's same content, so ?rule= was not read.
+  panel(w, 'rules').querySelector('[data-act="rules-set-models"]').click();
+  data.panels.rules.data.readAt = '2026-11-09T17:05:00Z';
+  next(w, data);
+  tabBtn(w, 'overview').click();
+  panel(w, 'needs').querySelector('[data-group="unserved"] a[data-act="lanes-see"]').click();
+  await settle();
+  const again = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
+  assert.equal(again.closest('.rules-set').hidden, false, 'Models picked, then a refresh of readAt alone: View in Lanes again shows the group that holds Lanes');
+  tabBtn(w, 'overview').click();
+  data.panels.needs.data.unserved = [];
+  next(w, data);
+  assert.equal(panel(w, 'needs').querySelector('[data-group="unserved"]').hidden, true, 'with no kind left, the group goes');
 });
 
 // An issue whose section "What customers or staff will see" names a change waits for the owner's yes before it is
@@ -147,8 +189,10 @@ test('Needs you: the models with no price show as one line that counts them and 
 test('Needs you: an issue waiting for the yes before its build shows its section and the three actions', async () => {
   const w = boot();
   const data = full();
-  const section = 'The Pay page: today a grey Pay button.\nIt will show a green one.';
+  const section = 'The Pay page: today a grey `Pay` button.\n\nIt will show a green one.';
   data.panels.needs.data.cards.before = [{ repo: 'sample', issue: 14, title: 'Green Pay', section, since: data.panels.needs.data.cards.waiting[0].since, url: `${P}/14` }];
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
   deliver(w, data);
   const group = panel(w, 'needs').querySelector('[data-group="before"]');
   assert.equal(group.hidden, false);
@@ -156,7 +200,14 @@ test('Needs you: an issue waiting for the yes before its build shows its section
   const row = group.querySelector('li[data-key="before:sample#14"]');
   assert.ok(row, 'the issue is listed');
   assert.match(row.querySelector('.row-main').textContent, /#14.*Green Pay.*Approve before build/s);
-  assert.equal(row.querySelector('pre.seen').textContent, section, 'the section as the issue says it, line breaks kept');
+  // F2 of the #1883 follow-up: the section was a raw text block (pre). Now it is one row a line with text, its code
+  // span drawn as code, and the raw text only through Copy.
+  assert.equal(row.querySelector('pre'), null, `no raw text block for the section ${JSON.stringify(section)}`);
+  assert.deepEqual(Array.from(row.querySelectorAll('.seen .text-row'), (x) => x.textContent), ['The Pay page: today a grey Pay button.', 'It will show a green one.']);
+  assert.equal(row.querySelector('.seen .text-row code.why-code').textContent, 'Pay', 'the backticks are a code span');
+  row.querySelector('.seen button.output-copy').click();
+  await settle();
+  assert.deepEqual(copied, [section], 'Copy the section gives the section as the issue says it');
   const btn = (k) => row.querySelector(`button[data-act="${k}"]`);
   assert.deepEqual(['approve', 'condition', 'decline'].map((k) => btn(k).textContent), ['Approve', 'Approve with this condition', 'Decline']);
   assert.equal(row.querySelector('.yes-files'), null, 'nothing is built yet: no files');
@@ -221,7 +272,7 @@ test('Declined: the findings newest first with who and why; "File as issue", con
     [['Why the owner declined it', 'not worth a card'], ['Why the judge declined it', 'its proof needs a stub built to misbehave']], 'who declined it, then why');
   assert.match(rows()[0].textContent, /declined by the owner/);
   const b = rows()[1].querySelector('button[data-act="build"]');
-  assert.equal(b.textContent, 'File as issue', 'it says what it does: it files an issue, it builds nothing now');
+  assert.equal(b.textContent, 'Build this finding (costs a build)', 'it says what it does: the finding is built, and that costs a build');
   b.click();
   await settle();
   assert.equal(w.posts.length, 0, 'the first click only asks');
@@ -289,7 +340,11 @@ test("a review step says what the judge made of it, in flight and landed, and on
   assert.equal(titles().length, 1, 'the panel shows the line not filed; the filed one (of c5-7) is in the rest');
   const open = row.querySelector('.reviews button[data-act="declined-of"]');
   assert.equal(open.textContent, '2 declined');
+  // Declined findings starts closed on Overview: the jump opens it, or the lines it picked stay out of sight.
+  assert.equal(panel(w, 'declined').dataset.collapsed, 'true', 'Declined findings starts closed');
   open.click();
+  assert.equal(panel(w, 'declined').dataset.collapsed, 'false', 'the declined count opens Declined findings');
+  assert.equal(panel(w, 'declined').querySelector('.panel-body').hidden, false, 'its lines are in view');
   assert.deepEqual(titles(), ['[P1] b.txt:2 no mark here'], "the card's own lines, no other card's");
   assert.match(panel(w, 'declined').textContent, /Showing the line of #63 only/);
   assert.equal(new URL(w.location.href).searchParams.get('declined'), 'c3-63', 'the address keeps it through a reload');
@@ -317,7 +372,9 @@ test('Needs you: a dependency in another repository that cannot be read names th
   const row = group.querySelector('li[data-key="fardep:sample#42:other/repo#600"]');
   assert.ok(row, 'the waiting issue is listed');
   assert.match(row.querySelector('.row-main').textContent, /#42.*Use the new tool.*Waits on other\/repo#600/s);
-  assert.equal(row.querySelector('.seen').textContent, 'Depends on: other/repo#600 landing');
+  assert.equal(row.querySelector('pre'), null, 'no raw text block for the Depends on: line');
+  assert.deepEqual(Array.from(row.querySelectorAll('.seen .text-row'), (x) => x.textContent), ['Depends on: other/repo#600 landing']);
+  assert.equal(row.querySelector('.seen button.output-copy').textContent, 'Copy the line');
   assert.match(row.querySelector('.reason').textContent, /Could not resolve to a Repository with the name 'other\/repo'/);
   assert.equal(count(), was + 1, 'it counts as one thing that needs the owner');
 });
@@ -460,6 +517,21 @@ test('a card whose tests passed on re-run is drawn with "passed on re-run", neve
   next(w, plain);
   assert.equal(row.querySelectorAll('ol.track6 > li.step6')[3].querySelector('.step-name').textContent, 'Test');
   assert.doesNotMatch(row.textContent, /re-run/);
+});
+
+// Bug it catches (E1): a one-file Jest or node:test run prints its case total only as it ends, so the total was in no
+// live record the Board read and never shown. Each run's Tests bar in "Every step" shows its total (the track's
+// record's cases) as a chip, "1 test" for one; a run that gave no total, or 0, has no such chip.
+test('a Tests bar shows its run\'s case total, kept once the run ended', () => {
+  // One Board, five runs a minute apart with these totals (undefined: none given), each its own Tests bar.
+  const cases = [7, 4, 1, undefined, 0], w = boot(), data = full();
+  const rec = (n, i) => ({ name: 'tests passed', state: 'done', sec: 60, at: iso(T0 - (cases.length - i) * 60000), ...(n === undefined ? {} : { cases: n }) });
+  data.panels.belt.data.cards[0].track = trackOf('++++>.', 'landing', { records: cases.map(rec) });
+  deliver(w, data);
+  const bars = openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail')).querySelectorAll('.timeline > li.tl-item .tl-label');
+  const chips = Array.from(bars, (b) => Array.from(b.querySelectorAll('.chip'), (c) => c.textContent).filter((t) => /\btests?$/.test(t)));
+  assert.deepEqual(chips, [['7 tests'], ['4 tests'], ['1 test'], [], []],
+    'runs of 7, 4 and 1 cases each show their own total ("1 test" for one); a run with no total and a run of 0 show none');
 });
 
 // #349: no test file has a CPU budget, so a passing test run flags no file. Bug caught: a Tests bar in "Every step"

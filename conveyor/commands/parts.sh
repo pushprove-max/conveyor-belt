@@ -16,7 +16,8 @@
 # Files each part, in the order given, as a GitHub issue whatever rules.foremanissues says (a card with no issue cannot
 # be named in a `Depends on: #N` line nor made a sub-issue), with the labels, hold and Cause check of a Foreman order
 # (cardnew(), lib/testaction.sh), and the Design check of the Foreman's filing hook (a part with a `## What to build`
-# section needs a `## Design` section, filing-cause.sh no_design). Fenced blocks are taken out as that hook takes
+# section needs a `## Design` section, filing-cause.sh no_design), and the Done-when check gh_write makes of each
+# issue it files (issueform(), lib/issueform.sh). Fenced blocks are taken out as that hook takes
 # them out (its unfenced): a heading in a fenced block, a list item's block too, is no heading. A heading is a whole
 # line, so a `## Design` after a quote in a prose line is none (the hook's has_heading also reads one after a quote,
 # for a body in a shell quote, which a part's body is not). Each part
@@ -35,6 +36,7 @@ newparts() { # <parent> <title> <body> [<title> <body>]...
     grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { echo "conveyor: part $(((i + 1) / 2)) has no \"## Cause\" section, which its fix issue needs (it has the pack's type label, as a Foreman order's has): add it and run the command again; nothing filed" >&2; return 2; }
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
       || { echo "conveyor: part $(((i + 1) / 2)) has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }
+    issueform "$body" > /dev/null || { echo "conveyor: part $(((i + 1) / 2)): $ISSUEFORM_WHY Nothing filed." >&2; return 2; }
   done
   while [ $# -gt 0 ]; do
     body=$2; [ ${#nums[@]} = 0 ] || body+=$'\n\nDepends on: #'"${nums[-1]}"

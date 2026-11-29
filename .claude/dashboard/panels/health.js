@@ -21,6 +21,7 @@ window.DASH_APP.panel({
   title: 'Health',
   size: 'small',
   tab: 'overview',
+  order: 3,
   projects: true,  // filtered to one project, its record's checks and the limits of its accounts alone; the host, this machine's limit and the accounts stay the machine's
   rows: 'all',  // a figures panel: every check shows
   rowSelector: '.checks > dt',
@@ -91,7 +92,7 @@ window.DASH_APP.panel({
     // this row, after its next step (ctx.restartButton, with what the host answered beside it); the head shows a
     // restart too only while its mark says the feed is at fault (app.js). With no stream to tell the data's age, the
     // row is the restart alone, named for it.
-    const s = d.stream, data = check(s && typeof s === 'object' ? 'Data' : 'Board\'s feed', h('span'));
+    const s = d.stream, data = check(s && typeof s === 'object' ? 'Age of the data on this page' : 'Board\'s feed', h('span'));
     data.dd.restart = ctx.restartButton();
     if (s && typeof s === 'object') dataRow(data.dd, s, ctx);
     else data.dd.append(data.dd.restart);
@@ -126,7 +127,7 @@ window.DASH_APP.panel({
       // The kept snapshot this view is read from (conveyor.sh snapshot), shown only when it is over a minute old.
       const snapAt = typeof r.snapshotAt === 'string' ? Date.parse(r.snapshotAt) : NaN;
       if (!Number.isNaN(snapAt) && Date.now() - snapAt > 60000) {
-        check(`Snapshot${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
+        check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + 60000);
       // The machine's Conveyor runs an older commit, whose check refuses this project's pack: it does not run the project.
@@ -150,7 +151,7 @@ window.DASH_APP.panel({
             : 'It is in Needs you. The push waits until a fix lands on main, and Conveyor does not try it again before that.';
       } else if (r.unpushed.length) {
         check(`Last push${of}`, ctx.chip(`${r.unpushed.length} not pushed`, 'warn'), 'oldest landed', ctx.since(r.unpushed[0].since, ' ago')).next =
-          'Conveyor pushes after each landing. If Push on landing is off, Push landed on the Control tab pushes them.';
+          'Conveyor pushes after each landing. If Push on landing is off, Push landed on the Overview tab pushes them.';
       } else check(`Last push${of}`, ctx.chip('All pushed', 'ok'), r.lastPushAt ? 'pushed' : 'no push recorded', r.lastPushAt ? ctx.since(r.lastPushAt, ' ago') : null);
       if (r.stuck.length) {
         const halted = r.stuck.filter((s) => s && s.stopped && typeof s.stopped === 'object');
@@ -645,7 +646,7 @@ function healthWaits(text, ctx) {
 // An error from the host as {line, raw}: line is a short plain sentence that says what failed, the words before the
 // first ": " of its first line when they are more than one and fit HEALTH_LINE ("the Board could not get main from
 // GitHub: fatal: …" is "The Board could not get main from GitHub."), else that line in the Board's words (healthWaits),
-// cut to HEALTH_LINE. raw is the text as the host gave it, for a closed "Raw error" (with its Copy output) under the
+// cut to HEALTH_LINE. raw is the text as the host gave it, for a closed "Raw error" (with its Copy the raw text) under the
 // sentence, also when the sentence says all of it. null for no text.
 function healthError(text, ctx) {
   if (typeof text !== 'string' || !text.trim()) return null;

@@ -31,8 +31,10 @@
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
-- Before it picks an issue, the loop asks the builder's cheapest model whether the issue and a card on the belt change
-  the same part of the same file. If they do, it adds `Depends on: #N` to the issue, with a comment. To remove a wrong
+- Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
+  the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
+  free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
+  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
 - `conveyor.sh retry <issue>` gives a blocked card back: the loop picks its issue again and starts from the card's kept
   work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
@@ -55,7 +57,8 @@
   The brief of the next card still says what the earlier cards tried and why each one stopped.
   `--fresh` also works with a card id, for a card that has no GitHub issue, such as a split part. A card that
   was landing a branch (a land-branch card, or a split part landed by hand) starts again from the tip of that
-  branch, not from nothing. `retry` refuses it when the branch is gone, and changes nothing.
+  branch, not from nothing. Its text then has the commit messages up to that tip, with their `Depends on:` lines.
+  `retry` refuses it when the branch is gone, and changes nothing.
 - `conveyor.sh unblock <issue> --hold` takes a blocked card off the belt and holds its issue. Its kept work stays.
   After `conveyor.sh control release <issue>`, the loop picks the issue again and starts from that kept work. This is
   the Board's **Hold**.
@@ -68,7 +71,10 @@
   in the order given, also when the rule **Cards with no GitHub issue** is on for Foreman orders. Each part after the
   first gets a line `Depends on: #<the part before it>`, and all of them are attached to the parent. Each body needs a
   `## Cause` section, as a Foreman order's does, and a body with a `## What to build` section needs a `## Design`
-  section. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
+  section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
+  before it files a part, so a body that fails a check files no part. The Foreman's `foreman.sh ask <project> parts
+  <parent> --new ...` refuses a body with no `## Done when` section before it runs the command: it names the part, ends
+  with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control.
@@ -91,8 +97,11 @@ The loop:
   starts at most `max-cards` cards. With `--only`, it builds those issues and the follow-ups filed from them, and
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
+- At each turn, the loop starts a card in every free slot, up to the number of cards at once (`conveyor.sh control
+  cap`). It stops at the first pick that starts no card, and tries again at the next turn.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
-  `machine resume` pause and resume every project.
+  `machine resume` pause and resume every project. `machine-restart` restarts the machine's service once no project
+  has a card running ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
@@ -127,16 +136,21 @@ Cards:
   `land-branch` refuses the branch. Other branches land as issue 0, also when the name has a
   number in it. Such a card shows as "Branch: <branch>". A blocked card of issue 0 is closed with `shut <card id>`. Its
   kept patch stays, and its branch is not changed. `retry <card id>` gives it back: the loop picks it again, and its
-  next card starts from its kept patch. With no kept patch, that card starts from the branch's tip. A card that lands
+  next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
+  later commit's `Depends on:` line does not hold it. When `land-branch` landed the card before it kept that tip, or git
+  no longer has that tip, `retry <card id>` and Approve refuse the card and name `retry <card id> --fresh`, which lands
+  the branch's tip now. With no kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
   change is already on main, Needs you says so.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
-  `control model|reviewer|judge <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
-  antigravity runs the builder only (`control model antigravity <model> [effort]`). With no effort, `agy` uses its
-  default for the model. Its session runs `agy -p` in the card's worktree. It ends at the pack's
-  `tunables.buildTimeout` setting, also when it makes no progress for the pack's `tunables.stuck`.
+  `control model|reviewer|judge|tests <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
+  With no effort, `agy` uses its default for the model. An antigravity build runs `agy -p` in the card's worktree.
+  A review and its judge run there too. A `testaction judge` or `testaction explain` runs in a copy of main. A
+  `control card <issue> pick` call or a split check runs in a scratch folder. A build ends at the pack's
+  `tunables.buildTimeout` setting. A review, a judge call and a test action on antigravity can only read and search
+  files.
 
 Tests:
 
@@ -164,7 +178,11 @@ Tests:
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
-  `## Done when` section. It prints each failure and exits 1; with none it prints `precheck: passed`. It exits 2
+  `## Done when` section. It also lists the lines of the pages that the change does not change (the `.md` files under
+  `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
+  `<page>:<line>: names <name>, which this change removed`. It lists a command or pack setting that the change adds
+  and that no page names as `<name>: no page names it`. A reply line `Docs kept: <page>:<line> <why>` (or
+  `Docs kept: <name> <why>`) keeps that hit off the list. It prints each failure and exits 1; with none it prints `precheck: passed`. It exits 2
   when a check cannot run. A session runs it before it ends, so a failure is mended in that session.
 - `size --list` prints the files that have more lines than the limit of a size entry in the pack's lint commands
   ([The size entry](configuration.md#the-size-entry)). It prints one path a line, from the top of the worktree it is
@@ -187,9 +205,11 @@ Tests:
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
-  to a visible change. It adds the line, `Visible change approved: ...` or `Visible change declined: ...`, to the
+  to a visible change or to a lint policy change. It adds the line, `Visible change approved: ...` or `Visible change declined: ...`, to the
   card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
-  shuts it (Decline).
+  shuts it (Decline). For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
+  refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
+  takes the commit messages of the branch's tip now.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up
@@ -234,8 +254,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   priority in place of the pack's last one. `--title <text>`
   gives it its title. Entry ids after them put only those entries in the card, also entries of other areas; the card
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2.
-- `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way.
-  `release-prep` files one for each area that has entries, before it runs the suite.
+- `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
+  also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
+  (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
   file is held until you release it. The card gets the area of its parent. When the parent has no area label, the
@@ -317,7 +338,9 @@ Reading the belt:
 
 GitHub and releases:
 
-- `gh-write <gh arguments>` runs a `gh` write through the privacy check.
+- `gh-write <gh arguments>` runs a `gh` write through the privacy check. Before that check, it refuses an
+  `issue create` whose body has no `## Done when` section with a `- <item>` bullet, or has two such sections, and
+  posts nothing ([Privacy](configuration.md#privacy)).
 - `release-prep <version> [--parallel | --serial]` prepares a release ([Releases](releases.md)). `--parallel` runs
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless
   set. `release-run [prep] <version>` takes the same choice at the end.

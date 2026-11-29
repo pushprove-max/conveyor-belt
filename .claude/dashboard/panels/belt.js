@@ -54,7 +54,7 @@
     return el;
   }
   // When the card was picked up, and its overall time from then to now (the earlier cards' seconds added: its tooltip
-  // then says so, and "Every step" shows those earlier attempts).
+  // then says so, and "Show the time of every step" shows those earlier attempts).
   function times(c, ctx) {
     const h = ctx.h, box = h('span', 'card-times');
     const start = c.start || c.pickedAt;
@@ -73,7 +73,7 @@
   // (held), so it opens again with the same output boxes, earlier attempts and set-up open. It stays open or closed
   // through a redraw, and the keyboard's place in it stays where it was. The focus is put back without scrolling: a
   // focus that scrolls its element into view moved the page and the panel under the reader at each redraw. was: the
-  // "Every step" of the row's earlier card id, for a row that has none yet.
+  // "Show the time of every step" of the row's earlier card id, for a row that has none yet.
   function every(li, c, ctx, was) {
     const more = li.children[5], cur = more.firstChild || was;
     // The places the keyboard can be: a fold, a step's bar, a lint command's name (its tip is open on the new name only if it was open).
@@ -96,10 +96,15 @@
     title: 'On the belt',
     size: 'wide',
     tab: 'overview',
+    order: 4,
     projects: true,  // filtered to one project, cap is that project's own (the part's byRepo)
     rows: 5,  // a card is four lines: five of them fill the panel's default length
+    // Its help lines (app.js, panel()): the steps, the count and the judge, each under the part it explains.
+    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. ▶ marks the step in work.'],
+      ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
+      ['.judged', 'afterend', 'The judge decides which review findings the builder must fix.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
-    // or has landed and waits for its push or for its issue to close, as the On the belt tile of the head counts them
+    // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
     // (head.js). While a project's snapshot is behind its card records, the count is the loop's own now (the part's building, from
     // loop.json: dashboard.sh), not the cards it shows.
     count: (d) => {
@@ -140,8 +145,8 @@
       ctx.list(el.firstChild, d.cards, (c) => `${c.repo}:${c.card}`, () => {
         const li = h('li', 'row belt-card'), more = h('div', 'more');
         li.append(h('div', 'row-main'), h('p', 'row-meta'), h('ol', 'track6'), h('p', 'track-now'), h('ul', 'reviews'), more);
-        // "Every step" draws its steps when it opens, and drops them when it closes. toggle does not bubble: it is
-        // caught on its way down, and only for "Every step" itself, never a fold inside it.
+        // "Show the time of every step" draws its steps when it opens, and drops them when it closes. toggle does not bubble: it is
+        // caught on its way down, and only for "Show the time of every step" itself, never a fold inside it.
         more.addEventListener('toggle', (e) => {
           const det = e.target;
           if (det.parentNode === more && det.open !== Boolean(det.querySelector(':scope > ol.timeline')) && li.card) every(li, li.card, ctx, null);
@@ -244,7 +249,7 @@
           return row;
         }));
         // A retried card has a new card id, so its row is new: until it has drawn once, what was open is taken from
-        // the row of its latest earlier card id still shown ("Every step" and its earlier attempts stay open).
+        // the row of its latest earlier card id still shown ("Show the time of every step" and its earlier attempts stay open).
         let was = null;
         if (!li.children[5].firstChild && Array.isArray(c.earlier)) {
           const rows = Array.from(el.firstChild.children);
@@ -252,6 +257,10 @@
           was = prev ? prev.querySelector(':scope > .more > details.track-detail') : null;
         }
         every(li, c, ctx, was);
+        // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
+        // slot beyond the cap (panels/board.js, cardFoot), these two drawn from the row (c: gaveWay, gaveWayFixing,
+        // beyond) with this panel's ctx while the Board holds no project (every project shown).
+        window.DASH_APP.cardFoot?.(li, 'belt', c, ctx.redraw, true, ctx);
       });
       // Under the cards, each project whose snapshot is behind its card records (ctx.behind).
       ctx.behind(el, d.behind);

@@ -307,7 +307,7 @@ hostcheckout() { # <command name> <worktree> <commit>
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
   [ "$SH_KIND" != local ] || { tests "$@"; return; }
-  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via=''
+  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via='' rs=''
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   packget "$2" cmd || return 1
@@ -315,9 +315,11 @@ hosttests() { # <worktree> <field> [alone]
   e="CONVEYOR_SUITE_MODE=$(hostq "${CONVEYOR_SUITE_MODE:-}") CONVEYOR_SUITE_AT_ONCE=$(hostq "${CONVEYOR_SUITE_AT_ONCE:-}") CONVEYOR_TEST_LOG=\"\$D/wt.testlog\""
   [ -z "${CONVEYOR_SUITE_FILES:-}" ] || { cp "$CONVEYOR_SUITE_FILES" "$1.send/files" && e+=' CONVEYOR_SUITE_FILES="$D/in/files"'; } || return 1
   [ "${3:-}" != alone ] || { cp "$1.rerun" "$1.send/rerun" && e+=' CONVEYOR_TEST_RERUN="$D/in/rerun"'; } || return 1
+  # A run alone starts from the commit's tree there, as fullalone() does here: no quarantine row the suite's run left.
+  [ "${3:-}" != alone ] || rs='git reset -q --hard && git clean -fdq && '
   [ ! -s "${CONVEYOR_SUITE_RECORD:-}" ] || { cp "$CONVEYOR_SUITE_RECORD" "$1.send/record" && e+=' CONVEYOR_SUITE_RECORD="$D/in/record"'; } || return 1
   # Two commands: the files sent on the first's input (hostin()), then the run started (on a devbox, detached with `exec -d`).
-  if ! out=$({ tar -C "$1.send" -cf - . | hostin "$SH_D"'; cd "$D/wt" && cd .. && rm -rf wt.test wt.testlog wt.rc wt.pid in && mkdir wt.testlog in && : > wt.test && tar -xf - -C in' 60 \
+  if ! out=$({ tar -C "$1.send" -cf - . | hostin "$SH_D"'; cd "$D/wt" && '"$rs"'cd .. && rm -rf wt.test wt.testlog wt.rc wt.pid in && mkdir wt.testlog in && : > wt.test && tar -xf - -C in' 60 \
     && hostssh "$SH_D"'; cd "$D/wt" && export '"$e"' || exit 1
       S=$(command -v setsid || :); nohup $S bash -c '"$(hostq "$HOSTRUN")"' _ '"$(hostq "$cmd") $(hostq "$lim") $(hostq "$SH_NAME")"' > /dev/null 2>&1 < /dev/null & echo $! > ../wt.pid' 60 detach < /dev/null; } 2>&1); then
     printf 'conveyor: the suite could not be started on %s: %s\n' "$SH_NAME" "$(grep . <<<"$out" | tail -n 1)" > "$1.test"; return 1

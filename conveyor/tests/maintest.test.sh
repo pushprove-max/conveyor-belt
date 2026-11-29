@@ -170,7 +170,7 @@ t_maintestlong() {
   move "move b" > /dev/null
   fx_in 'export CONVEYOR_NOW=$((T0 + 3600)); fullalone() { echo failed; }; maintest'
   [ "$RC" = 0 ] && [ "$(rec '.fail | [.issue, (.cases | length), (.cases[0] | length)]')" = '[100101,60,2409]' ] \
-    && jq -e '(.body | length) <= 65536 and (.body | contains("- case 100 ")) and (.body | endswith("(The rest is cut: GitHub takes no longer text.)"))' "$STUB/filed" > /dev/null \
+    && jq -e '(.body | length) <= 65536 and (.body | contains("- case 100 ")) and (.body | endswith("(The rest is cut: GitHub takes no longer text.)\n\n## Done when\n- The cases named above pass on main, and a test covers their cause."))' "$STUB/filed" > /dev/null \
     || fail "the failure of 60 cases with long names was not filed with its body cut at GitHub's limit (exit $RC): $(rec '.fail | del(.cases)') $(cut -c 1-300 "$T/$CASE/run.out")"
   # The cut body alone fits one argument: only the option gh was given shows that the body went in a file.
   [ "$(cat "$STUB/body-from" 2>/dev/null)" = --body-file ] || fail "the body of the main-test issue was given to gh as $(cat "$STUB/body-from" 2>/dev/null), not as --body-file"
@@ -201,6 +201,9 @@ t_maintestshort() {
   [ "$(rec '[.pass, .full, .fail.to, .fail.exit]')" = "[\"$A\",720,\"$B\",0]" ] || fail "a run of 300 of 720 cases moved the last pass or was taken for a pass: $(rec .)"
   jq -e '(.title | contains("ran 300 of about 720 cases")) and (.body | contains("ran 300 of about 720 cases") and contains("ok case300"))' "$STUB/filed" >/dev/null \
     || fail "the short run's issue does not say how many cases ran with the end of its output: $(cat "$STUB/filed" 2>&1)"
+  # Bug: its Done-when item asked for named failing cases to pass, and the run named none.
+  jq -e '.body | endswith("## Done when\n- The whole test on main passes and runs at least 90% of the cases of its last full run.")' "$STUB/filed" >/dev/null \
+    || fail "the short run's issue has no Done-when item that asks for the whole run back: $(cat "$STUB/filed" 2>&1)"
   # A run a little under the last full count (cases removed, a few skipped) is still a pass, and its count is kept.
   C=$(move "move c"); okcmd 715; mt $((T0 + 7200))
   [ "$(rec '[.pass, .full, .fail]')" = "[\"$C\",715,null]" ] && [ "$(wc -l < "$STUB/filed")" = 1 ] || fail "a run of 715 of 720 cases was not a pass: $(rec .), $(cat "$STUB/filed" 2>&1)"

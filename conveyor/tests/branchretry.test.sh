@@ -46,14 +46,15 @@ brreviews() {
 }
 # brnext: the pick takes the card given back as a new card (its id printed), and resumeplan() (lib/card.sh), as card()
 # calls it on that card's new worktree, prints its mode and the s.txt it staged (its lines joined by spaces), then the
-# review rounds it carries and the rollout actions it lands with (rounds, pro). A case that
+# review rounds it carries and the rollout actions it lands with (rounds, pro), then the note card() records as the
+# reason of that card's worktree line. A case that
 # calls it twice gets a new worktree each time: the one of the first call is removed before the second is added.
 brnext() {
   fx_in 'read -r c n _ <<<"$(locked pick "" "" "[]")" && [ "$n" = 0 ] || { echo "pick took ${c:-nothing}"; exit 3; }
-    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" rounds=0 pro="[]"
+    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" note="" rounds=0 pro="[]"
     [ ! -e "$wt" ] || git worktree remove --force "$wt" || exit 5
     git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && issue=$(testcardissue "$c") && resumeplan || exit 4
-    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"'
+    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"; echo "note $note"'
   [ "$RC" = 0 ] || fail "the next card of $BRC could not be picked or resumed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
@@ -114,6 +115,18 @@ t_branchretryslice() {
     || fail "the next card of split part $PART, whose landing card $BRC kept no patch, did not start from its branch's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
 }
 
+# Review F2 of #1853. Bug it catches: the pick (testpick()) holds TACARDS.lock while it gives back a card blocked the
+# first time; for the hand-landed split part with no kept patch, branchback() made the patch and branchrebody() then
+# waited on a second lock of the same file, so the loop hung. The pick now gives the part back and picks it again.
+t_branchretryslicepick() {
+  brsetup "" part
+  # flock is given a ceiling of 20 s: without the fix the lock is never free, and the case would hang, not fail.
+  fx_in 'flock() { command flock -w 20 "$@"; }; locked pick "" "" "[]"'
+  [ "$RC" = 0 ] && [[ $(tail -n 1 "$T/$CASE/run.out") =~ ^c[0-9]{8}T[0-9]{6}-.*-0\ 0\ false$ ]] && [ -s "$ST/kept/$BRC/$BRC.patch" ] \
+    && [ "$(jq -r --arg c "$BRC" 'select(.card == $c and .step == "blocked") | .retriedWhy' "$ST/retried.jsonl" 2>/dev/null)" = "retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner" ] \
+    || fail "the pick did not give back split part $PART's landing card $BRC (blocked, no kept patch) with its branch's patch and pick the part again (want a card id, then 0 false; exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ST/retried.jsonl" 2>&1)"
+}
+
 # #1754. Bug it catches: `retry <card id> --fresh` of a blocked split part (a card with no GitHub issue) printed only a
 # usage line that left split parts out and did nothing, though `retry <card id>` gave it back; `--fresh` took an issue
 # number alone. Now the part's kept work moves to the dated folder under kept-dropped, and its next card starts from the
@@ -170,6 +183,29 @@ t_branchretryfreshlb() {
   # MAX_REVIEWS) and its rollout action came along with the branch's patch.
   [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 0 rollout []" ] \
     || fail "the next card of $BRC after retry $BRC --fresh carried the rounds or rollout of the dropped patch's two reviews (want: rounds 0 rollout []): $(cat "$T/$CASE/run.out")"
+}
+
+# #1754 review follow-up. Bug it catches: the chain of a later card stopped at a card marked branchPatch only when that
+# card was $from itself (resumeplan(), lib/card.sh). Here BRC's patch is dropped by `retry --fresh` (BRC marked
+# branchPatch), its next card c2 resumes the branch patch, has one review with no rollout and blocks with a patch of its
+# own, and a plain retry gives c2 back. The card after it carries c2's one review, not the reviews of BRC's dropped patch.
+t_branchretryfreshlater() {
+  local out c2 note
+  brsetup keep; brreviews
+  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked land-branch card failed: $out"
+  brnext; c2=$(head -n 1 "$T/$CASE/run.out"); note=$(sed -n 's/^note //p' "$T/$CASE/run.out")
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] && [[ $note == *"kept patch of card $BRC"* ]] \
+    || fail "the next card of $BRC after retry $BRC --fresh did not resume branch lb's tip from $BRC: $(cat "$T/$CASE/run.out")"
+  lane kw2 s.txt again && mkdir -p "$ST/kept/$c2" && git -C "$R" diff --binary main kw2 > "$ST/kept/$c2/$c2.patch" || fail "the kept patch of $c2 could not be made"
+  fx_in 'append "$(line "'"$c2"'" 0 worktree ok "$(jq -cn --arg r "'"$note"'" "{reason: \$r}")")" && append "$(line "'"$c2"'" 0 review NO-GO "{}")" \
+    && append "$(line "'"$c2"'" 0 blocked fail "{\"reason\": \"the review found a fault\", \"kept\": \"kept/'"$c2"'\"}")"'
+  [ "$RC" = 0 ] || fail "the lines of $c2 could not be recorded: $(cat "$T/$CASE/run.out")"
+  out=$(loop retry "$c2" 2>&1) || fail "retry $c2 of the blocked second card of branch lb failed: $out"
+  brnext
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $c2 again" ] \
+    || fail "the next card of $c2 after retry $c2 did not start from $c2's kept patch (want: session $c2 again): $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 1 rollout []" ] \
+    || fail "the next card of $c2 (which resumed the branch patch of $BRC after retry $BRC --fresh) did not carry only $c2's one review, without the reviews of $BRC's dropped patch (want: rounds 1 rollout []): $(cat "$T/$CASE/run.out")"
 }
 
 # #1754, review E6. Bug it catches: `retry <card id> --fresh` of a card whose branch is gone would drop its kept patch,
@@ -237,6 +273,60 @@ t_branchretryfreshshut() {
     || fail "retry $BRC --fresh, with shut $BRC run between its read of the card's entry and branchback()'s, left the shut card on the record of the cards with no GitHub issue: retry: $out shut: $(cat "$T/$CASE/shut.out" 2>&1) record: $(cat "$ST/testactions/cards.json")"
 }
 
+# Review follow-up of #1754. What must stay true: branchmark() reads the retried file and writes it back whole under
+# the lock on $STATE.checked.lock, so the snapshot's copy (snapcopy(), lib/snapshot.sh) reads that file before the
+# rewrite or after it, never between. The copy takes that lock and not the records' lock that `retry` holds. Bug it
+# catches: with no lock in branchmark(), a copy taken between its read and its write held the card's lines without
+# the branchPatch mark. Also caught: a lock taken only after that read. A python3 stand-in runs the real read of the
+# retried file by branchmark() (the state database's `ask -o <records>.tag lines retried`). Then it starts the real
+# `conveyor.sh snapshot --fresh`, and does not let branchmark() go on to its write until the snapshot's first
+# `flock 5` has come. The flock stand-in, which the snapshot alone runs, records at that call whether the lock was
+# free (flock.got: the stand-in then also waits for the snapshot to end) or held (flock.blocked). The snapshot's own read
+# of the retried file is kept as snapretried.jsonl.
+t_branchretryfreshsnap() {
+  local out s=$T/$CASE
+  brsetup keep
+  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
+  mkdir -p "$s/bin" "$s/flockbin" && touch "$s/mark.at" || fail "the stand-ins' folders could not be made"
+  # The snapshot closes fd 5 (branchmark()'s lock) and fd 9 (the records' lock): if it kept them open, they would
+  # stay held while it waits for the lock, and it would never get it.
+  { printf '#!/usr/bin/env bash\n%s\n' "$(wait_fn)"; cat <<'EOF'
+"$BM_PY" "$@"; rc=$?
+if [[ " $* " == *" ask -o $BM_ST/cards.jsonl.tag lines retried "* ]] && [ "$rc" = 0 ] && rm "$BM_S/mark.at" 2>/dev/null; then
+  ( BM_INSNAP=1 PATH=$BM_S/flockbin:$PATH bash "$BM_SRC/conveyor.sh" snapshot --fresh > "$BM_S/snap.out" 2>&1; echo $? > "$BM_S/snap.rc" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
+  came() { [ -e "$BM_S/flock.got" ] || [ -e "$BM_S/flock.blocked" ]; }
+  wait_poll came
+  [ ! -e "$BM_S/flock.got" ] || wait_poll test -s "$BM_S/snap.rc"
+fi
+if [ -n "${BM_INSNAP:-}" ] && [ "$rc" = 0 ]; then
+  a=("$@")
+  for ((i = 0; i + 3 < ${#a[@]}; i++)); do
+    [ "${a[i]}" != -o ] || [ "${a[i + 2]}" != lines ] || [ "${a[i + 3]}" != retried ] || cp -- "${a[i + 1]}" "$BM_S/snapretried.jsonl" || rc=1
+  done
+fi
+exit "$rc"
+EOF
+  } > "$s/bin/python3" && cat > "$s/flockbin/flock" <<'EOF' || fail "the stand-ins could not be written"
+#!/usr/bin/env bash
+if [ "$*" = 5 ] && mkdir "$BM_S/flock.first" 2>/dev/null; then
+  if "$BM_FL" -n 5; then touch "$BM_S/flock.got"; exit 0; fi
+  touch "$BM_S/flock.blocked"
+fi
+exec "$BM_FL" "$@"
+EOF
+  chmod +x "$s/bin/python3" "$s/flockbin/flock" || fail "the stand-ins could not be made runnable"
+  out=$(BM_S=$s BM_ST=$ST BM_SRC=$SRC BM_PY=$(command -v python3) BM_FL=$(command -v flock) PATH=$s/bin:$PATH loop retry "$BRC" --fresh 2>&1) \
+    || fail "retry $BRC --fresh of the land-branch card given back was refused: $out"
+  [ ! -e "$s/mark.at" ] || fail "retry $BRC --fresh never read the retried file in branchmark(), so no snapshot ran there: $out"
+  # A poll: the snapshot runs in a process that the python3 stand-in started in the background, and this case cannot wait on it.
+  wait_until "[ -s '$s/snap.rc' ]" "cat '$s/snap.out'" || fail "the snapshot started at branchmark()'s read of the retried file did not end"
+  [ "$(cat "$s/snap.rc")" = 0 ] && [ -s "$s/snapretried.jsonl" ] \
+    || fail "the snapshot started at branchmark()'s read of the retried file failed, or did not read that file: $(cat "$s/snap.out")"
+  jq -se --arg c "$BRC" 'map(select(.card == $c and .step == "blocked")) | length > 0 and all(.branchPatch == true)' "$s/snapretried.jsonl" > /dev/null \
+    || fail "the snapshot started during branchmark()'s rewrite of the retried file (retry $BRC --fresh) read blocked lines of $BRC without the branchPatch mark: $(cat "$s/snapretried.jsonl")"
+  [ -e "$s/flock.blocked" ] || fail "the snapshot started at branchmark()'s read of the retried file (retry $BRC --fresh) got the lock on $ST/cards.jsonl.checked.lock at once: branchmark() did not hold it"
+}
+
 # #1754, review E2. Bug it catches: a refused `retry <card id> --fresh` (a Foreman session may not give back a landing
 # of the fast lane's branch: owneronly()) had already moved the card's kept patch away, so the card stayed blocked
 # without its work.
@@ -288,4 +378,48 @@ t_branchneeds() {
   out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1)
   grep -qF "Branch: lb (card $BRC)" <<<"$out" && ! grep -qF '#0' <<<"$out" \
     || fail "foreman status (watch-conveyor.sh --status on the snapshot of blocked card $BRC) does not name it Branch: lb (card $BRC), or says #0: $out"
+}
+
+# brlater: after BRC blocked with its kept patch, branch lb gains a commit whose message says `Depends on: #9`, which
+# the kept patch does not hold.
+brlater() {
+  echo more > "$T/$CASE/lane-lb/m.txt" && git -C "$T/$CASE/lane-lb" add m.txt \
+    && git -C "$T/$CASE/lane-lb" commit -qm 'fix(tooling): lb more'$'\n\n''Depends on: #9' || fail "branch lb's later commit could not be made"
+}
+# brbody <card>: the body of the entry of the record of the cards with no GitHub issue that <card> joined.
+brbody() { jq -r --arg c "$1" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json"; }
+
+# Bug it catches: `retry <card id>` of a blocked land-branch card that kept a patch built the entry's body from the
+# branch's tip now, so a commit the branch gained after the landing put its `Depends on: #9` on the entry, and the
+# next card waited for #9 (testpick()) though its kept patch holds none of that commit. The body now holds the commit
+# messages up to the tip the card was picked at (its picked line's tip, landbranch()).
+t_branchretrylater() {
+  local out b tip
+  brsetup keep; tip=$(git -C "$R" rev-parse lb); brlater
+  [ "$(st "select(.card == \"$BRC\" and .step == \"picked\") | .tip")" = "$tip" ] || fail "the picked line of land-branch card $BRC does not name the tip $tip it was picked at: $(st "select(.card == \"$BRC\")")"
+  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC failed: $out"
+  b=$(brbody "$BRC")
+  grep -qF 'fix(tooling): lb change' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
+    || fail "after retry $BRC, whose kept patch is of tip $tip, and a later commit with Depends on: #9 on lb, the entry's body is not that of tip $tip (want its commit message, no Depends on): $b"
+}
+
+# Bug it catches: the Board's Approve (cardyes) of a land-branch card held for the yes, not given back yet, built the
+# body of the entry it joins from the branch's tip now (cardyeson(), lib/testcardact.sh), as retry did: the later
+# commit's `Depends on: #9` made the next card wait for #9. cardyeson() is under test on the lines the real landing
+# wrote, then the real `retry` commands that follow the yes.
+t_branchyeslater() {
+  local b
+  brsetup keep; brlater
+  fx_in '. "$SRC/lib/testcardact.sh"; append "$(line "'"$BRC"'" 0 blocked fail "$(jq -cn --arg r "${YES}x" --arg k "kept/'"$BRC"'" "{reason: \$r, kept: \$k}")")" \
+    && cardyeson "'"$BRC"'" "Visible change approved: x"'
+  b=$(brbody "$BRC")
+  [ "$RC" = 0 ] && grep -qF 'fix(tooling): lb change' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
+    || fail "cardyeson $BRC 'Visible change approved: x', its kept patch of lb's tip at landing and lb then given a commit with Depends on: #9, gave the body (want the landing tip's commit message and the yes, no Depends on; exit $RC): $b $(cat "$T/$CASE/run.out")"
+  # Review E2. Bug it catches: `retry <card id>` after the yes, then `retry <card id> --fresh`, made the patch from lb's
+  # tip now, its later commit included, but left the entry's body of the older tip: testpick() did not wait for #9.
+  local out
+  out=$(loop retry "$BRC" 2>&1) && out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC, then retry $BRC --fresh, after its yes failed: $out"
+  b=$(brbody "$BRC")
+  grep -qF 'fix(tooling): lb more' <<<"$b" && grep -qF 'Depends on: #9' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" \
+    || fail "after cardyeson $BRC, retry $BRC and retry $BRC --fresh (the patch now of lb's tip, with its Depends on: #9), the entry's body lacks that tip's commit message, its Depends on: #9 or the yes: $b"
 }

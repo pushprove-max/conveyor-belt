@@ -63,6 +63,12 @@ trap 'rm -rf "$MAIN_TMP"' EXIT
 # Outside its own part a call runs no hook, though each $(json ...) and $(run_hook ...) around it still forks a
 # subshell; inside it, one more fork that becomes the hook (no echo or pipe forks).
 run_hook() { [ "$ON" = 1 ] || return 0; ( cd "$MAIN_TMP" && exec "$HOOK" <<<"$1" >/dev/null 2>&1 ); echo $?; }
+# The command the hook runs in place of the payload's (updatedInput), or rc=<exit> when it rewrites none.
+rewritten() {
+  [ "$ON" = 1 ] || return 0
+  local o r; o=$(cd "$MAIN_TMP" && "$HOOK" <<<"$1" 2>/dev/null); r=$?
+  jq -er '.hookSpecificOutput.updatedInput.command' <<<"$o" 2>/dev/null || echo "rc=$r"
+}
 check() { [ "$ON" = 1 ] || return 0; if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL $1 (expected $2, got $3)$(said)"; fi }
 # Outside its own part a run builds no payload: the parts each paid a jq per case for nothing.
 # Inside it, the payload is escaped in bash: a jq per case cost about a seventh of the case. A control character
@@ -76,16 +82,18 @@ json() {
 }
 
 # --- heap cap on node's test runner (.claude/rules/tests.md, Heap cap) -------
-check "bare node --test blocks" 2 \
-  "$(run_hook "$(json 'node --test src/x.test.ts')")"
-check "node --require ts-node/register --test blocks" 2 \
-  "$(run_hook "$(json 'node --require ts-node/register --test src/x.test.ts')")"
+# Bug: a session that ran `node --test` with no heap flag was refused and spent a turn to add the flag the guard named.
+# That call has one safe form, so it runs capped (updatedInput) instead; an uncapped run still never happens.
+check "bare node --test runs with the cap" 'node --max-old-space-size=4096 --test x.test.mjs' \
+  "$(rewritten "$(json 'node --test x.test.mjs')")"
+check "node --require ts-node/register --test runs with the cap" 'node --max-old-space-size=4096 --require ts-node/register --test src/x.test.ts' \
+  "$(rewritten "$(json 'node --require ts-node/register --test src/x.test.ts')")"
 check "cap ABOVE 4096 still blocks" 2 \
   "$(run_hook "$(json 'node --max-old-space-size=8192 --test src/x.test.ts')")"
 check "npx tsx --test blocks" 2 \
   "$(run_hook "$(json 'npx tsx --test src/x.test.ts')")"
-check "node --test after a && still blocks" 2 \
-  "$(run_hook "$(json 'npm run build && node --test src/x.test.ts')")"
+check "node --test after a && runs with the cap" 'npm run build && node --max-old-space-size=4096 --test src/x.test.ts' \
+  "$(rewritten "$(json 'npm run build && node --test src/x.test.ts')")"
 
 # Short npm scripts here: in main's pane the suites themselves are long jobs, refused by the long-job block below.
 check "npm run test:files passes (script carries the cap)" 0 \
@@ -141,10 +149,15 @@ check "the cap in NODE_OPTIONS still passes" 0 \
 check "the cap twice, one in each spelling, passes" 0 \
   "$(run_hook "$(json 'NODE_OPTIONS=--max-old-space-size=4096 node --max_old_space_size=2048 --test x.test.ts')")"
 # The same miss as git-safety.sh's quoted subcommand: a quoted word is still the word node gets.
-check "a quoted runner switch is still the runner" 2 \
-  "$(run_hook "$(json 'node "--test" x.test.ts')")"
+check "a quoted runner switch is still the runner" 'node --max-old-space-size=4096 "--test" x.test.ts' \
+  "$(rewritten "$(json 'node "--test" x.test.ts')")"
 check "a quoted node is still node" 2 \
   "$(run_hook "$(json '"node" --test x.test.ts')")"
+# Bug: a quoted node call beside a bare `node` in quoted prose was run with the cap put in the prose, the call uncapped.
+check "a quoted node call beside node in quoted prose blocks" 2 \
+  "$(run_hook "$(json "\"node\" --test x.test.ts && echo 'use node here'")")"
+check "a bare node call beside node in quoted prose gets the cap on the call" "node --max-old-space-size=4096 --test x.test.ts && echo 'use node here'" \
+  "$(rewritten "$(json "node --test x.test.ts && echo 'use node here'")")"
 check "a quoted larger flag beside the cap blocks" 2 \
   "$(run_hook "$(json 'node --max-old-space-size=4096 "--max_old_space_size=8192" --test x.test.ts')")"
 check "a quoted cap is the cap" 0 \
@@ -159,24 +172,25 @@ check "VAR=value before npm still reads as npm" 0 \
   "$(run_hook "$(json 'CI=1 npm run test:files -- node --test x.test.ts')")"
 check "env before npm still reads as npm" 0 \
   "$(run_hook "$(json 'env CI=1 npm run test:files -- node --test x.test.ts')")"
-check "a VAR=value prefix does NOT excuse a real node --test" 2 \
-  "$(run_hook "$(json 'CI=1 node --test x.test.ts')")"
+check "a VAR=value prefix does NOT excuse a real node --test" 'CI=1 node --max-old-space-size=4096 --test x.test.ts' \
+  "$(rewritten "$(json 'CI=1 node --test x.test.ts')")"
 check "the pattern inside single quotes is a search, not a command" 0 \
   "$(run_hook "$(json "rg 'node --test src/x.test.ts' .claude")")"
 check "the pattern inside double quotes passes too" 0 \
   "$(run_hook "$(json 'grep -rn "node --test" docs/')")"
-check "a real invocation BESIDE a quoted mention still blocks" 2 \
-  "$(run_hook "$(json "rg 'node --test' .claude && node --test x.test.ts")")"
+# Bug: any quote in the command, even in a separate search, refused the call instead of running it capped.
+check "a real invocation BESIDE a quoted mention gets the cap, the quote does not" "rg 'node --test' .claude && node --max-old-space-size=4096 --test x.test.ts" \
+  "$(rewritten "$(json "rg 'node --test' .claude && node --test x.test.ts")")"
 # The strip ran line by line, so a quote or heredoc spanning lines kept
 # its prose and a commit message naming the runner blocked.
 check "a heredoc commit message naming node --test passes" 0 \
   "$(run_hook "$(json $'git commit -m "$(cat <<\'EOF\'\nfix: the suite ran node --test without a cap\nEOF\n)"')")"
 check "a two-line quoted message naming node --test passes" 0 \
   "$(run_hook "$(json $'git commit -m "first\nnode --test x.test.ts"')")"
-check "a real node --test after a heredoc still blocks" 2 \
-  "$(run_hook "$(json $'cat <<EOF\nnode --test prose\nEOF\nnode --test x.test.ts')")"
-check "an empty quote inside --test does not dodge the prefilter" 2 \
-  "$(run_hook "$(json "node --te''st x.test.ts")")"
+check "a real node --test after a heredoc gets the cap, the heredoc body does not" $'cat <<EOF\nnode --test prose\nEOF\nnode --max-old-space-size=4096 --test x.test.ts' \
+  "$(rewritten "$(json $'cat <<EOF\nnode --test prose\nEOF\nnode --test x.test.ts')")"
+check "an empty quote inside --test does not dodge the prefilter" "node --max-old-space-size=4096 --te''st x.test.ts" \
+  "$(rewritten "$(json "node --te''st x.test.ts")")"
 check "the heap check prints no grep warning" "" \
   "$(cd "$MAIN_TMP" && json 'node --max-old-space-size=4096 --test x.test.ts' | "$HOOK" 2>&1 >/dev/null)"
 
@@ -211,8 +225,8 @@ check "a large read is SILENT" "" \
   "$(cd "$MAIN_TMP" && json "sed -n '1,400p' $READ_TMP/big.md" | "$HOOK" 2>&1)"
 check "a large read beside a pathless search still blocks" 2 \
   "$(run_hook "$(json "cat $READ_TMP/big.md; rg -n foo")")"
-check "a large read beside an uncapped node --test still blocks" 2 \
-  "$(run_hook "$(json "sed -n '1,400p' $READ_TMP/big.md && node --test x.test.ts")")"
+check "a large read beside an uncapped node --test runs it capped" "sed -n '1,400p' $READ_TMP/big.md && node --max-old-space-size=4096 --test x.test.ts" \
+  "$(rewritten "$(json "sed -n '1,400p' $READ_TMP/big.md && node --test x.test.ts")")"
 # A note's text is data: a here-document that cat or tee reads, alone
 # on its line, with nothing after its end word. Any other here-document is
 # read as commands: a shell may be fed it, or a later line may run the file.
@@ -440,15 +454,18 @@ ODD_ENDS=("<<'END NOTE'" "<<E'OF'" "<<'E'OF" '<<"E""OF"' "<<E\\OF" "<<'END'\\ NO
 for E in "${ODD_ENDS[@]}"; do
   check "an end word that is not plain is refused: $E" 2 "$(run_hook "$(json "cat $E
 note")")"
-  check "and so is a search after such a note: $E" 2 "$(run_hook "$(json "cat $E
+done
+# The refusal sits above every rule, so what follows the note cannot change it: one case each. Each note closes where
+# bash closes it (at `END NOTE`, and at EOF for E'OF'), so a real command runs after it. Bug: with the check gone,
+# the rules misread the note and both pass: the quote mark hides the search, the odd end word hides the write.
+check "and so is a search after such a note" 2 "$(run_hook "$(json "cat <<'END NOTE'
 It's a note
-EOF
+END NOTE
 rg -n foo")")"
-  check "and an in-place source write after such a note: $E" 2 "$(run_hook "$(json "cat $E
+check "and an in-place source write after such a note" 2 "$(run_hook "$(json "cat <<E'OF'
 note
 EOF
 sed -i s/a/b/ src/index.ts")")"
-done
 END_REFUSAL=$(json "cat <<'END NOTE'
 note
 END NOTE" | (cd "$MAIN_TMP" && "$HOOK" 2>&1 >/dev/null))
@@ -483,10 +500,23 @@ END NOTE")")"
 check "a plain end word after a \$'...' string passes" 0 "$(run_hook "$(json "echo \$'a\\'b'; cat <<'EOF'
 note
 EOF")")"
-# Nothing may sit above the check that lets a command leave the hook unread.
-check "the end-word check comes before every exit but the empty-command one" 1 \
-  "$(awk '/^\[ -z "\$CMD" \] && exit 0$/ { next } /end word is not plain/ { found = 1 } /exit 0/ && !seen { print (found ? 1 : 0); seen = 1 }' \
-    "$REAL_HOOK")"
+# Nothing may sit above the check that lets a command leave the hook unread. Bug: the heap cap rewrite, run first,
+# would hand on a command with an odd end word, unread.
+check "an odd end word on a bare node --test is refused, not run with the cap" rc=2 \
+  "$(rewritten "$(json "node --test x.test.mjs <<'A B'
+note
+A B")")"
+# The search rewrite needs no order case: it takes no command with a here-document, whatever its end word. Bug: a
+# rewrite_safe() that let one through would hand on a note the end-word check might not have read.
+check "a search with a here-document is never rewritten, even with a plain end word" rc=2 \
+  "$(rewritten "$(json "rg -n foo . <<'EOF'
+note
+EOF")")"
+# Bug: with the check gone, the search rule reads the note as the search's input and lets it pass.
+check "an odd end word on a search that reads the note as its input is refused" rc=2 \
+  "$(rewritten "$(json "rg -n foo <<'A B'
+note
+A B")")"
 check "a note with a quote mark and nothing after it passes" 0 \
   "$(run_hook "$(json "cat <<'EOF' | tee /tmp/n.md
 It's a note

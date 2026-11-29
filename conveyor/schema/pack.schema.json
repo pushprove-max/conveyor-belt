@@ -257,6 +257,10 @@
               "description": "Builder models Codex runs (conveyor/README.md, Codex builder), each a model name as models.allowed.codex names one.",
               "type": "array", "items": { "type": "string", "minLength": 1 }
             },
+            "antigravity": {
+              "description": "The Antigravity (agy) models the builder, the reviewer and the judge may run on, each a model slug as `agy models` lists it (a letter or a digit, then letters, digits, dots, colons, underscores and hyphens); a name of another shape is never offered or run.",
+              "type": "array", "items": { "type": "string", "minLength": 1 }
+            },
             "opencode": {
               "description": "The OpenCode models the builder (conveyor/README.md, OpenCode builder), the reviewer and the judge may run on, each opencode:<provider>/<model> (OpenCode's provider/model, as `opencode models` lists it); a name of another shape is never offered or run.",
               "type": "array", "items": { "type": "string", "minLength": 1 }
@@ -409,7 +413,8 @@
         "files": { "description": "The different file paths the issue names.", "type": "integer", "minimum": 1, "default": 6 },
         "areas": { "description": "The different area labels the issue has or names (labels.areaPrefix and a name).", "type": "integer", "minimum": 1, "default": 3 },
         "chars": { "description": "The characters of the issue's title and body.", "type": "integer", "minimum": 1, "default": 3000 },
-        "growFiles": { "description": "The files a card's change may hold (documentation, *.md, left out) before its next review asks the judge to keep the core change and move the rest into follow-up slices (growcheck(), lib/slices.sh).", "type": "integer", "minimum": 1, "default": 25 }
+        "growFiles": { "description": "The files a card's change may hold (documentation, *.md, left out) before its next review asks the judge to keep the core change and move the rest into follow-up slices (growcheck(), lib/slices.sh).", "type": "integer", "minimum": 1, "default": 25 },
+        "partFiles": { "description": "The files a split part may change (documentation, *.md, left out): the judge is told each slice of a split changes at most this many, and a split part's change past it asks the judge before its next review, as split.growFiles does for other cards (growcheck(), lib/slices.sh).", "type": "integer", "minimum": 1, "default": 10 }
       }
     },
     "auto": {

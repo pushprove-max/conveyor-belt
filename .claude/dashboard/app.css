@@ -92,11 +92,12 @@ button, input { font: inherit; color: inherit; }
 .ico { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---- the top bar ---- */
-/* The head line is one grid row that never wraps: the name, the tiles (the room left, never less than the min-width
-   app.js gives them for the two that always show), the Live mark. A narrower bar moves the buttons, then the times,
-   to lines below it; the tiles stay on the head line. */
+/* On a wide screen the head line is one grid row that never wraps: the name, the tiles (the room left, never less than the min-width
+   app.js gives them for the two that always show), the Live mark. On a tablet the status and times go to a second
+   line and the buttons to a third; on a phone the times and Menu are the second line. The tiles stay on the head
+   line, and the bar is never wider than the window. */
 .top { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: var(--sp-3) var(--sp-5);
-  padding: var(--sp-3) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); }
+  padding: var(--sp-3) var(--sp-5); background: var(--surface); border-bottom: 1px solid var(--border); max-width: 100vw; overflow-x: clip; }
 .brand { display: flex; align-items: center; gap: var(--sp-3); }
 .brand-mark { display: block; flex: none; width: 28px; height: 28px; }
 /* The header mark's gradient follows the theme; icon.svg, the tab icon, keeps the literal colours (no page CSS reaches it). */
@@ -152,8 +153,12 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
    Menu's list. */
 .top-menu-list { display: contents; }
 .top-actions .top-menu { display: none; }
-@media (max-width: 1100px) {
-  .top-actions { grid-row: 2; grid-column: 1 / -1; justify-content: flex-end; }
+/* Tablet: the status and times (.top-meta) wrap on a line of their own and the buttons go to a third line, so the
+   head line is never wider than the window. */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .top { grid-template-columns: auto minmax(0, 1fr); }
+  .top-meta { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; white-space: normal; }
+  .top-actions { grid-row: 3; grid-column: 1 / -1; justify-content: flex-end; }
 }
 .meta { font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 .new-view { font-size: var(--fs-sm); }
@@ -165,7 +170,7 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .machine-filter, .machine-sort { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .machine .field { flex: none; min-height: 32px; font-size: var(--fs-sm); }
 .machine .btn { min-height: 32px; }
-.machine-note, .project-note { color: var(--muted); }
+.machine-note { color: var(--muted); }
 /* The machine head folded to one line (its host, state, slots and today's cost): on a phone only, where a tap opens
    the rest (the @media rule for phones). */
 .machine-fold { display: none; align-items: center; gap: var(--sp-2); width: 100%; min-height: 36px; padding: 0; background: none; border: 0;
@@ -183,15 +188,6 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .project { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .project-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .project-name { font-size: var(--fs-md); color: var(--text); }
-.project-list, .project-rules, .project-models { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); margin-top: var(--sp-1); }
-.project-list-name { font-weight: 600; min-width: 12ch; }
-/* Held, closed under "Held (N) · Show"; open, one issue with its title a line. A pinned issue's title beside it. */
-.project-held > summary { cursor: pointer; list-style: none; }
-.project-held > summary::-webkit-details-marker { display: none; }
-.project-show { color: var(--accent); }
-.project-held-list { display: grid; gap: 2px; margin: var(--sp-1) 0 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
-.project-held-list li, .project-item { display: flex; gap: var(--sp-2); min-width: 0; }
-.project-item-title { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .project-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); }
 .foreman-waiting { margin: var(--sp-1) 0 0 var(--sp-4); list-style: disc; font-size: var(--fs-sm); color: var(--muted); }
 .metrics-compare caption { text-align: left; }
@@ -275,8 +271,15 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .tip-pop { position: absolute; z-index: 30; max-width: min(320px, calc(100vw - 16px)); padding: var(--sp-2) var(--sp-3);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow);
   font-size: var(--fs-sm); font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
-/* What a control does, printed under it at phone width only (the @media rule for phones shows it). */
-.phone-note { display: none; }
+/* What a control does, printed under it at each width (issue 1883: no hover text shows on a phone, and the words help
+   on a wider window too). The class keeps its name. */
+.phone-note { display: block; flex: 1 0 100%; font-size: var(--fs-sm); color: var(--muted); }
+/* A help line (p.board-from.help-line): one line that says what the part above it means. It wraps and is never cut;
+   at most 80 characters wide on a desktop or a tablet, the panel's width on a phone (the @media rule for phones). */
+.help-line { max-width: 80ch; margin: var(--sp-1) 0; white-space: normal; overflow-wrap: anywhere; }
+/* A line under the head of a panel that is collapsed to its heading folds with its body. */
+.panel > .help-line { margin: var(--sp-2) var(--sp-4) 0; }
+.panel[data-collapsed="true"] > .help-line { display: none; }
 
 /* ---- the tabs: Overview and Control, under the head ---- */
 .tabs { padding: var(--sp-2) var(--sp-5) 0; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -381,12 +384,10 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .title { flex: 1 1 12ch; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .reason { margin-top: var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .seen { margin-top: var(--sp-1); font: inherit; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A raw text drawn as rows, one a line (textRows in parts/app-text.js); Copy under it gives the text as it is. */
+.text-rows, .output-rows { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; }
+.text-row, .output-line { border-top: 1px solid var(--surface-2); padding: 2px 0; min-width: 0; overflow-wrap: anywhere; }
 .hint, .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
-/* The Queue's folded groups (Waiting on another card, Built, waiting for your PROD deploy): the heading is the summary's line. */
-.queue-group { margin-top: var(--sp-2); }
-.queue-group > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); }
-.queue-group-head { display: inline; font: inherit; font-weight: 600; }
-.queue-group > .rows { margin-top: var(--sp-1); }
 .warn-note { margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; }
 /* A text the Board rewrites in place (each second, or as a figure counts to its new value) never wraps, and its digits
@@ -431,11 +432,14 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .output-fails { margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); }
 .output-count { font-weight: 700; }
 .output-fails ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); font-family: var(--mono); overflow-wrap: anywhere; list-style: disc; }
-.output-text { margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3); max-height: 24em; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: var(--surface-2); font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.output-rows { max-height: 24em; overflow: auto; white-space: pre-wrap; }
+/* An output line's labelled parts (outputLine): a label and its value, or Command and its code block. */
+.output-parts { margin: 0; }
+.output-copy { margin-top: var(--sp-1); }
 .output-line.is-fail { color: var(--bad); font-weight: 700; }
 .output-times { color: var(--muted); font-weight: 700; }
-/* A review's output: one row per finding, the chip and sentence on a line, its place and folded proof under it. Health's
+/* A review's output: one row per finding, a closed fold whose summary has the chips, the first sentence and the place,
+   and whose labelled parts (.finding-parts) show when it is opened. Health's
    Flaky tests list uses the same rows: a name, its count chip and its issue. */
 .output-findings { margin: var(--sp-1) 0 0; padding: 0; list-style: none; color: var(--text); }
 .output-finding { padding: var(--sp-2) 0; border-top: 1px solid var(--border); min-width: 0; }
@@ -447,15 +451,42 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .finding-line { display: block; }
 .finding-claim .finding-line, .output-finding .detail .finding-line { display: inline; }
 .finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.finding-proof { margin-top: 2px; font-size: var(--fs-xs); }
-.finding-proof > summary { cursor: pointer; color: var(--muted); }
 .finding-proof-label { font-weight: 600; }
 .finding-proof-text { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
+/* A review finding (app-text.js findingRows) is a closed fold: its summary is one line (chips, first sentence cut
+   with an ellipsis, the place), and opened it has labelled parts, label and value in two columns. */
+.finding-fold > summary.finding-head { flex-wrap: nowrap; align-items: center; cursor: pointer; list-style: none; }
+.finding-fold > summary.finding-head::-webkit-details-marker { display: none; }
+.finding-fold > summary.finding-head::before { content: "▸"; color: var(--muted); flex: none; }
+.finding-fold[open] > summary.finding-head::before { content: "▾"; }
+.finding-head > .chip { flex: none; }
+.finding-head > .finding-text { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding-head > .finding-at { flex: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finding-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; }
+.finding-part { display: contents; }
+.finding-part-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.finding-part-value { min-width: 0; overflow-wrap: anywhere; }
+.finding-part-value > .finding-proof-text { margin: 0; padding-left: var(--sp-4); list-style: disc; }
+.finding-sorted { margin: 0; }
+.finding-code-block + .finding-code-block { margin-top: var(--sp-2); }
+/* A code block: its line breaks kept, at most 9.5em high, then it scrolls in its place. */
+.finding-code { display: block; margin-top: 2px; padding: var(--sp-1) var(--sp-2); max-height: 9.5em; overflow: auto; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Phone: a finding's place is the second line of its summary, each summary is a 44px tap target, and each part is its
+   label over its value. */
+@media (max-width: 700px) {
+  .finding-fold > summary.finding-head, summary.tl-review { min-height: 44px; }
+  .finding-fold > summary.finding-head { flex-wrap: wrap; }
+  .finding-head > .finding-text { flex-basis: 0; }
+  .finding-head > .finding-at { flex-basis: 100%; max-width: none; }
+  .finding-parts { grid-template-columns: minmax(0, 1fr); }
+  .finding-part:not(:first-child) > .finding-part-label { margin-top: var(--sp-1); }
+}
 /* The lines a finding's place cites, as the review read them (app.js reviewedLines): each with its number, muted. */
 .finding-lines { margin-top: 2px; font-size: var(--fs-xs); }
 .finding-lines > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .finding-lines-note { margin: var(--sp-1) 0 0; color: var(--muted); }
-.finding-lines-text { margin: var(--sp-1) 0 0; padding: var(--sp-1) var(--sp-2); max-height: 24em; overflow: auto; border: 1px solid var(--border);
+.finding-lines-text { display: block; margin: var(--sp-1) 0 0; padding: var(--sp-1) var(--sp-2); max-height: 24em; overflow: auto; border: 1px solid var(--border);
   border-radius: var(--radius-sm); font-family: var(--mono); white-space: pre; }
 .finding-lines-n { display: inline-block; min-width: 3ch; text-align: right; color: var(--muted); user-select: none; }
 .output-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
@@ -494,14 +525,26 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .track-now > button.live-action:focus-visible { outline-offset: -2px; } /* .track-now hides what overflows it */
 .track-detail { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .track-detail > summary { cursor: pointer; color: var(--muted); }
-/* Every step as a timeline: a row a step, its name, then its bar on the card's one time axis (left and width set from
-   its time), its time on the bar or beside it. Done green, in progress the accent (it pulses now and then, belt.js),
-   failed red; a step to come or skipped has no bar. Its state, clock times and a failure's reason show on hover or focus. */
+/* Every step as a timeline: a row a step, a 1px line between rows. Four columns: its name, a chip of its state, its
+   8px bar on the card's one time axis (left and width set from its time), and its time at the right, never on the bar.
+   The chip and time columns have a fixed width, so the lane is as wide in each row and the axis is one. On a phone the
+   name, chip and time are one line and the bar is under them. Done green, in progress the accent (it pulses now and
+   then, belt.js), failed red; a step with no time has no time and no bar. Its state, clock times and a failure's
+   reason show on hover or focus. */
 /* The total line is written again each second while a step runs: one line high, cut to the card's width (contain:
    inline-size, as .track-now), its full text on hover and tap (app.js, said()). */
 .track-detail .tl-total { margin: var(--sp-1) 0 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
 .track-detail .timeline { margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: 2px; list-style: none; font-variant-numeric: tabular-nums; }
-.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 1fr; align-items: center; gap: 2px var(--sp-2); padding: 2px var(--sp-1); border-radius: var(--radius-sm); }
+.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 11ch minmax(0, 1fr) 9ch; grid-template-areas: "name state lane time";
+  align-items: center; gap: 2px var(--sp-2); padding: 2px var(--sp-1); border-radius: var(--radius-sm); }
+.tl-item + .tl-item { border-top: 1px solid var(--border); }
+.tl-item > .tl-label { grid-area: name; }
+.tl-item > .tl-state { grid-area: state; justify-self: start; }
+.tl-item > .tl-lane { grid-area: lane; }
+.tl-item > .tl-dur { grid-area: time; justify-self: end; }
+@media (max-width: 700px) {
+  .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "lane lane lane"; }
+}
 .tl-item:hover, .tl-item:focus-visible { background: var(--surface-2); }
 .tl-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .tl-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); font-weight: 600; min-width: 0; }
@@ -522,7 +565,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
   font-style: italic; font-weight: 500; color: var(--accent); }
 /* A declined finding: a head line (the level as a coloured badge, the file and line), the claim in bold on its own
    line, then the proof under a small label, a sentence a line. Its own class names: the review rows of Show output
-   and Health use .finding-head, .finding-at and .finding-proof. */
+   and Health use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text. */
 .declined-finding { font-weight: 400; }
 .declined-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .declined-level { padding: 0 6px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); background: var(--surface-2); }
@@ -534,31 +577,33 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .declined-line { display: block; }
 .declined-claim .declined-line, .declined-more .declined-line { display: inline; }
 /* A queued card's title on the Rules tab is drawn as a finding (code spans), its sentences on one line. */
-.rules-side [data-card] .declined-line, .rules-held [data-card] .declined-line { display: inline; }
+.rules-side [data-card] .declined-line { display: inline; }
 .declined-proof { margin-top: var(--sp-1); }
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .tl-findings { font-weight: 500; color: var(--muted); font-size: var(--fs-xs); }
-.tl-lane { position: relative; height: 18px; border-radius: 4px; background: var(--surface-2); }
-.tl-bar { position: absolute; top: 2px; bottom: 2px; min-width: 3px; border-radius: 3px; background: var(--ok); overflow: hidden; }
+.tl-lane { position: relative; min-width: 0; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.tl-bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; background: var(--ok); }
 .tl-item[data-state="now"] .tl-bar { background: var(--accent); }
 .tl-item[data-state="now"] .tl-bar.beat { animation: pulse 260ms var(--ease) 1; }
 .tl-item[data-state="failed"] .tl-bar { background: var(--bad); }
 .tl-item[data-state="failed"] .tl-label { color: var(--bad); }
 .tl-item[data-state="todo"], .tl-item[data-state="skipped"] { color: var(--muted); }
-.tl-item[data-state="todo"] .tl-bar, .tl-item[data-state="skipped"] .tl-bar { display: none; }
-.tl-dur { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 var(--sp-1); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; color: var(--muted); }
-.tl-bar > .tl-dur { position: static; height: 100%; color: var(--surface); }
+.tl-dur { font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tl-tip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tl-item:hover > .tl-tip, .tl-item:focus-visible > .tl-tip { z-index: 2; left: var(--sp-1); top: 100%; width: auto; height: auto; clip-path: none; max-width: 90vw; overflow-wrap: anywhere; white-space: normal;
   padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); box-shadow: 0 4px 12px rgb(0 0 0 / .15); }
 .tl-item[data-state="failed"] > .tl-tip { color: var(--bad); }
-.tl-item > .tl-parts, .tl-item > .detail-why, .tl-item > .test-fails, .tl-item > .lint-cmds, .tl-item > .output,
-.tl-item > .tl-review, .tl-item > .review-findings { grid-column: 1 / -1; }
-/* A review's verdict, findings count and judge's counts: one line under the bar, wrapping at the panel's edge. */
+.tl-item > .tl-parts, .tl-item > .detail-why, .tl-item > .test-fails, .tl-item > .lint-fold, .tl-item > .output,
+.tl-item > .tl-review, .tl-item > .tl-review-fold { grid-column: 1 / -1; }
+/* A review's verdict, findings count and judge's counts: one line under the bar, wrapping at the panel's edge. With
+   findings it is the summary of the review's closed fold (app-text.js reviewFold). */
 .tl-review { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); margin: 0; }
-/* A declined finding is dimmed; the judge's reason under it is not. */
-.output-finding.is-declined > :not(.why-block) { opacity: 0.65; }
+summary.tl-review { cursor: pointer; }
+.review-raw { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
+.review-raw-note { margin: 0; }
+/* A declined finding is dimmed; the judge's reason in it is not. */
+.output-finding.is-declined > .finding-fold > summary, .output-finding.is-declined .finding-part:not([data-part="Judge's reason"]) > * { opacity: 0.65; }
 .tl-parts > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs); }
 .tl-parts ol { margin: 2px 0 0; padding-left: var(--sp-5); }
 .track-detail .detail-todo { color: var(--muted); }
@@ -572,16 +617,29 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .test-file-name { font-family: var(--mono); font-weight: 700; overflow-wrap: anywhere; }
 .test-case { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); padding-left: var(--sp-3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .test-case-name { font-family: var(--mono); color: var(--bad); }
-.lint-cmds { border-collapse: collapse; margin-top: 2px; font-size: var(--fs-sm); }
-.lint-cmds td { padding: 2px var(--sp-2) 2px 0; vertical-align: top; }
+/* A step's lint commands (app-steps.js lintRows): one closed fold that counts them; opened, a row a command (name,
+   result chip, time). A failed command's row is a fold whose labelled parts (.finding-parts) show when it is opened;
+   another row has "Show command", the command as a code block (.finding-code). A failing test file's row (testFile) is
+   the same: its name as a code span, its chip and its time, a fold of its cases' labelled parts. */
+.lint-fold { margin-top: 2px; font-size: var(--fs-sm); }
+.lint-fold > summary.lint-sum, .test-file-fold > summary, .lint-cmd-fold > summary, .lint-cmd-show > summary { cursor: pointer; }
+.lint-cmds { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.lint-cmd { padding: 2px 0; border-top: 1px solid var(--border); min-width: 0; }
+.lint-cmd:first-child { border-top: 0; }
+.lint-cmd-head, .test-file-head { display: inline-grid; grid-template-columns: minmax(9ch, 13ch) max-content 7ch; align-items: center; gap: 2px var(--sp-2); min-width: 0; vertical-align: middle; }
+.test-file-head { grid-template-columns: minmax(0, max-content) max-content 7ch; }
 .lint-cmd-word { font-family: var(--mono); font-weight: 700; overflow-wrap: anywhere; }
 .lint-cmd-show { font-size: var(--fs-xs); color: var(--muted); }
-.lint-cmd-show summary { cursor: pointer; }
-.lint-cmd-show code { display: block; font-family: var(--mono); overflow-wrap: anywhere; }
-.lint-cmd-sec { color: var(--muted); white-space: nowrap; }
-.lint-found { margin: 0; padding: 0 0 var(--sp-1) var(--sp-3); list-style: none; }
-.lint-finding { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); overflow-wrap: anywhere; }
-.lint-finding-at { font-family: var(--mono); color: var(--bad); }
+.lint-cmd-sec, .test-file-sec { color: var(--muted); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.lint-found, .lint-files, .step-output { margin: 0; padding-left: var(--sp-4); list-style: disc; }
+.lint-finding { overflow-wrap: anywhere; }
+.lint-finding > .why-code { margin-right: var(--sp-2); }
+/* Phone: a lint command is its name on one line, then its chip and its time; each fold's summary is a 44px tap target. */
+@media (max-width: 700px) {
+  .lint-cmd-head, .test-file-head { grid-template-columns: max-content max-content; }
+  .lint-cmd-head > .lint-cmd-word, .test-file-head > .test-file-name { grid-column: 1 / -1; }
+  .lint-fold > summary, .lint-cmd-fold > summary, .test-file-fold > summary, .lint-cmd-show > summary { min-height: 44px; }
+}
 .reviews { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); list-style: none; font-size: var(--fs-sm); }
 .review { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .parent { font-size: var(--fs-sm); color: var(--muted); }
@@ -665,7 +723,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .card-detail .timeline { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .figure-label { font-size: var(--fs-xs); color: var(--muted); }
 
-/* The Board: the control bar, then six columns of cards. A card's place changes by transform only (board.js
+/* The Board: the control bar, then two columns of cards, Held and Queue. A card's place changes by transform only (board.js
    glides it); at phone width the columns are one list and each card has its own move buttons. */
 .board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
 .board-state, .board-acts, .board-ctl, .board-moves, .board-tags, .board-push-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
@@ -699,7 +757,6 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .panel[data-panel="release"][data-size="small"] .release-steps .row-main,
 .panel[data-panel="release"][data-size="small"] .release-go { flex-direction: column; align-items: stretch; }
 .panel[data-panel="release"][data-size="small"] .release-version { width: 100%; }
-.board-today { margin-left: auto; }
 .board-stepper { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .board-meter { position: relative; display: inline-block; width: 150px; }
 .board-meter .meter { display: block; }
@@ -708,11 +765,11 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .board-select { flex: 0 1 auto; min-height: 32px; }
 .board-note { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .board-note:empty { display: none; }
-.board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
+.board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
 .board-col { min-height: 220px; padding: var(--sp-3); border-radius: var(--radius); background: var(--surface-2); outline: 2px dashed transparent; outline-offset: -2px; }
 .board-col.over { outline-color: var(--accent); }
 .board-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-/* Held's and Landed today's Show and Hide: on a phone only (the @media rule for phones). */
+/* Held's Show and Hide: on a phone only (the @media rule for phones). */
 .board-fold { display: none; margin-left: auto; min-height: 36px; padding: 0 var(--sp-2); background: none; border: 0; color: var(--accent);
   font: inherit; text-transform: none; letter-spacing: 0; cursor: pointer; }
 /* "What these mean" under the Held heading: closed, one small link; open, the four reasons and where each is changed. */
@@ -727,16 +784,9 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .bcard[draggable="true"] { cursor: grab; }
 .bcard.dragging { opacity: .4; }
 .bcard.enter { animation: rise var(--motion) var(--ease); }
-.bcard.is-waiting { border-color: var(--warn); }
-.bcard.is-blocked { border-color: var(--bad); }
-.bcard.is-foreman { border-color: var(--info); }
-.board-apart { padding: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); border-top: 1px solid var(--border); }
 .board-title { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 .board-why { font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.board-answer { display: inline-block; margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: 650; overflow-wrap: anywhere; }
 .board-moves { display: none; }
-.board-batch { display: grid; gap: var(--sp-1); padding: var(--sp-2); border: 1px dashed var(--border); border-radius: var(--radius-sm); }
-.board-batch-head { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
 .board-empty { padding: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 /* How the open issues split, and Held grouped by reason with its filter. */
 .board-split { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
@@ -859,13 +909,6 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 @media (max-width: 720px) {
   .lanes-grid { grid-template-columns: 1fr; }
 }
-/* The pins keep to the panel's width: a long title ends in an ellipsis on its one line, with its menu beside it.
-   min-width 0 and the minmax column stop the title's own width from setting the list's; .rules-pins > raises the
-   nowrap over .rules-item's wrap, which comes later in this file. */
-.rules-pins { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.rules-pins > .rules-pin-row { flex-wrap: nowrap; min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--surface-2); border-radius: var(--radius-sm); }
-.rules-pin-row .rules-pin { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-.rules-grip { cursor: grab; color: var(--muted); }
 .rules-menu { position: relative; }
 .rules-menu > summary { list-style: none; cursor: pointer; }
 .rules-menu > summary::-webkit-details-marker { display: none; }
@@ -908,7 +951,6 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .pre-arrow { color: var(--muted); padding: 0 var(--sp-1); }
 .pre-scroll { overflow-x: auto; }
 .pre-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(24ch, 36ch); gap: var(--sp-5); align-items: start; }
-.pre-json { margin: 0; padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); overflow: auto; white-space: pre; }
 .pre-inset { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
@@ -956,7 +998,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .rules-flow { display: grid; gap: var(--sp-1); margin: var(--sp-1) 0 var(--sp-3); list-style: none; }
 .rules-next { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--surface-2); }
 .rules-next:first-child { border-top: 0; }
-.rules-next .board-title, .rules-held-row .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-next .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-marks { display: flex; flex: none; gap: var(--sp-1); }
 .rules-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); margin: var(--sp-3) 0; }
 /* By the produce panel's own width, not the window's: in a small panel (a third of a 1280px window) the four tiles go
@@ -1283,8 +1325,8 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
 .show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
 /* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
-.rules-held-row, .rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
-.rules-held-row:first-child, .rules-issue:first-child { border-top: 0; }
+.rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
+.rules-issue:first-child { border-top: 0; }
 /* Show the change: the text at your yes beside the text now, one under the other on a narrow screen. */
 .rules-change { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); min-width: 0; }
 .rules-change-side { min-width: 0; }
@@ -1612,7 +1654,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .panel, .panel[data-size="wide"], .panel[data-size="full"] { grid-column: 1 / -1; }
   .drag { display: none; }
   .step-time { display: none; }
-  .phone-note { display: block; flex: 1 0 100%; font-size: var(--fs-sm); color: var(--muted); }
+  .help-line { max-width: none; }
   /* The setup (onboard) fills the screen, one column a rule. */
   .onboard-back { padding: 0; align-items: stretch; }
   .onboard { max-height: 100vh; border-radius: 0; padding: var(--sp-4); }
@@ -1620,7 +1662,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .move { display: inline-flex; }
   .panel-acts { order: 1; flex-basis: 100%; }
   .tabs { padding: var(--sp-2) var(--sp-3) 0; }
-  .tool { min-width: 40px; height: 40px; }
+  .tool { min-width: 44px; height: 44px; }
   /* The head is two lines: the name, the tiles and the Live mark; then the times and Menu, which holds the buttons. */
   .top { padding: var(--sp-3); grid-template-columns: auto 1fr auto auto; gap: var(--sp-2) var(--sp-3); }
   .stats { grid-column: 2 / 4; }
@@ -1646,17 +1688,13 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   /* The Board is one list: the columns one under another, and buttons on each card in place of dragging. */
   .board { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .board-col { min-height: 0; }
-  /* What needs you first, then what is moving; the backlog and today's landings last, closed to their heading and count. */
-  .board-col[data-col="needs"] { order: 1; }
-  .board-col[data-col="building"] { order: 2; }
-  .board-col[data-col="review"] { order: 3; }
-  .board-col[data-col="queue"] { order: 4; }
-  .board-col[data-col="held"] { order: 5; }
-  .board-col[data-col="landed"] { order: 6; }
+  /* The Queue first; the backlog last, closed to its heading and count. */
+  .board-col[data-col="queue"] { order: 1; }
+  .board-col[data-col="held"] { order: 2; }
   .board-head { justify-content: flex-start; gap: var(--sp-2); }
   .board-fold { display: inline-flex; align-items: center; }
-  .board-col[data-col="held"]:not(.open) > :not(.board-head), .board-col[data-col="landed"]:not(.open) > :not(.board-head) { display: none; }
-  .board-col[data-col="held"]:not(.open) > .board-head, .board-col[data-col="landed"]:not(.open) > .board-head { margin-bottom: 0; }
+  .board-col[data-col="held"]:not(.open) > :not(.board-head) { display: none; }
+  .board-col[data-col="held"]:not(.open) > .board-head { margin-bottom: 0; }
   .board-moves { display: flex; }
   /* Belt 3D: the lanes' list in place of the floor, and no full-screen button (panels/belt3d.js draws no floor here).
      Filling the window, as it was when the window narrowed, the floor stays, with its button to leave. */
@@ -1668,19 +1706,26 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .panel[data-panel="belt3d"]:fullscreen .b3-stage, .panel[data-panel="belt3d"]:fullscreen .b3-detail.open { display: block; }
   .panel[data-panel="belt3d"]:fullscreen .tool.full { display: inline-flex; }
   .panel[data-panel="belt3d"]:fullscreen .b3-phone { display: none; }
-  .board-today { margin-left: 0; }
   .rules-produce { max-height: none; overflow-y: visible; }
   /* Builder, Reviewer and Judge lay out alike: CLI, model and effort each a full-width line, so no model is cut. */
   .rules-model { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 100%; }
   .rules-model > .field { width: 100%; }
   /* An issue's row on the Rules tab wraps: its chips, age and buttons go under its title, not past the panel. */
-  .rules-next, .rules-held-row, .rules-issue { flex-wrap: wrap; }
-  .rules-next .board-title, .rules-held-row .board-title, .rules-issue .board-title { flex-basis: 100%; }
+  .rules-next, .rules-issue { flex-wrap: wrap; }
+  .rules-next .board-title, .rules-issue .board-title { flex-basis: 100%; }
   .rules-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rules-held-list, .rules-group .show-more { margin-left: var(--sp-2); }
   /* An issue's row wraps its chips and labels under its title rather than run past the panel. */
-  .rules-next, .rules-held-row, .rules-issue { flex-wrap: wrap; }
+  .rules-next, .rules-issue { flex-wrap: wrap; }
+  /* Each control is 44px high or more, for a finger. :root puts the rule over a part's own smaller height
+     (.machine .btn, .panel-foot .btn and the like). A fold's mark stays: a summary keeps its display. */
+  :root :is(.btn, .tab, .tool, .field, .rules-tog, .metrics-tab, .machine-fold, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
+    .panel button) { min-height: 44px; }
+  :root :is(.tool, .board-fold) { min-width: 44px; }
+  :root .panel summary { min-height: 44px; align-content: center; }
 }
+/* A wide table scrolls in its panel, not the page. */
+:is(#panel-rules-preview, #panel-rules-preset-projects, #panel-rules-preset-edit, #panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50
    the two fit beside the name and the Live mark; should they still not, the name's column gives way (it may shorten

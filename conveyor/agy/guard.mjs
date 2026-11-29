@@ -10,9 +10,13 @@
 // refused: only a command's is put back, as in ../opencode/guard.mjs. A tool this file does not
 // map to one of Claude's is refused, as is a call on the hooks file itself and any call when the guards cannot run:
 // never run unguarded.
-// Usage: node guard.mjs <the card's settings file> <worktree> < <the call>
-import { readFileSync, writeSync } from "node:fs"
-import { relative, isAbsolute } from "node:path"
+// With --readonly in place of the settings file (a review, a judge call, a test action or an ask: agyro(), lib/agy.sh),
+// no card hook runs: a read (view_file), a listing (list_dir) or a search (find_by_name, grep_search) that names its
+// path, inside the worktree or the folder <worktree>.rv beside it (noshell(), lib/review.sh) once its symbolic links
+// are followed, is allowed, and every other call is refused.
+// Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
+import { readFileSync, realpathSync, writeSync } from "node:fs"
+import { relative, isAbsolute, resolve } from "node:path"
 import { abs, screen } from "../opencode/screen.mjs"
 
 const [settings, dir] = process.argv.slice(2)
@@ -41,6 +45,12 @@ const TOOLS = {
 }
 // The file tools: each names the file it writes, or it is refused (no guard could read which file).
 const WRITES = new Set(["write_to_file", "replace_file_content", "multi_replace_file_content"])
+// The tools a read-only session may use (--readonly).
+const READS = new Set(["view_file", "list_dir", "find_by_name", "grep_search"])
+// Whether the absolute path p is the folder base or inside it.
+const under = (base, p) => { const r = relative(base, p); return r === "" || (!r.startsWith("..") && !isAbsolute(r)) }
+// The path with every symbolic link in it followed, or null when it cannot be (it does not exist).
+const real = (p) => { try { return realpathSync(p) } catch { return null } }
 
 try {
   if (!settings) no("conveyor: no card settings file is named for the agy guard hook, so no guard can run: refused")
@@ -54,11 +64,21 @@ try {
   // A command run in another folder (its Cwd) is screened from that folder, as Claude Code's cwd.
   const cwd = abs(dir, tool === "run_command" && typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : dir)
   const input = map[1](args, cwd)
+  if (settings === "--readonly") {
+    if (!READS.has(tool)) no(`conveyor: this session only reads: the tool ${tool} is refused (it may use ${[...READS].join(", ")})`)
+    // Checked where the path leads, its links followed: a link in the worktree to a file outside it is refused, as
+    // is a path that leads nowhere.
+    const p = input.file_path ?? input.path, root = resolve(dir), rp = typeof p === "string" && isAbsolute(p) ? real(p) : null
+    const ok = rp !== null && [root, root + ".rv"].some((b) => { const rb = real(b); return rb !== null && under(rb, rp) })
+    if (!ok)
+      no(`conveyor: this session reads only in ${root} and ${root}.rv, and this ${tool} call names ${typeof p === "string" && p !== "" ? p : "no path"}${rp !== null && rp !== p ? `, which leads to ${rp}` : ""}: refused`)
+    process.exit(0)
+  }
   if (WRITES.has(tool) && (typeof input.file_path !== "string" || input.file_path === ""))
     no(`conveyor: this ${tool} call names no file (TargetFile), so no guard can screen it: refused`)
   // The hooks file is the guard: a call on it, or on the folder it is in, could undo it. A command is refused when it
   // names .agents anywhere; a file tool when its path is in the worktree's .agents folder.
-  const inhooks = (p) => { const r = relative(abs(dir, ".agents"), p); return r === "" || (!r.startsWith("..") && !isAbsolute(r)) }
+  const inhooks = (p) => under(abs(dir, ".agents"), p)
   if (tool === "run_command" ? String(input.command ?? "").includes(".agents")
     : [input.file_path, input.path].some((p) => typeof p === "string" && p !== "" && inhooks(p)))
     no("conveyor: this call names .agents/, which holds the card's guard hook (.agents/hooks.json): refused")

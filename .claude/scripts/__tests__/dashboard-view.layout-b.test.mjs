@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+// Redesign B, the owner's approved layout: Overview is the live page and Rules holds each thing set once. Overview's
+// fourteen panels in their order, with their headings and the ones that start closed; Rules first draws Rules and
+// Projects and Foremen; the panels Queue and Held by you or a label are gone, and a held card with no GitHub issue is in
+// the Held column; the setup's line is on the Rules tab only. The tab bar and the keys are in
+// dashboard-view.page-tabs.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+
+// The Overview's panels in the order of the owner's table, each with its heading: a short name, never a question.
+const TABLE = [['board-loop', 'Pause and stop'], ['needs', 'Needs you'], ['health', 'Health'], ['belt', 'On the belt'], ['lanes', 'Lanes'],
+  ['board', 'Held and queued issues'], ['rules-issues', 'All open issues'], ['board-push', 'Push and tests'], ['metrics', 'Metrics'], ['cost', 'Cost'],
+  ['landed', 'Landed today'], ['release', 'Release'], ['declined', 'Declined findings'], ['rules-produce', 'Queue forecast']];
+const title = (w, id) => panel(w, id).querySelector('.panel-title').textContent;
+// Whether el shows at desktop width under app.css, loaded into the page (jsdom applies no @media rule, so the phone
+// rules that show .board-moves are not applied).
+const styled = (w) => { const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st); };
+const shown = (w, el) => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
+
+// Bug it catches: a panel left on its old tab or in its old place, a heading still a question or a code name, or a
+// panel the table marks closed drawn open (or one marked open drawn closed).
+test('Overview: with a snapshot of one project, the 14 panels in the order of the table, with its headings, the 7 marked closed collapsed', () => {
+  const w = boot();
+  deliver(w, full());
+  assert.deepEqual(TABLE.map(([id]) => id), OVERVIEW_IDS, 'the shared list is the table');
+  assert.deepEqual(order(w), TABLE.map(([id]) => id), 'the panels in the order of the table');
+  assert.deepEqual(TABLE.map(([id]) => [id, title(w, id)]), TABLE, 'each heading is the table\'s');
+  assert.doesNotMatch(panel(w, 'rules-produce').querySelector('.panel-body').textContent, /What these rules produce/, 'Queue forecast does not repeat its old name inside');
+  const closed = OVERVIEW_IDS.filter((id) => panel(w, id).dataset.collapsed === 'true');
+  assert.deepEqual(closed, OVERVIEW_CLOSED, 'the 7 panels marked closed have data-collapsed="true", and no other');
+  assert.equal(closed.length, 7);
+});
+
+// The kept layout's key has the suffix -2, so each browser starts once from the new defaults. Bug it catches: a layout
+// kept before the change (Queue and Landed today in the order, Cost wide) still read, so the new order never showed.
+test('Overview: a layout kept under the key of before is not read; a change is kept under the key with the suffix -2', () => {
+  assert.equal(STORE, 'conveyor-board-layout-2');
+  const old = JSON.stringify({ tabs: { overview: { order: ['cost', 'landed', 'needs'], sizes: { cost: 'wide' }, lengths: {}, collapsed: [], hidden: ['belt'] } } });
+  const w = boot({ store: { 'conveyor-board-layout': old } });
+  deliver(w, full());
+  assert.deepEqual(order(w), OVERVIEW_IDS, 'the old key is not read: the new default order, Belt shown');
+  assert.equal(panel(w, 'cost').dataset.size, 'small', 'and the default width');
+  panel(w, 'cost').querySelector('.tool.collapse').click();
+  const kept = JSON.parse(w.localStorage.getItem(STORE));
+  assert.ok(kept && kept.tabs.overview.order.length === OVERVIEW_IDS.length, `the change is kept under ${STORE}`);
+  assert.equal(w.localStorage.getItem('conveyor-board-layout'), old, 'the old key is left as it was');
+});
+
+// Bug it catches: Projects and Foremen left on Overview (or after the presets), or a heading that names the project.
+test('Rules: the tab draws Rules and then Projects and Foremen first, with those headings', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, full());
+  assert.deepEqual(order(w).slice(0, 2), ['rules', 'machine']);
+  assert.deepEqual([title(w, 'rules'), title(w, 'machine')], ['Rules', 'Projects and Foremen']);
+  assert.equal(panel(w, 'machine').dataset.collapsed, 'true', 'Projects and Foremen starts closed');
+});
+
+// Bug it catches: the Queue panel or Held by you or a label still drawn, so the same issues show twice.
+test('no tab draws the panel rules-held or the panel queue', () => {
+  const w = boot();
+  deliver(w, full());
+  for (const t of ['overview', 'belt3d', 'rules', 'tests', 'selfheals', 'bench']) {
+    tabBtn(w, t).click();
+    assert.deepEqual([panel(w, 'rules-held'), panel(w, 'queue')], [null, null], `${t}: no rules-held, no queue`);
+  }
+});
+
+// Redesign B: one pause for a project, the one in Pause and stop. Bug it catches: a second Pause for the project (the
+// one Projects and Foremen had) drawn on either page, so two controls paused one project.
+test('the page holds one control with data-act="pause" for the project, in Pause and stop', () => {
+  const w = boot();
+  deliver(w, full());
+  const pauses = () => Array.from(w.document.querySelectorAll('[data-act="pause"]'));
+  assert.deepEqual(pauses().map((b) => b.closest('.panel').dataset.panel), ['board-loop'], 'Overview: the one Pause is in Pause and stop');
+  assert.equal(pauses()[0].textContent, 'Pause sample after current');
+  tabBtn(w, 'rules').click();
+  const machine = panel(w, 'machine');
+  assert.ok(machine.querySelector('.project[data-project="sample"]'), 'Projects and Foremen draws the project');
+  assert.equal(machine.querySelector('[data-act="pause"], [data-act="resume"]'), null, 'Projects and Foremen has no Pause or Resume');
+  assert.deepEqual(pauses(), [], 'Rules: no Pause of the project anywhere on the tab');
+});
+
+// The held cards with no GitHub issue were listed in Held by you or a label alone; with that panel gone they are a
+// group of the Held column. Bug it catches: a held card with no issue shown nowhere, or a card not held shown as held.
+test('Held and queued issues: a held card with no GitHub issue shows in the Held column, in its own group', () => {
+  const d = withOpen();
+  d.panels.board.data.cards = [
+    { card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title: '[P2] `pick()` takes a held card', priority: 'P2', held: true, waitsFor: [], rule: null },
+    { card: 'c20261101T000001-sample-0', kind: 'Docs sweep', title: 'Docs sweep', priority: 'P3', held: false, waitsFor: [], rule: null },
+  ];
+  const w = boot();
+  deliver(w, d);
+  const group = column(w, 'held').querySelector('.board-group[data-group="cards"]');
+  assert.ok(group, 'the Held column has the group of held cards with no GitHub issue');
+  assert.match(group.querySelector('summary').textContent, /^Held cards with no GitHub issue1$/);
+  const rows = Array.from(group.querySelectorAll('[data-card]'), (x) => x.dataset.card);
+  assert.deepEqual(rows, ['c20261101T000000-sample-0'], 'the held card alone, not the one waiting to be picked');
+  const card = group.querySelector('[data-card]');
+  assert.match(card.textContent, /Review follow-up of #12/, 'named by its kind');
+  assert.deepEqual(Array.from(card.querySelectorAll('code'), (x) => x.textContent), ['pick()'], 'text in backticks is a code span');
+  assert.doesNotMatch(card.textContent, /`/, 'no backtick shown');
+  // A record with no held card draws no such group.
+  const none = withOpen();
+  none.panels.board.data.cards = [];
+  const n = boot();
+  deliver(n, none);
+  assert.equal(column(n, 'held').querySelector('.board-group[data-group="cards"]'), null);
+});
+
+// Bug it catches: the group of held cards was added after the column's filter and count ran, so Held counted none of
+// them and a search for another title still showed them; and the Board part had no repository address, so a file the
+// title names drew as a code span with no link.
+test('Held and queued issues: a held card with no GitHub issue counts in Held, follows its filter, and links the file its title names', () => {
+  const d = withOpen();
+  d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
+  d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title: '[P2] conveyor/lib/pick.sh:20 takes a held card', priority: 'P2', held: true, waitsFor: [], rule: null }];
+  const w = boot();
+  deliver(w, d);
+  const held = () => column(w, 'held'), count = () => held().querySelector('.board-head .panel-count').textContent;
+  const group = () => held().querySelector('.board-group[data-group="cards"]');
+  const all = held().querySelectorAll('.bcard').length;
+  assert.equal(count(), String(all), 'Held counts its issues and the held card');
+  const link = group().querySelector('a[href*="conveyor/lib/pick.sh"]');
+  assert.ok(link && link.href.startsWith('https://github.com/example/sample-project/'), `the file in the title links to it in the repository: ${group().innerHTML}`);
+  const box = panel(w, 'board').querySelector('[data-filter="text"]');
+  const type = (t) => { box.value = t; box.dispatchEvent(new w.Event('input')); };
+  type('Split the PROD');
+  assert.equal(group(), null, 'a search for another title hides the held card');
+  assert.equal(count(), `1 of ${all}`, 'and the count says so');
+  type('pick.sh');
+  assert.deepEqual(Array.from(group().querySelectorAll('[data-card]'), (x) => x.dataset.card), ['c20261101T000000-sample-0'], 'a search for its title shows it');
+  assert.equal(count(), `1 of ${all}`);
+});
+
+// Bug it catches: with the Rules panel's Pinned issues gone, a card id pinned by `control order` was text alone in the
+// Queue: nothing on the Board moved or unpinned it.
+test('Held and queued issues: a pinned card with no GitHub issue has Move up, Move down and Unpin in the Queue', async () => {
+  const d = withOpen();
+  d.panels.board.data.control = { ...d.panels.board.data.control, order: [21, 'cA', 'cB'] };
+  const w = boot();
+  deliver(w, d);
+  const pin = (id) => column(w, 'queue').querySelector(`.board-pin[data-card="${id}"]`);
+  const acts = (id) => Array.from(pin(id).querySelectorAll('button'), (b) => b.dataset.act);
+  assert.deepEqual([acts('cA'), acts('cB')], [['pin-down', 'unpin'], ['pin-up', 'unpin']], 'the first pin has no Move up, the last no Move down');
+  // Bug it catches: the buttons in a board-moves div, which app.css hides above 700 px (jsdom applies no media query, so
+  // this is the desktop width): a pinned card id had no control on desktop.
+  w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: css }));
+  for (const id of ['cA', 'cB']) assert.notEqual(w.getComputedStyle(pin(id).querySelector('button').parentElement).display, 'none', `the buttons of pin ${id} show at desktop width`);
+  styled(w);
+  for (const b of pin('cA').querySelectorAll('button')) assert.ok(shown(w, b), `${b.dataset.act} of pin cA shows at desktop width`);
+  pin('cA').querySelector('[data-act="pin-down"]').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['21', 'cB', 'cA'], repo: 'sample' }], 'Move down swaps the two card ids; the issue keeps its place');
+  pin('cB').querySelector('[data-act="unpin"]').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'unpin', args: ['cB'], repo: 'sample' }], 'Unpin takes that one id out of the order');
+});
+
+// Bug it catches: with Held by you or a label gone, the Board dropped the text the owner said yes to beside the text
+// now, so a card held again after an edit could only be read on GitHub, with nothing to compare.
+test('Held and queued issues: a card held again after an edit shows the text at your yes beside the text now', () => {
+  const d = withOpen();
+  Object.assign(d.panels.board.data.open.held[0], { reasons: [{ kind: 'you', changed: 'someone' }], changed: { by: 'someone', before: 'Split it in two.', now: 'Split it in three.' } });
+  const w = boot();
+  deliver(w, d);
+  const card = () => column(w, 'held').querySelector('.bcard[data-issue="76"]');
+  assert.match(card().textContent, /Changed by @someone after your yes/);
+  assert.equal(card().querySelector('.rules-change'), null, 'closed until asked for');
+  // Bug it catches too: Show the change in the card's .board-moves, which app.css hides above phone width, so on
+  // desktop the owner could queue the edited issue again without seeing the edit.
+  styled(w);
+  assert.ok(shown(w, card().querySelector('[data-act="show-change"]')), 'Show the change of held #76 (changed by @someone) shows at desktop width');
+  card().querySelector('[data-act="show-change"]').click();
+  const sides = Array.from(card().querySelectorAll('.rules-change-side'), (x) => [x.querySelector('.reason').textContent, Array.from(x.querySelectorAll('.text-row'), (r) => r.textContent).join('\n')]);
+  assert.deepEqual(sides, [['At your yes', 'Split it in two.'], ['Now', 'Split it in three.']]);
+  assert.equal(card().querySelector('[data-act="show-change"]').textContent, 'Hide the change');
+});
+
+// Bug it catches: with the Queue panel gone, the issues built and waiting for a PROD deploy (never picked, so in no
+// column) showed nowhere, nor how long each had waited.
+test('Held and queued issues: the issues built and waiting for a PROD deploy are a closed group under the Queue, each with its wait', () => {
+  const d = withOpen();
+  d.panels.board.data.awaitingDeploy = [{ repo: 'sample', issue: 802, title: 'Stack split', url: 'https://github.com/example/sample-project/issues/802', since: new Date(T0 - 7200000).toISOString() },
+    { repo: 'sample', issue: 803, title: 'No time', url: 'https://github.com/example/sample-project/issues/803', since: null }];
+  const w = boot();
+  deliver(w, d);
+  const group = column(w, 'queue').querySelector('.board-built');
+  assert.ok(group, 'the Queue column has the group');
+  assert.equal(group.open, false, 'closed until opened');
+  assert.equal(group.querySelector('summary').textContent, 'Built, waiting for your PROD deploy2');
+  const rows = Array.from(group.querySelectorAll('[data-built]'), (x) => [x.dataset.built, /waiting/.test(x.textContent)]);
+  assert.deepEqual(rows, [['802', true], ['803', false]], 'each issue, with how long it has waited when GitHub said');
+});
+
+// Redesign B: the setup's line ("Conveyor is not set up for this repository yet.") is a thing set once: on Rules only.
+// Bug it catches: the line drawn over Overview too.
+test('the setup line: with onboarded null in the control record, Overview has none and Rules has it', () => {
+  const d = full();
+  d.panels.rules.data.control = { ...d.panels.rules.data.control, onboarded: null };
+  const w = boot();
+  deliver(w, d);
+  const line = () => w.document.getElementById('onboard-line');
+  assert.ok(!line() || line().hidden, 'Overview: no setup line');
+  tabBtn(w, 'rules').click();
+  assert.ok(line() && !line().hidden, 'Rules: the setup line');
+  assert.match(line().textContent, /Conveyor is not set up for this repository yet/);
+  tabBtn(w, 'overview').click();
+  assert.equal(line().hidden, true, 'back on Overview the line is hidden again');
+});

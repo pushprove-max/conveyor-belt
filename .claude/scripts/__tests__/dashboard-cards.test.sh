@@ -243,10 +243,11 @@ q '.panels.needs.data.prices | map([.repo, .models]) == [["sample", ["claude-new
 # Issue 1461 (A-R5): Model prices listed only the models the allowed lists name, so one Needs you counts (the Codex
 # model a family name resolves to) had no row to add its price on: the Rules part carries the list it counts.
 q '.panels.rules.data.prices == {seen: [], missing: ["claude-new-9", "m"]}' "the Rules part's prices do not carry the models Needs you counts as having no price"
-q '.panels.queue.data | (.next | map([.repo, .issue, .priority, .followup, .retried])) == [["sample", 20, "P1", true, false], ["widgetshop", 9, "P3", false, true]] and .held == 3' "the queue lists each record's next issues in its order, and counts every record's held issues (open.held: by you, a label, a rule or a wait), as the Board's Held column has them"
-q '.panels.queue.data.awaitingDeploy | map([.repo, .issue, .title, .since, .url]) == [["sample", 802, "Stack split", "2026-11-05T00:00:00Z", "'"$PU"'/802"], ["sample", 803, "No time", null, "'"$PU"'/803"]]' "the issues built and waiting for a PROD deploy are listed on their own (a record without the key adds none), each with its repo, link and since when"
-# An issue that waits on another is in the queue and on the Board with what it waits for; a cycle reaches health.
-q '.panels.queue.data.waiting | map([.repo, .issue, .waitsFor, .url]) == [["sample", 32, [20], "'"$PU"'/32"]]' "the queue lists each record's waiting issues with what each waits for"
+# The Queue panel is gone (the Queue column of Held and queued issues shows its issues): no part for it.
+q 'has("panels") and (.panels | has("queue") | not)' "data.js has no queue part"
+# Bug: with the Queue panel gone, the issues built and waiting for a PROD deploy reached no panel.
+q '.panels.board.data.awaitingDeploy | map([.repo, .issue, .title, .since, .url]) == [["sample", 802, "Stack split", "2026-11-05T00:00:00Z", "'"$PU"'/802"], ["sample", 803, "No time", null, "'"$PU"'/803"]]' "the Board lists the issues built and waiting for a PROD deploy, each with its repo, link and since when"
+# An issue that waits on another is on the Board with what it waits for; a cycle reaches health.
 q '.panels.board.data.waits | map([.issue, .waitsFor]) == [[32, [20]]]' "the Board has the waiting issues with what each waits for"
 q '[.panels.health.data.records[] | .cycles] == [[[40, 41]], null]' "a dependency cycle reaches the health part; a record without the key has none"
 # Bug (issue 1430): Health's SIGCONT command for a card under a stopped engine named the engine's pid alone, as the part
@@ -344,6 +345,8 @@ q '.panels.board.data | (.unpushed | map([.issue, .card, .url])) == [[7, "c5-7",
 q '.panels.rules.data | has("unpushed") or has("fullTest") | not' "the Rules part carries neither: its tab has no Push landed or Run full test suite"
 # Bug (#1714): the part dropped the snapshot's waiting cards with no GitHub issue, so the Rules tab could show none.
 q '.panels.rules.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Rules part gives the snapshot's queue.cards"
+# The Held column of Held and queued issues draws the held ones of these cards: the Board's part gives them too.
+q '.panels.board.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Board part gives the snapshot's queue.cards"
 # The pack's Land as (#247): without it, the Rules tab shows Main for a project whose pack lands as a pull request.
 q '.panels.rules.data.packLandAs == "pr"' "the Rules part gives the pack's push.landAs"
 # Merge PR (#248): the pack's rule for the Rules tab, and the open pull request for the Control tab's Merge. Without
@@ -376,6 +379,8 @@ q '.panels.board.data.open.umbrellas | map([.issue, .url, .done, .all, .closed])
 q '.panels.board.data | .repos == ["sample", "widgetshop"] and (.others | keys) == ["widgetshop"]
   and (.others.widgetshop | .repo == "widgetshop" and (.building | map([.repo, .issue, .url])) == [["widgetshop", 5, "'"$CU"'/5"]] and (.landed | map(.issue)) == [4] and .waiting == [] and .blocked == [])' \
   "the Board names every record and carries the other record's own Board"
+# Bug: the Board part had no repository address, so a held card's title that names a file drew no link to it.
+q '[.panels.board.data.repoUrl, .panels.board.data.others.widgetshop.repoUrl] == ["https://github.com/example/sample-project", "https://github.com/example/WidgetShop"]' "each Board part carries its record's repository address"
 q '.panels.rules.data | .repos == ["sample", "widgetshop"] and .others.widgetshop.repo == "widgetshop" and .others.widgetshop.onBelt == [5]
   and .onBelt == [801] and (.blocked | map([.issue, .url])) == [[13, "'"$PU"'/13"]]' "the Rules part names every record, with each record's cards on the belt and blocked"
 # The waiting list says where each issue a card waits on is: the step of each card on the belt reaches the Rules part.
@@ -393,10 +398,6 @@ answer "$(jq -c '.queue.holding += [{issue: 34, title: "Held and waits", waitsFo
     {issue: 37, title: "Landed, not pushed", reasons: [{kind: "card", step: "landed", card: "c9-37", notPushed: true}]}]' <<<"$P")" \
   "$P_URL" 1794000000 "$C" "$C_URL" 0
 run
-q '.panels.queue.data.waiting | map([.issue, .waitsFor]) == [[32, [20]]]' "the Queue lists under waiting the snapshot's waiting issue alone; a held or skipped one with a Depends on line is not there"
-# Issue 875. Bug: with push off, #37 (its card landed, not pushed) was counted as held, so the Queue said "Holds keep
-# N issues back" for an issue that is done and waits only for the push.
-q '.panels.queue.data | .held == 5 and .byRepo.sample.held == 4' "the Queue's held count leaves out an open issue whose card landed and is not pushed"
 q '.panels.belt3d.data.queue | (.waiting | map([.issue, .waitsFor])) == [[32, [20]]] and (.held | map([.issue, .waitsFor])) == [[30, []], [34, [20]], [35, [20]]]' \
   "Belt 3D keeps a held or rule-skipped issue with a Depends on line in Held with what it waits on, never under Waiting on a card"
 q '.panels.rules.data.waits | map([.issue, .waitsFor]) == [[32, [20]], [34, [20]], [35, [20]]]' \
@@ -427,7 +428,6 @@ q '.panels.machine.data.projects[1] | .repo == "widgetshop" and .state == null a
   and .queue == null and .held == null and .waiting == null and .order == null and .rules == null and .models == null and .todayUsd == 0.5' \
   "the other project is its own section: a list or record its snapshot does not give is null, never the first project's and never empty"
 q '.panels.belt.data | .cap == 5 and .building == null and .byRepo == {sample: {cap: 3, building: null}, widgetshop: {cap: 2, building: null}}' "the belt carries each project's own cap beside the sum, for the page filtered to one project"
-q '.panels.queue.data.byRepo == {sample: {held: 2}, widgetshop: {held: 1}}' "the queue carries each project's own held count beside the sum"
 # The host file here names no Foreman group and no state folder holds a mark: each project has its own Foreman line,
 # and each says no session holds the role.
 q '.panels.machine.data | .foremenError == null and (.foremen | map([.projects, .group, .held, .since, .lastWakeAt, .waiting]))
@@ -589,10 +589,14 @@ answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.before = [{issue: 40, title:
 run
 q '.panels.machine.data.projects[1].needs | map([.repo, .card, .issue, .title, .url]) == [["widgetshop", null, 40, "New price list", "'"$CU"'/40"]]' "a project's Needs you has its issues waiting for the yes before their build"
 # Bug: a follow-up filed held because it changes a pipeline file was in no list the owner reads: held, and never seen.
-answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.pipeline = [{issue: 41, title: "[P1] conveyor/conveyor.sh:9 a slow gate", cost: "not assessed", parent: 30, since: "2026-11-12T08:00:00Z"}]' <<<"$C")" "$C_URL" 0
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.pipeline = [{issue: 41, title: "[P1] conveyor/conveyor.sh:9 a slow gate", cost: "not assessed", parent: 30, since: "2026-11-12T08:00:00Z"}]
+  | .queue.unserved = [{kind: "test", count: 2, cards: [6, "c0-6"]}, {kind: "red", count: 0, cards: []}]' <<<"$C")" "$C_URL" 0
 run
 q '.panels.needs.data.cards.pipeline | map([.repo, .issue, .cost, .parent, .url]) == [["widgetshop", 41, "not assessed", 30, "'"$CU"'/41"]]' "a held pipeline follow-up is in Needs you with its repo, its cost line, its parent and its link"
 q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 41]]' "a project's Needs you counts its held pipeline follow-ups"
+# Bug (#1890): a queued kind no lane takes (the snapshot's queue.unserved) was in no list the owner reads. Needs you
+# is sent each kind with a card queued, with its project and count; a kind whose cards all left (count 0) is not.
+q '.panels.needs.data.unserved == [{repo: "widgetshop", kind: "test", count: 2}]' "Needs you is sent the queued kinds no lane takes (queue.unserved [test 2, red 0])"
 # Bug (#617): the page and the Foreman watcher kept two lists of the kinds of Needs you. The page is sent the one list
 # (dashboard_needs.json) and each kind's entries, read from the snapshot field the list names.
 q '.panels.needs.data | .kinds == '"$(jq -c . "$SOURCE/.claude/scripts/dashboard_needs.json")"' and (.entries.pipeline | map([.repo, .issue, .title, .url]))
@@ -942,11 +946,8 @@ run
 q '.panels.cost.data.cards | .perCard == null and .weekUsd == 14' "a record with no per-card cost rows leaves them unknown; the totals are still given"
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.queue = {next: null, held: null}' <<<"$C")" "$C_URL" 0
 run
-q '.panels.queue | .error == null and .data.next == null and .data.held == null and .data.awaitingDeploy == null and (.data.issuesError | test("devbox"))' "a record whose issues GitHub did not list leaves the queue unknown, never short"
 # Bug: filtered to the project whose issues were listed, the page still had no queue: the part held only the unknown
-# queue of all. Each record's own queue is beside it, the read one whole and the unread one unknown with its reason.
-q '.panels.queue.data.byRepo | (.sample | (.next | map([.repo, .issue])) == [["sample", 20]] and .held == 2 and (.awaitingDeploy | type) == "array" and (.waiting | type) == "array" and .issuesError == null)
-  and (.widgetshop | .next == null and .held == null and .awaitingDeploy == null and .waiting == null and (.issuesError | test("widgetshop on devbox")))' "one record's failed read leaves the other record's own queue readable, for the page filtered to it"
+# queue of all. Each record's own queue is beside it, the read one whole and the unread one unknown.
 q '.panels.belt3d.data | .queue == null and (.byRepo.sample.queue | (.next | map([.repo, .issue])) == [["sample", 20]] and (.held | map(.issue)) == [30] and (.waiting | map(.issue)) == [32])
   and .byRepo.widgetshop.queue == null' "Belt 3D carries the read record's own queue too, and the unread one's as unknown"
 q '.panels.belt.data.cards | length == 2' "the queue's failed read leaves the rest of the snapshot in place"
@@ -959,7 +960,7 @@ limit_read # this machine's session costs below are the limit read's
 quiet; echo 255 > "$T/ssh-rc"; echo 'ssh: connect to host devbox port 22: Connection timed out' > "$T/ssh-err"; : > "$T/ssh-out"
 run
 q '.panels.health.data.host | .name == "devbox" and .reachable == false and (.error | test("devbox did not answer: ssh: connect to host devbox"))' "ssh that does not get through is an unreachable host, with ssh's own reason"
-q '[.panels.belt, .panels.queue, .panels.landed] | all(.[]; .data == null and (.error | test("devbox did not answer")))' "with no answer the belt, the queue and the landed cards are not read, never empty"
+q '[.panels.belt, .panels.landed] | all(.[]; .data == null and (.error | test("devbox did not answer")))' "with no answer the belt and the landed cards are not read, never empty"
 q '.panels.needs | .error == null and .data.cards == null and (.data.cardsError | test("did not answer"))' "the cards that need the owner are unknown while the host is away"
 q '.panels.health.data.records == null' "no record is read from a host that did not answer"
 q '.panels.cost | .error == null and .data.cards == null and (.data.cardsError | test("did not answer")) and .data.sessions != null' "card costs are unknown; this machine's own session costs are still given"

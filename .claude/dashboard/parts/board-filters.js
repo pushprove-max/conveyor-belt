@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board panel's filters (priority, area, label), its sort and its groups. Part of panels/board.js, which asks
+// The Board panel's filters (priority, area, label), its sort and its groups (with the groups of held cards with no
+// GitHub issue and of issues built and waiting for a PROD deploy). Part of panels/board.js, which asks
 // for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw;
+  let KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG;
   // ---- every column filtered by priority, area and label, and sorted, the choice kept in the address ----
   // A card's priority and labels are its own, else its open issue's (open.issues). A card whose issue is closed
   // (landed) has neither, and the Board cannot say what they were: it matches no filter, so a filter hides it. Time in a
-  // column: when it came there (its pick-up into Building, its review's start, since when it waits in Needs you, its
-  // landing, and for an issue in Held or Queue the snapshot's since: when it was held from the control record, else
-  // when a snapshot first saw it in that column, never when it was opened); ascending is the longest there first. No sort: the column's own order (pick order in Queue).
+  // column: when it came there (the snapshot's since: when it was held from the control record, else when a snapshot
+  // first saw it in that column, never when it was opened); ascending is the longest there first. No sort: the
+  // column's own order (pick order in Queue).
   const PRIS = ['P0', 'P1', 'P2', 'P3'];
-  const WHEN = { held: 'since', queue: 'since', building: 'pickedAt', review: 'stepAt', needs: 'since', landed: 'time' };
+  const WHEN = { held: 'since', queue: 'since' };
   const SORTS = [['', 'Column order'], ['priority', 'Priority'], ['number', 'Number'], ['time', 'Time in column']];
   const pre = () => (typeof S.d.areaPrefix === 'string' && S.d.areaPrefix ? S.d.areaPrefix : null);
   const openBy = () => new Map(issues(S.d.open && S.d.open.issues).map((x) => [x.issue, x]));
@@ -83,9 +84,8 @@
       sel('bdir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
     return box;
   }
-  const EMPTY = { held: 'Drag a card here to hold it.', queue: 'The queue is empty.', building: 'Conveyor builds no card now.', review: 'Nothing is in review.', needs: 'Nothing needs you.', landed: 'No card landed today.' };
-  const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter', building: 'Nothing building matches the filter',
-    review: 'Nothing in review matches the filter', needs: 'Nothing that needs you matches the filter', landed: 'Nothing landed today matches the filter' };
+  const EMPTY = { held: 'Drag a card here to hold it.' };
+  const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter' };
   // An empty queue says whether that is because issues are held, and where they are: "Nothing queued. Holds keep 12
   // issues back: see Held." (a link to the Held column); with none held, that nothing is open to build. held: Held's cards, or
   // null when the open issues were not listed.
@@ -104,10 +104,8 @@
     li.append(`Nothing queued. Holds keep ${n === 1 ? '1 issue' : `${n} issues`} back: `, a, '.');
     return li;
   }
-  // Landed today, the column acted on least, shows its newest LANDED landings (the snapshot lists them newest first),
-  // then "Show all (N)", so it does not set the page's length.
-  const LANDED = 5;
-  // Every column's cards before the filter.
+  // Every list of cards before the filter: Held and Queue, and the cards being built, in review, that need the owner
+  // or landed today, which no column draws but a parent's parts and a split's slices read (parts/board-push.js).
   function unshaped() {
     const d = S.d, l = lanes();
     const queue = l.queue === null ? null : l.queue.map((x, i) => Object.assign({}, x, { next: i + 1 })).concat(l.waits);
@@ -132,9 +130,54 @@
     p.append(button('Clear', 'btn-quiet', 'filter-clear', 'Clear the filter', clearFilters));
     return p;
   }
+  // The held cards with no GitHub issue (the snapshot's queue.cards that say held; none when their record was not
+  // read): all, and shown, those the column's filter keeps, as it keeps an issue (the card id in place of a number;
+  // a card has no area or label, so a filter by one hides it).
+  function heldCardsOf() {
+    const all = (Array.isArray(S.d.cards) ? S.d.cards : []).filter((x) => x && x.held);
+    return { all, shown: shape('held', all.map((x) => Object.assign({}, x, { issue: x.card }))) };
+  }
+  // A group of Held or Queue (a board-group): its title and count over its rows, open as the owner left it (S.groups,
+  // by key), else as open says.
+  function group(key, cls, title, count, rows, open) {
+    const h = S.ctx.h, det = h('details', cls), sum = h('summary', 'board-group-head'), ul = h('ul', 'board-cards');
+    det.dataset.group = key;
+    sum.append(h('span', null, title), h('span', 'panel-count', count));
+    ul.setAttribute('aria-label', title);
+    ul.append(...rows);
+    det.append(sum, ul);
+    det.open = S.groups.has(key) ? S.groups.get(key) : open;
+    det.addEventListener('toggle', () => { S.groups.set(key, det.open); relength(); });
+    return det;
+  }
+  // The held cards with no GitHub issue that the filter keeps (cards: heldCardsOf()), one more group of Held: they have
+  // no issue to drag or queue, so each shows its kind and title. Null when the filter keeps none.
+  function heldCards(cards) {
+    const h = S.ctx.h, T = window.DASH_APP.text, xs = cards.shown, of = cards.all.length;
+    if (!xs.length) return null;
+    return group('cards', 'board-group', 'Held cards with no GitHub issue', xs.length === of ? String(of) : `${xs.length} of ${of}`, xs.map((x) => {
+      const li = h('li', 'bcard'), title = x.title || 'untitled';
+      li.dataset.card = String(x.card);
+      li.append(S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'));
+      return li;
+    }), xs.length <= LONG);
+  }
+  // The issues built and waiting for the owner's PROD deploy (the part's awaitingDeploy, labelled awaiting-deploy):
+  // never picked, so not in the queue; under it, in a group of their own that is closed until opened, each with how long
+  // it has waited. Null when there is none, or GitHub did not list them.
+  function built() {
+    const h = S.ctx.h, xs = issues(S.d.awaitingDeploy);
+    if (!xs.length) return null;
+    return group('built', 'board-group board-built', 'Built, waiting for your PROD deploy', String(xs.length), xs.map((x) => {
+      const li = h('li', 'bcard');
+      li.dataset.built = String(x.issue);
+      li.append(S.ctx.issueLink(x), h('p', 'board-title', x.title || 'untitled'), ...(x.since ? [S.ctx.since(x.since, ' waiting')] : []));
+      return li;
+    }), false);
+  }
   window.DASH_APP.part('board-filters', function (shared) {
-    ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw } = shared);
-    return { filtering, shape, clearFilters, viewBar, EMPTY, UNMATCHED, queueEmpty, LANDED, unshaped, groupOf,
-      groupTitle, groupRank, unmatched };
+    ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
+    return { filtering, shape, clearFilters, viewBar, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
+      groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

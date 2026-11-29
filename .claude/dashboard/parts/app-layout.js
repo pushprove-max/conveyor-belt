@@ -21,11 +21,12 @@
   const widthsOf = (id) => modules.get(id).widths || SIZES;  // the widths a panel can take (panel(); every size for a missing one)
   const idsOf = (t) => Array.from(modules.keys()).filter((id) => tabOf(id) === t);
   // On a phone (one column, columns()) the page is one long column: the report panels that say phoneFolded start as
-  // their headings, so what needs the owner is not sixteen screens long (issue 413). A layout the owner kept is theirs.
+  // their headings, so what needs the owner is not sixteen screens long (issue 413). A panel that says closed starts as
+  // its heading at every width. A layout the owner kept is theirs.
   function defaults(t) {
     const ids = idsOf(t), phone = columns() === 1;
     return { order: ids, sizes: Object.fromEntries(ids.map((id) => [id, modules.get(id).size])), lengths: {},
-      collapsed: phone ? ids.filter((id) => modules.get(id).phoneFolded === true) : [], hidden: [] };
+      collapsed: ids.filter((id) => modules.get(id).closed === true || (phone && modules.get(id).phoneFolded === true)), hidden: [] };
   }
   const lengthOk = (v) => v === 'all' || (Number.isInteger(v) && v >= 1 && v <= 1000);
   // A kept layout is read piece by piece: what the page cannot use is dropped, never a broken page.

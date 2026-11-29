@@ -38,7 +38,7 @@
   const G = { cap: 'Capacity and tests', pick: 'Picking', land: 'Landing and push', models: 'Models', noissue: 'Cards with no GitHub issue' };
   const RULES = [
     ['cap', 'Cards at once', 'The most cards on the belt at one time.', 'cap', { step: [1, 100], from: 6, off: 'Off' }],
-    ['guard', 'Weekly pause', 'The usage at which no new card starts.', 'cap', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
+    ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'cap', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
     ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'cap', { step: [1, 999], from: 2 }],
     ['suiteMode', 'Release suite mode', 'One by one or in parallel.', 'cap', [['serial', 'One by one'], ['parallel', 'In parallel']]],
     ['teststep', 'Test step', "The step that runs a card's test files before it lands.", 'cap', [['on', 'On'], ['solo', 'Off with 1 card']]],
@@ -49,14 +49,14 @@
     ['P2', 'Build P2 issues', 'P2 issues are picked.', 'pick', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'pick', ON],
     ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'pick', ON],
     ['start', 'Your issues start in', 'Queue or Held.', 'pick', [['queue', 'Queue'], ['held', 'Held']]],
-    ['depGuard', 'Dependency guard', 'An issue waits for the issues it depends on.', 'pick', ON],
+    ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'pick', ON],
     ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['pick', 'Pick settings', "The judge picks each card's group and builder.", 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
+    ['pick', 'Settings by card group',"The judge picks each card's group and builder.", 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'pick', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'pick', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list.', 'pick', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['push', 'Push on landing', 'The loop pushes each landing.', 'land', ON],
-    ['landAs', 'Land as', 'Main, or one pull request.', 'land', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
+    ['landAs', 'Send landed cards to','Main, or one pull request.', 'land', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge PR', 'Who merges the pull request.', 'land', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
     ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'land', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Push after a combined test run', 'Landings wait and are pushed together.', 'land', ON],
@@ -70,7 +70,7 @@
     ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
     ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON],
     ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'],
-    ['judgeAlways', 'Always accept', 'The finding kinds the judge always accepts.', 'models', 'kinds'],
+    ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
     ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'noissue', ON],
     ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'noissue', ON],
     ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'noissue', ON],
@@ -423,7 +423,7 @@
     return kind.off ? out.concat([seg(name, choice(kind.off, `preset-set-${k}-${kind.off}`, `${name}: ${kind.off}`, inP && cur === null, () => put(null)))]) : out;
   }
   // A seat (k: model, reviewer, judge or tests) with the Rules row's choices: a CLI the build machine has installed that
-  // can run that seat (its modelSettings clis: antigravity the builder's alone; the Tests seat takes the reviewer's), a
+  // can run that seat (its modelSettings clis; the Tests seat takes the reviewer's), a
   // model of that CLI's list with the pack's models for it after them, or Other… typed in (a field alone for a CLI with
   // neither list), and an effort of those that CLI takes there (an OpenCode builder none). Default leaves the seat at
   // the seed's (null). v: {cli, model, effort}, or null. A model typed in is kept as it is typed (no redraw), so Save
@@ -523,7 +523,7 @@
       const grp = h('section', 'rules-group'); grp.append(h('h5', 'rules-group-name', gname), ...RULES.filter((x) => x[3] === g).map(([k]) => editRow(k))); main.append(grp);
     });
     // The set at the press: a seat's model typed in since the last draw counts.
-    const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]])), set = setNow();
+    const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id] : [])]],
       `saved the preset ${e.name.trim()}`, () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
@@ -544,9 +544,9 @@
     used.forEach((r) => { const rec = (projects().find(([x]) => x === r) || [])[1], f = inForce(rec), tr = h('tr'), a = h('td', null, r), b = h('td');
       b.append(f && f.changed.length ? h('span', 'chip chip-warn', `${plural(f.changed.length, 'rule', 'rules')} changed`) : h('span', 'chip chip-ok', 'as the preset')); tr.append(a, b); utb.append(tr); });
     ut.append(utb); ub.append(h('span', 'board-label', 'Used by'), used.length ? ut : h('p', 'board-from', 'no project'));
-    const fb = h('div'), pre = h('pre', 'pre-json');
-    pre.textContent = JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set }, null, 2);
-    fb.append(h('span', 'board-label', 'The file'), pre, h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
+    // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
+    const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
+    fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
     side.append(ub, fb);
     grid.append(main, side); el.append(grid);
     const head = [h('span', 'chip chip-info', 'Yours')];

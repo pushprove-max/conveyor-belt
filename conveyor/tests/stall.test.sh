@@ -404,19 +404,142 @@ t_stallcount() {
 # (stdbkeeps, turncards()), though the card wrote its build's start line after that: only a fresh read of the store
 # may end a card. The real store and the real turn: cards #7 and #8 run (a process each, no live record), each with
 # only old lines when the turn keeps the records; then #7 writes a start line of its build, as its own process does.
-# The turn must leave #7 running and end #8, whose store holds no newer line (so a turn that ends no card fails too).
+# The turn must leave #7 running, and a later turn from the same kept records must end #8, whose store holds no newer
+# line (so a turn that ends no card fails too).
 t_stallturnfresh() {
   local c7=c20260101T000000-t-7 c8=c20260101T000000-t-8 p7 p8
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-01)]"
   sleep 600 & p7=$! # sleep: card #7's process, alive through the turn
   sleep 600 & p8=$! # sleep: card #8's process, which the turn ends
   gonecard $c7 7 $p7 "$(p_started $p7)" && gonecard $c8 8 $p8 "$(p_started $p8)" || fail "the cards' lines could not be written"
-  fx_in 'declare -A mine=(['$p7']="'$c7' 7" ['$p8']="'$c8' 8") took=() ranon=() kids=(); now=""
+  # #7 is the only card of the first turn: turnended() walks mine in hash order, and with #8 first, blocking #8 runs
+  # stdbkeeps again, so the kept records hold #7's new line and #7 stays running even with no fresh read in stuckcard().
+  fx_in 'declare -A mine=(['$p7']="'$c7' 7") took=() ranon=() kids=(); now=""
     stdbkeeps; ( record '$c7' 7 start ok "{\"of\":\"build\"}" ) || exit 3
-    turnended; echo "left: ${mine[*]}"'
+    turnended; echo "left: ${mine[*]}"
+    mine=(['$p8']="'$c8' 8"); turnended'
   kill $p7 $p8 2>/dev/null; wait $p7 $p8 2>/dev/null
   [ "$(st "select(.card == \"$c7\" and .step == \"blocked\") | .card")" = "" ] && grep -qx "left: $c7 7" "$T/$CASE/run.out" \
     || fail "turnended() with $c7 writing its build's start line after the turn kept the records: the card was ended from the turn's old reading: $(st "select(.card == \"$c7\") | [.step, .reason] | @tsv") $(cat "$T/$CASE/run.out")"
   [ -n "$(st "select(.card == \"$c8\" and .step == \"blocked\") | .card")" ] \
     || fail "turnended() with $c8's store holding no line newer than the turn's reading: the stuck card was not ended: $(st "select(.card == \"$c8\") | [.step, .reason] | @tsv") $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 1896: a review fix (step fix, seat fix) resumes the card's last Claude session while its prompt cache is warm,
+# and starts fresh when that session is too old, too big, on another model or account, or not known. A build session
+# runs alone (session1()), its last answer's context <ctx>, and writes <worktree>.claudelast; <change> (shell, with
+# cl <jq filter> to edit that file, and resumed <shell> to put <shell> first in the stub's session when it is asked to
+# resume) runs; then the fix session runs on the fix seat, and exits <exit> (0 by default). Each session's claude
+# arguments are in $STUB/sessions, one a line; the fix's fields in $T/$CASE/fix. The build's stream has two answers, the
+# first of context 500000: a .claudelast that took its context from the first answer, not the last, fails each case.
+warmfix() { # <ctx> <change> [<exit>]
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"
+  jq -cn --argjson c "$1" '{type: "system", subtype: "init", session_id: "b1-2"},
+    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: 498990, cache_creation_input_tokens: 1000, output_tokens: 5}}},
+    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: ($c - 1010), cache_creation_input_tokens: 1000, output_tokens: 5}}},
+    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    cl() { jq -c "$1" "$w.claudelast" > "$w.cl.new" && mv "$w.cl.new" "$w.claudelast"; }
+    resumed() { { printf "case \" \$* \" in *\" --resume \"*) %s ;; esac\n" "$1"; cat "$STUB/build"; } > "$STUB/build.new" && mv "$STUB/build.new" "$STUB/build"; }
+    session1 "$w" brief build > /dev/null || exit 4
+    jq -e ".id == \"b1-2\" and .ctx == '"$1"' and .step == \"build\" and (.end | type) == \"number\"" "$w.claudelast" > /dev/null || { echo "claudelast: $(cat "$w.claudelast")"; exit 5; }
+    '"$2"'
+    session1 "$w" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6'
+  [ "$RC" = "${3:-0}" ] || fail "warmfix $1 '$2': the build or the fix exited $RC, not ${3:-0}: $(cat "$T/$CASE/run.out")"
+}
+# What the fix's claude call (line <n> of $STUB/sessions, 2 by default) was given: resumed, or fresh.
+warmcall() { sed -n "${1:-2}p" "$STUB/sessions"; }
+# Fails when the record check (jq/check.jq) refuses the fix's fields ($T/$CASE/fix) on a whole fix step line: a check
+# that did not know resumedFix or resumeLost set each such line aside, and reading the fields alone does not show that.
+# The fields go on the line with `*`, as the step writer puts them on (lib/records.sh).
+warmrecok() {
+  jq -c '{card: "c7", issue: 7, reason: "", result: "ok", sha: "", step: "fix", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} * .' \
+    "$T/$CASE/fix" > "$T/$CASE/fixrec" || fail "the fix's fields are not one JSON object: $(cat "$T/$CASE/fix")"
+  recok "$T/$CASE/fixrec" "the fix step"
+}
+# Bug it catches: the fix started fresh after a warm build (D1), was told another prompt (D3), or its line lacks resumedFix (D7).
+t_warmfixresume() {
+  warmfix 60000 'cl ".end -= 100"'
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  [ "$(cat "$STUB/brief")" = "the fix brief" ] || fail "the resumed fix was not told the fix prompt: $(cat "$STUB/brief")"
+  [ "$(jq -c '[.resumedFix, .resumed, .resumeLost]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the resumed fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
+  warmrecok
+}
+# Bug it catches: a fix resumed a session whose cache had gone cold (D2).
+t_warmfixlate() {
+  warmfix 60000 'cl ".end -= 300"'
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && [[ $(warmcall) != *--resume* ]] || fail "a fix 300 s after the build resumed it: $(cat "$STUB/sessions")"
+  [ "$(jq -c .resumedFix "$T/$CASE/fix")" = null ] || fail "a fresh fix's line has resumedFix: $(cat "$T/$CASE/fix")"
+}
+# Bug it catches: a fix resumed a session whose context is too big to carry (D3).
+t_warmfixbig() {
+  warmfix 130000 'cl ".end -= 100"'
+  [[ $(warmcall) != *--resume* ]] || fail "a fix after a build of context 130000 resumed it: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a fix on a fix seat of another model than the build's resumed the build's session, whose cache it
+# cannot read (D4): the control record gives the fix seat its own model after the build, as `control fix` does.
+t_warmfixmodel() {
+  warmfix 60000 'cl ".end -= 100"; jq -cn --slurpfile c <(cat "$ST/control.json" 2>/dev/null) "(\$c[0] // {}) + {fix: {model: \"claude-sonnet-5-5\"}}" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"'
+  [[ $(warmcall 1) != *"--model claude-sonnet-5-5 "* ]] && [[ $(warmcall) == *"--model claude-sonnet-5-5 "* ]] && [[ $(warmcall) != *--resume* ]] \
+    || fail "a fix on another model than the build's resumed it, or the fix seat's model was not the one set: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a fix on another account folder than the build's resumed the build's session, which that folder does
+# not hold (D4): the build ran on the default login, the fix on the host file's account b (ACCT, as a card switched to
+# another account has); the stub's session records the CLAUDE_CONFIG_DIR it ran with.
+t_warmfixaccount() {
+  warmfix 60000 'cl ".end -= 100"; mkdir -p "$T/$CASE/acctb"; HOST=$T/$CASE/host.json ACCT=b
+    jq -cn --arg d "$T/$CASE/acctb" "{accounts: [{name: \"b\", configDir: \$d}]}" > "$HOST"
+    { echo "echo \"\${CLAUDE_CONFIG_DIR:-}\" >> \"\$STUB/configdirs\""; cat "$STUB/build"; } > "$STUB/build.new" && mv "$STUB/build.new" "$STUB/build"'
+  [ "$(cat "$STUB/configdirs")" = "$T/$CASE/acctb" ] && [[ $(warmcall) != *--resume* ]] \
+    || fail "a fix on another account than the build's resumed it, or did not run on that account: $(cat "$STUB/sessions") ($(cat "$STUB/configdirs"))"
+}
+# Bug it catches: a fix with no record of the last session failed, or resumed (D5).
+t_warmfixnofile() {
+  warmfix 60000 'rm -f "$w.claudelast"'
+  [[ $(warmcall) != *--resume* ]] || fail "a fix with no <worktree>.claudelast resumed: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a record that is not JSON made the fix fail, or resume (D5).
+t_warmfixnotjson() {
+  warmfix 60000 'echo "{\"id\": \"b1-2\", not json" > "$w.claudelast"'
+  [[ $(warmcall) != *--resume* ]] || fail "a fix with a <worktree>.claudelast that is not JSON resumed: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a resumed fix the CLI found no session for (no result event) failed the step, ran fresh more than
+# once, or its line does not say so (D6). The stub's session prints nothing when it is asked to resume.
+t_warmfixlost() {
+  warmfix 60000 'cl ".end -= 100"; resumed "exit 0"'
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
+    || fail "a resumed fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+  warmrecok
+}
+# Bug it catches: a resumed fix that a guard failed twice, ending with no result, ran once more fresh, which starts
+# with no guard failure on record, so the guard never blocked the card. The stub's resumed session records the same
+# guard failing twice (<worktree>.guardfail, as guardrun.sh does) and prints nothing.
+t_warmfixguard() {
+  warmfix 60000 'cl ".end -= 100"; resumed "printf \"g\\\\tbad\\\\ng\\\\tbad\\\\n\" > \"\$PWD.guardfail\"; exit 0"' 6
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q '^guard g is failing: bad$' "$T/$CASE/fix" \
+    || fail "a resumed fix a guard failed twice ran again, or did not stop on the guard: $(cat "$STUB/sessions") / $(cat "$T/$CASE/fix")"
+}
+# Bug it catches: a resumed fix ended by BUILD_TIMEOUT, with no result, ran once more fresh as if the CLI had found no
+# session, over its output, and its spend was not recorded: it fails as a fresh fix that times out does.
+t_warmfixtimeout() {
+  warmfix 60000 'cl ".end -= 100"; BUILD_TIMEOUT=2 STUCK=60; resumed "exec sleep 20"' 6 # sleep: the resumed session hangs past BUILD_TIMEOUT, which ends it
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q 'session failed (exit 124, the 2s timeout)' "$T/$CASE/fix" \
+    || fail "a resumed fix that timed out ran again, or did not fail on the timeout: $(cat "$STUB/sessions") / $(cat "$T/$CASE/fix")"
+  [ "$(jq -r .step "$T/$CASE/cards/c7.spent" 2>/dev/null)" = fix ] || fail "the timed-out fix's spend was not recorded: $(cat "$T/$CASE/cards/c7.spent" 2>&1)"
+}
+# Bug it catches: a resumed fix that stalled and then passed on its fresh try lost resumedFix from its line (D7).
+t_warmfixstall() {
+  warmfix 60000 'cl ".end -= 100"; STUCK=2; resumed "exec sleep 30"' # sleep: the resumed session prints nothing until watch() ends it as stalled
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
+    || fail "a resumed fix that stalled did not run once more fresh: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumedFix, .stalls, .resumeLost]' "$T/$CASE/fix")" = '[true,1,null]' ] || fail "the stalled resumed fix's line lost resumedFix: $(cat "$T/$CASE/fix")"
+  warmrecok
+}
+# Bug it catches: tidy() left a card's .claudelast or .ready files behind (two of its paths were joined into one).
+t_warmfixtidy() {
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"
+  fx_in 'w=$CONVEYOR_CARDS/c7; for e in claudelast claudelast.new ready ready.new ready.new.1 ready.lock; do : > "$w.$e"; done
+    tidy "$w"; ls "$CONVEYOR_CARDS"'
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "tidy() left files: $(cat "$T/$CASE/run.out")"
 }

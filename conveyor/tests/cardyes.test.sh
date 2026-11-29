@@ -146,6 +146,20 @@ t_cardyesred() {
     || fail "cardyes $c '$l' on a waiting main-red fix card did not put the line on its entry alone, at the end of the body its next card reads (rc $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a card with no GitHub issue held only for the yes to a lint policy change (its block reason starts
+# with LINTYES, cardready()) is listed as waiting, but cardyes accepted only a YES block and refused it with exit 2, so
+# the Board could neither approve nor decline it. A card blocked for another lint reason still does not wait for a yes
+# and is refused. One function is under test: cardyes(), in the engine.
+t_cardyeslint() {
+  setup '[]'; mkdir -p "$ST/testactions"; local l='Visible change approved: Dana, 2026-11-28 (Board user max)' c=c20261128T000000-main-0 o=c20261128T000001-main-0
+  jq -cn --arg c "$c" --arg o "$o" '{cards: [{id: $c, card: $c, title: "t", body: "Do it."}, {id: $o, card: $o, title: "u", body: "Do that."}]}' > "$ST/testactions/cards.json"
+  fx_in 'append "$(line '"$c"' 0 picked ok "{\"title\": \"t\"}")" && append "$(line '"$c"' 0 blocked fail "$(jq -cn --arg r "${LINTYES}it changes lint policy: .conveyor/size-exempt.txt" "{reason: \$r}")")" \
+    && append "$(line '"$o"' 0 picked ok "{\"title\": \"u\"}")" && append "$(line '"$o"' 0 blocked fail "{\"reason\": \"lint: the engine could not read the lint policy files that the change changes, so nothing landed\"}")" \
+    && . "$SRC/lib/testcardact.sh" && cardyes '"$c"' "'"$l"'" > /dev/null && { cardyes '"$o"' "'"$l"'" 2> /dev/null; echo "rc $?"; } && jq -c "[.cards[].body]" "$TACARDS"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "rc 2"$'\n'"$(jq -cn --arg l "$l" '["Do it.\n\n" + $l + "\n", "Do that."]')" ] \
+    || fail "cardyes $c '$l' on a card held for a lint policy yes did not put the line on its body, or cardyes $o '$l' on a card blocked for another lint reason was not refused with exit 2 (rc $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # D2. Bug it catches: the Board's Decline had no way to answer a held card with no issue. Its reason goes on the card's
 # body, the card is shut by its card id, and the loop lands nothing of it.
 t_cardyesdecline() {

@@ -4,10 +4,11 @@
 // what it waits for (each on a second click), and the changes
 // since the tag, closed until opened. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { boot, deliver, next, full, panel, act, settle, cases, css } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// Each case reads the Release panel alone, so the page draws only that panel: it is the cost of each case.
+const page = () => boot({ list: ['release'] });
 const HEAD = 'b'.repeat(40), NEW = 'c'.repeat(40);
 const URL = 'https://github.com/example/plugin';
 // 26 changes since the tag, newest first, each a finding's subject as Conveyor commits it.
@@ -30,13 +31,16 @@ const chip = (w) => card(w).querySelector('[data-figure="status"]').textContent;
 const stepOf = (w, name) => card(w).querySelector(`[data-step="${name}"]`);
 // Shown: neither the element nor a parent of it is hidden or drawn with display: none.
 const shown = (w, el) => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
+// Release starts closed to its heading on Overview: opened, its body shows.
+const openRel = (w) => panel(w, 'release').querySelector('.tool.collapse').click();
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bugs this guards: the panel shows a project that does not release with Conveyor; the
 // version is the next minor of no tag (0.1.0) though main holds the 1.0.0 notes; nothing says what to do next.
 test('D1: one card, for the project that releases with Conveyor: No release yet, notes done, Suite not run, 1.0.0, Run suite on a second press', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data(null));
+  openRel(w);
   assert.deepEqual(Array.from(rel(w).querySelectorAll('[data-project]'), (x) => x.dataset.project), ['plugin'], 'the shop, with no docs/releases/, is left out');
   assert.equal(card(w).querySelector('[data-figure="tag"]').textContent, 'No release yet');
   assert.equal(card(w).querySelector('[data-figure="count"]').textContent, '26 changes since');
@@ -45,7 +49,7 @@ test('D1: one card, for the project that releases with Conveyor: No release yet,
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'todo');
   assert.equal(chip(w), 'Suite not run');
   assert.equal(card(w).querySelector('[data-field="version"]').value, '1.0.0');
-  assert.equal(act(card(w), 'release-prep').textContent, 'Run suite');
+  assert.equal(act(card(w), 'release-prep').textContent, 'Run the full test suite');
   assert.equal(act(card(w), 'release-stop'), null, 'Stop is hidden when no run is under way or waiting');
   // Bug (#413): with no suite run the panel showed Run suite alone, and Release was hidden, so the owner could not see
   // how to release or what it waits for.
@@ -80,7 +84,7 @@ test('D1: one card, for the project that releases with Conveyor: No release yet,
   assert.deepEqual(await sent(w, () => act(card(w), 'release-prep').click()), [{ action: 'release-run', args: ['prep', '1.1.0'], repo: 'plugin' }]);
   assert.equal(card(w).querySelector('[data-figure="mode-ask"]'), null);
   // With no project that releases with Conveyor, one line says so.
-  const none = boot(), d = data(null);
+  const none = page(), d = data(null);
   d.panels.release.data.records.splice(0, 1);
   deliver(none, d);
   assert.equal(rel(none).querySelector('.state-title').textContent, 'No project releases with Conveyor.');
@@ -89,7 +93,7 @@ test('D1: one card, for the project that releases with Conveyor: No release yet,
 // Bug this guards (#413): a version typed with no notes on main gave no word under the box or on Release of the notes
 // it lacks.
 test('#413: a version typed with no notes: Release names the missing notes file, and a line under the box says so', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', failed: 0, cases: [] }));
   const field = card(w).querySelector('[data-field="version"]');
   field.value = '1.2.0'; field.dispatchEvent(new w.Event('input'));
@@ -101,7 +105,7 @@ test('#413: a version typed with no notes: Release names the missing notes file,
 // on it (state waiting, notes.card), but the panel drew that run as a refused notes step, or as no run at all, so the
 // owner could not see that the release goes on by itself once the card lands.
 test('#1365: a run waiting on its notes card shows the notes step under way with the card, not a refusal', () => {
-  const w = boot();
+  const w = page();
   const why = 'notes card c20261114T081500-plugin-0 started: the notes draft is $HOME/state/release/1.0.0.md';
   deliver(w, data({ ...RUN, sha: null, ended: '2026-11-14T08:15:00Z', state: 'waiting', reasons: [why],
     notes: { card: 'c20261114T081500-plugin-0', then: 'release', mode: null, machine: null } }, { notes: false, written: [] }));
@@ -115,7 +119,7 @@ test('#1365: a run waiting on its notes card shows the notes step under way with
 // Bug this guards (#1371): every reason of the last run was listed under the version typed in the field, so while 1.0.0
 // waited on its notes card, typing 1.1.0 showed "notes card ... started" under the notes step of 1.1.0.
 test('#1371: a version typed that the last run was not of shows none of that run\'s reasons', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, sha: null, ended: '2026-11-14T08:15:00Z', state: 'waiting', reasons: ['notes card c20261114T081500-plugin-0 started'],
     notes: { card: 'c20261114T081500-plugin-0', then: 'release', mode: null, machine: null } }, { notes: false, written: [] }));
   const field = card(w).querySelector('[data-field="version"]');
@@ -125,7 +129,7 @@ test('#1371: a version typed that the last run was not of shows none of that run
 // Bug this guards (#1369): a run waiting on its notes card had no Stop, so the owner could not end the wait and the
 // card, once landed, started the suite and the release.
 test('#1369: a run waiting on its notes card shows Stop in the notes step, and a second click sends the stop', async () => {
-  const w = boot();
+  const w = page();
   const id = 'c20261114T081500-plugin-0';
   deliver(w, data({ ...RUN, sha: null, ended: '2026-11-14T08:15:00Z', state: 'waiting', reasons: [`notes card ${id} started`],
     notes: { card: id, then: 'prep', mode: null, machine: null } }, { notes: false, written: [] }));
@@ -145,7 +149,7 @@ for (const [name, patch, shows] of [
   ['shows no Stop once the run is started again', { restarted: '2026-11-14T08:16:00Z' }, false],
 ]) {
   test(`#1369: ${name}`, () => {
-    const w = boot();
+    const w = page();
     deliver(w, data({ ...WAITING, ...patch }, { notes: true, written: ['1.0.0'] }));
     assert.match(stepOf(w, 'release-notes').textContent, /docs\/releases\/1\.0\.0\.md on main: written/, 'the fixture has the notes on main');
     assert.equal(stopShows(w), shows, `Stop ${shows ? 'shows' : 'is hidden'} for a run record with ${JSON.stringify(patch)}`);
@@ -154,14 +158,14 @@ for (const [name, patch, shows] of [
 // Bug this guards (#1375): the Draft notes tooltip said the suite runs once the notes commit is on the branch, but the
 // run also waits while another card is open (relfixes() busy), so the owner saw no reason for the wait.
 test('#1375: the Draft notes tooltip says the suite also waits for open cards', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data(null, { notes: false, written: [] }));
   assert.match(act(card(w), 'release-prep').title, /branch the suite tests and no other card is open\./);
 });
 // Bug this guards (#1365): a notes card closed before it landed (relfixes() records its fixes entry closed) starts no
 // run, but the panel still said the suite runs by itself once the card lands.
 test('#1365: a run whose notes card was closed shows the notes step failed, not under way', () => {
-  const w = boot();
+  const w = page();
   const id = 'c20261114T081500-plugin-0';
   deliver(w, data({ ...RUN, sha: null, ended: '2026-11-14T08:15:00Z', state: 'waiting', reasons: [`notes card ${id} started`],
     notes: { card: id, then: 'prep', mode: null, machine: null }, fixes: [{ issue: null, card: id, ids: [id], state: 'closed' }] }, { notes: false, written: [] }));
@@ -175,14 +179,14 @@ test('#1365: a run whose notes card was closed shows the notes step failed, not 
 // Bug this guards (#97): Release offered Wide and Full only, and started Wide; the owner wants it Small by default, and
 // a Small card must still show its three steps and its button, laid out in one column.
 test('D2: Release offers Small, Wide and Full, starts Small, and at Small shows each card\'s steps and next button in one column', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data(null));
   const size = rel(w).querySelector('.panel-head select.size');
   assert.deepEqual(Array.from(size.options, (o) => o.value), ['small', 'wide', 'full']);
   assert.equal(rel(w).dataset.size, 'small', 'a new layout starts Small');
   assert.equal(size.value, 'small');
   assert.deepEqual(Array.from(card(w).querySelectorAll('.release-steps > [data-step]'), (s) => s.dataset.step), ['release-notes', 'full-suite', 'release']);
-  assert.equal(act(card(w), 'release-prep').textContent, 'Run suite');
+  assert.equal(act(card(w), 'release-prep').textContent, 'Run the full test suite');
   assert.deepEqual(await sent(w, () => { act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click(); act(card(w), 'mode-parallel').click(); }),
     [{ action: 'release-run', args: ['prep', '1.0.0', '--parallel'], repo: 'plugin' }], 'the button works at Small');
   // jsdom lays nothing out: the rule that puts each step's chip above its line, and the field above its button, is read.
@@ -194,9 +198,10 @@ test('D2: Release offers Small, Wide and Full, starts Small, and at Small shows 
 // Bugs this guards: a run under way shows no progress and cannot be stopped from the Board, or a second run is offered.
 // Bug: it counted the cases and named the failed cases, not the test files.
 test('D2: a run under way shows a progress bar of files done of all, the failed files\' names, Suite running and Stop', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: null, state: 'running', done: 120, of: 1400, failed: 2, cases: ['code.test: breaks', 'code.test: flips'],
     files: { done: 12, of: 140, failed: ['code.test'] } }));
+  openRel(w);
   const bar = stepOf(w, 'full-suite').querySelector('progress');
   assert.deepEqual([bar.value, bar.max], [12, 140]);
   assert.match(stepOf(w, 'full-suite').querySelector('[data-figure="progress"]').textContent, /12 of 140 files done · 1 failed/);
@@ -222,7 +227,7 @@ test('D2: a run under way shows a progress bar of files done of all, the failed 
 // rerun's case, bar and last move show; the first run's counts are a plain line under it, not the progress. Bug
 // (#1875): it gave the round of all rounds, a count that shrank after the run together; it gives the cases done of all.
 test('#1240: while the failed cases run again, the row shows the cases done, the case, bar and last move, the first run as a plain line', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: null, state: 'running', failed: 2, cases: ['code.test: breaks', 'code.test: flips'],
     files: { done: 140, of: 140, failed: ['code.test'] },
     rerun: { round: 2, judged: 1, total: 2, case: 'code.test: breaks', since: '2026-11-14T08:20:00Z', at: '2026-11-14T08:21:00Z', done: 3, failed: 1, files: { done: 1, of: 4, failed: ['code.test'] } } }));
@@ -237,7 +242,7 @@ test('#1240: while the failed cases run again, the row shows the cases done, the
 // Bug this guards (#791): a press that starts the suite sent no mode, so every release suite ran its files one by one,
 // or sent one the owner did not choose.
 test('#791: Run suite asks one by one or in parallel; in parallel sends --parallel, one by one --serial, Cancel nothing', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data(null));
   const press = () => { act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click(); };
   assert.deepEqual(await sent(w, press), [], 'nothing is sent before the mode is chosen');
@@ -259,7 +264,7 @@ test('#791: Run suite asks one by one or in parallel; in parallel sends --parall
 });
 // Bug this guards (#791): Release that runs the suite first started it with no mode chosen.
 test('#791: Release that runs the suite first asks the mode and sends it after the version', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'refused', failed: 0, cases: [], reasons: [] }));
   assert.deepEqual(await sent(w, () => { act(card(w), 'release').click(); act(card(w), 'release').click(); }), []);
   assert.deepEqual(await sent(w, () => act(card(w), 'mode-parallel').click()), [{ action: 'release-run', args: ['1.0.0', '--parallel'], repo: 'plugin' }]);
@@ -268,7 +273,7 @@ test('#791: Release that runs the suite first asks the mode and sends it after t
 // Draft notes (which sends no mode) was recorded and shown as one by one whatever the rule said.
 const withRule = (run, mode, plugin) => { const d = data(run, plugin); d.panels.release.data.records[0].suiteMode = mode; return d; };
 test('#1364 D3: the mode question presets the record\'s suiteMode and marks it the rule\'s choice; a choice still sends its own mode', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, withRule(null, 'parallel'));
   act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click();
   const ask = card(w).querySelector('[data-figure="mode-ask"]');
@@ -290,7 +295,7 @@ test('#1364 D3: the mode question presets the record\'s suiteMode and marks it t
 // Also guards: the Draft notes run (main has no notes, so no suite runs and its record has no mode) was shown as the
 // rule's mode, a false line. The mode of a run that starts its suite is covered by the #791 case below.
 test('#1364 D3: Draft notes sends no mode, and step 2 shows no mode for that run, not the rule\'s guess', async () => {
-  const w = boot();
+  const w = page();
   const mode = () => { const p = stepOf(w, 'full-suite').querySelector('[data-figure="suite-mode"]'); return p && p.textContent; };
   deliver(w, withRule(null, 'parallel', { notes: false, written: [] }));
   assert.equal(act(card(w), 'release-prep').textContent, 'Draft notes');
@@ -305,7 +310,7 @@ test('#1364 D3: Draft notes sends no mode, and step 2 shows no mode for that run
 });
 // Bug this guards (#791): step 2 did not say whether the suite runs, or ran, its files one by one or in parallel.
 test('#791: step 2 shows the mode of the run under way and of the last run, from its record', () => {
-  const w = boot();
+  const w = page();
   const mode = () => { const p = stepOf(w, 'full-suite').querySelector('[data-figure="suite-mode"]'); return p && p.textContent; };
   deliver(w, data({ ...RUN, ended: null, state: 'running', mode: 'parallel', files: { done: 1, of: 9 } }));
   assert.equal(mode(), 'Runs its test files in parallel');
@@ -326,22 +331,10 @@ test('#791: step 2 shows the mode of the run under way and of the last run, from
   assert.equal(mode(), 'Runs its test files in parallel', 'release running the suite says its mode');
 });
 
-// Bug this guards (#820): docs/board.md said a run keeps every earlier green result only when it runs no files, so a
-// run that reran some files and kept the other green results (the case above) read as having no mode. A text check: a guide page has no
-// behaviour to run.
-test('#820: the guide says a run that reruns some files and keeps the other green results shows its mode', () => {
-  const guide = readFileSync(new globalThis.URL('../../../docs/board.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
-  assert.doesNotMatch(guide, /keeps every [p]ass of an earlier run, because that run runs no test files/);
-  // E1: a run with no files may keep the green results of an earlier commit, so the guide must not limit it to the same commit.
-  assert.doesNotMatch(guide, /passed every file on the same commit/);
-  assert.match(guide, /no mode for a run that runs no test files and keeps the [p]asses of an earlier run, on the same commit or an earlier one\./);
-  assert.match(guide, /A run that runs only some files again, and keeps the [p]asses of the other files, shows its mode\./);
-});
-
 // Bug this guards (#253): a case stopped at its file's `# timeout:` limit showed only as a failed file, so a hung case
 // read as a plain failure.
 test('a failed run names each case that timed out as timed out, beside the failed files', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'failed', done: 140, of: 140, failed: 2, cases: ['stall', 'metrics'], timedout: ['metrics'],
     files: { done: 140, of: 140, failed: ['conveyor/conveyor.test.sh'] } }));
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'failed');
@@ -351,7 +344,7 @@ test('a failed run names each case that timed out as timed out, beside the faile
 // Bug this guards (#789): a suite that passed because each failed case passed alone, or a red one with a flaky case
 // beside the one that blocks it, did not say which cases were judged flaky, so the owner could not tell what was passed over.
 test('#789: a passed suite names each case judged flaky under step 2, and a case that failed alone is not one', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', done: 140, of: 140, failed: 0, cases: [],
     alone: [{ case: 'a.test: flips', runs: ['passed', 'passed', 'passed'], verdict: 'flaky' }, { case: 'b.test: breaks', runs: ['failed'], verdict: 'failed' },
       { case: 'c.test: once', runs: ['passed'], together: true, verdict: 'flaky' }] }));
@@ -367,7 +360,7 @@ const RED = { ...RUN, ended: '2026-11-14T08:15:00Z', state: 'failed', failed: 1,
 const fixLines = (w) => Array.from(stepOf(w, 'full-suite').querySelectorAll('[data-list="fixes"] li'), (x) => x.textContent);
 const fixNext = (w) => stepOf(w, 'full-suite').querySelector('[data-figure="fixes-next"]').textContent;
 test('#760 D1: a red run with two fixes, one landed: both with their states and the line that the suite runs again when every fix has landed', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RED, fixes: [{ issue: 753, state: 'landed' }, { issue: 754, state: 'open' }] }));
   assert.deepEqual(fixLines(w), ['#753: landed', '#754: open']);
   assert.equal(stepOf(w, 'full-suite').querySelector('[data-list="fixes"] a').href, `${URL}/issues/753`);
@@ -386,14 +379,14 @@ test('#760 D1: a red run with two fixes, one landed: both with their states and 
 // Bug it catches (#1347): a fix card with no GitHub issue (issue null, its card id) was left out of the list, so a red run
 // showed fewer fixes than the suite waits for.
 test('#1347: a fix card with no GitHub issue is listed by its card id, with its state', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RED, fixes: [{ issue: 753, state: 'landed' }, { issue: null, card: 'c20261122T120000-sample-0', ids: ['c20261122T120000-sample-0'], state: 'open' }] }));
   assert.deepEqual(fixLines(w), ['#753: landed', 'c20261122T120000-sample-0: open']);
   assert.match(stepOf(w, 'full-suite').querySelector('[data-list="fixes"]').textContent, /1 of 2 landed/);
 });
 
 test('#760 D2: a fix closed with no landed card is named, and the release waits for the Foreman', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RED, fixes: [{ issue: 753, state: 'landed' }, { issue: 755, state: 'closed' }] }));
   assert.deepEqual(fixLines(w), ['#753: landed', '#755: closed with no landed card']);
   assert.equal(fixNext(w), '#755 was closed with no landed card: the release waits for the Foreman.');
@@ -402,14 +395,14 @@ test('#760 D2: a fix closed with no landed card is named, and the release waits 
 // Bug it catches: `release-run stop` ends a red run's wait on its fix cards (waitStopped) and keeps its failed suite, but
 // the panel still said the suite runs again when every fix has landed. Release anyway stays: the suite failed.
 test('a red run whose wait was stopped says the suite does not run again by itself, and keeps Release anyway', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RED, fixes: [{ issue: 754, state: 'open' }], waitStopped: '2026-11-14T09:00:00Z' }));
   assert.equal(fixNext(w), 'The wait was stopped. The suite does not run again by itself.');
   assert.ok(act(card(w), 'release-anyway'), 'Release anyway goes over the failed suite of the stopped run');
 });
 
 test('#760 D3: a red run with no fixes shows no fixes part', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RED, fixes: [] }));
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'failed');
   assert.equal(card(w).querySelector('[data-list="fixes"]'), null);
@@ -419,7 +412,7 @@ test('#760 D3: a red run with no fixes shows no fixes part', () => {
 // Bugs this guards (#274): a red suite on main's head offers no honest way to release, or Release anyway goes on one
 // click, with a confirm that does not name the failures it releases over, or is offered over a suite of an older main.
 test('#274: release-prep\'s red run on main\'s head offers Release anyway, on a second click that names the failed files and cases', async () => {
-  const w = boot();
+  const w = page();
   const red = { ...RUN, ended: '2026-11-14T08:15:00Z', state: 'failed', done: 140, of: 140, failed: 1, cases: ['capwaittests'], files: { done: 140, of: 140, failed: ['conveyor/conveyor.test.sh'] } };
   deliver(w, data(red));
   assert.equal(chip(w), 'Suite failed');
@@ -436,7 +429,7 @@ test('#274: release-prep\'s red run on main\'s head offers Release anyway, on a 
 // Bugs this guards: a suite passed on main's head offers no release; once a card lands it still offers one, of a main
 // the suite never tested; a release made shows as still to do.
 test('D3: passed on main\'s head, Release 1.0.0; a card lands, Main moved and Run again on the new main; released, Released', async () => {
-  const w = boot();
+  const w = page();
   const passed = { ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', done: 140, of: 140, failed: 0, cases: [] };
   deliver(w, data(passed));
   assert.equal(chip(w), 'Ready to release');
@@ -465,7 +458,7 @@ test('D3: passed on main\'s head, Release 1.0.0; a card lands, Main moved and Ru
 // Bug this guards (#35): Release gave no sign whether it reuses the suite that passed on main's head or runs it again
 // first (release-run reuses a passed release-prep of that version on main's head).
 test('#35: a passed release-prep on main\'s head: step 2 and Release\'s confirm say "Uses the suite that passed"', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', done: 140, of: 140, failed: 0, cases: [] }));
   assert.match(stepOf(w, 'full-suite').querySelector('[data-figure="suite-use"]').textContent, /^Uses the suite that passed at .+ on bbbbbbbbbbbb$/);
   act(card(w), 'release').click();
@@ -474,7 +467,7 @@ test('#35: a passed release-prep on main\'s head: step 2 and Release\'s confirm 
 // Bug this guards (#43): a release-prep that reran only the failed and changed files and reused the files that passed
 // before looked like a whole suite run on the panel, so the owner could not tell what the green run covers.
 test('#43: a run that reused an earlier run says "Reran 1 file, reused 2 passed files from" its commit on step 2; a whole one says so', () => {
-  const w = boot();
+  const w = page();
   const passed = { ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', failed: 0, cases: [] };
   deliver(w, data({ ...passed, reused: { sha: NEW, ran: ['t/f1.test.sh'], kept: 2 } }));
   assert.equal(stepOf(w, 'full-suite').querySelector('[data-figure="suite-scope"]').textContent, 'Reran 1 file, reused 2 passed files from cccccccccccc');
@@ -488,7 +481,7 @@ test('#43: a run that reused an earlier run says "Reran 1 file, reused 2 passed 
 // Bug this guards (#35): a release refused after the green suite run is no green release-prep run, so release-run runs the suite first;
 // the panel must not say it reuses one.
 test('#35: a refused release on main\'s head: step 2 and Release\'s confirm say "Runs the suite first (about 25 min)"', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'refused', failed: 0, cases: [], reasons: ['the checkout has uncommitted changes'] }));
   assert.equal(stepOf(w, 'full-suite').querySelector('[data-figure="suite-use"]').textContent, 'Runs the suite first (about 25 min)');
   act(card(w), 'release').click();
@@ -498,7 +491,7 @@ test('#35: a refused release on main\'s head: step 2 and Release\'s confirm say 
 // Bug this guards: every change since the tag was listed open, as a raw subject with its hash, a finding's file:line
 // and its "Proof:" text.
 test('D4: the changes are closed under "Show 26 changes"; open, each is its issue\'s title, linked, no hash or Proof:, 10 at a time', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data(null));
   const box = card(w).querySelector('details[data-list="changes"]');
   assert.equal(box.open, false);
@@ -518,7 +511,7 @@ test('D4: the changes are closed under "Show 26 changes"; open, each is its issu
 
 // Bug this guards: a refusal's reasons were one list under the run, so the owner could not tell which step to fix.
 test('D5: a refused release shows each reason under the step it belongs to', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, step: 'release', ended: '2026-11-14T08:15:00Z', state: 'refused', done: 140, failed: 0, cases: [], moved: true,
     reasons: ['docs/releases/1.0.0.md breaks the release notes style', 'main moved while the suite ran, from bbbbbbbbbbbb to cccccccccccc', 'the privacy check found 1 hit in the changes since the first commit'] }));
   const reasons = (name) => Array.from(stepOf(w, name).querySelectorAll('[data-list="reasons"] li'), (x) => x.textContent);
@@ -536,7 +529,7 @@ const steps = (w) => Array.from(card(w).querySelectorAll('[data-list="machine-st
 // Bug this guards: a run on a devbox looked like any other run, so the owner could not see which box held the suite,
 // what it was doing, or what Stop would do to it.
 test('#1270 D1: a run on a devbox shows the machine line, the six steps in order with done and now, and what Stop does', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: null, state: 'running', machine: BOX }, {}, DEVBOX));
   const line = card(w).querySelector('[data-figure="machine"]');
   assert.match(line.textContent, /^On Namespace Devbox XL \(lease-7f3a\) · commit bbbbbbb · leased /);
@@ -555,7 +548,7 @@ test('#1270 D1: a run on a devbox shows the machine line, the six steps in order
 
 // Bug this guards: a run on this machine showed a machine line and steps that only a remote run has.
 test('#1270 D4: a run on this machine shows no machine line, steps or Stop line', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, ended: null, state: 'running', machine: { kind: 'local', name: 'this machine', target: null, dir: null, lease: null, step: 'run', secs: {}, reason: null } }, {}, DEVBOX));
   assert.equal(card(w).querySelector('[data-figure="machine"]'), null);
   assert.equal(card(w).querySelector('[data-list="machine-steps"]'), null);
@@ -568,7 +561,7 @@ const NOT_STARTED = { ...RUN, ended: '2026-11-14T08:01:00Z', state: 'not started
 // Bug this guards: a devbox that could not start left "Suite not run" with no reason and no way on; the owner could not
 // tell a login to fix from a broken suite.
 test('#1270 D2: a run that did not start shows its chip, the failed step with its reason, one fix line and both buttons; Run on this machine instead sends --machine local', async () => {
-  const w = boot();
+  const w = page();
   deliver(w, data(NOT_STARTED, {}, DEVBOX));
   assert.equal(chip(w), 'Suite not started');
   assert.equal(stepOf(w, 'full-suite').dataset.state, 'failed');
@@ -584,7 +577,7 @@ test('#1270 D2: a run that did not start shows its chip, the failed step with it
 
 // Bug this guards: the suite's start could fail for a reason other than the login and still be told to log in.
 test('#1270 D2: another reason for a run that did not start gets the general fix line', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...NOT_STARTED, machine: { ...NOT_STARTED.machine, step: 'setup', reason: 'its .conveyor/test-machine.sh failed: no space left' } }, {}, DEVBOX));
   assert.deepEqual(steps(w).map(([, s]) => s), ['done', 'failed', 'todo', 'todo', 'todo', 'todo']);
   assert.equal(steps(w)[1][2], 'Set up · its .conveyor/test-machine.sh failed: no space left');
@@ -593,7 +586,7 @@ test('#1270 D2: another reason for a run that did not start gets the general fix
 
 // Bug this guards: the owner could not choose the machine for one run, or the rule's choice was not the one preset.
 test('#1270 D3: the machine question presets the rule; the press sends the chosen machine, and This machine sends --machine local', async () => {
-  const w = boot();
+  const w = page();
   const last = { ...RUN, ended: '2026-11-14T08:25:00Z', state: 'passed', machine: BOX };
   deliver(w, data(last, {}, DEVBOX));
   const press = () => { act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click(); };
@@ -624,7 +617,7 @@ test('#1270 D3: the machine question presets the rule; the press sends the chose
 // Bug this guards: a rule of this machine asked a machine question with nothing to choose.
 for (const [name, rule] of [['none', null], ['on this machine', { kind: 'local' }]]) {
   test(`#1270 D3: with the rule ${name}, the question asks no machine`, () => {
-    const w = boot();
+    const w = page();
     deliver(w, data(null, {}, rule));
     act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click();
     assert.ok(card(w).querySelector('[data-figure="mode-ask"]'));
@@ -643,7 +636,7 @@ for (const [name, machine, rule, want] of [
   ['a run here', { ...BOX, kind: 'local', name: 'this machine' }, DEVBOX, /the rule's choice$/],
 ]) {
   test(`#1270 D3: the last run time, when ${name}`, () => {
-    const w = boot();
+    const w = page();
     deliver(w, data({ ...RUN, ...ENDED, machine }, {}, rule));
     act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click();
     assert.match(act(card(w), 'machine-rule').textContent, want);
@@ -653,7 +646,7 @@ for (const [name, machine, rule, want] of [
 // Bug this guards: the machine line said "commit " with nothing after it while the machine started, or when its start failed
 // (the record gets its commit after the machine starts).
 test('#1270 D1: a run with no commit yet shows the machine line without one', () => {
-  const w = boot();
+  const w = page();
   deliver(w, data({ ...RUN, sha: null, ended: null, state: 'running', machine: { ...BOX, step: 'start', secs: {} } }, {}, DEVBOX));
   const text = card(w).querySelector('[data-figure="machine"]').textContent;
   assert.match(text, /^On Namespace Devbox XL \(lease-7f3a\) · leased /);
@@ -663,7 +656,7 @@ test('#1270 D1: a run with no commit yet shows the machine line without one', ()
 // Bug this guards: a worktree that could not be made on this machine (a not started run with a local machine) showed no
 // reason and offered to run on this machine, the one that failed.
 test('#1270 D2: a run not started on this machine shows its reason and Run suite again, and no offer to run here', () => {
-  const w = boot();
+  const w = page();
   const reason = 'the worktree of bbbbbbbbbbbb could not be made: no space left';
   const machine = { kind: 'local', name: 'this machine', target: null, dir: null, lease: null, step: 'checkout', secs: {}, reason };
   deliver(w, data({ ...NOT_STARTED, machine, reasons: [reason] }, {}, null));
@@ -672,10 +665,4 @@ test('#1270 D2: a run not started on this machine shows its reason and Run suite
   assert.equal(card(w).querySelector('[data-list="machine-steps"]'), null);
   assert.equal(card(w).querySelector('[data-act="run-here"]'), null);
   assert.equal(act(card(w), 'release-prep').textContent, 'Run suite again');
-});
-
-// Bug this guards: the pressed machine looked like the other one (aria-pressed alone shows a sighted owner nothing).
-// jsdom lays nothing out: the rule that marks the pressed choice is read.
-test('#1270 D3: the pressed machine choice has its own style', () => {
-  assert.match(css, /\.release-machine \.release-mode-pick\[aria-pressed="true"\] \{[^}]*border: 2px solid var\(--accent\)/);
 });

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { VIEW, read, html, css, LIST, panelState, PANEL_STATES, PANEL_DRAWN, CONTROL_IDS, RULES_IDS, TESTS_IDS, titleOf, BELT3D_IDS, OVERVIEW, boot, $, panel, state, order, deliver, full, SAYS, cases, caseNames, moreText, act, key, next } from './dashboard-view.helpers.mjs';
+import { VIEW, read, html, css, LIST, panelState, PANEL_STATES, PANEL_DRAWN, OVERVIEW_IDS, RULES_IDS, TESTS_IDS, titleOf, BELT3D_IDS, boot, $, panel, state, order, deliver, full, SAYS, cases, caseNames, moreText, act, key, next } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -16,21 +16,18 @@ const test = cases(import.meta.url);
 test('every panel is one file in panels/ and one entry of the list', () => {
   const files = fs.readdirSync(path.join(VIEW, 'panels')).filter((f) => f !== 'index.js').map((f) => f.replace(/\.js$/, '')).sort();
   assert.deepEqual(files, LIST.slice().sort(), 'the files in panels/ are exactly the list');
-  assert.deepEqual(LIST, ['machine', 'board', 'rules', 'needs', 'belt', 'belt3d', 'tests', 'bench', 'queue', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'], 'the panels the issues name, in their default order');
+  assert.deepEqual(LIST, ['machine', 'board', 'rules', 'needs', 'belt', 'belt3d', 'tests', 'bench', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'], 'the panels the issues name, in their default order');
   const w = boot();
-  assert.deepEqual(order(w), OVERVIEW, 'Overview is the tab the page opens on');
-  for (const id of OVERVIEW) assert.equal($(w, `#panel-${id} .panel-title`).textContent, SAYS[id].title);
-  const c = boot({ tab: 'control' });
-  assert.deepEqual(order(c), CONTROL_IDS);
-  for (const id of CONTROL_IDS) assert.equal($(c, `#panel-${id} .panel-title`).textContent, titleOf(id));
+  assert.deepEqual(order(w), OVERVIEW_IDS, 'Overview is the tab the page opens on');
+  for (const id of OVERVIEW_IDS) assert.equal($(w, `#panel-${id} .panel-title`).textContent, titleOf(id));
   const r = boot({ tab: 'rules' });
-  assert.deepEqual(order(r), RULES_IDS, 'the Rules tab holds the panels of the Rules part alone');
+  assert.deepEqual(order(r), RULES_IDS, 'the Rules tab holds the Rules part\'s settings panels and Projects and Foremen');
   for (const id of RULES_IDS) assert.equal($(r, `#panel-${id} .panel-title`).textContent, titleOf(id));
   const b = boot({ tab: 'belt3d' });
   assert.deepEqual(order(b), BELT3D_IDS, 'the Belt 3D tab holds the Belt 3D panel alone');
   assert.equal($(b, '#panel-belt3d .panel-title').textContent, 'Belt 3D');
   assert.equal(panel(b, 'belt3d').dataset.size, 'full', 'and it fills the tab');
-  assert.ok(!OVERVIEW.includes('belt3d') && panel(boot(), 'belt3d') === null, 'Overview no longer lists Belt 3D');
+  assert.ok(!OVERVIEW_IDS.includes('belt3d') && panel(boot(), 'belt3d') === null, 'Overview no longer lists Belt 3D');
   const t = boot({ tab: 'tests' });
   assert.deepEqual(order(t), TESTS_IDS, 'the Tests tab holds the Tests panel, then Test settings (#1088)');
   for (const id of TESTS_IDS) assert.equal(panel(t, id).dataset.size, 'full');
@@ -67,7 +64,7 @@ test('each panel states its tab and its default length: about 5 to 8 rows for a 
   const data = full();
   for (const id of LIST) data.panels[as(id)] = data.panels[id];
   const stated = {};
-  for (const [tab, ids] of [['overview', OVERVIEW], ['control', CONTROL_IDS], ['rules', RULES_IDS], ['belt3d', BELT3D_IDS], ['tests', TESTS_IDS], ['bench', ['bench']]]) {
+  for (const [tab, ids] of [['overview', OVERVIEW_IDS], ['rules', RULES_IDS], ['belt3d', BELT3D_IDS], ['tests', TESTS_IDS], ['bench', ['bench']]]) {
     const w = boot({ tab, list: LIST.map(as), extra });
     deliver(w, data);
     assert.deepEqual(order(w), ids.map(as), `the ${tab} tab holds its panels in their order`);
@@ -81,23 +78,23 @@ test('each panel states its tab and its default length: about 5 to 8 rows for a 
   // A panel with a shared long list (needs, landed, declined, cost, metrics) is cut at its length (5) while that list
   // fits on one page, as each does here; a longer list is then its length control ('all', the cases below).
   assert.deepEqual(stated, {
-    machine: ['control', 'all'], 'board-loop': ['control', 'all'], 'board-push': ['control', 'all'], board: ['control', 'all'],
-    rules: ['rules', 'all'], 'rules-presets': ['rules', 'all'], 'rules-preview': ['rules', 'all'], 'rules-preset-edit': ['rules', 'all'], 'rules-preset-projects': ['rules', 'all'], 'rules-produce': ['rules', 'all'], 'rules-prices': ['rules', 'all'], 'rules-held': ['rules', 'all'], 'rules-issues': ['rules', 'all'], needs: ['overview', 5], belt: ['overview', 5], belt3d: ['belt3d', 'all'], tests: ['tests', 'all'], 'tests-settings': ['tests', 'all'], bench: ['bench', 'all'], queue: ['overview', 8], landed: ['overview', 5], release: ['overview', 'all'], declined: ['overview', 5],
+    machine: ['rules', 'all'], 'board-loop': ['overview', 'all'], 'board-push': ['overview', 'all'], board: ['overview', 'all'],
+    rules: ['rules', 'all'], 'rules-presets': ['rules', 'all'], 'rules-preview': ['rules', 'all'], 'rules-preset-edit': ['rules', 'all'], 'rules-preset-projects': ['rules', 'all'], 'rules-produce': ['overview', 'all'], 'rules-prices': ['rules', 'all'], 'rules-issues': ['overview', 'all'], needs: ['overview', 5], belt: ['overview', 5], belt3d: ['belt3d', 'all'], tests: ['tests', 'all'], 'tests-settings': ['tests', 'all'], bench: ['bench', 'all'], landed: ['overview', 5], release: ['overview', 'all'], declined: ['overview', 5],
     health: ['overview', 'all'], lanes: ['overview', 'all'], cost: ['overview', 5], metrics: ['overview', 5],
   });
   for (const [id, [, rows]] of Object.entries(stated)) if (rows !== 'all') assert.ok(rows >= 5 && rows <= 8, `${id} shows ${rows} rows by default`);
 });
 
-test('a list entry whose file did not load keeps its place and says so; the others draw', () => {
-  const w = boot({ list: ['belt', 'ghost', 'queue'] });
+test('a list entry whose file did not load is drawn after the others and says so; the others draw', () => {
+  const w = boot({ list: ['belt', 'ghost', 'health'] });
   deliver(w, full());
-  assert.deepEqual(order(w), ['belt', 'ghost', 'queue']);
+  assert.deepEqual(order(w), ['health', 'belt', 'ghost'], 'the panels that state their order first, then the one whose file did not load');
   // Issue 415 (UX5): what to try in words; the file name on tap only.
   assert.match(panel(w, 'ghost').textContent, /This panel is missingIts code did not load\. Reload the page to load it again\./);
   assert.equal(panel(w, 'ghost').querySelector('.state-detail').dataset.tip, 'Details: panels/ghost.js did not load.');
   assert.doesNotMatch(panel(w, 'ghost').textContent, /\.js/);
   assert.equal(state(w, 'belt'), 'ready');
-  assert.equal(state(w, 'queue'), 'ready');
+  assert.equal(state(w, 'health'), 'ready');
 });
 
 test('a panel that throws shows its own error and takes no other panel with it', () => {

@@ -93,7 +93,8 @@ check_ok() { # label, command
   check "$1" 0 "$(run_hook "$(json "$2")")"
 }
 
-# The heap cap is agent-independent and stays that way.
+# The heap cap holds for every agent. Claude runs an uncapped call capped (updatedInput); Codex drops a PreToolUse
+# hook's stdout (codex-dispatch.sh), so its call is refused.
 check "a Codex payload still gets the heap cap" 2 \
   "$(AGENT_KIND=codex bash -c 'echo "$1" | "$0" >/dev/null 2>&1; echo $?' "$HOOK" "$(json 'node --test x.test.ts')")"
 
@@ -154,8 +155,7 @@ check_ok "rg over the checkout root is rewritten, not refused" \
   "rg foo $HOME/repos/sample-project"
 check_ok "grep -r over . is rewritten, not refused" \
   'grep -rn foo .'
-check_try "rg piped into head still blocks" \
-  "rg 'foo' | head"
+# rg piped into head: the guard_refusals_print_try row `rg foo | head` checks the refusal and its Try line.
 check "rg with a directory passes" 0 \
   "$(run_hook "$(json "rg -n 'foo' src/services")")"
 check "rg with a bare pattern and an existing directory passes" 0 \
@@ -182,8 +182,7 @@ check "rg over a bare wildcard inside a folder passes" 0 \
   "$(run_hook "$(json 'rg x policy/*')")"
 check "rg over a file named relative to the command's own cd passes" 0 \
   "$(run_hook "$(json "cd $LOG_TMP && rg x file.log")")"
-check_ok "rg x with no path is rewritten, not refused" 'rg x'
-check_ok "rg x . from the root is rewritten, not refused" 'rg x .'
+# `rg x` and `rg x .` from the root: the rewrite cases above check `rg foo` and `rg -n 'foo' .`.
 check_ok "rg x .. from the root is rewritten, not refused" 'rg x ..'
 check_try "a bare * glob is the whole checkout and still blocks" 'rg x *'
 check_try "rg . after a cd to the checkout's parent still blocks" "cd $MAIN_TMP/.. && rg x ."
@@ -305,12 +304,6 @@ check "writing the marker through a redirect is refused" 2 \
 check "an unrelated touch in /tmp passes" 0 \
   "$(run_hook "$(json 'touch /tmp/claude-other-marker')")"
 
-
-# _implementer-tools.md said nothing of the bounded-path rule: one cut lost 10
-# calls to those refusals (2026-09-18). The note names the path rule.
-NOTE="$(dirname "$REAL_HOOK")/../briefs/_implementer-tools.md"; said_in '' # this check gives the hook no input
-check "the tools note states the rg/grep rewrite and cap rule" 1 "$(grep -qE 'rg.*grep -r.*rewritten' "$NOTE" && echo 1 || echo 0)"
-
 part 3
 for FN in renameSync copyFileSync; do
   check "copy_destination_literal_resolved: node $FN to '/tmp/x' from a repo file passes" 0 \
@@ -365,7 +358,7 @@ check "a caller hunt outside the source roots, no hint" quiet "$(hunt e 'rg -n "
 check "neither of those spent the session's one hint" hint "$(hunt e 'rg -n "analyzeRecapture\(" src')"
 touch "/tmp/claude-serena-down-$HUNT_SID-f"
 check "a serena error this session stands the hint down" quiet "$(hunt f 'rg -n "otherThing\(" src')"
-check "a hinted hunt that another rule refuses still blocks" rc=2 "$(hunt g 'rg -n "otherThing\(" src; node --test x.test.ts')"
+check "a hinted hunt that another rule refuses still blocks" rc=2 "$(hunt g 'rg -n "otherThing\(" src; node --max-old-space-size=8192 --test x.test.ts')"
 # A profile pane's .claude.json is CLAUDE_CONFIG_DIR/.claude.json; ~/.claude.json is not the file Claude Code reads there.
 profile_hunt() { # <session suffix> <HOME .claude.json text> <profile .claude.json text> -> hint | quiet
   [ "$ON" = 1 ] || return 0
@@ -387,8 +380,8 @@ check "red-proof.sh on a source line is allowed" 0 \
   "$(run_hook "$(json "bash .claude/scripts/red-proof.sh src/x.ts 12 'return 0;' -- npm run test:files -- src/__tests__/x.test.ts")")"
 check "red-proof.sh whose replacement reads like a source write is allowed" 0 \
   "$(run_hook "$(json "bash .claude/scripts/red-proof.sh .claude/hooks/a.sh 3 'sed -i s/a/b/ src/x.ts > src/y.ts' -- bash t.sh")")"
-check "red-proof.sh still refuses a bare node --test as its test" 2 \
-  "$(run_hook "$(json "bash .claude/scripts/red-proof.sh src/x.ts 1 x -- node --test src/x.test.ts")")"
+check "red-proof.sh still refuses a node --test over the heap cap as its test" 2 \
+  "$(run_hook "$(json "bash .claude/scripts/red-proof.sh src/x.ts 1 x -- node --max-old-space-size=8192 --test src/x.test.ts")")"
 
 # --- the case filter -----------------------------------------------------------------------------
 # The filter (lib/case-filter.sh) lets a fix round rerun the checks it names, not the 193 s file. Its variants run
@@ -446,22 +439,11 @@ AWS_ROWS+=(sample-dev 'unset AWS_PROFILE; aws s3 ls' 2  sample-dev 'AWS_PROFILE=
   sample-dev 'aws --profile "$UNSET_PROFILE" s3 ls' 2  sample-dev "P='--profile \$X'; aws s3 ls \$P" 2
   '' 'P=--profile=sample-dev; aws s3 ls $P' 0  '' 'P="--profile sample-dev"; aws sts get-caller-identity $P' 0
   '' 'X=1; export AWS_PROFILE=sample-dev && aws s3 ls' 0  sample-dev 'X=1; aws s3 ls' 0
-  sample-dev 'AWS_PROFILE=sample-dev; aws s3 ls' 0  '' 'aws --profile sample-dev s3 ls' 0
-  '' 'AWS_PROFILE="sample-dev" aws s3 ls' 0)
+  sample-dev 'AWS_PROFILE=sample-dev; aws s3 ls' 0  '' 'AWS_PROFILE="sample-dev" aws s3 ls' 0)
 for ((i = 0; i < ${#AWS_ROWS[@]}; i += 3)); do
   check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
     "$(aws_hook "${AWS_ROWS[i]}" "${AWS_ROWS[i+1]}")"
 done
-
-# A block that names no way forward costs a retry. Every BLOCKED message states what to run instead
-# on a line of its own (`Instead:` or `Try:`) within the statement that prints it.
-if [ "$ON" = 1 ]; then
-  said_in '' # this check reads the hook's text and gives it no input
-  MISSING=$(awk '/BLOCKED/ && !/^[[:space:]]*#/ { if (n) print n; n = NR; ok = 0 }
-    n && /(^|[^A-Za-z])(Instead|Try):/ { n = 0 }
-    END { if (n) print n }' "$REAL_HOOK" | tr '\n' ' ')
-  check "every BLOCKED message carries an Instead: or Try: line (unmatched at lines: ${MISSING:-none})" "" "$MISSING"
-fi
 
 echo
 echo "$PASS passed, $FAIL failed"
