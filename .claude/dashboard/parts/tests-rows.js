@@ -730,8 +730,9 @@
       el.replaceChildren(S.ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
       return;
     }
-    const parts = tests() ? [actionsHead(), limits(), history(), autofile()]
-      : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')];
+    // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard).
+    const parts = () => (tests() ? [actionsHead(), limits(), history(), autofile()]
+      : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }
   function drawTests() {
@@ -747,13 +748,17 @@
     // A file selected that the snapshot no longer lists is no longer selected; with none selected, the bar's answers go.
     S.sel.forEach((x) => { if (!files.some((f) => f.file === x)) S.sel.delete(x); });
     if (!S.sel.size) { S.answers = null; if (asking('many')) S.ask = null; }
-    const parts = [];
-    if (obj(S.d.testMap)) parts.push(mapPart(S.d.testMap));
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
-    if (!t) {
-      parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
-    } else {
+    // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
+    // search's input and a row's checkbox's change.
+    const make = () => {
+      const parts = [];
+      if (obj(S.d.testMap)) parts.push(mapPart(S.d.testMap));
+      if (!t) {
+        parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
+        return parts;
+      }
       const counts = countsOf(files);
       if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
       parts.push(figures(files, counts));
@@ -763,7 +768,8 @@
       if (gone.length) parts.push(removed(gone));
       if (S.sel.size) parts.push(selBar(files));
       parts.push(recent(files, gone));
-    }
+      return parts;
+    };
     // The table scrolls sideways when wider than the panel (app.css): a new snapshot keeps its place.
     const side = el.querySelector('.tests-scroll'), left = side ? side.scrollLeft : 0;
     // An opened row's tab pane scrolls inside (app.css): a new snapshot keeps the place read in it, by file and tab,
@@ -772,7 +778,7 @@
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
     const root = rootOf(el, 'tests');
     S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0);
-    placed(root, parts, still, S.ctx, PLACE);
+    placed(root, make, still, S.ctx, PLACE);
     const wide = root.querySelector('.tests-scroll');
     if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });
