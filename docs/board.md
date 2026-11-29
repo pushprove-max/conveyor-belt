@@ -92,7 +92,8 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
-    Split check row of Health counts its first-review GO rate the same way.
+    Split check row of Health counts its first-review GO rate the same way. To see this rule, put the pointer on or tap
+    the **Passed first review** tile, its row in **All numbers** or the Split check row.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
     hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
     trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running

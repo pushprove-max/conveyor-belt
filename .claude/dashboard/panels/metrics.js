@@ -188,8 +188,8 @@
             spark(col('landed'), 'Landed', String), change(w.landed, p.landed, 'up', String)),
           tile('cycle', 'Card picked to landed (median)', cyc ? ctx.dur(cyc.p50) : null, cyc ? `90th: ${ctx.dur(cyc.p90)}` : null,
             spark(col('cycleSec'), 'Cycle time', ctx.dur), change(cyc && cyc.p50, p.cycleSec && p.cycleSec.p50, 'down', ctx.dur)),
-          Object.assign(tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
-            spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)), { title: FIRST_TIP }),
+          ctx.tip(tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
+            spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)), FIRST_TIP),
           // An estimate is no exact cost either: it has `~`, and no change is drawn from it (as the days' perLandedUsd).
           tile('cost', 'Cost per landed card', usd ? ctx.money(usd.usd, usd.estimate > 0) : null, usd && usd.leftOut > 0 ? left(usd.leftOut).trim() : null,
             spark(col('perLandedUsd'), 'Cost per landed card', ctx.money), change(usd && !(usd.leftOut > 0) && !(usd.estimate > 0) ? usd.usd : null,
@@ -303,7 +303,7 @@
           const tr = h('tr');
           const a = f(r.today), b = f(r.week);
           const th = h('th', null, label);
-          if (tip) th.title = tip;
+          if (tip) ctx.tip(th, tip);
           tr.append(th, h('td', a === NONE ? 'unknown' : null, a), h('td', b === NONE ? 'unknown' : null, b));
           body.append(tr);
         });

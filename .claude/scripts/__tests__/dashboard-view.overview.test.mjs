@@ -69,6 +69,13 @@ test('metrics: Passed first review says, as its tip, that a review the judge acc
   const row = Array.from(panel(w, 'metrics').querySelectorAll('details.metrics-all th')).find((th) => th.textContent === 'Passed first review');
   assert.ok(row, 'All numbers has its Passed first review row');
   assert.equal(row.title, tip);
+  // Bug caught: these tips set only title, and the Board opens a tip on a tap only for data-tip, so a phone never saw them.
+  const shown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
+  tileOf(w, 'go').querySelector('.figure-label').click();
+  assert.equal(shown(), tip, 'a tap on the Passed first review tile label opens its tip');
+  w.document.body.click();
+  row.click();
+  assert.equal(shown(), tip, 'a tap on the All numbers row Passed first review opens its tip');
 });
 
 test('metrics: a cost with unpriced steps in either period shows no change, so a partial cost never reads as cheaper', () => {

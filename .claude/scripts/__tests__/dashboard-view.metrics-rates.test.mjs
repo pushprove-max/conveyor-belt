@@ -194,6 +194,22 @@ test('metrics by running hour: Most costly cards are not counted as rows of the 
   assert.equal(body(w).querySelectorAll('.rows > li').length, 5, 'the five recent cards are the rows');
 });
 
+// Bug it catches: the live Passed first review tile set only title, and the Board opens a tip on a tap only for
+// data-tip, so a phone never saw the rule, in 7 days or 24 hours.
+test('metrics by running hour: a tap on the Passed first review tile label opens its tip, in either period', () => {
+  const w = boot();
+  deliver(w, data());
+  const tip = 'A first review counts as a pass when the judge accepted none of its findings.';
+  const shown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
+  for (const p of ['7 days', '24 hours']) {
+    periodTab(w, p).click();
+    w.document.body.click();
+    assert.equal(shown(), null, `${p}: no tip open before the tap`);
+    body(w).querySelector('[data-tile="go"] .figure-label').click();
+    assert.equal(shown(), tip, `${p}: a tap on the Passed first review tile label opens its tip`);
+  }
+});
+
 // Bug it catches: with no Recent cards list (a snapshot with no measurements per card gives cards: null; or none
 // landed: []), the panel's length control counted the sections as its rows and cut the panel after five of them.
 function noRecentCards(cards) {

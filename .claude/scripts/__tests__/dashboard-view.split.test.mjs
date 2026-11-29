@@ -101,4 +101,9 @@ test('Health: the split check row gives kept and would-split cards with their fi
   // Bug this guards: its GO rate counts a NO-GO the judge accepted no finding of as a pass (as Metrics does), with no tip to say so.
   assert.equal(dd.previousElementSibling.title, 'A first review counts as a pass when the judge accepted none of its findings.',
     `the Split check row's tip, split ${JSON.stringify(d.panels.health.data.records[0].split)}`);
+  // Bug this guards: the tip set only title, and the Board opens a tip on a tap only for data-tip, so a phone never saw it.
+  dd.previousElementSibling.click();
+  const box = w.document.getElementById('tip');
+  assert.equal(box && !box.hidden ? box.textContent : null, 'A first review counts as a pass when the judge accepted none of its findings.',
+    'a tap on the Split check row opens its tip');
 });
