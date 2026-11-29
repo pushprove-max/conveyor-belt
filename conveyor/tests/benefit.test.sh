@@ -28,7 +28,15 @@
 # #54's `not` before a `because` part that names the risk); a `not` right before a `because` denies the reason
 # (#55's `not because security is at risk`), and so does a denial before a `that` clause the reason is part of
 # (#56's `does not alter the steps that run while security checks are active`), but a `won't` before a `because`
-# denies the act and not the reason (#57); "caused by" describes the risk in a list, so the denial still covers it
+# denies the act and not the reason (#57), and a `because` after a `that` clause says why the act is denied, so the
+# denial does not carry into it (#58 is a review's proof input; it fails when a `because` part after a `that` clause is
+# carried), while an `unless` after one is inside the denied thing (#59, a review's proof input, fails when the
+# exception reaches past `because`), and a `because` inside a quote that is open after a `that` clause is part of the
+# denied thing (#60 is a review's proof input with curly quotes, #61 the same with straight quotes; each fails when the
+# `because` exception ignores the open quote; #62 fails when a quote closed before the `because` still keeps it denied;
+# #63 to #65 are a review's proof inputs: #63 fails when a pair of ' is not read as a quote, #64 when a code span of
+# two backticks is not, and #65 when a quote mark alone in brackets is read as an open quote; #66 fails when a quote
+# mark of no known shape lets the `because` part count, and #67 when an apostrophe in a word is read as a quote); "caused by" describes the risk in a list, so the denial still covers it
 # (#50 is a review's proof input; #51 fails when "and" ends the denial of a split-off part); a "caused by" (or
 # "followed by", "led by") phrase after a guarded risk keeps the guard, so a "without" after it does not deny it
 # (#52 at the end of the list, #53 in the middle), even when a word of that phrase or of the last qualifier can be a
@@ -48,14 +56,12 @@
 # The issue opened by the owner (issue()), with benefitYes true (the owner put its approval line there), or, with a
 # third argument, that value ("none": no field).
 benefitbody() { issue "$1" 2026-01-01 | jq -c --arg b "$2" --arg o "${3:-true}" '.body = $b | if $o == "none" then . else .benefitYes = ($o == "true") end'; }
-t_benefithold() {
-  local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
+# The issues of t_benefithold, set in its array cases. Each issue: its number, held (the benefit rule), free, before
+# (free, but waits for the visible-change approval) or deps (skipped by the rule of an unreadable Depends on: line), and
+# its body. Each issue's benefitYes is true but those of who in t_benefithold.
+benefitcases() {
   local see=$'## What customers or staff will see\nA faster page.\n\nVisible change approved: owner, 2026-11-20'
-  local deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
-  # Each issue: its number, held (the benefit rule), free, before (free, but waits for the visible-change approval) or
-  # deps (skipped by the rule of an unreadable Depends on: line), and its body. Each issue's benefitYes is true but
-  # those of who below.
-  local -a cases=(
+  cases=(
     1 held $'Speed up the cache.\n\nNo live case known.'
     2 held $'Speed up the cache.\n\nThe effect was not measured.\n\n'"$see"
     3 free $'Check the token.\n\nNo live case known; it guards a security risk.'
@@ -116,7 +122,22 @@ t_benefithold() {
     58 held $'Write the file first.\n\nNo live case known. Whether this fix prevents data loss caused by write errors remains unclear without a compliance review.'
     59 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by stale results after a write has failed without adding a new security risk.'
     60 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during checks of whether writes succeeded without adding a new security risk.'
+    58 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss.'
+    59 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the rule that rejects writes unless the security check passes.'
+    60 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads “Write failed because the security check rejected it”.'
+    61 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Write failed because the security check rejected it".'
+    62 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log “failed” because retrying can cause data loss.'
+    63 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads \'Write failed because the security check rejected it\'.'
+    64 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads ``Write failed because the security check rejected it``.'
+    65 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log the Unicode character U+0022 (") because retrying can cause data loss.'
+    66 held $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log a 5" disk because retrying can cause data loss.'
+    67 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that the worker\'s queue holds because retrying can cause data loss.'
   )
+}
+t_benefithold() {
+  local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
+  local deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
+  local -a cases; benefitcases
   local -A who=([16]=false [17]=none)
   local i n want got list=()
   for ((i = 0; i < ${#cases[@]}; i += 3)); do list+=("$(benefitbody "${cases[i]}" "${cases[i + 2]}" "${who[${cases[i]}]:-}")"); done

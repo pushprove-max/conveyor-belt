@@ -124,7 +124,13 @@ new worker won't because retrying can cause data loss.` name a risk. The denial 
 or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
 option not because security is at risk but because the name is misleading.` And a reason inside a `that`, `which` or
 `where` part of what is denied is denied with it: `This change does not alter the steps that run while security
-checks are active.` Both name no risk. An `and` in a list of the things the sentence denies does not stop it: `This
+checks are active.` and `This cache fix does not change the rule that rejects writes unless the security check
+passes.` name no risk. A `because` after such a part still stops the denial: `This fix does not retry writes that
+fail because retrying can cause data loss.` names a risk. A `because` inside a quote does not stop it: `This cache fix
+does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
+is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
+(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. When any other quote mark is in the sentence, the `because`
+does not stop the denial, and the issue waits for `Benefit approved:`. An `and` in a list of the things the sentence denies does not stop it: `This
 change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
 the comma is
 part of a list that ends in `or`: `This change does not affect security, introduce a compliance risk, or delay the

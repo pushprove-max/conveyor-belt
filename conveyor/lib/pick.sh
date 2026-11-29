@@ -47,12 +47,18 @@
 # "unrelated", "irrelevant", "independent", "regardless") goes on past "when", "if" and an "or", and past a comma only
 # in a list that ends in "or"; an "and", a "but", a semicolon or a reason word (unless, because, while, whereas,
 # although, though) ends it (benefitkind). The denial goes on into a reason part only when the part before it
-# (benefitinside) ends in a "not" or "never" with no verb (benefitverb) before it, which denies the reason, or has a
-# "that", "which", "who", "whom", "whose" or "where" with no denial after it, so the reason is inside the denied thing.
+# (benefitinside) ends in a "not" or "never" with no verb (benefitverb) before it, which denies the reason, or, for a
+# part that does not start with "because", has a "that", "which", "who", "whom", "whose" or "where" with no denial
+# after it, so the reason is inside the denied thing; a "because" part after such a clause says why the act is denied,
+# unless the sentence has a quote the "because" may be part of (benefitquoted), which keeps it inside the denied thing.
+# benefitquoted reads only these shapes: a Markdown code span (a run of backticks closed by a run of the same length),
+# a pair of “ ”, of " ", of ‘ ’ or of ' ', an apostrophe between two letters or digits (`won't`) and a quote mark alone
+# in brackets (`(")`). A "because" inside one of these pairs, or any other quote mark in the sentence, keeps the denial.
+# benefitnamed marks the start of the "because" part with \u0002 (benefitparts turns \u0001 to \u0003 in the text into spaces).
 # So `does not affect security or introduce a compliance risk`, `does not alter when security checks run`, `renames
 # the option not because security is at risk` and `does not alter the steps that run while security checks are active`
 # name none; `runs without a lock and can cause data loss`, `does not retry failed writes because retrying can cause
-# data loss` and `won't because retrying can cause data loss` name one. A part denies its risk (benefitdenies) with: a plain denial (benefitdeny:
+# data loss`, `does not retry writes that fail because retrying can cause data loss` and `won't because retrying can cause data loss` name one. A part denies its risk (benefitdenies) with: a plain denial (benefitdeny:
 # no, not, never, none, nothing, nor, neither, cannot, n't) before the risk word; after it with no "that", "which",
 # "who", "whom", "whose" or "where" between (`prevents data loss on disks that never report write errors` names one);
 # after such a clause on a risk that starts the part, with at most two words between (`The security check that runs at
@@ -75,7 +81,7 @@
 BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
 def benefitverb: "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came";
 def benefitcond: "when|if|unless|because|while|whereas|although|though";
-def benefitparts: gsub("\u0001"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
+def benefitparts: gsub("[\u0001-\u0003]"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
     | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
         if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\b(caused|followed|led)\\s+by\\b|(?!\\b(\(benefitverb))\\b|n[^[:alnum:][:space:]]t\\b).)*(\\b(that|which|who|whom|whose|where)\\b.*)?$"; "i"))
         then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);
@@ -90,12 +96,17 @@ def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
     or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
     or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
 def benefitkind: sub("^\\s+"; "") | if startswith(",") then "comma" elif test("^and\\b"; "i") then "and" elif test("^or\\b"; "i") then "or" elif test("^(unless|because|while|whereas|although|though)\\b"; "i") then "reason" else "other" end;
-def benefitinside: (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(benefitverb))\\s+(not|never)\\s*$"; "i") | not))
-    or test("\\b(that|which|who|whom|whose|where)\\b((?!(\(benefitdeny))).)*$"; "i");
+def benefitquoted: gsub("(?<c>(?<!`)(?<t>`+)(?!`).*?(?<!`)\\k<t>(?!`))"; if (.c | contains("\u0002")) then "\u0003" else "" end)
+    | gsub("[\\(\\[][\"\u0027\u201c\u201d\u2018\u2019][\\)\\]]"; "") | gsub("(?<=[[:alnum:]])[\u0027\u2019](?=[[:alnum:]])"; "")
+    | reduce ("\u201c[^\u201c\u201d]*\u201d", "\"[^\"]*\"", "\u2018[^\u2018\u2019]*\u2019", "\u0027[^\u0027]*\u0027") as $q (.;
+        gsub("(?<c>\($q))"; if (.c | contains("\u0002")) then "\u0003" else "" end))
+    | contains("\u0003") or test("[`\"\u0027\u201c\u201d\u2018\u2019]");
+def benefitinside($r; $s): (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(benefitverb))\\s+(not|never)\\s*$"; "i") | not))
+    or ((($r | test("^\\s*because\\b"; "i") | not) or ($s | benefitquoted)) and test("\\b(that|which|who|whom|whose|where)\\b((?!(\(benefitdeny))).)*$"; "i"));
 def benefitnamed: [.[] | {t: ., k: benefitkind}] as $p
     | reduce range($p | length) as $i ({carry: false, named: false};
         (.carry and $p[$i].k != "and"
-          and ($p[$i].k != "reason" or ($p[$i - 1].t | benefitinside))
+          and ($p[$i].k != "reason" or ($p[$i - 1].t | benefitinside($p[$i].t; ($p[:$i] | map(.t) | join("")) + "\u0002" + ($p[$i:] | map(.t) | join("")))))
           and ($p[$i].k != "comma" or ([$p[$i + 1:][] | .k | select(. != "comma")] | .[0]) == "or")) as $c
         | .named = (.named or (($c | not) and ($p[$i].t | test(benefitrisk; "i") and (benefitdenies | not))))
         | .carry = ($c or ($p[$i].t | benefitcarries)))
