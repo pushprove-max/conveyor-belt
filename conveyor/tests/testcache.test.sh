@@ -464,10 +464,11 @@ t_testcacheaddfolder() {
 }
 
 # Card c7 changes the case t_one of its own test file o.test.sh and the file src.txt, to which the test map gives
-# o.test.sh and seven files m0 to m6.test.sh. The list is o.test.sh's t_one and five of the seven (CARDLINKED), and its
-# note says so and that two did not run (listcmd()). Bug it catches: a card with a test file of its own ran none of
-# the tests the map gives its other files, so a card that added redflaky.test.sh and changed bugproof.sh ran none of
-# the 25 main-red cases the coverage map gives the functions it changed (#1827).
+# o.test.sh and seven files m0 to m6.test.sh. The list is o.test.sh's t_one, five of the seven (CARDLINKED) and
+# m6.test.sh, whose last pass read src.txt (readersin()), and its note says six ran and one did not (listcmd()). Bugs
+# it catches: a card with a test file of its own ran none of the tests the map gives its other files, so a card that
+# added redflaky.test.sh and changed bugproof.sh ran none of the 25 main-red cases the coverage map gives the
+# functions it changed (#1827); and the note counted m6.test.sh as left out by the cap, though it ran.
 t_testcacheownmap() {
   setup '[]'
   local i ms=()
@@ -475,12 +476,12 @@ t_testcacheownmap() {
   for i in 0 1 2 3 4 5 6; do echo x > "$R/m$i.test.sh"; ms+=("m$i.test.sh"); done; cachelistsetup o.test.sh src.txt "${ms[@]}"
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$T/$CASE/cards/c7/o.test.sh" && echo two >> "$T/$CASE/cards/c7/src.txt" \
     && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
-  LASTPASS='' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh '"${ms[*]}"'; }
+  LASTPASS=$'m6.test.sh\tsrc.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh '"${ms[*]}"'; }
     listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got"'
-  [ "$(cat "$T/$CASE/got" 2>&1)" = $'o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh|o.test.sh\tone' ] \
-    || fail "the list of a change to o.test.sh's t_one and src.txt is not t_one and five of the seven files the map gives src.txt (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
-  jq -e '.left == 2 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (2 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first)"' \
-    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say five map files ran and two did not: $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = $'o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh m6.test.sh|o.test.sh\tone' ] \
+    || fail "the list of a change to o.test.sh's t_one and src.txt (m6.test.sh's last pass read src.txt) is not t_one, five of the seven files the map gives src.txt and m6.test.sh (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+  jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 6 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first)"' \
+    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say six map files ran and one did not: $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
 }
 
 
@@ -488,7 +489,8 @@ t_testcacheownmap() {
 # its list is t_one and t/x.test.sh whole (changelinks()). The test t/sub/b.test.sh matches no key, and this
 # repository's own links bring testcountrunner.test.sh for a case file (linksto()). Bug it catches (#1827 review): a
 # card that added a case file whose function name another case file defines did not run testcountrunner.test.sh,
-# whose t_casefnclash is the one check of such a name, and the duplicate landed.
+# whose t_casefnclash is the one check of such a name, and the duplicate landed; and a change to only one other case
+# of testcountrunner.test.sh itself ran that case alone, not t_casefnclash (the link left out as a link to itself).
 t_testcachelinkglob() {
   setup '[]'
   local w=$T/$CASE/cards/c7
@@ -496,12 +498,15 @@ t_testcachelinkglob() {
   linkset '{"t/*.test.sh": ["t/x.test.sh"]}'; cachelistsetup t/a.test.sh t/x.test.sh t/sub/b.test.sh
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$w/t/a.test.sh" && git -C "$w" add -A || fail "the card's change could not be staged"
   LASTPASS='' cachelistrun 'listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got" \
-    && echo t/sub/b.test.sh | linksto "$wt" > "$T/$CASE/sub" && echo conveyor/tests/zz.test.sh | linksto "$SRC/.." > "$T/$CASE/own"'
+    && echo t/sub/b.test.sh | linksto "$wt" > "$T/$CASE/sub" && echo conveyor/tests/zz.test.sh | linksto "$SRC/.." > "$T/$CASE/own" \
+    && echo conveyor/tests/testcountrunner.test.sh | linksto "$SRC/.." > "$T/$CASE/self"'
   [ "$(cat "$T/$CASE/got" 2>&1)" = $'t/a.test.sh t/x.test.sh|t/a.test.sh\tone' ] \
     || fail "a change to t_one of t/a.test.sh did not run t_one and t/x.test.sh, which t/*.test.sh links, whole (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   [ ! -s "$T/$CASE/sub" ] || fail "t/sub/b.test.sh, in a folder below t/, matched t/*.test.sh: $(cat "$T/$CASE/sub")"
   [ "$(cat "$T/$CASE/own" 2>&1)" = conveyor/tests/testcountrunner.test.sh ] \
     || fail "this repository's links do not bring testcountrunner.test.sh for a change to a case file: '$(cat "$T/$CASE/own" 2>&1)'"
+  [ "$(cat "$T/$CASE/self" 2>&1)" = conveyor/tests/testcountrunner.test.sh ] \
+    || fail "this repository's links do not bring testcountrunner.test.sh, whole, for a change to testcountrunner.test.sh: '$(cat "$T/$CASE/self" 2>&1)'"
 }
 
 # Issue 1829: .conveyor/test-links.json links d.md to j.test.sh, k.test.sh and l1.test.sh to l6.test.sh (a landing that

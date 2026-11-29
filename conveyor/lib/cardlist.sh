@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by testlist.sh alsoin()
-  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSON=0 ALSOCASES='' READSHARED=''
+  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSON=0 ALSOCASES='' READSHARED=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -109,7 +109,7 @@ listown() { # <worktree>
     fs=(); [[ $s != *$'\n'* ]] || mapfile -t fs < <(printf '%s\n' "${s#*$'\n'}" | grep -vxF -f <(printf '%s\n' "${own[@]}"; NOCASEOFF='' changelinks "$1"))
     runnersout
     if [ ${#fs[@]} != 0 ]; then
-      selfirst "$1" "$CARDLINKED"; nocaseout fs; mall=${#fs[@]}
+      selfirst "$1" "$CARDLINKED"; nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
       mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT
     fi
     fs=("${own[@]}" "${ms[@]}"); CAPLEFT=0; CAPNOTE=''
@@ -118,7 +118,7 @@ listown() { # <worktree>
     # (testlist.sh changelinks()): they call its helpers (#1000), or a change that needed this file changed broke them
     # before (a Foreman title case and the start's size cases; bug: a link from foreman.sh itself was never read). One
     # already on the list with only its changed cases runs whole too, as a case it did not change can call them; a link
-    # of a file to itself is no reason.
+    # of a file to itself is no reason, but one by a key with a * is (linksto(): testcountrunner.test.sh).
     mapfile -t lk < <(changelinks "$1")
     for f in "${lk[@]}"; do
       [ -n "$f" ] && [ -f "$1/$f" ] || continue
@@ -127,8 +127,14 @@ listown() { # <worktree>
       else fs+=("$f"); fi
     done
     readersin "$1" # each file whose last pass read a file the change touches, whole (testlist.sh, #1619), before the note's counts
+    # A map file the cap left out (ma, less ms) that readersin() adds runs: MAPOWN counts it (mran), MAPLEFT does not
+    # (bug: the note said it did not run), and OWNWHOLE counts no map file (bug: it counted each as a file of the card's own).
+    mran=${#ms[@]}
+    for f in "${READADD[@]}"; do
+      if grep -qxF -- "$f" <<<"$(printf '%s\n' "${ma[@]}")"; then mran=$((mran + 1)); mleft=$((mleft - 1)); fi
+    done
     if [ ${#lk[@]} != 0 ] || [ ${#READADD[@]} != 0 ] || [ -n "$READWHOLE" ]; then
-      runnersout; nf=$(cut -f1 <<<"$TEST_CASES" | grep . | sort -u | grep -c .) || :; nw=$((${#fs[@]} - nf))
+      runnersout; nf=$(cut -f1 <<<"$TEST_CASES" | grep . | sort -u | grep -c .) || :; nw=$((${#fs[@]} - nf - mran))
     fi
     if [ $nf != 0 ]; then
       c=$(grep -c . <<<"$TEST_CASES"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
@@ -136,7 +142,7 @@ listown() { # <worktree>
       [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
     fi
     if [ ${#ms[@]} != 0 ]; then
-      c=${MAPOWN/'<k>'/${#ms[@]}}; c=${c/'<s>'/$([ ${#ms[@]} = 1 ] || echo s)}
+      c=${MAPOWN/'<k>'/$mran}; c=${c/'<s>'/$([ "$mran" = 1 ] || echo s)}
       # shellcheck disable=SC2153 # MAPLEFT is lib/prompts.sh's text, not a misspelling of CAPLEFT
       [ "$mleft" = 0 ] || { f=${MAPLEFT/'<left>'/$mleft}; f=${f/'<all>'/$mall}; c+=${f/'<max>'/$mmax}; }
       if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi

@@ -613,12 +613,14 @@ linkslive() { # <worktree>
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
 # there, one a line, A to Z; a link of a file to itself is left out. A key with a * links each file it matches, the *
 # standing for any characters but / (conveyor/tests/*.test.sh: each engine case file brings testcountrunner.test.sh,
-# whose t_casefnclash is the one check of a function name that two case files define; the owner, 2026-11-27).
+# whose t_casefnclash is the one check of a function name that two case files define; the owner, 2026-11-27), and
+# to a file it links too: bug, a change to only one other case of testcountrunner.test.sh ran that case alone, not
+# t_casefnclash, so a function name the change added that another case file defines was not checked.
 # With all, each link the file holds; else only the links linkslive() keeps.
 linksto() { # <worktree> [all]
   jq -Rr --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') '. as $k | $m[0] | objects | to_entries[]
     | .key as $p | select($p == $k or (($p | contains("*")) and ($k | test("^" + ($p | gsub("(?<c>[.+?^${}()|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*")) + "$"))))
-    | .value | arrays[] | strings | select(. != $k)' 2>/dev/null \
+    | .value | arrays[] | strings | select(. != $k or $p != $k)' 2>/dev/null \
     | sort -u | while IFS= read -r f; do [ -z "$f" ] || [ ! -f "$1/$f" ] || printf '%s\n' "$f"; done
 }
 # The test files .conveyor/test-links.json links to each file the staged change in <worktree> touches, a test file or
