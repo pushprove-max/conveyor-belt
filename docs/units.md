@@ -301,8 +301,11 @@ To install it, run `conveyor.sh setup desktop` in your project's checkout. It wr
 `conveyor-units.mcpb` in the `desktop` folder of the state folder. On macOS, it opens the file, and Claude Desktop
 asks you to install it. On other systems, it prints the path of the file: open that file in Claude Desktop on the
 same computer. The file needs Python 3.11 or newer, and the command stops when it cannot find it. The file has one
-setting, the project checkout. Setup sets it to your project's main checkout. Run the command again after you update
-the plugin.
+setting, the project checkout. Setup sets it to your project's main checkout. The file keeps the
+`XDG_DATA_HOME` and `XDG_CONFIG_HOME` of the shell where you run the command, so Claude Desktop finds the engine and
+the host file when you start it from the Dock. It also keeps the shell's `PATH`. On macOS, the command first adds the
+Homebrew folders of the GNU tools to that `PATH` when they are not on it. Run the command again after you update the plugin or change one of
+these variables.
 
 The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
 not need this file.

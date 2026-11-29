@@ -362,8 +362,9 @@ heldstart() {
 # `conveyor.sh setup desktop`: /units for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
 # folder's desktop/: a zip of manifest.json (written here), the plugin's desktop/units-mcp/server.py and view.html, and
 # its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit.
-# The manifest runs server.py with the python3 found here (3.11 or newer, as server.py needs) and this PATH, as Desktop
-# starts it with neither, and with its one user config value, the checkout, set to this project's main checkout, where
+# The manifest runs server.py with the python3 found here (3.11 or newer, as server.py needs), this PATH and the
+# XDG_DATA_HOME and XDG_CONFIG_HOME set here (the engine's folder, read by fetch_path() in server.py, and the host file,
+# read by hooks/units-fetch.sh), as a Desktop started from the Dock has none of them, and with its one user config value, the checkout, set to this project's main checkout, where
 # the server runs the fetch. On macOS it opens the bundle, so Claude Desktop asks to install it; elsewhere it prints
 # the path.
 desktopbundle() {
@@ -375,11 +376,12 @@ desktopbundle() {
     || { echo "conveyor: the Desktop bundle needs python3 3.11 or newer on PATH: the bundle is not built" >&2; return 1; }
   v=$(jq -er '.version | strings' "$HERE/../.claude-plugin/plugin.json") || { echo "conveyor: the plugin's version cannot be read: the Desktop bundle is not built" >&2; return 1; }
   mkdir -p "$d" && t=$(mktemp -d "$d/build.XXXXXX") || return 1
-  jq -n --arg v "$v" --arg py "$py" --arg path "$PATH" --arg main "$MAIN" '{manifest_version: "0.3", name: "conveyor-units",
+  jq -n --arg v "$v" --arg py "$py" --arg path "$PATH" --arg xd "${XDG_DATA_HOME-}" --arg xc "${XDG_CONFIG_HOME-}" --arg main "$MAIN" '{manifest_version: "0.3", name: "conveyor-units",
     display_name: "Conveyor /units", version: $v, description: "Conveyor'"'"'s board in the Chat tab: what needs you, the belt, the queue and today'"'"'s dollars. It only reads.",
     author: {name: "Conveyor"}, license: "Apache-2.0",
     server: {type: "python", entry_point: "server.py",
-      mcp_config: {command: $py, args: ["${__dirname}/server.py", "${user_config.checkout}"], env: {PATH: $path}}},
+      mcp_config: {command: $py, args: ["${__dirname}/server.py", "${user_config.checkout}"],
+        env: ({PATH: $path} + ({XDG_DATA_HOME: $xd, XDG_CONFIG_HOME: $xc} | with_entries(select(.value != ""))))}},
     user_config: {checkout: {type: "directory", title: "Project checkout",
       description: "The main checkout of a project that Conveyor runs, where /units reads the board.", required: true, default: $main}},
     compatibility: {platforms: ["darwin", "win32", "linux"], runtimes: {python: ">=3.11"}}}' > "$t/manifest.json" \
