@@ -936,7 +936,21 @@ fresh_control
 [ "$(ctl "$(act merge-pr)")" = 200 ] && [ "$(calls)" = "CONVEYOR_MAIN=$HM pr merge" ] || fail "merge_pr_reaches_conveyor: $(cat "$M/ctl.out") ran '$(calls)'"
 fresh_control
 [ "$(ctl "$(act merge-pr 7)")" = 400 ] && [ -z "$(calls)" ] || fail "merge_pr_takes_no_argument: answered '$(cat "$M/ctl.out")', ran '$(calls)'"
-pass=$((pass + 8))
+# A Merge GitHub took answers 200 with when it was in (X-Answered-At): the Board takes the pull request off at once
+# and holds it off until a snapshot begun after that time (#1932). Bug: no time, so a snapshot read before the merge
+# brought the pull request and its Merge back.
+fresh_control; t0=$(date +%s); host_guard
+mh=$(command curl -s --cacert "$CERT" -b "$A/ct" -D - -o /dev/null -X POST -H "Origin: $U" -H "Content-Type: application/json" \
+  --data-binary "$(act merge-pr)" "$U/control" | tr -d '\r')
+answered=$(awk -F': ' 'tolower($1) == "x-answered-at" { print $2 }' <<<"$mh")
+[[ $mh == 'HTTP/1.1 200'* && $answered =~ ^[0-9]+$ ]] && [ "$answered" -ge "$t0" ] \
+  || fail "merge_pr_answer_says_when: POST /control $(act merge-pr) answered '${mh%%$'\n'*}' with X-Answered-At '$answered', not a time at or after $t0"
+# A Merge GitHub refused is no 200, so the Board keeps the pull request and its Merge to try again (#1932).
+fresh_control; echo "Pull request is not mergeable" > "$F/conveyor-refuse"
+code=$(ctl "$(act merge-pr)")
+[ "$code" = 409 ] && grep -q 'not mergeable' "$M/ctl.out" \
+  || fail "merge_pr_refused_is_no_200: POST /control $(act merge-pr) with the host refusing answered $code '$(cat "$M/ctl.out")'"
+pass=$((pass + 10))
 # The Release panel's Release (the version typed) and Stop reach `conveyor.sh release-run` on the record. Bug: a press
 # reaches no command, or a version the engine does not take (or a word the shell reads) reaches the host. Run suite's
 # `prep <version>` (release-prep alone) reaches it as two words. The suite's mode the owner chose (#791) reaches it after the version, then `--machine local`

@@ -76,7 +76,8 @@
     dep: null, depText: '', depSaid: new Map(),
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
-    partsOpen: new Set() };  // the parents whose row of parts is open
+    partsOpen: new Set(),  // the parents whose row of parts is open
+    merged: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null, since: this clock's}), off the page (mergeCtl)
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer shows at most this long while no snapshot has its mode
 
@@ -717,6 +718,14 @@
     d = view;
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
+    // A merged pull request stays off until a snapshot begun at or after the merge's answer (with no time, the next)
+    // no longer lists it, or, after CTL_HOLD_MS, until any snapshot: the collector can date a snapshot after the merge
+    // that still read it open (#1932).
+    const m = S.merged, lp = view.landingPr;
+    if (m && m.repo === view.repo) {
+      const gone = !(lp && typeof lp === 'object' && lp.number === m.number);
+      if ((gone && (m.at === null || (read !== null && read >= m.at))) || Date.now() - m.since >= CTL_HOLD_MS) S.merged = null;
+    }
     if (S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor) { S.turned = true; draw(undefined, true); return; }
     // An answer shows until a snapshot begun at or after it has its mode, or, after CTL_HOLD_MS, until one begun at or
     // after it (a change made elsewhere). The page's read time is when this machine's collector began, which the live
@@ -762,10 +771,11 @@
     // A part equal to the one drawn last, in a snapshot begun at another time (app.js draws no part twice), is weighed
     // like any other when an answer is still shown or a snapshot was turned away: cap 4 answered, a cap-3
     // snapshot begun before it, then a fresh one equal to that after cap was set back to 3 elsewhere shows 3, and the
-    // next raise sends 4. The same snapshot read again changes nothing.
+    // next raise sends 4. The same snapshot read again changes nothing. So is one while a merged pull request is held
+    // off (S.merged): one begun after the hold still listing it brings it back.
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
-      if ((S.ctl || S.turned) && read !== S.read) render(id)(el, d, ctx);
+      if ((S.ctl || S.turned || S.merged) && read !== S.read) render(id)(el, d, ctx);
     },
     // Each second, whether or not a new snapshot came: a running check run's elapsed time and its running lanes'
     // times count on (a snapshot equal to the last one is not drawn again).

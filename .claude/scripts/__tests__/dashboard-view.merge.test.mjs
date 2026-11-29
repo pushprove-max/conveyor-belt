@@ -3,7 +3,7 @@
 // tab's Merge of the open pull request of Land as pr (health's landingPr, #248). Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, ruled, pushP } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, ruled, pushP, T0 } from './dashboard-view.helpers.mjs';
 
 // The Rules part with the record's prMerge as given (none: a record from an engine before the rule) and the pack's;
 // the Board part with the open pull request as given.
@@ -51,6 +51,72 @@ test('Control: Merge shows the open pull request with its cards and link, and me
   assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [{ action: 'merge-pr', args: [], repo: 'sample' }]);
   next(w, data());
   assert.equal(part(w), null, 'no pull request open: no Merge');
+});
+
+// The host's answer to Merge: GitHub took it (200), had at `at` (X-Answered-At, whole seconds; null: no time).
+const merged = (at = T0) => ({ ok: true, status: 200, text: () => Promise.resolve('merged pull request #12'),
+  headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' && at !== null ? String(Math.ceil(at / 1000)) : null) } });
+const merge = async (w) => { await sent(w, () => act(pushP(w), 'merge-pr').click()); return sent(w, () => act(pushP(w), 'merge-pr').click()); };
+
+// Bug this guards (#1932): after a Merge GitHub took, the pull request and its Merge button stayed until the next
+// collect, and the owner clicked Merge again and again; a snapshot dated after the merge that still read it open
+// (begun before it) brought it back.
+test('Control: a merged pull request leaves at the answer, and a snapshot that still lists it does not bring it back', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, data({ pr: PR }));
+  w.reply = merged();
+  assert.deepEqual(await merge(w), [{ action: 'merge-pr', args: [], repo: 'sample' }]);
+  assert.equal(part(w), null, 'after the answer, with no new snapshot: no #12 and no Merge');
+  next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 - 5000).toISOString() });
+  assert.equal(part(w), null, 'a snapshot begun before the answer still lists #12: it stays off');
+  next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 + 5000).toISOString() });
+  assert.equal(part(w), null, 'a snapshot dated after the answer that still lists #12: it stays off');
+  assert.equal(act(pushP(w), 'merge-pr'), null, 'no Merge to click a second time');
+  next(w, { ...data({ pr: { ...PR, number: 13 } }), updatedAt: new Date(T0 + 10000).toISOString() });
+  assert.match(part(w).textContent, /#13/, 'the next pull request shows with its Merge');
+  next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 + 15000).toISOString() });
+  assert.match(part(w).textContent, /#12/, 'once a later snapshot had #12 gone, one that lists it again is believed');
+  assert.equal(w.posts.length, 0, 'no second merge-pr was sent');
+});
+
+// Bug this guards (#1932): with no time on the answer, or after the hold, a pull request that is still open (the
+// merge did not happen after all) stayed off the page for good.
+test('Control: with no answer time, the merged pull request comes back after the hold if snapshots still list it', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, data({ pr: PR }));
+  w.reply = merged(null);
+  await merge(w);
+  next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 + 5000).toISOString() });
+  assert.equal(part(w), null, 'within the hold, a snapshot that lists #12 does not bring it back');
+  w.clock += 180000;
+  next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 + 180000).toISOString() });
+  assert.match(part(w).textContent, /#12/, 'after the hold the snapshot\'s word stands');
+});
+
+// Bug this guards (#1932 D2): a second click while the merge was out sent a second merge-pr.
+test('Control: a click on Merge while the merge is out sends nothing', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, data({ pr: PR }));
+  let answer;
+  w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }), headers: { get: () => String(Math.ceil(T0 / 1000)) } };
+  await sent(w, () => act(pushP(w), 'merge-pr').click());
+  assert.equal((await sent(w, () => act(pushP(w), 'merge-pr').click())).length, 1, 'the second click sends the merge');
+  const b = act(pushP(w), 'merge-pr');
+  assert.equal(b.disabled, true, 'Merge is off while the merge is out');
+  b.disabled = false;
+  assert.deepEqual(await sent(w, () => { b.click(); b.click(); }), [], 'clicks while it is out send nothing');
+  answer('merged pull request #12');
+  await settle(); await settle();
+  assert.equal(part(w), null, 'once answered, the pull request is gone');
+});
+
+// Bug this guards (#1932): a Merge GitHub refused took the pull request off the page, so the owner could not try again.
+test('Control: a refused Merge keeps the pull request and its button', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, data({ pr: PR }));
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('Pull request is not mergeable') };
+  await merge(w);
+  assert.equal(act(pushP(w), 'merge-pr').disabled, false, 'Merge stays, to try again');
 });
 
 // Bug this guards (D4): a merge GitHub refused left the owner with no reason why the pull request is still open.

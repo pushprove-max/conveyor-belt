@@ -946,7 +946,9 @@ the state folder ([Push](cards.md#push)).
 
 **Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge PR says. Beside it are the
 pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
-merges the pull request at once, with a merge commit. When GitHub refuses the merge (a failed check, a conflict), the
+merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
+it, the pull request and its button go from Push and tests at once, and a snapshot read before the merge does not
+bring them back. When GitHub refuses the merge (a failed check, a conflict), the
 pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
 
 ## Release
