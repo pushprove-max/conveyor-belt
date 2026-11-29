@@ -273,8 +273,9 @@ again. This check also covers `foreman.sh ask <project> card` and `foreman.sh as
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
-fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string or
-a body file. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
+fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
+a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
+`--json`, `--post-data`). It reads each such post as its own issue. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
 files only that one. It cannot read a body that another command pipes in, so it refuses that issue. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,

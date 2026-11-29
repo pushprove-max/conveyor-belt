@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# The Foreman's filing hook (foreman.sh filing) reads a curl or wget post to an issues list (filing-cause-rest.sh
+# rest_data, issue_files and filing_part of filing-cause.sh) as GitHub does: the one body written in the command, its
+# JSON `body` decoded, is what the benefit and Done-when checks read.
+# Bug caught: a curl `-d` JSON post to an issues list with no benefit line was only held, not refused, as issue_files
+# read only gh api's field options and only a bare `repos/...` path, not a URL.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+# case_ <name>: a project alpha (its main checkout M) and a host file naming it, with no ssh host.
+case_() {
+  T=$B/$1 M=$B/$1/alpha CASE=$1
+  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
+    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+}
+# hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M. The record
+# asks (control) go to the tests' seam, which answers that new issues start in the queue.
+hook() {
+  (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' \
+    | CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing 2>&1)
+}
+U=https://api.github.com/repos/example/alpha/issues
+# GOOD: a post whose JSON body has a benefit line and a `\n`-written Done-when section.
+GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\n\\n## Done when\\n- The row shows.\"}'"
+
+# Each body option is its own command, so each one is shown read. Bug caught (E1): a `-G` or `--get` in a quoted
+# title was read as the option, so the post was held. Bug caught (E2): a query after `/issues` hid the issues list.
+# Bug caught (E3): a `Benefit:` in the title, two bodies (curl joins them with `&`: no JSON) and a body that is no JSON
+# passed, as the command text was read, not the JSON `body`. Bug caught (E5): a quoted option (`'-d'`, `"--json"`) was
+# not read, so the post was held. Bug caught (E6): a post with no benefit line after a good one, or after a post to one
+# issue that has one, passed, as the command was read as one request and its first curl was read.
+t_refused() {
+  local c out
+  case_ refused
+  for c in "curl --netrc -X POST $U -H 'Content-Type: application/json' -d '{\"title\":\"example\"}'" \
+    "curl $U --json '{\"title\":\"example\"}'" "curl $U --data '{\"title\":\"example\"}'" \
+    "curl $U --data-raw '{\"title\":\"example\"}'" "curl $U --data-binary '{\"title\":\"example\"}'" \
+    "curl $U --data-ascii '{\"title\":\"example\"}'" "curl $U -d'{\"title\":\"example\"}'" \
+    'wget --post-data=title=example https://ghe.example.com/api/v3/repos/example/alpha/issues' \
+    "curl $U -d '{\"title\":\"Explain the -G flag\"}'" "curl $U -d '{\"title\":\"Explain --get\"}'" \
+    "curl '$U?per_page=30' -d '{\"title\":\"example\"}'" \
+    "curl $U -d '{\"title\":\"Benefit: a row\",\"body\":\"No line.\"}'" \
+    "curl $U -d '{\"title\":\"x\"}' -d '{\"body\":\"Benefit: a row\"}'" "curl $U -d 'Benefit: a row'" \
+    "curl $U -d '{\"title\":\"x\",\"body\":7}'" "curl $U '-d' '{\"title\":\"example\"}'" \
+    "curl $U \"--json\" '{\"title\":\"example\"}'" "$GOOD && curl $U -d '{\"title\":\"example\"}'" \
+    "curl $U/7 -d '{\"body\":\"Benefit: a row\"}'; curl $U -d '{\"title\":\"example\"}'"; do
+    out=$(hook "$c")
+    jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
+      || fail "a curl or wget post with no benefit line was not refused for it; command: $c; output: $out"
+  done
+}
+
+# Bug caught (E3): the Done-when check did not read a `-d` body, so a post whose JSON body has a benefit line and a
+# `\n`-written Done-when section was refused. Bug caught (E6): two good posts joined with `&&` were read as one request
+# with two bodies and refused; a list read with curl's `-fsS` before a good post was read as a gh api field post.
+t_passes() {
+  local c out
+  case_ passes
+  for c in "$GOOD" "$GOOD && $GOOD" "curl -fsS '$U?state=open' | jq length; $GOOD" \
+    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD"; do
+    out=$(hook "$c"); [ -z "$out" ] || fail "a curl post with a benefit line and a Done-when section was refused; command: $c; output: $out"
+  done
+}
+
+# A body that cannot be read (from a file or stdin, empty or missing), a `-G` read and a post to one issue are held or
+# let pass, never refused: they may only read issues, and refusing them would block those reads.
+t_held() {
+  local c out
+  case_ held
+  for c in "curl $U -d @reports/create.json" "curl $U -d -" "curl $U -d ''" "curl $U -d" \
+    "curl -G $U -d state=open" "curl $U --get -d state=open" "curl $U/7 -d '{\"state\":\"closed\"}'"; do
+    out=$(hook "$c"); [ -z "$out" ] || fail "a curl post whose body cannot be read, or a read, was refused; command: $c; output: $out"
+  done
+}
+
+cases=(refused passes held)
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [filing-cause-rest]"

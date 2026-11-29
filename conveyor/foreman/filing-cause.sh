@@ -319,8 +319,9 @@ filing_read() {
   done
 }
 # filing_parts <command>: the command cut into one part for each issue it files, each part ended by a NUL byte. A part
-# starts at a `gh issue create` (or `new`, with gh's flags before and after `issue`) or an `ask <project> testissue` that
-# starts a word outside a quote, a comment and a here-document body; the text before the second goes with the first.
+# starts at a `gh issue create` (or `new`, with gh's flags before and after `issue`), an `ask <project> testissue` or a
+# curl or wget command that names an issues list (each post is its own issue) that starts a word outside a quote, a
+# comment and a here-document body; the text before the second goes with the first.
 # Each issue's sections and labels are read in its own part, so a `## Cause` or a `## Design` in one issue lets no
 # other issue pass. The places are found in the command with its comments made spaces, its bodies made spaces
 # (heredocs 2) and its quoted text made x (unquoted), all of which keep its length in bytes (LC_ALL=C, as in heredocs).
@@ -346,6 +347,7 @@ filing_parts() {
         t = t c; p[++n] = st; st = 0 }
       v = "([ \t]+-[^ \t\n]+([ \t]+[^- \t\n;&|][^ \t\n;&|]*)?)*"
       f = "(gh(-write)?" v "[ \t]+issue" v "[ \t]+(create|new)|(ask[ \t]+[^ \t\n;&|]+|[^ \t\n;&|]*conveyor[.]sh)[ \t]+testissue)([ \t\n;&|)]|$)"
+      f = f "|([^ \t\n;&|]*/)?(curl|wget)[ \t][^;&|\n)]*repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"
       for (o = 0; match(substr(t, o + 1), f); o = i) {
         i = o + RSTART
         if ((i == 1 || substr(t, i - 1, 1) ~ /[ \t\n;&|(`]/) && k++) print p[i] - 1 } }')
@@ -714,6 +716,8 @@ filing_part() {
   fi
   hc=${hc//$'\002'/\\n}
   [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc") dw+=$'\n'$fc
+  # A curl or wget post of a body written in jc gives GitHub its JSON `body` only: the checks read it (rest_body).
+  if rest_data "$jc" && rest_post; then dw=$(rest_body) && hc=$(unfenced 0 "" "$dw"); fi
   FT_TEXT=$hc FT_TI=$ti FT_O=$o FT_DW=$dw
 }
 # has_heading <title>: 0 when FT_TEXT has a `## <title>` heading: the line whole, exactly two hashes, at a line start (up
@@ -761,8 +765,8 @@ no_benefit() { filing_each issue_no_benefit; }
 # issue_no_benefit: 0 when the part read into FT_O and FT_TI files an issue in a form that can be read (issue_files) and
 # FT_TEXT has no line that starts (after spaces, the quote that opens the body, or the `body=` of a field) with
 # `Benefit:` or `Guards:` and some text: a quote is no text, as it closes the body (`--body 'Benefit:'`). Other
-# commands taken for filing (curl, a GraphQL mutation, a subcommand made by an expansion with no body) are held, not
-# refused: they may only read issues, and their body cannot be read.
+# commands taken for filing (a curl with no body written in it, a GraphQL mutation, a subcommand made by an expansion
+# with no body) are held, not refused: they may only read issues, and their body cannot be read.
 issue_no_benefit() {
   local b=$'(^|\n|["\']|body=)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]"\']'
   issue_files && ! [[ $FT_TEXT =~ $b ]]
@@ -771,15 +775,18 @@ issue_no_benefit() {
 # `issue new` (flags with their values may come before and after `issue`), or FT_TI is 1 (a `testissue`), or it carries
 # an issue body: `--body`, `--body-file`, `-b`, `-F <file>` (a `-F` value with no `=`), or a `body=` field (`gh api`'s
 # `-f`, `-F`, `--field`, `--raw-field`), so `gh issue "$sub" --body x` is read too; or it posts fields to an issues
-# list (`gh api repos/<owner>/<repo>/issues -f title=x`), which makes an issue with no body.
+# list (`gh api repos/<owner>/<repo>/issues -f title=x`), which makes an issue with no body, or a curl or wget command
+# posts a body written in it to one (rest_post of filing-cause-rest.sh, which says how such a command is read).
 issue_files() {
   local t=${FT_O//$'\\\n'/} v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?)*'
   local s='(^|[[:space:];&|(`])' e='([[:space:];&|)`]|$)' fl='(-f|-F|--field|--raw-field)([[:space:]]+|=)?'
-  local bo='(--body(-file)?|-b)([[:space:]=]|$)' bf='-F[[:space:]]*[^-[:space:]=][^[:space:]=]*' il='/?repos/[^/[:space:]]+/[^/[:space:]]+/issues'
+  local bo='(--body(-file)?|-b)([[:space:]=]|$)' bf='-F[[:space:]]*[^-[:space:]=][^[:space:]=]*' o=$t
+  local il='(https?://[^/[:space:]]+(/api/v3)?)?/?repos/[^/[:space:]]+/[^/[:space:]]+/issues([^/[:alnum:]_.-]|$)'
   t=${t//[\"\']/}
   [ "$FT_TI" = 1 ] || [[ $t =~ ${s}gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+(create|new)${e} ]] \
     || [[ $t =~ ${s}${bo} ]] || [[ $t =~ ${s}${bf}${e} ]] || [[ $t =~ ${s}${fl}body= ]] \
-    || { [[ $t =~ ${s}${il}${e} ]] && [[ $t =~ ${s}${fl}[^[:space:]] ]]; }
+    || { [[ $t =~ ${s}${il} ]] && rest_data "$(filing_cmd "$o")" \
+      && if [ "$RD_C" = 1 ]; then rest_post; else [[ $t =~ ${s}${fl}[^[:space:]] ]]; fi; }
 }
 # benefit_refusal: the refusal text of no_benefit: NO_BENEFIT, or, when the body file the command names cannot be read,
 # a text that names its path (FT_UNREAD).
@@ -788,5 +795,6 @@ benefit_refusal() {
     printf 'Not run: the body file %s cannot be read, so its "Benefit:" line could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_BENEFIT"; fi
 }
-# no_donewhen, its dw_bodies and donewhen_refusal: filing-donewhen.sh.
+# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, dw_bodies, donewhen_refusal: filing-donewhen.sh.
+. "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
