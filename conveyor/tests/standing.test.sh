@@ -95,8 +95,9 @@ t_standingretry() {
 # A card's worktree beside main, its change to the pipeline file a.txt staged, and its NO-GO review with three findings
 # on a.txt: one names only a.txt, one names lib/b.sh too (another pipeline file, not in the change), and one names only
 # a.txt but holds "security", a word of the default auto.reserved. followups()
-# files them, as a landing card does; the pack's kinds are <auto.standing json>.
-stfu() { # <auto.standing json>
+# files them, as a landing card does; the pack's kinds are <auto.standing json>. The held findings share one
+# follow-up, the others another (#1893): it prints <the follow-ups json>.
+stfu() { # <auto.standing json> <the follow-ups json>
   local w=$T/$CASE/wt
   setup "[$(issue 7 2026-01-01 P1)]"; tune --argjson k "$1" '.pipelineFiles = ["a.txt", "lib/"] | .auto.standing = $k'
   export CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
@@ -105,20 +106,21 @@ stfu() { # <auto.standing json>
     'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$w.review"
   out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && followups c1-7 "$(issue 7 2026-01-01 P1)" "$w.review" ) \
-    && [ "$out" = '[100101,100102,100103]' ] || fail "the three follow-ups were not filed: $out"
+    && [ "$out" = "$2" ] || fail "the follow-ups $2 were not filed: $out"
 }
 # Bugs: with review-followup on, a follow-up that only corrects its parent card's change waits held for the owner's
 # yes, or is not held but not logged; one that names another file of the pipeline, or holds a word of auto.reserved,
 # is not held.
 t_standingfu() {
-  stfu '["review-followup"]'
-  [ "$(jq -c .held "$ST/control.json")" = '[100102,100103]' ] || fail "held with the kind on: $(jq -c .held "$ST/control.json"), not #100102 and #100103"
-  [ "$(jq -r 'select(.source == "standing" and .kind == "review-followup") | .answer | test("^#100101, a follow-up of #7 \\(card c1-7\\)")' "$CONVEYOR_RULING_LOG")" = true ] \
+  stfu '["review-followup"]' '[100101,100102]'
+  [ "$(jq -c .held "$ST/control.json")" = '[100102]' ] && [ "$(jq -sc 'map([.body | split("\n")[] | select(startswith("Finding: "))] | length)' "$STUB/filed")" = '[1,2]' ] \
+    || fail "held with the kind on: $(jq -c .held "$ST/control.json"), not #100102 with the two findings that name lib/b.sh or a reserved word: $(cat "$STUB/filed")"
+  [ "$(jq -r 'select(.source == "standing" and .kind == "review-followup") | .answer | test("^#100101, a follow-up of #7 \\(card c1-7\\), was not held: its finding names only files")' "$CONVEYOR_RULING_LOG")" = true ] \
     || fail "the follow-up not held was not logged once: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
 }
 # Bug: with the kind off (as setup writes the pack), a follow-up on a pipeline file goes unheld with no one asked.
 t_standingfuoff() {
-  stfu '[]'
-  [ "$(jq -c .held "$ST/control.json")" = '[100101,100102,100103]' ] && [ ! -s "$CONVEYOR_RULING_LOG" ] \
+  stfu '[]' '[100101]'
+  [ "$(jq -c .held "$ST/control.json")" = '[100101]' ] && [ ! -s "$CONVEYOR_RULING_LOG" ] \
     || fail "with the kind off: held $(jq -c .held "$ST/control.json"); log $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
 }

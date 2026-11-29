@@ -688,11 +688,24 @@ It builds only once you release it. When the standing kind `review-followup` is 
 only files of its parent card's change, and no word of `auto.reserved`, is not held
 ([Standing yes](foreman.md#standing-yes)). When that kind is off, it is held as above.
 
+One follow-up holds all the findings of a card that are filed the same way. The findings that are held go in one
+follow-up, the findings that the owner's standing order releases go in a second, and all other findings go in a
+third. So a finding on a `pipelineFiles` file that is held never shares a follow-up with a finding that is not held.
+A follow-up holds 8 findings at most. When there are more, the next 8 go in the next follow-up, in the order of the
+review. The body has a `## Findings` section with one block for each finding, `### F1`, `### F2` and so on. Each
+block has the lines `Finding:`, `Where:` and `Kind:`, and a `Why:` line when the judge found the finding outside the
+card's change. The `Follow-up depth:` line comes once, after the section. A follow-up with one finding has that
+finding as its title. A follow-up with more is titled "Review follow-ups of #<parent>: <N> findings". It gets the
+level label of its highest finding, and the area label of the parent, or else the area of the file that its first
+finding names. When the card does not land, each of its follow-ups is withdrawn once, and each of their findings goes
+in the brief of the next card of the parent.
+
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
-after its level, as `[P3][cleanup] file:line what`. Its follow-up is a cleanup, not a bug: it does not get the pack's
-type label (`labels.type`), and its body has a `Cleanup:` line. Its card skips the build check of a bug card, so no
-test must fail on main for it, and its review checks that the change keeps what the code does. A finding with no
-such mark is filed as a bug.
+after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
+bug: it does not get the pack's type label (`labels.type`), and its body has a `Cleanup:` line. Its card skips the
+build check of a bug card, so no test must fail on main for it, and its review checks that the change keeps what the
+code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no
+`Cleanup:` line.
 
 The build check of a bug card does not block a change that changes only comments in its `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` product files, with or without a test file. Its result says the change is comments only, and the

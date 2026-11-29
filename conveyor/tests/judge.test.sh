@@ -118,7 +118,8 @@ t_judgeoutsidefiled() {
     || fail "while the judge ran, the review's fields with its usage were not beside the worktree, or were left there once the card landed: $(cat "$STUB/reviewed" 2>&1) $(rev 7 '.usage | tojson')"
   jq -e '.alone == true' "$STUB/ready" >/dev/null 2>&1 || fail "the card with an outside finding to file waited to land not marked alone, so a batch could take it: $(cat "$STUB/ready" 2>&1)"
   [ "$(jq -cs 'map([.title, (.labels | map(.name) | join(" "))])' "$STUB/filed")" = "$(jq -cn --arg f "$f" '[[$f, "conveyor-followup bug P2"]]')" ] \
-    && jq -rs '.[0].body' "$STUB/filed" | grep -q '^Follow-up to #7 (Conveyor card c[^)]*)\. The judge of that card'"'"'s review found the finding below real, but not caused by that card'"'"'s change: '"$why"'$' \
+    && jq -rs '.[0].body' "$STUB/filed" | grep -q '^Follow-up to #7 (Conveyor card c[^)]*)\. ' \
+    && jq -rs '.[0].body' "$STUB/filed" | grep -qxF "Why: the judge of that card's review found it real, but not caused by that card's change: $why" \
     && jq -rs '.[0].body' "$STUB/filed" | grep -qxF "Finding: $f" \
     || fail "not one follow-up filed with the finding, its level and the card's issue as parent: $(cat "$STUB/filed" 2>&1)"
   [ "$(st 'select(.issue == 7 and .step == "filed") | [.followups, .outside] | tojson')" = "$(jq -cn --arg f "$f" '[[100101], [{finding: $f, issue: 100101}]]')" ] \

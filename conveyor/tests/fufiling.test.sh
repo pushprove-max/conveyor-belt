@@ -152,15 +152,16 @@ t_fulowp2() {
     || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$q', '$p' and '$r' did not file one depth-2 follow-up for the P1 and put the P2 and the P3 on the self-heals list with FULOW (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
-# A P2 of a follow-up that cannot be written to the self-heals list lands nothing: the P1 filed before it is withdrawn.
-# Bug it catches: the finding was dropped with no follow-up and no list entry, and the card landed.
+# A P2 of a follow-up that cannot be written to the self-heals list lands nothing, and the P1 before it is not filed:
+# the follow-ups are filed once every finding is sorted (fufile()). Bug it catches: the finding was dropped with no
+# follow-up and no list entry, and the card landed; or the P1's follow-up was left open for a card that did not land.
 t_fulownolist() {
   local p='[P1] a.txt:1 the count is off by one' q='[P2] a.txt:2 the word is wrong'
   setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 1"')]"; mkdir -p "$ST/selfheals.jsonl.lock" # the list's lock cannot be opened
   printf '%s\n' "$p" "$q" 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
-  [ "$RC" != 0 ] && grep -q 'could not be written' "$T/$CASE/run.out" && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] \
-    || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$p' and '$q' and a self-heals list it cannot write did not fail and withdraw #100101 (exit $RC): $(cat "$T/$CASE/run.out") closed: $(cat "$STUB/closed" 2>&1)"
+  [ "$RC" != 0 ] && grep -q 'could not be written' "$T/$CASE/run.out" && [ ! -s "$STUB/filed" ] \
+    || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$p' and '$q' and a self-heals list it cannot write did not fail with no follow-up filed (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
 }
 
 # A depth that cannot be read counts as the cap: no finding is filed, the P1 too goes on the self-heals list, with
@@ -184,4 +185,106 @@ t_fulowpipe() {
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] && [ "$(jq -c .held "$ST/control.json")" = '[100101]' ] && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "followups of card c1-7 (issue 7 at depth 1, pipelineFiles [a.txt]) with the finding '$q' did not file it held and off the self-heals list (exit $RC): $(cat "$T/$CASE/run.out") held: $(jq -c .held "$ST/control.json" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# #1893: one follow-up holds every finding of a group of the last review (fufile()). Bug: each finding was filed as a
+# card of its own, and each paid a cold build start, a first review and a judge. fumany <n>: a last review of n [P1]
+# harm findings on a.txt, one a line.
+fumany() { local i; for ((i = 1; i <= $1; i++)); do printf '[P1] a.txt:%s the count %s is off by one\n' "$i" "$i"; done; echo 'VERDICT: NO-GO'; }
+# fufound <filed line>: the body's ### F<n> headings and Finding: lines, as a JSON list.
+fufound() { jq -c '.body | split("\n") | map(select(test("^(### F[0-9]+|Finding: )")))' <<<"$1"; }
+
+# 3 harm findings on files that are no pipeline file: one issue lists the 3, at the parent's depth plus 1.
+t_fugroupone() {
+  local want
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 1"')]"
+  fumany 3 > "$STUB/r.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  want=$(jq -cn '[range(1; 4) as $i | "### F\($i)", "Finding: [P1] a.txt:\($i) the count \($i) is off by one"]')
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] && [ "$(wc -l < "$STUB/filed")" = 1 ] && [ "$(fufound "$(cat "$STUB/filed")")" = "$want" ] \
+    && jq -e '.title == "Review follow-ups of #7: 3 findings" and (.body | [split("\n")[] | select(startswith("Follow-up depth: "))] == ["Follow-up depth: 2"])
+      and (.body | split("\n") | (.[0] | test("^Follow-up to #7 \\(Conveyor card c1-7\\)\\. The last review of that card said NO-GO\\. "))
+        and ([.[] | select(startswith("Kind: "))] == [range(3) | "Kind: harm (the judge gave it no kind, so it is filed as harm)"]))' "$STUB/filed" > /dev/null \
+    || fail "followups of card c1-7 (issue 7 at depth 1) with the review $(fumany 3 | jq -Rsc .) did not file one depth-2 issue that lists the 3 findings (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
+}
+
+# 2 findings on a plain file and 1 on a pipeline file: the held finding is a card of its own (the owner must queue it),
+# and the other two share one that is not held. Bug it catches: a pipeline finding in a card with others, built unheld,
+# or the held card holding the plain findings back.
+t_fugrouppipe() {
+  local a='[P1] a.txt:1 the count is off by one' b='[P1] b.txt:1 the gate skips a case' c='[P2] a.txt:2 the word is wrong'
+  setup "[$(issue 7 2026-01-01)]"; tune '.pipelineFiles = ["b.txt"]'
+  printf '%s\n' "$a" "$b" "$c" 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] && [ "$(jq -c .held "$ST/control.json")" = '[100102]' ] \
+    && [ "$(fufound "$(sed -n 1p "$STUB/filed")")" = "$(jq -cn --arg a "$a" --arg c "$c" '["### F1", "Finding: " + $a, "### F2", "Finding: " + $c]')" ] \
+    && [ "$(fufound "$(sed -n 2p "$STUB/filed")")" = "$(jq -cn --arg b "$b" '["### F1", "Finding: " + $b]')" ] && [ "$(sed -n 2p "$STUB/filed" | jq -r .title)" = "$b" ] \
+    || fail "followups of card c1-7 (pipelineFiles [b.txt]) with the findings '$a', '$b' and '$c' did not file #100101 unheld with the a.txt findings and #100102 held with the b.txt one (exit $RC): $(cat "$T/$CASE/run.out") held: $(jq -c .held "$ST/control.json" 2>&1) filed: $(cat "$STUB/filed" 2>&1)"
+}
+
+# 10 plain findings: two cards, of FUMAX (8) and 2, in the review's order. Bug it catches: a card too big for one
+# build session, or findings lost or out of order past the cap.
+t_fugroupcap() {
+  setup "[$(issue 7 2026-01-01)]"
+  fumany 10 > "$STUB/r.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] \
+    && [ "$(jq -sc 'map([.title, [.body | split("\n")[] | select(startswith("Finding: ")) | capture("a\\.txt:(?<n>[0-9]+)").n | tonumber]])' "$STUB/filed")" \
+      = '[["Review follow-ups of #7: 8 findings",[1,2,3,4,5,6,7,8]],["Review follow-ups of #7: 2 findings",[9,10]]]' ] \
+    || fail "followups of card c1-7 with the review $(fumany 10 | jq -Rsc .) did not file two issues of 8 and 2 findings in order (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
+}
+
+# fuclean <finding> <finding>: followups of card c1-7 with the two findings, filed as one issue.
+fuclean() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' "$1" "$2" 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "followups of card c1-7 with the findings '$1' and '$2' did not file one issue (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# A card of [cleanup] findings alone has no type label, so it skips the bug-card check, and says why on its Cleanup:
+# line. Bug it catches: the card built as a bug and blocked for having no failing test.
+t_fugroupclean() {
+  local a='[P3][cleanup] a.txt:1 the check is redundant' b='[P3][cleanup] a.txt:2 the comment is stale'
+  fuclean "$a" "$b"
+  [ "$(jq -c '.labels | map(.name)' "$STUB/filed")" = '["conveyor-followup"]' ] && jq -r .body "$STUB/filed" | grep -q '^Cleanup: the findings change no behaviour' \
+    || fail "the follow-up of the cleanup findings '$a' and '$b' has the type label or no Cleanup: line: $(cat "$STUB/filed")"
+}
+# One bug finding and one cleanup finding: the card has the type label and the highest level (P2), and no Cleanup:
+# line. Bug it catches: the bug finding built as cleanup, with no test to fail on main for it.
+t_fugroupmixed() {
+  local a='[P3][cleanup] a.txt:1 the check is redundant' b='[P2] a.txt:2 the word is wrong'
+  fuclean "$a" "$b"
+  [ "$(jq -c '.labels | map(.name)' "$STUB/filed")" = '["conveyor-followup","bug","P2"]' ] && ! jq -r .body "$STUB/filed" | grep -q '^Cleanup: ' \
+    || fail "the follow-up of the findings '$a' and '$b' has no type label or P2 label, or a Cleanup: line: $(cat "$STUB/filed")"
+}
+
+# A filing that fails at the second card withdraws the first, once though it holds two findings, and followups()
+# fails, which blocks the parent card before it lands (cardland(), lib/cardland.sh: ups=$(followups ...) || block).
+# Bug it catches: the first card left queued for a parent that never landed, or dropped once a finding.
+t_fugroupback() {
+  local a='[P1] a.txt:1 the count is off by one' b='[P1] b.txt:1 the gate skips a case' c='[P1] a.txt:2 the word is wrong' id
+  setup "[$(issue 7 2026-01-01)]"; tune '.pipelineFiles = ["b.txt"]'
+  loop control rules followupissues=off > /dev/null || fail "control rules followupissues=off was refused"
+  printf '%s\n' "$a" "$b" "$c" 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'eval "$(declare -f tcadd | sed "1s/^tcadd/tcadd0/")"; eval "$(declare -f tcdrop | sed "1s/^tcdrop/tcdrop0/")"
+    tcadd() { [ ! -e "$STUB/one" ] || return 1; touch "$STUB/one"; tcadd0 "$@" | tee "$STUB/first"; }
+    tcdrop() { echo "$1" >> "$STUB/dropped"; tcdrop0 "$@"; }
+    followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  id=$(cat "$STUB/first" 2>/dev/null)
+  [ "$RC" != 0 ] && grep -q 'nothing landed' "$T/$CASE/run.out" && [ -n "$id" ] && [ "$(cat "$STUB/dropped" 2>&1)" = "$id" ] \
+    && [ "$(jq -c '.cards' "$ST/testactions/cards.json")" = '[]' ] && [ "$(cat "$STUB/r.withdrawn" 2>&1)" = "$id $a"$'\n'"$id $c" ] \
+    || fail "followups of card c1-7 (follow-up cards, pipelineFiles [b.txt]) with the findings '$a', '$b' and '$c' and the second tcadd failing did not fail and drop the first card ($id) once (exit $RC): $(cat "$T/$CASE/run.out") dropped: $(cat "$STUB/dropped" 2>&1) cards: $(cat "$ST/testactions/cards.json" 2>&1) withdrawn: $(cat "$STUB/r.withdrawn" 2>&1)"
+}
+
+# The sort of queued follow-ups (healssort() judges what healsitems() lists) never lists a grouped card: each finding
+# block has its Kind: line at a line's start. The card made by hand with one Finding: line and no Kind: line is listed,
+# so the check can fail. Bug it catches: a grouped card judged again, and moved off the belt by a second ruling.
+t_fugroupsort() {
+  setup "[$(issue 7 2026-01-01)]"; loop control rules followupissues=off > /dev/null || fail "control rules followupissues=off was refused"
+  fumany 2 > "$STUB/r.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" > /dev/null || exit 1
+    tcadd "" t "$(printf "Follow-up to #7 (Conveyor card c1-7).\n\nFinding: [P1] a.txt:5 lost\nFollow-up depth: 1")" "" "Review follow-up of #7" "[\"conveyor-followup\"]" 7 > /dev/null || exit 1
+    healsitems "[]"'
+  [ "$RC" = 0 ] && [ "$(jq -sc 'map(.finding)' "$T/$CASE/run.out")" = '["[P1] a.txt:5 lost"]' ] && [ "$(jq -c '.cards | length' "$ST/testactions/cards.json")" = 2 ] \
+    || fail "healsitems with the grouped follow-up card of $(fumany 2 | jq -Rsc .) and a card with no Kind: line queued did not list the second alone (exit $RC): $(cat "$T/$CASE/run.out") cards: $(cat "$ST/testactions/cards.json" 2>&1)"
 }

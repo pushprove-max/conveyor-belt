@@ -282,7 +282,10 @@ this card, and a review with no accepted finding is a GO. When the card lands, e
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is; a card
 at the follow-up depth cap puts it on the self-heals list instead, as does a card whose issue is a follow-up when the
 outside finding is of level P2 or P3 and names no pipeline file. The card's filed line names the follow-up of each
-(`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. A line the reviewer
+(`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. The findings of a
+card are filed together: one follow-up holds each finding that is filed the same way (held, released by the owner's
+standing order, or neither), 8 findings at most, each in its own block with its `Kind:` line (docs/cards.md,
+Declined findings and follow-ups). A line the reviewer
 itself starts with `OUTSIDE:` is a finding. From the first review on, a NO-GO whose findings are all new and all P2
 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
 The card gets no fix session for them. It lands, and each harm finding is filed as a follow-up in the same

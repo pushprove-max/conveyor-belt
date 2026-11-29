@@ -31,15 +31,16 @@ t_pipeline() {
     echo "[$(onpipeline "$f" <<<'["a.txt", "lib/"]')]"; done | tr -d '\n')" = '[1][1][1]' ] || fail "a pipeline path that ends a question or an exclamation is not held"
   echo "$NOGO3" > "$STUB/r.review"; echo "$GO" > "$STUB/review.1"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101,100102,100103]' ] || fail "the last NO-GO's three follow-ups were not filed: $(cat "$T/$CASE/run.out")"
-  [ "$(jq -rs 'map(.body | split("\n") | map(select(startswith("Cost to every card: "))) | join(",")) | join("|")' "$STUB/filed")" = 'Cost to every card: not assessed||' ] \
+  # The held finding is a follow-up of its own; the two on other files share one (#1893).
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] || fail "the last NO-GO's two follow-ups were not filed: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -rs 'map(.body | split("\n") | map(select(startswith("Cost to every card: "))) | join(",")) | join("|")' "$STUB/filed")" = 'Cost to every card: not assessed|' ] \
     && jq -rs '.[0].body' "$STUB/filed" | grep -qx 'Follow-up depth: 1' || fail "only the finding on the pipeline file a.txt gets the cost line, and keeps its depth line: $(cat "$STUB/filed")"
   [ "$(jq -c .held "$ST/control.json")" = '[100101]' ] || fail "the control record holds $(jq -c .held "$ST/control.json"), not the follow-up on the pipeline file alone"
-  # The pick's order (upnext(), lib/pick.sh) takes a follow-up on another file, as before, and never the held one. One
-  # such follow-up (#100102) is open: a second proves no more. #7's landed line, as its card writes it once its
-  # follow-ups are filed: a follow-up waits for its parent to land. Each is opened by the project's owner, as the
-  # open issues give the follow-ups Conveyor files (the gh stub's filed lines name no author).
-  jq -cs '.[:2] | map(.authorAssociation = "OWNER")' "$STUB/filed" > "$STUB/issues.json"; landed 7 '[100101,100102,100103]' > "$ST/cards.jsonl"
+  # The pick's order (upnext(), lib/pick.sh) takes a follow-up on other files, as before, and never the held one.
+  # #7's landed line, as its card writes it once its follow-ups are filed: a follow-up waits for its parent to land.
+  # Each is opened by the project's owner, as the open issues give the follow-ups Conveyor files (the gh stub's filed
+  # lines name no author).
+  jq -cs 'map(.authorAssociation = "OWNER")' "$STUB/filed" > "$STUB/issues.json"; landed 7 '[100101,100102]' > "$ST/cards.jsonl"
   fx_in 'upnext "$(cat "$STUB/issues.json")" | jq -c "map(.number)"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100102]' ] || fail "the pick takes the held pipeline follow-up, or not the one on another file: $(cat "$T/$CASE/run.out")"
   [ "$(loop snapshot --fresh | jq -c '.needsYou.pipeline | map([.issue, .title, .cost, .parent])')" = '[[100101,"[P0] a.txt:1 wrong word","not assessed",7]]' ] \
@@ -73,7 +74,7 @@ t_cameback() {
     '[ "$after" != last ] || [ -n "$isfu" ] || followups c7 "$issue" "$wt.review" > "$T/$CASE/ups"'
   [ "$AFTER" = '{"res":"NO-GO","after":"last","last":"1","stop":"repeat","hard":"","last0":"","isfu":"","priv":"","why":""}' ] \
     || fail "a P2 finding back after its fix did not make that review the last: $AFTER"
-  [ "$(cat "$T/$CASE/ups" 2>&1)" = '[100101,100102]' ] && [ "$(jq -r .title "$STUB/filed" | tr '\n' '|')" = '[P2] a.txt:1 the nit stays here. Proof: line 3 reads fix2|[P3] c.txt:3 a style nit|' ] \
+  [ "$(cat "$T/$CASE/ups" 2>&1)" = '[100101]' ] && [ "$(jq -r '.body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P2] a.txt:1 the nit stays here. Proof: line 3 reads fix2|Finding: [P3] c.txt:3 a style nit|' ] \
     || fail "the card that landed on a repeat did not file its findings: $(cat "$STUB/filed" 2>&1)"
   [ ! -s "$T/$CASE/rep1" ] || fail "the first fix session was told of a repeat: $(cat "$T/$CASE/rep1")"
 }
@@ -449,7 +450,7 @@ t_retryotherrounds() {
   [ "$(jq -c '[.mode, .rounds]' <<<"$RESUMED")" = '["session",0]' ] && [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] \
     || fail "the retried card did not start at rounds 0 and go to a fix round after its first review: $RESUMED $AFTER"
   [ "$(cat "$T/$CASE/after3")" = '["last","max-reviews","",{"stop":"max-reviews","pass":3,"rounds":0}]' ] \
-    && [ "$(cat "$T/$CASE/ups")" = '[100101,100102]' ] && [ "$(jq -r .title "$STUB/filed" | tr '\n' '|')" = '[P2] a.txt:3 drops the payment|[P2] c.txt:3 a nit|' ] \
+    && [ "$(cat "$T/$CASE/ups")" = '[100101]' ] && [ "$(jq -r '.body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P2] a.txt:3 drops the payment|Finding: [P2] c.txt:3 a nit|' ] \
     || fail "the third review did not end the loop saying why, or did not file its findings: $(cat "$T/$CASE/after3") $(cat "$STUB/filed" 2>&1)"
   # The review line and the filed line, as card() writes them with ended (kline, resume.test.sh), pass the record check,
   # and the Board's card reads why the loop ended from the snapshot's reviews (the snapshot's landed are today's).

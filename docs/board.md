@@ -648,8 +648,9 @@ Make it run alone and Delete it. From a shell, `conveyor.sh control rules testis
 
 **Foreman orders** On: a change that you order the Foreman to make (`foreman.sh ask <project> card <title> <body>`)
 starts a held card with no GitHub issue. Off, the command files an issue and holds it. **Review follow-ups** On: each
-finding that a review files as a follow-up becomes a card with no GitHub issue, and the card names its parent. Off,
-each finding is filed as an issue. **Release fix cards** On: the fix card of a red release suite starts with no GitHub
+follow-up that a review files is a card with no GitHub issue, and the card names its parent. Off, each follow-up is
+filed as an issue. One follow-up holds all the findings of a card that are filed the same way, 8 at most
+([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)). **Release fix cards** On: the fix card of a red release suite starts with no GitHub
 issue, and the suite starts again once each fix card has landed and its change is in the commit the suite tests. Off, it is an issue. **Split parts** On: the parts of a split issue
 are cards with no GitHub issue under the umbrella issue. Off, they are issues. From a shell, the switches are
 `conveyor.sh control rules foremanissues=off`, `followupissues=off`, `releaseissues=off` and `splitissues=off`. As
