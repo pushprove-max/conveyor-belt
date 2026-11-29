@@ -1267,7 +1267,9 @@ Before each pick, Conveyor compares the text of each such issue with the kept su
 your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
 after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. Conveyor does not hold your own issue again after you edit it. A card that is on the belt already is not
+new text. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
+check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
+as the text you released, and does not hold the issue again. A card that is on the belt already is not
 stopped, but its builder gets the text that you released, not the changed text. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count, and nor does a line when GitHub does not give the whole edit

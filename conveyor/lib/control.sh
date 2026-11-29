@@ -21,7 +21,8 @@
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
 # hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
-# of its body then}, the body kept in RELBODIES (relsums()); changed is added, the login of who changed the body after
+# of its body then}, the body kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
+# body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
 # the release, once the pick holds it again for that (edited(), lib/pick.sh). The owner's own issue keeps the time alone.
 # filing is null, or the newest issue's number when the Foreman's filing hooks began a command that may file an issue
 # (`control filing on`): while it is set, adopt() holds a follow-up opened after it too.
@@ -1659,7 +1660,11 @@ depends() ( # <issue> <add|remove> <issue>...
           else $b + $e + "Depends on: \($t)" end
       else [$l[] | if dep then (reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "") | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; ""))) as $d
           | if $d == . then . elif $d | test("#[0-9]") then $d else empty end else . end] | join("\n") end' --args "$@") || exit 1
-  [ "$new" != "$body" ] || { echo "conveyor: #$n already depends on $(printf '#%s, ' "$@" | sed 's/, $//'); nothing changed"; exit 0; }
+  # With DEPSBODY (a file: overlap(), lib/pick.sh), the body read and the body written, {was, now}, go there: here both
+  # the body read, as nothing is written.
+  [ "$new" != "$body" ] || { [ -z "${DEPSBODY:-}" ] || jq -cn --argjson w "$body" '{was: $w, now: $w}' > "$DEPSBODY" \
+    || echo "conveyor: #$n: the body read could not be kept in $DEPSBODY" >&2
+    echo "conveyor: #$n already depends on $(printf '#%s, ' "$@" | sed 's/, $//'); nothing changed"; exit 0; }
   if [ "$how" = add ]; then
     # A cycle this change makes: one that holds the issue and was not there before it.
     cyc=$(jq -r --argjson n "$n" --argjson b "$new" --slurpfile cards <(recs 2>/dev/null) "$DEPS"'(cycles($cards)) as $was
@@ -1668,6 +1673,9 @@ depends() ( # <issue> <add|remove> <issue>...
     [ -z "$cyc" ] || { echo "conveyor: #$n depending on $(printf '#%s, ' "$@" | sed 's/, $//') would make a dependency cycle ($cyc): none of them would ever be picked; nothing changed" >&2; exit 2; }
   fi
   jq -j . <<<"$new" | gh_write issue edit "$n" --body-file - >/dev/null || { echo "conveyor: the body of #$n could not be written; nothing changed" >&2; exit 1; }
+  # With DEPSBODY, the body read and the body written, {was, now}, go there.
+  [ -z "${DEPSBODY:-}" ] || jq -cn --argjson w "$body" --argjson b "$new" '{was: $w, now: $b}' > "$DEPSBODY" \
+    || echo "conveyor: #$n: the body written could not be kept in $DEPSBODY" >&2
   # A first dependency it waits on, added after a release the snapshot has not judged yet (movedsaw()), is not what held
   # it then. What it waited on before is read as the snapshot reads it (waits(): open and not landed, and its follow-ups,
   # with another repository's issue in its state as asked (far); baddeps: a line that is not a list of #N holds it too).

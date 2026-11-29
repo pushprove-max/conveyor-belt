@@ -378,6 +378,21 @@ rehold() { # <open issues json>
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
   done
 }
+# The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
+# not held again, still has the sum of the body depends() read before its edit (no one else changed the text since the
+# release), the entry gets the sum of the body it wrote, and RELBODIES that body; else the pick would hold the issue
+# again for the engine's own edit (edited()). Any other entry (none, the owner's own issue's time, the sum of another
+# text) is left as it is. Under the records' lock. A file that is not {was, now} with two strings is refused.
+relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
+  local c new s w
+  jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
+    || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
+  c=$(ctl) && w=$(jq -j .was "$2" | p_sha256) && s=$(jq -j .now "$2" | p_sha256) && [ -n "$w" ] && [ -n "$s" ] || return 1
+  jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
+  new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new" || return 1
+  # After the record: a kept text that is not the new sum's then only fails a build after a later edit (relbody()).
+  mkdir -p "$RELBODIES" && jq -j .now "$2" > "$RELBODIES/$1.md.new" && mv -f "$RELBODIES/$1.md.new" "$RELBODIES/$1.md"
+}
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
 # body can change after the pick read it, while the same-file check runs or before the card's brief, and a change
@@ -583,7 +598,8 @@ turnpicks() {
 # (turnpick()). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
 # the issues to be picked as they are (OVLN empty: no count). An issue is judged once against the same cards on the
 # belt (OVL_SEEN), so a pick the machine holds back is not asked again at every turn; one that got a dependency is
-# never judged again by this loop, so the owner's × on the Board is not undone. CONVEYOR_OVERLAP_CMD runs in place of
+# never judged again by this loop, so the owner's × on the Board is not undone. That line is the engine's own edit: an
+# issue the owner released, whose text no one else changed, is not held again for it (relkeep()). CONVEYOR_OVERLAP_CMD runs in place of
 # the CLI, the prompt on its stdin and the answer on its stdout (the tests' seam).
 OVERLAP_TIMEOUT=90
 declare -gA OVL_SEEN=()
@@ -598,7 +614,7 @@ Answer with one line for each queued issue that must wait, and nothing else:
 When no queued issue must wait, answer with exactly one line:
 NONE'
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL and OVLN
-  local all n belt ans d f r ln c q k=${4:-1} todo='' w l=()
+  local all n belt ans d f r ln c q k=${4:-1} todo='' w b l=()
   OVL=$1 OVLREL=- OVLN=''
   [ -n "$1" ] && all=$(turncards 2>/dev/null) || return 0
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
@@ -632,12 +648,25 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   for r in "${l[@]}"; do
     IFS=$'\t' read -r n d f <<<"$r"
     [ -z "${OVL_SEEN[$n]+1}" ] || continue # the owner's × on the Board is not undone
-    ans=$(depends "$n" add "$d" 2>&1) || { echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
+    b=$(mktemp) || b=''
+    ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
     OVL_SEEN[$n]=1 OVLN=$((OVLN - 1))
     w='is being built'; jq -e --argjson d "$d" 'index($d) != null' <<<"$belt" >/dev/null || w='is queued before it'
     gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which $w and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
       || echo "conveyor: #$n now waits on #$d; no comment could be added to it" >&2
-    OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL") || return 0
+    # The body written (depends(): DEPSBODY; the body read when the line was there already), which the pick reads: a
+    # released issue's kept sum follows it (relkeep()), else the pick holds the issue again for this edit and takes the
+    # next one unjudged. It is that body only when the body depends() read is the one the check judged: an edit made
+    # while the check ran (a Depends on line of its own puts the issue it names first, upnext's named) is not read by
+    # this turn, so the pick takes only issues the check judged. Else, or with no file (it could not be made or
+    # written), the line is added to the issue the pick reads.
+    if [ -n "$b" ] && [ -s "$b" ]; then
+      if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else locked relkeep "$n" "$b"; fi \
+        || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
+      OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" \
+        'map(if .number == $n then .body = (if (.body // "") == $b[0].was then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
+    else OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL")
+    fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
   done
 }
 # One answer from a model with no tools: the builder's CLI on the last model the pack's models.allowed lists for that

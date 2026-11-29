@@ -342,3 +342,71 @@ t_startoutovl() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6' ] && [ "$(picks)" = "4 " ] && [ "$(jq -c .held "$C")" = '[5]' ] \
     || fail "overlap then pick (exit $RC): judged '$(cat "$STUB/judged" 2>/dev/null)', picked '$(picks)', held $(jq -c .held "$C"); $(cat "$T/$CASE/run.out")"
 }
+# The loop's turn (turnpick(), lib/run.sh, as run() calls it): #4's card on the belt, the cap 4, so three free slots;
+# cardrun() is stubbed to say what it was given, as the card's run is not under test. The turn's start is <commands>;
+# <cards being built> (1 when not given) takes slots of the cap.
+ovlturn() { # <commands> [<cards being built>]
+  fx_in "$1"'; cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+    asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
+    waits= picked=; turnpick; echo "turnpick $?"; wait'
+}
+# The same-file check's own Depends on line keeps the owner's yes (relkeep(), lib/pick.sh): #4's card is on the belt;
+# #6 and #8 (P0, opened by n6 and n8, released) come before #7 (P1); the dependency guard is off and #6 forced. The
+# judgement says both change the file #4's card changes, and n9 changes #8's text while the check runs; one of the three
+# judged has no dependency added, so the turn picks. Bugs: the pick holds #6 again for the engine's own line and starts
+# #7 with no same-file check (the forced #6 is no longer first); or #8, changed by n9, keeps its yes because the
+# engine's line moved its sum.
+t_startoutovldep() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(out "$(issue 8 2000-01-01T00:00:00Z P0)" NONE n8),$(issue 7 2000-01-02T00:00:00Z P1)"
+  readopen; ctl release 6 8 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 8 then .body = \"n9 text\" | .editor = \"n9\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    'printf "%s\n" "#6 DEPENDS #4: conveyor/lib/pick.sh" "#8 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn :
+  b6=$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #8 #7 ' ] && [ "$b6" = $'body of 6\nDepends on: #4' ] \
+    || fail "the turn with three free slots (exit $RC): judged '$(cat "$STUB/judged" 2>/dev/null)', #6's body '$b6'; $(cat "$T/$CASE/run.out")"
+  grep -qx 'started 6' "$T/$CASE/run.out" && [ "$(picks)" = "4 6 " ] && [ "$(jq -c '[.held, .released["6"].sum == $s6, (.released["8"].changed | type)]' --arg s6 "$(printf '%s' "$b6" | sha256sum | cut -d' ' -f1)" "$C")" = '[[8],true,"string"]' ] \
+    || fail "after the check added Depends on: #4 to #6 and #8 (n9 changed #8 meanwhile), the pick started '$(picks)', and the record is $(cat "$C"); $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$ST/released-bodies/6.md")" = "$b6" ] && [ "$(cat "$ST/released-bodies/8.md")" = 'body of 8' ] \
+    || fail "the kept texts are not #6's with its new line and #8's as released: $(head "$ST"/released-bodies/*.md)"
+}
+# As t_startoutovldep, but #6 was released with its Depends on: #4 line already in its text, and the judgement names #6
+# alone (#7, the other issue judged, has no clash). depends() writes nothing. Bug: the check added the line a second
+# time to the issues the pick reads, so the pick held #6 again for an edit no one made and started #7.
+t_startoutovlhad() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0 | jq -c '.body = "body of 6\nDepends on: #4"')" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  s6=$(jq -c '.released["6"].sum' "$C")
+  ovlturn :
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && grep -qx 'started 6' "$T/$CASE/run.out" && [ "$(picks)" = "4 6 " ] \
+    && [ "$(jq -c '[.held, .released["6"].sum]' "$C")" = "[[],$s6]" ] && [ "$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")" = $'body of 6\nDepends on: #4' ] \
+    || fail "the turn (exit $RC) after the check named #6, whose text has Depends on: #4 already: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovldep, with the cards of #4 and #5 on the belt, so two free slots: the check judges #6 (P0, released,
+# forced) and #7 (P1), not #9 (P1, opened after #7). While it runs, n6 adds Depends on: #9 to #6's text; the judgement
+# names #6, so depends() writes #4 into that line. Bug: the pick read the written text, held #6 again, and started
+# unjudged #9 ahead of #7, as an issue another one waits on comes first (upnext's named).
+t_startoutovlnew() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1),$(issue 9 2000-01-03T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 6 then .body = \"body of 6\nDepends on: #9\" | .editor = \"n6\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn : 2
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && grep -qx 'started 7' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 7 " ] \
+    && [ "$(jq -c .held "$C")" = '[6]' ] && [ "$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")" = $'body of 6\nDepends on: #9, #4' ] \
+    || fail "the turn with two free slots (exit $RC), n6 adding Depends on: #9 to #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
