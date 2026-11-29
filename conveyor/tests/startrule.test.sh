@@ -286,8 +286,8 @@ t_startoutovl() {
   add "$(out "$(issue 5 2000-01-01T00:00:00Z P0)" NONE n5),$(issue 6 2000-01-02T00:00:00Z P1)"; readopen; ctl release 5 >/dev/null
   echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
   jq -c 'map(if .number == 5 then .body = "new text" | .editor = "n9" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
-  printf '%s\n' 'n=$(sed -n "/^# The queued issue$/{n;p;q}" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"' \
-    'if [ "$n" = "#6" ]; then echo "DEPENDS #4: conveyor/lib/pick.sh"; else echo NONE; fi' > "$STUB/judge"
+  printf '%s\n' 'n=$(sed -n "/^# The queued issues$/{n;p;q}" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"' \
+    'if [ "$n" = "#6" ]; then echo "#6 DEPENDS #4: conveyor/lib/pick.sh"; else echo NONE; fi' > "$STUB/judge"
   ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   fx_in 'is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" && locked pick "" "" "$OVL" "$c"'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6' ] && [ "$(picks)" = "4 " ] && [ "$(jq -c .held "$C")" = '[5]' ] \

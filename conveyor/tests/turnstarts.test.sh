@@ -64,16 +64,30 @@ t_turncapfill() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] \
     || fail "a turn of cap 6 whose cap was set to 3 after its first start (#1 in flight, #2 to #6 queued) did not stop at #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
 }
-# Bug (issue 1874): a further pick of the turn read the belt as it was before the turn's start (the turn's records kept
-# from before it, turncards()), so the same-file check judged #3 beside #1 alone and started it beside #2, which changes
-# the same file. The check answers DEPENDS on #2 when the belt holds an issue that changes x.sh.
+# Bug (issue 1906): a turn made one same-file model call for each start, about 60 to 90 s each, so 7 free slots filled
+# over 7 to 10 minutes. With a cap of 5, #1 in flight and #2 to #5 queued on their own files (4 free slots), one turn
+# makes one call that lists all 4, and starts all 4.
+t_turnonecheck() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/calls"; echo >> "$STUB/calls"; echo NONE'
+  turnrun
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 4 5 " ] \
+    || fail "one turn with 4 free slots and #2 to #5 queued on their own files did not start all 4: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/calls" 2>/dev/null)" = '#2 #3 #4 #5 ' ] || fail "the turn did not make one same-file call judging #2 to #5; its calls, one a line: $(cat "$STUB/calls" 2>/dev/null)"
+}
+# Bug (issue 1874): a further pick of the turn judged #3 beside #1 alone and started it beside #2, which changes the
+# same file. Bug (issue 1906): with one call a turn, #3 must be judged against #2, queued before it in the same call.
+# The model answers that #3 waits on #2 when both are queued in the call: #3 gets `Depends on: #2` and only #2 starts.
 t_turnsamefile() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change f() in x.sh' 'Change f() in x.sh too')"
   ghedits
-  export CONVEYOR_OVERLAP_CMD='if sed -n "/^# The cards on the belt$/,\$p" | grep -q "x\.sh"; then echo "DEPENDS #2: x.sh"; else echo NONE; fi'
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); echo call >> "$STUB/calls"; if sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -q "^#2 " && sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -q "^#3 "; then echo "#3 DEPENDS #2: x.sh"; else echo NONE; fi'
   turnrun
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] \
     || fail "one turn with #2 and #3 queued on the same file started other than #2 alone: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r '.[] | select(.number == 3) | .body' "$STUB/issues.json")" = $'Change f() in x.sh too\nDepends on: #2' ] \
+    || fail "#3 did not get Depends on: #2: $(jq -c '.[] | select(.number == 3)' "$STUB/issues.json")"
+  [ "$(wc -l < "$STUB/calls")" = 1 ] || fail "the turn made $(wc -l < "$STUB/calls") same-file calls, not one"
 }
 # Bug (issue 1874): a turn whose pick after its first start found the loop's code stale picked again, or ended as a
 # turn that started nothing (the loop then waits before it restarts). It stops picking, with status 2: run() starts the

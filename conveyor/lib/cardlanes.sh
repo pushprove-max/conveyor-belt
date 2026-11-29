@@ -115,12 +115,13 @@ lanesunserved() {
     || { echo "lanesunserved: the control record does not read: no kind is named unserved" >&2; return 0; }
   [ -z "$r" ] || printf '%s\n' "$r"
 }
-# The issue the pick takes, of lanequeue()'s lines on the input: the first whose kind a free lane starts (the plan's
-# take), as pick()'s own loop over them takes it. The same-file check (overlap(), lib/pick.sh) judges that one.
-lanefirst() {
-  local p n k
+# The issues the picks take, of lanequeue()'s lines on the input: the first <count> (1 when not given) whose kind a free
+# lane starts (the plan's take), as pick()'s own loop over them takes them. The same-file check (overlap(),
+# lib/pick.sh) judges those.
+lanefirst() { # [<count>]
+  local p n k c=${1:-1}
   read -r p && p=" $(jq -r '.take | join(" ")' <<<"$p") " || return 1
-  while read -r n k; do [[ $p != *" $k "* ]] || { echo "$n"; return 0; }; done
+  while [ "$c" -gt 0 ] && read -r n k; do [[ $p != *" $k "* ]] || { echo "$n"; c=$((c - 1)); }; done
 }
 # The main-red fix cards the pick would start ahead of the queue (redpick(), lib/mainred.sh), for the Board's view of
 # the lanes (the snapshot's queue.red): each entry of the main-red record with a case or a push block whose card is not

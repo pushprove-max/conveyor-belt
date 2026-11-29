@@ -130,7 +130,7 @@ t_rellimitturn() {
   setup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-02 P1) <(rlfix 21 OPEN))"
   rlline 1 c1-1 picked
   rlrun .
-  export CONVEYOR_OVERLAP_CMD='p=$(cat); n=$(sed -n "/^# The queued issue$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); n=$(sed -n "/^# The queued issues$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"
     [ "$n" != "#21" ] || bash "'"$SRC"'/conveyor.sh" release-run stop >> "$STUB/stop.out" 2>&1; echo NONE'
   fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
     asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json")

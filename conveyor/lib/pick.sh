@@ -489,12 +489,15 @@ drypick() { # <open issues file> <state folder>
 # belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
 # fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
-# the first one ran (turnpick(): the same-file check beside the belt, the lanes, the machine's room, the control record
-# under the records' lock). The turn's own control record (ctl) is kept: the guard's reading (pct) was taken for it.
+# the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
+# same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
+# slot in one model call (overlap()); the picks after it start those it judged, OVLN at most. The turn's own control
+# record (ctl) is kept: the guard's reading (pct) was taken for it.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
 # more picks this turn; the next one restarts).
 turnpicks() {
-  local r k
+  # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh
+  local r k OVLTURN=open OVLN=''
   turnpick || return
   while :; do
     building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
@@ -511,33 +514,36 @@ turnpicks() {
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
 # call takes seconds and every card's line waits on that lock. Cards on the belt that change the same lines of a file
 # clash when the second lands, and that card goes back to a fix session; holding every card that might share a file
-# waits far longer. So the issue pick would take now (upnext's first) is read beside the cards on the belt (a card of
-# an issue with a picked line and no landed, closed or blocked one) by one short judgement: the builder's CLI on the
+# waits far longer. So the issues the free slots would take now (upnext's first <free slots>, in queue order) are read
+# beside the cards on the belt (a card of an issue with a picked line and no landed, closed or blocked one) and beside
+# each other by one short judgement, once a turn (turnpick(), lib/run.sh): the builder's CLI on the
 # last model the pack's models.allowed lists for that CLI (the pack lists them best first: the seed is the first; none
-# listed, the builder's own) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that the issue
-# and card #N clearly change the same part of the same file does the issue get `Depends on: #N` (depends(), the Board's
-# "Depends on…", which refuses a cycle) and a one-line comment naming the file and the card; the open issues the pick
-# reads then hold that line, so it takes the next issue, and this one waits on the card as any dependency does. A
-# call that fails, times out or answers anything else, or a dependency that cannot be written, leaves the issue to be
-# picked as it is. An issue is judged once against the same cards on the belt (OVL_SEEN), so a pick the machine holds
-# back is not asked again at every turn; one that got a dependency is never judged again by this loop, so the
-# owner's × on the Board is not undone. CONVEYOR_OVERLAP_CMD runs in place of the CLI, the prompt on its stdin and the
-# answer on its stdout (the tests' seam).
+# listed, the builder's own) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
+# and card #N, or an issue #N before it in that list, clearly change the same part of the same file does the issue get
+# `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
+# and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as
+# any dependency does. OVLN is the count of judged issues with no dependency added: the turn starts no more than that
+# (turnpick()). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
+# the issues to be picked as they are (OVLN empty: no count). An issue is judged once against the same cards on the
+# belt (OVL_SEEN), so a pick the machine holds back is not asked again at every turn; one that got a dependency is
+# never judged again by this loop, so the owner's × on the Board is not undone. CONVEYOR_OVERLAP_CMD runs in place of
+# the CLI, the prompt on its stdin and the answer on its stdout (the tests' seam).
 OVERLAP_TIMEOUT=90
 declare -gA OVL_SEEN=()
-OVERLAP='A queued issue is about to be built while other cards are being built (the cards on the belt). Two cards that
-change the same lines of a file clash when the second one lands. Decide whether the queued issue must wait for one of
-the cards on the belt.
-Answer DEPENDS only when the queued issue and that card clearly change the same part of the same file: both name the
-same function, the same test file or the same panel, for example. Sharing an area, a folder, or a file many changes
-touch such as README.md is not enough. When in doubt, answer NONE.
-Answer with exactly one line and nothing else, one of:
-DEPENDS #<the number of the card'"'"'s issue>: <the file both change>
+OVERLAP='Queued issues are about to be built while other cards are being built (the cards on the belt). Two cards that
+change the same lines of a file clash when the second one lands. Decide, for each queued issue in order, whether it
+must wait for one of the cards on the belt or for a queued issue listed before it.
+Answer DEPENDS only when the queued issue and that card or issue clearly change the same part of the same file: both
+name the same function, the same test file or the same panel, for example. Sharing an area, a folder, or a file many
+changes touch such as README.md is not enough. When in doubt, leave the issue out.
+Answer with one line for each queued issue that must wait, and nothing else:
+#<the queued issue> DEPENDS #<the number of the card'"'"'s issue, or of a queued issue before it>: <the file both change>
+When no queued issue must wait, answer with exactly one line:
 NONE'
-overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL to the open issues, with the lines it added, and OVLREL
-  local all n belt ans d f r ln c
-  OVL=$1 OVLREL=-
-  [ -n "$1" ] && all=$(turncards 2>/dev/null) && [ -n "$all" ] || return 0
+overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL and OVLN
+  local all n belt ans d f r ln c q k=${4:-1} todo='' w l=()
+  OVL=$1 OVLREL=- OVLN=''
+  [ -n "$1" ] && all=$(turncards 2>/dev/null) || return 0
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
   # takes one (rehold()): else the check judges an issue the pick then holds, and the pick takes the next one unjudged.
   # When it cannot be applied, the pick's own rehold() fails too, and nothing is picked.
@@ -549,21 +555,30 @@ overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL 
   r=$(rellimit "$1") || return 0
   OVLREL=$r
   belt=$(jq -cs '[group_by(.card)[] | select(.[0].issue != 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not)) | .[0].issue] | unique' <<<"$all" 2>/dev/null) || return 0
-  [ "$belt" != '[]' ] || return 0
   # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
-  # issue the pick takes is the first one a free lane starts (lanefirst()), so that one is judged: under the lanes of
-  # <the control record>, which the pick after this check compares with its own (LANESEEN, lanekey()).
+  # issues the picks take are the first ones a free lane starts (lanefirst()), so those are judged: under the lanes of
+  # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()).
   ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
-  while if [ "$ln" = true ]; then n=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst); else
-      n=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r '.[0].number // empty'); fi && [ -n "$n" ]; do
-    [ -z "${OVL_SEEN[$n]+1}" ] && [ -z "${OVL_SEEN[$n $belt]+1}" ] || return 0
-    OVL_SEEN[$n $belt]=1
-    ans=$(overlapcall "$n" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of #$n failed ($ans); it is picked without it" >&2; return 0; }
-    [ "$ans" != NONE ] || return 0
-    d=${ans%%$'\t'*}; f=${ans#*$'\t'}
-    ans=$(depends "$n" add "$d" 2>&1) || { echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; return 0; }
-    OVL_SEEN[$n]=1
-    gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which is being built and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
+  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst "$k"); else
+    q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number'); fi || return 0
+  q=$(jq -Rcn '[inputs | select(test("^[0-9]+$")) | tonumber]' <<<"$q") && [ "$q" != '[]' ] || return 0
+  OVLN=$(jq length <<<"$q")
+  # One issue and no card on the belt: nothing to judge it beside. Every issue judged against these cards already: no call.
+  [ "$belt" != '[]' ] || [ "$OVLN" -gt 1 ] || return 0
+  for n in $(jq -r '.[]' <<<"$q"); do [ -n "${OVL_SEEN[$n]+1}" ] || [ -n "${OVL_SEEN[$n $belt]+1}" ] || todo=1; OVL_SEEN[$n $belt]=1; done
+  [ -n "$todo" ] || return 0
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of $(jq -r 'map("#\(.)") | join(", ")' <<<"$q") failed ($ans); they are picked without it" >&2; OVLN=''; return 0; }
+  [ "$ans" != NONE ] || return 0
+  # One "<issue> TAB <#N> TAB <file>" line for each issue that waits, in queue order. Read from a list, not stdin:
+  # depends() and gh_write ask GitHub.
+  mapfile -t l <<<"$ans"
+  for r in "${l[@]}"; do
+    IFS=$'\t' read -r n d f <<<"$r"
+    [ -z "${OVL_SEEN[$n]+1}" ] || continue # the owner's × on the Board is not undone
+    ans=$(depends "$n" add "$d" 2>&1) || { echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
+    OVL_SEEN[$n]=1 OVLN=$((OVLN - 1))
+    w='is being built'; jq -e --argjson d "$d" 'index($d) != null' <<<"$belt" >/dev/null || w='is queued before it'
+    gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which $w and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
       || echo "conveyor: #$n now waits on #$d; no comment could be added to it" >&2
     OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL") || return 0
   done
@@ -614,11 +629,12 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
     + (if $e == "" then "; no error output" else "; its error output: " + $e end)'
   [ "$rc" = 0 ] && return 1 || return $rc
 }
-# One same-file judgement (overlap()): prints "<card's issue>\t<file>" or NONE, else why not and fails.
-overlapcall() { # <issue> <the belt's issues, a JSON array> <open issues json> <the control record>
+# One same-file judgement of every queued issue (overlap()): prints NONE, or one "<issue>\t<#N>\t<file>" line for each
+# issue that waits, else why not and fails. #N is a card's issue on the belt or a queued issue before it.
+overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's issues, a JSON array> <open issues json> <the control record>
   local p d rc s a
-  p=$OVERLAP$'\n\n'$(jq -r --argjson n "$1" --argjson b "$2" 'def show: "#\(.number) \(.title // "")\n\((.body // "")[0:4000])\n";
-    "# The queued issue\n" + (map(select(.number == $n)) | map(show) | join("")) + "\n# The cards on the belt\n" + (map(select(.number | IN($b[]))) | map(show) | join("\n"))' <<<"$3") \
+  p=$OVERLAP$'\n\n'$(jq -r --argjson q "$1" --argjson b "$2" 'def show: "#\(.number) \(.title // "")\n\((.body // "")[0:4000])\n"; . as $is |
+    "# The queued issues\n" + ([$q[] as $n | $is[] | select(.number == $n)] | map(show) | join("\n")) + "\n# The cards on the belt\n" + (map(select(.number | IN($b[]))) | map(show) | join("\n"))' <<<"$3") \
     || { echo "the issues could not be read"; return 1; }
   d=$(mktemp -d) || { echo "no scratch folder"; return 1; }
   if [ -n "${CONVEYOR_OVERLAP_CMD:-}" ]; then
@@ -627,12 +643,17 @@ overlapcall() { # <issue> <the belt's issues, a JSON array> <open issues json> <
     s=$(askmodel "$d" "$OVERLAP_TIMEOUT" low "$4" "$p"); rc=$?
     [ -z "$s" ] || { rm -rf "$d"; echo "$s"; return 1; }
   fi
-  # Exactly one line (backticks and spaces around it dropped): NONE, or DEPENDS on a card of the belt and one file.
-  a=$(jq -Rrsn --argjson b "$2" 'input | split("\n") | map(gsub("^[[:space:]`*]+|[[:space:]`*]+$"; "") | select(. != ""))
-      | select(length == 1) | .[0] | if . == "NONE" then . else capture("^DEPENDS #(?<n>[0-9]+):[[:space:]]*(?<f>[^[:space:]].{0,199})$")
-      | select(.n | tonumber | IN($b[])) | "\(.n)\t\(.f)" end' "$d/answer" 2>/dev/null)
+  # Its lines (backticks and spaces around each dropped): NONE alone, or DEPENDS lines, each of a queued issue named
+  # once, on a card of the belt or a queued issue before it, and one file. Any other line fails the whole answer.
+  a=$(jq -Rrsn --argjson b "$2" --argjson q "$1" 'input | split("\n") | map(gsub("^[[:space:]`*]+|[[:space:]`*]+$"; "") | select(. != "")) as $l
+      | if $l == ["NONE"] then "NONE" else
+        [$l[] | capture("^#(?<q>[0-9]+) DEPENDS #(?<n>[0-9]+):[[:space:]]*(?<f>[^[:space:]][^\t]{0,198})$") | .q |= tonumber | .n |= tonumber] as $c
+        | select($l != [] and ($c | length) == ($l | length) and ($c | map(.q) | unique | length) == ($c | length))
+        | select(all($c[]; .n as $y | ($q | index($y)) as $j | .q as $x | ($q | index($x)) as $i
+          | $i != null and (($y | IN($b[])) or ($j != null and $j < $i))))
+        | $c | sort_by(.q as $x | $q | index($x)) | .[] | "\(.q)\t\(.n)\t\(.f)" end' "$d/answer" 2>/dev/null)
   rm -rf "$d"
   [ "$rc" = 0 ] || { echo "exit $rc; 124 is the ${OVERLAP_TIMEOUT}s timeout"; return 1; }
-  [ -n "$a" ] || { echo "the answer was not NONE or one DEPENDS line naming a card on the belt"; return 1; }
+  [ -n "$a" ] || { echo "the answer was not NONE or DEPENDS lines, each of a queued issue on a card on the belt or an issue queued before it"; return 1; }
   printf '%s\n' "$a"
 }

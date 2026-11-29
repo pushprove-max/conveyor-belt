@@ -401,3 +401,12 @@ t_lanesunkept() {
   [ "$(jq -c '[(.recordsNow.started | length), .queue.unserved]' <<<"$out")" = '[3,[{"kind":"release","count":1,"cards":[7]}]]' ] \
     || fail "the kept snapshot with #6, card $c and the fix of $r started since: started $(jq -c '.recordsNow.started' <<<"$out") queue.unserved $(jq -c '.queue.unserved' <<<"$out")"
 }
+# Bug (issue 1906): the turn's one same-file check judged only the first issue a free lane starts, so the picks after
+# it started the next ones unjudged. lanefirst <count> gives the first <count> issues whose kind a free lane starts,
+# in queue order, passing over the kinds no free lane takes.
+t_lanefirstcount() {
+  setup '[]'
+  local got
+  got=$(printf '%s\n' '{"take": ["issue", "test"]}' '5 release' '6 issue' '7 test' '8 issue' | lanefn lanefirst 2 | tr '\n' ' ')
+  [ "$got" = '6 7 ' ] || fail "lanefirst 2 on #5 (release), #6 (issue), #7 (test), #8 (issue) with issue and test lanes free gave '$got', not #6 and #7; $(cat "$T/$CASE/err")"
+}
