@@ -255,7 +255,8 @@
     const going = !!(run && (run.ended === null || run.coverage === 'running'));
     // mapping: the open run's suite ended (its state passed or failed) and its coverage map is under way: the panel
     // shows the suite's result, not a suite that runs. The result is the record's suiteResult (relsuite() in
-    // release-prep.sh), as the run's state is refused when its status could not be posted; a record without it, its state.
+    // release-prep.sh), as the run's state is refused once its map ends when its status could not be posted; a record
+    // without it, its state.
     const said = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed') ? run.suiteResult : run && run.state;
     const mapping = going && run.coverage === 'running' && (said === 'passed' || said === 'failed');
     const mapFailed = mapping && said === 'failed';

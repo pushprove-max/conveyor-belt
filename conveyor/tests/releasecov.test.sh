@@ -76,19 +76,62 @@ t_relcovanyway() {
 # Bug (review of a slice of issue 1707): the end written before the map made the run's state refused, so while the map
 # ran the record no longer held the suite's result (the Release panel showed a suite that runs). While the map runs, the
 # record names the step (coverage: "running") and holds the suite's result (suiteResult) and its counts.
+# Bug (review of the slice that keeps the suite's result): the end written before the map still made the state refused
+# when the post failed, so the record read refused while the map ran. The state stays passed until the map is made, and
+# the run still ends refused.
 t_relcovposted() {
   local out rr=$T/$CASE/cards/release/run.json
   covsetup 'echo map > cov.jsonl' \
-    "jq -e '.coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files.failed == []' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
+    "jq -e '.state == \"passed\" and .coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files.failed == []' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
   # stub: gh whose status post fails while the suite passed
   printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
     || fail "the fixture could not be made"
   out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && grep -qF 'could not be posted (the suite passed)' <<<"$out" || fail "release-prep did not fail on the status post: $out"
   [ "$(grep -c . "$STUB/cov-at" 2>/dev/null)" = 1 ] && ! grep -qF 'the whole suite failed, so no coverage map' <<<"$out" \
     || fail "the passed suite's coverage map was skipped when its status could not be posted: $(cat "$STUB/cov-at" 2>&1) $out"
-  [ ! -e "$STUB/cov-bad" ] || fail "while the map ran, the record did not name the step and hold the suite's result and counts: $(cat "$STUB/cov-bad")"
-  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false' "$rr" > /dev/null \
+  [ ! -e "$STUB/cov-bad" ] || fail "while the map ran, the record's state was not passed, or it did not name the step and hold the suite's result and counts: $(cat "$STUB/cov-bad")"
+  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false and has("endState") == false' "$rr" > /dev/null \
     || fail "the ended run's record is not refused with its suite's result kept: $(cat "$rr")"
+}
+# Bug (review of the slice that keeps the suite's state while the map runs): `release-run stop` while the map ran after
+# the status post failed ends the run before its own end writes refused, and the stop took off only the map's mark, so
+# the record stayed a passed release-prep, which the next release-run takes as its suite's pass. The stop makes the state
+# the one the end before the map held: refused.
+t_relcovpoststop() {
+  local O RUN out
+  runsetup true
+  covcmd 'timeout '"$(loadlimit 300)"' sleep 300 & echo $! > "$STUB/map-unit"; wait' # sleep: the map's unit, which only the stop ends
+  # stub: gh whose status post fails while the suite passed
+  printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
+    || fail "the fixture could not be made"
+  out=$(loop release-run prep 1.1.0 2>&1) || fail "release-run prep did not start the run: $out"
+  # wait_until: the map starts in the run's background process; only its note shows when it runs.
+  wait_until '[ -s "$STUB/map-unit" ]' || fail "the map did not start: $(cat "$T/$CASE/cards/release/run.log" 2>&1)"
+  jq -e '.state == "passed" and .endState == "refused" and .coverage == "running"' "$RUN" > /dev/null \
+    || fail "while the map runs after the failed status post, the record is not passed with a refused end held: $(cat "$RUN")"
+  out=$(loop release-run stop 2>&1) || fail "the stop failed: $out"
+  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false and has("endState") == false
+    and (.reasons | index("the coverage map was stopped by the owner"))' "$RUN" > /dev/null \
+    || fail "release-run stop during the map after the failed status post did not leave the run refused: $(cat "$RUN")"
+}
+# Bug (same review): a run killed while the map ran after the status post failed leaves its record passed with the map's
+# mark on. The snapshot showed it as a passed release-prep, and the next release-run took it as the suite's pass and ran
+# release with no suite. The record is as such a kill leaves it (its process gone, the lock free): the snapshot shows it
+# refused, and release-run runs release-prep's suite again.
+t_relcovpostkilled() {
+  local O RUN out p
+  runsetup true
+  true & p=$!; wait "$p" # a process that has ended: the killed run's
+  mkdir -p "${RUN%/*}" && jq -n --arg o "$O" --argjson p "$p" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-29T09:00:00Z",
+    ended: "2026-11-29T10:00:00Z", state: "passed", suiteResult: "passed", endState: "refused", coverage: "running", sha: $o, pid: $p,
+    mode: "serial", atOnce: 1, machine: {kind: "local"}, moved: false, done: 1, failed: 0, cases: [], reasons: []}' > "$RUN" || fail "the fixture could not be made"
+  [ "$(loop snapshot --fresh | jq -r '.suites[] | select(.kind == "release") | "\(.state) \(has("coverage")) \(has("endState"))"')" = "refused false false" ] \
+    || fail "the snapshot of the run killed during the map after the failed status post does not show it refused: $(loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release")')"
+  out=$(loop release-run 1.1.0 2>&1) || fail "release-run did not start: $out"
+  # relwait: the run goes on in its background process; only its record shows when it has ended.
+  relwait "the run did not end released" '.step == "release" and .ended != null'
+  grep -qF 'release-prep 1.1.0 is running, then release' <<<"$out" && [ "$(wc -l < "$STUB/runs")" = 1 ] \
+    || fail "release-run took the killed run's refused prep as the suite's pass: $out; suite runs: $(cat "$STUB/runs" 2>&1)"
 }
 # Bug (review of issue 1712): the skip went by the suite's raw result, so a suite that failed in the whole run and passed
 # once each failed case ran alone (judged flaky: the suite passes) still made no map. The failing case passes alone, the

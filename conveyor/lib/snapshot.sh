@@ -44,7 +44,8 @@
 #   moved, reasons}, and a release's rerun (while its failed cases run again: {round, case, since, judged, total, done, failed,
 #   files, at: when that pass last moved}; else null), and its coverage ("running" while its run makes the coverage
 #   map, ended or not: relcov(), lib/relcov.sh) and its suiteResult (the suite's result, passed or failed, once it
-#   ended: a run refused for its status post still says passed; none in a record from an older engine): the release
+#   ended: a run refused for its status post still says passed; none in a record from an older engine), and its endState
+#   while that map runs (the state its end holds, which it takes once the map ends or is stopped): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
 #   head, releases}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
@@ -448,9 +449,10 @@ suites() {
               + {at: ([.rerun.since, $at, (if $lg == "" then null else $lg | tonumber | todate end)] | map(select(type == "string" and . != "")) | max)} else . end)
             | . + (.counts // $p) | del(.counts) | if .main != null and $h != "" and .main != $h then .moved = true else . end' <<<"$r"); fi
     # A run whose end was written before its coverage map (relsuite(), commands/release-prep.sh) and that let the lock
-    # go with the map's mark still on (killed while the map was made): the map no longer runs.
+    # go with the map's mark still on (killed while the map was made): the map no longer runs, and its state is the one its
+    # end holds (endState: refused when the suite's status could not be posted).
     elif [ "$(jq -r '.coverage // ""' <<<"$r")" = running ] && ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; then
-      r=$(jq -c 'del(.coverage)' <<<"$r")
+      r=$(jq -c '.state = (.endState // .state) | del(.coverage, .endState)' <<<"$r")
     fi
   fi
   # A full test's marker read before and after its lock is found free ended with no result (fulldead()): a run that

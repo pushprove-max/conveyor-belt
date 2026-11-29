@@ -644,10 +644,10 @@ releasestop() { # [<version> | <since>]
   [ $rc != 0 ] || { hoststop "$p" "$s"; hs=$?; }
   # .counts: the suite's counts while its failed cases run alone, which the run's own end takes into the record; the
   # stop does the same, as the snapshot does for a run that ended with no record of it (lib/snapshot.sh suites()). A run
-  # whose end relsuite() wrote before its coverage map (coverage: "running") keeps that end and its suite's result: only
-  # the map is stopped.
+  # whose end relsuite() wrote before its coverage map (coverage: "running") keeps that end, and its state is the one that
+  # end holds (endState: refused when the suite's status could not be posted): only the map is stopped.
   [ $rc != 0 ] || relrec --argjson p "$p" --arg s "$s" --arg t "$(clock)" 'if .pid != $p or .since != $s then .
-    elif .ended != null then del(.coverage) | .reasons += ["the coverage map was stopped by the owner"]
+    elif .ended != null then .state = (.endState // .state) | del(.coverage, .endState) | .reasons += ["the coverage map was stopped by the owner"]
     else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = $t | .reasons = ["stopped by the owner"] end'
   [ -z "$lk" ] || exec {lk}>&-
   # Not the lock, but another run's record: that run took the lock once this one's processes had let it go.
