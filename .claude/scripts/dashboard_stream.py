@@ -118,7 +118,7 @@ def figures_only(old, new):
 # loop's counts now that /units gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
 # state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
 # record of the checkout (by its main), and asks the fetch for otherwise.
-UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap')
+UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
 
 

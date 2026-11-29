@@ -117,8 +117,10 @@ export type Landed = Card & Times & Priced & { closed: boolean; at: number | nul
 // behind). onBelt: the record's
 // cards on the belt; landing: those of them landing or landed, in Push (the cap does not count them). waiting: the
 // loop's count of its cards that wait and do no work, on another card or for main to change (health.waitingCount;
-// while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say.
-export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number }
+// while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say. testSkip:
+// the project's rule Skip the Test step (the snapshot's testSkip), null when the snapshot does not say (an older
+// engine): true leaves the Test column out of its BUILD MATRIX (matrixTable()).
+export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; testSkip?: boolean | null }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
@@ -324,7 +326,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     loop: { repo, state: one(j.health?.state), reason: one(j.health?.reason), loop: typeof j.health?.loop === 'boolean' ? j.health.loop : null, building: num(j.health?.building),
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
-      onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length },
+      onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length,
+      testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null },
     needs: [
       ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics) })),
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
@@ -1481,20 +1484,24 @@ const withWait = (room: number, text: (wait: boolean) => string) => { const t = 
 // out when fewer than 6 columns are left after Cost. A card with a step not priced has `$4.10+` in Cost, and its known
 // dollars and the gap in full on a line under its row: in the shared column they widened every row, and a narrow pane
 // cut the costs off. Where the row with its Cost column is wider than the pane even without Age, the column is left
-// out and each card's dollars go on the line under its row in full (dollarsLine), so a cost is never cut.
-const matrixTable = (s: State, cards: Belt[], w: number): Line[] => {
+// out and each card's dollars go on the line under its row in full (dollarsLine), so a cost is never cut. A project
+// with the rule Skip the Test step on (its loop's testSkip true) has no Test column: each of its cards' Test step only
+// ever says skipped; with the rule off or not given (an older engine) the column shows.
+const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean): Line[] => {
   const rows = cards.map(b => {
     const all = overallOf(b, s.now)
     return { b, id: beltId(b), age: all === null ? '–' : fmtSec(all), cost: !b.reading ? '–' : cardDollars(b, true) ?? 'partial' }
   })
   const idW = Math.max(2, ...rows.map(r => cols(r.id))), ageW = Math.max(3, ...rows.map(r => cols(r.age))), costW = Math.max(4, ...rows.map(r => cols(r.cost)))
-  const stepsW = STEP_NAMES.length * 2 - 1
+  const shown = (_: unknown, i: number) => !testSkip || STEP_NAMES[i] !== 'Test'
+  const steps = STEP_NAMES.filter(shown)
+  const stepsW = steps.length * 2 - 1
   const costCol = idW + 2 + stepsW + 2 + costW <= w
   const noAge = idW + 2 + stepsW + (costCol ? 2 + costW : 0)
   const age = noAge + 2 + ageW <= w
   const fixed = noAge + (age ? 2 + ageW : 0)
   const titleW = w - fixed - 2 >= 6 ? w - fixed - 2 : 0
-  const head = `${padR('ID', idW)}  ${STEP_NAMES.map(n => n[0]).join(' ')}${age ? `  ${padL('Age', ageW)}` : ''}${costCol ? `  ${padL('Cost', costW)}` : ''}${titleW ? '  Title' : ''}`
+  const head = `${padR('ID', idW)}  ${steps.map(n => n[0]).join(' ')}${age ? `  ${padL('Age', ageW)}` : ''}${costCol ? `  ${padL('Cost', costW)}` : ''}${titleW ? '  Title' : ''}`
   // The card's own name (no project name: the heading has it) goes before its title.
   const text = (b: Belt) => kindOf(b)?.title || [b.issue ? '' : b.name, shortTitle(b.title)].filter(Boolean).join(' ') || (b.issue ? '' : 'a branch with no issue')
   const title = (b: Belt): Line => [{ t: '  ' }, ...fitWidth([{ t: text(b), c: C.name }], titleW)]
@@ -1502,7 +1509,7 @@ const matrixTable = (s: State, cards: Belt[], w: number): Line[] => {
     fitWidth([{ t: head, d: true }], w),
     ...rows.flatMap((r): Line[] => [fitWidth([
       { t: padR(r.id, idW), c: C.name, b: true }, { t: '  ' },
-      ...statesOf(r.b).flatMap((st, i) => [...(i ? [{ t: ' ' }] : []), markOf(r.b)(st)]),
+      ...statesOf(r.b).filter(shown).flatMap((st, i) => [...(i ? [{ t: ' ' }] : []), markOf(r.b)(st)]),
       ...(age ? [{ t: `  ${padL(r.age, ageW)}`, d: true }] : []),
       ...(costCol ? [{ t: '  ' }, { t: padL(r.cost, costW), c: C.cost }] : []),
       ...(titleW ? title(r.b) : []),
@@ -1520,7 +1527,7 @@ export const matrixModel = (s: State, snap: Snap, w: number): Line[] => {
   // section() (spread) drops a right side wider than w - 3 whole.
   const right = (l: Loop) => withWait(w - 3, wait => `${l.repo} · ${slotsOf(l, wait)}`)
   return [
-    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w)])
+    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w, g.l.testSkip === true)])
       : [section('BUILD MATRIX', idle[0] ? right(idle[0].l) : '', w), empty('nothing on the belt')]),
     ...(full.length ? idle : idle.slice(1)).map(g => fitWidth([{ t: withWait(w, wait => `  ${g.l.repo} ${slotsOf(g.l, wait)}`), d: true }], w)),
   ]

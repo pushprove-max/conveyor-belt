@@ -237,6 +237,8 @@
 #   wrap | card, ...}), else null.
 # testSlots: the machine's test-slot pool (lib/slots.sh), {used: the slots a test run holds now, of: the pool's size};
 #   null when the pool cannot be read.
+# testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
+#   false; null when the control record cannot be read. /units leaves out the Test column of a project with it true.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
 #   entries first: case, count (the entries in those FLAKY_DAYS days), issue (the one last filed for it, else null),
@@ -1610,6 +1612,7 @@ snapshot() (
          | {card, issue, sha, time: $p.time, day: ($p.time | day)}],
        health: $h,
        testSlots: $ts,
+       testSkip: ($control.rules.testskip | if type == "boolean" then . else null end),
        cost: (($steps | map(select((.time | day) == $day))) as $td | [$week[] | .card] as $wk
          | [$all[0][] | select(.card | IN($wk[])) | .runSteps[]] as $ws | {
          today: (if $priced then $td | priced else null end), todayLeftOut: ($td | leftout), todayEstimate: ($td | estimated), week: (if $priced then $steps | priced else null end), weekLeftOut: ($steps | leftout), weekEstimate: ($steps | estimated),

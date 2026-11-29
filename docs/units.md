@@ -238,7 +238,7 @@ A word wider than the pane breaks between whole characters.
   card id ends in, or `card` when it ends in no number or in `-0`. The same ID shows in WORKER ACTIVITY (a narrow wait row there can leave out
   the parent issue, below),
   LANDED TODAY, the lists of cards that need you and the toasts. After the ID: one column for each step (`B R F T L P`: Build,
-  Review, Fix, Test, Land, Push), its overall time (`Age`), its cost and, last, its short title (`Title`; a review follow-up shows its finding there, as the file's name and line and the finding's text, with no `[P1]` or `[E2]` tag; a fix card of a red main shows its name, `Main is red (<commit>)`). The title
+  Review, Fix, Test, Land, Push; a project with the rule Skip the Test step on has no `T` column), its overall time (`Age`), its cost and, last, its short title (`Title`; a review follow-up shows its finding there, as the file's name and line and the finding's text, with no `[P1]` or `[E2]` tag; a fix card of a red main shows its name, `Main is red (<commit>)`). The title
   uses the remaining width of the row, and a title that is too long ends in `…`. A step shows `▶` while it runs,
   `‖` while the card waits for another card, `✓` when it is done, `✗` when it failed and `·` when the card did not get to it (Fix after a GO, too). A dim
   legend is under the table. Each project with cards on the belt has its own matrix. Each other project of the

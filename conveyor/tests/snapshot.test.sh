@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: what the snapshot (lib/snapshot.sh) reads of the machine beyond the cards' records: the test slots, and
-# a bug card's proof run on main's code, a step's wait for its seat's CLI.
+# a bug card's proof run on main's code, a step's wait for its seat's CLI; and the rule Skip the Test step (testSkip).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -22,6 +22,23 @@ t_snapslots() {
   [ "$(loop snapshot --fresh | jq -c .testSlots)" = '{"used":1,"of":2}' ] || fail "with slot 1 held: $(loop snapshot --fresh | jq -c .testSlots)"
   exec {f}>&-
   [ "$(loop snapshot --fresh | jq -c .testSlots)" = '{"used":0,"of":2}' ] || fail "once slot 1 was given back: $(loop snapshot --fresh | jq -c .testSlots)"
+}
+
+# Bug it catches (#1923): the snapshot did not say whether the project skips its Test step, so /units drew a Test
+# column whose cells only ever said skipped. testSkip is the control record's rule Skip the Test step: true once it is
+# turned on, false once off again, and null when the record cannot be read (/units then shows the column, as before).
+t_snaptestskip() {
+  local got
+  setup "[]"
+  loop control rules testskip=on > /dev/null || fail "control rules testskip=on failed"
+  got=$(loop snapshot --fresh | jq -c .testSkip)
+  [ "$got" = true ] || fail "with the rule on (control rules testskip=on), the snapshot's testSkip is $got"
+  loop control rules testskip=off > /dev/null || fail "control rules testskip=off failed"
+  got=$(loop snapshot --fresh | jq -c .testSkip)
+  [ "$got" = false ] || fail "with the rule off (control rules testskip=off), the snapshot's testSkip is $got"
+  echo '{"mode": ' > "$ST/control.json"
+  got=$(loop snapshot --fresh | jq -c .testSkip)
+  [ "$got" = null ] || fail "with a control record cut short ({\"mode\": ), the snapshot's testSkip is $got"
 }
 
 # Bug (#359): `foreman status` failed with "FileNotFoundError: .../T/tmp.XXXXXXXXXX/cardruns.jq" while the loop worked.
