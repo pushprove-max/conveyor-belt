@@ -424,6 +424,23 @@ stdin_runner() {
     esac
   done
 }
+# xargs_feed <producer word>...: adds to TGT, each with a `/`, the producer's operands less rg/grep's patterns (each
+# -e/-f value, else the first operand unless `--files` or `--type-list` sits anywhere). Words stay whole, bytes as given.
+xargs_feed() {
+  local r=0 g=0 s=0 w; local -a o=()
+  [ $# -gt 0 ] || return 0
+  [[ $1 =~ (^|/)(rg|e?grep)$ ]] && r=1 g=1; shift
+  for w; do
+    if [ $s = 1 ]; then s=0; continue; fi
+    if [ $r = 1 ] && [[ $w =~ ^-[A-Za-dg-z]*[ef] || $w =~ ^--(regexp|file)(=|$) ]]; then
+      g=0; [[ $w =~ ^-[A-Za-dg-z]*[ef]$ || $w =~ ^--(regexp|file)$ ]] && s=1; continue
+    fi
+    [ $r = 1 ] && [[ $w == --files || $w == --type-list ]] && g=0
+    [[ $w == -* ]] && continue
+    o+=("$w/")
+  done
+  TGT+=("${o[@]:g}")
+}
 # The delimiter of an unquoted `<<` (never `<<<`); HQ carries the open quote
 # across calls, so `node -e "x('<<EOF')"` declares nothing, even over lines.
 HQ=""
@@ -509,7 +526,7 @@ for i in "${!SH_SEGS[@]}"; do
   TGT=(); case "${1##*/}" in
     find) shift; while [ $# -gt 0 ] && [[ $1 != [-\!\(]* ]]; do TGT+=("$1/"); shift; done; while [ $# -gt 0 ] && [[ $1 != -exec* && $1 != -ok* ]]; do shift; done; shift ;;
     xargs) shift; while [[ ${1-} == -* ]]; do [[ $1 == -[IdEnPLsa] ]] && shift; shift; done
-           for ((J=i; J>0; J--)); do [ "${SH_SEGS[J]:0:1}" = 1 ] || break; mapfile -t -O ${#TGT[@]} TGT < <(seg_words "${SH_SEGS[J-1]:1}" | awk 'NR==1 { r = g = $0 ~ /(^|\/)(rg|e?grep)$/; next } s { s = 0; next } r && (match($0, /^-[A-Za-dg-z]*[ef]/) || /^--(regexp|file)(=|$)/) { g = 0; s = RLENGTH == length($0) || /^--(regexp|file)$/; next } r && /^--(files|type-list)$/ { g = 0 } /^-/ { next } { o[++n] = $0 } END { for (k = 1 + g; k <= n; k++) print o[k] "/" }'); done ;;
+           for ((J=i; J>0; J--)); do [ "${SH_SEGS[J]:0:1}" = 1 ] || break; mapfile -d '' -t XW < <(seg_words "${SH_SEGS[J-1]:1}"); xargs_feed "${XW[@]}"; done ;;
   esac
   unwrap "$@"; set -- "${WRAP[@]}" # find -exec env sed -i, xargs nice sed -i
   case "${1##*/}" in
@@ -1172,7 +1189,7 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
           WR_P=$(wr_real "$WR_CWD" "$WR_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P ;;
         env:-S|env:--split-string|env:-S?*|env:--split-string=*)
           case "$WR_X" in -S|--split-string) WR_N=2 ;; *) WR_N=1; WR_V=${WR_X#-S}; WR_V=${WR_V#--split-string=} ;; esac
-          mapfile -t WR_SPLIT < <(seg_words "$WR_V")
+          mapfile -d '' -t WR_SPLIT < <(seg_words "$WR_V")
           WR_W=("${WR_W[@]:0:WR_I}" "${WR_SPLIT[@]}" "${WR_W[@]:WR_I+WR_N}"); continue ;;
         timeout:-k|timeout:--kill-after|timeout:-s|timeout:--signal|nice:-n|nice:--adjustment|exec:-a|time:-f|time:--format|time:-o|time:--output|bash:-o|bash:-O|bash:+o|bash:+O|bash:--rcfile|bash:--init-file|sh:-o|sh:+o|stdbuf:-i|stdbuf:-o|stdbuf:-e)
           WR_I=$((WR_I + 1)) ;;

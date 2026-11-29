@@ -38,7 +38,7 @@ runs() {
   local -a words
   heredoc_runs "$1" && return 0
   while IFS= read -r -d '' seg; do
-    mapfile -t words < <(seg_words "${seg:1}")
+    mapfile -d '' -t words < <(seg_words "${seg:1}")
     sys=0 verb=0 shell=0 live=0
     live_sub "${seg:1}" && live=1
     for i in "${!words[@]}"; do

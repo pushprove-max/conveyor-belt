@@ -155,6 +155,14 @@ check "a restart by eval with the \$'...' unit as a word of its own is refused" 
   "$(run "eval systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
 check "an is-active over ssh with the \$'...' unit as a word of its own passes" rc=0 \
   "$(run "ssh devhost systemctl --user is-active \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: a word that held a line end (a decoded $'\n', or a quoted multi-line text) was read as several words, so the
+# command given to bash -c lost its verb, and a line that ends in \ was not joined to the next as bash joins it.
+check "a restart in bash -c with a decoded \\ and line end before the verb is refused" rc=2 \
+  "$(run "bash -c \$'systemctl --user \\x5c\\nrestart conveyor-machine.service'" | tail -n 1)"
+check "a restart in bash -c with a quoted \\ and line end before the verb is refused" rc=2 \
+  "$(run "bash -c 'systemctl --user \\"$'\n'"restart conveyor-machine.service'" | tail -n 1)"
+check "is-active in bash -c with a quoted \\ and line end passes" rc=0 \
+  "$(run "bash -c 'systemctl --user \\"$'\n'"is-active conveyor-machine.service'" | tail -n 1)"
 
 # Bug: a guard not registered, or registered with a command that cannot run it, refuses nothing in that session. Each
 # registered command is run as Claude Code runs it (bash -c, in a project): the plugin's through shim.sh, in a
