@@ -72,8 +72,7 @@ fresh() {
 # ready -- what every part but the first begins with: a certificate, the first user (max, the admin), the server, and
 # max logged in on this browser ($JAR, trusted).
 ready() {
-  cli make-cert >/dev/null || fail "ready: could not make the certificate"
-  printf '%s\n%s\n' "$PW" "$PW" | cli add-user max >/dev/null || fail "ready: could not add max"
+  cp -Rp "$SEED/." "$A/" || fail "ready: could not copy the certificate and the login store"
   serve
   [ "$(login "$JAR" true main-test)" = 200 ] || fail "ready: max could not log in: $(cat "$M/login.out")"
 }
@@ -119,6 +118,12 @@ dash() { printf 'window.DASH = {"updatedAt":"%s","panels":{"belt":{"error":null,
 nlines() { wc -l < "$1" | tr -d ' '; }
 PARTS=()
 started() { PARTS+=("$1:$!"); } # <part>, after its ( ... ) &
+# The certificate and the login store with max in it that ready() gives each part, made once here and copied: a
+# make-cert and an add-user (its scrypt) in each of ten parts cost about 5 CPU s a run. basics makes its own.
+SEED=$TOP/seed; mkdir -p "$SEED"; echo '{"noLoginHere": false}' > "$SEED/dashboard-auth.json"
+CONVEYOR_DASHBOARD_AUTH=$SEED/dashboard-auth.json cli make-cert >/dev/null \
+  && printf '%s\n%s\n' "$PW" "$PW" | CONVEYOR_DASHBOARD_AUTH=$SEED/dashboard-auth.json cli add-user max >/dev/null \
+  || fail "seed: could not make the certificate and add max"
 
 ( fresh basics "${PORTS[0]}"
 # No certificate, no server: it never falls back to plain HTTP.
@@ -695,9 +700,12 @@ jq -n --arg m "$HM" --arg l "$L" '{host: "buildhost", ssh: "user@buildhost", mai
 }
 # The host main the running server reports (GET /me, as the logged-in $GJ); any other than $HM is a real loop, so
 # the test stops before a POST reaches it (kill: ctl runs inside $(...), where exit would end only that subshell).
+# The header is read in bash, not by tr and awk: this runs before each of some 450 requests. Two such headers fail.
 host_guard() {
-  local hm; hm=$(command curl -s --cacert "$CERT" -b "$GJ" -D - -o /dev/null "$U/me" | tr -d '\r' \
-    | awk -F': ' 'tolower($1) == "x-conveyor-main" { print $2 }')
+  local h l hm=''; h=$(command curl -s --cacert "$CERT" -b "$GJ" -D - -o /dev/null "$U/me")
+  while IFS= read -r l; do
+    l=${l%$'\r'}; [[ ${l,,} == 'x-conveyor-main: '* ]] && hm=${hm:+$hm$'\n'}${l#*: }
+  done <<< "$h"
   [ "$hm" = "$HM" ] || { echo "FAIL: control_reaches_only_the_tests_host: the server's host main is '$hm', not $HM; nothing sent" >&2; kill "$$"; exit 1; }
 }
 ctl() {
@@ -713,8 +721,8 @@ calls() { cat "$F/conveyor-calls" 2>/dev/null; }
 
 # control_part <part> <port> -- a part on the control host, max logged in on control-test ($A/ct).
 control_part() {
-  fresh "$1" "$2"; ready; control_setup
-  restart; [ "$(login "$A/ct" true control-test)" = 200 ] || fail "control route: login refused"
+  fresh "$1" "$2"; control_setup; ready
+  [ "$(login "$A/ct" true control-test)" = 200 ] || fail "control route: login refused"
   GJ=$A/ct
 }
 # control_actions <action>... -- each action of `conveyor.sh control` reaches that command, on host.json's main, over
