@@ -552,6 +552,13 @@ filing command, `lanes/research-file <title> < <body>`, whose filer the shell ru
 that way starts held, as the Foreman's do, and is built only once the owner releases it. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
+At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
+to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
+checks out that commit with no branch, and makes them read-only again by the rule `create` uses. The start text then
+says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the
+start text gives its commit, its date and the reason. The fast lane gets the same at its session start, but it moves
+only when it holds none of the owner's work ([Lanes](../docs/lanes.md)).
+
 ## Test slots
 
 Every test run on the machine takes its workers from one pool of test slots, so test runs never share a core with

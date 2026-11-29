@@ -17,9 +17,10 @@
 #   how). The lane's own folder (`lanes/research` in the state folder) holds what filing keeps between the two. Last,
 #   it makes each file git tracks in the worktree, each folder holding one and the worktree read-only on disk, so the
 #   Edit tools, which run outside the lane's shell, cannot write them either.
-# start (SessionStart): the lane's rules: where reports go, and that work is filed by the lane's filing command
-#   (research-file, the one way out of the shell's sandbox to GitHub), where it starts held, and that a message for the
-#   project's Foreman goes by research-file --tell (foreman/tell.sh).
+# start (SessionStart): first moves the lane to the project's current main (follow, below; the hook runs outside the
+#   sandbox, so the fetch has network), then the lane's rules: where reports go, and that work is filed by the lane's
+#   filing command (research-file, the one way out of the shell's sandbox to GitHub), where it starts held, that a
+#   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
 # guard (PreToolUse): refuses a git command that can change what git tracks (a commit, a push; git by any path; a
 #   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
 #   program whose commands cannot be read: a program the session could have written (a file git does not track, run by
@@ -63,7 +64,7 @@ lanenote() { # <main checkout> <the lane's folder>
 }
 
 create() {
-  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld f fs=(.)
+  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld f
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   [ -n "$lane" ] || { echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2; return 1; }
@@ -108,17 +109,46 @@ create() {
   # The settings name the install by its path: listed in the machine's uses file, so prune() (lib/install.sh) keeps it.
   f=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/uses
   grep -qxF "$w/.claude/settings.local.json" "$f" 2>/dev/null || echo "$w/.claude/settings.local.json" >> "$f" || return 1
-  # Edit and Write run in Claude Code, out of the shell's sandbox: each file git tracks (but a link, whose target could
-  # be anywhere, and a submodule), each folder holding one and the worktree itself are made read-only on disk.
-  while IFS= read -r -d '' f; do [[ $f == 1[26]0000* ]] || fs+=("${f#*$'\t'}"); done < <(git -C "$w" ls-files -s -z)
-  while IFS= read -r -d '' f; do fs+=("$f"); done < <(git -C "$w" ls-tree -r -d -z --name-only HEAD)
-  printf '%s\0' "${fs[@]}" | (cd "$w" && xargs -0 chmod a-w --) || return 1
+  modes "$w" a-w || return 1
   lanenote "$main" "$w" || return 1
   echo "conveyor: wrote the research lane's settings $w/.claude/settings.local.json; start it with: cd $(printf %q "$w") && claude"
 }
 
+# Edit and Write run in Claude Code, out of the shell's sandbox: each file git tracks (but a link, whose target could
+# be anywhere, and a submodule), each folder holding one and the worktree itself get the mode change (a-w: read-only on
+# disk; u+w: writable again, for start's move to main).
+modes() { # <worktree> <a-w or u+w>
+  local f fs=(.)
+  while IFS= read -r -d '' f; do [[ $f == 1[26]0000* ]] || fs+=("${f#*$'\t'}"); done < <(git -C "$1" ls-files -s -z)
+  while IFS= read -r -d '' f; do fs+=("$f"); done < <(git -C "$1" ls-tree -r -d -z --name-only HEAD)
+  printf '%s\0' "${fs[@]}" | (cd "$1" && xargs -0 chmod "$2" --)
+}
+
+# follow <the session's folder>: at a session's start (not after a compaction, which is no new session), the lane
+# moves to the project's current main: the fetch of lanes/follow.sh, then a detached checkout of it, its tracked files
+# made writable for it and read-only again after, by create's rule (modes). reports/ and the settings are untracked
+# and stay. It runs only in the research lane: CONVEYOR_LANE=research, as the lane's settings set it, in a linked
+# worktree of CONVEYOR_MAIN, not the main checkout, on no branch. It prints the start text's line on where the code is.
+follow() { # <the session's folder>
+  local main=${CONVEYOR_MAIN:-} w err
+  [ "${CONVEYOR_LANE:-}" = research ] && [ -n "$main" ] && w=$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null) && w=$(cd "$w" && pwd -P) \
+    && [ "$w" != "$(cd "$main" 2>/dev/null && pwd -P)" ] && ! git -C "$w" symbolic-ref -q HEAD >/dev/null \
+    && [ "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)" = "$(git -C "$main" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] \
+    || return 0
+  . "$HERE/follow.sh" || return 0
+  lanefetch "$w" "$main" || return 0
+  [ "$(git -C "$w" rev-parse HEAD)" != "$TO" ] || { lanemoved "$w"; return 0; }
+  modes "$w" u+w || { modes "$w" a-w; lanestay "$w" "its tracked files could not be made writable for the checkout"; return 0; }
+  err=$(git -C "$w" checkout -q --detach "$TO" 2>&1) || { modes "$w" a-w; lanestay "$w" "${err:-git checkout failed}"; return 0; }
+  modes "$w" a-w || { echo "# Your code is main at $(git -C "$w" rev-parse --short HEAD), but its tracked files could not all be made read-only again."; return 0; }
+  lanemoved "$w"
+}
+
 start() {
-  cat > /dev/null
+  local in src at=''
+  in=$(cat)
+  src=$(jq -r '.source // empty | strings' <<<"$in" 2>/dev/null)
+  [ "$src" = compact ] || at=$(follow "$(jq -r '.cwd // empty | strings' <<<"$in" 2>/dev/null || :)")
   cat <<'EOF'
 # Research lane: you research and report; you change nothing git tracks. A commit, a push and an edit to a tracked file are refused here.
 # Bash runs in a sandbox: it can write only reports/, the lane's folder and the temp folder; anything else is read-only.
@@ -128,6 +158,7 @@ EOF
   local f; f=$(printf %q "$HERE/research-file")
   echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes."
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."
+  [ -z "$at" ] || printf '%s\n' "$at"
 }
 
 deny() {
