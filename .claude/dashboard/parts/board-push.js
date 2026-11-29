@@ -49,6 +49,7 @@
   function caseItem(x) {
     const h = S.ctx.h, li = h('li', 'board-push-case');
     li.dataset.verdict = String(x.verdict || '');
+    li.dataset.case = String(x.case || '');  // its key in place (board-rows.js), so a refresh keeps each case's own row
     let what = 'not judged';
     if (x.verdict === 'fix') what = `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`;
     else if (x.verdict === 'flaky') what = 'flaky: passed alone every time';

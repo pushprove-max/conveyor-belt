@@ -126,7 +126,8 @@ const PANELS = [
     renamed: (body) => [[body.querySelector('[data-figure="limit"] > .board-value'), '61%'], [body.querySelector('.board-acts > [data-act="stop"]'), 'Stop now and requeue 1 card']],
     churn: (d) => { const b = d.panels.board.data; b.reason = null; b.guard.missing = true; },
     gone: ['board-state>SPAN.board-from'], came: ['board-ctl>SPAN.board-from'] },
-  // Push and tests: its rows are the push actions (by data-push) and the check runs (by project).
+  // Push and tests: its rows are the push actions (by data-push), the check runs (by project), each run's lanes (by
+  // name) and the last full run's failed cases (by name).
   { id: 'board-push', opts: {},
     base: (d) => {
       const b = d.panels.board.data;
@@ -135,25 +136,37 @@ const PANELS = [
       b.checkRuns = [{ repo: 'sample', name: 'suite', sha: 'abc1234', started: d.updatedAt, ended: null, done: 2, all: 3, counts: { passed: 1, failed: 1, running: 1 },
         lanes: [{ name: 'lint', state: 'failed', sec: 3 }, { name: 'unit', state: 'passed', sec: 9 }, { name: 'e2e', state: 'running', started: d.updatedAt }] },
       { repo: 'widgetshop', error: 'its record was not read' }];
+      b.fullTest = { command: true, why: null, running: null, last: { time: d.updatedAt, id: '0123456789ab', kind: 'run', push: true, sha: 'abc1234def', state: 'failed', exit: 1, pushed: null,
+        cases: ['t_one', 't_two', 't_three'].map((c) => ({ case: c, verdict: 'flaky' })) } };
     },
     rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push > .board-ctl'), (n) => `push:${n.dataset.push}`),
-      ...byKey(body.querySelectorAll('.board-checkrun'), (n) => `run:${n.dataset.repo}`)]),
-    title: (row) => (row.matches('.board-checkrun') ? row.querySelector(':scope > .board-check-failed, :scope > .warn-note') : null),
-    untitled: (row) => row.matches('.board-ctl'),
-    // Bug it catches: a new landed card or a lane's new state drew the push actions and every check run anew.
+      ...byKey(body.querySelectorAll('.board-checkrun'), (n) => `run:${n.dataset.repo}`),
+      ...byKey(body.querySelectorAll('.board-check-list > li'), (n) => `lane:${n.closest('.board-checkrun').dataset.repo}:${n.dataset.lane}`),
+      ...byKey(body.querySelectorAll('.board-push-case'), (n) => `case:${n.dataset.case}`)]),
+    title: (row) => (row.matches('.board-checkrun') ? row.querySelector(':scope > .board-check-head > .board-value, :scope > .warn-note') : null),
+    untitled: (row) => row.matches('.board-ctl, .board-check-list > li, .board-push-case'),
+    // Bug it catches: a new landed card, a lane's new state or a case's new verdict drew the push actions and every
+    // check run anew. A lane or a case is its name (one renamed is another row), so the run's name is what is renamed.
     rename: (d) => {
       const b = d.panels.board.data;
       b.unpushed.push({ card: 'c7-9', issue: 9 });
-      b.checkRuns[0].lanes[0].name += RENAMED; b.checkRuns[1].error += RENAMED;
+      b.checkRuns[0].name += RENAMED; b.checkRuns[1].error += RENAMED;
       b.checkRuns[0].lanes[2] = { name: 'e2e', state: 'passed', sec: 4 };
+      b.fullTest.last.cases[1] = { case: 't_two', verdict: 'declined', why: 'outside the code' };
     },
-    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li:nth-child(3)'), /^e2e · passed/]],
-    // Bug it catches too: a third landed card drew the landed cards anew, and a lane's new state every lane (each was
-    // put in place as one part of its row).
+    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li[data-lane="e2e"]'), /^e2e · passed/],
+      [body.querySelector('.board-push-case[data-case="t_two"] > .board-from'), 'declined: outside the code']],
+    // Bug it catches too: a third landed card drew the landed cards anew (each was put in place as one part of its row).
     parts: (row) => [row.querySelector(':scope > [data-act="push-landed"]'), row.querySelector(':scope > [data-act="push-now"]'),
-      ...row.querySelectorAll(':scope > .board-push-list > .board-push-item, :scope > .board-check-lanes, .board-check-list > li')].filter(Boolean),
-    churn: (d) => { const b = d.panels.board.data; delete b.landingPr; b.checkRuns.push({ repo: 'shop2', error: 'not read' }); },
-    gone: ['push:merge'], came: ['run:shop2'] },
+      ...row.querySelectorAll(':scope > .board-push-list > .board-push-item, :scope > .board-check-lanes')].filter(Boolean),
+    // Bug it catches too (F1 of #1936's review): the first lane and the first failed case pass. Lanes and cases were
+    // told apart by their place, so lint's row showed unit, unit's showed e2e, and e2e's row (still there) was taken out.
+    churn: (d) => {
+      const b = d.panels.board.data;
+      delete b.landingPr; b.checkRuns.push({ repo: 'shop2', error: 'not read' });
+      b.checkRuns[0].lanes.shift(); b.fullTest.last.cases.shift();
+    },
+    gone: ['push:merge', 'lane:sample:lint', 'case:t_one'], came: ['run:shop2'] },
   // Held and queued issues: the cards of Held and Queue (by column and issue), each open parent's row and its parts.
   { id: 'board', opts: {},
     base: (d) => {
@@ -164,6 +177,9 @@ const PANELS = [
       ...byKey(body.querySelectorAll('.board-parent'), (n) => `parent:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-part'), (n) => `part:${n.dataset.part}`)]),
     title: (row) => row.querySelector(':scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
+    // Kept too, with no row of their own above: the filter row and each group of Held (F2 of #1936's review: a
+    // replaceChildren on either passed the check).
+    kept: (body) => [body.querySelector('.board-viewbar'), ...body.querySelectorAll('.board-col[data-col="held"] .board-group')],
     // Bug it catches: each refresh drew every card, group and parent anew: a card's buttons and an open fold were lost.
     rename: (d) => {
       const b = d.panels.board.data;
@@ -203,6 +219,8 @@ for (const p of PANELS) {
       return [k, t ? [t, t.textContent] : null];
     }));
     const parts = new Map([...was].map(([k, row]) => [k, p.parts ? p.parts(row) : []]));
+    const kept = p.kept ? p.kept(body) : [];
+    assert.ok(!p.kept || (kept.length >= 2 && kept.every(Boolean)), `${p.id}: the kept boxes (the filter row, a Held group) are drawn:${kept.map((n) => n && where(n)).join(', ')}`);
 
     // The same rows with new values: each row and its title is the node it was, with the new text.
     const renamed = clone(data);
@@ -226,7 +244,7 @@ for (const p of PANELS) {
       else assert.equal(node.textContent, text, `${p.id}: the new text is shown in place`);
     }
     // The body, a kept row and every node inside a kept row: a refresh calls replaceChildren on none of them.
-    const inKept = (n) => n === body || [...was.values()].some((row) => row.contains(n));
+    const inKept = (n) => n === body || [...was.values(), ...kept].some((row) => row.contains(n));
     assert.deepEqual(calls.filter(inKept).map(where), [], `${p.id}: no replaceChildren on the body, a kept row or a part of one`);
 
     // One row leaves and one comes: only those two change; every other row is the node it was.

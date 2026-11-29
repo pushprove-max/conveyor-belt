@@ -50,6 +50,18 @@ test('the Board: a kept pin\'s Move up swaps it with the pin above it now', () =
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['c-b', 'c-c', 'c-a'], repo: 'sample' }], 'Move up on c-c over order [c-b, c-a, c-c]');
 });
 
+// Bug it catches (F3 of #1936's review): a refresh gave the focus on c-c's Move up to the first Move up in the panel,
+// c-b's, so the next Enter moved the wrong pin.
+test('the Board: a refresh leaves the focus on the pin\'s own Move up', () => {
+  const w = boot({ tab: 'control' });
+  const at = (title) => { const d = full(); d.panels.board.data.control = { ...CONTROL, order: ['c-a', 'c-b', 'c-c'] }; d.panels.board.data.queue[0].title = title; return d; };
+  deliver(w, at('First title'));
+  const up = act(board(w).querySelector('.board-pin[data-card="c-c"]'), 'pin-up');
+  up.focus();
+  next(w, at('Renamed title'));
+  assert.equal(w.document.activeElement, up, 'order [c-a, c-b, c-c], focus on c-c\'s Move up, a queued title changed');
+});
+
 // Bug it catches: Resume kept its node from paused to stopped, and its Undo still paused the loop again.
 test('the Board: a kept Resume reads its Undo from the loop as it is now', async () => {
   const w = boot({ tab: 'control' });
@@ -193,6 +205,32 @@ for (const k of ['queue', 'held']) {
     assert.match(bcard(w, n).textContent, /Renamed 150/, `${k}: Show more after #${n} was renamed shows its new title`);
   });
 }
+
+// Bug it catches (F4 and F5 of #1936's review): a refresh gave the focus on Queue's Show more or Show all to Held's,
+// and on the second check run's lane Show more to the first run's, as each is the first of its kind in the panel.
+test('the Board: a refresh leaves the focus on the Show more or Show all it was on', () => {
+  const w = boot({ tab: 'control' });
+  const lanes = Array.from({ length: 7 }, (_, i) => ({ name: `lane${i}`, state: 'passed', sec: 1 }));
+  const at = (title) => {
+    const d = full(), b = d.panels.board.data;
+    for (const [k, from] of Object.entries(LONG_COLUMN)) {
+      b[k] = Array.from({ length: 279 }, (_, i) => ({ repo: 'example', card: null, issue: from + i, title: i ? `Issue ${i}` : title, url: `${P}/${from + i}`, priority: 'P2', followup: false, retried: false }));
+    }
+    b.checkRuns = ['sample', 'widgetshop'].map((repo) => ({ repo, name: title, sha: 'abc1234', started: d.updatedAt, ended: null, done: 7, all: 7, counts: { passed: 7 }, lanes }));
+    return d;
+  };
+  deliver(w, at('First'));
+  const run = (repo) => pushP(w).querySelector(`.board-checkrun[data-repo="${repo}"]`);
+  const own = [['queue Show more', () => act(column(w, 'queue'), 'list-more')], ['queue Show all', () => act(column(w, 'queue'), 'list-all')],
+    ['widgetshop lanes Show more', () => act(run('widgetshop'), 'lanes-more')]];
+  own.forEach(([what, get], i) => {
+    const was = get();
+    assert.ok(was, `${what} is drawn`);
+    was.focus();
+    next(w, at(`Renamed ${i}`));
+    assert.equal(w.document.activeElement, was, `focus on ${what}, queue and held of 279 issues each, two check runs of 7 lanes, a title changed`);
+  });
+});
 
 // Bug it catches: a queued review follow-up renamed with its "[P1] file:line" form kept, had its title drawn anew
 // (replaceChildren on the kept title, a part of a kept card) once its new text was set.

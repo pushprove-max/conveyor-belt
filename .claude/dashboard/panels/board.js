@@ -474,6 +474,7 @@
     const shown = S.lanesShown[key] || LANES;
     ul.append(...lanes.slice(0, shown).map((l) => {
       const li = h('li', null, `${l.name} · ${l.state}`);
+      li.dataset.lane = String(l.name);  // its key in place (board-rows.js), so a refresh keeps each lane's own row
       if (l.state === 'running') { if (at(l.started) !== null) li.append(' (', counting(l.started), ')'); }
       else if (num(l.sec) !== null) li.append(` (${S.ctx.took(l.sec)})`);
       return li;
@@ -617,7 +618,7 @@
     const a = document.activeElement, from = a ? Array.from(S.at).find(([, p]) => p.el.contains(a)) : null;
     // The focus a pending action took (its control was off) comes back when the controls do.
     const keep = (from ? { panel: from[0], issue: a.closest('.bcard') && a.closest('.bcard').dataset.issue, col: a.closest('.bcard') && a.closest('.bcard').dataset.col, act: a.dataset.act || null, card: a.classList.contains('bcard'), filter: a.dataset.filter || null,
-      parent: a.closest('.board-parent') && a.closest('.board-parent').dataset.issue, part: a.closest('.board-part') && a.closest('.board-part').dataset.part, link: a.matches('.board-parent > summary a.issue') } : null) || S.keep;
+      parent: a.closest('.board-parent') && a.closest('.board-parent').dataset.issue, part: a.closest('.board-part') && a.closest('.board-part').dataset.part, link: a.matches('.board-parent > summary a.issue'), node: a } : null) || S.keep;
     S.keep = null;
     if (top) {
       if (!top.querySelector('.board-top')) top.replaceChildren(h('div', 'board-top'), noteLine());
@@ -638,7 +639,10 @@
       // the row that changed is drawn anew.
       const row = keep.parent ? to.querySelector(`.board-parent[data-issue="${keep.parent}"]`) : null;
       const inRow = row && (keep.part ? row.querySelector(`.board-part[data-part="${keep.part}"] [data-act="part-card"]`) : row.querySelector(keep.link ? ':scope > summary a.issue' : ':scope > summary'));
-      const again = keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null);
+      // A control the draw kept (rows()) takes the focus back itself: the lookups below find the first control of its
+      // kind, which is another pin's Move up or the other column's Show more.
+      const kept = keep.node && keep.node.isConnected && to.contains(keep.node) ? keep.node : null;
+      const again = kept || (keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null));
       if (again && !again.disabled) again.focus({ preventScroll: true });
       else if (S.busy) S.keep = keep;
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now

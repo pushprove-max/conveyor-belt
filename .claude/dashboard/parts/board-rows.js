@@ -12,10 +12,10 @@
   // in place a level down; any other row shows its new copy's parts (ctx.renew).
   const NEST = ['details, summary, ul, .board-push, .board-bar, .board-bar > .board-acts, .board-push > .board-ctl',
     '.board-push-list, .board-push-last, .board-checkrun, .board-checkrun > .board-ctl'].join(', ');
-  // A row's key: the id its data gives it (a card's issue or id, a part, a project, an action), else its tag and
-  // class. Rows of one box with the same key (the lanes of a check run, two reasons a button cannot work) are told
-  // apart by their place among them (keyed).
-  const IDS = ['issue', 'card', 'built', 'part', 'repo', 'push', 'group', 'filter', 'act', 'figure'];
+  // A row's key: the id its data gives it (a card's issue or id, a part, a project, an action, a failed case or a check
+  // run's lane by its name), else its tag and class. Rows of one box with the same key (two reasons a button cannot
+  // work, two lanes of one name) are told apart by their place among them (keyed).
+  const IDS = ['issue', 'card', 'built', 'part', 'repo', 'push', 'group', 'filter', 'act', 'figure', 'case', 'lane'];
   function keyOf(n) {
     const id = IDS.find((k) => n.dataset[k]);
     return id ? `${id}:${n.dataset[id]}` : `${n.tagName}.${n.className}`;
