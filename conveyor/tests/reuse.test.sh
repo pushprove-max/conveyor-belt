@@ -256,8 +256,11 @@ t_newp2first() {
   [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/sessions")" = 1 ] \
     && [ "$(st 'select(.issue == 7 and .step == "review") | .stop')" = new-p2 ] \
     || fail "review 1 ($p2; $p3) did not end the loop as new-p2 with no fix session: $(steps) $(wc -l < "$STUB/sessions") sessions"
-  [ "$(jq -r .title "$STUB/filed" | tr '\n' '|')" = "$p2|$p3|" ] && [ "$(jq -rs 'map(.body | test("(^|\n)Follow-up depth: 1(\n|$)")) | all' "$STUB/filed")" = true ] \
-    || fail "review 1's findings ($p2; $p3) were not each filed as a follow-up at depth 1: $(cat "$STUB/filed" 2>&1)"
+  # The card's findings share one follow-up (#1893), which holds each of them.
+  [ "$(jq -r .title "$STUB/filed" | tr '\n' '|')" = 'Review follow-ups of #7: 2 findings|' ] \
+    && [ "$(jq -r '.body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = "Finding: $p2|Finding: $p3|" ] \
+    && [ "$(jq -rs 'map(.body | test("(^|\n)Follow-up depth: 1(\n|$)")) | all' "$STUB/filed")" = true ] \
+    || fail "review 1's findings ($p2; $p3) were not filed together as one follow-up at depth 1: $(cat "$STUB/filed" 2>&1)"
   pagesays_reuse docs/cards.md '`new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3' "review 1 ended the loop as $(st 'select(.issue == 7 and .step == "review") | .stop')"
 }
 

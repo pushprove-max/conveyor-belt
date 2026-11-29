@@ -186,6 +186,21 @@ sr 'gh x <>y' odd
 sr 'gh x <<$w' odd
 sr 'gh x a.md<y' odd
 sr 'gh x <<<<y' odd
+# Bug caught: a `<` or `<<<` of another fd (`3<y`) was read as a stdin form it cannot read, so a piped body or a sole
+# `< file` beside it was refused; fd 0, a word with more than digits and an escaped blank before the digits are stdin.
+sr 'gh x 3<y 2>&1' 0
+sr 'gh x 3< bad.md < good.md' 1
+sr 'gh x 12<<<y <<<z' 1
+sr 'gh x 0<y' odd
+sr 'gh x -3<y' odd
+sr 'gh x Fix\ 3<y' odd
+sr 'gh x 3<&0' odd
+# Bug caught (E1): a vertical tab, form feed or carriage return was read as a word break, so `Fix<VT>3< bad.md` (one
+# word to Bash, which sends bad.md to stdin) was taken as fd 3 and the piped body was checked in its place.
+sr $'gh x --title Fix\v3< bad.md' odd
+sr $'gh x --title Fix\f3< bad.md' odd
+sr $'gh x --title Fix\r3<<<y' odd
+sr $'gh x --title Fix\t3< bad.md' 0
 }
 
 # stdin_words and filing_cmd's ends, called directly. Bug caught (E2): the refusal of a stdin body that cannot be read
@@ -258,6 +273,10 @@ redirs 'gh x --title "$(cat <<T)" --body-file - <<A' '<<A'
 redirs 'gh x --body-file - 0>&3 00>y 0>>z 0>|v 2>&1 >w 1>u &>t >&2 10>&3 0>(a)' $'0>&3\n00>y\n0>>z\n0>|v'
 # Bug caught: an escaped blank (`Fix\ 3<x`) ended the word before `<`, so `<x` was taken as fd 3; `\\ 3<x` is fd 3.
 redirs 'gh x --title Fix\ 3<x --body-file - \\ 3<y' '<x'
+# Bug caught (E1): a vertical tab or form feed ended the word before `3<`, so `Fix<VT>3< bad.md`, which Bash sends to
+# stdin, was taken as fd 3; a tab still ends it.
+redirs $'gh x --title Fix\v3< bad.md --body-file - < good.md' $'< bad.md\n< good.md'
+redirs $'gh x --title Fix\f3< bad.md --body-file - \t3< y' '< bad.md'
 # Bug caught: every `<<WORD` in the filing command was read as the body, also a title's `$(cat <<T)`.
 # span <text> <own> <from> <body file> <want>: heredoc_span of the text from 0 to its end prints want (`-`: fails).
 span() { local got; got=$(heredoc_span "$1" 0 "${#1}" "$2" "$3" "$4") || got=-; [ "$got" = "$5" ] || fail "heredoc_span of '$1' with own '$2', from '$3' and body file '$4' printed '$got', not $5"; }

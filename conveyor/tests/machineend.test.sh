@@ -22,7 +22,10 @@ machine1() { # [issues json] [lines] [notest]
   S=$P_solo; mkdir -p "$XDG_CONFIG_HOME/conveyor"
   # notest: main has no test file (the per-file fixture's a.test.sh is taken out), so the loop's idle mutation check
   # (mutnext(), lib/mutate.sh) has none to check and writes no line: for a case that counts every line of the output.
-  [ -z "${3:-}" ] || { git -C "$S" rm -q a.test.sh && git -C "$S" commit -qm 'no test file'; } || fail "main's a.test.sh could not be taken out"
+  # Its state folder has the mark of the once-only fix of parked findings (HEALSPARKED, lib/paths.sh) too, so that
+  # fix (healsparked(), lib/heals.sh) has run already and writes no line of its count at the first turn.
+  [ -z "${3:-}" ] || { git -C "$S" rm -q a.test.sh && git -C "$S" commit -qm 'no test file' \
+    && mkdir -p "$S/conveyor/state" && : > "$S/conveyor/state/selfheals.parked"; } || fail "main's a.test.sh could not be taken out, or the parked fix's mark not written"
   [ -z "${2:-}" ] || { printf '%s\n' "$2" "$(cat "$STUB/build")" > "$SH/build" && mv "$SH/build" "$STUB/build"; }
   jq -n --arg s "$S" '{records: [{repo: "so_lo.1", main: $s}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   ( cd "$S" && CONVEYOR_MAIN=$S exec bash "$SRC/conveyor.sh" machine > "$SH/machine.out" 2>&1 ) & mp=$!

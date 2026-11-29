@@ -737,17 +737,16 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
         elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
 # relfixown <fixes json> <control record>: a json list of the closed fix issues whose author the control record lets
-# start (heldnew() not true, adopted(), lib/control.sh), each asked of the REST API, as gh issue list has no author
-# association. An answer of another issue or with no author_association fails, and stderr names the issue.
+# start (heldnew() not true, adopted(), lib/control.sh), each asked of GitHub (relissue(), lib/relfix.sh), as gh issue
+# list has no author association. An answer of another issue or with no authorAssociation fails, and stderr names the issue.
 relfixown() {
   local n a out='[]'
   for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
-    a=$(timeout 60 gh api "repos/{owner}/{repo}/issues/$n" < /dev/null 2>/dev/null) \
+    a=$(relissue "$n" 2>/dev/null) \
       && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
-        select(.number == $n and (.author_association | type) == "string")
-        | {authorAssociation: .author_association, author: {login: ((.user.login? | strings) // null)}}
+        select(.number == $n and (.authorAssociation | type) == "string")
         | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
-      || { echo "conveyor: who opened fix issue #$n could not be read (gh api repos/{owner}/{repo}/issues/$n)" >&2; return 1; }
+      || { echo "conveyor: who opened fix issue #$n could not be read (gh api graphql, issue $n)" >&2; return 1; }
   done
   printf '%s\n' "$out"
 }

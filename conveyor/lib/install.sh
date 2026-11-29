@@ -116,7 +116,7 @@ samecode() {
 # The commit a card the loop starts now runs on (turnpick(), lib/run.sh): RAN, or, for a loop run from a checkout
 # (FOLLOW) that the checkout has moved on from (stale(): its restart is due, or a release run holds it), the
 # checkout's HEAD. The card's files on disk are then that commit's while the loop's functions are RAN's, so the card
-# loads that commit's code before it starts (cardnew()).
+# loads that commit's code before it starts (cardload()).
 cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) would be said again at the next turn
   local h; if [ -n "$FOLLOW" ] && h=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$RAN" ] && stale; then echo "$h"; else echo "$RAN"; fi
 }
@@ -125,7 +125,7 @@ cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) 
 # and the checkout's), so the card runs one commit's code from its start, and its records name that commit (RAN and
 # CODESEEN: its worktree line and its start lines, which cardcode() reads, so a restart hands it on with that commit).
 # shellcheck disable=SC2034 # CONVEYOR_MAIN, NAMED and CODESEEN: read by paths.sh, names() and began() (lib/card.sh)
-cardnew() { # <commit>
+cardload() { # <commit>
   local tmp old
   tmp=$(mktemp -d) || return 1; old=$tmp/old
   if mkdir "$old" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" \

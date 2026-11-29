@@ -162,9 +162,12 @@ snapsum_builds() {
     # stub: a reader that notes a call given the records or the kept copy, then runs the real program (jq also notes rows.jq's input)
     { printf '#!/usr/bin/env bash\nfor a in "$@" /dev/stdin; do if [ "$a" -ef %q ] || [ "$a" -ef %q ]; then echo "%s $*" >> %q; break; fi; done\n' \
         "$ST/cards.jsonl" "$ST/cards.jsonl.copy" "$p" "$STUB/reads"
-      [ "$p" != jq ] || printf 'case "$*" in *jq/rows.jq*) if [ -e %q ] && mv %q %q 2>/dev/null; then i=0; while [ ! -e %q ] && [ $i -lt 1200 ]; do i=$((i + 1)); sleep 0.1; done; fi ;; esac\n' \
+      # A rows.jq run is one given the file with -f: the snapshot's inline program (jq/metrics.jq) names jq/rows.jq in a
+      # comment, and a match on the whole command line counted that run too.
+      [ "$p" != jq ] || printf 'r=; q=; for a in "$@"; do [ "$q" != -f ] || case $a in */jq/rows.jq) r=1 ;; esac; q=$a; done\n'
+      [ "$p" != jq ] || printf 'if [ -n "$r" ]; then if [ -e %q ] && mv %q %q 2>/dev/null; then i=0; while [ ! -e %q ] && [ $i -lt 1200 ]; do i=$((i + 1)); sleep 0.1; done; fi; fi\n' \
         "$STUB/hold" "$STUB/hold" "$STUB/held" "$STUB/go"
-      [ "$p" != jq ] || printf 'case "$*" in *jq/rows.jq*) s=-; for ((i = 1; i < $#; i++)); do [ "${!i}" != states ] || { j=$((i + 1)); s=$(wc -l < "${!j}"); }; done; echo "$(wc -l < "${@: -1}"):$s" >> %q ;; esac\n' "$STUB/rowsruns"
+      [ "$p" != jq ] || printf 'if [ -n "$r" ]; then s=-; for ((i = 1; i < $#; i++)); do [ "${!i}" != states ] || { j=$((i + 1)); s=$(wc -l < "${!j}"); }; done; echo "$(wc -l < "${@: -1}"):$s" >> %q; fi\n' "$STUB/rowsruns"
       printf 'exec %q "$@"\n' "$real"; } > "$STUB/$p" && chmod +x "$STUB/$p" || fail "the $p stub could not be made"
   done
   # stub: a python3 that runs the real one, then logs the first line of the answer it wrote for a `since` question

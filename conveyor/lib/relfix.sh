@@ -1,6 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # The release limit's readers of the issues the owner released (sourced by lib/pick.sh): the fix list reads each one
 # with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release; ovlrel() gives the pick the text of a release made during the same-file check.
+# relissue <n>: issue <n> of this repository with who opened it, as GitHub gives it to a graphql read (outside
+# gh_write, the engine asks GitHub's API by graphql reads alone: t_ghwrite), {number, body, createdAt, state, authorAssociation, author:
+# {login}}, the login null for an account deleted on GitHub. Returns 2 and prints nothing when GitHub answers that the
+# repository has no such issue (deleted, or the number of a pull request); returns 1 and prints nothing when gh fails
+# in another way or the answer is not of that shape, with gh's error text on stderr.
+relissue() {
+  local r j
+  r=$(timeout 60 gh api graphql -F owner='{owner}' -F repo='{repo}' -F n="$1" -f query='query relIssue($owner: String!, $repo: String!, $n: Int!) {
+    repository(owner: $owner, name: $repo) { nameWithOwner issue(number: $n) { number body createdAt state authorAssociation author { login } } } }' < /dev/null) || :
+  j=$(jq -ce --argjson n "$1" 'if (.errors // []) == [] then .data.repository.issue | objects
+      | select(.number == $n and (.createdAt | strings) and (.state | strings) and (.authorAssociation | strings))
+      | {number, body: (.body // ""), createdAt, state, authorAssociation, author: {login: ((.author.login? | strings) // null)}}
+    elif (.data.repository.nameWithOwner | strings) and .data.repository.issue == null and all(.errors[]; .type == "NOT_FOUND") then "NOT_FOUND"
+    else empty end' <<<"$r" 2>/dev/null) || return 1
+  [ "$j" != '"NOT_FOUND"' ] || return 2
+  printf '%s\n' "$j"
+}
 # The input of the release limit's fix list (relfixlist(), lib/fulltest.sh: relfixes() and rellimit()), each issue the
 # owner released (released, lib/control.sh) read with the text the owner said yes to, as relbody() gives it to the
 # card: a `Release fix: <version>` line added after the yes makes no fix, open or closed (else an outsider could hold
@@ -27,9 +44,8 @@ relfixtexts() { # <issues json, with body>
       continue
     fi
     a=$(jq -c .who <<<"$e") || return 1
-    [ "$a" != null ] || a=$(timeout 60 gh api "repos/{owner}/{repo}/issues/$n" < /dev/null 2>/dev/null \
-      | jq -ce '{authorAssociation: (.author_association | strings), author: {login: (.user.login | strings)}}') \
-      || { echo "conveyor: who opened #$n cannot be read (gh api), so its release cannot be checked" >&2; return 1; }
+    [ "$a" != null ] || a=$(relissue "$n" 2>/dev/null | jq -ce '{authorAssociation, author}') \
+      || { echo "conveyor: who opened #$n cannot be read (gh api graphql), so its release cannot be checked" >&2; return 1; }
     a=$(jq -r --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role' <<<"$a") || return 1
     [ "$a" = you ] || out=$(jq -c --arg k "$n" '.[$k] = null' <<<"$out") || return 1
   done
@@ -43,14 +59,14 @@ relfixtexts() { # <issues json, with body>
 # entry has changed, or the record holds it: edited(), lib/pick.sh) is no fix when its body now has no such line, found
 # by the search (which also finds the words inside other text) or not: no card builds the text of the yes, and the
 # owner's next release keeps the body now, so it would be an open fix no card can close. One whose body now still has
-# the line is left to relfixtexts(), as found. Each is asked of GitHub (gh api), as gh issue list
-# gives it, with who opened it; relfixtexts() then reads it by the text of the yes. Such an issue deleted on GitHub (gh api
-# says HTTP 404 or 410) is a closed fix with its kept text when the last read of the fixes (the run record's fixes)
+# the line is left to relfixtexts(), as found. Each is asked of GitHub (relissue()), as gh issue list
+# gives it, with who opened it; relfixtexts() then reads it by the text of the yes. Such an issue deleted on GitHub
+# (GitHub answers NOT_FOUND) is a closed fix with its kept text when the last read of the fixes (the run record's fixes)
 # found it, as that read found it opened after the run's end (its createdAt here is its release time, also after the
 # end); one that read did not find is left out, as when the time it was opened is not known. Fails when the control
 # record, the last read's fixes or such an issue cannot be read (another gh failure), or the issues given are not an array.
 relkept() { # <version> <the run's end> <issues json> [the last read's fixes json, as the run record keeps them]
-  local c is ns n i add='' t e f at
+  local c is ns n i add='' t e f at rc
   c=$(ctl) && is=$(jq -ce --arg v "$1" --slurpfile c <(printf '%s' "$c") "$RELFIXJQ"'$c[0] as $c | ($c.held // []) as $held | arrays
       | map(select((($c.released[.number | tostring] // null) as $r | ($r | type) == "object" and ($r.changed != null or (.number | IN($held[]))))
         and ((.body // "") | test(relfixre($v)) | not) | not))' <<<"$3") \
@@ -59,58 +75,132 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
   for n in $ns; do
     [ -f "$RELBODIES/$n.md" ] && jq -en --arg v "$1" --rawfile b "$RELBODIES/$n.md" "$RELFIXJQ"'$b | test(relfixre($v))' > /dev/null || continue
     t=$(mktemp) || return 1
-    i=$(timeout 60 gh api "repos/{owner}/{repo}/issues/$n" < /dev/null 2>"$t" | jq -ce '{number: (.number | numbers), body: (.body // ""), createdAt: (.created_at | strings),
-        state: (.state | strings | ascii_upcase), authorAssociation: (.author_association | strings), author: {login: (.user.login | strings)}}' 2>/dev/null)
+    i=$(relissue "$n" 2>"$t"); rc=$?
     e=$(cat "$t" 2>/dev/null); rm -f "$t"
-    if [ -z "$i" ] && [[ $e =~ \(HTTP\ (404|410)\) ]]; then
+    if [ $rc = 2 ]; then
       f=$(jq -r --argjson n "$n" 'if type == "array" and all(.[]; type == "object") then any(.[]; .issue == $n) else error("not a list of fixes") end' <<<"${4:-[]}") \
         || { echo "conveyor: the last read of release $1's fixes (the run record's fixes) is not a list of fixes: ${4:0:200}" >&2; return 1; }
       at=$(jq -r --arg k "$n" '.released[$k] | select(.sum | strings) | .at' <<<"$c") || return 1
       [ "$f" = true ] && [ -n "$at" ] || { echo "conveyor: #$n, released with the line Release fix: $1, was deleted on GitHub before a read found it a fix: it is no fix" >&2; continue; }
       i=$(jq -cn --argjson n "$n" --arg at "$at" --rawfile b "$RELBODIES/$n.md" '{number: $n, body: $b, createdAt: $at, state: "CLOSED"}') || return 1
     fi
-    [ -n "$i" ] || { echo "conveyor: #$n, released with the line Release fix: $1, cannot be read (gh api)${e:+: $e}" >&2; return 1; }
+    [ -n "$i" ] || { echo "conveyor: #$n, released with the line Release fix: $1, cannot be read (gh api graphql)${e:+: $e}" >&2; return 1; }
     add+=$i$'\n'
   done
   [ -n "$add" ] || { printf '%s\n' "$is"; return 0; }
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
 }
 # relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
-# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
-# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
-# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). A version deleted from the history has no
-# text, so the line was last added somewhere after the last version with text that has fewer of it than the next
-# version with text. Each version after the first of the two that may have added it (a deleted version, a version with
-# the line right after a deleted one, a version with more of it than the one before) must be saved by one of the two; a
-# deleted version before it (an outsider's old edit, with a version of fewer lines after it) leaves the yes. History
-# that cannot be read (more than 100 versions, a version with no text that is not deleted, a newest version that is
-# not the text, a first not saved by the author) adds no line, nor does gh failing (said on stderr): the card then
-# waits for the yes, and the next turn reads again.
+# now that the release text has fewer of, as many more as it has, but no more than the owner's copies of it: those
+# saved by the account gh is signed in as (the Board's) or by the repository's owner, as who opened or last saved the
+# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). The owner's copies are counted, from the
+# last version with the released text, in each step to the next version with text: the owner's
+# save adds each copy it adds and takes off each copy it removes (theirs first, as it cannot be told which copy went);
+# an outsider's adds none, and its removal leaves the owner's copies while the text has that many. A version deleted
+# from the history has no text: a step over one is taken as one save, and when an outsider saved in it, it leaves no
+# owner's copy (it may have removed them and written its own); a deleted version before it leaves the yes. The count
+# starts at the kept text's place in the history, RELBODIES/<issue>.rev (relrev()): that version may be deleted since,
+# and any other version, deleted or not, is not a start. No clock is read. History that cannot be read (more than 100
+# versions, a version with no save time, a version with no text that is not deleted, a newest version that is not the
+# text, a first not saved by the author), no kept place (an empty one: the history had more than 100 versions when
+# it was read, relrev()), or a kept place that is past the history or whose version
+# still has text that is not the kept text (the owner's copies before the release would count again) adds no line, nor
+# does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
 relyes() { # <issue> <the issue json>
-  local q
+  local q p
   [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
-  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
-    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
-    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
-  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
+  p=$(cat "$RELBODIES/$1.rev" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] \
+    || { if [ -z "$p" ] && [ -e "$RELBODIES/$1.rev" ]; then echo "conveyor: #$1: its edit history has more than 100 versions, so no line added since your yes counts" >&2
+      else echo "conveyor: #$1: the place of the text you said yes to in its edit history is not kept, so no line added since counts; release it again" >&2; fi; p=''; }
+  q=$(relhist "$1") || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
+  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg p "$p" "$RELVJQ"'$r[0] as $r
     | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
     def times($a): [yes[] | select(. == $a)] | length;
     ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
-    | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
-    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
-      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end) as $v
-    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; if .gone == true then .text == null else .text | type == "string" end)
-        and $v[-1].text == $now and $v[0].by == $i.author.login?
-      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
-        | select(def c($j): if $j < 0 then 0 elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
-            [-1, (range($v | length) | select(c(.) != null))] as $k
-            | ([range(1; $k | length) | select(c($k[.]) > c($k[. - 1]))] | last) as $r
-            | $r != null and ([range($k[$r - 1] + 1; $v | length)
-                | select(c(.) == null or (c(. - 1) == null and c(.) > 0) or (c(. - 1) != null and c(.) > c(. - 1)))]
-              | all(.[]; $v[.].by | IN($who[]))))
-        | range($more) as $_ | $a]
+    | ($i.body? // "") as $now | (relv($i) // []) as $v
+    | (if $v != [] then (($p | select(test("^[0-9]+$")) | tonumber) // null) as $s
+        | if $s == null or $s >= ($v | length) or ($v[$s].gone != true and $v[$s].text != $b) then [] else
+        [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        | (def c($j): if $j == $s then $b | times($a) elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
+            [$s, (range($s + 1; $v | length) | select(c(.) != null))] as $k
+            | reduce range(1; $k | length) as $i (0; $v[$k[$i - 1] + 1:$k[$i] + 1] as $r | (c($k[$i]) - c($k[$i - 1])) as $d
+              | all($r[]; .by | IN($who[])) as $own
+              | (if $own then (if $d > 0 then . + $d else [. + $d, 0] | max end) elif any($r[]; .gone == true) then 0 else . end)
+              | [., c($k[$i])] | min)) as $t
+        | range([$more, $t] | min) as $_ | $a] end
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
+}
+# <issue>'s edit history as GitHub's GraphQL API gives it, with who asks (viewer) and the repository's owner; fails
+# when gh fails or gives no viewer.
+relhist() { # <issue>
+  local q
+  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
+    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
+    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" && printf '%s\n' "$q"
+}
+# relv(<the issue of relhist()>): its versions oldest first, [{by, at, gone, text}] (with no edit, the text as opened;
+# a deleted version has no text), or null when the history cannot be read whole (relyes()).
+RELVJQ='def relv($i): ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
+  | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, at: "", text: $now}]
+    else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, at: .editedAt, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end)
+  | if . != [] and $n == (if $n == 0 then 0 else length end) and all(.[]; .at | type == "string")
+      and all(.[]; if .gone == true then .text == null else .text | type == "string" end)
+      and .[-1].text == $now and .[0].by == $i.author.login? then . else null end; '
+# The place (from 0, oldest first) in <issue>'s history (relyes()) of <the text file>, the text the release (relsums(),
+# lib/control.sh) or the same-file check's own Depends on line (relkeep(), lib/pick.sh) is about to keep, or kept with
+# no place (later: relrevs(), below), as RELBODIES/<issue>.rev: the newest version, read in the same answer as the
+# issue's body now, which must be that text. That version was saved at or after the one whose text was kept, with the
+# same text, so an older version with that text (a copy saved before the release) is never taken for it, even when
+# GitHub gives the kept version as deleted (the history is then not read whole: relv()); no clock is compared. With
+# later, the body now may be another text (the owner's yes added since): the place is the newest version with that
+# text, and none when a version after it is deleted, as the kept version may be that one and the found one a copy
+# saved before it. Prints the place. Fails
+# with 2, said on stderr and nothing printed, when GitHub gives more than 100 versions (relhist() reads 100, and the
+# count only grows): no place can be read, the caller keeps an empty one (relyes() then counts no line) and the
+# release goes on. Fails with 1, said on stderr, when gh fails, the history cannot be read whole, or no version gives
+# the place: the caller keeps the text with no place, and the next pick reads it again (relrevs(), below); until then,
+# no line counts.
+relrev() { # <issue> <the text file> [later]
+  local q p
+  q=$(relhist "$1") && p=$(jq -ern --rawfile b "$2" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg later "${3:-}" "$RELVJQ"'($r[0].data.repository[$k]? // null) as $i
+      | ($i.userContentEdits.totalCount? // 0) as $t | if ($t | type) == "number" and $t > 100 then "long" else relv($i) | arrays | . as $v
+        | ([range(length) | select($v[.].text == $b)] | last) as $j
+        | select($j != null and ($j == ($v | length) - 1 or ($later == "later" and all($v[$j + 1:][]; .gone != true)))) | $j end') \
+    || { echo "conveyor: #$1: its edit history could not be read whole (gh api graphql), or its text changed since it was read, so the place of the text you said yes to is not known yet; the next pick reads it again" >&2; return 1; }
+  [ "$p" != long ] || { echo "conveyor: #$1: its edit history has more than 100 versions, so a line added to it later does not count as your yes" >&2; return 2; }
+  printf '%s\n' "$p"
+}
+# The place relrev() reads for <the text file>, written beside the kept one as RELBODIES/<issue>.rev.new: the place, or
+# an empty line when the history has more than 100 versions; no file when it could not be read. Fails only when the
+# file cannot be written. relrevput() then keeps it, or, with no file, removes the kept place: it was the place of the
+# text kept before.
+relrevnew() { # <issue> <the text file> [later]
+  local p r f=$RELBODIES/$1.rev.new
+  rm -f "$f" || return 1
+  p=$(relrev "$1" "$2" "${3:-}"); r=$?
+  case $r in 0 | 2) printf '%s\n' "$p" > "$f" ;; 1) return 0 ;; *) return 1 ;; esac
+}
+relrevput() { # <issue>
+  local f=$RELBODIES/$1.rev
+  if [ -e "$f.new" ]; then mv -f "$f.new" "$f"; else rm -f "$f"; fi
+}
+# The pick's read again (rehold(), lib/pick.sh) of the place of each kept text (RELBODIES) that has none, as its read at
+# the release (relsums(), lib/control.sh) or at the same-file check's Depends on line (relkeep(), lib/pick.sh) failed:
+# read for each open issue whose kept text has the sum of its released entry in <the control record>, which does not
+# hold it or mark it changed, also when the body now is another text (relrev() later), so one failed read of GitHub,
+# or a release kept before places were, does not lose the owner's yes added since. A failed read is said on stderr
+# and the next pick reads again. An empty place (more than 100 versions) is not read again. Under the records' lock.
+relrevs() { # <open issues json> <the control record>
+  local n f s
+  [[ $2 == *'"sum":"'* ]] || return 0 # no release keeps a sum: no jq for it, as in edited()
+  for n in $(jq -r --argjson c "$2" '.[] | (.number | tostring) as $k | select(($c.released[$k] | objects | .sum | type) == "string"
+      and $c.released[$k].changed == null and (.number | IN(($c.held // [])[]) | not)) | $k' <<<"$1"); do
+    f=$RELBODIES/$n
+    [ -e "$f.md" ] && [ ! -e "$f.rev" ] || continue
+    s=$(p_sha256 < "$f.md") && [ -n "$s" ] && [ "$s" = "$(jq -r --arg k "$n" '.released[$k].sum' <<<"$2")" ] || continue
+    relrevnew "$n" "$f.md" later && relrevput "$n" || echo "conveyor: #$n: the place of the text you said yes to could not be kept in $RELBODIES; the next pick reads it again" >&2
+  done
 }
 # After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
 # not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL

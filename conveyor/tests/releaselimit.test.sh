@@ -462,7 +462,7 @@ t_relkept() {
   rlyes 36 $'Fix it.\n\nRelease fix: 1.1.0'
   fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '[]'"; [ "$RC" != 0 ] && grep -q '#36, released with the line Release fix: 1.1.0, cannot be read' "$T/$CASE/run.out" \
     || fail "relkept 1.1.0 (exit $RC) with #36 kept and not on GitHub did not fail and say so: $(cat "$T/$CASE/run.out")"
-  # Bug (E5): a kept fix deleted on GitHub (HTTP 410) failed the read on every pass. #31 and #36 deleted: one the last
+  # Bug (E5): a kept fix deleted on GitHub (NOT_FOUND) failed the read on every pass. #31 and #36 deleted: one the last
   # read's fixes name is a closed fix with its kept text and its release time; one they do not name, or with no
   # fixes given, is left out; fixes that are not a list of objects fail.
   printf '31\n36\n' > "$STUB/deleted"

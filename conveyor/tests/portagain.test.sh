@@ -30,13 +30,13 @@ t_port() {
   echo "$NOGO" > "$STUB/review.5"; echo "$GO" > "$STUB/review.6"; f=$(wc -l < "$STUB/filed")
   # resumeplan only gives the port its finished loop's GO (fin); what is proved is card()'s handling of a NO-GO on that
   # one review: fixed and reviewed again, and the earlier loop's last NO-GO (3 findings) filed again as it lands (afterreview()).
-  # The titles name review 3's findings (at a.txt:1, b.txt:22, c.txt:3): review 2's are on other lines (moved()), so
-  # filing the wrong review's findings fails here, where the count of 3 still holds.
+  # The three findings share one follow-up (#1893), whose Finding: lines name review 3's findings (at a.txt:1, b.txt:22,
+  # c.txt:3): review 2's are on other lines (moved()), so filing the wrong review's findings fails here, where the count of 3 still holds.
   # loop: only the card's review loop shows a NO-GO on the port's one review fixed and reviewed again
   loop retry 8 >/dev/null && loop run >/dev/null || fail "run of the retried #8 exited non-zero"
   [ "$(st 'select(.issue == 8 and '"$NOMARK"') | "\(.step) \(.result)"' | tr '\n' ,)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review GO,test pass,landed ok," ] \
-    && [ "$(wc -l < "$STUB/filed")" = "$((f + 3))" ] && [ "$(st 'select(.issue == 8 and .step == "landed") | .leftover')" = true ] && [ "$(tr '\n' ' ' < "$R/a.txt")" = "TWO two two " ] \
-    && [ "$(tail -n 3 "$STUB/filed" | jq -r .title | tr '\n' '|')" = '[P2] a.txt:1 wrong word|[P2] b.txt:22 no mark here|[P2] c.txt:3 a nit|' ] \
-    || fail "a NO-GO on the port's review was not fixed and reviewed again before landing, or the earlier loop's last NO-GO (review 3) was not the one filed: $(steps 8) filed: $(tail -n 3 "$STUB/filed" | jq -r .title | tr '\n' '|')"
+    && [ "$(wc -l < "$STUB/filed")" = "$((f + 1))" ] && [ "$(st 'select(.issue == 8 and .step == "landed") | .leftover')" = true ] && [ "$(tr '\n' ' ' < "$R/a.txt")" = "TWO two two " ] \
+    && [ "$(tail -n 1 "$STUB/filed" | jq -r '.body | split("\n")[] | select(startswith("Finding: "))' | tr '\n' '|')" = 'Finding: [P2] a.txt:1 wrong word|Finding: [P2] b.txt:22 no mark here|Finding: [P2] c.txt:3 a nit|' ] \
+    || fail "a NO-GO on the port's review was not fixed and reviewed again before landing, or the earlier loop's last NO-GO (review 3) was not the one filed: $(steps 8) filed: $(tail -n 1 "$STUB/filed" | jq -r .body | grep '^Finding: ' | tr '\n' '|')"
   loop check || fail "the records do not check"
 }

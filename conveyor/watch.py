@@ -12,7 +12,8 @@ ends). Every line has `type` and `at` (when it was printed):
             follows a new kept snapshot put in place by its writer when the last line's was built too early to read
             the change it was asked for (as that change), a new record line, a retry, a push, a new guard reading, the
             test map's run or map, a change to loop.json, as the loop starts (record), a control change (control), the
-            loop's process ending, which changes no file (loop), and a new answer from GitHub (github). None is
+            loop's process ending, which changes no file (loop), and a new answer from GitHub (github: each issue's
+            readAt, when the read began, is not part of the answer; every read has a new one). None is
             built fresh: the snapshot's health.loop is read from loop.json and its process at each print (snapprint).
             Changes that come while one is built give one more after it, not one each. With no other for REFRESH
             seconds, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
@@ -384,6 +385,9 @@ class Stream:
         return self.github_files() != before
 
     def github_files(self):
+        """GitHub's answers as they are compared from one read to the next. Each issue's readAt (openissues(),
+        lib/issues.sh) is when the read began, new at every read: kept, each read was a change, a github snapshot came
+        every GITHUB_EVERY seconds, and each one took the place of the change a stale kept snapshot still owed."""
         out = {}
         for name in ('issues', 'labelled', 'gh', 'ghreach', 'cardfar'):
             try:
@@ -391,6 +395,12 @@ class Stream:
                     out[name] = f.read()
             except OSError:
                 out[name] = None
+        try:
+            issues = json.loads(out['issues']) if out['issues'] is not None else None
+        except ValueError:  # not JSON: compared as the bytes it is
+            issues = None
+        if isinstance(issues, list):
+            out['issues'] = [{k: v for k, v in i.items() if k != 'readAt'} if isinstance(i, dict) else i for i in issues]
         return out
 
     def githubs(self):

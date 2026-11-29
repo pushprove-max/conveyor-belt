@@ -251,6 +251,12 @@ passes "cat <<<\$'${D//$'\n'/\\n}' | $G --body-file -"
 printf '%s\n' "$D" > "$M/good.md"
 passes "$G --body-file - < good.md"
 passes "$G --body-file - < good.md 2>&1"
+# Bug caught (E1): `Fix<VT>3< bad.md` is one title word to Bash, which gives stdin bad.md, yet the hook read the
+# vertical tab as a word break, took `3<` as fd 3 and approved the piped body gh never reads.
+local vt="cat <<<\$'${D//$'\n'/\\n}' | $G --body-file - --title Fix"$'\v'"3< bad.md"
+out=$(hook "$vt")
+jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
+  || fail "a piped body that a title word's vertical tab and '3< bad.md' replace was not refused; command: $(printf '%q' "$vt"); output: $out"
 }
 
 cases=(inline subvar heredoc semi own earlier piped)

@@ -6,10 +6,10 @@
 // is drawn again with replaceChildren (spy); a kept control keeps the focus. The file table and Test limits rows are in dashboard-inplace.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs (TA).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, clone, iso, cases, act, fail, P, T0, TA } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, clone, iso, cases, act, fail, P, T0, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-const { MERGE, X, ID1, RULES, rec, snap, tp, sp, results, resultRow, open, opened, auto } = TA;
+const { MERGE, X, ID1, RULES, rec, snap, tp, sp, results, resultRow, open, opened, auto, type } = TA;
 // Each call of replaceChildren from now on on a node on the page in the Tests or Test settings panel: its class.
 function spy(w) {
   const own = w.Element.prototype.replaceChildren, on = [];
@@ -230,4 +230,22 @@ test('Tests in place: a refresh leaves the focus on the control that had it, not
     assert.equal(w.document.activeElement, find(), `${name} has the focus after a refresh that changed only the CPU figures`);
     if (i < 2) assert.equal(find(), el, `${name} is the node it was`);
   });
+});
+
+// Bug it catches: the focused field a refresh keeps lost its input handler (placed() given the parts, not the draw), so a
+// rule's limit typed after the refresh left Save hidden and no Unsaved mark, and Save could not post it.
+test('Test settings in place: a rule\'s limit field kept focused at a refresh shows Save when typed in, and Save posts the value', async () => {
+  const w = boot({ tab: 'tests' }), d = snap();
+  deliver(w, d);
+  const rule = () => auto(w).querySelector('[data-rule="over usual"]'), el = act(rule(), 'rule-limit-field');
+  el.focus();
+  const d2 = clone(d);
+  d2.panels.tests.data.tests.files.forEach((f) => { f.cpu += 1; });
+  next(w, d2);
+  assert.equal(act(rule(), 'rule-limit-field'), el, 'the focused limit field is the node it was after a refresh of the CPU figures');
+  type(el, '1.5');
+  assert.ok(!act(rule(), 'rule-limit-save').hidden && rule().textContent.includes('Unsaved'), 'typing 1.5 after the refresh shows Save and Unsaved');
+  act(rule(), 'rule-limit-save').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'testrules', args: ['set', 'over usual', 'limit', '1.5'], repo: 'sample' } }]);
 });

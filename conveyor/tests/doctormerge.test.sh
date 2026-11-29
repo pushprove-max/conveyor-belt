@@ -20,18 +20,18 @@ t_landmergeexit() {
   mkdir -p "$XDG_CONFIG_HOME/systemd/user" "$T/$CASE/mgh" && printf '[Service]\nExecStart="/bin/bash" "%s" machine\n' "$V/$B/conveyor/conveyor.sh" > "$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service" \
     && jq '.push.landAs = "pr"' "$S/.conveyor/project.json" > "$T/$CASE/pack" && cp "$T/$CASE/pack" "$S/.conveyor/project.json" \
     || fail "the fixture could not be made"
-  # $T/$CASE/allow holds the allow_merge_commit the stub gives (no file: the call gives nothing).
+  # $T/$CASE/allow holds the mergeCommitAllowed the stub gives to the graphql read (no file: the call gives nothing).
   # stub: GitHub's repository settings, which the sample's gh stub does not answer
-  printf '#!/usr/bin/env bash\n[ "$*" = "api repos/{owner}/{repo} --jq .allow_merge_commit" ] || exec "%s/gh" "$@"\n[ -e "%s/allow" ] && cat "%s/allow"\n' "$G" "$T/$CASE" "$T/$CASE" > "$T/$CASE/mgh/gh" \
+  printf '#!/usr/bin/env bash\n[[ "$*" = "api graphql "*" --jq .data.repository.mergeCommitAllowed" ]] || exec "%s/gh" "$@"\n[ -e "%s/allow" ] && cat "%s/allow"\n' "$G" "$T/$CASE" "$T/$CASE" > "$T/$CASE/mgh/gh" \
     && chmod +x "$T/$CASE/mgh/gh" || fail "the gh stub was not made"
   for a in false true none; do
     if [ $a = none ]; then rm -f "$T/$CASE/allow"; else echo $a > "$T/$CASE/allow"; fi
     out=$(cd "$S" && PATH=$T/$CASE/mgh:$PATH bash "$X" doctor 2>&1); rc=$?
     case $a in
       false) [ $rc = 1 ] && [ "$(grep -c '^missing' <<<"$out")" = 1 ] && grep -q '^missing: merge commits allowed on the repository' <<<"$out" \
-        || fail "doctor with Land as pr and allow_merge_commit false did not fail on that fault alone (exit $rc): $out" ;;
+        || fail "doctor with Land as pr and mergeCommitAllowed false did not fail on that fault alone (exit $rc): $out" ;;
       true) [ $rc = 0 ] && grep -qx 'ok: the repository allows merge commits, which Land as pr needs to merge its pull request' <<<"$out" \
-        || fail "doctor with Land as pr and allow_merge_commit true did not pass (exit $rc): $out" ;;
+        || fail "doctor with Land as pr and mergeCommitAllowed true did not pass (exit $rc): $out" ;;
       none) [ $rc = 0 ] && grep -q '^not checked: whether the repository allows merge commits' <<<"$out" \
         || fail "doctor with Land as pr and no answer from GitHub did not pass with the not checked line (exit $rc): $out" ;;
     esac

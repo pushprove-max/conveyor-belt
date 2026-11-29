@@ -26,11 +26,14 @@ t_redcap() {
   # let go (go<n>), then fails. The case reads a.txt, not a.test.sh: main has its own stub a.test.sh (filemode), which
   # passes without the change, so the card would close as main no longer red. The second card's case (b.test) fails on
   # main always: with the first card landed, a.txt has its line, and a case passing on main closes its card before any build.
+  # The first card's build ends its reply with the D1 line of its issue's "Done when: the cases pass on main." (redissue(),
+  # lib/redfix.sh), which the Done-when check reads (dwinline, lib/issueform.sh): with no such line, the card blocks there.
   echo "[ \"\${CONVEYOR_TEST_FILE:-}\" != b.test ] && [ \$(wc -l < a.txt) -ge $(($(wc -l < "$R/a.txt") + 1)) ]" > "$STUB/mainrun-cmd"
   echo 'n=${PWD##*-}; if [ "$n" = 0 ] && [ -e "$STUB/building.0" ] && [ "$(cat "$STUB/building.0")" != "${PWD##*/}" ]; then : > "$STUB/building.0b"; exit 1; fi
 [ "$n" != 0 ] || [ -e "$STUB/building.0" ] || echo "${PWD##*/}" > "$STUB/building.0"; : >> "$STUB/building.$n"
 while [ -d "$STUB" ] && [ ! -e "$STUB/go$n" ]; do sleep 0.1; done; [ "$n" = 0 ] || exit 1
-echo two >> a.txt' > "$STUB/build"
+echo two >> a.txt
+answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 met: a.txt holds the line the red case reads\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"; exit 0' > "$STUB/build"
   ( loop run > "$STUB/run.out" 2>&1 ) & lp=$!
   wait_until '[ -e "$STUB/building.1" ]' 'cat "$STUB/run.out"' || fail "#1 did not start: $(cat "$STUB/run.out")"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null},

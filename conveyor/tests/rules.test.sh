@@ -247,8 +247,10 @@ t_since() {
   # Released while a snapshot lists the issues, before it copies the control record: it shows #1 in Queue since the
   # release, not since its hold, so it does not sort before #2, held all along.
   on 2026-12-07 control hold 1 >/dev/null; at 2026-12-08 >/dev/null
-  echo 'CONVEYOR_NOW=$(date -u -d 2026-12-11 +%s) bash '"$SRC"'/conveyor.sh control release 1 >/dev/null' > "$STUB/list-cmd"
-  out=$(at 2026-12-10); rm "$STUB/list-cmd"
+  # The hook removes itself first: the release reads the open issues too (relsums(), lib/control.sh), and a hook still
+  # there would start another release from that list, which waits on the control lock the first one holds.
+  echo 'rm -f "$STUB/list-cmd"; CONVEYOR_NOW=$(date -u -d 2026-12-11 +%s) bash '"$SRC"'/conveyor.sh control release 1 >/dev/null' > "$STUB/list-cmd"
+  out=$(at 2026-12-10); [ ! -e "$STUB/list-cmd" ] || fail "the snapshot did not list the issues, so no release ran while it did"
   [ "$(col .queue.order <<<"$out")" = '[[1,"2026-12-11T00:00:00Z"]]' ] || fail "a release while the snapshot ran gave Queue its Held time: $out"
   # GitHub does not list the issues: no since, and the times kept are not lost.
   cp "$ST/moved.json" "$STUB/moved.was"; echo junk > "$STUB/issues.json"

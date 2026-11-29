@@ -272,19 +272,19 @@ t_followtakelight() {
   U=$NEW
   pushed 'echo "# x" >> conveyor/jq/check.jq'; H=$NEW
   # The loop on $B's install, between its looks, with no commit taken yet: its turn's count (turncount, with run()'s
-  # variables of a turn with no card) marks it stale (old); main at $L (docs) is taken, and the next count clears the
+  # variables of a turn with no card, its restart not due) marks it stale and held (old); main at $L (docs) is taken, and the next count clears the
   # mark. Then the project's engine is $U (docs), with no install to read its files from; then main at $H
   # (conveyor/jq/) is taken.
   # The loop's turn (run) restarts on $H: only run() joins the look that names the new script (turnopen), the stale
   # mark (turncount) and the exec (turnrestart, to the newloop stub) into one restart.
-  out=$(serveeng "$V/$B/conveyor" 'declare -A mine=() took=(); running=0 cap=3 old="" why="" serve=1 mhold="" self=x now=running said=""
+  out=$(serveeng "$V/$B/conveyor" 'declare -A mine=() took=(); running=0 cap=3 old="" due="" why="" serve=1 mhold="" self=x now=running said=""
     turncount; echo "old with no take: ${old:-none}"
     mainat "$L"; takeby "$B" >/dev/null; stale && echo "stale on docs"; turncount; echo "old after docs: ${old:-none}"; echo "runs $RAN"
     jq --arg c "$U" ".commit = \$c" "$R/.git/conveyor-engine.json" > "$STUB/engine.new" && mv "$STUB/engine.new" "$R/.git/conveyor-engine.json"
     stale && echo "stale on unread"; echo "runs $RAN"
     mainat "$H"; takeby "$B" >/dev/null; stale && echo "stale on jq"
     nojobs; BASH=$STUB/newloop; run "" serve' 2>&1)
-  grep -qx 'old with no take: 1' <<<"$out" && grep -qx 'old after docs: none' <<<"$out" \
+  grep -qx 'old with no take: held' <<<"$out" && grep -qx 'old after docs: none' <<<"$out" \
     || fail "a loop stale with no commit taken stayed stale after a first take of docs alone, so it never picks: $out"
   grep -qxF "conveyor: Conveyor commit $L changes no engine code; the loop goes on without a restart" <<<"$out" \
     && ! grep -q '^stale on docs' <<<"$out" \

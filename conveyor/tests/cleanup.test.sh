@@ -25,7 +25,7 @@ t_cleanup() {
     || fail "the cleanup follow-up's body does not say it changes no behaviour: $(cat "$STUB/filed")"
   # Bug: the cleanup follow-up's Done-when item asked for a test of a finding whose proof is only a source line.
   [ "$(jq -rs 'map(.body | [splits("\n")] | .[(index("## Done when") + 1):] | first) | join("|")' "$STUB/filed")" \
-    = "- The finding above no longer holds, and the code does what it did before." ] \
+    = "- The finding no longer holds, and the code does what it did before." ] \
     || fail "the cleanup follow-up's Done-when item asks for a test: $(cat "$STUB/filed")"
   # The cleanup follow-up's card, its parent landed: it changes one line of a.txt and holds no test file (as a bug, the
   # check would find no test file and block it). The reviewer's prompt is kept in $STUB/asked.

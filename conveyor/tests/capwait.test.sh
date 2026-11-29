@@ -209,7 +209,7 @@ i=0; until jq -e '.last | fromdate > now - 60' "$CARDS/c1-1.live" > /dev/null 2>
 echo "refreshed $(jq -r '.last | fromdate > now - 60' "$CARDS/c1-1.live" 2> /dev/null)"
 printf '%s c1-1\n%s c2-2\n' "$p1" "$p2" | halt | sed -e "s/^$p1 /ended /" -e "s/^$p2 /ended /"
 # run()'s own variables that turncount() reads, as a stopped loop whose stop spared c2-2 has them
-declare -A mine=([$p2]="c2-2 2") took=(); now=stopped cap=1 mhold="" htried=0 old="" why="" self="" said="" serve=""
+declare -A mine=([$p2]="c2-2 2") took=(); now=stopped cap=1 mhold="" htried=0 old="" due="" why="" self="" said="" serve=""
 turncount > /dev/null 2>&1
 i=0; while { kill -0 "$p1" || kill -0 "$p2"; } 2> /dev/null && [ $i -lt 50 ]; do command sleep 0.1; i=$((i + 1)); done # sleep: a bounded wait, so a card left waiting fails the case, not hangs it
 for p in "$p1" "$p2"; do if kill -0 "$p" 2> /dev/null; then echo "alive $p"; kill -TERM $(tree "$p") 2> /dev/null; fi; done

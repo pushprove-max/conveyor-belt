@@ -47,8 +47,10 @@ snapinputs() {
 }
 snapdue() { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }
 # GitHub's answers the next build reads (the feed's, or SNAPGH as snapask() asked them), as one sum. KEPT.gh holds the
-# kept snapshot's (snapkeep takes it before the build reads them) and is dated when that build ended.
-snapghsum() { cat "${GITHUB:-$SNAPGH}"/* 2>/dev/null | cksum; }
+# kept snapshot's (snapkeep takes it before the build reads them) and is dated when that build ended. Each issue's
+# readAt (openissues(), lib/issues.sh: when that read began, the last key of the issue) is left out: it is new on every
+# ask, so with it the answers were never the same and an idle belt was built again on the clock alone (snapsame).
+snapghsum() { cat "${GITHUB:-$SNAPGH}"/* 2>/dev/null | sed 's/,"readAt":"[0-9T:Z-]*"}/}/g' | cksum; }
 # Whether the kept snapshot, due on the clock alone, is still what a build would make: GitHub answered the same as for
 # its build, no card runs (loop.json's cards; no loop.json: none runs here) and its build ended under SNAPIDLE seconds
 # ago. Every other input is a file (snapinputs), and only a running card's times move much with the clock. A paused
