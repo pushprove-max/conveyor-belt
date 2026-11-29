@@ -409,8 +409,9 @@
   }
   // The Undo of Order first, ['order-back', [<the pins before it>, <the issues it moved>]], each a JSON list of
   // issue numbers or card ids, kept as the last change here: run() turns it into the steps to send from the newest pins
-  // (DASH_APP.control.back), as the pins saved before it would drop a pin the Board set since. With no pins left, it
-  // unpins its issues, RELEASE_MAX at a time (the engine refuses an order with no issues). Any
+  // (DASH_APP.control.back), as the pins saved before it would drop a pin the Board set since. When none of its issues
+  // was pinned before, it only unpins them, RELEASE_MAX at a time: an unpin keeps each pin set since, even one set in
+  // another browser tab that this page has not seen yet, and the engine refuses an order with no issues. Any
   // other shape of it is refused, and nothing is sent: null. A kept whole order (['order', ...]) is the Undo an older
   // page saved: sent, it would drop each pin set since, so the last change here keeps it with no Undo (isUndo, Rules).
   // The newest pins are those of the project on screen: an
@@ -422,8 +423,7 @@
       if (s[0] !== 'order-back') { out.push(s); continue; }
       const [was, ns] = Array.isArray(s[1]) && s[1].length === 2 ? s[1].map(ids) : [null, null];
       if (!was || !ns || !ns.length) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
-      const keep = window.DASH_APP.control.back(was, ns, list((ctl() || {}).order).map(String));
-      if (keep.length) out.push(['order', keep]);
+      if (ns.some((n) => was.includes(n))) out.push(['order', window.DASH_APP.control.back(was, ns, list((ctl() || {}).order).map(String))]);
       else for (let i = 0; i < ns.length; i += RELEASE_MAX) out.push(['unpin', ns.slice(i, i + RELEASE_MAX)]);
     }
     return out;

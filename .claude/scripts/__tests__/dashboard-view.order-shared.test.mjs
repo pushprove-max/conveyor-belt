@@ -196,9 +196,10 @@ test('a Move up on the Board waits while Order first is out', async () => {
 });
 
 // Bug it catches: an Undo refused while the other panel's change was out put Wait on the line in its place, so the
-// change could no longer be undone from there although nothing was undone. #20 is pinned, so each Undo sends an order.
+// change could no longer be undone from there although nothing was undone. #20 is pinned; each Undo unpins only the
+// issue its change pinned, and an unpin waits as an order does.
 const undoOf = (p) => p.querySelector('.board-note [data-act="undo"]');
-test('the Board\'s Undo refused while Order first is out keeps its Undo until Order first lands, and it sends an order later', async () => {
+test('the Board\'s Undo refused while Order first is out keeps its Undo, and after Order first lands it keeps #22\'s pin', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
   w.reply = record({ order: [21, 20] });
@@ -217,11 +218,11 @@ test('the Board\'s Undo refused while Order first is out keeps its Undo until Or
   assert.ok(undoOf(panel(w, 'board')), 'the Board\'s line keeps Undo after the refused Undo of the Move up of #21');
   go();
   await settle(); await settle();
-  // Bug it catches: that Undo stayed after Order first landed, and a second click sent `order 20`, which replaced
-  // [22, 21, 20] and erased the pin of #22 that Order first had just set.
-  assert.equal(undoOf(panel(w, 'board')), null, 'the Board\'s Undo of the Move up of #21 goes once Order first of #22 answered order [22, 21, 20]');
-  assert.match(panel(w, 'board').textContent, /Wait: the build machine did not answer/, 'the Board\'s line keeps its text without the Undo');
-  assert.deepEqual(bodies(w), [], 'no order is sent after Order first of #22 answered order [22, 21, 20]');
+  // Bug it catches: once Order first landed, a second click on that Undo sent `order 20`, which replaced [22, 21, 20]
+  // and erased the pin of #22 that Order first had just set.
+  undoOf(panel(w, 'board')).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'the Board\'s Undo of the Move up of #21 after Order first of #22 answered order [22, 21, 20]');
 });
 
 test('the Board\'s Undo stays when a change from All open issues moves no pin', async () => {
@@ -240,7 +241,7 @@ test('the Board\'s Undo stays when a change from All open issues moves no pin', 
   assert.ok(undoOf(panel(w, 'board')), 'the Board keeps the Undo of the Move up of #21 after Hold of #22 answered the same order [21, 20]');
 });
 
-test('the Undo of Order first refused while a Move up is out keeps its Undo until the Move up lands', async () => {
+test('the Undo of Order first refused while a Move up is out keeps its Undo, and after the Move up lands it keeps #21\'s pin', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
   w.reply = record({ order: [22, 20] });
@@ -259,13 +260,14 @@ test('the Undo of Order first refused while a Move up is out keeps its Undo unti
   assert.ok(undoOf(listP(w)), 'All open issues keeps Undo after the refused Undo of Order first of #22');
   go();
   await settle(); await settle();
-  // Bug it catches: the Undo stayed, and a click sent `order 20`, which erased the pin of #21 the Move up had set.
-  assert.equal(undoOf(listP(w)), null, 'the Undo of Order first of #22 goes once the Move up of #21 answered order [22, 21, 20]');
-  assert.deepEqual(bodies(w), [], 'no order is sent after the Move up of #21 answered order [22, 21, 20]');
+  // Bug it catches: a click on the Undo then sent `order 20`, which erased the pin of #21 the Move up had set.
+  undoOf(listP(w)).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['22'], repo: 'sample' }], 'the Undo of Order first of #22 after the Move up of #21 answered order [22, 21, 20]');
 });
 
-// Bug it catches: Last change here on the Rules tab kept the Undo of Order first after the Board moved a pin; a click
-// sent `order 20`, which erased the pin the Move up had set. A Hold from the Board moves no pin: that Undo stays.
+// Bug it catches: Last change here on the Rules tab lost the Undo of Order first once the Board changed a pin, though
+// that Undo unpins only #22 and keeps the pin the Move up set. It stays after a Hold and after a Move up.
 const LAST = 'conveyor-board-rules-last';
 // The Rules tab opened again with what w kept, given a snapshot whose pins are pins: the order as it now stands.
 const lastUndo = (w, pins) => {
@@ -273,7 +275,7 @@ const lastUndo = (w, pins) => {
   deliver(r, unpinned(pins));
   return panel(r, 'rules').querySelector('.rules-top .rules-last [data-act="undo"]');
 };
-test('Last change here loses the Undo of Order first once a Move up on the Board moved a pin, and keeps it after a Hold', async () => {
+test('Last change here keeps the Undo of Order first after a Hold and after a Move up on the Board moved a pin', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
   w.reply = record({ order: [22, 20] });
@@ -289,8 +291,8 @@ test('Last change here loses the Undo of Order first once a Move up on the Board
   act(bcard(w, 20), 'up').click();
   await settle(); await settle();
   assert.equal(bodies(w)[0].action, 'order', 'Move up of #20 on the Board');
-  assert.equal(JSON.parse(w.localStorage.getItem(LAST)).sample.undo, null, 'the kept last change has no Undo after the Board answered order [22, 21, 20]');
-  assert.equal(lastUndo(w, [22, 21, 20]), null, 'Last change here shows no Undo of Order first of #22 after the Board answered order [22, 21, 20]');
+  assert.deepEqual(JSON.parse(w.localStorage.getItem(LAST)).sample.undo, [['order-back', ['["20"]', '["22"]']]], 'the kept last change keeps its Undo after the Board answered order [22, 21, 20]');
+  assert.ok(lastUndo(w, [22, 21, 20]), 'Last change here shows the Undo of Order first of #22 after the Board answered order [22, 21, 20]');
 });
 
 // Bug it catches (E3): a pin change from the other panel took off an Undo that sends no order (Queue, Hold), though
@@ -330,9 +332,9 @@ test('All open issues keeps the Undo of a Hold after a Move up on the Board move
   assert.deepEqual(bodies(w).map((x) => x.action), ['release'], 'Undo of Hold of #22 from All open issues after the Board answered order [21, 20]');
 });
 
-// Bug it catches (E2): an answer that came while another project was shown left the stale Undo on the line, and back
-// on the first project a click sent `order 20` there, which erased the pin the other panel had set.
-test('the Board\'s Undo goes when Order first lands while another project is shown', async () => {
+// Bug it catches (E2): after an answer that came while another project was shown, back on the first project a click
+// on the Undo sent `order 20` there, which erased the pin the other panel had set. It unpins only what it pinned.
+test('the Board\'s Undo after Order first lands while another project is shown keeps #22\'s pin', async () => {
   const w = boot();
   deliver(w, twoProjects([20]));
   pickProject(w, 'sample');
@@ -351,14 +353,12 @@ test('the Board\'s Undo goes when Order first lands while another project is sho
   go();
   await settle(); await settle();
   pickProject(w, 'sample');
-  const u = undoOf(panel(w, 'board'));
-  if (u) u.click();
-  await settle();
-  assert.equal(u, null, 'the Board shows no Undo of the Move up of #21 after Order first of #22 answered order [22, 21, 20] for sample while widgetshop was shown');
-  assert.deepEqual(bodies(w), [], 'no order is sent to sample after Order first of #22 answered order [22, 21, 20]');
+  undoOf(panel(w, 'board')).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'the Board\'s Undo of the Move up of #21 after Order first of #22 answered order [22, 21, 20] for sample while widgetshop was shown');
 });
 
-test('the Undo of Order first goes when a Move up lands while another project is shown', async () => {
+test('the Undo of Order first after a Move up lands while another project is shown keeps #21\'s pin', async () => {
   const w = boot();
   deliver(w, twoProjects([20]));
   pickProject(w, 'sample');
@@ -377,12 +377,9 @@ test('the Undo of Order first goes when a Move up lands while another project is
   go();
   await settle(); await settle();
   pickProject(w, 'sample');
-  const u = undoOf(listP(w));
-  if (u) u.click();
-  await settle();
-  assert.equal(u, null, 'All open issues shows no Undo of Order first of #22 after the Move up of #21 answered order [22, 21, 20] for sample while widgetshop was shown');
-  assert.equal(JSON.parse(w.localStorage.getItem(LAST)).sample.undo, null, 'the kept last change for sample has no Undo after the Move up answered order [22, 21, 20]');
-  assert.deepEqual(bodies(w), [], 'no order is sent to sample after the Move up of #21 answered order [22, 21, 20]');
+  undoOf(listP(w)).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['22'], repo: 'sample' }], 'the Undo of Order first of #22 after the Move up of #21 answered order [22, 21, 20] for sample while widgetshop was shown');
 });
 
 // Bug it catches (E4): Last change here kept the Undo `order 20` of Order first when its record had no pins (one kept
@@ -395,7 +392,9 @@ test('Last change here shows no Undo of an order kept with no pins', () => {
   assert.equal(panel(r, 'rules').querySelector('.rules-top .rules-last [data-act="undo"]'), null, `Last change here with ${JSON.stringify(last.sample)} and the pins [22, 21, 20]`);
 });
 
-test('Last change here shows no Undo of Order first once a snapshot holds other pins', async () => {
+// Bug it catches: Last change here took off the Undo of Order first once a snapshot held other pins, though that Undo
+// unpins only #22 and keeps the pin of #21 set in another browser tab.
+test('Last change here keeps the Undo of Order first once a snapshot holds other pins', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
   w.reply = record({ order: [22, 20] });
@@ -403,12 +402,12 @@ test('Last change here shows no Undo of Order first once a snapshot holds other 
   await settle(); await settle();
   assert.deepEqual(bodies(w).map((x) => x.action), ['order'], 'Order first of #22 with #20 pinned');
   assert.ok(lastUndo(w, [22, 20]), 'Last change here has the Undo of Order first of #22 while the pins are [22, 20]');
-  assert.equal(lastUndo(w, [22, 21, 20]), null, 'Last change here shows no Undo of Order first of #22 with a snapshot of the pins [22, 21, 20]');
+  assert.ok(lastUndo(w, [22, 21, 20]), 'Last change here keeps the Undo of Order first of #22 with a snapshot of the pins [22, 21, 20]');
 });
 
-// Bug it catches (E4): a note's Undo of a change that sent a whole order went only when this page was answered. With
-// the pins moved in another browser tab, a click sent the old order and dropped the new pin.
-test('the Undo of Order first sends nothing once a snapshot holds other pins', async () => {
+// Bug it catches (E4): with the pins moved in another browser tab, a click on a note's Undo sent the old order and
+// dropped the new pin. It unpins only what its change pinned.
+test('the Undo of Order first keeps the pin a snapshot shows set since', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
   w.reply = record({ order: [22, 20] });
@@ -418,11 +417,10 @@ test('the Undo of Order first sends nothing once a snapshot holds other pins', a
   next(w, unpinned([22, 21, 20], T0 + 30000));  // begun after the answer: a Move up of #21 in another tab
   undoOf(listP(w)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [], 'the Undo of Order first of #22 sends no order after a snapshot of the pins [22, 21, 20]');
-  assert.match(listP(w).textContent, /Not undone: the pins changed since that change/);
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['22'], repo: 'sample' }], 'the Undo of Order first of #22 after a snapshot of the pins [22, 21, 20]');
 });
 
-test('the Board\'s Undo of a Move up sends nothing once a snapshot holds other pins', async () => {
+test('the Board\'s Undo of a Move up keeps the pin a snapshot shows set since', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
   w.reply = record({ order: [21, 20] });
@@ -432,8 +430,7 @@ test('the Board\'s Undo of a Move up sends nothing once a snapshot holds other p
   next(w, unpinned([22, 21, 20], T0 + 30000));  // begun after the answer: an Order first of #22 in another tab
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [], 'the Board\'s Undo of the Move up of #21 sends no order after a snapshot of the pins [22, 21, 20]');
-  assert.match(panel(w, 'board').textContent, /Not undone: the pins changed since that change/);
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'the Board\'s Undo of the Move up of #21 after a snapshot of the pins [22, 21, 20]');
 });
 
 // Bug it catches (E5): a pin change from the other panel took off an Undo that only unpins (with no pins before the
@@ -455,26 +452,29 @@ test('the Board keeps the Undo that unpins after Order first moved a pin', async
   assert.deepEqual(bodies(w), [{ action: 'unpin', args: sent[0].args, repo: 'sample' }], 'the Board\'s Undo of the Move up of #21 unpins only what it pinned');
 });
 
+// Bug it also catches: this Undo sent `control order 22`, a whole order built from this page's pins, which dropped a
+// pin set in a second browser tab that no snapshot had shown here yet; `unpin 21` keeps it.
 test('All open issues and Last change here keep the Undo that unpins after a Move up moved a pin', async () => {
   const w = boot();
   deliver(w, unpinned());
-  w.reply = record({ order: [22] });
-  orderFirst(w, 22);
+  w.reply = record({ order: [21] });
+  orderFirst(w, 21);
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22'], repo: 'sample' }], 'Order first of #22 with no pins');
-  w.reply = record({ order: [22, 21] });
-  act(bcard(w, 21), 'up').click();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21'], repo: 'sample' }], 'Order first of #21 with no pins');
+  w.reply = record({ order: [21, 22] });
+  act(bcard(w, 22), 'up').click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w).map((x) => x.action), ['order'], 'Move up of #21 on the Board');
-  assert.ok(lastUndo(w, [22, 21]), 'Last change here keeps the Undo of Order first of #22 after the Board answered order [22, 21]');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21', '22'], repo: 'sample' }], 'Move up of #22 on the Board after order [21]');
+  assert.ok(lastUndo(w, [21, 22]), 'Last change here keeps the Undo of Order first of #21 after the Board answered order [21, 22]');
   undoOf(listP(w)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['22'], repo: 'sample' }], 'the Undo of Order first of #22 unpins #22 only');
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'the Undo of Order first of #21 over order [21, 22] unpins #21 only');
 });
 
 // Bug they catch: each panel's Undo sent the whole order saved before its change, so a pin the other panel set since
 // was dropped: Undo of Order first of #21 sent `control order 20`, with the #22 the Board's Move up had pinned gone.
-// Undo now works the order out on click from the newest pins (DASH_APP.control.undo). #20 is pinned at the start.
+// The second also catches: the Board took that Undo off its line once Order first changed the pins, so it could not
+// be clicked. #20 is pinned at the start; each Undo unpins only the issue its change pinned.
 test('Undo of Order first keeps the pin a Move up on the Board set since', async () => {
   const w = boot();
   deliver(w, unpinned([20]));
@@ -488,7 +488,7 @@ test('Undo of Order first keeps the pin a Move up on the Board set since', async
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['21', '22', '20'], repo: 'sample' }], 'Move up of #22 on the Board after order [21, 20]');
   undoOf(listP(w)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '20'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 22, 20]: #22 keeps its pin');
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 22, 20]: #22 keeps its pin');
 });
 
 test('the Board\'s Undo of a Move up keeps the pin Order first set since', async () => {
@@ -504,7 +504,7 @@ test('the Board\'s Undo of a Move up keeps the pin Order first set since', async
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21', '20'], repo: 'sample' }], 'Order first of #22 after order [21, 20]');
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '20'], repo: 'sample' }], 'Undo of the Move up of #21 over order [22, 21, 20]: #22 keeps its pin');
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'Undo of the Move up of #21 over order [22, 21, 20]: #22 keeps its pin');
 });
 
 // Two pinned card ids (no GitHub issue): the Board's Move down swaps them, and its Undo swaps them back.
@@ -576,8 +576,9 @@ test('the Board\'s Undo of a drag puts back the held issue\'s pin the drag dropp
 });
 
 // Bug it catches: the Board's Undo, clicked after another project was picked, built the order from the pins of the
-// project on screen and sent it to the project of the move: `control order 30` to sample, with #20 dropped.
-test('the Board\'s Undo of a Move up kept after another project is picked sends nothing', async () => {
+// project on screen and sent it to the project of the move: `control order 30` to sample, with #20 dropped. Then (F3)
+// the refusal took the Undo off the line, so back in sample, as it says, there was none to click.
+test('the Board\'s Undo of a Move up kept after another project is picked sends nothing there, and works back in its project', async () => {
   const w = boot();
   const d = unpinned([20]), b = d.panels.board.data, r = d.panels.rules.data;
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
@@ -595,4 +596,8 @@ test('the Board\'s Undo of a Move up kept after another project is picked sends 
   await settle(); await settle();
   assert.deepEqual(bodies(w), [], 'Undo of the Move up in sample, with widgetshop (order [30]) on screen, sends nothing');
   assert.match(panel(w, 'board').textContent, /Not done: that Undo is for sample; pick it to undo the change there\./);
+  pickProject(w, 'sample');
+  undoOf(panel(w, 'board')).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'Undo of the Move up of #21, refused in widgetshop, then clicked back in sample');
 });

@@ -126,11 +126,12 @@ the note under **Pause all projects** say what the button does, at each width.
   **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
-  says what an action did, with its Undo, shows in the panel where you did it. An Undo that puts back a whole pin
-  order goes from that line and from **Last change here** when the pins change after it. This includes a change from
-  the other panel or from another tab of the Board in the same browser, and one made while another project is on
-  screen. Such an Undo would drop the new pin. If the pins changed in some other way, a click on that Undo sends
-  nothing once the Board shows the new pins, and the line tells you. An Undo that only unpins, holds or queues stays.
+  says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
+  on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the
+  Board, in the same browser or another. It uses the pins as they are when you click it. If the change only pinned
+  issues, its Undo only unpins them, so a pin set after it stays, even one from another browser that the Board does
+  not show yet. If you click such an Undo while another project is on screen, it sends nothing and stays on the line:
+  pick its project, then click it.
 - **Tests**: the project's test files.
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
   tab shows the count of entries on the list, "Self-heals · 5".

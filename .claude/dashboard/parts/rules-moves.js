@@ -225,7 +225,7 @@
   // would skip and gives an Undo naming the count, and only a second within ARM_MS sends. repo, the project the steps
   // go to: what they would skip is read from the project shown, so one meant for another project is not sent.
   function undoAsk(steps, go, repo = S.d.repo) {
-    if (repo !== S.d.repo) { say(`Not done: that Undo is for ${repo}; pick it to undo the change there.`); return Promise.resolve(false); }
+    if (repo !== S.d.repo) { say(`Not done: that Undo is for ${repo}; pick it to undo the change there.`, () => undoAsk(steps, go, repo)); return Promise.resolve(false); }
     const skips = undoSkips(steps), key = `undo:${JSON.stringify(steps)}`;
     if (!skips.length || S.armed === key) { if (skips.length) S.armed = null; return go(); }
     arm(key);

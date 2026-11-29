@@ -130,14 +130,14 @@
   }
   // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place),
   // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since
-  // stays. With no pins left, it unpins the pins moved (50 at a time, as the host takes them): the engine refuses an
-  // order with no issues. The newest pins are those of the project on screen, so an Undo for another project (r) is
-  // refused, as Rules refuses it.
+  // stays. When none of the pins moved was pinned before the change, it only unpins them (50 at a time, as the host
+  // takes them): an unpin keeps each pin set since, even one set in another browser tab that this page has not seen
+  // yet, and the engine refuses an order with no issues. The newest pins are those of the project on screen, so an
+  // Undo for another project (r) is refused, as Rules refuses it, and the line keeps its Undo for when r is picked.
   function pinsBack(was, moved, r) {
-    if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`); return Promise.resolve(false); }
-    const keep = window.DASH_APP.control.back(was, moved, issues((ctl() || {}).order).map(String));
-    return keep.length ? send('order', keep, null, r)
-      : moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => ok && send('unpin', moved.slice(i, i + 50), null, r))), Promise.resolve(true));
+    if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`, () => pinsBack(was, moved, r)); return Promise.resolve(false); }
+    if (moved.some((n) => was.includes(n))) return send('order', window.DASH_APP.control.back(was, moved, issues((ctl() || {}).order).map(String)), null, r);
+    return moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => ok && send('unpin', moved.slice(i, i + 50), null, r))), Promise.resolve(true));
   }
   window.DASH_APP.part('board-rows', function (shared) {
     ({ S, issues, ctl, say, send } = shared);

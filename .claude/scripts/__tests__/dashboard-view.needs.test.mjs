@@ -546,9 +546,9 @@ test('the Board and Rules: Undo pressed after another project is picked goes to 
   await settle(); await settle();
   // Rules refuses it rather than sending it (issue 448): nothing goes to widgetshop, and the line says where to undo it.
   assert.deepEqual(r.posts.splice(0), [], 'nothing is sent to the project on screen');
-  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there.');
+  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo', 'the refused Undo stays on the line for when sample is picked again');
   assert.deepEqual(r.posts.splice(0), []);
-  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there.');
+  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo', 'the refused Undo stays on the line for when sample is picked again');
   // With that project picked again, its last change's Undo goes to it.
   pickProject(r, 'sample');
   act(rulesP(r).querySelector('.rules-top .rules-last'), 'undo').click();

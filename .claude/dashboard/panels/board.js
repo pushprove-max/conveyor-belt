@@ -144,7 +144,7 @@
     const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string');
     if (!ids.length) return rows;
     const now = () => issues((ctl() || {}).order);
-    const back = (was, moved) => Object.assign((r) => pinsBack(was.map(String), moved, r), { order: true });
+    const back = (was, moved) => (r) => pinsBack(was.map(String), moved, r);
     const move = (id, by) => {
       const o = now().slice(), was = o.slice(), at = o.filter((n) => typeof n === 'string'), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
       if (k < 0 || j < 0) return;
@@ -204,9 +204,6 @@
     say('Wait: the build machine did not answer the last change yet.', u);
     return Promise.resolve(false);
   };
-  // The Undo u of a change to repo whose undo sends a whole order (undo.order; an unpin sends none) keeps the pins it was made for: it goes when an answer moves them (hear), and a click once the record of repo holds others sends nothing.
-  const recOf = (r) => { if (S.d && r === S.d.repo) return ctl(); const k = S.kept.get(r) || {}; return k.ctl || (k.d && k.d.control) || null; };
-  const pinUndo = (repo, undo, u) => (u && undo.order ? window.DASH_APP.control.undo(u, repo, ctl(), () => recOf(repo), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u);
   // A panel's line, empty until an action there says something.
   const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time: while an
@@ -214,9 +211,10 @@
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
   // it is called with the project this change went to, and sends to that one even after another project is picked.
   // A whole order is built from the pins shown: while a change from another panel (Rules) is out, it waits, as that
-  // answer can move a pin (DASH_APP.control).
+  // answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
+  // what it unpins, if the host saved the unpin first.
   function send(action, args, done, repo, undo) {
-    if (S.busy || (action === 'order' && window.DASH_APP.control.out)) return wait();
+    if (S.busy || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out)) return wait();
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = S.from, tell = (text, u) => say(text, u, where);
     S.busy = true; window.DASH_APP.control.sending(1); draw();
@@ -240,7 +238,7 @@
         window.DASH_APP.control.answered(hear, to, rec, ms);
       }
       // The build machine's own reply is shown only when the action failed.
-      tell('Done. The Board shows it in about a minute.', pinUndo(to, undo, here && undo ? () => undo(to) : null));
+      tell('Done. The Board shows it in about a minute.', here && undo ? () => undo(to) : null);
       if (done && here) done(Number.isFinite(at) && at > 0 ? at * 1000 : null);
       return true;
     })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
@@ -256,9 +254,9 @@
     const now = inHeld(), when = S.ctlAt ? new Date(S.ctlAt).toISOString() : null;
     new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) S.moved.set(n, when); });
   }
-  // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render). For any project, one that moved a pin takes an Undo that sends a whole order off the line, its text kept (control.stale): it would drop that pin.
+  // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render). The line's Undo stays: an Undo of a change to the pins works out what it sends from the newest pins when it is clicked (pinsBack).
   const keepFor = (repo, rec, ms) => S.kept.set(repo, { floor: null, ...S.kept.get(repo), ctl: rec, ctlAt: ms });
-  const hear = (repo, rec, ms) => { if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) say(S.said.text, null, S.said.where); if (S.d && repo === S.d.repo) { heard(rec, ms); draw(); } else if (S.d) keepFor(repo, rec, ms); };
+  const hear = (repo, rec, ms) => { if (S.d && repo === S.d.repo) { heard(rec, ms); draw(); } else if (S.d) keepFor(repo, rec, ms); };
   window.DASH_APP.control.hear(hear);
 
   // ---- moving cards between Held and Queue ----
@@ -322,7 +320,7 @@
     // Undo puts back the issue moved and each pin this dropped (a held issue is in no queue), and unpins those this
     // pinned, in the newest pins (pinsBack).
     const changed = out.filter((n) => n === moved || !was.includes(n)).concat(was.filter((n) => !out.includes(n)));
-    const back = Object.assign((r) => pinsBack(was, changed, r), { order: was.length > 0 });
+    const back = (r) => pinsBack(was, changed, r);
     return send('order', out, null, null, back);
   }
   function shift(item, by) {

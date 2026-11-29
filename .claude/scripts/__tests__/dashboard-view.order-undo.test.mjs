@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Undo of a change to the pins, from Held and queued issues (the Board) and All open issues (Order first), when
+// the other panel or another project changed what is on screen since. Each works out what it sends when clicked, from
+// the newest pins: dashboard-view.order-shared.test.mjs has the cases of an Undo that only unpins. Shared setup:
+// dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { boot, deliver, settle, full, act, bcard, record, panel, cases, clone, pickProject, T0 } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const listP = (w) => panel(w, 'rules-issues');
+const undoOf = (p) => p.querySelector('.board-note [data-act="undo"]');
+const bodies = (w) => w.posts.splice(0).map((p) => p.body);
+// The pins of both panels' snapshot; #20, #21 and #22 queued, and listed in All open issues.
+function pinned(pins) {
+  const d = full(T0), r = d.panels.rules.data;
+  d.panels.board.data.control.order = pins.slice();
+  r.control.order = pins.slice();
+  r.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
+  return d;
+}
+const orderFirst = (w, n) => {
+  const b = listP(w).querySelector(`.rules-issue[data-issue="${n}"] [data-act="pick"]`);
+  b.checked = true; b.dispatchEvent(new w.Event('change'));
+  act(listP(w), 'bulk-order').click();
+};
+
+// Bug it catches (F1): the Board took the Undo of a pinned card id's Unpin off its line once Order first changed the
+// pins, so the card id could not be pinned again from there.
+test('the Board\'s Undo of a pinned card id\'s Unpin keeps the pin Order first set since', async () => {
+  const [a, b] = ['c20261101T000000-sample-0', 'c20261101T000000-sample-1'];
+  const w = boot();
+  deliver(w, pinned([a, b]));
+  w.reply = record({ order: [b] });
+  act(panel(w, 'board').querySelector(`.board-pin[data-card="${a}"]`), 'unpin').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: [a], repo: 'sample' }], `Unpin of ${a} in order [${a}, ${b}]`);
+  w.reply = record({ order: [22, b] });
+  orderFirst(w, 22);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', b], repo: 'sample' }], `Order first of #22 after order [${b}]`);
+  undoOf(panel(w, 'board')).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', a, b], repo: 'sample' }], `Undo of the Unpin of ${a} over order [22, ${b}]: #22 keeps its pin`);
+});
+
+// Bug it catches: Order first of #21, already pinned after #20, moves a pin that was there before, so its Undo must
+// send a whole order; built from the pins saved before it, that order dropped the pin of #22 the Board set since.
+test('the Undo of Order first of a pinned issue puts it back and keeps the pin a Move up set since', async () => {
+  const w = boot();
+  deliver(w, pinned([20, 21]));
+  w.reply = record({ order: [21, 20] });
+  orderFirst(w, 21);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21', '20'], repo: 'sample' }], 'Order first of #21 with [20, 21] pinned');
+  w.reply = record({ order: [21, 22, 20] });
+  act(bcard(w, 22), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w).map((x) => x.action), ['order'], 'Move up of #22 on the Board after order [21, 20]');
+  undoOf(listP(w)).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '20', '21'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 22, 20]: #21 goes back after #20, #22 keeps its pin');
+});
+
+// Bug it catches (F3, in All open issues): an Undo clicked while another project was shown said to pick its project
+// and undo there, but took the Undo off the line, so back in that project there was none to click.
+test('the Undo of Order first refused in another project works back in its project', async () => {
+  const w = boot();
+  const d = pinned([]), b = d.panels.board.data, r = d.panels.rules.data;
+  b.others = { widgetshop: { ...clone(b), repo: 'widgetshop' } };
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop' } };
+  b.repos = r.repos = d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  deliver(w, d);
+  pickProject(w, 'sample');
+  w.reply = record({ order: [21] });
+  orderFirst(w, 21);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21'], repo: 'sample' }], 'Order first of #21 in sample with no pins');
+  pickProject(w, 'widgetshop');
+  undoOf(listP(w)).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [], 'Undo of Order first of #21 in sample, clicked with widgetshop on screen, sends nothing');
+  assert.match(listP(w).textContent, /Not done: that Undo is for sample; pick it to undo the change there\./, 'Undo of Order first of #21 clicked with widgetshop on screen');
+  pickProject(w, 'sample');
+  undoOf(listP(w)).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'unpin', args: ['21'], repo: 'sample' }], 'Undo of Order first of #21, refused in widgetshop, then clicked back in sample');
+});
