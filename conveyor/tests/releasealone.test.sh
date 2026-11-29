@@ -118,8 +118,8 @@ t_relalonepass() {
   [ "$got" = 'null /,1 /,null p1/p1,2 /,null p2/p2,3 /,null p3/p3' ] \
     || fail "fulljudge on a release's failed case x named a pass beside another pass's logs, or left one named (round logs.test/testlog, each write): $got"
 }
-# quietjudge <passed | timeout>: fulljudge() and fullquiet() of lib/fulltest.sh on a release whose suite stopped h.test
-# at its time limit (ownLimit). The machine's load (fullload(), stubbed) is 20.67 on 16 CPUs for its first two reads,
+# quietjudge <passed | timeout> [release]: fulljudge() and fullquiet() of lib/fulltest.sh on a release (<release>,
+# "release 1.1.0" when not given; empty for a full test run) whose suite stopped h.test at its time limit (ownLimit). The machine's load (fullload(), stubbed) is 20.67 on 16 CPUs for its first two reads,
 # then 3.00. The run alone (fullalone(), stubbed) times out while the load is high, and once it is low prints <passed
 # | timeout>. Prints the judged cases, then the cases fulljudge put on the flaky-test record (flaky(), stubbed).
 quietjudge() {
@@ -131,7 +131,7 @@ quietjudge() {
     fullload() { echo x >> "$d/reads"; if [ "$(wc -l < "$d/reads")" -le 2 ]; then echo '20.67 16'; else echo '3.00 16'; fi; }
     fullalone() { if [ "$(wc -l < "$d/reads" 2>/dev/null || echo 0)" -le 2 ]; then echo timeout; else echo "$1"; fi; }
     flaky() { jq -r '.[].case' <<<"$2" >> "$d/flaky"; }
-    FULL_ALONE=3 FULL_QUIET=60 FULL_QUIET_POLL=0 fulljudge "$1" 0123456789abcdef 'bash t' '{"files":[{"file":"h.test","cases":[]}],"ownLimit":["h.test"]}' 'release 1.1.0'
+    FULL_ALONE=3 FULL_QUIET=60 FULL_QUIET_POLL=0 fulljudge "$1" 0123456789abcdef 'bash t' '{"files":[{"file":"h.test","cases":[]}],"ownLimit":["h.test"]}' "${2-release 1.1.0}"
     cat "$d/flaky" 2>/dev/null )
 }
 # Bug (#1880): the runs alone began at once after the suite, under its load (20.67 on 16 CPUs), so a file that hung
@@ -150,6 +150,16 @@ t_relalonehangs() {
   got=$(quietjudge timeout)
   jq -e 'length == 1 and .[0].verdict == "failed" and .[0].runs == ["timeout", "timeout", "timeout"] and (.[0].why | test("blocks the release"))' <<<"$got" > /dev/null \
     || fail "fulljudge on h.test, stopped at its limit by a release's suite and timing out alone on a quiet machine too, did not block the release: $got"
+}
+# Bug (#1880 review): the release's exception for a file stopped at its time limit also kept it off the flaky-test
+# record in a full test run (fullrun() passes no <release>), which conveyor/README.md promises an entry after 3 of 3
+# passes alone, so Conveyor never filed the issue to make that file stable.
+t_relalonefullflaky() {
+  local got
+  got=$(quietjudge passed '')
+  jq -e 'length == 1 and .[0].verdict == "flaky" and (.[0].why | test("not on the flaky-test record") | not)' <<<"$(head -n 1 <<<"$got")" > /dev/null \
+    || fail "fulljudge on h.test, stopped at its limit by a full test run (no release) and passing alone 3 of 3, did not judge it flaky or said it is not on the flaky-test record: $got"
+  [ "$(sed -n '2,$p' <<<"$got")" = 'h.test' ] || fail "fulljudge on h.test, stopped at its limit by a full test run (no release) and passing alone 3 of 3, did not put it on the flaky-test record: $got"
 }
 # Bug (#1875 review): a run together cut off part-way (a lost ssh connection: hosttests() fails with the log so far)
 # names only the failures it reached, and the cases it never reported were kept as passed: flaky with no run that

@@ -26,7 +26,7 @@
 # CONVEYOR_TEST_RERUN list (README.md, The test step), that every other file of the run passed and, of the case's
 # file, to run that case alone. Each run again waits first, for a bounded time, until the machine is quiet (fullquiet()). It is then judged as the nightly whole test judges a case:
 # - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>";
-#   none for a file the run stopped at its time limit, as its hang was the run's load.
+#   in a release, none for a file the run stopped at its time limit, as its hang was the run's load.
 # - it failed alone, and every run of it that failed timed out, was killed, or failed with words of the machine or the
 #   network (FULL_OUTSIDE): outside the code, a line of the declined list (declined(), by code) with that reason.
 # - else it is in the code: a fix card, an issue of the pack's second priority (P1) that names the case, its failure
@@ -459,8 +459,9 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
       v=flaky; why="failed in $run, passed alone $FULL_ALONE of $FULL_ALONE"
       [ "$together" = 0 ] || why="failed in $run, passed when its $n failed cases ran again together"
       # A file stopped at its time limit in the run (testfails() ownLimit or timeout) that then passes hung from the
-      # run's load, not from its own code (#1880): it goes on no flaky-test record, which would keep it off card test steps.
-      if jq -e --argjson u "$u" 'IN(.ownLimit[]?, .timeout.file; $u.file)' <<<"$4" > /dev/null 2>&1; then
+      # run's load, not from its own code (#1880): in a release only, it goes on no flaky-test record, which would keep it
+      # off card test steps. A full test run (no <release>) still records it, as conveyor/README.md promises.
+      if [ -n "${5:-}" ] && jq -e --argjson u "$u" 'IN(.ownLimit[]?, .timeout.file; $u.file)' <<<"$4" > /dev/null 2>&1; then
         why+="; it ran past its time limit only under the load of $run, so it is not on the flaky-test record"
       else
         flaky "${5:-full test} ${sha:0:12}" "$(jq -cn --arg c "$name" --arg n "$why" '[{case: $c, note: $n}]')" >/dev/null 2>&1 || why+="; the flaky-test record could not be written"
