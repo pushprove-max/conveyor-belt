@@ -101,7 +101,7 @@ test('Tests row: a keep verdict on a slow file suggests Run and folds its report
   judge.scrollTop = 300;
   d.panels.tests.data.tests.files.find((f) => f.file === MERGE).cpu += 1;
   next(w, d);
-  assert.notEqual(pane(w, 'judge'), judge, 'the pane is built new');
+  assert.equal(pane(w, 'judge'), judge, 'the pane is drawn in place (#1938): it is the node it was');
   assert.equal(pane(w, 'judge').hidden, false);
   assert.equal(pane(w, 'judge').scrollTop, 300);
   // Bug it catches: the Timeline's filter chips did not show one kind of event alone; the left and right arrows did

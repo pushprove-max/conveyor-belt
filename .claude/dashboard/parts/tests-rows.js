@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, debugBtn, debugBox, debugRun, draw;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, debugBtn, debugBox, debugRun, draw, placed;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -165,9 +165,17 @@
   // first after an Optimize landed (opt: optRuns()). An Optimize issue: its link and state; landed, its fix, before →
   // after with the change, Helped or Did not help, and its mutants. A test edit: its card's issue and its counts,
   // Weakened marked. A judge run: how it ended and its verdict. full: on the Timeline (its kind's class and data).
+  // An event's key in its list (PLACE): its kind and what stays the same while it changes (a run its time, an
+  // Optimize its issue, an edit its card, a judge its action), never its time shown: an Optimize that lands shows
+  // its landing time in the row it had.
+  function eventKey(x) {
+    const id = x.kind === 'runs' ? x.r.time : x.kind === 'optimize' ? x.o.issue ?? x.o.name : x.kind === 'edits' ? x.e.card ?? x.e.issue ?? x.e.time : x.a.id;
+    return `${x.kind}|${id}`;
+  }
   function eventLine(x, opt, any, full) {
     const h = S.ctx.h, li = h('li', 'tests-tl-item'), what = h('span', 'tests-tl-what');
     li.dataset.kind = x.kind;
+    li.dataset.item = eventKey(x);
     li.append(h('span', 'board-from tests-tl-when', S.ctx.when(x.t)), h('span', 'board-label tests-tl-kind', EVENT[x.kind]), what);
     if (x.kind === 'runs') {
       const r = x.r;
@@ -225,7 +233,7 @@
     if (hollow.length) {
       const ul = h('ul', 'tests-runs tests-hollow');
       ul.setAttribute('aria-label', `Hollow cases of ${f.file}`);
-      hollow.forEach((x) => ul.append(h('li', 'tests-hollow-case', hollowSaid(x))));
+      hollow.forEach((x) => { const li = h('li', 'tests-hollow-case', hollowSaid(x)); li.dataset.item = `${x.case}|${x.kind}`; ul.append(li); });
       el.append(h('p', 'board-head', 'Hollow cases'), ul);
     }
     // The causes of its failures the judge named (#188), each as its CAUSE line gave it.
@@ -233,7 +241,7 @@
     if (causes.length) {
       const ul = h('ul', 'tests-runs tests-causes');
       ul.setAttribute('aria-label', `Causes of the failures of ${f.file}`);
-      causes.forEach((x) => ul.append(h('li', 'tests-cause', causeSaid(x))));
+      causes.forEach((x) => { const li = h('li', 'tests-cause', causeSaid(x)); li.dataset.item = `${x.case}|${x.kind}`; ul.append(li); });
       el.append(h('p', 'board-head', 'Causes of its failures'), ul);
     }
     return el;
@@ -265,6 +273,7 @@
     xs.flatMap(partsOf).forEach((x) => {
       const li = h('li', 'tests-fail');
       li.dataset.verdict = x.verdict === null ? 'none' : x.verdict;
+      li.dataset.item = `${x.time}|${x.issue}|${li.dataset.verdict}`;  // its key (PLACE): a newer failure comes above it
       const [first, ...rest] = byVerdict(x);
       li.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(first.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(first)}`);
       rest.forEach((p) => li.append('; ', h('span', 'board-label', kindSaid(p.verdict)), ` · ${casesSaid(p)}`));
@@ -327,6 +336,7 @@
       ul.setAttribute('aria-label', `Surviving mutants of ${file}`);
       surv.forEach((x) => {
         const li = h('li', 'tests-survivor');
+        li.dataset.item = `${x.source}|${x.line}|${x.before}`;  // its key (PLACE)
         li.append(h('span', 'board-label', `${x.source}:${x.line}`), h('span', 'board-from', typeof x.kind === 'string' ? ` (${x.kind}) ` : ' '),
           h('code', 'tests-mut-before', trimmed(x.before)), h('span', null, ' → '), h('code', 'tests-mut-after', trimmed(x.after)),
           h('span', 'board-from', ' · tests still passed'));
@@ -387,18 +397,14 @@
     });
     return bar;
   }
-  // The search box: any part of the path or of a case name, in any case, with the filter chip picked. It is the same
-  // node from one draw to the next.
+  // The search box: any part of the path or of a case name, in any case, with the filter chip picked. The draw in place
+  // (PLACE) keeps the box on the page from one draw to the next, so it keeps the caret: its handler reads only itself.
   function searchBox() {
-    const h = S.ctx.h;
-    if (!S.search) {
-      const s = h('input', 'field tests-search');
-      s.type = 'search'; s.placeholder = 'Search test files'; s.dataset.act = 'search'; s.setAttribute('aria-label', 'Search the test files by path or case name');
-      s.addEventListener('input', () => { S.query = s.value; draw(); });
-      S.search = s;
-    }
-    S.search.value = S.query;
-    const find = h('div', 'tests-filters'); find.append(S.search);
+    const h = S.ctx.h, s = h('input', 'field tests-search');
+    s.type = 'search'; s.placeholder = 'Search test files'; s.dataset.act = 'search'; s.setAttribute('aria-label', 'Search the test files by path or case name');
+    s.addEventListener('input', () => { S.query = s.value; draw(); });
+    s.value = S.query;
+    const find = h('div', 'tests-filters'); find.append(s);
     return find;
   }
   // The files the table shows (shownFiles), in their order, and the column they are sorted by (col), or null. q: the
@@ -433,12 +439,12 @@
         all.checked = n > 0 && n === shownFiles.length; all.indeterminate = n > 0 && n < shownFiles.length;
         all.disabled = !shownFiles.length;
         all.setAttribute('aria-label', `Select the ${shownFiles.length} files shown`);
-        all.addEventListener('change', () => {
+        all.onchange = () => {  // a property: the box the draw keeps takes its new copy's, which reads the files shown now
           const on2 = n < shownFiles.length;
           shownFiles.forEach((f) => (on2 ? S.sel.add(f.file) : S.sel.delete(f.file)));
           S.keep = { act: 'select-all' }; draw();
           say(on2 ? `${S.sel.size} selected.` : 'Selection cleared for the files shown.');
-        });
+        };
         th.append(all);
         if (S.sel.size) th.append(h('span', 'tests-selected', `${S.sel.size} selected`));
       }
@@ -547,7 +553,7 @@
     const files = Object.entries(obj(s.files) || {}).filter(([, v]) => obj(v));
     const items = (pick, words) => {
       const ul = h('ul', 'tests-list'), got = files.filter(([, v]) => pick(v) !== null && pick(v) !== undefined);
-      got.forEach(([f, v]) => ul.append(h('li', null, `${f}: ${words(pick(v))}`)));
+      got.forEach(([f, v]) => { const li = h('li', null, `${f}: ${words(pick(v))}`); li.dataset.file = f; ul.append(li); });
       if (!got.length) ul.append(h('li', 'board-from', 'None'));
       return ul;
     };
@@ -628,9 +634,11 @@
   function notMapped(m) {
     if (!(m.state === 'made' && Array.isArray(m.notMapped) && m.notMapped.length)) return null;
     const h = S.ctx.h, d = h('details', 'tests-map-not');
+    // Opened by the user: it stays open at a refresh (the draw in place keeps the fold, and sets its open from this copy).
+    d.open = !!(S.el && S.el.querySelector('.tests-map-not[open]'));
     d.append(h('summary', null, `Test files not mapped: ${m.notMapped.length}. The map does not use them to pick a card's tests.`));
     const ul = h('ul', 'tests-list');
-    m.notMapped.forEach((x) => { const li = h('li', null, `${x.file}: `); li.append(h('pre', 'tests-out', String(x.why || 'no reason given'))); ul.append(li); });
+    m.notMapped.forEach((x) => { const li = h('li', null, `${x.file}: `); li.dataset.file = String(x.file); li.append(h('pre', 'tests-out', String(x.why || 'no reason given'))); ul.append(li); });
     d.append(ul);
     return d;
   }
@@ -686,6 +694,32 @@
       if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'more', 'timeline-all', 'judge-report'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
     });
   }
+  // Both panels are drawn in place (#1938, parts/rules-place.js placed): a draw makes the parts anew, and a row with
+  // the key of one on the page (a file, a setting, a figure, a filter, a control) keeps its node and shows its copy's
+  // text; the rows that came are added and those that left are taken out. The controls of stay are kept and show their
+  // new copy: a button (button(): its onclick) and the header checkbox (its onchange) take their new copy's handler,
+  // which reads the new snapshot; the search, a row's checkbox, a figure, a link and a fold read only the page and S.
+  // So a button whose count changed (a filter chip, a tab) and a group that holds buttons (Failures with Debug, a
+  // judge's line with Full report) keep their nodes. Another control (a setting's field, a pick), and its part, is put
+  // in as its new copy at each draw: its handler reads the snapshot and the parts beside it in its copy. A fold
+  // (details: Recent actions, the files not mapped, an answer's text) and a group of rows (an opened file's tabs, its
+  // Failures and actions, the Auto-file guards and rules) is a box of rows: it keeps its node, so it stays open, and
+  // its rows are put in place in it (an open Debug a case box under them is put in as its new copy). A row's key is the data it shows (item: an edit by its card and file, an event, a failure, a match, a log
+  // line), never its place in the list.
+  const PLACE = { ids: ['item', 'file', 'limit', 'rule', 'figure', 'filter', 'id', 'issue', 'pane', 'act'],
+    nest: ['section, ul, ol, li, table, thead, tbody, tr, th, td, details, summary, .tests-scroll, .tests-filters, .rules-stats',
+      '.rules-row, .rules-key, .rules-marks, .tests-result-line, .tests-more, .tests-tabs, .tests-overview, .tests-latest',
+      '.tests-timeline, .tests-auto-guards, .tests-auto-rules, .tests-rule, .tests-failures, .tests-acts'].join(', '),
+    stay: 'button.btn, [data-act="search"], [data-act="select"], [data-act="select-all"], [data-act^="figure-"], a[href], details, summary' };
+  // A panel's box (cls) the parts go in: made with the panel's note at its first draw, or after a state (No tests to
+  // show) took its place.
+  function rootOf(el, cls) {
+    const was = el.querySelector(':scope > .tests');
+    if (was) return was;
+    const root = S.ctx.h('div', cls);
+    el.replaceChildren(root, noteOf(el));
+    return root;
+  }
   // The Test settings panel (#1088): Test actions, Test limits, Test history and Auto-file. With no test figures (the pack does not
   // read: tests is null) it says so and holds none of them: Test limits and Auto-file read the figures, and the Tests
   // model is only for Judge and Explain the slowdown, which act on the table's files, and there is no table then.
@@ -696,11 +730,9 @@
       el.replaceChildren(S.ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
       return;
     }
-    const root = h('div', 'tests tests-set');
-    if (!tests()) root.append(h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
-    else root.append(actionsHead(), limits(), history(), autofile());
-    el.replaceChildren(root, noteOf(el));
-    still(root);
+    const parts = tests() ? [actionsHead(), limits(), history(), autofile()]
+      : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')];
+    placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }
   function drawTests() {
     const el = S.el, h = S.ctx.h;
@@ -732,19 +764,18 @@
       if (S.sel.size) parts.push(selBar(files));
       parts.push(recent(files, gone));
     }
-    const note = noteOf(el);
-    const root = h('div', S.sel.size ? 'tests tests-has-selbar' : 'tests');
-    root.append(...parts);
     // The table scrolls sideways when wider than the panel (app.css): a new snapshot keeps its place.
     const side = el.querySelector('.tests-scroll'), left = side ? side.scrollLeft : 0;
-    // An opened row's tab pane scrolls inside (app.css): a new snapshot keeps the place read in it, by file and tab.
+    // An opened row's tab pane scrolls inside (app.css): a new snapshot keeps the place read in it, by file and tab,
+    // also where the pane is put in anew (its file's row opened again by its key).
     const paneKey = (p) => `${(p.closest('[data-file]') || { dataset: {} }).dataset.file}|${p.dataset.pane}`;
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
-    el.replaceChildren(root, note);
+    const root = rootOf(el, 'tests');
+    S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0);
+    placed(root, parts, still, S.ctx, PLACE);
     const wide = root.querySelector('.tests-scroll');
-    if (wide) wide.scrollLeft = left;
+    if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });
-    still(root);
   }
   window.DASH_APP.part('tests-rows', function (shared) {
     ({ NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
@@ -755,6 +786,7 @@
       actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl,
       debugBtn, debugBox, debugRun, draw } = shared);
+    ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });
 })();

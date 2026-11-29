@@ -69,7 +69,7 @@ test('Tests actions: a snapshot that comes while a row\'s name or an action is p
   const row = rowOf(w, MERGE);
   next(w, stepped(22));
   assert.match(tp(w).textContent, /Slot wait, 22 test steps in 7 days/);
-  assert.ok(!row.isConnected && opened(w, MERGE), 'drawn anew, the row still open');
+  assert.ok(rowOf(w, MERGE) === row && opened(w, MERGE), 'drawn in place (#1938): the row is the node it was, still open');
 });
 
 // Bug it guards: Judge that sent nothing, or another file, or a row that showed nothing until the next snapshot.

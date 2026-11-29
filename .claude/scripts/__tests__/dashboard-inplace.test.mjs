@@ -243,6 +243,30 @@ const PANELS = [
     parts: (row) => [row.querySelector(':scope > .rules-price-seathead > .board-label'), row.querySelector(':scope > .rules-price-pair')].filter(Boolean),
     churn: (d) => { const p = d.panels.rules.data.prices; p.seen = [p.seen[1], { model: 'gpt-6-astra', sessions: 1, routes: [], as: null }]; },
     gone: ['model:claude-sonnet-4.6'], came: ['model:gpt-6-astra'] },
+  // #1938, the Tests page's two panels (parts/tests-rows.js, put in place by parts/rules-place.js).
+  // Tests: a row a test file, by its path. New figures show in its cells, and the row, its name button (which may hold
+  // the focus) and its CPU cell stay the nodes they were (bug: each refresh drew the whole table anew, so the table
+  // flashed, lost its focus and its sideways scroll).
+  { id: 'tests', opts: { tab: 'tests' },
+    rows: (body) => byKey(body.querySelectorAll('tr.tests-row'), (n) => `file:${n.dataset.file}`),
+    title: () => null,
+    untitled: () => true,
+    rename: (d) => d.panels.tests.data.tests.files.forEach((f) => { f.cpu += 1; }),
+    renamed: (body) => [[body.querySelector('tr.tests-row[data-file="conveyor/tests/merge.test.sh"] > td.tests-num'), '13.0']],
+    parts: (row) => [row.querySelector('.tests-name'), row.querySelector(':scope > td.tests-num')],
+    churn: (d) => { const fs = d.panels.tests.data.tests.files; fs.push(Object.assign(clone(fs.pop()), { file: 'conveyor/tests/new.test.sh' })); },
+    gone: ['file:.claude/scripts/__tests__/x.test.mjs'], came: ['file:conveyor/tests/new.test.sh'] },
+  // Test settings: a row a setting, by its key. A changed reason shows in the Files slow on purpose list, and the row
+  // and its label stay the nodes they were (bug: each refresh drew the panel anew, so a field lost its focus).
+  { id: 'tests-settings', opts: { tab: 'tests' },
+    rows: (body) => byKey(body.querySelectorAll('.tests-limits .rules-row'), (n) => `limit:${n.dataset.limit}`),
+    title: () => null,
+    untitled: () => true,
+    rename: (d) => { d.panels.tests.data.tests.settings.files['conveyor/tests/e2e.test.sh'].slowOnPurpose += RENAMED; },
+    renamed: (body) => [[body.querySelector('[data-limit="purpose"] li'), `conveyor/tests/e2e.test.sh: runs the whole loop${RENAMED}`]],
+    parts: (row) => [row.querySelector(':scope > .rules-key > .board-label')],
+    churn: (d) => { const s = d.panels.tests.data.tests.settings; delete s.slowIssues; s.box = { on: true }; },
+    gone: ['limit:off-card-runs'], came: ['limit:box'] },
 ];
 
 // Each call of replaceChildren from now on on a node on the page: the node it was called on. A node the draw is still

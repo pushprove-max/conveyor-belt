@@ -243,6 +243,7 @@
       ul.setAttribute('aria-label', `Debug runs of ${f.file}, newest first`);
       rs.forEach((x) => {
         const li = h('li', 'tests-debug-round');
+        li.dataset.item = `${x.case}|${x.round}`;  // its key (tests-rows.js PLACE): a newer run comes above it
         li.append(button(`${x.case} · ${S.ctx.when(x.start)}`, 'btn-quiet', 'debug-round', `Show the debug run of ${x.case}`, () => { S.debugPick.set(`${S.d.repo}|${f.file}`, x.round); draw(); }));
         if (x.round === r.round) li.append(' ', S.ctx.chip('Shown', 'quiet'));
         ul.append(li);

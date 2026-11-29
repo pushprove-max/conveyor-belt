@@ -158,7 +158,7 @@
   const S = { el: null, ctx: null, d: null, read: null, repo: undefined, filter: 'all', open: new Set(), busy: false,
     sort: null,          // the column the table is sorted by, {key, dir: asc | desc}; null: rows that need a look first, then the highest CPU s
     edits: 'weakened',   // the filter of Test edits by cards: weakened (any count above zero) or all
-    query: '', search: null,  // the text of the search box, and the box: the same node from one draw to the next, so it keeps the caret
+    query: '',           // the text of the search box (its node is kept from one draw to the next: parts/tests-rows.js PLACE)
     held: false, late: false,  // the pointer is pressed in the panel; a snapshot came meanwhile, to draw on its release
     drafts: new Map(),   // the values typed and not yet saved, by dk(key)
     pending: new Map(),  // the values saved here, by dk(key): {key, v, was, at, read}, until a snapshot names them
@@ -263,7 +263,7 @@
   function button(text, cls, act, label, fn) {
     const b = S.ctx.h('button', `btn ${cls || ''}`.trim(), text);
     b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
-    b.addEventListener('click', fn);
+    b.onclick = fn;  // a property, not a listener: a button the draw keeps (parts/tests-rows.js PLACE) takes its new copy's
     return b;
   }
   function row(key, name, what, where, ...kids) {
@@ -648,6 +648,7 @@
     // A case shows on each file it counts for (the snapshot's files: a runner's case on its case file too).
     list(S.d.flaky).filter((c) => obj(c) && c.off === true && typeof c.case === 'string' && c.case.includes(': ') && list(c.files).includes(file)).forEach((c) => {
       const name = c.case.slice(c.case.indexOf(': ') + 2), line = h('p', 'tests-fact tests-flaky', `Kept off as flaky: ${name} `);
+      line.dataset.item = c.case;  // its key (parts/tests-rows.js PLACE)
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
       if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? 'It has no flaky issue to close. It stays off until its entries are 30 days old.' : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off until those entries are 30 days old.`; }
@@ -735,9 +736,8 @@
       S.stopping.forEach((id) => { if (!actions().some((a) => a.id === id && live(a))) S.stopping.delete(id); });
     }
   }
-  // The panel is drawn whole. A button drawn anew between its press and its release lost the click (the browser gives
-  // it to the element pressed, then gone): a row did not open, an action did not start. So a snapshot that comes while
-  // the pointer is pressed in the panel is drawn after the release, once its click has run.
+  // A control drawn anew (tests-rows.js PLACE) between its press and its release lost the click (the browser gives it to
+  // the element pressed, then gone). So a snapshot that comes while the pointer is pressed is drawn after the release.
   document.addEventListener('pointerdown', (e) => { S.held = [S.el, S.setEl].some((x) => x && x.contains(e.target)); }, true);
   const release = () => {
     if (!S.held) return;

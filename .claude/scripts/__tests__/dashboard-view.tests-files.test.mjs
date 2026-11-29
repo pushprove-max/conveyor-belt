@@ -135,7 +135,7 @@ test('Tests: a new snapshot keeps the table\'s sideways scroll', () => {
   was.scrollLeft = 240;
   data.panels.tests.data.tests.files[0].cpu += 1;
   next(w, data);
-  assert.notEqual(wide(), was, 'the table is built new');
+  assert.equal(wide(), was, 'the table is drawn in place (#1938): its scroll box is the node it was');
   assert.equal(wide().scrollLeft, 240);
 });
 
