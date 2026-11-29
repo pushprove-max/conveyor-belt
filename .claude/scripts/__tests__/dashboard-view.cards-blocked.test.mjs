@@ -34,18 +34,23 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   const phoneBlocks = Array.from(css.matchAll(/^@media \(max-width: 700px\) \{\n([\s\S]*?)^\}/gm), (m) => m[1]).join('\n');
   const addSheet = (text) => { const s = w.document.createElement('style'); s.textContent = text; w.document.head.append(s); };
   const shown = (el) => w.getComputedStyle(el).display !== 'none';
-  const time = steps[2].querySelector('.step-time');
-  const marksAndNames = () => shown(steps[2].querySelector('.step-mark')) && shown(steps[2].querySelector('.step-name'));
+  // Every step, not one: a rule tied to a state (done, failed, to come) would hide one step's part and pass a check
+  // of another step. The timed steps are Build, Review (done) and Fix (failed).
+  const timed = steps.filter((s) => s.querySelector('.step-time').textContent);
+  assert.deepEqual(timed.map((s) => s.dataset.state), ['done', 'done', 'failed'], 'the fixture times a done and a failed step');
+  const shownTimes = () => timed.filter((s) => shown(s.querySelector('.step-time'))).map((s) => s.querySelector('.step-name').textContent);
+  const lost = () => steps.flatMap((s) => ['.step-mark', '.step-name'].filter((p) => !shown(s.querySelector(p))).map((p) => `${s.getAttribute('aria-label')} ${p}`));
   addSheet(stepRules(css.split('\n')));
-  assert.ok(shown(time), 'a panel at its usual size, on a wide window, shows the step times');
+  assert.deepEqual(shownTimes(), STEPS.slice(0, 3), 'a panel at its usual size, on a wide window, shows the step times');
   panel(w, 'needs').dataset.size = 'small';
-  assert.ok(!shown(time), 'a panel set small hides the step times');
-  assert.ok(marksAndNames(), 'a panel set small keeps the marks and names');
+  assert.deepEqual(shownTimes(), [], 'a panel set small hides the step times');
+  assert.deepEqual(lost(), [], 'a panel set small keeps every step\'s mark and name');
   delete panel(w, 'needs').dataset.size;
   addSheet(stepRules(phoneBlocks.split('\n').map((l) => l.trim())));
-  assert.ok(!shown(time), 'at phone width the step times are hidden');
-  assert.ok(marksAndNames(), 'at phone width the steps keep their marks and names');
-  assert.doesNotMatch(css, /\.track-short|\.progress \{/, 'no 17-step line and no bar against a usual time');
+  assert.deepEqual(shownTimes(), [], 'at phone width the step times are hidden');
+  assert.deepEqual(lost(), [], 'at phone width every step keeps its mark and name');
+  // The blocked card as drawn, not the stylesheet's text: no 17-step line and no bar against a usual time.
+  assert.deepEqual(Array.from(blocked.querySelectorAll('.track-short, .progress'), (el) => el.className), [], 'no 17-step line and no bar against a usual time');
   assert.ok(blocked.querySelector('details.track-detail'), 'every recorded step, on demand');
   assert.match(blocked.querySelector('.reviews').textContent, /R1\s*NO-GO\s*1 P1, 2 P2/);
   // A card that waits for a yes failed no step: its track and its review, and no "Failed at" line.
