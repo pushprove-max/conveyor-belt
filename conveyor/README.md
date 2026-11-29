@@ -2397,7 +2397,8 @@ checkout that session is in, never in the plugin install: on the host that is th
 host is another) it is that checkout's own `conveyor/state/foreman/rulings.jsonl`, made on the first answer. Its open decisions are its project's own ledger (`.claude/metrics/decisions.jsonl` in that project's
 main checkout): every question its picker asks becomes a row there. No picker is refused: there is no check for a
 question that repeats an open decision, or one answered in the last 24 hours. It reaches you like any other; a repeat of an
-open decision is that decision asked again, so your answer closes it and leaves no open row for the question. Its rules are `rules.md` in that folder, loaded at its start. Claude Code's own auto-memory is kept per checkout path, so a Foreman in a project's main checkout has
+open decision is that decision asked again, so your answer closes it and leaves no open row for the question. When you write a message in place of an answer, each
+picker question still open is closed with the answer "declined: the owner wrote a message instead". Its rules are `rules.md` in that folder, loaded at its start. Claude Code's own auto-memory is kept per checkout path, so a Foreman in a project's main checkout has
 that project's memory; never point a Foreman at another project's memory or state. The Board still shows every
 project on the machine: it is a view, not a Foreman.
 
