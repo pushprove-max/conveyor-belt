@@ -695,6 +695,8 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
+An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
+your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 
 On the Rules tab, **Held by you or a label** groups the held issues by **Opened by** first: **Outside**, then
 **Collaborators**, then **You**. **Group by** also gives Area, Priority and Label. Each row shows who opened it, as in
@@ -702,6 +704,11 @@ the Queue panel. The Outside and Collaborators groups have **Read and queue…**
 one of their issues. It opens the walk-through in Needs you for the issues you hold in that group. A group that only
 labels hold keeps **Queue all**. The search finds an issue by its number, its title or
 `@login`.
+
+A row that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
+to build it** and a **Show the change** button. The button shows the text at your release (**At your yes**) beside the
+text now (**Now**). Click it again (**Hide the change**) to close them. Read the new text, then use **Queue** to
+release the issue again.
 
 **Open issues** on the Rules tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the

@@ -322,9 +322,9 @@ unreported() {
 STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tostring end;
   # A split issue (its parts, or its slices made cards with no GitHub issue: sliceCards; and its last card closed) is held by Conveyor until they finish; a release of it would
   # build nothing (the Board gives it no Queue), so its own hold adds no text and the split reason says what it waits for: the slice cards not landed, a shut one as shut (each landed: umbrellas() closes it at the next turn).
-  # A parent with parts and no closed card is not split: its hold is the owner'"'"'s, and shows as such. The benefit hold (standing: NOBENEFIT, a rule of Conveyor'"'"'s own that no rule change releases) shows by the name the procedures give it.
+  # A parent with parts and no closed card is not split: its hold is the owner'"'"'s, and shows as such. One the pick held again after an edit (its you reason'"'"'s changed, edited() in lib/pick.sh) names who changed it. The benefit hold (standing: NOBENEFIT, a rule of Conveyor'"'"'s own that no rule change releases) shows by the name the procedures give it.
   def heldwhy($h): ($h.reasons | arrays | any(.[]; objects | .kind == "card" and .step == "closed")) as $closed | ((($h.sliceCards // []) | length > 0) and $closed) as $cards | ($cards or ((($h.umbrella // []) | length > 0) and $closed)) as $split
-    | if .kind == "you" then (if $split then empty else "your hold: control release" end)
+    | if .kind == "you" then (if $split then empty elif (.changed | type) == "string" then "changed by @\(.changed) after your yes: read it again, then control release" else "your hold: control release" end)
     elif .kind == "label" then "label \(.label): remove the label"
     elif .kind == "rule" then "rule \(.rule): change the rule" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, add a \"Benefit approved:\" line to the issue"
     elif .kind == "waits" then "waits for \(.waitsFor | arrays | map(num) | join(" "))"
@@ -354,7 +354,7 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   ([.queue.order | arrays | .[] | objects | select(.release | strings | . != "")] | group_by(.release)[] | "waits for release \(.[0].release): " + (map(.issue | num) | join(" "))), (.control.order | arrays | select(length > 0) | "pinned: " + (map(num) | join(" "))), # the pinned order (control order), first to last: an issue as #<n>, a card id as its text
   # Each held issue with what holds it and the step that clears it, from its reasons (snapshot.sh, open.held), then when the owner released it (released, #1627); none: the number alone. Then each other open issue the owner released (control.released): one released into the queue.
   (.open.held | arrays | select(length > 0) | "held: " + (map(objects | . as $h | ([($h.reasons | arrays | .[] | objects | heldwhy($h)), ($h.released | strings | "you released it \(.)")] | join("; ")) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
-  ([.open.held | arrays | .[] | objects | .issue] as $hn | [.open.issues | arrays | .[] | objects | .issue] as $on | [.control.released | objects | to_entries[] | (.key | tonumber?) as $n | select(($n | IN($on[])) and ($n | IN($hn[]) | not)) | {n: $n, at: .value}] | sort_by(.n) | select(length > 0) | "released by you: " + (map("\(.n | num) at \(.at)") | join(", "))),
+  ([.open.held | arrays | .[] | objects | .issue] as $hn | [.open.issues | arrays | .[] | objects | .issue] as $on | [.control.released | objects | to_entries[] | (.key | tonumber?) as $n | select(($n | IN($on[])) and ($n | IN($hn[]) | not)) | {n: $n, at: (.value | if type == "object" then .at else . end)}] | sort_by(.n) | select(length > 0) | "released by you: " + (map("\(.n | num) at \(.at)") | join(", "))),
   (.selfheals | objects | healsline), # never a "needs you" (lib.sh healsdef)
   ([.suites | arrays | .[] | objects] as $s | ($s | map(select(.ended == null))) as $run
     | if $run != [] then $run[] | suiteline($now)

@@ -20,6 +20,9 @@
 # Queue, its "Remove the label and queue it"), keyed
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
 # hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
+# The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
+# of its body then}, the body kept in RELBODIES (relsums()); changed is added, the login of who changed the body after
+# the release, once the pick holds it again for that (edited(), lib/pick.sh). The owner's own issue keeps the time alone.
 # filing is null, or the newest issue's number when the Foreman's filing hooks began a command that may file an issue
 # (`control filing on`): while it is set, adopt() holds a follow-up opened after it too.
 # depGuard is the dependency guard (true, the seed's, for a record written before it: no issue is picked while an
@@ -110,7 +113,9 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
       and (.judgeOn | type == "boolean") and (.judgeAlways | type == "array" and all(type == "string"))
       and (.judgeRare | type == "array" and all(IN("P0", "P1", "P2", "P3")))
       and (.depGuard | type == "boolean") and (.forced | type == "array" and all(type == "number"))
-      and (.released | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "string")))
+      and (.released | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "string" or (type == "object"
+        and (keys - ["changed"]) == ["at", "sum"] and (.at | type == "string") and (.sum | type == "string" and test("^[0-9a-f]{64}$"))
+        and (.changed == null or (.changed | type == "string"))))))
       and (.signin == null or (.signin | type == "string")) and (.landAs == null or (.landAs | IN("main", "pr")))
       and (.prMerge == null or (.prMerge | IN("button", "release", "idle")))
       and (.onboarded == null or (.onboarded | type == "object" and keys == ["at", "rules"] and (.at | type == "string") and (.rules | type == "array" and all(type == "string"))))
@@ -1385,11 +1390,13 @@ control() { # [action [arguments]]
     # queue it" took the label that held it off first, so the record need not have held it. The engine's own
     # (CONVEYOR_RELEASEBY names it: a retry not by the owner, a follow-up, a closed umbrella, a decision's answer)
     # dates none, as it is no act of the owner. Each hold it drops, the owner's or the engine's, has a line in HOLDLOG
-    # that names who (ctlput()).
+    # that names who (ctlput()). An issue it dates that is not the owner's is dated with the sum of its body (relsums()).
     release) [ $# != 0 ] && nums "$@" || { bad; return; }
       f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
-      [ -n "${CONVEYOR_RELEASEBY:-}" ] || f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h
-         | .released += ([$v[] | tonumber | select(IN($h[]) or ($ENV.CONVEYOR_UNLABELED // "") != "")] | map({key: tostring, value: $t}) | from_entries) | '"$f" ;;
+      [ -n "${CONVEYOR_RELEASEBY:-}" ] || { p=$(relsums "$c" "$@") || return 1
+        f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h | ($p | fromjson) as $s
+         | .released += ([$v[] | tonumber | select(IN($h[]) or ($ENV.CONVEYOR_UNLABELED // "") != "")]
+           | map({key: tostring, value: ($s[tostring] | if . == null then $t else {at: $t, sum: .} end)}) | from_entries) | '"$f"; } ;;
     # order and unpin take issue numbers and card ids (CARDIDRE); a card id stays a string in the record. order sets
     # the whole list, so an order with none is refused: it would clear the list (`control` alone prints it).
     order | unpin) [ $# != 0 ] || { bad; return; }
@@ -1813,6 +1820,27 @@ adopted() { # <control record> <open issues json>
     | if $n == [] then $c else $c | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique) end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end' <<<"$2"
+}
+# For the owner's `control release`: {"<issue>": the sha256 of its body} for each issue the release dates (one the
+# record holds, or each one named under CONVEYOR_UNLABELED) that is open and not the owner's (openedby, lib/paths.sh),
+# its body written to RELBODIES/<issue>.md first; {} when it dates none, with no question to GitHub. When the open
+# issues cannot be read, or a body cannot be kept, it fails and the release changes nothing: an issue released with no
+# sum would never be held again after someone else changed its text (edited(), lib/pick.sh).
+relsums() { # <control record> <issue>...
+  local d x n s out='{}'
+  d=$(jq -c --arg u "${CONVEYOR_UNLABELED:-}" '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]) or $u != "")]' --args "${@:2}" <<<"$1") || return 1
+  [ "$d" != '[]' ] || { echo '{}'; return 0; }
+  # names: the pack's owners list (PACKOWNERS), which a `control release` from the shell has not read yet.
+  x=$(names && openissues number,body,authorAssociation 2>/dev/null | jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
+      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, body: (.body // "")}]') \
+    || { echo "conveyor: cannot read the open issues, so the text you said yes to cannot be kept; nothing changed" >&2; return 1; }
+  for n in $(jq -r '.[].n' <<<"$x"); do
+    { mkdir -p "$RELBODIES" && jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" > "$RELBODIES/$n.md.new" \
+      && s=$(p_sha256 < "$RELBODIES/$n.md.new") && mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" \
+      && out=$(jq -c --arg k "$n" --arg s "$s" '.[$k] = $s' <<<"$out"); } \
+      || { echo "conveyor: cannot keep the text of #$n in $RELBODIES; nothing changed" >&2; return 1; }
+  done
+  printf '%s\n' "$out"
 }
 # What landedissues reads of each line of the card records (linesum(), lib/records.sh): the issue of a landed line.
 LANDEDLINE='fromjson? | objects | select(.step == "landed") | .issue'

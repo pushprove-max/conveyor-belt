@@ -244,3 +244,26 @@ test('Needs you: a change of Show ends the walk-through', () => {
   pickProject(w, 'sample');
   assert.match(walk(w).textContent, /2 issues from collaborators and outside wait for your yes/, 'the walk-through ended');
 });
+
+// Issue 1807: the pick holds again an outside issue whose text someone changed after your yes (edited(), lib/pick.sh).
+// Bugs it catches: the held row looked like any other held issue, so the owner could queue the new text unread; or
+// there was no way to see what changed since the yes.
+test('Held list: a row held again after an edit has the warn chip that names the editor, and Show the change shows both texts', () => {
+  const w = boot({ tab: 'rules' });
+  const d = opened();
+  Object.assign(d.panels.rules.data.open.held.find((x) => x.issue === 76),
+    { reasons: [{ kind: 'you', outside: true, changed: 'kim' }], changed: { by: 'kim', before: 'Old text', now: 'New text' } });
+  deliver(w, d);
+  act(groupEl(w, 'Outside'), 'group').click();
+  const row = () => groupEl(w, 'Outside').querySelector('[data-issue="76"]');
+  assert.deepEqual(chipsOf(row()), [['@sam · outside · past contributor', 'bad'], ['Changed by @kim after your yes: read it again to build it', 'warn']]);
+  assert.equal(row().querySelector('.rules-change'), null, 'the texts start hidden');
+  act(row(), 'show-change').click();
+  assert.equal(act(row(), 'show-change').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(Array.from(row().querySelectorAll('.rules-change-side'), (s) => [s.querySelector('.reason').textContent, s.querySelector('pre').textContent]),
+    [['At your yes', 'Old text'], ['Now', 'New text']], 'the text at your yes beside the text now');
+  act(row(), 'show-change').click();
+  assert.equal(row().querySelector('.rules-change'), null, 'a second click hides them');
+  act(groupEl(w, 'You'), 'group').click();
+  assert.equal(act(groupEl(w, 'You'), 'show-change'), null, 'a row not held again has no Show the change');
+});

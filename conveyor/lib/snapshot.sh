@@ -870,6 +870,15 @@ queuedfar() {
       | $r | map(select(.card == null or $have[.card] == null) | {body})' 2>/dev/null) \
     && rec=$(farstates "$rec") && jq -c '[.[].far // {}] | add // {}' <<<"$rec"
 }
+# The body kept at the owner's release (RELBODIES, relsums() in lib/control.sh) of each issue the pick held again after
+# an edit (its released entry's changed: edited(), lib/pick.sh), as {"<issue>": text}; one with no body kept is left out.
+relbodies() { # <control record>
+  local n out='{}'
+  for n in $(jq -r '.released // {} | to_entries[] | select((.value | type) == "object" and .value.changed != null) | .key' <<<"$1" 2>/dev/null); do
+    [ ! -f "$RELBODIES/$n.md" ] || out=$(jq -c --arg k "$n" --rawfile b "$RELBODIES/$n.md" '.[$k] = $b' <<<"$out") || out='{}'
+  done
+  printf '%s\n' "$out"
+}
 # <folder>: queuedfar's answer kept in the GitHub folder as cardfar, beside the issues; no file when it cannot be read.
 # With no record of the cards nothing runs.
 queuedfarkeep() {
@@ -1142,7 +1151,7 @@ snapshot() (
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
     --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
-    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
+    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
@@ -1312,7 +1321,9 @@ snapshot() (
     # not pushed yet) or parent (a follow-up filed before its parent card
     # landed) or approve (it waits for the yes of the owner before its
 # build, in "Needs you"). Each also has released: when the owner last released it from the held list of the control
-    # record (`control release`, Queue on the Board), else null. Each issue of issues and of held has by (byis, above), and
+    # record (`control release`, Queue on the Board), else null; and one the pick held again after
+    # someone changed its text since that release (edited(), lib/pick.sh; its you reason has changed too: the login)
+    # also has changed: {by: that login, before: its body at the release (RELBODIES, null when none is kept), now: its body now}. Each issue of issues and of held has by (byis, above), and
     # from on a follow-up of an issue not of the owner. null when gh cannot list the issues.
     ($iss[0]) as $open | ($ua[0]) as $up
     # A card landed while push is off (x.after wait) is off the belt: its issue is landed, not pushed (held, below).
@@ -1329,7 +1340,9 @@ snapshot() (
         | ($up | map({key: (.number | tostring), value: .}) | from_entries) as $u
         | [$open[] | select((.number | IN($onbelt[])) | not) | . as $i | ($i.labels | map(.name)) as $l | $u[$i.number | tostring] as $e
             | ($l | index($fu) != null) as $isfu
-            | ([(if $i.number | IN($mine[]) then {kind: "you"} + (if ($i.authorAssociation | type == "string") and ($i | openedby($ow).role == "outside") then {outside: true} else {} end) else empty end),
+            | ($control // {} | .released // {} | .[$i.number | tostring] // null) as $rel
+            | ([(if $i.number | IN($mine[]) then {kind: "you"} + (if ($i.authorAssociation | type == "string") and ($i | openedby($ow).role == "outside") then {outside: true} else {} end)
+                  + (if ($rel | type) == "object" and $rel.changed != null then {changed: $rel.changed} else {} end) else empty end),
                 ($l[] | select(. == $builtl) | {kind: "label", label: .}),
                 (if $e.rule == $nobenefit then {kind: "standing", rule: $e.rule} elif $e.rule != null then {kind: "rule", rule: $e.rule} else empty end),
                 (if ($e.waits // []) != [] then {kind: "waits", waitsFor: $e.waits} else empty end),
@@ -1350,12 +1363,15 @@ snapshot() (
             | (if $sc != null and any($why[]; .kind == "card" and .step == "closed") then $why | map(if .kind == "you" then . + {split: true} else . end) else $why end) as $why
             | {issue: $i.number, title: ($i.title // "")[0:200], priority: level($l; $prio), followup: $isfu,
                labels: $l, created: $i.createdAt, parent: (($i.body // "") | capture("^Follow-up to #(?<n>[0-9]+)") | .n | tonumber) // null, reasons: $why,
-               released: ($control // {} | .released // {} | .[$i.number | tostring] // null),
+               released: ($rel | if type == "object" then .at else . end),
                # The slices of a split issue (the rule Split large issues On), else the parts of a parent (its GitHub
                # sub-issues in this repository): it is their umbrella while it is open.
                umbrella: (([$c[] | select(.issue == $i.number and (.x.split.filed | type) == "array")] | last | .x.split.filed)
                  // ([($i.parts // [])[].number | numbers] | if . == [] then null else . end)),
-               sliceCards: $sc} + ($i | byis)] as $hl
+               sliceCards: $sc} + ($i | byis)
+              # Held again after an edit (edited(), lib/pick.sh): who changed it, its body at the release and now.
+              + (if ($rel | type) == "object" and $rel.changed != null and ($i.number | IN($mine[]))
+                then {changed: {by: $rel.changed, before: ($rb[0][$i.number | tostring] // null), now: ($i.body // "")}} else {} end)] as $hl
         | ($hl | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you
         | [$hl[] | select(any(.reasons[]; .notPushed == true)) | .issue] as $unpushed
         | {count: ($open | length), held: $hl,

@@ -9,6 +9,10 @@
     draw;
 
   // ---- the cards ----
+  // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
+  // changed: their login, edited() in lib/pick.sh), else null.
+  const changedBy = (r) => (r && typeof r.changed === 'string' && r.changed ? r.changed : null);
+  const changedText = (login) => `Changed by @${login} after your yes: read it again to build it`;
   // The hold a split puts on its umbrella when its slices are cards with no GitHub issue (sliceCards): the split's, not
   // the owner's, so it names the slice cards not landed yet, a shut one as shut. null for any other issue.
   function splitHold(x) {
@@ -22,7 +26,7 @@
     // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule
     // (a standing rule of Conveyor's own and one not picked for a reason named too), Waiting on #N.
     return issues(x.reasons).map((r) => ({
-      you: splitHold(x) || (r.outside ? 'Opened by someone outside the project: release it to build it' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
+      you: splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
       waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
       // After the owner releases a split's umbrella (control release), its closed card still holds it: that chip names the slices.
       card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))

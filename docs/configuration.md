@@ -1218,6 +1218,21 @@ and release the issue. A collaborator's new issue gets to a build with no releas
 `queue` at the time Conveyor first sees it. Release an issue with `conveyor.sh control release <issue>` or on the Board, and Conveyor builds it as it
 builds other issues. A held issue that you release stays released when a rule changes.
 
+#### Held again after an edit
+
+When you release an issue that is not yours, the control record keeps `released[<issue>]` as `{at, sum}`: the time
+of your release and the sha256 of the issue's text at that time. Conveyor keeps that text in
+`conveyor/state/released-bodies/<issue>.md`, and removes the file after the issue closes. For your own issues,
+`released[<issue>]` is only the time.
+
+Before each pick, Conveyor compares the text of each such issue with the kept sum. If someone changed the text after
+your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
+after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
+also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
+new text. Conveyor does not hold your own issue again after you edit it. A card that is on the belt already is not
+stopped, but its builder gets the text that you released, not the changed text. `foreman status` shows the held
+issue as "changed by @<login> after your yes".
+
 The snapshot gives `by: {login, role, pastContributor}` for each open issue, each queued and held issue, and each card
 of an open issue. `role` is the group. A follow-up or a split part of an issue that is not yours has a line in its
 body with the login of the person who opened that issue. The snapshot shows that login as `from`.

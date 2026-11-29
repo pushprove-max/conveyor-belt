@@ -205,6 +205,16 @@ test('the Board: an issue opened by someone outside the project says so in Held,
   assert.deepEqual(w.posts, [{ url: 'control', body: { action: 'release', args: ['76'], repo: 'sample' } }]);
 });
 
+// Issue 1807: the pick held #76 again after kim changed its text since your yes (edited(), lib/pick.sh). Bug it catches:
+// its Held card said only that someone outside opened it, as before your release, not that its text changed.
+test('the Board: an issue held again after an edit names who changed it in Held', () => {
+  const held = clone(OPEN.held); held[0].reasons = [{ kind: 'you', outside: true, changed: 'kim' }];
+  const w = boot({ tab: 'control' });
+  deliver(w, withOpen({ held }));
+  assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => [c.textContent, c.className]),
+    [['Changed by @kim after your yes: read it again to build it', 'chip chip-warn']]);
+});
+
 // Issue 1674: a split whose slices are cards with no GitHub issue holds its umbrella, but the Board called that hold
 // "Held by you" and offered Queue, which would clear the hold and build nothing. The chip names the split's hold, the
 // slice cards not landed yet and a shut one as shut, and the card has no Queue. It was also grouped under "Held by

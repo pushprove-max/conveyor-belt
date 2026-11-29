@@ -185,6 +185,11 @@ t_startowners() {
   # (lib/testfiles.sh), it left the Tests data (testspart()) unable to compile, so .tests was null.
   [ "$(jq -r '.tests | type' <<<"$s")" = object ] || fail "the snapshot has no Tests data with an owners list: $(jq -c .tests <<<"$s")"
   drypicks; [ "$p" = "4 5 " ] || fail "picks with n5 in owners: $p"
+  # `control release` from the shell takes n5's #5 for the owner's too (relsums() reads owners): it keeps no sum for
+  # it, so no edit holds it again, and keeps one for n6's #6. Bug: owners not read there, #5 kept as someone else's.
+  ctl hold 5 >/dev/null; ctl release 5 6 >/dev/null || fail "control release 5 6 failed: $(ctl release 5 6)"
+  [ "$(jq -c '[(.released["5"] | type), (.released["6"] | keys)]' "$C")" = '["string",["at","sum"]]' ] && [ ! -e "$ST/released-bodies/5.md" ] \
+    || fail "control release 5 6 kept a sum for #5, of n5 in owners, or none for n6's #6: $(cat "$C"); $(ls "$ST/released-bodies" 2>&1)"
 }
 # Issue 1807: a follow-up and a split part of an outside issue (#7, by n7) name its author in their bodies, and the
 # snapshot shows that login as from; the owner's issue (#4) names none. Through openissues() (asked()), which asks
@@ -228,4 +233,63 @@ t_startoutrel() {
   ctl release 5 >/dev/null; s=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[.control.held, (.queue.order | map(.issue))]' <<<"$s")" = '[[],[5]]' ] || fail "released, it is not in the queue: $(jq -c '[.control, .queue]' <<<"$s")"
   drypicks; [ "$p" = "5 " ] || fail "released, it was not picked: $p"
+}
+# The hold after an edit (issue 1807): the owner releases #5 and #6 (opened outside, by n5 and n6) and their own #4;
+# then n9 changes #5's text, n8 #6's and the owner #4's, before any is picked. pick() (the loop's own, through asked(),
+# which asks GitHub for the editor) holds #5 and #6 again, naming n9 and n8, and leaves #4 to be picked; the snapshot
+# gives the held row both texts for the Board's Show the change. Bugs: the outside text changed after the yes is built;
+# two edited issues at one pick fail the whole pick, holding neither; the owner's own edited issue held; the release
+# keeps no sum or no text to compare; the hold names no editor.
+t_startoutedit() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" NONE n6)"; ctl hold 4 >/dev/null; readopen
+  ctl release 4 5 6 >/dev/null || fail "control release 4 5 6 failed: $(ctl release 4 5 6)"
+  [ "$(jq -c --arg s "$(printf '%s' 'body of 5' | sha256sum | cut -d' ' -f1)" '[.held, (.released["4"] | type), (.released["5"] | keys), .released["5"].sum == $s]' "$C")" \
+    = '[[],"string",["at","sum"],true]' ] && [ "$(cat "$ST/released-bodies/5.md")" = 'body of 5' ] && [ ! -e "$ST/released-bodies/4.md" ] \
+    || fail "control release 4 5 6 did not keep #5's sum and text, or kept them for the owner's #4: $(cat "$C"); $(ls "$ST/released-bodies" 2>&1)"
+  jq -c 'map(if .number == 5 then .body = "new text" | .editor = "n9" elif .number == 6 then .body = "other text" | .editor = "n8" elif .number == 4 then .body = "owner text" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  fx_in 'locked pick "" "" "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held, .released["5"].changed, .released["6"].changed, (.released["4"] | type)]' "$C")" = '[[5,6],"n9","n8","string"]' ] \
+    || fail "pick (exit $RC) did not hold #5 and #6 again after n9 and n8 changed them, or held the owner's #4: $(cat "$C"); $(cat "$T/$CASE/run.out")"
+  s=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
+  [ "$(jq -c '.open.held[] | select(.issue == 5) | [.reasons, .changed]' <<<"$s")" \
+    = '[[{"kind":"you","outside":true,"changed":"n9"}],{"by":"n9","before":"body of 5","now":"new text"}]' ] \
+    || fail "the snapshot's held #5 does not say who changed it and both texts: $(jq -c '.open.held' <<<"$s")"
+}
+# The hold after an edit leaves a card on the belt alone: #5, released, has a card picked since; n9 then changes its
+# text, and pick() does not hold it; the card's issue (cardissueof(), lib/card.sh, as cardopen() reads it for the
+# brief) has the text the owner said yes to. Once #5 closes, the pick removes its kept text. Bugs: an issue already
+# being built held again; n9's change, made after the pick read the text (as while the same-file check runs), given to
+# the builder with no new release; the kept text of a closed issue left behind.
+t_startoutpicked() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
+  jq -cn --arg t "$(date -u +%FT%TZ)" '{card: "c1-5", issue: 5, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+  jq -c 'map(if .number == 5 then .body = "new text" | .editor = "n9" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  fx_in 'locked pick "" "" "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held, (.released["5"] | has("changed"))]' "$C")" = '[[],false]' ] && [ -e "$ST/released-bodies/5.md" ] \
+    || fail "pick (exit $RC) held #5, which has a card picked since its release: $(cat "$C"); $(cat "$T/$CASE/run.out")"
+  fx_in 'cardissueof c1-5 5 "" "" > "$STUB/brief"'
+  [ "$RC" = 0 ] && [ "$(jq -r .body "$STUB/brief")" = 'body of 5' ] \
+    || fail "cardissueof c1-5 5 (exit $RC) gave the builder the body n9 changed after the release: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
+  jq -c 'map(select(.number != 5))' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  fx_in 'locked pick "" "" "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
+}
+# The same-file check (overlap()) and the pick after it, as turnpick() (lib/run.sh) calls them with the same issues and
+# record: #4's card is on the belt; #5 (P0, opened by n5, released) was changed by n9 since, and #6 (P1) changes the
+# same file as #4's card (the judgement says so of #6 alone). The check judges #6, the issue the pick takes once it
+# holds #5 again, so #6 waits on #4 and nothing is picked. Bug: the check judged #5 under the record read before the
+# hold, the pick then held #5 and started #6 beside #4's card unchecked.
+t_startoutovl() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P0)" NONE n5),$(issue 6 2000-01-02T00:00:00Z P1)"; readopen; ctl release 5 >/dev/null
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  jq -c 'map(if .number == 5 then .body = "new text" | .editor = "n9" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  printf '%s\n' 'n=$(sed -n "/^# The queued issue$/{n;p;q}" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"' \
+    'if [ "$n" = "#6" ]; then echo "DEPENDS #4: conveyor/lib/pick.sh"; else echo NONE; fi' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" && locked pick "" "" "$OVL" "$c"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6' ] && [ "$(picks)" = "4 " ] && [ "$(jq -c .held "$C")" = '[5]' ] \
+    || fail "overlap then pick (exit $RC): judged '$(cat "$STUB/judged" 2>/dev/null)', picked '$(picks)', held $(jq -c .held "$C"); $(cat "$T/$CASE/run.out")"
 }
