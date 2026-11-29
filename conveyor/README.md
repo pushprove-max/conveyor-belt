@@ -1473,7 +1473,7 @@ the parse check of a merge onto main (`parses`), before the product checks and t
 ratchet run, from the commit the worktree is on after the merge, the same read-only check, `lint` line,
 execution-error block and rule Lint check. After a pass there, a card fitted onto a newer main runs no command at its
 next landing gate while `lintstands` holds: the card's change and the pack's `lint` field are the same as at that
-pass, and main changed none of the change's files, no command's triggers or size exempt file, and no file that a
+pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
 command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass stays the card's result, with no new
 `lint` line. A lint run that finds the change red while the card waits (`lintwait`) or in a batch (`lintleave`) removes
 that pass, so the next landing gate runs the commands again. The card's findings go to one fix session, its reply checked as any fix's

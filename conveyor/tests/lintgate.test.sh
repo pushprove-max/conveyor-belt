@@ -205,7 +205,7 @@ t_lintgatewaitagain() { gateredagain 'lintwait c7 7 "$FXWT"'; }
 t_lintgatestands() {
   gaterefit c.txt
   [ "$(grep -c '^run ' "$STUB/lint-args")" = 1 ] && [ "$(st 'select(.step == "lint") | "\(.result) \(.lint.gate)"' | paste -sd,)" = 'pass land' ] \
-    && grep -q 'main changed none of its files or lint settings since its lint passed, so that pass stands' "$T/$CASE/run.out" \
+    && grep -q 'main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands' "$T/$CASE/run.out" \
     || fail "lint ran again on a main that changed none of the card's files: $(cat "$STUB/lint-args"); $(st 'select(.step == "lint") | .reason')"
 }
 # Bug (R271): a card that changes a trigger (it tightens the linter's config) has its lint run on every file the command

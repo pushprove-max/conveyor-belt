@@ -293,7 +293,8 @@ When the gate passed and the card is then fitted onto a newer main, the gate doe
 of these are true:
 
 - The card's change is the same change that passed.
-- Main changed none of the card's files.
+- Main changed none of the card's files that a lint command's `files` match. Main can change a card's file that no
+  lint command reads, such as a page under `docs/` when no command lints `*.md` files.
 - Main changed no trigger of a lint command.
 - Main changed no file that a lint command reads for all changes.
 - Main did not change the pack's `lint` field.

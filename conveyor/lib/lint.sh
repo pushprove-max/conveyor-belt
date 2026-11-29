@@ -585,20 +585,18 @@ lintbrief() { # [<worktree>]
 # The lint pass that stands (issue 1148: a card re-fitted onto main four times ran its lint each time, 2 to 3 minutes,
 # while main changed none of its files). <worktree>.linted holds the change the landing gate's lint passed on (its
 # cardpatch()), the commit it ran from and the hash of the pack's lint field it ran (lintpassed()). True (lintstands())
-# for the same change and lint field on a commit where main changed none of the change's files (both sides of a
-# rename), no command's triggers or size exempt file, and no file a command without {files} reads: lint gives the
-# same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change
-# changes, or any command when the change changes the pack's lint field, read every file its `files` match
-# (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (lintwait, lintleave) removes
-# <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
+# for the same change and lint field on a commit where main changed none of the change's files that a command's `files`
+# match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card whose pages
+# under docs/ each landing changed ran its whole lint at each fit and never landed on a busy belt), no command's triggers
+# or size exempt file, and no file a command without {files} reads: lint gives the same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change changes, or any command when the change
+# changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (lintwait, lintleave) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
 lintpassed() { printf '%s\t%s\t%s\n' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")" > "$1.linted"; } # <worktree> <base> <lint field>
 lintstands() { # <worktree> <lint field>
-  local p b k h f i n all=''
-  local -a ps=() fs
+  local p b k h i n all=''
+  local -a ps fs cf
   { IFS=$'\t' read -r p b k < "$1.linted"; } 2>/dev/null && [ -n "$p" ] && [ "$p" = "$(cardpatch "$1")" ] && [ "$k" = "$(git hash-object --stdin <<<"$2")" ] \
     && h=$(git -C "$1" rev-parse -q --verify HEAD) || return 1
-  while IFS= read -r -d '' f; do ps+=(":(literal)$f"); done < <(git -C "$1" diff --cached --name-only --no-renames -z HEAD)
-  [ ${#ps[@]} != 0 ] && git -C "$1" diff --quiet "$b" "$h" -- "${ps[@]}" 2>/dev/null && n=$(jq '.commands // [] | length' <<<"$2") || return 1
+  ! git -C "$1" diff --cached --quiet HEAD 2>/dev/null && n=$(jq '.commands // [] | length' <<<"$2") || return 1 # an empty change, or git failing, stands for nothing
   ! lintfield "$1" "$(git -C "$1" rev-parse --path-format=absolute --git-path index)" "$h" || all=1
   # Each command's pathspecs apart, so that its :(exclude) entries apply only to it, and its files apart from its
   # triggers, so that an :(exclude) of its files (a linter's own script) hides no trigger.
@@ -606,6 +604,7 @@ lintstands() { # <worktree> <lint field>
     mapfile -d '' -t ps < <(jq -j --argjson i "$i" '.commands[$i] | (.triggers // []) + [.size.exempt // empty | ":(literal)" + .] | .[] + "\u0000"' <<<"$2")
     [ ${#ps[@]} = 0 ] || git -C "$1" diff --quiet "$b" "$h" -- "${ps[@]}" 2>/dev/null || return 1
     mapfile -d '' -t fs < <(jq -j --argjson i "$i" '.commands[$i] | (.files // [])[] + "\u0000"' <<<"$2")
+    [ ${#fs[@]} = 0 ] || { mapfile -d '' -t cf < <(git -C "$1" diff --cached --name-only --no-renames -z "$h" -- "${fs[@]}") && wait $! && { [ ${#cf[@]} = 0 ] || git -C "$1" diff --quiet "$b" "$h" -- "${cf[@]/#/:(literal)}" 2>/dev/null; }; } || return 1 # the change's files it reads
     if [ -n "$all" ] || [ "$(jq -r --argjson i "$i" '.commands[$i] | .size == null and (.run | contains("{files}") | not)' <<<"$2")" = true ] \
       || { [ ${#ps[@]} != 0 ] && ! git -C "$1" diff --cached --quiet "$h" -- "${ps[@]}" 2>/dev/null; }; then
       [ ${#fs[@]} = 0 ] || git -C "$1" diff --quiet "$b" "$h" -- "${fs[@]}" 2>/dev/null || return 1
@@ -636,7 +635,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -n "$l" ] || return 0
   [ -z "${lfix:-}" ] || p=$(cardpatch "$wt") || p=''
   [ -n "$land" ] || [ -z "$p" ] || [ "$p" != "$lfix" ] || return 0
-  [ -z "$land" ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files or lint settings since its lint passed, so that pass stands and lint does not run again"; return 0; }
+  [ -z "$land" ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
   [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
