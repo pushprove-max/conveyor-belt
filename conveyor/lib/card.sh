@@ -706,14 +706,14 @@ resumeplan() {
   # pro: the rollout actions of the retried cards whose kept patch this card carries ($from, the one whose kept patch that one resumed, and so on back to one built from nothing):
   # `retry` moved their review lines out, and a new review replaces the kept one, so its landing reads them (ro, cardready()): the newest review line with a rollout, one that
   # names any or a GO of the whole change or of the fix alone ([] when it names none). Bugs: a patch `retry --fresh` discarded brought its action back; so did a NO-GO's that its card's GO replaced,
-  # and a GO's that a GO after the retry replaced (R234).
+  # and a GO's that a GO after the retry replaced (R234). The chain stops before a card whose kept patch `retry` made from its branch (branchPatch, retry(), branchmark()): its reviews, and those of the cards before it, saw the patch that one replaced. Bug: `retry --fresh` of a land-branch card counted the dropped patch's reviews as rounds and carried their rollout.
   # One read gives the chain's review lines and port lines (crev): pro is the reviews' rollout actions, and rounds (below) counts the reviews.
   if [ -n "$from" ] && [ -n "$mode" ] && [ "$mode" != stale ]; then
     # shellcheck disable=SC2034 # pro: card()'s, read by cardready() (lib/cardland.sh)
     crev=$(stdb ask issue retried "$n" | jq -cs --argjson n "$n" --arg f "$from" 'map(select(.issue == $n)) as $l
       | def up: . as $c | ($l | map(select(.card == $c and .step == "worktree")) | first | .reason // ""
-          | select(test("built from nothing") | not) | capture("kept patch of card (?<c>c[A-Za-z0-9-]+)").c) // null;
-      [limit(100; $f | recurse(up; . != null))] as $chain
+          | select(test("built from nothing") | not) | capture("kept patch of card (?<c>c[A-Za-z0-9-]+)").c) // null; def bp: . as $c | any($l[]; .card == $c and .step == "blocked" and .branchPatch == true);
+      [limit(100; $f | select(bp | not) | recurse(up | select(. != null and (bp | not))))] as $chain
       | [$l[] | select((.step == "review" or (.step == "rebase" and .port == true)) and (.card | IN($chain[])))]') \
       && pro=$(jq -c '[.[] | select(.step == "review" and has("rollout")) | .rollout] | last // []' <<<"$crev") \
       || { err="worktree: the engine could not read the rollout actions of the retried cards of the issue"; return 1; }

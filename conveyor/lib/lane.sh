@@ -168,9 +168,21 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
       || { echo "conveyor: the change of branch $br could not be kept as the patch of card $1; nothing changed${3:+ except its kept work, now in $3}" >&2; return 1; }
     # shellcheck disable=SC2034 # BACKKEPT: retry()'s, read by its MOVETAG (lib/issues.sh)
     BACKKEPT=$k
+    [ -z "${4:-}" ] || branchmark "$1" || return 1
   fi
   [ -z "$held" ] || return 0
   branchjoin "$1" "$2" "$br" "$tip"
+}
+# The blocked lines of card <card>, given back already (its lines in the retried file), are marked branchPatch, as
+# retry()'s MOVETAG (lib/issues.sh) marks those it moves there when branchback() made the card's patch from its
+# branch: no review of the card, or of a card before it, saw that patch, so its next card counts none of their review
+# rounds or rollout actions (resumeplan(), lib/card.sh). Under the lock moveout() and a snapshot's copy take.
+branchmark() { # <card>
+  ( flock 5 || exit 1; stdb ask -o "$STATE.tag" lines retried \
+    && jq -Rr --arg c "$1" '(fromjson? | objects | select(.card == $c and .step == "blocked") | .branchPatch = true | tojson) // .' "$STATE.tag" > "$STATE.tagged" \
+    && stdb rewrite retried < "$STATE.tagged" ) 5>>"$STATE.checked.lock"
+  local rc=$?; rm -f "$STATE.tag" "$STATE.tagged"
+  [ "$rc" = 0 ] || { echo "conveyor: the lines of card $1 in $RETRIED could not be marked as carrying its branch's patch, which is now its kept patch: run the retry with --fresh again" >&2; return 1; }
 }
 # The entry of the record of the cards with no GitHub issue (TACARDS) that land-branch card <card> of issue 0 joins, its
 # card set to <card>: titled as its picked line, with branchissue()'s body, or, its branch gone (no tip), a line that

@@ -40,15 +40,20 @@ brsetup() {
   BRC=$(newest)
   [[ $BRC == c*-0 ]] && [ "$(st "select(.card == \"$BRC\") | .step" | tail -n 1)" = blocked ] || fail "land-branch $b did not leave a blocked card of issue 0: $(cat "$T/$CASE/run.out")"
 }
+# brreviews: two NO-GO reviews of BRC's kept patch, the second with a rollout action, as card() records them.
+brreviews() {
+  fx_in 'append "$(line "'"$BRC"'" 0 review NO-GO "{}")" && append "$(line "'"$BRC"'" 0 review NO-GO "{\"rollout\": [\"drop the old table\"]}")"'
+}
 # brnext: the pick takes the card given back as a new card (its id printed), and resumeplan() (lib/card.sh), as card()
-# calls it on that card's new worktree, prints its mode and the s.txt it staged (its lines joined by spaces). A case that
+# calls it on that card's new worktree, prints its mode and the s.txt it staged (its lines joined by spaces), then the
+# review rounds it carries and the rollout actions it lands with (rounds, pro). A case that
 # calls it twice gets a new worktree each time: the one of the first call is removed before the second is added.
 brnext() {
   fx_in 'read -r c n _ <<<"$(locked pick "" "" "[]")" && [ "$n" = 0 ] || { echo "pick took ${c:-nothing}"; exit 3; }
-    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from=""
+    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" rounds=0 pro="[]"
     [ ! -e "$wt" ] || git worktree remove --force "$wt" || exit 5
     git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && issue=$(testcardissue "$c") && resumeplan || exit 4
-    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"'
+    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"'
   [ "$RC" = 0 ] || fail "the next card of $BRC could not be picked or resumed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
@@ -154,13 +159,17 @@ t_branchretryfresh2() {
 # entry carried no patch and the next card did not land the branch's tip.
 t_branchretryfreshlb() {
   local out
-  brsetup keep
+  brsetup keep; brreviews
   out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked land-branch card failed: $out"
   [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] && jq -e --arg c "$BRC" 'any(.cards[]; .label == "Branch: lb" and .card == $c)' "$ST/testactions/cards.json" > /dev/null \
     || fail "retry $BRC --fresh did not move the kept patch under kept-dropped and add the entry of branch lb: $out $(find "$ST" -name "$BRC*" 2>&1) $(cat "$ST/testactions/cards.json" 2>&1)"
   brnext
   [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
     || fail "the next card of $BRC after retry $BRC --fresh did not start from branch lb's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the two reviews of the dropped patch counted as the next card's rounds (its first NO-GO reached
+  # MAX_REVIEWS) and its rollout action came along with the branch's patch.
+  [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 0 rollout []" ] \
+    || fail "the next card of $BRC after retry $BRC --fresh carried the rounds or rollout of the dropped patch's two reviews (want: rounds 0 rollout []): $(cat "$T/$CASE/run.out")"
 }
 
 # #1754, review E6. Bug it catches: `retry <card id> --fresh` of a card whose branch is gone would drop its kept patch,
@@ -180,7 +189,7 @@ t_branchretryfreshgone() {
 # next card was built from nothing. Now the kept patch moves out and the next card starts from the branch's tip.
 t_branchretryfreshback() {
   local out
-  brsetup keep
+  brsetup keep; brreviews
   out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
   # Review E9. Bug it catches: the refusal of a second plain retry said --fresh builds the next card from nothing.
   if out=$(loop retry "$BRC" 2>&1); then fail "retry $BRC of the land-branch card given back already was accepted: $out"; fi
@@ -192,6 +201,10 @@ t_branchretryfreshback() {
   brnext
   [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
     || fail "the next card of $BRC after retry $BRC, then retry $BRC --fresh, did not start from branch lb's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the lines of a card given back already are in the retried file, where the move's mark never
+  # reached them, so the next card carried the dropped patch's two review rounds and its rollout action.
+  [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 0 rollout []" ] \
+    || fail "the next card of $BRC after retry $BRC, then retry $BRC --fresh, carried the rounds or rollout of the dropped patch's two reviews (want: rounds 0 rollout []): $(cat "$T/$CASE/run.out")"
 }
 
 # #1863, review E4. Bug it catches: `retry <card id> --fresh` of a land-branch card given back already whose branch is

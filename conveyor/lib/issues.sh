@@ -83,8 +83,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
       done
     done
   fi
-  # The blocked line carries when the owner gave the card back (retriedAt): the wait ends there, not at the next pick.
-  MOVETAG='(if $bk != "" and .step == "blocked" and (.kept // "") == "" then .kept = $bk else . end) | if .step == "blocked" and .retriedAt == null then . + {retriedAt: $at} + (if $why == "" then {} else {retriedWhy: $why} end) + (if $by == "" then {} else {retriedBy: $by} end) else . end' \
+  # The blocked line carries when the owner gave the card back (retriedAt): the wait ends there, not at the next pick. A card whose kept patch branchback() made from its branch (BACKKEPT) is marked branchPatch (branchmark(), lib/lane.sh).
+  MOVETAG='(if $bk != "" and .step == "blocked" then (if (.kept // "") == "" then .kept = $bk else . end) | .branchPatch = true else . end) | if .step == "blocked" and .retriedAt == null then . + {retriedAt: $at} + (if $why == "" then {} else {retriedWhy: $why} end) + (if $by == "" then {} else {retriedBy: $by} end) else . end' \
     moveout "$k" "${a[@]}" --arg why "${RETRYWHY:-}" --arg by "${RETRYBY:-}" --arg bk "$BACKKEPT" || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
   echo "conveyor: $what $([ -n "${HELDSTAYS:-}" ] && echo 'is given back, and stays held' || echo 'can be picked again'); its old lines are in $RETRIED"
   [ -z "${2:-}" ] || { [ ! -d "$d" ] || freshattempt "$([ "$k" = '.issue == $n' ] && echo "$n" || attemptkey "$(jq -rs 'map(.issue | numbers) | first // 0' <<<"$l")" "$n")" "$d" "$ends" || :; echo "conveyor: its next card $([ -n "$BACKKEPT" ] && echo "starts from its branch's tip" || echo 'builds from nothing'); $([ -d "$d" ] && echo "its kept work is in $d" || echo "it had no kept work")"; return 0; } # freshattempt(): the line of the attempts record of the issue, or of the key its card's lines give (attemptkey(), lib/attempts.sh)
