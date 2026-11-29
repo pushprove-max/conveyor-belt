@@ -1994,7 +1994,11 @@ case the file does not have by its whole name, a path that is not a test file of
 that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
 debugger, one on a line. A case name in fixture text, such as a heredoc or a quoted string, is not a case of the
 file. A JavaScript case name made by a template string is a case when the loops round the test can make it. When
-the code holds a value of a loop in a place that is not the loop head, such as a const or `Object.entries()`, a name
+the loop goes over a const that the file sets at its top, an array or `Object.entries()` of an object, the names
+come from the rows of that const. A part of a row, such as `${p.id}`, is read when the row is an object with that
+key, or the name of a const that holds such an object. That const can also be a call of a function of the file that
+returns the object at once, such as `${A.name}` of `const claude = adapter('claude')`. When the file changes that
+const (for example with `push()`), or the code holds a value of a loop in another place, such as an import, a name
 that fits the template is refused, and the message names the line of the template.
 
 `conveyor.sh testissue <test file> <title> <body>` is the Board's File an issue about one test file: it files the
