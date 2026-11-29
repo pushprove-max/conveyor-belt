@@ -31,13 +31,15 @@ const framed = (w) => order(w).map((id) => {
 });
 
 // Bug: the Rules tab was one long column, Model prices under the rules with nothing to set it apart or fold it away.
-test('Rules: the tab is five panels in the order the docs give, Model prices its own, each with its own section', () => {
+// Bug (#1867): the presets' four panels were drawn on the tab but not named in docs/board.md.
+test('Rules: the tab is nine panels in the order the docs give, Model prices its own, each with its own section', () => {
   const w = boot({ tab: 'rules' });
   const d = full();
   d.panels.rules.data.prices = { builtIn: [{ model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2 }], overrides: {} };
   deliver(w, d);
   matchesDocs(framed(w), 'Rules');
-  assert.deepEqual(order(w), ['rules', 'rules-produce', 'rules-prices', 'rules-held', 'rules-issues']);
+  assert.deepEqual(order(w), ['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects',
+    'rules-produce', 'rules-prices', 'rules-held', 'rules-issues']);
   for (const id of order(w)) assert.equal(state(w, id), 'ready', `${id} is drawn from the Rules part`);
   // Each section is in its panel and in no other.
   const home = { '.rules-row': 'rules', '.rules-produce': 'rules-produce', '.rules-prices': 'rules-prices', '.rules-held': 'rules-held', '.rules-issues': 'rules-issues' };

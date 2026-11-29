@@ -75,9 +75,9 @@ tabs.
   being built with its step. Open the row to see each part as landed, building, waiting or blocked, with **Show its
   card**. Each part also keeps its own card in its column, so a blocked part is also in Needs you
   ([Issues](commands.md#issues)).
-- **Rules**: the panels **Rules**, **What these rules produce**, **Model prices**, **Held by you or a label** and
-  **Open issues**. On Control and Rules, the line that says what an action did, with its Undo, shows in the panel
-  where you did it.
+- **Rules**: the panels **Rules**, **Presets**, **Preview**, **Edit preset**, **Presets on this machine**, **What these
+  rules produce**, **Model prices**, **Held by you or a label** and **Open issues**. On
+  Control and Rules, the line that says what an action did, with its Undo, shows in the panel where you did it.
 - **Tests**: the project's test files.
 - **Benchmarks**: the project's SWE-bench runs and their arms ([Benchmarks tab](#benchmarks-tab)).
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
