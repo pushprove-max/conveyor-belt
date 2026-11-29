@@ -431,7 +431,7 @@ edited() { # <control record> <open issues json>
     '[$x[] | select(.n | IN($ch[])) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
     | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
 }
-# The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) removed of issues no longer open
+# The pick's hold after an edit (edited()), saved; the places of kept texts with none read again (relrevs(), lib/relfix.sh); then the kept bodies (RELBODIES) removed of issues no longer open
 # whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
 # or blocked line). A closed issue's is kept while its entry has the sum: the release limit reads a closed fix with the
 # text of the yes (relfixtexts(), lib/relfix.sh). It is kept while a card of it is open: that card's split check and
@@ -439,31 +439,31 @@ edited() { # <control record> <open issues json>
 # approved once the body is gone.
 rehold() { # <open issues json>
   local c new f n o r
-  c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1
+  { c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1; } && relrevs "$1" "$new"
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
-    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f"; continue; }
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev"; continue; }
     r=$(stdb ask issue cards "$n") || return 1
     jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
-    case $? in 0) ;; 1) rm -f "$f" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
+    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
   done
 }
 # The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
 # not held again, still has the sum of the body depends() read before its edit (no one else changed the text since the
-# release), the entry gets the sum of the body it wrote, and RELBODIES that body; else the pick would hold the issue
-# again for the engine's own edit (edited()). Any other entry (none, the owner's own issue's time, the sum of another
-# text) is left as it is. Under the records' lock. A file that is not {was, now} with two strings is refused.
+# release), the entry gets the sum of the body it wrote, and RELBODIES that body and its place (relrevnew(), lib/relfix.sh;
+# none when it cannot be read, which the next pick reads again: relrevs()); else the pick holds the issue again for that edit (edited()).
+# Any other entry (none, the owner's own issue's time, the sum of another text) is left as it is. Under the records' lock; a file that is not {was, now} with two strings is refused.
 relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
-  local c new s w
+  local c new s w f=$RELBODIES/$1
   jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
     || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
   c=$(ctl) && w=$(jq -j .was "$2" | p_sha256) && s=$(jq -j .now "$2" | p_sha256) && [ -n "$w" ] && [ -n "$s" ] || return 1
   jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
-  new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new" || return 1
-  # After the record: a kept text that is not the new sum's then only fails a build after a later edit (relbody()).
-  mkdir -p "$RELBODIES" && jq -j .now "$2" > "$RELBODIES/$1.md.new" && mv -f "$RELBODIES/$1.md.new" "$RELBODIES/$1.md"
+  { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && relrevnew "$1" "$f.md.new" \
+    && new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new"; } || { rm -f "$f.md.new" "$f.rev.new"; return 1; }
+  mv -f "$f.md.new" "$f.md" && relrevput "$1" # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
 }
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the

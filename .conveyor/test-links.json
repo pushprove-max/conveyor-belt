@@ -716,7 +716,11 @@
     "conveyor/tests/batchmain.test.sh"
   ],
   "conveyor/tests/deps.test.sh": [
-    "conveyor/tests/startrule.test.sh"
+    "conveyor/tests/startrule.test.sh",
+    "conveyor/tests/startrulerev.test.sh"
+  ],
+  "conveyor/tests/startrule.test.sh": [
+    "conveyor/tests/startrulerev.test.sh"
   ],
   "conveyor/tests/swebench.test.sh": [
     "conveyor/tests/swebencharms.test.sh"

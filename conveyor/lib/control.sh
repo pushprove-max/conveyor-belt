@@ -1913,9 +1913,13 @@ adopted() { # <control record> <open issues json>
 # record holds, or each one named under CONVEYOR_UNLABELED) that is open and not the owner's (openedby, lib/paths.sh),
 # its body written to RELBODIES/<issue>.md first; {} when it dates none, with no question to GitHub. When the open
 # issues cannot be read, or a body cannot be kept, it fails and the release changes nothing: an issue released with no
-# sum would never be held again after someone else changed its text (edited(), lib/pick.sh).
+# sum would never be held again after someone else changed its text (edited(), lib/pick.sh). The kept text's place in
+# the issue's edit history (relrevnew(), lib/relfix.sh), where relyes() starts its count, is read too; when it cannot
+# be read, or the history has more than 100 versions, the release still goes on (said on stderr), with no place, which
+# the next pick reads again, also after the owner's yes changed the text (relrevs(), lib/relfix.sh), or an empty one. Each text and
+# place is written beside the kept ones first, and they replace them only once all are written.
 relsums() { # <control record> <issue>...
-  local d x n s out='{}'
+  local d x n m ns='' s out='{}'
   d=$(jq -c --arg u "${CONVEYOR_UNLABELED:-}" '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]) or $u != "")]' --args "${@:2}" <<<"$1") || return 1
   [ "$d" != '[]' ] || { echo '{}'; return 0; }
   # names: the pack's owners list (PACKOWNERS), which a `control release` from the shell has not read yet.
@@ -1923,9 +1927,15 @@ relsums() { # <control record> <issue>...
       | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, body: (.body // "")}]') \
     || { echo "conveyor: cannot read the open issues, so the text you said yes to cannot be kept; nothing changed" >&2; return 1; }
   for n in $(jq -r '.[].n' <<<"$x"); do
+    ns+=" $n"
     { mkdir -p "$RELBODIES" && jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" > "$RELBODIES/$n.md.new" \
-      && s=$(p_sha256 < "$RELBODIES/$n.md.new") && mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" \
+      && s=$(p_sha256 < "$RELBODIES/$n.md.new") && relrevnew "$n" "$RELBODIES/$n.md.new" \
       && out=$(jq -c --arg k "$n" --arg s "$s" '.[$k] = $s' <<<"$out"); } \
+      || { for m in $ns; do rm -f "$RELBODIES/$m.md.new" "$RELBODIES/$m.rev.new"; done
+        echo "conveyor: cannot keep the text of #$n and its place in its edit history in $RELBODIES; nothing changed" >&2; return 1; }
+  done
+  for n in $ns; do
+    mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" && relrevput "$n" \
       || { echo "conveyor: cannot keep the text of #$n in $RELBODIES; nothing changed" >&2; return 1; }
   done
   printf '%s\n' "$out"
