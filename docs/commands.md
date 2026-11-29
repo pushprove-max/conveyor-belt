@@ -57,7 +57,8 @@
   The brief of the next card still says what the earlier cards tried and why each one stopped.
   `--fresh` also works with a card id, for a card that has no GitHub issue, such as a split part. A card that
   was landing a branch (a land-branch card, or a split part landed by hand) starts again from the tip of that
-  branch, not from nothing. `retry` refuses it when the branch is gone, and changes nothing.
+  branch, not from nothing. Its text then has the commit messages up to that tip, with their `Depends on:` lines.
+  `retry` refuses it when the branch is gone, and changes nothing.
 - `conveyor.sh unblock <issue> --hold` takes a blocked card off the belt and holds its issue. Its kept work stays.
   After `conveyor.sh control release <issue>`, the loop picks the issue again and starts from that kept work. This is
   the Board's **Hold**.
@@ -132,7 +133,9 @@ Cards:
   `land-branch` refuses the branch. Other branches land as issue 0, also when the name has a
   number in it. Such a card shows as "Branch: <branch>". A blocked card of issue 0 is closed with `shut <card id>`. Its
   kept patch stays, and its branch is not changed. `retry <card id>` gives it back: the loop picks it again, and its
-  next card starts from its kept patch. With no kept patch, that card starts from the branch's tip. A card that lands
+  next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
+  later commit's `Depends on:` line does not hold it. A card that `land-branch` landed before it kept that tip gets the
+  commit messages up to the branch's tip now. With no kept patch, that card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
   change is already on main, Needs you says so.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.

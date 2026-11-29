@@ -107,6 +107,49 @@ t_branchareas() {
     || fail "with the map {lib/: area:engine, docs/: area:docs, other: area:plugin}: branchissue of mapped (docs/a.md, which main took, then lib/x.sh) and of plain (p.txt), then branchback c1-0 and cardyeson c2-0 of mapped with the kept patch of docs/b.md, gave the labels (want [\"area:engine\"], [\"area:plugin\"], [\"area:docs\"], [\"area:docs\"]; exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: branchkepttip(), the tip whose commit messages stand in for the issue when the next card lands a
+# card's kept patch, gave a name that is no commit to branchissue() (git log failed, so retry failed), or the branch's
+# tip now. It gives the picked line's tip; the tip now (NOW here) for a picked line with no tip (one from before lines
+# named it) or with a tip git has not; and for a tip that is no commit id, nothing, exit 1, with a line that names it.
+t_branchkepttip() {
+  local tip
+  branchsetup; lane one o.txt oh; tip=$(git -C "$R" rev-parse one)
+  fx_in 'lp() { line c1-0 0 picked ok "$1"; }
+    for p in "{\"branch\":\"one\",\"tip\":\"'"$tip"'\"}" "{\"branch\":\"one\"}" "{\"branch\":\"one\",\"tip\":\"one\"}" "{\"branch\":\"one\",\"tip\":\"'"${tip//?/0}"'\"}"; do
+      t=$(branchkepttip c1-0 "$(lp "$p")" NOW); echo "[$t] $?"; done 2>&1'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[$tip] 0"$'\n''[NOW] 0'$'\n'"conveyor: the picked line of card c1-0 names tip one, which is no commit id; nothing changed"$'\n''[] 1'$'\n''[NOW] 0' ] \
+    || fail "branchkepttip c1-0 NOW of picked lines with tip $tip, no tip, tip 'one' (a branch name) and tip ${tip//?/0} (no commit git has) gave (want [$tip] 0, [NOW] 0, a line naming tip one then [] 1, [NOW] 0; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Review E1. Bug it catches: a land-branch card picked before picked lines named their tip, whose branch's own commit
+# says `Depends on: #7`, joined with a body that named the branch alone when `retry` (branchback()) or the Board's
+# Approve (cardyeson()) gave it back with its kept patch: testpick() saw no dependency and could pick the patch while
+# #7 was open. The body now holds the branch's commit messages, its `Depends on:` line kept.
+t_brancholdtip() {
+  branchsetup; lane dep d.txt dee 'fix(tooling): dep'$'\n\n''Depends on: #7'
+  fx_in 'mkdir -p "$ST/kp" && git diff main dep > "$ST/kp/c1-0.patch" && cp "$ST/kp/c1-0.patch" "$ST/kp/c2-0.patch" || exit 3
+    lns() { line "$1" 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"}"; line "$1" 0 blocked fail "$(jq -cn --arg r "${YES}x" "{reason: \$r, kept: \"kp\"}")"; }
+    bd() { jq -r --arg c "$1" ".cards[] | select(.card == \$c) | .body | test(\"\\nDepends on: #7(\\n|$)\")" "$TACARDS"; }
+    branchback c1-0 "$(lns c1-0)" && bd c1-0
+    . "$SRC/lib/testcardact.sh"; while read -r l; do append "$l"; done < <(lns c2-0); cardyeson c2-0 "Visible change approved: x" >/dev/null && bd c2-0'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'true'$'\n''true' ] \
+    || fail "branchback c1-0 and cardyeson c2-0 of picked lines with no tip, branch dep's commit saying Depends on: #7, gave bodies with that line: (want true, true; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Review E2. Bugs it catches: when `retry --fresh` makes the patch of a card with an entry again (branchback()), a new
+# body that lost the owner's yes lines, or one written over a split part's entry (landed by hand, its body the part's
+# own) or another card's. The "Branch: <branch>" entry takes the tip's body, the yes lines kept after it; the others stay.
+t_branchrebody() {
+  branchsetup; lane dep d.txt dee 'fix(tooling): dep'$'\n\n''Depends on: #7'
+  fx_in 'mkdir -p "$TESTACTS" && jq -n "{cards: [{id: \"e1\", card: \"c1-0\", label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\nVisible change declined: y\n\"},
+      {id: \"e2\", card: \"c2-0\", label: \"Split part of #7\", body: \"part\"}, {id: \"e3\", card: \"c3-0\", label: \"Branch: dep\", body: \"other\"}]}" > "$TACARDS" || exit 3
+    branchrebody c1-0 dep "$(git rev-parse dep)" && branchrebody c2-0 dep "$(git rev-parse dep)" && jq -c "[.cards[].body]" "$TACARDS"'
+  local want; want=$(jq -cn --arg b "No issue: this card lands the change of branch dep against main. The commit messages of the branch say what the change is for:"$'\n\n''fix(tooling): dep'$'\n\n''Depends on: #7' \
+    '[$b + "\n\nVisible change approved: x\n\nVisible change declined: y\n", "part", "other"]')
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "branchrebody c1-0 dep and c2-0 dep (entries: c1-0 Branch: dep with two yes lines, c2-0 a split part, c3-0 another card) gave the bodies (want $want; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#1674): #7 split into two slices that are cards with no GitHub issue; slice a blocked and the owner shut it, and
 # its change landed by hand with `land-branch <a's card id>`. That card was a new card of issue 0 that no slice knew, so
 # umbrellas() never counted a as done: #7 stayed open and held. And the snapshot gave #7 no slices, so `foreman status`

@@ -289,3 +289,47 @@ t_branchneeds() {
   grep -qF "Branch: lb (card $BRC)" <<<"$out" && ! grep -qF '#0' <<<"$out" \
     || fail "foreman status (watch-conveyor.sh --status on the snapshot of blocked card $BRC) does not name it Branch: lb (card $BRC), or says #0: $out"
 }
+
+# brlater: after BRC blocked with its kept patch, branch lb gains a commit whose message says `Depends on: #9`, which
+# the kept patch does not hold.
+brlater() {
+  echo more > "$T/$CASE/lane-lb/m.txt" && git -C "$T/$CASE/lane-lb" add m.txt \
+    && git -C "$T/$CASE/lane-lb" commit -qm 'fix(tooling): lb more'$'\n\n''Depends on: #9' || fail "branch lb's later commit could not be made"
+}
+# brbody <card>: the body of the entry of the record of the cards with no GitHub issue that <card> joined.
+brbody() { jq -r --arg c "$1" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json"; }
+
+# Bug it catches: `retry <card id>` of a blocked land-branch card that kept a patch built the entry's body from the
+# branch's tip now, so a commit the branch gained after the landing put its `Depends on: #9` on the entry, and the
+# next card waited for #9 (testpick()) though its kept patch holds none of that commit. The body now holds the commit
+# messages up to the tip the card was picked at (its picked line's tip, landbranch()).
+t_branchretrylater() {
+  local out b tip
+  brsetup keep; tip=$(git -C "$R" rev-parse lb); brlater
+  [ "$(st "select(.card == \"$BRC\" and .step == \"picked\") | .tip")" = "$tip" ] || fail "the picked line of land-branch card $BRC does not name the tip $tip it was picked at: $(st "select(.card == \"$BRC\")")"
+  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC failed: $out"
+  b=$(brbody "$BRC")
+  grep -qF 'fix(tooling): lb change' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
+    || fail "after retry $BRC, whose kept patch is of tip $tip, and a later commit with Depends on: #9 on lb, the entry's body is not that of tip $tip (want its commit message, no Depends on): $b"
+}
+
+# Bug it catches: the Board's Approve (cardyes) of a land-branch card held for the yes, not given back yet, built the
+# body of the entry it joins from the branch's tip now (cardyeson(), lib/testcardact.sh), as retry did: the later
+# commit's `Depends on: #9` made the next card wait for #9. cardyeson() is under test on the lines the real landing
+# wrote, then the real `retry` commands that follow the yes.
+t_branchyeslater() {
+  local b
+  brsetup keep; brlater
+  fx_in '. "$SRC/lib/testcardact.sh"; append "$(line "'"$BRC"'" 0 blocked fail "$(jq -cn --arg r "${YES}x" --arg k "kept/'"$BRC"'" "{reason: \$r, kept: \$k}")")" \
+    && cardyeson "'"$BRC"'" "Visible change approved: x"'
+  b=$(brbody "$BRC")
+  [ "$RC" = 0 ] && grep -qF 'fix(tooling): lb change' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
+    || fail "cardyeson $BRC 'Visible change approved: x', its kept patch of lb's tip at landing and lb then given a commit with Depends on: #9, gave the body (want the landing tip's commit message and the yes, no Depends on; exit $RC): $b $(cat "$T/$CASE/run.out")"
+  # Review E2. Bug it catches: `retry <card id>` after the yes, then `retry <card id> --fresh`, made the patch from lb's
+  # tip now, its later commit included, but left the entry's body of the older tip: testpick() did not wait for #9.
+  local out
+  out=$(loop retry "$BRC" 2>&1) && out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC, then retry $BRC --fresh, after its yes failed: $out"
+  b=$(brbody "$BRC")
+  grep -qF 'fix(tooling): lb more' <<<"$b" && grep -qF 'Depends on: #9' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" \
+    || fail "after cardyeson $BRC, retry $BRC and retry $BRC --fresh (the patch now of lb's tip, with its Depends on: #9), the entry's body lacks that tip's commit message, its Depends on: #9 or the yes: $b"
+}

@@ -117,9 +117,11 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
     if ! jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then
       br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
       [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
-      tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
-      # The patch its block kept, which `retry` gives the next card (branchback()), gives the entry's area.
+      # The patch its block kept, which `retry` gives the next card (branchback()), gives the entry's area, and the tip
+      # it was picked at its body (branchkepttip()); with none, `retry` keeps the branch's tip as the patch.
       k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$l")
+      tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+      if [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ]; then tip=$(branchkepttip "$1" "$l" "$tip") || return 1; fi
       branchjoin "$1" "$l" "$br" "$tip" "${k:+$ST/$k/$1.patch}" || return 1
     fi
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
