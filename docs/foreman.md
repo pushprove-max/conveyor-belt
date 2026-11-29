@@ -279,14 +279,19 @@ card starts while paused", is a test of behaviour and needs no `Exceptions:` lin
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
-again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`.
+again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. In the JSON
+`body` of a curl or wget post to an issues list, the line must be at the start of the body or after a line break: a
+quoted `"Benefit: ..."` in a sentence does not count. A body that uses a shell variable or `$(...)` is refused, because
+the hook cannot read the text it sends.
 
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
 fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
 a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
-`--json`, `--post-data`). It reads each such post as its own issue. A here-document or here-string is part of the body
+`--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
+curl part after `--next` that goes to one issue, not to the list, files no issue. The value of a curl option is only a
+value: in `--user-agent '--next'`, the `--next` does not start a new part. A here-document or here-string is part of the body
 only when it is in the filing command, or in the command that pipes straight into it with no redirection of its
 output other than `2>file`, `2>>file` or `2>&1` (`cat <<EOF | gh issue create --body-file -`). One in an earlier command
 (`cat <<EOF; gh issue create ...`), two steps back in the pipe, or in a command that sends its output away (`>file`,

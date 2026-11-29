@@ -35,9 +35,16 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # Bug caught (E3): a `Benefit:` in the title, two bodies (curl joins them with `&`: no JSON) and a body that is no JSON
 # passed, as the command text was read, not the JSON `body`. Bug caught (E5): a quoted option (`'-d'`, `"--json"`) was
 # not read, so the post was held. Bug caught (E6): a post with no benefit line after a good one, or after a post to one
-# issue that has one, passed, as the command was read as one request and its first curl was read.
+# issue that has one, passed, as the command was read as one request and its first curl was read. Bug caught (F1): a
+# `-d` last in a word of short options (`-fsSd`) was not read, so the post was held. Bug caught (F2): a `-G` read before
+# curl's `--next` was read for the later post too, so it was held. Bug caught (F3): a `gh api` read after the curl was
+# taken as the filing command, so the post was held. Bug caught (F4, F5, F7): a quote in the JSON body's text was read
+# as the start of a line, so a quoted `"Benefit: ..."` passed. Bug caught (F6): a shell variable in the body was read as
+# its name, so a blank benefit line passed. Bug caught (fix E1): a `gh api` post after a good curl post was read in the
+# curl's part, so the curl's body hid the gh post's missing benefit line. Bug caught (fix E3): the value of a long option
+# (`--user-agent '--next'`, `'-:'`, `--expand-header`, `--url`) was read as curl's `--next`, so the post was dropped.
 t_refused() {
-  local c out
+  local c out dw='\n\n## Done when\n- The row shows.'
   case_ refused
   for c in "curl --netrc -X POST $U -H 'Content-Type: application/json' -d '{\"title\":\"example\"}'" \
     "curl $U --json '{\"title\":\"example\"}'" "curl $U --data '{\"title\":\"example\"}'" \
@@ -50,7 +57,19 @@ t_refused() {
     "curl $U -d '{\"title\":\"x\"}' -d '{\"body\":\"Benefit: a row\"}'" "curl $U -d 'Benefit: a row'" \
     "curl $U -d '{\"title\":\"x\",\"body\":7}'" "curl $U '-d' '{\"title\":\"example\"}'" \
     "curl $U \"--json\" '{\"title\":\"example\"}'" "$GOOD && curl $U -d '{\"title\":\"example\"}'" \
-    "curl $U/7 -d '{\"body\":\"Benefit: a row\"}'; curl $U -d '{\"title\":\"example\"}'"; do
+    "curl $U/7 -d '{\"body\":\"Benefit: a row\"}'; curl $U -d '{\"title\":\"example\"}'" \
+    "curl --netrc -H 'Content-Type: application/json' -fsSd '{\"title\":\"example\"}' $U" \
+    "curl -G -d state=open $U --next --json '{\"title\":\"example\"}' $U" \
+    "curl --netrc --json '{\"title\":\"example\"}' $U; gh api repos/example/alpha/issues" \
+    "curl $U -d '{\"title\":\"x\",\"body\":\"See \\\"Benefit: a row\\\".$dw\"}'" \
+    "curl $U -d '{\"title\":\"x\",\"body\":\"The issue template says \\\"Benefit: required\\\".$dw\"}'" \
+    "curl --json '{\"title\":\"x\",\"body\":\"The label says \\\"Benefit: a row\\\".$dw\"}' $U" \
+    "EMPTY=; curl --netrc --json '{\"title\":\"x\",\"body\":\"Benefit: '\"\$EMPTY\"'$dw\"}' $U" \
+    "$GOOD; gh api repos/example/alpha/issues -f title=example -f body=example" \
+    "curl --netrc $U --user-agent '--next' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent '-:' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --expand-header '--next' --json '{\"title\":\"example\"}'" \
+    "curl --url $U --url '--next' --json '{\"title\":\"example\"}'"; do
     out=$(hook "$c")
     jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
       || fail "a curl or wget post with no benefit line was not refused for it; command: $c; output: $out"
@@ -64,18 +83,20 @@ t_passes() {
   local c out
   case_ passes
   for c in "$GOOD" "$GOOD && $GOOD" "curl -fsS '$U?state=open' | jq length; $GOOD" \
-    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD"; do
+    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD" "curl -sG -d state=open $U --next ${GOOD#curl }"; do
     out=$(hook "$c"); [ -z "$out" ] || fail "a curl post with a benefit line and a Done-when section was refused; command: $c; output: $out"
   done
 }
 
 # A body that cannot be read (from a file or stdin, empty or missing), a `-G` read and a post to one issue are held or
-# let pass, never refused: they may only read issues, and refusing them would block those reads.
+# let pass, never refused: they may only read issues, and refusing them would block those reads. Bug caught (fix E2): a
+# list read and a PATCH to one issue joined by `--next` were read as one post to the list, so they were refused.
 t_held() {
   local c out
   case_ held
   for c in "curl $U -d @reports/create.json" "curl $U -d -" "curl $U -d ''" "curl $U -d" \
-    "curl -G $U -d state=open" "curl $U --get -d state=open" "curl $U/7 -d '{\"state\":\"closed\"}'"; do
+    "curl -G $U -d state=open" "curl $U --get -d state=open" "curl -fsSG $U -d state=open" "curl $U/7 -d '{\"state\":\"closed\"}'" \
+    "curl -G -d state=open $U --next -X PATCH --json '{\"state\":\"closed\"}' $U/7"; do
     out=$(hook "$c"); [ -z "$out" ] || fail "a curl post whose body cannot be read, or a read, was refused; command: $c; output: $out"
   done
 }
