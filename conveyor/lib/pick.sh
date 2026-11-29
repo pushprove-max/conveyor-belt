@@ -37,15 +37,27 @@
 # write or edit an issue's text, so the line alone is no yes; an issue with no benefitYes stays held. A `Visible change approved:` line is no
 # yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
-# names no risk the issue guards. A risk is named only in a clause
-# (cut at . ; ! ? a line end or "but") with no word of denial (no, not, never, none, nothing, without, cannot, n't):
-# `This change does not affect security.` names none. Such an issue gets the rule
+# names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end,
+# "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
+# a comma, "and" or "or" not followed by a risk word, so a list of risks stays one part) that has a risk word
+# (benefitrisk) and does not deny it (benefitdenies): a plain denial (no, not, never, none, nothing, nor, neither,
+# cannot, n't) anywhere in the part; "without", "unrelated", "irrelevant", "independent" or "regardless" with a risk
+# word or "risk" after it; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
+# itself (`Security is unaffected.`, `leaves security unchanged`). So `This change is unrelated to security.` and
+# `The security review ended without finding any risk.` name none, and `data loss without a crash`, `Without a crash,
+# the old write order can still cause data loss.` and `prevents data loss and leaves the public API unchanged` name one.
+# Such an issue gets the rule
 # NOBENEFIT, as the run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
-BENEFIT='def benefitwait: [.body // "" | splits("\r?\n")] as $l
+BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
+def benefitparts: splits("[.;!?\n]|\\b(but|when|if|unless|because|while|whereas|although|though)\\b|(,|\\b(and|or)\\b)(?!\\s*((and|or|nor)\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk)))"; "i");
+def benefitdenies: test("\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b"; "i")
+    or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b.*(\(benefitrisk)|\\brisks?\\b)"; "i")
+    or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
+    or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
+def benefitwait: [.body // "" | splits("\r?\n")] as $l
     | ($l | map(select(test("^(Visible change|Benefit) approved:") | not)) | join("\n")) as $b
     | ($b | test("no live cases? (is |are |was |were )?known|\\b(not|never) (been )?measured"; "i"))
-    and ([$b | splits("[.;!?\n]|\\bbut\\b"; "i")] | any(test("security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud"; "i")
-      and (test("\\b(no|not|never|none|nothing|without|cannot)\\b|n[^[:alnum:][:space:]]t\\b"; "i") | not)) | not)
+    and ([$b | benefitparts] | any(test(benefitrisk; "i") and (benefitdenies | not)) | not)
     and ((.benefitYes == true and ($l | any(.[]; startswith("Benefit approved:")))) | not);'
 NOBENEFIT='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
 # A run limited by --only that finds nothing to pick hears `wait` when an issue of its list is held, waits or

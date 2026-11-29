@@ -98,7 +98,9 @@ release the issue, also when the owner saves the text later. If another person e
 added, the issue is held again until one of these two accounts edits the text. If the edit history is not complete, for example when
 someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
 condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
-not affect security.`, does not count either. An issue that does not use those words is not held.
+not affect security.` or `This change is unrelated to security.`, does not count either. A word that denies something
+else in the sentence does not cancel the risk: `The old write order can cause data loss without a crash.` names a
+risk. An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions start with each MCP server in your
