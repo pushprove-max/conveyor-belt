@@ -207,7 +207,7 @@ t_splitresumefollowup() {
   fx_in 'jq -c --arg fu "$FOLLOWUP" "map(if .number == 7 then .labels += [{name: \$fu}] else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" && splitcheck c7-7 7'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
     || fail "splitcheck c7-7 7, #7 labelled a follow-up under Shadow, did not withdraw #100101 and go on with no filing or judge call (exit $RC, judged $(judged)): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
-  grep -qF 'card c7-7: #7 is not split' "$T/$CASE/run.out" || fail "c7-7 did not say #7 is not split: $(cat "$T/$CASE/run.out")"
+  grep -qF 'card c7-7: #7 is a follow-up or is not split; card c6 stopped' "$T/$CASE/run.out" || fail "c7-7 did not say #7 is a follow-up and name card c6: $(cat "$T/$CASE/run.out")"
 }
 
 # Card c6 is killed after its first slice; then GitHub fails to give #7 itself. Bug caught: the failed read returned 0
@@ -416,25 +416,15 @@ t_splitresumesync() {
     || fail "splitcheck c6 7, with the plan line not synced, filed a slice or did not end (exit $RC): $(cat "$STUB/filed" 2>/dev/null) $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
-# Card c6 is killed after its first slice; the owner then adds the follow-up label to #7. Bug caught: splitcheck()
-# returned at the follow-up check before the plan was ended, so #100101 stayed in the queue beside the whole issue.
-# c7-7 withdraws #100101, files no slice, asks no judge, and goes on to build #7 whole (0).
-t_splitresumefollowup() {
+# Card c6 is killed after its first slice; the owner then adds the follow-up label to #7, and the rule stays On.
+# Bug caught: splitcheck() returned at the follow-up check before the plan was ended, so #100101 stayed in the queue
+# beside the whole issue. c7-7 withdraws #100101, files no slice, asks no judge, and goes on to build #7 whole (0).
+# (A second case of this name, above, is the same fault under Shadow; one name hid the other.)
+t_splitresumefollowupon() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
   stopfiling
   jq -c 'map(if .number == 7 then .labels += [{name: "conveyor-followup"}] else . end)' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#7 could not be labelled"
   fx_in 'splitcheck c7-7 7'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
     || fail "splitcheck c7-7 7, with #7 now a follow-up, did not withdraw #100101 and build #7 whole (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
-}
-
-# Card c6 is killed after its first slice; then #7 cannot be read. Bug caught: splitcheck() returned at the failed read
-# before the plan was ended, so #100101 stayed in the queue beside the whole issue. c7-7 withdraws #100101 and goes on (0).
-t_splitresumeissueunread() {
-  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
-  stopfiling
-  jq -c 'map(select(.number != 7))' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#7 could not be taken out"
-  fx_in 'splitcheck c7-7 7'
-  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
-    || fail "splitcheck c7-7 7, with #7 unread, did not withdraw #100101 (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }
