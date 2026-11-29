@@ -178,3 +178,29 @@ t_suitekeepmixed() {
     || fail "B's line (f1 from the box) or C's (f1 rerun here, f2 kept from A's pass here) does not name where its results came from: $(cat "$T/$CASE/suites.jsonl" 2>&1)"
   [ "$got" = "$C" ] || fail "a run told to run here on C reused '$got', not C's line, which holds no result of a box"
 }
+# relkeep <suiteResult> <statuses>: release-prep's passed box run of 1.1.0 on main's head (O), with its suite's result
+# and counts, as run.json; the commit's statuses as gh lists them; the suite command notes the record's suiteResult.
+relkeep() {
+  cutsetup "jq -r '.suiteResult // \"none\"' '$T/$CASE/cards/release/run.json' > \"\$STUB/mid\""
+  mkdir -p "$T/$CASE/cards/release" && jq -n --arg o "$O" --arg r "$1" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-01-01T00:00:00Z",
+    ended: "2026-01-01T00:10:00Z", state: "passed", suiteResult: $r, sha: $o, mode: "serial", atOnce: 1, done: 1204, failed: 0, cases: [], alone: [], moved: false, reused: null,
+    machine: {kind: "devbox", name: "Devbox XL", lease: null, step: "done", secs: {}, reason: null, given: true}}' > "$T/$CASE/cards/release/run.json" \
+    && printf '%s\n' "$2" > "$STUB/statuses" || fail "the fixture could not be made"
+}
+# Bug (#1707 follow-up): release that reused release-prep's passed box run copied the box and its counts but not
+# suiteResult (relstart()), so /units showed the released box with no case count and no "0 failures".
+t_relkeepresult() {
+  local O out; relkeep passed '[{"context":"conveyor/release-suite","state":"success"}]'
+  out=$(loop release 1.1.0 2>&1) || fail "the release over release-prep's pass was refused: $out"
+  [ ! -e "$STUB/full-at" ] && jq -e '.step == "release" and .suiteResult == "passed" and .done == 1204 and .failed == 0 and .machine.step == "done"' \
+    "$T/$CASE/cards/release/run.json" > /dev/null || fail "release over release-prep's pass did not keep its suiteResult and counts, or ran a suite: $(cat "$T/$CASE/cards/release/run.json")"
+}
+# A release that runs its own suite over that record (no passing status) must not keep the copied suiteResult while
+# the suite runs: /units shows a box's counts at any step once the record has one, so a stale one showed
+# "0 cases done · 0 failures" for a box still starting.
+t_relkeepstale() {
+  local O out; relkeep passed '[]'
+  out=$(loop release 1.1.0 2>&1) || fail "the release that ran its suite was refused: $out"
+  [ "$(cat "$STUB/mid" 2>&1)" = none ] && jq -e '.suiteResult == "passed"' "$T/$CASE/cards/release/run.json" > /dev/null \
+    || fail "while release's own suite ran, the record kept suiteResult '$(cat "$STUB/mid" 2>&1)' copied from release-prep's run, or lost the new one at the end: $(cat "$T/$CASE/cards/release/run.json")"
+}

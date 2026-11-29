@@ -1317,7 +1317,7 @@ const declinedTodayText =(s: State, snap: Snap): string => {
 }
 
 // A whole-suite run (a release's suite, the full test): while it runs, a line with its kind, short commit and time running, and, when there are counts to show, a second
-// line with the cases done and failures so far (none while a box is before or after its tests; the second line holds a rerun's progress while a release reruns failed cases); while a release's coverage map is made after its suite, its result, that step and its counts; once it ended, one line with its result (a box whose suite ran: its counts under it) for SUITE_SHOWN_MS, then nothing.
+// line with the cases done and failures so far (none while a box is before its tests, or after them until the record has the suite's result; the second line holds a rerun's progress while a release reruns failed cases); while a release's coverage map is made after its suite, its result, that step and its counts; once it ended, one line with its result (a box whose suite ran: its counts under it) for SUITE_SHOWN_MS, then nothing.
 export const SUITE_SHOWN_MS = 10 * 60 * 1000
 // A suite on another machine gives minutes and seconds, as the box's steps are short, and names the machine after the commit.
 const BOX_STEP: Record<string, string> = { start: 'starting the box', setup: 'setting up', checkout: 'checking out', results: 'bringing back results' }
@@ -1363,8 +1363,11 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
       return [...flowSegs([{ t: what, c: C.work, b: true }], [{ t: mapping, d: true }, { t: 'making the coverage map', d: true }], w),
         ...flowSegs([{ t: '  ', d: true }], countsOf(x), w)]
     }
-    // A box's steps before and after its tests have no counts to show: the record holds 0 until the tests run.
-    const counting = !m || x.ended !== null || m.step === 'run'
+    // A box's steps before and after its tests have no counts to show: the record holds 0 until the tests run. Once the
+    // record has the suite's result (suiteResult, set with its counts, or kept by release from the run it took over), the
+    // counts are the suite's, whatever step the box is at: hostfinish() writes step done before the run's end.
+    const ran = x.suiteResult === 'passed' || x.suiteResult === 'failed'
+    const counting = !m || x.ended !== null || m.step === 'run' || ran
     const failed = counting && (x.failed || (m && x.ended === null && x.done !== null)) ? [{ t: ` · ${count(x.failed ?? 0, 'failure')}`, c: C.bad }] : []
     const run = x.since === null ? '' : ` ${(m ? mSec : fmtSec)((s.now - x.since) / 1000)}`
     // While a release's failed cases run again, the pass under way and its own progress, not the first pass's counts.
@@ -1394,7 +1397,7 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
     const ago = m ? `${Math.max(1, Math.floor((s.now - x.ended) / 60000))} min` : fmtSec((s.now - x.ended) / 1000)
     // A box whose suite ran (the record has its suiteResult and counts) keeps its cases done and failures after the
     // coverage map, at the steps that follow (results, done), on a line under the end, wrapped at the pane's width.
-    const kept = !!m && (x.suiteResult === 'passed' || x.suiteResult === 'failed') && x.done !== null
+    const kept = !!m && ran && x.done !== null
     return [[{ t: what, c: good ? C.ok : C.bad, b: true }, { t: ` · ${x.state || 'ended'}${took}${m ? ' · ' : ' '}${ago} ago`, d: true }, ...(kept ? [] : failed),
       ...(m?.given ? [{ t: ' · box given back', d: true }] : [])], ...(kept ? flowSegs([{ t: '  ', d: true }], countsOf(x), w) : [])]
   })

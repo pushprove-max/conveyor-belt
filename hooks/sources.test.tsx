@@ -227,6 +227,22 @@ test('a release box whose coverage map ended keeps its counts and failures at th
   expect(tableText(board({ suites: [{ ...after, suiteResult: undefined, machine: { ...BOX, step: 'done' } }] }), 100).split('\n')[4]?.trim() ?? '').not.toMatch(/cases done/)
   expect(tableText(board({ suites: [{ ...after, done: null, machine: { ...BOX, step: 'done' } }] }), 100).split('\n')[4]?.trim() ?? '').not.toMatch(/failure/)
 })
+// Bug (#1707 follow-up): two record shapes the engine writes still showed a box past its tests with no counts. When
+// release runs the suite itself, hostfinish() writes step done (after results) before the run's end is written, and
+// the live line hid both counts then. When release reuses release-prep's pass, the record it starts from (relstart())
+// now keeps suiteResult with the counts; this is that record once the release ends.
+test('a release box whose suite ran keeps its counts and failures before its end is written and once a reused pass ends', () => {
+  const ran = { ...BOXED, version: '1.2.0', state: 'passed', suiteResult: 'passed', done: 1204, failed: 0, since: agoSec(530) }
+  for (const step of ['results', 'done']) {
+    const out = tableText(board({ suites: [{ ...ran, machine: { ...BOX, step } }] }), 100).split('\n').slice(3, 5).map(l => l.trimEnd())
+    expect([step, ...out]).toEqual([step, `release 1.2.0 · 3342e0e · on Devbox XL · ${step === 'done' ? 'running' : 'bringing back results'} 8m 50s`, '  1204 cases done · 0 failures'])
+  }
+  // The suite not run yet (no suiteResult) at those steps: no counts, as the record holds 0 then.
+  expect(tableText(board({ suites: [{ ...ran, suiteResult: '', done: 0, machine: { ...BOX, step: 'done' } }] }), 100).split('\n')[4]?.trim() ?? '').not.toMatch(/cases done|failure/)
+  const reused = { ...ran, step: 'release', ended: agoSec(60), state: 'released', machine: { ...BOX, step: 'done' } }
+  expect(tableText(board({ suites: [reused] }), 100).split('\n').slice(3, 5).map(l => l.trimEnd()))
+    .toEqual(['release 1.2.0 · 3342e0e · on Devbox XL · released 7m 50s · 1 min ago · box given back', '  1204 cases done · 0 failures'])
+})
 // Bug: the pane cut the coverage map lines at its width: on a 56-column pane with a box named 'Namespace Devbox 4x8',
 // the result, the step and the failures were cut off, and at 24 columns the counts too.
 test('a release that makes the coverage map wraps its result, step and counts in a narrow pane, never cut', () => {
