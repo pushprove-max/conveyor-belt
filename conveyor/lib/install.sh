@@ -657,19 +657,41 @@ servicecheck() { # <commit>
   echo "conveyor: the machine's Conveyor does not run Conveyor commit $1 $SERVICE_WAIT s after its restart: $([ -n "$c" ] && echo "its loop (pid $p) runs Conveyor commit $c" || echo "no loop of it runs"); its log: $([ "$(uname -s)" = Darwin ] && echo "$HOME/Library/Logs/conveyor-machine.log" || echo "journalctl --user -u conveyor-machine.service")" >&2
   return 1
 }
+# The repo of a project of this machine whose release run is under way (relunder(), lib/pick.sh, on that project's
+# cards folder: this one's CARDS; another record's (projects(), lib/machine.sh) as its own commands find it, by the
+# name its state folder keeps); fails when none is. The machine's service and the Board serve every record, so a
+# restart of either ends the run of any project, not only of this one. A record whose cards folder has no name kept
+# made no folder, so no lock.
+relanywhere() {
+  local r m me st k
+  relunder && { echo "$REPO"; return 0; }
+  me=$(cd "$MAIN" 2>/dev/null && pwd -P) || me=$MAIN
+  while IFS=$'\t' read -r r m _; do
+    [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] || continue
+    st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) && k=$(keptcards "$st/cards-folder") || continue
+    CARDS=$(dirname "$m")/$k relunder && { echo "$r"; return 0; }
+  done < <(projects 2>/dev/null)
+  return 1
+}
 # Whether the machine's Conveyor serves this project: a record of the host file names its main checkout.
 servedhere() { local m; while IFS=$'\t' read -r _ m _; do [ "$m" -ef "$MAIN" ] && return 0; done < <(projects 2>/dev/null); return 1; }
 # The machine's service, when it serves this project and its loop runs older Conveyor than the project's (enginepin):
 # install-service, run for this project, writes it on the project's commit, starts it again on it and checks that it
 # runs it. An old loop would refuse a pack field its schema does not name, and not serve the project. Run by setup
 # before it writes a pack field, and by the take command. Not from inside the machine's service (the loop's own
-# take): stopping the service ends the process that would start it again; it says what to run instead.
+# take): stopping the service ends the process that would start it again; it says what to run instead. Not while
+# a release run of any project it serves is under way (relanywhere()): the restart would end the run's suite under
+# the service; it says what to run once the run ends, and fails, so setup writes no pack field the old loop would refuse.
 servicerenew() {
-  local c p
+  local c p r
   servedhere && c=$(machinecommit) && enginepin p 2>/dev/null && [ -n "$p" ] && olderthan "$c" "$p" || return 0
   if [ -n "${CONVEYOR_MACHINE_ID:-}" ]; then
     echo "conveyor: the machine's Conveyor runs Conveyor commit $c, older than this project's $p: run conveyor.sh install-service in $MAIN to start it on $p" >&2
     return 0
+  fi
+  if r=$(relanywhere); then
+    echo "conveyor: the machine's Conveyor runs Conveyor commit $c, older than this project's $p, but a release run of $r is under way and a restart would end it: once it ends, run conveyor.sh install-service in $MAIN to start it on $p" >&2
+    return 1
   fi
   echo "conveyor: the machine's Conveyor runs Conveyor commit $c, older than this project's $p: starting it again on $p"
   (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$HERE/conveyor.sh" install-service </dev/null)
@@ -698,11 +720,17 @@ boardold() {
 }
 # A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
 # install: board() rewrites its service and restarts it, and an old loop still running after that (one no service
-# runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is old.
+# runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is old. Not while
+# a release run of any project of the machine is under way (relanywhere()): a run started from the Board ends with
+# its service; it says what to run once the run ends.
 boardrenew() {
-  local old pid c p
+  local old pid c p r
   old=$(boardold) && [ -n "$old" ] || return 0
   IFS=$'\t' read -r _ c p <<<"$old"
+  if r=$(relanywhere); then
+    echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a release run of $r is under way and a restart would end it: once it ends, run conveyor.sh board in $MAIN to start it on $p" >&2
+    return 0
+  fi
   echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
   CALLED=$MAIN board </dev/null || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
   while IFS=$'\t' read -r pid c _; do

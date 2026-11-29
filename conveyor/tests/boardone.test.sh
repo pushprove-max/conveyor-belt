@@ -21,6 +21,27 @@ oldboard() {
   wait_until "ps -o args= -p $OLDB | grep -q -- 'dashboard.sh --loop'" || fail "the old Board's stand-in did not start"
 }
 
+# Bug: setup restarted the old Board (oldboard) while a release run held the release lock, and a run started from the
+# Board ended with its service. The run is another project's (shop, a record of the same host file, so the same
+# Board): a check of this project's lock alone missed it. The lock is held by this shell (fd 7, closed in setup's
+# copy of the fds, so only this shell holds it): the Board is not restarted, the old loop still runs, and setup says
+# what to run once the run ends. The lock is free again, and the host file as it was, when it returns. Uses
+# t_boardone's S, X, h, hf and systemctl stub.
+heldboard() {
+  local lock out o=$T/$CASE/shop had=''
+  mkdir -p "${hf%/*}" "$o/conveyor/state" && echo conveyor-cards-shop > "$o/conveyor/state/cards-folder" || fail "shop's state folder"
+  if [ -e "$hf" ]; then had=1; cp "$hf" "$T/$CASE/host.keep" || fail "the host file was not kept"; else echo '{"records": []}' > "$T/$CASE/host.keep"; fi
+  jq --arg o "$o" '.records = (.records // []) + [{repo: "shop", main: $o}]' "$T/$CASE/host.keep" > "$hf" && lock=$T/$CASE/conveyor-cards-shop/release/lock \
+    && mkdir -p "${lock%/*}" && exec 7>>"$lock" && flock -n 7 || fail "shop's release lock $lock could not be held"
+  out=$(cd "$S" && HOME=$h PATH=$T/$CASE/bin:$PATH CONVEYOR_HOST_OS=Linux \
+    bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no --pin 2>&1 7>&-) || fail "setup while shop's release run holds $lock failed: $out"
+  grep -qxF "conveyor: the Board runs Conveyor commit $A, older than this project's $B, but a release run of shop is under way and a restart would end it: once it ends, run conveyor.sh board in $S to start it on $B" <<<"$out" \
+    && ! grep -q 'dashboard' "$T/$CASE/svc" 2>/dev/null && kill -0 "$OLDB" 2>/dev/null \
+    || fail "setup while shop's release run holds $lock restarted the Board or stopped its loop, or did not say why: $out $(cat "$T/$CASE/svc" 2>&1)"
+  exec 7>&-
+  if [ -n "$had" ]; then cp "$T/$CASE/host.keep" "$hf"; else rm -f "$hf"; fi || fail "the host file was not put back"
+}
+
 t_boardone() {
   local X out n st want hf h=$T/$CASE/home; sample; X=$D/conveyor/conveyor.sh; hf=$XDG_CONFIG_HOME/conveyor/host.json
   n=$(uname -n | cut -d. -f1 | tr -c 'A-Za-z0-9._\n-' -)
@@ -35,6 +56,8 @@ t_boardone() {
   oldboard
   mkdir -p "$h" "$T/$CASE/bin" && printf '#!/bin/sh\necho "systemctl $*" >> "%s/svc"\n' "$T/$CASE" > "$T/$CASE/bin/systemctl" \
     && chmod +x "$T/$CASE/bin/systemctl" || fail "the systemctl stub was not made"
+  heldboard
+  # With the lock free again, the same setup starts the Board again on the project's commit.
   out=$(cd "$S" && HOME=$h PATH=$T/$CASE/bin:$PATH CONVEYOR_HOST_OS=Linux \
     bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no --pin 2>&1) || fail "setup failed: $out"
   jq -e --arg m "$S" 'any(.records[]; .main == $m)' "$hf" >/dev/null || fail "setup wrote no record of the checkout"

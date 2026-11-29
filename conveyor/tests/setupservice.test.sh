@@ -12,7 +12,7 @@
 # know, so it refused the project every 10 s; setup left that loop running. The loop is restarted on the new commit
 # before the field is written, and the check reads the new commit. The take command does the same.
 t_setuprestart() {
-  local X out; setupdone; export STUB=$T/$CASE/stub; fakeloops; PATH=$STUB:$PATH
+  local X out lock; setupdone; export STUB=$T/$CASE/stub; fakeloops; PATH=$STUB:$PATH
   # The new releases are cloned over file://: a clone of a path shares the files of its objects with the clone of
   # $B, which take's prune makes writable again when it removes that install, and the newer installs would then fail
   # their read-only check.
@@ -35,6 +35,19 @@ t_setuprestart() {
   out=$(cd "$S" && CONVEYOR_MACHINE_ID=1.2 bash "$X" take 2>&1) || fail "take inside the machine's service exited non-zero: $out"
   [ ! -s "$STUB/svc" ] && grep -qF "the machine's Conveyor runs Conveyor commit $N, older than this project's $N2: run conveyor.sh install-service in $S to start it on $N2" <<<"$out" \
     || fail "take inside the machine's service restarted it, or did not say what to run: $out $(cat "$STUB/svc")"
+  # Bug: take outside the service restarted it while a release run held the release lock, and the restart ended the
+  # run's suite under the service. The run is another project's (shop, a record of the same host file, so the same
+  # service): a check of this project's lock alone missed it. The lock is held by this shell (fd 7, closed in take's
+  # copy of the fds, so only this shell holds it): take restarts nothing, says what to run once the run ends and fails.
+  local hf=$XDG_CONFIG_HOME/conveyor/host.json o=$T/$CASE/shop
+  cp "$hf" "$T/$CASE/host.keep" && jq --arg o "$o" '.records += [{repo: "shop", main: $o}]' "$T/$CASE/host.keep" > "$hf" \
+    && mkdir -p "$o/conveyor/state" && echo conveyor-cards-shop > "$o/conveyor/state/cards-folder" && lock=$T/$CASE/conveyor-cards-shop/release/lock \
+    && mkdir -p "${lock%/*}" && exec 7>>"$lock" && flock -n 7 || fail "shop's release lock $lock could not be held"
+  out=$(cd "$S" && bash "$X" take 2>&1 7>&-) && fail "take while shop's release run holds $lock exited 0: $out"
+  [ ! -s "$STUB/svc" ] && grep -qF "the machine's Conveyor runs Conveyor commit $N, older than this project's $N2, but a release run of shop is under way and a restart would end it: once it ends, run conveyor.sh install-service in $S to start it on $N2" <<<"$out" \
+    || fail "take while shop's release run holds $lock restarted the machine's service, or did not say why: $out $(cat "$STUB/svc")"
+  # With the lock free again, the same take restarts the loop on the project's commit.
+  exec 7>&-; cp "$T/$CASE/host.keep" "$hf" || fail "the host file was not put back"
   out=$(cd "$S" && bash "$X" take 2>&1) || fail "take exited non-zero: $out"
   grep -qx "systemctl --user restart conveyor-machine.service" "$STUB/svc" && grep -qF "the machine's Conveyor runs Conveyor commit $N2 now (pid " <<<"$out" \
     || fail "take left the machine's loop on the commit before, or did not check it: $out $(cat "$STUB/svc")"

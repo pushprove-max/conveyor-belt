@@ -448,6 +448,9 @@ why and where the service's log is, and it exits with an error. Setup and `conve
 the project to a newer commit than the service's. Setup does this before it writes a new field in the pack. An older
 Conveyor does not know a new field, and it does not run a project whose pack has one. When the service runs a
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
+While a release run of any project of the service is in progress, setup and `take` do not start the service again,
+because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
+error. Setup then writes no new field in the pack.
 
 To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
 card, and the cards in flight go on to their end. When no project has a card running, the command restarts the
@@ -468,7 +471,8 @@ the pack". Each tells you to run `conveyor.sh install-service` in the project's 
 
 Setup's last question is "Start Conveyor now as this machine's service?". Yes runs `install-service`. Beside it,
 when the Board is not running, setup asks "Start the Board now?". A Board that runs an older release than the
-project is not asked about: setup starts it again on the project's release. Yes runs `conveyor.sh board`, which starts the
+project is not asked about: setup starts it again on the project's release. While a release run of any project of the
+Board is in progress, setup does not start the Board again. It prints the `conveyor.sh board` command to run when the run ends. Yes runs `conveyor.sh board`, which starts the
 [Board](board.md) as this machine's user service. It asks for no password: **No login on this device** lets you in
 from this machine. When that setting is off and no admin has a password, setup asks you for one in Claude Code's
 prompt and gives it to `conveyor.sh board` in a file that it deletes. To log in from another device, add a user on the
