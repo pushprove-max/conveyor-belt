@@ -148,7 +148,8 @@
       send('order', o.map(String), null, null, back);
     };
     const pins = ids.map((id, k) => {
-      const li = h('li', 'board-pin'), acts = h('div', 'board-moves');
+      // board-acts, not board-moves: app.css hides board-moves above phone width, and a pin has no drag in its place.
+      const li = h('li', 'board-pin'), acts = h('div', 'board-acts');
       li.dataset.card = id;
       acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(k, -1)) : null,
         k < ids.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(k, 1)) : null,

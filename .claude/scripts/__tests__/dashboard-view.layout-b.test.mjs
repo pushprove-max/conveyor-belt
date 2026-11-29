@@ -5,7 +5,7 @@
 // the Held column; the setup's line is on the Rules tab only. The tab bar and the keys are in
 // dashboard-view.page-tabs.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, order, tabBtn, column, settle, cases } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -125,6 +125,10 @@ test('Held and queued issues: a pinned card with no GitHub issue has Move up, Mo
   const pin = (id) => column(w, 'queue').querySelector(`.board-pin[data-card="${id}"]`);
   const acts = (id) => Array.from(pin(id).querySelectorAll('button'), (b) => b.dataset.act);
   assert.deepEqual([acts('cA'), acts('cB')], [['pin-down', 'unpin'], ['pin-up', 'unpin']], 'the first pin has no Move up, the last no Move down');
+  // Bug it catches: the buttons in a board-moves div, which app.css hides above 700 px (jsdom applies no media query, so
+  // this is the desktop width): a pinned card id had no control on desktop.
+  w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: css }));
+  for (const id of ['cA', 'cB']) assert.notEqual(w.getComputedStyle(pin(id).querySelector('button').parentElement).display, 'none', `the buttons of pin ${id} show at desktop width`);
   pin('cA').querySelector('[data-act="pin-down"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['21', 'cB', 'cA'], repo: 'sample' }], 'Move down swaps the two card ids; the issue keeps its place');
