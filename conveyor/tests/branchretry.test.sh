@@ -46,14 +46,15 @@ brreviews() {
 }
 # brnext: the pick takes the card given back as a new card (its id printed), and resumeplan() (lib/card.sh), as card()
 # calls it on that card's new worktree, prints its mode and the s.txt it staged (its lines joined by spaces), then the
-# review rounds it carries and the rollout actions it lands with (rounds, pro). A case that
+# review rounds it carries and the rollout actions it lands with (rounds, pro), then the note card() records as the
+# reason of that card's worktree line. A case that
 # calls it twice gets a new worktree each time: the one of the first call is removed before the second is added.
 brnext() {
   fx_in 'read -r c n _ <<<"$(locked pick "" "" "[]")" && [ "$n" = 0 ] || { echo "pick took ${c:-nothing}"; exit 3; }
-    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" rounds=0 pro="[]"
+    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" note="" rounds=0 pro="[]"
     [ ! -e "$wt" ] || git worktree remove --force "$wt" || exit 5
     git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && issue=$(testcardissue "$c") && resumeplan || exit 4
-    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"'
+    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"; echo "note $note"'
   [ "$RC" = 0 ] || fail "the next card of $BRC could not be picked or resumed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
@@ -170,6 +171,29 @@ t_branchretryfreshlb() {
   # MAX_REVIEWS) and its rollout action came along with the branch's patch.
   [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 0 rollout []" ] \
     || fail "the next card of $BRC after retry $BRC --fresh carried the rounds or rollout of the dropped patch's two reviews (want: rounds 0 rollout []): $(cat "$T/$CASE/run.out")"
+}
+
+# #1754 review follow-up. Bug it catches: the chain of a later card stopped at a card marked branchPatch only when that
+# card was $from itself (resumeplan(), lib/card.sh). Here BRC's patch is dropped by `retry --fresh` (BRC marked
+# branchPatch), its next card c2 resumes the branch patch, has one review with no rollout and blocks with a patch of its
+# own, and a plain retry gives c2 back. The card after it carries c2's one review, not the reviews of BRC's dropped patch.
+t_branchretryfreshlater() {
+  local out c2 note
+  brsetup keep; brreviews
+  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked land-branch card failed: $out"
+  brnext; c2=$(head -n 1 "$T/$CASE/run.out"); note=$(sed -n 's/^note //p' "$T/$CASE/run.out")
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] && [[ $note == *"kept patch of card $BRC"* ]] \
+    || fail "the next card of $BRC after retry $BRC --fresh did not resume branch lb's tip from $BRC: $(cat "$T/$CASE/run.out")"
+  lane kw2 s.txt again && mkdir -p "$ST/kept/$c2" && git -C "$R" diff --binary main kw2 > "$ST/kept/$c2/$c2.patch" || fail "the kept patch of $c2 could not be made"
+  fx_in 'append "$(line "'"$c2"'" 0 worktree ok "$(jq -cn --arg r "'"$note"'" "{reason: \$r}")")" && append "$(line "'"$c2"'" 0 review NO-GO "{}")" \
+    && append "$(line "'"$c2"'" 0 blocked fail "{\"reason\": \"the review found a fault\", \"kept\": \"kept/'"$c2"'\"}")"'
+  [ "$RC" = 0 ] || fail "the lines of $c2 could not be recorded: $(cat "$T/$CASE/run.out")"
+  out=$(loop retry "$c2" 2>&1) || fail "retry $c2 of the blocked second card of branch lb failed: $out"
+  brnext
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $c2 again" ] \
+    || fail "the next card of $c2 after retry $c2 did not start from $c2's kept patch (want: session $c2 again): $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 1 rollout []" ] \
+    || fail "the next card of $c2 (which resumed the branch patch of $BRC after retry $BRC --fresh) did not carry only $c2's one review, without the reviews of $BRC's dropped patch (want: rounds 1 rollout []): $(cat "$T/$CASE/run.out")"
 }
 
 # #1754, review E6. Bug it catches: `retry <card id> --fresh` of a card whose branch is gone would drop its kept patch,
