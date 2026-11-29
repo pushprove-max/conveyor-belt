@@ -102,12 +102,12 @@ OWNERS='$defs[0] as $defs | $refs[0] as $refs | def owners($f; $c): ($defs[$c //
 # tail: the last 1500 characters of the step's output (the line's tail), null with none. failedrun: a test line as a failed step: a line that failed, with its first run's failures (in rerun, firstrun(), when the run went again) added to its own, so a case that passed on the run again (its verdict flaky) still counts while another file
 # failed again, with the first run's output's end as its tail (the files that failed again kept in again, with the
 # line's own tail); a first run's time-out as the file it names and each file its own limit stopped (testfails() timeout and ownLimit) failing naming no case; a line that passed on re-run (card():
-# `test pass` with the first run's failures and output's end in rerun) with those failures and that tail as its own;
-# no other line.
+# `test pass` with the first run's failures and output's end in rerun) with those failures and that tail as its own,
+# but not the file the step's time limit stopped (timeout): it passed when run again, so it did not fail (#1927); no other line.
 FAILURE='def failedrun: if .result == "fail" then (if (.rerun.failures | type) == "object"
         then .again = failedfiles | .failures.files = [(.failures.files | arrays | .[]), (.rerun.failures.files | arrays | .[]),
           ((.rerun.failures.timeout.file? | strings), (.rerun.failures.ownLimit? | arrays | .[] | strings) | {file: ., cases: []})] else . end)
-      elif .result == "pass" and (.rerun.failures | type) == "object" then .failures = .rerun.failures | .tail = .rerun.tail
+      elif .result == "pass" and (.rerun.failures | type) == "object" then .failures = (.rerun.failures | del(.timeout)) | .tail = .rerun.tail
       else empty end;
     def failure($f): [.verdicts | arrays | .[] | objects | select(any((.case | strings | caseowners[]); . == $f)) | .verdict | strings] as $v
     | {card, issue, time,

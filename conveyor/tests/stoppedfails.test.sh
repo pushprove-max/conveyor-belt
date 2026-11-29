@@ -30,3 +30,13 @@ t_sfownlimitfirst() {
   got=$(sf_files "$l")
   [ "$got" = '["a.test.sh","c.test.sh","z.test.sh"]' ] || fail "the files of a first run's time-out where a.test.sh ran past its own limit and b.test.sh was only stopped, of the line $l: $got"
 }
+
+# Bug it catches (#1927): a line that passed on re-run counted c.test.sh, which only the step's time limit stopped in the
+# first run, as a failure with no verdict, so the Tests page said "no verdict on record" and two such runs put it under
+# Fails often. a.test.sh (its own limit) and y.test.sh (a failed case) still count.
+t_sfpassstopped() {
+  local l='{"step": "test", "result": "pass", "verdicts": [{"case": "y.test.sh: one", "verdict": "flaky"}],
+    "rerun": {"exit": 124, "failures": {"files": [{"file": "y.test.sh", "cases": [{"name": "one"}]}], "timeout": {"sec": 2, "file": "c.test.sh"}, "stopped": ["a.test.sh", "c.test.sh"], "ownLimit": ["a.test.sh"]}}}' got
+  got=$(sf_files "$l")
+  [ "$got" = '["a.test.sh","y.test.sh"]' ] || fail "the files of a line that passed on re-run after the step's limit stopped c.test.sh, of the line $l: $got"
+}

@@ -618,18 +618,18 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
   printf '%s\n' "$out"
 }
 # The part of a test line that says the run went again (tests()): {rerun: {exit, failures, tail}} of the first run, else {};
-# on a pass line, with the reason "passed on re-run: " and what had not passed (each case as <file>: <case>), each
-# of those a failure whose verdict is flaky (mainred.sh verdicts()).
+# on a pass line, with the reason "passed on re-run: " and what had not passed (each case as <file>: <case>, and the
+# file the step's time limit stopped), each of those but that file a failure whose verdict is flaky (mainred.sh verdicts()).
 firstrun() { # <worktree> [pass]
   jq -ce --arg p "${2:-}" "$NOTPASSED"'. as $x | {rerun: $x} + if $p == "" then {} else
-    {reason: ("passed on re-run: " + ($x | notpassed | if . == [] then "exit \($x.exit)" else join(", ") end)),
+    {reason: ("passed on re-run: " + ($x | notpassed + [.failures.timeout.file // empty] | unique | if . == [] then "exit \($x.exit)" else join(", ") end)),
      verdicts: [$x | notpassed[] | {case: ., verdict: "flaky"}]} end' "$1.first" 2>/dev/null || echo '{}'
 }
 # What did not pass in a first run (<worktree>.first, {exit, failures, tail}): each case as <file>: <case>, a file that failed
-# naming no case or ran out of time (testfails() timeout or ownLimit) as the file alone; each once. Not a file only stopped
-# beside it (testfails() stopped: files side by side stop together): run one at a time it had not begun (#1594), so it did not fail.
+# naming no case or stopped by its own time limit (testfails() ownLimit) as the file alone; each once. Not a file the step's
+# time limit stopped (timeout, stopped): that is no failure of the file, so a pass when run again is no flaky entry (#1927).
 NOTPASSED='def notpassed: [.failures.files[] | .file as $f | if .cases == [] then $f else .cases[] | "\($f): \(.name)" end]
-  + [(.failures.ownLimit // [])[], (.failures.timeout.file // empty)] | unique;'
+  + [(.failures.ownLimit // [])[]] | unique;'
 # The command of a run with the pack's test.fileCommand (tests()): each file its list (CONVEYOR_TEST_RERUN) names
 # `fail`, in order, runs alone with that command, once however many of its lines name it, the file's path added as its
 # last argument, one at a time (fileeach() one, lib/fileeach.sh: its logs, time limits and end are there).

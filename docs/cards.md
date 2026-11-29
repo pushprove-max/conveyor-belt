@@ -778,7 +778,9 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 
 A card's tests run before it lands. When some cases fail, they run once more before any fix session. A card whose
 re-run passes goes on with no fix, and the Board shows its Test step as "passed on re-run" (`conveyor/README.md`, The
-test step).
+test step). A case that failed and then passed on the re-run goes on the flaky-test record. A file that was still
+running when the Test step's time limit stopped it is not flaky: it runs once more, and a pass then adds no flaky
+entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
 A card's changed tests also run one time before its first review, when the pack has a `test.fileCommand`, main is
 not red and the project's checks (`test.checkCommand`) pass. A failure there goes the same way as a failure in the Test step. When each failed case also fails on main,

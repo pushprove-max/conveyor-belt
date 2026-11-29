@@ -879,7 +879,8 @@ to change is brought onto current main in the same way before its test runs agai
 
 The test line keeps them: `verdicts` (`[{case, verdict}]`) and, when the cases ran on main, `mainRun` (`{sha, sec,
 exit}`: main's commit, the seconds that run took, its slot wait included, and its exit). A pass on re-run's line has a
-flaky verdict for each case that had not passed. The Board's Metrics (All numbers, "Test failures") count the card,
+flaky verdict for each case that had not passed. A file that the step's time limit stopped while it ran did not fail:
+the reason names it, but it gets no verdict and no flaky entry, and the Board does not count it as a failure. The Board's Metrics (All numbers, "Test failures") count the card,
 main and flaky verdicts, with the seconds spent running them on main.
 
 The card's test line records both runs: `rerun` holds the first run's exit and failing files and cases, and a pass on
@@ -1546,8 +1547,9 @@ for them.
 
 The flaky-test record (`flaky.json` in the state folder, `lib/flaky.sh`) keeps each time a test case failed and then
 passed when run again with nothing changed. A card whose test run passed on re-run adds one entry for each case that
-had not passed on its first run: the case as `<file>: <case>` (a file that failed naming no case, or ran out of time,
-as the file alone), the card as its source, the card's issue and the time. Each run is recorded as it ends, so a later
+had not passed on its first run: the case as `<file>: <case>` (a file that failed naming no case, or ran past its own
+time limit, as the file alone), the card as its source, the card's issue and the time. A file that the step's time limit stopped
+while it ran did not fail, so its pass on re-run adds no entry; a case that failed in it first still adds one. Each run is recorded as it ends, so a later
 run (its batch's) loses none; a batch's run counts as the card's that ran it. From outside a card,
 `conveyor.sh flaky add <case> <source> <note>` adds one entry with its source and note: a nightly whole test adds a
 case that failed in the full run and passed alone. `conveyor.sh flaky off <case> <source> <note>` adds the entry the
