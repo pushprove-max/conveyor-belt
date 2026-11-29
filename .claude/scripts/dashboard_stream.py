@@ -75,8 +75,8 @@ def began(snap, now, took, ahead=None):
     of this one (clock_ahead(); None on one machine or with no clock line: not moved), else `now` less `took`: the
     line's age, or when it came for a line that names none. A snapshotAt that is not a date, or is after `now` once
     moved, is not believed. So, however far the host's clock is off, a snapshot begun before a control's answer
-    (X-Answered-At, this clock) is dated before it, and any snapshot is dated early by no more than the time ssh took to
-    start its stream and 1 s."""
+    (X-Answered-At, this clock) is dated before it, and any snapshot is dated early by no more than the time the answer
+    to the stream's hello line took to reach the host, and 1 s (not the time ssh took to start)."""
     try:
         at = calendar.timegm(datetime.datetime.strptime(snap.get('snapshotAt'), '%Y-%m-%dT%H:%M:%SZ').timetuple())
     except (TypeError, ValueError):
@@ -86,18 +86,21 @@ def began(snap, now, took, ahead=None):
     return at if at <= now else now - took
 
 
-# The first line of each ssh stream, before `conveyor.sh watch`: the host's clock, for clock_ahead().
-CLOCK = 'printf \'{"type":"clock","at":%s}\\n\' "$(date +%s)"; '
+# The first lines of each ssh stream, before `conveyor.sh watch`: a hello line once ssh has started, then, after the
+# feed's answer (Feed.answer(): one line on the stream's stdin, which then ends), the host's clock, for clock_ahead().
+# The clock is read after the answer, so the time ssh takes to start does not widen clock_ahead().
+CLOCK = 'printf \'{"type":"hello"}\\n\'; read -r _; printf \'{"type":"clock","at":%s}\\n\' "$(date +%s)"; '
 
 
-def clock_ahead(ev, opened):
+def clock_ahead(ev, asked):
     """The most the host's clock can be ahead of this one (below 0: behind), from the stream's clock line (CLOCK): the
-    host's `date +%s`, whole seconds, so up to 1 s before its clock, read after ssh started at `opened` (this clock).
-    None with no `opened`, or for an `at` that is not a whole number of seconds after 1970 (a bool is not one)."""
+    host's `date +%s`, whole seconds, so up to 1 s before its clock, read after the feed answered the hello line at
+    `asked` (this clock). None with no `asked`, or for an `at` that is not a whole number of seconds after 1970 (a bool
+    is not one)."""
     at = ev.get('at')
-    if opened is None or not isinstance(at, int) or isinstance(at, bool) or not 0 < at < 10 ** 11:
+    if asked is None or not isinstance(at, int) or isinstance(at, bool) or not 0 < at < 10 ** 11:
         return None
-    return at + 1 - opened
+    return at + 1 - asked
 
 
 def lag_of(ev):
@@ -228,7 +231,7 @@ class Feed:
         self.recs = [{'repo': repo, 'main': m, 'snap': None, 'overlay': None, 'retried': [], 'repoUrl': None, 'lastPushAt': None, 'up': False,
                       'heardAt': None, 'downAt': time.time(), 'error': 'the stream has not opened yet', 'unreachable': False,
                       'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None, 'keptAt': None,
-                      'opened': None, 'ahead': None}  # when this stream's ssh started, and clock_ahead() of its clock line
+                      'asked': None, 'ahead': None}  # when this stream's hello was answered, and clock_ahead() of its clock line
                      for repo, m in recs]
         self.wlock = threading.Lock()
         self.dirty = threading.Event()  # data.js is to be built again
@@ -243,15 +246,16 @@ class Feed:
         while True:
             cmd = 'CONVEYOR_MAIN=%s exec bash %s watch' % (shlex.quote(rec['main']), shlex.quote(self.engine + '/conveyor/conveyor.sh'))
             # Over ssh to the build machine, or here on one machine (no target).
-            # Over ssh the host's clock comes first (CLOCK), read once ssh started (opened); a new stream reads it again.
+            # Over ssh the host's clock comes first (CLOCK), read once the feed answered its hello (asked, on the
+            # stream's stdin); a new stream reads it again. On one machine stdin is empty.
             argv = ['bash', '-c', cmd] if self.target is None else [
                 'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', self.target, CLOCK + cmd]
             with self.lock:
-                rec['opened'], rec['ahead'] = (None if self.target is None else time.time()), None
+                rec['asked'], rec['ahead'] = None, None
             try:
                 # A group of its own: closing a stream ends everything it started, so nothing holds its pipes open.
-                p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-                                     start_new_session=True)
+                p = subprocess.Popen(argv, stdin=subprocess.DEVNULL if self.target is None else subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
             except OSError as e:
                 self.down(rec, '%s could not start: %s' % (argv[0], e), False)
                 time.sleep(wait)
@@ -270,6 +274,8 @@ class Feed:
             OPEN.discard(p)
             reader.join(2)
             p.stdout.close()
+            if p.stdin is not None and not p.stdin.closed:
+                p.stdin.close()
             err = [x.decode('utf-8', 'replace').strip() for x in tail if x.strip()]
             why = 'no line in %g s' % DEAD if quiet else err[-1][:200] if err else 'the stream ended (exit %s)' % rc
             self.down(rec, '%s: %s' % (self.host, why), rc == 255 and self.target is not None)
@@ -297,8 +303,25 @@ class Feed:
                     ev = json.loads(line)
                 except ValueError:
                     continue
+                if isinstance(ev, dict) and ev.get('type') == 'hello':
+                    self.answer(rec, p.stdin)
                 if isinstance(ev, dict) and self.take(rec, ev):
                     got = True
+
+    def answer(self, rec, stdin):
+        """Answers the stream's hello line (CLOCK) with one line on its stdin, then ends stdin, so the host reads its
+        clock after `asked`. Only the first hello of a stream is answered; with no stdin (one machine), after a write
+        that failed or with an answer already sent, nothing is answered and `asked` stays None or as it was."""
+        if stdin is None or stdin.closed:
+            return
+        with self.lock:
+            rec['asked'] = time.time()
+        try:
+            stdin.write(b'\n')
+            stdin.close()
+        except OSError:
+            with self.lock:
+                rec['asked'] = None
 
     def take_lag(self, rec, lag, now):
         # The host's snapshot timed out while it rebuilds (watch.py): the stream is up and the board is its last
@@ -329,8 +352,8 @@ class Feed:
                 self.take_snap(rec, ev, now)
                 changed = True
             elif kind == 'clock':
-                # The first clock line of this stream only: the host's `date +%s` came then, read after `opened`.
-                rec['ahead'] = clock_ahead(ev, rec['opened']) if rec['ahead'] is None else rec['ahead']
+                # The first clock line of this stream only: the host's `date +%s` came then, read after `asked`.
+                rec['ahead'] = clock_ahead(ev, rec['asked']) if rec['ahead'] is None else rec['ahead']
             elif kind == 'snapshot' and lag_of(ev) is not None:
                 self.take_lag(rec, lag_of(ev), now)
                 changed = True
