@@ -65,6 +65,15 @@ local nv="noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug -
 refused "$nv"
 refused "$nv; gh issue create --title second --label bug --body \$'## Cause\nThe file is old.$dw'"
 filed "noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; printf '%s\n' done"
+# Bug caught: as an `if` condition with a backquoted subcommand, no scan matched the gh call (`if` is no command start,
+# and the later-word scan left out the backquoted subcommand), so the whole line was read as the filing command and a
+# body option of the `printf` in the `then` branch (`--body`, `--body-file`) gave the Cause. The finding's own input
+# (a bare `printf` word) first; then with `issue` from a variable and written; the same filing with its own Cause passes.
+refused "noun=issue; if gh \"\$noun\" \`echo create\` --title x --label bug --body \$'It breaks.$dw'; then printf '%s\n' \$'## Cause\nThe cache is stale.'; fi"
+refused "noun=issue; if gh \"\$noun\" \`echo create\` --title x --label bug --body \$'It breaks.$dw'; then printf '%s\n' --body \$'## Cause\nThe cache is stale.'; fi"
+printf '## Cause\nThe cache is stale.\n' > "$M/good.md"
+refused "if gh issue \`echo create\` --title x --label bug --body \$'It breaks.$dw'; then printf '%s\n' --body-file good.md; fi"
+filed "if gh issue \`echo create\` --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; then printf '%s\n' done; fi"
 }
 # A later command's here-document (on the next line, or on the filing command's line after a `;`) is no body.
 t_heredoc() {

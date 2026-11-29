@@ -398,7 +398,7 @@ shell_word() {
 # is read as a `$(...)` is, not as an end.
 filing_cmd() {
   local -x LC_ALL=C
-  local s=$1 a l w best='' api='' any='' n=0 v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+  local s=$1 a l w xs xl best='' api='' any='' n=0 v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
   # c: the start of a simple command: its `NAME=value` words, then any wrappers that run the next word as the program,
   # each maybe with a path, with only the options that keep it so: `command -p`, `exec -c -l -a <name>`, `nohup`,
   # `time -p`, `env -i -u <name>`, `sudo -E -H -n -u <user> -g <group>`, `timeout` with `-k`, `-s`, `-v` and
@@ -423,13 +423,15 @@ filing_cmd() {
   local gi="${G}${v}[[:space:]]+${I}${ro}[[:space:]]+([^-[:space:]][^[:space:]]*)?\\\$" x="${G}${v}[[:space:]]+${I}${v}[[:space:]]+[^-[:space:]]*[\$\`]" xw="${G}${v}[[:space:]]+${I}${ro}[[:space:]]+[^-\$\`[:space:]][^\$\`[:space:]]*([[:space:]]|\$)"
   while read -r a l w; do
     if [[ $w =~ ${c}${f} || $w =~ ${c}${gi} ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
-    if [[ $w =~ ${c}${x} && ! $w =~ ${c}${xw} && $w =~ $xb ]] && { [ -z "$ex" ] || [ "$a" -lt "${ex% *}" ]; }; then ex="$a $l"; fi
+    # xs: x at the command's start; xl: x in any word (`if gh issue \`echo create\` --body ...`: c takes no `if` as a start).
+    xs='' xl=''; [[ $w =~ ${c}${x} && ! $w =~ ${c}${xw} && $w =~ $xb ]] && xs=1; [[ $w =~ (^|[[:space:]])${x} && ! $w =~ (^|[[:space:]])${xw} && $w =~ $xb ]] && xl=1
+    if [ -n "$xs" ] && { [ -z "$ex" ] || [ "$a" -lt "${ex% *}" ]; }; then ex="$a $l"; fi
     if [[ $w =~ ${c}${g} ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
     # any: with no match at a command's start (a wrapper c does not know, `xargs gh api ...`), the one command that names either anywhere in its words, read alone.
     # n: how many commands do. loose: one names it only in a later word, so it can run gh. Of two (`printf '%s\n' gh api -F body=@x.md; ... | xargs gh api ...`), or a loose one
     # beside a match at a start, which one runs gh cannot be told, so no command's body options are read. `sh <file>` runs no gh (gh is no script; dash stops in conveyor.sh).
     [[ $w =~ ${c}${p}sh[[:space:]]+[^-[:space:]] ]] && continue
-    if [[ $w =~ (^|[[:space:]])($fl|$gi|$g) || $w =~ ${c}${f} ]]; then n=$((n + 1)) any="$a $l"; [[ $w =~ ${c}($f|$gi|$g) ]] || loose=1; fi
+    if [[ $w =~ (^|[[:space:]])($fl|$gi|$g) || $w =~ ${c}${f} ]] || [ -n "$xl" ]; then n=$((n + 1)) any="$a $l"; [[ $w =~ ${c}($f|$gi|$g) ]] || [ -n "$xs" ] || loose=1; fi
   done < <(unquoted "$s" | FC_S=$s FC_BQ=${2:-} awk "$FC_CASE"'{ q = q (NR > 1 ? "\n" : "") $0 }
     END {
       s = ENVIRON["FC_S"]; n = length(q); d = 0; b[0] = 1; t[0] = ""; e = "[ \t\n;&|()`<>]"
