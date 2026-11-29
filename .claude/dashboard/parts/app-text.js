@@ -106,11 +106,12 @@
     return el;
   }
   // The end of the output a blocked card failed on (its line's tail), shown under its sentence: closed under "Show
-  // output", one row a line (no raw text block); the card's worktree prefix is ./, identical lines in a row are one line
+  // output", one row a line (outputLine; no raw text block); the card's worktree prefix is ./, identical lines in a row are one line
   // with ×N, and its FAIL and error lines are counted and listed first (an output of one line has no such list: it would
   // only say that line again, above it). A review's output (a line of it starts [P0] to
-  // [P3]) is its findings instead: one row each (findingRows), with no failures list. Copy puts the output as shown on the
-  // clipboard, as plain text. null when there is no output. label: the words of its toggle, when not "Show output".
+  // [P3]) is its findings instead: one row each (findingRows), with no failures list. Its last part is the button "Copy
+  // the raw text" (rawButton), which puts the output as shown on the clipboard, as plain text. null when there is no
+  // output. label: the words of its toggle, when not "Show output".
   // was: the toggle this one replaces in a redraw, if any: open, for the same card, it stays open with the new output.
   // The reader's place in it stays too: with the same output the toggle is that one, and its scroll and a text
   // selection in it are put back once the redraw has put it in the page again; with more, the new one is scrolled where
@@ -431,7 +432,7 @@
           body.dataset.state = 'read';
           if (!xs.length) { body.replaceChildren(h('p', 'finding-lines-note', 'The review kept no lines for this place.')); return; }
           body.replaceChildren(...xs.flatMap((x) => {
-            const from = num(x.from) ? x.from : 1, pre = h('pre', 'finding-lines-text');
+            const from = num(x.from) ? x.from : 1, pre = h('code', 'finding-lines-text');
             x.lines.forEach((l, i) => {
               if (i) pre.append('\n');
               pre.append(h('span', 'finding-lines-n', `${from + i}`), ` ${typeof l === 'string' ? l : ''}`);
@@ -449,7 +450,7 @@
   }
   // The box det that output() gives back, with the scroll of the box it is drawn over (was) and a text selection in it.
   function keptOutput(det, was) {
-    const from = was && was.querySelector('ol.output-text'), pre = det.querySelector('ol.output-text');
+    const from = was && was.querySelector('ol.output-rows'), pre = det.querySelector('ol.output-rows');
     if (!from || !pre) return det;
     const top = from.scrollTop, left = from.scrollLeft;
     // Each caller takes the box out of the page and puts it back, and that ends a text selection in it. A selection
@@ -530,18 +531,42 @@
     det.dataset.card = typeof card === 'string' ? card : '';
     det.open = Boolean(was && was.open && was.dataset.card === det.dataset.card);
     outputFails(det, fails);
-    // No raw text block: a review is its findings' rows, another output one row a line, its code spans and file paths
-    // with a line (path:line; a path with no line stays text) drawn as a finding's (fill, with no links: a log names no
-    // lines of the repository); Copy gives the text.
-    const rows = review ? findingRows(folded, repoUrl, card, repo, reviewAt) : h('ol', 'output-text');
-    if (!review) folded.forEach((x) => {
-      const line = fill(h('li', FAILLINE.test(x.text) ? 'output-line is-fail' : 'output-line'), x.text, null, new Set(), 'output-text');
-      if (x.n > 1) line.append(h('span', 'output-times', ` ×${x.n}`));
-      rows.append(line);
-    });
-    det.append(rows, copyActs(folded.map(shownLine).join('\n'), 'Copy output'));
+    // No raw text block: a review is its findings' rows, another output one row a line (outputLine); Copy the raw
+    // text gives the text.
+    const rows = review ? findingRows(folded, repoUrl, card, repo, reviewAt) : h('ol', 'output-rows');
+    if (!review) folded.forEach((x) => rows.append(outputLine(x)));
+    det.append(rows, rawButton(folded.map(shownLine).join('\n'), OUT_COPY, 'output-copy'));
     det.outputText = same;
     return keptOutput(det, was);
+  }
+  // A quoted command in an output line, as Python's subprocess error writes it: "Command 'git push' returned non-zero
+  // exit status 1." (its text runs to the last quote before a space, a stop or the end, so a quoted list stays whole).
+  const COMMAND = /\bCommand '(.+)'(?=[\s.,:;]|$)/;
+  // A label and its value: "<label>: <text>", the label under 40 characters with no colon in it, so a path:line or a URL is no label.
+  const LABEL = /^([^\s:][^:]{0,38}):\s+(\S.*)$/;
+  // One output line as a row (output): a line with a quoted command is its other words, then the labelled part
+  // Command with the command as a code block; a "<label>: <text>" line is that label and its value (labelledPart); any
+  // other line is a list item of its text. Code spans and file paths with a line (path:line; a path with no line stays
+  // text) are drawn as a finding's (fill, with no links: a log names no lines of the repository). data-line is the
+  // line as Copy the raw text gives it.
+  function outputLine(x) {
+    const li = h('li', FAILLINE.test(x.text) ? 'output-line is-fail' : 'output-line');
+    const text = (el, s) => fill(el, s, null, new Set(), 'output-rows');
+    const cmd = COMMAND.exec(x.text), lab = cmd ? null : LABEL.exec(x.text);
+    li.dataset.line = shownLine(x);
+    if (cmd) {
+      const rest = `${x.text.slice(0, cmd.index)} ${x.text.slice(cmd.index + cmd[0].length)}`.replace(/\s+/g, ' ').trim();
+      if (rest) li.append(text(h('span', 'output-said'), rest));
+      const box = h('div', 'finding-parts output-parts');
+      labelledPart(box, 'Command', h('code', 'finding-code', cmd[1]));
+      li.append(box);
+    } else if (lab) {
+      const box = h('div', 'finding-parts output-parts');
+      labelledPart(box, lab[1], text(h('span', 'output-value'), lab[2]));
+      li.append(box);
+    } else text(li, x.text);
+    if (x.n > 1) li.append(h('span', 'output-times', ` ×${x.n}`));
+    return li;
   }
   // A review's findings as one list of rows, accepted and declined alike (findingRows), for a review step of "Every
   // step" (its raw text then has only a copy button: rawCopy); null when the output holds no finding. was: the list this one replaces in a
@@ -585,12 +610,18 @@
   }
   // In place of a review's "Show output", whose findings are the rows above it: a line that says so, and the button
   // "Copy the raw review text", which copies the text output() holds for it (tail as foldLines folds it for the card,
-  // each line as Copy output gives it). It reads "Copied" for 2 seconds, and says so when the browser gives no
-  // clipboard or refuses the copy. null when there is no output.
-  const RAW_COPY = 'Copy the raw review text';
+  // each line as Copy the raw text gives it). null when there is no output.
+  const RAW_COPY = 'Copy the raw review text', OUT_COPY = 'Copy the raw text';
   function rawCopy(tail, card) {
     if (typeof tail !== 'string' || !tail.trim()) return null;
-    const box = h('div', 'review-raw'), copy = h('button', 'btn btn-quiet review-copy', RAW_COPY), text = foldLines(tail, card).map(shownLine).join('\n');
+    const box = h('div', 'review-raw');
+    box.append(h('p', 'review-raw-note', 'Each finding of this review is a row above.'), rawButton(foldLines(tail, card).map(shownLine).join('\n'), RAW_COPY, 'review-copy'));
+    return box;
+  }
+  // A button of class cls with the words label that puts text on the clipboard as plain text (rawCopy, output). It
+  // reads "Copied" for 2 seconds, then label again, and says so when the browser gives no clipboard or refuses the copy.
+  function rawButton(text, label, cls) {
+    const copy = h('button', `btn btn-quiet ${cls}`, label);
     let timer = null;
     copy.type = 'button';
     copy.setAttribute('aria-live', 'polite');
@@ -601,11 +632,10 @@
       Promise.resolve().then(() => clip.writeText(text)).then(() => {
         copy.textContent = 'Copied';
         window.clearTimeout(timer);
-        timer = window.setTimeout(() => { copy.textContent = RAW_COPY; }, 2000);
+        timer = window.setTimeout(() => { copy.textContent = label; }, 2000);
       }, none);
     });
-    box.append(h('p', 'review-raw-note', 'Each finding of this review is a row above.'), copy);
-    return box;
+    return copy;
   }
   // A time that keeps counting between refreshes: the ticker rewrites its text, so no panel is redrawn for it.
   // offset (seconds) is added: a card's overall time is the earlier cards' seconds and the time since its pick-up.

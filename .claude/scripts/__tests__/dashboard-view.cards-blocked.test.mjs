@@ -64,10 +64,10 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   assert.equal(out.querySelector('.output-count').textContent, '3 failures');
   assert.deepEqual(Array.from(out.querySelectorAll('.output-fails li'), (x) => x.textContent), [shown[1], shown[3], shown[4]]);
   // F2 of the #1883 follow-up: the output is one row a line, never a raw text block; Copy output gives the raw text.
-  const pre = out.querySelector('ol.output-text');
+  const pre = out.querySelector('ol.output-rows');
   assert.equal(out.querySelector('pre'), null, 'no raw text block in Show output');
   assert.equal(outText(out), shown.join('\n'), 'one row a line, the worktree as ./, five identical lines one line ×5');
-  assert.deepEqual(Array.from(pre.querySelectorAll('.output-line.is-fail'), (x) => x.textContent),
+  assert.deepEqual(Array.from(pre.querySelectorAll('.output-line.is-fail'), (x) => x.dataset.line),
     ["cp: cannot stat './conveyor/../.conveyor/hooks.json': No such file or directory ×5", shown[3], shown[4]], 'the failures stand out');
   assert.equal(out.querySelector('a'), null, 'nothing in it is a link');
   // E4 of the #1883 follow-up: docs/board.md says a path with no line number stays text; this log has one.
@@ -75,7 +75,7 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   out.querySelector('button.output-copy').click();
   await settle();
   assert.deepEqual(copied, [shown.join('\n')], 'Copy takes the output as shown, as plain text');
-  assert.equal(out.querySelector('.output-note').textContent, 'Copied.');
+  assert.equal(out.querySelector('button.output-copy').textContent, 'Copied');
   // A reason with no output shows its sentence alone.
   const plain = boot();
   deliver(plain, full());

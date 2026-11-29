@@ -35,7 +35,7 @@ const draw = () => {
 
 test('a review output draws one closed fold per finding, in order: chip, sentence, place; opened, a bold Finding and a Proof part; code spans and line links; a plain line whole; Copy copies the raw lines', async () => {
   const { out, copied, rows: r } = draw();
-  assert.equal(out.querySelector('.output-text'), null, 'no line rows for a review: its findings are the rows');
+  assert.equal(out.querySelector('.output-rows'), null, 'no line rows for a review: its findings are the rows');
   assert.equal(out.querySelector('.output-fails'), null, 'no failures list for a review');
   assert.equal(r.length, 7, 'six findings and the plain line, each a row');
   const want = [
@@ -74,7 +74,7 @@ test('a review output draws one closed fold per finding, in order: chip, sentenc
   assert.equal(plain.querySelector('.finding-at'), null);
   assert.equal(plain.querySelector('details'), null);
   assert.equal(plain.textContent, LINES[6]);
-  // D4: Copy output puts the raw lines on the clipboard, unchanged.
+  // D4: Copy the raw text puts the raw lines on the clipboard, unchanged.
   out.querySelector('button.output-copy').click();
   await settle();
   assert.deepEqual(copied, [LINES.join('\n')]);
@@ -122,7 +122,7 @@ test("a landed card's finding opens the lines its own review read, from the serv
   const flip = (d, on) => { const fired = new Promise((r) => d.addEventListener('toggle', r, { once: true })); d.open = on; return fired; };
   const open = async (row) => { const d = row.querySelector('details.finding-lines'); await flip(d, true); return d; };
   const notes = (d) => Array.from(d.querySelectorAll('.finding-lines-note'), (x) => x.textContent);
-  const texts = (d) => Array.from(d.querySelectorAll('pre.finding-lines-text'), (x) => x.textContent);
+  const texts = (d) => Array.from(d.querySelectorAll('code.finding-lines-text'), (x) => x.textContent);
   assert.equal(rows().length, 4);
   assert.equal(w.excerptsAsks, undefined, 'nothing is read before a place is opened');
   let d = await open(rows()[1]);

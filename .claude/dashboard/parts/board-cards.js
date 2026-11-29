@@ -465,7 +465,8 @@
     acts.append(b);
     el.append(acts);
     if (!open) return;
-    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), h('pre', 'seen', text)); return p; };
+    // Each side one row a line, with Copy for its raw text (textRows): no raw text block.
+    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
     const box = h('div', 'rules-change');
     box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
       side('Now', typeof c.now === 'string' ? c.now : ''));

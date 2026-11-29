@@ -5,7 +5,7 @@
 // raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.cards-blocked. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, cases, outText } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, full, cases, outText, settle } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const P = 'https://github.com/example/sample/issues';
@@ -22,7 +22,7 @@ test('Health: each flaky case is one row with its name, count chip and issue lin
   deliver(w, data);
   const flaky = Array.from(dd(w, 'Flaky tests').querySelectorAll(':scope > details.output li.output-finding'));
   assert.deepEqual(flaky.map(row), [['b.test: flaky', '3 times', `${P}/16`], ['c.test: other', '1 time', null], ['d.test', '1 time', null]]);
-  for (const li of flaky) assert.equal(li.querySelector('.output-text'), null, 'no output box in a row');
+  for (const li of flaky) assert.equal(li.querySelector('.output-rows'), null, 'no output box in a row');
   // Bug #437: a flaky case's file was plain text, unlike a declined finding's paths: each is code
   // linked to the file in the record's repository, a case with no issue filed too, and a whole file the run named no
   // case of (d.test: conveyor/lib/testrun.sh notpassed gives the file alone, with no ": ").
@@ -69,7 +69,7 @@ test('Health: a one-line error its sentence says whole, and an expired login, st
     assert.ok(Array.from(row.querySelectorAll(':scope > .detail'), (s) => s.textContent).includes(sentence), label);
     assert.equal(out && out.querySelector('summary').textContent, 'Raw error', `${label}: the raw error is folded under it`);
     assert.equal(outText(out), raw,`${label}: as the host gave it`);
-    assert.ok(out.querySelector('button.output-copy'), `${label}: Copy output`);
+    assert.equal(out.querySelector('button.output-copy').textContent, 'Copy the raw text', `${label}: Copy the raw text`);
   }
 });
 
@@ -88,3 +88,73 @@ test('Lanes: a blocked Fast lane landing shows its reason as one plain line, the
   assert.equal(outText(out), 'not ok 1 - pays once\nnot ok 2 - refunds');
   assert.equal(why.previousElementSibling.textContent, 'Landing: blocked', 'the chip line above it carries no reason');
 });
+
+// A raw error that quotes a command, with a labelled line, a line said twice and a plain line, as Health's Dashboard code row gets it.
+const CMD_ERROR = ["the Board could not get main from GitHub: Command 'git fetch origin main' returned non-zero exit status 128.",
+  "fatal: unable to access 'https://example.com/sample.git/'", 'retrying', 'retrying', 'https://example.com/help:1 gave no answer',
+  'the step that ran it on the build box xx: a label of 40 characters'].join('\n');
+const withCmdError = (tab = null) => {
+  const data = full();
+  data.panels.health.data.update ={ checkedAt: null, head: 'abc1234', error: CMD_ERROR, moved: null };
+  data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c9-123', reason: 'tests failed', tail: 'not ok 1 - pays once\nERROR: refunds' };
+  const w = boot({ tab });
+  deliver(w, data);
+  return w;
+};
+
+// Bug it catches (#1884 D6): a raw error showed the command it ran inside one line of text, and a "fatal: ..." line
+// as one string, so the owner had to pick the command out by eye. Each line now has its own part.
+test('Health: a Raw error that quotes a command draws a Command part with a code block; a label line its label and value; another line a list item', () => {
+  const w = withCmdError(), out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
+  const rows = Array.from(out.querySelectorAll('ol.output-rows > li.output-line'));
+  const part = (li) => Array.from(li.querySelectorAll('.finding-part'), (p) => [p.dataset.part, p.querySelector('.finding-part-value').textContent]);
+  assert.equal(rows.length, 5, `five rows for ${JSON.stringify(CMD_ERROR)}: the two equal lines are one`);
+  assert.deepEqual(part(rows[0]), [['Command', 'git fetch origin main']], `the quoted command of ${JSON.stringify(rows[0].dataset.line)}`);
+  assert.ok(rows[0].querySelector('.finding-part[data-part="Command"] code.finding-code'), 'the command is a code block');
+  assert.equal(rows[0].querySelector('.output-said').textContent, 'the Board could not get main from GitHub: returned non-zero exit status 128.', 'its other words');
+  assert.deepEqual(part(rows[1]), [['fatal', "unable to access 'https://example.com/sample.git/'"]], `label and value of ${JSON.stringify(rows[1].dataset.line)}`);
+  assert.equal(rows[2].querySelector('.finding-part'), null, 'a plain line has no part');
+  assert.equal(rows[2].textContent, 'retrying ×2');
+  assert.equal(rows[3].querySelector('.finding-part'), null, `a URL's colon is no label: ${JSON.stringify(rows[3].dataset.line)}`);
+  assert.equal(rows[4].querySelector('.finding-part'), null, `a label of 40 characters is no label: ${JSON.stringify(rows[4].dataset.line)}`);
+  assert.equal(outText(out), CMD_ERROR.replace('retrying\nretrying', 'retrying ×2'));
+});
+
+// Bug it catches (#1884): the output's raw text was reached only by a Copy output button that behaved unlike the
+// review's Copy. It is now the last part of each output, named Copy the raw text, and acts as the review's button.
+test('an output ends with "Copy the raw text", which copies its raw text and says Copied for 2 seconds', async () => {
+  const w = withCmdError(), out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
+  const button = out.lastElementChild;
+  assert.ok(button.matches('button.output-copy'), 'the last part of the output');
+  assert.equal(button.textContent, 'Copy the raw text');
+  const copied = [], timers = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  w.setTimeout = (fn, ms) => { timers.push([fn, ms]); return timers.length; };
+  button.click();
+  await settle();
+  assert.deepEqual(copied, [outText(out)], 'the raw text, each line as its row holds it');
+  assert.equal(button.textContent, 'Copied');
+  assert.deepEqual(timers.map((t) => t[1]), [2000], 'for 2 seconds');
+  timers[0][0]();
+  assert.equal(button.textContent, 'Copy the raw text', 'then its label again');
+});
+
+// Each fold of the page opened, as the owner would: a fold opened can draw more folds, so it goes on until none is closed.
+const openAll = (w) => {
+  for (let i = 0; i < 20; i += 1) {
+    const shut = Array.from(w.document.querySelectorAll('details:not([open])'));
+    if (!shut.length) return;
+    shut.forEach((d) => { d.open = true; d.dispatchEvent(new w.Event('toggle')); });
+  }
+  assert.fail(`folds still closed after 20 rounds: ${w.document.querySelectorAll('details:not([open])').length}`);
+};
+// Bug it catches (#1884 D4): outputs in Overview and Rules showed as a raw text block (pre, .output-text) the owner had to read whole.
+for (const tab of ['overview', 'rules']) {
+  test(`${tab}: with each panel drawn and each fold opened, no visible pre and no visible .output-text`, () => {
+    const w = withCmdError(tab);
+    openAll(w);
+    const shown = Array.from(w.document.querySelectorAll('pre, .output-text')).filter((x) => !x.closest('[hidden]'));
+    assert.deepEqual(shown.map((x) => `${x.tagName.toLowerCase()}.${x.className}`), [], `raw text blocks on ${tab}`);
+    if (tab === 'overview') assert.ok(w.document.querySelector('ol.output-rows'), 'its outputs are drawn, as rows');
+  });
+}

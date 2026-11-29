@@ -385,7 +385,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .reason { margin-top: var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .seen { margin-top: var(--sp-1); font: inherit; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A raw text drawn as rows, one a line (textRows in parts/app-text.js); Copy under it gives the text as it is. */
-.text-rows, .output-text { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; }
+.text-rows, .output-rows { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; }
 .text-row, .output-line { border-top: 1px solid var(--surface-2); padding: 2px 0; min-width: 0; overflow-wrap: anywhere; }
 .hint, .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .warn-note { margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
@@ -432,7 +432,10 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .output-fails { margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); }
 .output-count { font-weight: 700; }
 .output-fails ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); font-family: var(--mono); overflow-wrap: anywhere; list-style: disc; }
-.output-text { max-height: 24em; overflow: auto; white-space: pre-wrap; }
+.output-rows { max-height: 24em; overflow: auto; white-space: pre-wrap; }
+/* An output line's labelled parts (outputLine): a label and its value, or Command and its code block. */
+.output-parts { margin: 0; }
+.output-copy { margin-top: var(--sp-1); }
 .output-line.is-fail { color: var(--bad); font-weight: 700; }
 .output-times { color: var(--muted); font-weight: 700; }
 /* A review's output: one row per finding, a closed fold whose summary has the chips, the first sentence and the place,
@@ -483,7 +486,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .finding-lines { margin-top: 2px; font-size: var(--fs-xs); }
 .finding-lines > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .finding-lines-note { margin: var(--sp-1) 0 0; color: var(--muted); }
-.finding-lines-text { margin: var(--sp-1) 0 0; padding: var(--sp-1) var(--sp-2); max-height: 24em; overflow: auto; border: 1px solid var(--border);
+.finding-lines-text { display: block; margin: var(--sp-1) 0 0; padding: var(--sp-1) var(--sp-2); max-height: 24em; overflow: auto; border: 1px solid var(--border);
   border-radius: var(--radius-sm); font-family: var(--mono); white-space: pre; }
 .finding-lines-n { display: inline-block; min-width: 3ch; text-align: right; color: var(--muted); user-select: none; }
 .output-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }

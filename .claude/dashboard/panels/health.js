@@ -646,7 +646,7 @@ function healthWaits(text, ctx) {
 // An error from the host as {line, raw}: line is a short plain sentence that says what failed, the words before the
 // first ": " of its first line when they are more than one and fit HEALTH_LINE ("the Board could not get main from
 // GitHub: fatal: …" is "The Board could not get main from GitHub."), else that line in the Board's words (healthWaits),
-// cut to HEALTH_LINE. raw is the text as the host gave it, for a closed "Raw error" (with its Copy output) under the
+// cut to HEALTH_LINE. raw is the text as the host gave it, for a closed "Raw error" (with its Copy the raw text) under the
 // sentence, also when the sentence says all of it. null for no text.
 function healthError(text, ctx) {
   if (typeof text !== 'string' || !text.trim()) return null;

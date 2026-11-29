@@ -22,7 +22,7 @@ test('a panel with data keeps it through a failed read, with a note, and the nex
   const steps = openEvery(w, row().querySelector('details.track-detail'));
   const out = row().querySelector('details.output');
   out.open = true;
-  out.querySelector('ol.output-text').scrollTop = 120;
+  out.querySelector('ol.output-rows').scrollTop = 120;
   const note = () => panel(w, 'belt').querySelector('.panel-note');
 
   // D1: the read fails; the data, its open "Every step" and its output stay, the error is a note above them.
@@ -43,7 +43,7 @@ test('a panel with data keeps it through a failed read, with a note, and the nex
   assert.equal(state(w, 'belt'), 'ready');
   assert.equal(row().querySelector('details.track-detail').open, true, '"Every step" is still open');
   assert.equal(row().querySelector('details.output').open, true, 'the output is still open');
-  assert.equal(row().querySelector('ol.output-text').scrollTop, 120, 'the output keeps its scroll');
+  assert.equal(row().querySelector('ol.output-rows').scrollTop, 120, 'the output keeps its scroll');
 });
 
 test('a panel that never had data shows the error state alone, with no note', () => {

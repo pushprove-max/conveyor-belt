@@ -367,7 +367,8 @@ is.
   records, in time order, and the row no longer names it. A line whose card was given back with `retry`, or archived,
   stays set aside. When the writer is wrong, fix the writer, then remove the line from that file.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
-  main from GitHub." Click **Raw error** to read the error as it came, with **Copy output** to copy it.
+  main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
+  it as it came.
 - **Work now**, at the foot of Health, shows what keeps the Conveyor machine busy now. Open it to read the machine.
   Each card's busy processes come first, grouped by card and step, the heaviest CPU first. Then come the busy
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
@@ -382,7 +383,7 @@ is.
   for, such as your own sessions.
   The alert shows what was written. It does not say that a write is waste.
 - A blocked landing in the Fast lane shows its reason on one line. Its log is under **Show output**, one row for each
-  line, with **Copy output**.
+  line, with **Copy the raw text**.
 
 ## Set up a new repository
 
@@ -730,7 +731,7 @@ your yes: read it again to build it** ([Held again after an edit](configuration.
 
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
 to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
-your yes**) beside the text now (**Now**). Click it again (**Hide the change**) to close them. Read the new text, then
+your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. Click it again (**Hide the change**) to close them. Read the new text, then
 use **Queue** to release the issue again.
 
 **All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
@@ -1012,8 +1013,12 @@ issue number, as a link, and the issue title.
   the browser gives no clipboard, it reads **Copy is not available in this browser**.
 - Each other step's output shows under **Show output** one row for each line, with its failures first. In these rows,
   code and a file path with a line number show as code. A file path with no line number shows as text. The Board shows
-  no output as a raw text block: **Copy output** copies it as plain text. This is the same in On the belt, Landed today
-  and Needs you. In Needs you, the section of an issue that waits for your yes, and the `Depends on:` line of an issue
+  no output as a raw text block. A line with a quoted command, such as `Command 'git fetch origin main' returned
+  non-zero exit status 128.`, shows its other words and then the part **Command**, with the command as code. A line
+  such as `fatal: unable to access` shows its label (the words before the first colon, under 40 characters) and its
+  value. Any other line shows as a list item. The last part of the output is **Copy the raw text**: it copies the
+  output as plain text and acts as **Copy the raw review text** does. This is the same in On the belt, Landed today,
+  Needs you, the Fast lane and Health. In Needs you, the section of an issue that waits for your yes, and the `Depends on:` line of an issue
   that waits on another repository, also show one row for each line that has text, with **Copy the section** or
   **Copy the line**.
 - A fix session shows what started it: **Fix 2: review findings**, **Fix 1: reply check**, **Fix 3: main changed under it**,

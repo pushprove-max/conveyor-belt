@@ -822,8 +822,8 @@ export const pricesP = (w) => panel(w, 'rules-prices').querySelector('.rules-pri
 
 // A long list: the first five, then "Show 5 more" and "Show all (N)".
 // The lines of the output box in el, each a row (output() in parts/app-text.js draws no raw text block), joined as
-// Copy output gives them; '' when el has no rows.
-export const outText = (el) => Array.from(el.querySelectorAll('ol.output-text > li.output-line'), (x) => x.textContent).join('\n');
+// Copy the raw text gives them (each row's data-line: a label row draws its label apart from its value); '' when el has no rows.
+export const outText = (el) => Array.from(el.querySelectorAll('ol.output-rows > li.output-line'), (x) => x.dataset.line).join('\n');
 export const moreOf = (el) => el.querySelector('.show-more');
 export const moreText = (el) => (moreOf(el) && !moreOf(el).hidden ? Array.from(moreOf(el).querySelectorAll('button'), (b) => b.textContent) : []);
 

@@ -173,7 +173,7 @@ test('Held and queued issues: a card held again after an edit shows the text at 
   styled(w);
   assert.ok(shown(w, card().querySelector('[data-act="show-change"]')), 'Show the change of held #76 (changed by @someone) shows at desktop width');
   card().querySelector('[data-act="show-change"]').click();
-  const sides = Array.from(card().querySelectorAll('.rules-change-side'), (x) => [x.querySelector('.reason').textContent, x.querySelector('pre').textContent]);
+  const sides = Array.from(card().querySelectorAll('.rules-change-side'), (x) => [x.querySelector('.reason').textContent, Array.from(x.querySelectorAll('.text-row'), (r) => r.textContent).join('\n')]);
   assert.deepEqual(sides, [['At your yes', 'Split it in two.'], ['Now', 'Split it in three.']]);
   assert.equal(card().querySelector('[data-act="show-change"]').textContent, 'Hide the change');
 });

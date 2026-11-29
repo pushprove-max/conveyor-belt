@@ -264,7 +264,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   es.readyState = 1; es.emit('open');
   const out = dd(w, 'Last push').querySelector(':scope > details.output');
   out.open = true;
-  out.querySelector('ol.output-text').scrollTop = 120;
+  out.querySelector('ol.output-rows').scrollTop = 120;
   panel(w, 'health').querySelector('details.checks-fine').open = true;
   const before = dd(w, 'Last push');
   const part = clone(data.panels.health);
@@ -274,7 +274,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   assert.ok(dd(w, 'Last push').querySelector(':scope > details.output').open, "the push's output stays open");
   await Promise.resolve();
   assert.equal(dd(w, 'Last push').querySelector(':scope > details.output'), out, 'the same output keeps the same box');
-  assert.equal(out.querySelector('ol.output-text').scrollTop, 120, 'and its scroll');
+  assert.equal(out.querySelector('ol.output-rows').scrollTop, 120, 'and its scroll');
   assert.ok(panel(w, 'health').querySelector('details.checks-fine').open, '"checks fine" stays open');
   assert.equal(dd(w, 'Flaky tests').querySelector(':scope > details.output').open, false, 'a toggle not opened stays shut');
 });

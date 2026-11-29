@@ -55,22 +55,22 @@ test('an open "Show output" keeps its scroll through a refresh: the same box wit
   const out = () => panel(w, 'needs').querySelector(`li[data-key="blocked:${blocked.card}"] details.output`);
   const was = out();
   was.open = true;
-  was.querySelector('ol.output-text').scrollTop = 120;
+  was.querySelector('ol.output-rows').scrollTop = 120;
   // The reader selected "pays" to copy it: the box is taken out and put back by the redraw, which ended the selection.
-  const words = was.querySelector('ol.output-text .output-line .output-text-line').firstChild;
+  const words = was.querySelector('ol.output-rows .output-line .output-rows-line').firstChild;
   w.getSelection().setBaseAndExtent(words, 11, words, 15);
   blocked.reason = 'tests failed three times';  // the panel is drawn again only when its data changed
   next(w, data);
   await Promise.resolve();
   assert.equal(out(), was, 'the same output keeps the same box');
-  assert.equal(out().querySelector('ol.output-text').scrollTop, 120);
+  assert.equal(out().querySelector('ol.output-rows').scrollTop, 120);
   assert.equal(String(w.getSelection()), 'pays', 'the text selected in it stays selected');
   blocked.tail = 'not ok 1 - pays once\nnot ok 2 - refunds';
   next(w, data);
   await Promise.resolve();
   assert.notEqual(out(), was, 'more output is a new box');
   assert.equal(text(out()), 'not ok 1 - pays once\nnot ok 2 - refunds');
-  assert.equal(out().querySelector('ol.output-text').scrollTop, 120, 'scrolled where the old box was');
+  assert.equal(out().querySelector('ol.output-rows').scrollTop, 120, 'scrolled where the old box was');
 });
 
 test('a blocked landing\'s "Show output" in Lanes stays open through a refresh, and a new card\'s output starts closed', () => {
