@@ -134,7 +134,8 @@ own_heredoc() {
 # filing_part refuses a body read from stdin when this prints two or more (FT_STDIN, unread_refusal).
 stdin_redirs() {
   local -x LC_ALL=C
-  local h=${1:$3:$4-$3} t m i=0 n c k a w p fd='(^|[[:space:];&|()])([0-9]+)$' wd='^[[:blank:]]*[^[:space:];&|()<>]*'
+  # fd: a digit word; only a space, a tab, a newline or `;&|()` ends the word before it (a vertical tab does not).
+  local h=${1:$3:$4-$3} t m i=0 n c k a w p fd=$'(^|[ \t\n;&|()])([0-9]+)$' wd='^[[:blank:]]*[^[:space:];&|()<>]*'
   t=$(toplevel "${2:$3:$4-$3}"); n=${#t} m=$t
   # m: t with each backslash pair but a line continuation made xx, so an escaped blank ends no word before an fd number.
   if [[ $t == *\\* ]]; then
@@ -165,17 +166,22 @@ stdin_redirs() {
 # stdin_reds <text> <at> <end>: how many stdin redirections the filing command has (its text from <at> to <end>, outside
 # its `$(...)` and backquote parts; the text as piped_from is given it), printed. It reads only `< file`, `<<WORD`,
 # `<<-WORD` and `<<<word`, each at a word start (the text start, after a blank, or after a bare `-` word: `-<<<'x'`); a
-# `<(...)` is none. Any other `<` (`3<<A`, `<&3`, `<>x`, `x<y`, `<<$w`) prints `odd`, as Bash may give stdin a text that
+# `<(...)` is none, and so is a `<` or `<<<` of another fd (`3< x`, `3<<<x`: Bash gives it no stdin). Any other `<`
+# (`3<<A`, `<&3`, `<>x`, `x<y`, `<<$w`, `0<x`, `-3<x`) prints `odd`, as Bash may give stdin a text that
 # this reader cannot name. Bash gives stdin only the last redirection, so a reader of the body gh takes from stdin
 # reads it only when this prints 1, or 0 for a piped body.
 stdin_reds() {
   local -x LC_ALL=C
-  local t p k n=0
+  # fd: an fd number other than 0 as a word of its own (after the start or an unescaped blank: `Fix\ 3<x` is stdin).
+  # Only a space, a tab and a newline end a Bash word; a vertical tab, form feed or carriage return is part of it.
+  local t p k n=0 b=$' \t\n' fd
+  fd="(^|^[$b]|[^\\\\][$b])0*[1-9][0-9]*\$"
   t=$(toplevel "${1:$2:$3-$2}"); t=${t//$'\\\n'/}
   while [[ $t == *'<'* ]]; do
     p=${t%%'<'*} t=${t#*'<'} k='<'
     while [[ $t == '<'* ]]; do t=${t#'<'} k+='<'; done
     [[ $k != '<' || $t != '('* ]] || continue
+    [[ $p =~ $fd && ( $k == '<' && $t != [\&\>]* || $k == '<<<' ) ]] && continue
     if [[ $p == '' || $p == *[[:space:]] || $p == - || $p == *[[:space:]]- ]] \
       && { { [ "$k" = '<' ] && [[ $t != [\&\>]* ]]; } || { [ "$k" = '<<' ] && [[ $t =~ ^-?[[:space:]]*[\'\"]?[A-Za-z_] ]]; } || [ "$k" = '<<<' ]; }; then
       n=$((n + 1))

@@ -668,8 +668,9 @@ filing_part() {
   local rs=''; [ -z "$sf" ] || rs=$(stdin_redirs "$h2" "$q2" "${sp% *}" "$se"); if [[ $rs == *$'\n'* ]]; then FT_TEXT='' FT_TI=$ti FT_O=$o FT_UNREAD='' FT_DW='' FT_DWODD='' FT_STDIN=${rs//$'\n'/, }; return 0; fi
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the inline bodies read as Bash reads them (dw_bodies) and a body file whole,
   # each with its fenced blocks kept. Only the here-documents gh reads as the body are read (heredoc_span: not a title's `--title "$(cat <<EOF ...)"`). With none (a here-document of the filing command itself that gh does not read, own_heredoc `no`), the inline bodies are read in h2, where the bodies are spaces (`--body "It breaks." <<EOF` files `It breaks.`).
-  local dw='' dl='' dc='' hs; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f"); hs=$(heredoc_span "$q2" "${sp% *}" "$se" "$oh" "$ps" "$f") || oh=no
-  if [ "$oh" != no ] && [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 "${hs% *}" "${hs#* }"); hc=$(unfenced 0 "" "$dw")
+  # hsp: the span heredoc_span prints; hs keeps the here-string flag the inline readers below are given.
+  local dw='' dl='' dc='' hsp; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f"); hsp=$(heredoc_span "$q2" "${sp% *}" "$se" "$oh" "$ps" "$f") || oh=no
+  if [ "$oh" != no ] && [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 "${hsp% *}" "${hsp#* }"); hc=$(unfenced 0 "" "$dw")
   else
     if [ "$oh" = no ]; then bcut "$h2" "$ps" $((se - ps)); else bcut "$u" "$ps" $((se - ps)); fi; us=$BCUT
     # `ask <project> testissue <test file> <title> <body>` has no --body (a `--body` in its text is text): its body is
