@@ -111,6 +111,14 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
 # run() before a pick; a pick outside a loop (none) never asks. A card a card on the belt waits on (urgent()), and a
 # main-red fix (redfix()), go past their project's cap, never past the machine's.
 MACH=${HOST%/*}/machine; MSLOT=$MACH/slots/$RTAG.json; RUNNING=''
+# The restart's marker (machinerestart(), lib/machine.sh): {pid, started, since} of the machine-restart that waits for
+# every project's cards to end. While that process lives, no project starts a new card (roomed()); one left by a
+# machine-restart that was killed holds nothing. restarting prints the marker's pid when it holds.
+RESTARTF=$MACH/restart.json
+restarting() {
+  local p t; [ -s "$RESTARTF" ] || return 1
+  IFS=$'\t' read -r p t <<<"$(jq -r '[.pid, .started] | map(tostring) | join("\t")' "$RESTARTF" 2>/dev/null)" && p_alive "$p" "$t" && echo "$p"
+}
 ROOMF=${STATE%/*}/room.json # the card held back by the machine, while one is: {issue, reason, since}
 # A host file that is there and does not read as one object is {unread: true}: the machine's cap and pause are
 # not known, so no new card starts until it reads (roomed()). No host file (nohost(): a link that leads nowhere is
@@ -135,7 +143,7 @@ slotturn() { # <running> [asking]
   mlocked slotput "$1" "$([ -n "${2:-}" ] && jq -r '.wants // false' "$MSLOT" 2>/dev/null || echo false)"
 }
 # The machine's yes to one more card of this project, for <issue>: 0 and its slot taken, or 1 with why on stdout
-# (kept in ROOMF for health and the Board). The order: the machine paused, the cap, then the turn: among the
+# (kept in ROOMF for health and the Board). The order: the machine paused, a restart that waits (restarting()), the cap, then the turn: among the
 # projects with a card waiting for a slot, the one that got its last slot longest ago goes first. No host file holds
 # nothing back.
 room() { # <issue>
@@ -152,6 +160,7 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
   local h=$1 r why='' used s p t mine f c
   if [ "$(jq -r .unread <<<"$h")" = true ]; then why="waiting for a machine slot: the host file could not be read, so the machine's cap and pause are not known"
   elif [ "$(jq -r .paused <<<"$h")" = true ]; then why="the machine's Conveyor is paused (the host file's mode)"
+  elif restarting >/dev/null; then why="the machine's Conveyor restarts once every project's cards are done (conveyor.sh machine-restart): no new card starts until then"
   fi
   c=$(jq -r .cap <<<"$h")
   if [ -z "$why" ] && [ "$c" != null ]; then

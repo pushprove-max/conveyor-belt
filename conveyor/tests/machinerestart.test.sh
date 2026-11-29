@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: `conveyor.sh machine-restart` (machinerestart(), lib/machine.sh), the restart of the machine's
+# Conveyor once no project has a card running, and its marker, which holds every project's next card (room(),
+# lib/pick.sh). t_restarthold calls turnsetup(), turnissues() and turnrun(), defined in turnstarts.test.sh: the runner
+# sources every area file.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# <main> <running>: the project's loop.json as its loop writes it, its pid the runner's own (a process that lives).
+says() { jq -cn --argjson p "$$" --arg t "$(p_started $$)" --argjson n "$2" '{pid: $p, started: $t, running: $n}' > "$1/conveyor/state/loop.json"; }
+# <alpha's running> <beta's running>: two projects, alpha and beta, the host file's records, each with its loop.json.
+mrsetup() {
+  export XDG_CONFIG_HOME=$T/$CASE/config # the machine's folder is the case's own
+  A=$T/$CASE/alpha B=$T/$CASE/beta MARK=$T/$CASE/config/conveyor/machine/restart.json
+  mkdir -p "$A/conveyor/state" "$B/conveyor/state" "$XDG_CONFIG_HOME/conveyor"
+  jq -n --arg a "$A" --arg b "$B" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  says "$A" "$1"; says "$B" "$2"
+}
+# <commands>: run in alpha's checkout with the engine read as commands/machine.sh reads it, systemctl and launchctl
+# logging each call to $T/$CASE/kicks and the marker as it stands then to $T/$CASE/during, then running the case's
+# onkick() where it has one, and no wait between looks (each case's own sleep() stands for the wait).
+mrrun() {
+  ( cd "$A" && export CONVEYOR_MAIN=$A && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/machine.sh")" || exit 9
+    kicked() { echo "$*" >> "$T/$CASE/kicks"; cp "$RESTARTF" "$T/$CASE/during" 2>/dev/null; ! declare -F onkick >/dev/null || onkick; }
+    systemctl() { kicked systemctl "$@"; }
+    launchctl() { kicked launchctl "$@"; }
+    # shellcheck disable=SC2034 # MACHINE_RESTART_POLL is read by machinerestart(), from lib/machine.sh, read by the eval
+    MACHINE_RESTART_POLL=0
+    eval "$1" ) > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/run.out")"
+}
+kick() { if [ "$(uname -s)" = Darwin ]; then echo "launchctl kickstart -k gui/$(id -u)/conveyor-machine"; else echo "systemctl --user restart conveyor-machine.service"; fi; }
+
+# D1. Bug it catches: a restart of the service stopped every project's cards in flight (each was picked again from
+# the start); and one that read only the first project restarted over the next one's cards. alpha has 2 cards
+# running and beta none: at the first wait the marker stands and no restart was asked. Then alpha's loop says 0 and
+# beta's 1: still no restart at the second wait. Once beta's says 0 too, the service is restarted once and the marker
+# removed.
+t_restartwaits() {
+  mrsetup 2 0
+  mrrun 'sleep() { [ ! -e "$T/$CASE/kicks" ] || cp "$T/$CASE/kicks" "$T/$CASE/early"
+      if [ ! -e "$T/$CASE/looked" ]; then : > "$T/$CASE/looked"; cp "$RESTARTF" "$T/$CASE/marker"; says "$A" 0; says "$B" 1
+      else : > "$T/$CASE/looked2"; says "$B" 0; fi; }
+    machinerestart'
+  [ "$RC" = 0 ] || fail "machine-restart with alpha at 2 cards, then 0, and beta at 0, then 1, then 0 failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.pid | numbers' "$T/$CASE/marker" >/dev/null 2>&1 || fail "no marker stood while alpha had 2 cards running: $(cat "$T/$CASE/marker" 2>&1)"
+  [ ! -e "$T/$CASE/early" ] && [ -e "$T/$CASE/looked2" ] || fail "the service was restarted while alpha had 2 cards, or then beta 1 card, running: $(cat "$T/$CASE/early" "$T/$CASE/run.out" 2>&1)"
+  grep -qF 'alpha (2 cards running)' "$T/$CASE/run.out" && ! grep -q beta "$T/$CASE/run.out" || fail "the wait did not name alpha alone as the project with cards: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "with no card left the service was not restarted once ($(kick)): $(cat "$T/$CASE/kicks" 2>&1)"
+  [ ! -e "$MARK" ] || fail "the marker was left after the restart: $(cat "$MARK")"
+}
+# Bug it catches: --now waited for the cards like the plain command, or left the marker of a restart that waits,
+# which then held every project's picks. With alpha's 2 cards running and a waiting restart's marker, --now restarts
+# the service once at once and removes the marker. While it restarts, the marker is its own going one, so the
+# waiting restart cannot restart the service a second time.
+t_restartnow() {
+  mrsetup 2 0
+  mkdir -p "${MARK%/*}"; jq -cn --argjson p "$$" --arg t "$(p_started $$)" '{pid: $p, started: $t, since: "2026-11-01T00:00:00Z"}' > "$MARK"
+  mrrun 'sleep() { echo slept >> "$T/$CASE/slept"; }; machinerestart --now'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/slept" ] || fail "machine-restart --now with alpha's 2 cards running failed or waited (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e --argjson p "$$" '.go == true and .pid != $p' "$T/$CASE/during" >/dev/null 2>&1 || fail "while --now restarted, the marker was not its own going one: $(cat "$T/$CASE/during" 2>&1)"
+  [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "--now did not restart the service once ($(kick)): $(cat "$T/$CASE/kicks" 2>&1)"
+  [ ! -e "$MARK" ] || fail "the marker was left after --now: $(cat "$MARK")"
+}
+# D2 and D3. Bug it catches: a loop went on starting cards while the restart waited, so the restart never came (or
+# stopped the new cards). With the marker of a machine-restart that lives, a turn with a free slot and #2 queued
+# starts no card, and the reason the loop keeps for the hold (room.json) names the restart; after `machine-restart
+# --cancel` the marker is gone and the next turn starts #2.
+t_restarthold() {
+  export XDG_CONFIG_HOME=$T/$CASE/config # the machine's folder is the case's own
+  MARK=$XDG_CONFIG_HOME/conveyor/machine/restart.json
+  mkdir -p "${MARK%/*}"; echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  jq -cn --argjson p "$$" --arg t "$(p_started $$)" '{pid: $p, started: $t, since: "2026-11-01T00:00:00Z"}' > "$MARK"
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')"
+  turnrun
+  grep -qx 'status 1' "$T/$CASE/run.out" && [ "$(started)" = "" ] \
+    || fail "a turn with the restart's marker, a free slot and #2 queued started a card: started $(started); $(cat "$T/$CASE/run.out")"
+  jq -e '.reason | test("machine-restart")' "$ST/room.json" >/dev/null 2>&1 || fail "the loop's reason for the hold does not name the restart: $(cat "$ST/room.json" 2>&1)"
+  loop machine-restart --cancel > "$T/$CASE/cancel.out" 2>&1 && [ ! -e "$MARK" ] || fail "machine-restart --cancel did not remove the marker: $(cat "$T/$CASE/cancel.out")"
+  turnrun
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] || fail "the turn after --cancel did not start #2: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# D4. Bug it catches: a card that never ended held every project's picks for good; and one that read only the first
+# project missed the second one's cards. With a 1-minute limit and beta's card running on (alpha's none),
+# machine-restart gives up: no restart, the marker removed, and beta named as the project with cards.
+t_restartlimit() {
+  mrsetup 0 1
+  mrrun 'sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 1 ] || fail "machine-restart past its 1-minute limit with beta's card running did not fail (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$T/$CASE/kicks" ] || fail "the service was restarted with beta's card running: $(cat "$T/$CASE/kicks")"
+  [ ! -e "$MARK" ] || fail "the marker was left after machine-restart gave up: $(cat "$MARK")"
+  grep -qF 'cards still run after 1 minute in beta (1 card running)' "$T/$CASE/run.out" && ! grep -q alpha "$T/$CASE/run.out" \
+    || fail "the end does not name beta alone as the project with cards: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a loop that moves to another engine writes its record with no running count (sayself(),
+# lib/run.sh), and a card that waits then is in no count, so the restart stopped it. alpha's loop lives with such a
+# record: within a 1-minute limit, machine-restart restarts nothing and names alpha.
+t_restartswitch() {
+  mrsetup 0 0
+  jq -cn --argjson p "$$" --arg t "$(p_started $$)" '{pid: $p, started: $t, commit: null, checkout: null}' > "$A/conveyor/state/loop.json"
+  mrrun 'sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "machine-restart restarted, or did not fail, while alpha's loop said no count (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  grep -qF "alpha (its loop's cards are not known" "$T/$CASE/run.out" || fail "the end does not name alpha, whose cards are not known: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a go that did not read the marker again under the lock (restartgo()) restarted the service after a
+# --cancel that came after the last look at the cards and said the restart was stopped. Here --cancel runs through
+# the real command right after that look found no card: it succeeds, and the waiting command restarts nothing and
+# keeps no marker.
+t_restartcancelgap() {
+  mrsetup 0 0
+  mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
+    restartbusy() { local b; b=$(realbusy) || return 1; [ -n "$b" ] || { ( machinerestart --cancel ) > "$T/$CASE/cancel.out" 2>&1; echo $? > "$T/$CASE/cancel.rc"; }; printf "%s" "$b"; }
+    machinerestart'
+  [ "$(cat "$T/$CASE/cancel.rc" 2>/dev/null)" = 0 ] || fail "--cancel after the last look did not succeed: $(cat "$T/$CASE/cancel.out" 2>&1)"
+  [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "the service was restarted after --cancel said it was stopped (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  [ ! -e "$MARK" ] || fail "a marker was left after the cancelled restart: $(cat "$MARK")"
+}
+# Bug it catches: a --cancel while the service was being restarted said the restart was stopped. Here --cancel runs
+# through the real command while the restart runs: it fails and says the restart cannot be stopped; the restart was
+# asked once and its marker is removed.
+t_restartcancellate() {
+  mrsetup 0 0
+  mrrun 'onkick() { ( machinerestart --cancel ) > "$T/$CASE/cancel.out" 2>&1; echo $? > "$T/$CASE/cancel.rc"; }; machinerestart'
+  [ "$(cat "$T/$CASE/cancel.rc" 2>/dev/null)" = 1 ] && grep -qF 'cannot be stopped' "$T/$CASE/cancel.out" \
+    || fail "--cancel while the service restarted did not refuse: exit $(cat "$T/$CASE/cancel.rc" 2>&1): $(cat "$T/$CASE/cancel.out" 2>&1)"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "the restart was not asked once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  [ ! -e "$MARK" ] || fail "the marker was left after the restart: $(cat "$MARK")"
+}

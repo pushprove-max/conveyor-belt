@@ -94,7 +94,8 @@ The loop:
 - At each turn, the loop starts a card in every free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
-  `machine resume` pause and resume every project.
+  `machine resume` pause and resume every project. `machine-restart` restarts the machine's service once no project
+  has a card running ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`

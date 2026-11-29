@@ -449,6 +449,17 @@ the project to a newer commit than the service's. Setup does this before it writ
 Conveyor does not know a new field, and it does not run a project whose pack has one. When the service runs a
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
 
+To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
+card, and the cards in flight go on to their end. When no project has a card running, the command restarts the
+service once (`systemctl --user restart` on Linux, `launchctl kickstart` on macOS), and each project picks cards
+again. If cards still run after 120 minutes, the command does not restart the service. It names each project that
+has cards, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
+--cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
+cannot stop it, and it says so. `conveyor.sh machine-restart --now`
+restarts the service at once: the cards in flight stop, and Conveyor picks them again with their work kept.
+`machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer
+commit, use `install-service`, as above.
+
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the
 project's commit. `doctor` prints a `missing:` line, and the Board's Health shows "Conveyor's version" as "Too old for
 the pack". Each tells you to run `conveyor.sh install-service` in the project's checkout.
