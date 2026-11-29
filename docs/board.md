@@ -703,7 +703,8 @@ A card with no GitHub issue builds, is reviewed, is tested and lands as other ca
 steps and its result, and **Card text** shows the text that it came from. **File on GitHub** files an issue with the
 title and text of the card. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
-no **File on GitHub**.
+no **File on GitHub**. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
+commit to push, so its row has no **File on GitHub** either.
 
 ### Rules presets
 

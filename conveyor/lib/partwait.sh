@@ -138,3 +138,47 @@ partrestore() { # <card>
   [ "$rc" = 0 ] && echo "conveyor: card $1 had no entry in the record of the cards with no GitHub issue: it is put back from the split line of #$n (card $(jq -r .card <<<"$s"))"
   return "$rc"
 }
+
+# `conveyor.sh shut <card id> --done` (#1909), under the lock: split part <card>, ended blocked or shut with no landed
+# line, whose work main already has (its session made no change and said so, say). It ends with a landed line that
+# holds done "main" and no commit (sha ""), so TADONE reads it as landed: each part whose `Depends on:` names it is
+# picked, and one blocked on it (partshut()) is given back at the next turn (partfree()). A plain `shut` writes no
+# landed line, so those parts stay blocked. The part is its entry in the record of the cards with no GitHub issue
+# (TACARDS), the one whose id, card or one of whose was is <card>, labelled "Split part of #<n>": the pick reads a part
+# done by the entry's card alone (partshut(), partfree()), so <card> must be that card. A card that land-branch made
+# the part's card (slicetake(), lib/lane.sh) is one; the card it took over is not. The record's lock (TACARDS.lock,
+# taken after the lock, as pickbranch() does) is held from the read of the entry to the landed line, so the pick
+# gives the part no new card in between. The card's lines are those of the ended list too (cardall(),
+# lib/records.sh): a part shut long ago has its picked and closed lines there once the archive run moved them.
+# Refused, with why and exit 2, for a card of an issue (`shut <issue> --closed` is that), a card of no such entry, an
+# entry that is no split part, a card the part no longer has, a part with no card lines, an open card, a card that
+# landed already and one closed as already done (closed(), lib/followups.sh: TADONE reads it as landed); exit 1 when the record or the card's lines do not read (one line that is no json is enough), or
+# the line is not written.
+partdone() { # <card id>
+  local why l lock rc=0
+  check || return 1
+  [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "conveyor: $1 is no card of a split part: a card of an issue is closed with \`conveyor.sh shut <issue> --closed\` once the issue is closed; nothing changed" >&2; return 2; }
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
+  if [ -e "$TACARDS" ] && ! why=$(jq -er --arg c "$1" '.cards | arrays | first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null
+      | if . == null then "is in no entry of the record of the cards with no GitHub issue"
+        elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
+        elif (.card | type) == "string" and .card != $c then "is no longer the part'"'"'s card: its card is \(.card); shut that card with `--done`"
+        elif .card == null then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
+        else "" end' "$TACARDS" 2>/dev/null); then
+    echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; rc=1
+  elif [ ! -e "$TACARDS" ]; then why="is in no entry of the record of the cards with no GitHub issue"; fi
+  [ "$rc" = 0 ] && [ -z "$why" ] && { why=$(cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+    | if $l == [] then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
+      elif $l | any(.[]; .step | IN("landed", "pushed")) then "landed already"
+      elif $l | any(.[]; .step == "closed" and (.reason // "" | IN($shut, $own, $eng) | not)) then "was closed as already done on main, and each part that depends on it can be picked already"
+      elif $l | any(.[]; .step | IN("closed", "blocked")) | not then "has not ended: stop it with `conveyor.sh shut \($c)` first"
+      else "" end') || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; rc=1; }; }
+  if [ "$rc" = 0 ] && [ -n "$why" ]; then echo "conveyor: card $1 $why; nothing changed" >&2; rc=2
+  elif [ "$rc" = 0 ]; then
+    l=$(line "$1" 0 landed ok '{"done":"main"}') && append "$l" || { echo "conveyor: the landed line of card $1 could not be written" >&2; rc=1; }
+  fi
+  exec {lock}>&-
+  [ "$rc" = 0 ] && echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"
+  return $rc
+}

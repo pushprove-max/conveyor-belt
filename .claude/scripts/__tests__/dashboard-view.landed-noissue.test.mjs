@@ -60,3 +60,13 @@ test('Landed today: a card with no issue closed as already fixed keeps its text 
   assert.equal(row.querySelector('.row-body-text').textContent, 'Make it cheaper.', 'its record keeps its text');
   assert.equal(act(row, 'card-issue'), null, `the closed card offers no File on GitHub: ${row.innerHTML}`);
 });
+
+// Bug this guards: a split part shut as done on main (`shut <card> --done`: step landed, sha '', pushed null) offered
+// File on GitHub, which `cardissue` always refuses as it landed no commit, and said Landed and pushed with nothing pushed.
+test('Landed today: a split part shut as done on main shows Already on main and offers no File on GitHub', () => {
+  const w = boot({ tab: 'overview' });
+  deliver(w, withCard({ sha: '', pushed: null }));
+  const row = rowOf(w);
+  assert.ok(row && /Already on main/.test(row.textContent) && !/Landed and pushed/.test(row.textContent), `the part's row says Already on main, not pushed: ${row && row.textContent}`);
+  assert.equal(act(row, 'card-issue'), null, `the part shut as done offers no File on GitHub: ${row.innerHTML}`);
+});

@@ -69,6 +69,8 @@ window.DASH_APP.panel({
     // an open tip, and draws again only a card that changed (every card when the panel is drawn whole, ctx.whole).
     const ul = el.querySelector(':scope > ul.rows') || h('ul', 'rows');
     const keyOf = (c) => `${c.repo}/${c.card}`;
+    // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
+    const onMain = (c) => c.step === 'landed' && c.sha === '';
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded, and File on GitHub,
     // which files an issue with its title and body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
     // once one is filed, its link. What the build machine answered shows under it (FILING) until a new part has the link.
@@ -76,8 +78,9 @@ window.DASH_APP.panel({
       const box = h('div', 'row-record'), text = h('details', 'row-body'), f = FILING.get(keyOf(c));
       text.append(h('summary', null, 'Card text'), h('p', 'row-body-text', c.body || 'no text'));
       box.append(text);
-      // A card closed as already fixed landed nothing, and `cardissue` files only for a landed card: no button.
-      if (c.step === 'closed') return box;
+      // A card closed as already fixed landed nothing, nor did a split part shut as done on main (`shut <card> --done`:
+      // a landed line with no commit), and `cardissue` files only for a card that landed a commit: no button.
+      if (c.step === 'closed' || onMain(c)) return box;
       if (typeof c.filedUrl === 'string' && c.filedUrl) {
         const a = h('a', 'issue-link', typeof c.filed === 'number' ? `Filed as #${c.filed}` : 'Filed on GitHub');
         a.href = c.filedUrl; a.target = '_blank'; a.rel = 'noopener';
@@ -127,6 +130,7 @@ window.DASH_APP.panel({
       const waits = c.track && c.track.at == null && typeof c.track.label === 'string' && c.track.label ? c.track.label : null;
       let state = ctx.chip(push && push.state === 'now' ? 'Pushing' : waits || 'Landed, not pushed yet', 'warn');
       if (c.step === 'closed') state = ctx.chip('Already fixed', 'quiet');
+      else if (onMain(c)) state = ctx.chip('Already on main', 'quiet');
       else if (push && push.state === 'failed') state = ctx.chip(String(c.track.reason || '').startsWith('GitHub did not close the issue') ? 'Issue still open' : 'Push failed', 'bad');
       else if (c.pushed) state = ctx.chip('Landed and pushed', 'ok');
       head.append(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));

@@ -198,3 +198,167 @@ t_pwstatus() {
   grep -F "(card $PWB)" <<<"$out" | grep -qF "is blocked since" && grep -qF "$PWWHY" <<<"$out" \
     || fail "foreman status (watch-conveyor.sh --status on the snapshot with B blocked) does not list B under blocked with the reason: $out"
 }
+
+# #1909: `shut <card id> --done` (partdone(), lib/partwait.sh) shuts a split part whose work main already has.
+# D1. Bug it catches: a part main already does, once shut, blocked each part that depends on it, and only a rebuild of
+# it, or a shut of each such part, let the loop go on. With A shut and B blocked on it, `shut A --done` writes A a
+# landed line with done "main" and no commit, and the next turn gives B back and picks it, with no build of A.
+# E8. Bug it catches: only the first part blocked on A was given back. A second part, C, depends on A too, as the two
+# parts of the issue's case did: the turn after `shut A --done` gives back B and C, each blocked line closed by a retry.
+t_pwdone() {
+  local out b x c=c20261101T000006-main-0
+  pwshut
+  jq -c --arg a "$PWA" --arg c "$c" '.cards += [{title: "Part six", body: "Do c.\n\nDepends on: \($a)", time: "2026-11-01T00:00:06Z", id: $c, card: null, label: "Split part of #7", parent: 7}]' \
+    "$ST/testactions/cards.json" > "$T/$CASE/cards.json" && cp "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the entry of part C could not be written"
+  pwpick
+  [ "$(st 'select(.step == "blocked") | .card' | sort | tr '\n' ' ')" = "$PWB $c " ] || fail "with A shut, B and C were not both blocked on it: $(st 'select(.step == "blocked")')"
+  out=$(loop shut "$PWA" --done 2>&1) || fail "shut $PWA --done failed: $out"
+  [ "$(st "select(.card == \"$PWA\" and .step == \"landed\") | [.done, .sha] | @json")" = '["main",""]' ] \
+    || fail "shut $PWA --done did not write A one landed line, done on main with no commit: $out $(st "select(.card == \"$PWA\")")"
+  recok "$ST/cards.jsonl" "shut $PWA --done"
+  pwpick; b=$(pwcard "$PWB")
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $b 0 false" ] && [ "$b" != "$PWB" ] \
+    || fail "after shut $PWA --done, the next turn did not give B back and pick it: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
+  for x in "$PWB" "$c"; do
+    [ -z "$(st "select(.card == \"$x\")")" ] && jq -e --arg b "$x" 'select(.card == $b and .step == "blocked") | .retriedAt | strings' "$ST/retried.jsonl" > /dev/null \
+      || fail "after shut $PWA --done, part $x, blocked on A, was not given back: $(st "select(.card == \"$x\")") $(grep -F "$x" "$ST/retried.jsonl" 2>&1)"
+  done
+  # Bug it catches: Landed today said "Landed and pushed" for A, which has no commit to push: its row's pushed is null.
+  out=$(loop snapshot --fresh) || fail "the snapshot failed"
+  [ "$(jq -c --arg a "$PWA" '[.landed[] | select(.card == $a) | [.step, .sha, .pushed]]' <<<"$out")" = '[["landed","",null]]' ] \
+    || fail "the snapshot's Landed today row of A, shut as done, is not landed with no commit and pushed null: $(jq -c .landed <<<"$out")"
+}
+
+# E1. Bug it catches: --done read the live records alone, so a part shut long enough ago that the archive run moved
+# its picked and closed lines to the ended list was refused as having no card lines, and its dependants stayed blocked.
+t_pwdonearch() {
+  local out b rc
+  pwshut; pwpick
+  fx_in 'ARCHIVE_DAYS=-1; archiverun'
+  [ -z "$(st "select(.card == \"$PWA\")")" ] && grep -qF "{\"card\":\"$PWA\"," "$ST/archive/ended.jsonl" \
+    || fail "the archive run did not move A's lines to the ended list: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWA\")")"
+  out=$(loop shut "$PWA" --done 2>&1) || fail "shut $PWA --done, with A's lines archived, failed: $out"
+  pwpick; b=$(pwcard "$PWB")
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $b 0 false" ] && [ "$b" != "$PWB" ] \
+    || fail "after shut $PWA --done with A archived, the next turn did not pick B: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
+  # E5. Bug it catches: retry read A's live landed line before its archived shut line, took the shut line as A's end,
+  # and moved the landed line out, so the loop built A again. `retry A` is refused as landed, and A's landed line stays.
+  out=$(loop retry "$PWA" 2>&1); rc=$?
+  [ "$rc" != 0 ] && grep -qF 'has a card that landed' <<<"$out" && [ -n "$(st "select(.card == \"$PWA\" and .step == \"landed\" and .done == \"main\")")" ] \
+    || fail "retry $PWA, shut as done after its lines were archived, was not refused as landed, or moved A's landed line out: exit $rc: $out $(st "select(.card == \"$PWA\")")"
+  # E7. Bug it catches: Landed today showed A as a row of its own live landed line, with no title, beside its archived
+  # row. The snapshot joins them: one Landed today row of A, landed with no commit, titled from its archived picked line.
+  out=$(loop snapshot --fresh) || fail "the snapshot failed"
+  [ "$(jq -c --arg a "$PWA" '[.landed[] | select(.card == $a) | [.title, .step, .sha, .pushed]]' <<<"$out")" = '[["Part one","landed","",null]]' ] \
+    || fail "the snapshot's Landed today does not show A, archived and then shut as done, as one row titled Part one: $(jq -c .landed <<<"$out")"
+}
+
+# E3. Bug it catches: the archive run took a card that landed as finished only once it was pushed, so A, shut as done
+# with no commit to push, stayed in the live records for good. The run moves it: its landed line to the ended list,
+# and A to the landed list; the next turn still reads A as landed and picks B.
+t_pwdonearchmove() {
+  local out b
+  pwshut; pwpick
+  out=$(loop shut "$PWA" --done 2>&1) || fail "shut $PWA --done failed: $out"
+  fx_in 'ARCHIVE_DAYS=-1; archiverun'
+  [ -z "$(st "select(.card == \"$PWA\")")" ] \
+    && jq -e --arg a "$PWA" 'select(.card == $a and .step == "landed" and .done == "main")' "$ST/archive/ended.jsonl" > /dev/null \
+    && grep -q "^$PWA	0		" "$ST/landed.tsv" \
+    || fail "the archive run did not move A, shut as done, out of the live records: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWA\")") $(cat "$ST/landed.tsv" 2>&1)"
+  pwpick; b=$(pwcard "$PWB")
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $b 0 false" ] && [ "$b" != "$PWB" ] \
+    || fail "with A archived after shut --done, the next turn did not pick B: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
+}
+
+# E2. Bug it catches: --done read a split part by its picked line, so it refused the card land-branch made the part's
+# card (its picked line names a branch, no "Split part of #<n>"), and took the card that card took over, which the pick
+# no longer reads. A blocked after A's branch was landed by hand as A (pickbranch(), slicetake(), lib/lane.sh) and
+# failed: `shut A --done` on the old card is refused, naming the new one, and `shut <new card> --done` lets B be picked.
+t_pwdonebranch() {
+  local r out rc n b
+  pwshut; pwpick
+  fx_in "c=\$(pickbranch $PWA 0 'Part one' \"\$(git -C \"\$CONVEYOR_MAIN\" rev-parse HEAD)\" $PWA) && append \"\$(line \"\$c\" 0 blocked ok '{\"reason\":\"the land failed\"}')\" && echo \"\$c\""
+  r=$(tail -n 1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$r" = "$(pwcard "$PWA")" ] && [ "$r" != "$PWA" ] || fail "A's branch did not give A a new card, blocked: $(cat "$T/$CASE/run.out")"
+  n=$(wc -l < "$ST/cards.jsonl")
+  out=$(loop shut "$PWA" --done 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF "is no longer the part's card: its card is $r" <<<"$out" && [ "$(wc -l < "$ST/cards.jsonl")" = "$n" ] \
+    || fail "shut $PWA --done on the card A's branch took over was not refused naming $r, or changed the records: exit $rc: $out"
+  out=$(loop shut "$r" --done 2>&1) || fail "shut $r --done, A's card from its branch, failed: $out"
+  pwpick; b=$(pwcard "$PWB")
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $b 0 false" ] && [ "$b" != "$PWB" ] \
+    || fail "after shut $r --done, the next turn did not pick B: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
+}
+
+# D2. Bug it catches: a plain shut of a part wrote it a landed line too, so a part that depends on it was built without
+# work main does not have. A blocked, `shut A` closes it with no landed line, and the next turn blocks B on A.
+t_pwplainshut() {
+  local out
+  pwsetup "$(jq -cn --arg a "$PWA" '{card: $a, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "the build failed", repo: "main"}')"
+  out=$(loop shut "$PWA" 2>&1) || fail "shut $PWA failed: $out"
+  [ "$(st "select(.card == \"$PWA\") | .step" | tail -n 1)" = closed ] && [ -z "$(st "select(.card == \"$PWA\" and .step == \"landed\")")" ] \
+    || fail "shut $PWA (no --done) did not close A with no landed line: $out $(st "select(.card == \"$PWA\")")"
+  pwpick
+  [ "$(cat "$T/$CASE/run.out")" = 'pick: ' ] && [ "$(st "select(.card == \"$PWB\" and .step == \"blocked\") | .reason")" = "$PWWHY" ] \
+    || fail "after shut $PWA (no --done), B was picked or not blocked on A: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
+}
+
+# Bug it catches: --done wrote a landed line for a card it does not fit, so the loop took for landed a card of an
+# issue, a card in no entry of the record, a part that never ran, an open part, a card of no issue that is no split
+# part (its entry labelled "Card") or a part closed as already done. Each is refused with exit 2 and its reason, the records unchanged; A, shut, is
+# shut as done once, and a second --done is refused as landed already.
+t_pwdonerefused() {
+  local c=c20261101T000002-main-0 d=c20261101T000003-main-0 e=c20261101T000004-main-0 out rc n
+  pwshut
+  jq -c --arg c "$c" --arg d "$d" --arg e "$e" '.cards += [{title: "Part three", body: "Do c.", time: "2026-11-01T00:00:02Z", id: $c, card: $c, label: "Split part of #7", parent: 7},
+    {title: "An order", body: "Do d.", time: "2026-11-01T00:00:03Z", id: $d, card: $d, label: "Card"},
+    {title: "Part five", body: "Do e.", time: "2026-11-01T00:00:04Z", id: $e, card: $e, label: "Split part of #7", parent: 7}]' "$ST/testactions/cards.json" > "$T/$CASE/cards.json" \
+    && cp "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the entries of parts three, four and five could not be written"
+  # E6. Bug it catches: --done took a part whose review passed its ALREADY-DONE and closed it (closed(), lib/followups.sh),
+  # which neither blocked nor was shut, and wrote it a second landing. Part five ends so, and is refused.
+  { jq -cn --arg c "$c" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:02:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", title: "Part three", noIssue: "Split part of #7"}'
+    jq -cn --arg d "$d" '{card: $d, issue: 0, step: "picked", time: "2026-11-01T00:02:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", title: "An order", noIssue: "Card"}'
+    jq -cn --arg d "$d" '{card: $d, issue: 0, step: "blocked", time: "2026-11-01T00:03:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "the build failed", repo: "main"}'
+    jq -cn --arg e "$e" '{card: $e, issue: 0, step: "picked", time: "2026-11-01T00:02:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", title: "Part five", noIssue: "Split part of #7"}'
+    jq -cn --arg e "$e" '{card: $e, issue: 0, step: "closed", time: "2026-11-01T00:03:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "ALREADY-DONE: conveyor/lib/a.sh does e", repo: "main"}'; } >> "$ST/cards.jsonl"
+  n=$(wc -l < "$ST/cards.jsonl")
+  for a in "c20261101T000009-main-7|is no card of a split part" "7|is no card of a split part" "c20261101T000008-main-0|is in no entry of the record" "$PWB|has no card lines" "$c|has not ended" "$d|is no split part" "$e|was closed as already done on main"; do
+    out=$(loop shut "${a%%|*}" --done 2>&1); rc=$?
+    [ "$rc" = 2 ] && grep -qF "${a#*|}" <<<"$out" && [ "$(wc -l < "$ST/cards.jsonl")" = "$n" ] \
+      || fail "shut ${a%%|*} --done was not refused with exit 2 and \"${a#*|}\", or changed the records: exit $rc: $out"
+  done
+  out=$(loop shut "$PWA" --done 2>&1) || fail "shut $PWA --done failed: $out"
+  out=$(loop shut "$PWA" --done 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF 'landed already' <<<"$out" && [ "$(st "select(.card == \"$PWA\" and .step == \"landed\") | .card" | wc -l)" = 1 ] \
+    || fail "a second shut $PWA --done was not refused as landed already, or wrote a second landed line: exit $rc: $out"
+  # Bug it catches: a record of the cards with no GitHub issue that does not read was taken as one with no entry, or
+  # as one whose part may land: it exits 1, the records unchanged.
+  n=$(wc -l < "$ST/cards.jsonl"); printf '{"cards": [' > "$ST/testactions/cards.json"
+  out=$(loop shut "$c" --done 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'could not be read' <<<"$out" && [ "$(wc -l < "$ST/cards.jsonl")" = "$n" ] \
+    || fail "shut $c --done with the record of cards cut short did not exit 1 with the records unchanged: exit $rc: $out"
+}
+
+# Bug it catches: the record check (jq/check.jq) set aside the landed line --done writes, so the part did not count as
+# landed, or let a landed line skip its commit with done any other way. It takes a landed line with done "main", sha ""
+# and no product (1) and one with a commit and no done (6); it refuses done "main" with a commit (2), done of another
+# value (3), done on a closed line (4) and a landed line with no commit and no done (5).
+t_pwdonecheck() {
+  local b got
+  b='{"card":"c20261101T000000-main-0","issue":0,"time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","reason":"","repo":"main"}'
+  got=$(jq -c '., (.sha = "a" | .product = true), (.done = "branch"), (.step = "closed"), del(.done), (del(.done) | .sha = "a" | .product = false)' \
+    <<<"$(jq -c '. + {step: "landed", sha: "", done: "main"}' <<<"$b")" | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1 | tr '\n' ' ')
+  [ "$got" = '2 3 4 5 ' ] || fail "the record check refused the lines numbered '$got' of the landed lines with and without done, not '2 3 4 5 '"
+}
+
+# Bug it catches: the push owed (owed(), lib/push.sh) read the newest landed line, so A's, with no commit, hid a
+# landing before it that origin lacks, and the loop did not push it.
+t_pwdoneowed() {
+  local s out
+  pwshut
+  git -C "$R" commit -q --allow-empty -m 'landed by card 5' && s=$(git -C "$R" rev-parse HEAD) || fail "main's commit failed"
+  fx_in "append \"\$(line c20261101T000005-main-5 5 landed ok '{\"sha\":\"$s\",\"product\":true}')\""; [ "$RC" = 0 ] || fail "card 5's landed line was not written: $(cat "$T/$CASE/run.out")"
+  out=$(loop shut "$PWA" --done 2>&1) || fail "shut $PWA --done failed: $out"
+  fx_in owed
+  [ "$(cat "$T/$CASE/run.out")" = "c20261101T000005-main-5 5 $s" ] || fail "with A shut as done after card 5 landed $s, owed did not name card 5's landing: exit $RC: $(cat "$T/$CASE/run.out")"
+}

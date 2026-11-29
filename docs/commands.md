@@ -53,6 +53,15 @@
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
   to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
+- `conveyor.sh shut <card id> --done` shuts a split part whose work main already has, for example when its session
+  made no change and said that main already does the part. The part must be blocked or shut. It counts as landed,
+  with no commit, so the next turn picks each part whose `Depends on:` line names it. A part that waits on it blocked
+  is given back. A plain `shut` of a part does not count as landed, and the parts that depend on it stay blocked.
+  `--done` refuses a card of an issue (close the issue and use `shut <issue> --closed`), a part that is open, not
+  picked yet or landed, a part that its review closed as already done (the parts that depend on it are picked
+  already), and a card that is not a split part. It also refuses a card that the part no longer has, for
+  example after `land-branch` gave the part a new card: the refusal names the part's card now, so use that card id.
+  It then says why and exits 2.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.

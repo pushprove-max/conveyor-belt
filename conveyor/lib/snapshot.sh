@@ -193,7 +193,7 @@
 #   (with usdKnown, notPriced and estimate, as a belt card's), reviews, the
 #   follow-up issues filed, rounds (the reviews list above; reviews is their number), fixes (its fix rounds: every fix line,
 #   a fix after a failed Done-when check or failed tests too), track, and pushed (false while health lists its commit as unpushed; null for a closed card,
-#   which has no commit), batch (the cards it landed with in one batch, itself among them, in order; null when it landed alone),
+#   which has no commit, and for a split part shut as done on main: its landed line has sha "", partdone(), lib/partwait.sh), batch (the cards it landed with in one batch, itself among them, in order; null when it landed alone),
 #   rollout (the rollout actions its landed line carries, {action, fails, place} each, rollouts(); [] when none).
 #   A card with no GitHub issue (issue 0) that its record keeps (testcard(), lib/testaction.sh) also has body, and
 #   filed and filedUrl once File on GitHub filed an issue from it (cardissue()).
@@ -653,6 +653,16 @@ snaprows() { # <records file> <kept> <to> [<lineage> <size>]
 ROWKEY='select(. != "") | fromjson | select(.step != "push") | .card | tojson'
 # Each [row, state] rows() gives with states, as its card's line in the summary (snaprows).
 ROWLINE='.[] | "\(.[1].k | tojson)\t\(.[0] | tojson)\t\(.[1] | tojson)"'
+# [the archived cards' rows, the live rows] as one array, the archived ones first. A split part shut as done on main
+# once the archive run moved its lines (partdone(), lib/partwait.sh) has only its landed line live (done "main", sha
+# ""): its live row has no title and no reviews. That row's end (step, result, sha, reason, and the end's x fields)
+# goes on the part's archived row, and the live row is dropped, so the part shows as one row, with its title and reviews.
+# shellcheck disable=SC2016 # jq's own variables
+ARCHJOIN='(.[1] | map(select(.step == "landed" and .sha == "") | {key: .card, value: .}) | from_entries) as $dm
+  | (.[0] | map({key: .card, value: true}) | from_entries) as $ac
+  | (.[0] | map($dm[.card] as $v | if $v == null then . else . + ($v | {step, result, sha, reason, tail, kept})
+      | .x += ($v.x | {endAt, retriedAt, retriedWhy, blockedAt, followups, rollout, diff, paths, batch}) end))
+    + (.[1] | map(select(.step == "landed" and .sha == "" and $ac[.card] | not)))'
 # The rows of the archived cards (archrecs(), lib/records.sh), written to <to> as one JSON array ([] with no archive):
 # the snapshot's cards are those of allrecs, so its cost, tokens, metrics and history count a card whose lines went to
 # the archive. They are made by snaprows, with its summary beside the records ($STATE.archrows), and kept with a key of
@@ -960,7 +970,7 @@ snapshot() (
   # A running step whose result named the models that ran it keeps their split (stats.byModel, watch()): its live part is priced at each one's rate.
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
   archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
-  allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs 'add' "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
+  allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs "$ARCHJOIN" "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
   jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
       | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
       | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
@@ -1584,7 +1594,7 @@ snapshot() (
        forecast: forecast,
        awaitingDeploy: ($built | if . == null then null else map(. + byof) end),
        landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
-         parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
+         parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" or .sha == "" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
          + (if .issue == 0 then $tac[0][.card] // {} else {} end)],
        branches: ([$c[] | select(.x.branch != null and (.step | IN("landed", "closed")) and .x.blockedAt == null)] | group_by([.issue, .title])
          | map(max_by(.x.endAt) | {card, issue, title, step, time: .x.endAt})),
