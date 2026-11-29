@@ -584,6 +584,13 @@ refused "gh issue --repo=example/alpha \"\$sub\" --title x --label bug --body 'I
 # word, so `view` was its value and `"$n"` the subcommand, and a `-R<repo>` before `"$sub"` hid that filing.
 filed "repo=example/alpha n=7; gh issue --repo=\"\$repo\" view \"\$n\"; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
 refused "gh issue -Rexample/alpha \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+# Bug caught: the splitter cut no part at a `gh issue "$sub"`, so a good first filing hid a later one with no Cause.
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\"; gh issue create --title y --label bug --body-file \"$T/bad.md\""
+# Bug caught: a backquoted subcommand and a `$noun` in the place of `issue` started no part either.
+refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; gh issue \`echo create\` --title y --label bug --body-file \"$T/bad.md\""
+refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title y --label bug --body-file \"$T/bad.md\""
+# Bug caught: `--repo` was read as a flag with no value, so `$repo` was taken for a subcommand and the list was refused.
+passes "gh issue create --title x --label bug --body-file \"$T/good.md\"; repo=example/alpha; gh issue --repo \"\$repo\" list --label bug"
 filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""
 refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
 refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
