@@ -285,9 +285,9 @@ review with a new P0 or P1, or with a finding that comes back, does not end the 
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
 follow-up depth cap, as it files no follow-up, and for a docs sweep card whose review holds a `docs drift` finding
 on a line that the card changed (the finding's first `file:line`). This does not occur if another reason ends the loop at that review: `max-reviews` at
-its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. Such a finding is the one finding that
-blocks a card: if it is still open after the last review, the card blocks, and no follow-up and no docs list entry is
-filed for it. One scope rule holds at every level, P0 to P3: a finding is accepted
+its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. Such a finding of P0, P1 or P2 is the one finding that
+blocks a card: if it is still open after the last review, the card blocks. When each such finding is P3, the card
+lands and drops them. No follow-up and no docs list entry is filed for it. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed

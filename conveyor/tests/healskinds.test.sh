@@ -129,8 +129,7 @@ t_insidedocs() { kinside 'docs drift' 'the guide says less than the code does' d
 # the sweep's diff must get the card's fix round and stay off the docs list, also when the judge rules it OUTSIDE as
 # older than the card (it is on a line the card changed); drift the same review finds outside the diff still goes to
 # the docs list, also one whose proof cites a changed line. Its first review, all P3, must not end the loop as new-p2
-# (which lands the card and files a follow-up), and at the round limit cardfix() blocks the card rather than land it
-# and file the drift as a follow-up.
+# (which lands the card and files a follow-up). The last review's own-line drift is kownlast()'s.
 t_sweepowndrift() {
   local own='[P3] a.txt:2 the new line names the wrong setting. Proof: a.txt:2' old='[P3] a.txt:2 the rewritten line keeps an old flag name. Proof: a.txt:2'
   local far='[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' cites='[P3] b.txt:1 the guide contradicts the new line. Proof: a.txt:2' is
@@ -150,14 +149,50 @@ t_sweepowndrift() {
     || fail "the sweep card's own-line drift ('$own' accepted, '$old' ruled OUTSIDE) is not accepted as harm: $(jf 8 .judge)"
   [ "$(kgate 1 0 | cut -f1,2)" = "$(printf 'fix\t')" ] \
     || fail "the sweep card's first review, all P3 with own-line drift '$own', did not give a fix round (new-p2 would land it and file a follow-up): $(kgate 1 0)"
-  # At the round limit, cardfix() itself (its block() real, its fix session stubbed to show it was not started) must
-  # block the card and return from there (go keeps its value; a card that goes on to land has go '').
+}
+
+# Card c8, a docs sweep card whose last review (3, at the round limit) holds the one own-line docs drift finding <f>:
+# cardfix() runs as card() calls it, its block() real and its fix session stubbed to show it was not started. Sets KOWN
+# to "<after> <go>", tab-separated (go keeps its value unset when the card blocks; a card that goes on to land has go '').
+kownlast() { # <f>
+  local is
+  is=$(hissue 8 'Docs sweep: 1 finding of area:engine' "Conveyor's docs list holds the findings below, of area:engine. Change no code." area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  printf '%s\n' "$1" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: docs drift: the line says less than the code does. Cost to every card: none' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jq -r 'select(.own == true) | .finding' "$T/$CASE/cards/c8.effects")" = "$1" ] \
+    || fail "the sweep card's review of its own-line drift '$1' did not give NO-GO with it as own-line drift: $(jr 8) $(cat "$T/$CASE/cards/c8.effects" 2>&1)"
   fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=3 rounds=0 \
       rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
     cardfix; printf "%s\t%s\n" "$after" "$go"'
-  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'own\tunset')" ] && [ ! -e "$T/$CASE/fixsession" ] && [ ! -s "$STUB/filed" ] \
-    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this docs sweep card changed: $own" ]] \
-    || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$own') did not block the card with that drift as its reason, or it started a fix or filed an issue: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c8")' 2>&1)"
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/fixsession" ] && [ ! -s "$STUB/filed" ] || fail "cardfix() on the sweep card's last review ('$1') failed, started a fix or filed an issue: $(cat "$T/$CASE/run.out")"
+  KOWN=$(tail -n 1 "$T/$CASE/run.out")
+}
+# Bug (issue 1879): a docs sweep card's last review that found only a new P3 on the lines the sweep wrote blocked the
+# card, and each retry from kept work blocked again at once. It must land with the finding dropped: off the review it
+# files from (tofile(), which cardland() files from), no issue filed, nothing on the docs list.
+t_sweepownp3() {
+  local f='[P3][cleanup] a.txt:2 the new line could name the setting once. Proof: a.txt:2'
+  kownlast "$f"; [ "$KOWN" = "$(printf 'go\t')" ] || fail "cardfix() on the sweep card's last review with only P3 own-line drift '$f' did not go on to land (after go, go ''): $KOWN"
+  fx_in 'tofile "$T/$CASE/cards/c8.review"'; [ ! -s "$T/$CASE/run.out" ] \
+    && ! grep -qF "$f" "$ST/docsdrift.jsonl" 2>/dev/null \
+    || fail "the sweep card's last review with only P3 own-line drift '$f' left it to file in its review, or put it on the docs list: $(cat "$T/$CASE/run.out") $(cat "$ST/docsdrift.jsonl" 2>&1) $(st 'select(.card == "c8")' 2>&1)"
+  # The stored review read again as a kept review is (cardreview(): res from verdict(), after a rebuilt landing
+  # conflict) must land too. Bug: the review kept VERDICT: NO-GO with the finding gone, so the card blocked on nothing to file.
+  fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=0 rounds=0 \
+      rebased="" tfix="" lfix="" mode=land privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
+    cardfix; printf "%s\t%s\t%s\n" "$res" "$after" "$go"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'GO\tgo\t')" ] && [ ! -s "$STUB/filed" ] \
+    || fail "the sweep card's kept last review, with its only P3 own-line drift '$f' dropped, did not go on to land as a GO when read again: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/cards/c8.review")"
+}
+# Bug guarded (issue 1876): at the round limit, own-line drift of P2 must block the card rather than land it and file
+# the drift as a follow-up, which files the next sweep.
+t_sweepownp2() {
+  local f='[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2'
+  kownlast "$f"; [ "$KOWN" = "$(printf 'own\tunset')" ] \
+    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this docs sweep card changed: $f" ]] \
+    || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$f') did not block the card with that drift as its reason: $KOWN $(st 'select(.card == "c8")' 2>&1)"
 }
 
 # Bugs (issue 1576): an accepted finding with no kind (an unsure judge's, which is harm), or one whose list entry

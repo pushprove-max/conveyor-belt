@@ -377,7 +377,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # <worktree>.effects ({finding, effect, reason} a line, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card (save an own one, below), and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
-# does. So is a docs drift finding, accepted or ruled outside, whose first file:line (anchor, judgemarks(); never a line only its proof cites) is inside the diff of a docs sweep card (sw, judged()): it is accepted, marked own in <worktree>.effects, and gets the card's fix rounds; still open at the last review, it blocks the card (afterreview()), so it never files the next sweep. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
+# does. So is a docs drift finding, accepted or ruled outside, whose first file:line (anchor, judgemarks(); never a line only its proof cites) is inside the diff of a docs sweep card (sw, judged()): it is accepted, marked own in <worktree>.effects, and gets the card's fix rounds; still open at the last review, a P0, P1 or P2 one blocks the card and a P3 one is dropped (afterreview()), so it never files the next sweep. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
 HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
@@ -787,7 +787,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
 # Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, or the finding is drift on a docs sweep card's own lines (judged()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
-# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
+# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()), save drift on a docs sweep card's own lines, which becomes a MINOR line (afterreview()). Off, each becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the
 # first [P<n>] it names, as donewhen.sh counts() reads it. A review with no verdict is left as it is.
