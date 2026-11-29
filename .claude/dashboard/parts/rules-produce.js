@@ -396,13 +396,37 @@
     else if (action === 'retry') ns.forEach((n) => steps.push(['retry', [n]]));
     else steps.push(['order', pinnedFirst(ns)]);
     const said = { hold: 'held', release: 'queued', retry: 'retried', order: 'pinned first' }[action];
-    // Hold and Queue undo each other, and Order first undoes to the order as it was (with no pins before, it unpins
-    // the issues it pinned, RELEASE_MAX at a time: the engine refuses an order with no issues); a retry is not undone.
-    const was = list((ctl() || {}).order).map(String), unpins = [];
-    for (let i = 0; i < ns.length; i += RELEASE_MAX) unpins.push(['unpin', ns.slice(i, i + RELEASE_MAX)]);
+    // Hold and Queue undo each other, and Order first undoes as orderBack works it out when sent; a retry is not undone.
+    // Order first moves only the issues after the pins it leaves in place at the top: one already there is not moved,
+    // and with none moved there is nothing to undo.
+    const was = list((ctl() || {}).order).map(String), to = action === 'order' ? steps[0][1] : [];
+    let top = 0;
+    while (top < to.length && to[top] === was[top]) top += 1;
+    const moved = ns.filter((n) => to.indexOf(n) >= top);
     const back = action === 'hold' || action === 'release' ? steps.map(([a, args]) => [a === 'hold' ? 'release' : 'hold', args])
-      : action === 'order' ? (was.length ? [['order', was]] : unpins) : null;
+      : action === 'order' && moved.length ? [['order-back', [JSON.stringify(was), JSON.stringify(moved)]]] : null;
     run(steps, `${said} ${plural(ns.length, 'issue', 'issues')}`, () => { S.picked.clear(); }, back);
+  }
+  // The Undo of Order first, ['order-back', [<the pins before it>, <the issues it moved>]], each a JSON list of
+  // issue numbers or card ids, kept as the last change here: run() turns it into the steps to send from the newest pins
+  // (DASH_APP.control.back), as the pins saved before it would drop a pin the Board set since. With no pins left, it
+  // unpins its issues, RELEASE_MAX at a time (the engine refuses an order with no issues). Any
+  // other shape of it is refused, and nothing is sent: null. A kept whole order (['order', ...]) is the Undo an older
+  // page saved: sent, it would drop each pin set since, so the last change here keeps it with no Undo (isUndo, Rules).
+  // The newest pins are those of the project on screen: an
+  // Undo for another project is refused before it comes here (undoAsk).
+  function orderBack(steps) {
+    const ids = (t) => { try { const v = JSON.parse(t); return Array.isArray(v) && v.every((n) => typeof n === 'string' && /^[\w.-]+$/.test(n)) ? v : null; } catch { return null; } };
+    const out = [];
+    for (const s of steps) {
+      if (s[0] !== 'order-back') { out.push(s); continue; }
+      const [was, ns] = Array.isArray(s[1]) && s[1].length === 2 ? s[1].map(ids) : [null, null];
+      if (!was || !ns || !ns.length) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
+      const keep = window.DASH_APP.control.back(was, ns, list((ctl() || {}).order).map(String));
+      if (keep.length) out.push(['order', keep]);
+      else for (let i = 0; i < ns.length; i += RELEASE_MAX) out.push(['unpin', ns.slice(i, i + RELEASE_MAX)]);
+    }
+    return out;
   }
   function issueRow(x) {
     const h = S.ctx.h, li = h('li', 'rules-issue'), t = `#${x.issue}`;
@@ -431,6 +455,6 @@
     ({ RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
     return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
-      bulk, issueRow };
+      bulk, orderBack, issueRow };
   });
 })();

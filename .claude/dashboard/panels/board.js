@@ -137,19 +137,19 @@
   // A pinned card id (`control order`) names a card with no GitHub issue, so it is in no lane: the Queue shows it as its
   // id, as text, after the pinned issues and before the issues not pinned, as pick() takes them. It is not dragged:
   // Move up and Move down swap it with the card id above or below it in the record's order (the issues keep their
-  // places), and Unpin takes this one id out of the order on the host, under its lock; Undo of each sends the order as
-  // it was. rows: the cards drawn for xs (or the empty note, which a pin replaces).
+  // places), and Unpin takes this one id out of the order on the host, under its lock; Undo of each puts the ids it
+  // moved back, in the newest pins (pinsBack). rows: the cards drawn for xs (or the empty note, which a pin replaces).
   // A pin's buttons read the order when clicked: a kept pin (rows()) keeps its buttons while another pin moves.
   function withPins(xs, rows) {
     const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string');
     if (!ids.length) return rows;
     const now = () => issues((ctl() || {}).order);
-    const back = (was) => Object.assign((r) => send('order', was.map(String), null, r), { order: true });
+    const back = (was, moved) => Object.assign((r) => pinsBack(was.map(String), moved, r), { order: true });
     const move = (id, by) => {
       const o = now().slice(), was = o.slice(), at = o.filter((n) => typeof n === 'string'), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
       if (k < 0 || j < 0) return;
       [o[i], o[j]] = [o[j], o[i]];
-      send('order', o.map(String), null, null, back(was));
+      send('order', o.map(String), null, null, back(was, [id, at[k + by]]));
     };
     const pins = ids.map((id, k) => {
       // board-acts, not board-moves: app.css hides board-moves above phone width, and a pin has no drag in its place.
@@ -157,7 +157,7 @@
       li.dataset.card = id;
       acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
         k < ids.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
-        button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now())))].filter(Boolean));
+        button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
       li.append(h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), acts);
       return li;
     });
@@ -303,7 +303,7 @@
     rest.splice(at, 0, item);
     const pinned = issues((ctl() || {}).order);
     const last = Math.max(at, ...rest.map((x, i) => (pinned.includes(x.issue) ? i : -1)));
-    // Undo puts the order back as the record had it.
+    // The pins before the move: Undo puts back the pins it moved, pinned or unpinned as they were in it (pinsBack).
     const was = pinned.map(String);
     const listed = S.d.open && Array.isArray(S.d.open.issues) ? S.d.open.issues.map((x) => x && x.issue) : null;
     const heldNow = new Set(issues(lanes().held).map((x) => x.issue));
@@ -319,10 +319,10 @@
       const hi = Math.min(out.length, ...was.slice(k + 1).filter(kept).map(placeOf));
       out.splice(wasAt >= 0 && wasAt < k && i >= lo && i < hi ? i + 1 : lo, 0, n);
     }
-    // With no pins before, Undo unpins what this pinned (50 at a time, as the host takes them): the engine refuses an
-    // order with no issues.
-    const back = Object.assign((r) => (was.length ? send('order', was, null, r)
-      : out.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => ok && send('unpin', out.slice(i, i + 50), null, r))), Promise.resolve(true))), { order: was.length > 0 });
+    // Undo puts back the issue moved and each pin this dropped (a held issue is in no queue), and unpins those this
+    // pinned, in the newest pins (pinsBack).
+    const changed = out.filter((n) => n === moved || !was.includes(n)).concat(was.filter((n) => !out.includes(n)));
+    const back = Object.assign((r) => pinsBack(was, changed, r), { order: was.length > 0 });
     return send('order', out, null, null, back);
   }
   function shift(item, by) {
@@ -757,7 +757,7 @@
   Object.assign(shared, window.DASH_APP.use('board-cards', shared));
   const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;

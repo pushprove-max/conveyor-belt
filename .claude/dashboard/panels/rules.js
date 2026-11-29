@@ -183,7 +183,7 @@
   // Kept by project, so a change to one (a preset applied to several, each its own write) keeps the last change of
   // each other one, with its Undo.
   const isStep = (u) => Array.isArray(u) && u.length === 2 && typeof u[0] === 'string' && Array.isArray(u[1]) && u[1].every((x) => typeof x === 'string');
-  const isUndo = (u) => Array.isArray(u) && u.length > 0 && u.every(isStep);
+  const isUndo = (u) => Array.isArray(u) && u.length > 0 && u.every(isStep) && !u.some((s) => s[0] === 'order');  // orderBack
   function lastAll() {
     try { const v = JSON.parse(window.localStorage.getItem(LAST_KEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
   }
@@ -279,8 +279,8 @@
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from another panel (the Board) is out, it waits (DASH_APP.control).
   function run(steps, what, done, undo, to) {
-    // Refused, its Wait keeps the Undo that line had, as nothing was undone.
-    if (S.busy || (steps.some((x) => x[0] === 'order') && window.DASH_APP.control.out)) return wait();
+    if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
+    if (S.busy || (steps.some((x) => x[0] === 'order') && window.DASH_APP.control.out)) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = S.from, tell = (text, u) => say(text, u, where);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
@@ -667,7 +667,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
-    pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
+    pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
     presetsPanel } = shared;
 

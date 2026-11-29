@@ -99,6 +99,7 @@
     unlabel: (a) => `removed ${a.slice(1).join(', ')} from #${a[0]} and queued it`,
     unpin: (a) => `unpinned #${a[0]}`,
     order: (a) => (a.length ? `pinned order ${a.map((n) => `#${n}`).join(', ')}` : 'no pinned order'),
+    'order-back': () => 'pinned order as it was, with the pins set since',
     start: (a) => `new issues start in ${a[0] === 'held' ? 'Held' : 'the Queue'}`,
     'dep-guard': (a) => `dependency guard ${a[0]}`,
     'land-as': (a) => (a[0] === 'pr' ? 'land as one pull request' : 'land on main'),

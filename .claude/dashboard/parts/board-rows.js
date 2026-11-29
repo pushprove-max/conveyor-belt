@@ -6,7 +6,7 @@
 // flash, and an open fold, the focus and typed text stay.
 (() => {
   'use strict';
-  let S;  // panels/board.js's state, set when board.js asks for the part (DASH_APP.part, at the end)
+  let S, issues, ctl, say, send;  // panels/board.js's state and what pinsBack uses, set when board.js asks for the part (DASH_APP.part, at the end)
   // A row that holds rows (a group, a parent, its head and its list of parts or cards, the push actions, each push
   // action with its landed cards and its last run, a check run with its lanes, the control bar and its buttons) is put
   // in place a level down; any other row shows its new copy's parts (ctx.renew).
@@ -128,8 +128,19 @@
       window.setTimeout(() => { c.style.transition = ''; }, MOTION_MS + 20);
     });
   }
+  // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place),
+  // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since
+  // stays. With no pins left, it unpins the pins moved (50 at a time, as the host takes them): the engine refuses an
+  // order with no issues. The newest pins are those of the project on screen, so an Undo for another project (r) is
+  // refused, as Rules refuses it.
+  function pinsBack(was, moved, r) {
+    if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`); return Promise.resolve(false); }
+    const keep = window.DASH_APP.control.back(was, moved, issues((ctl() || {}).order).map(String));
+    return keep.length ? send('order', keep, null, r)
+      : moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => ok && send('unpin', moved.slice(i, i + 50), null, r))), Promise.resolve(true));
+  }
   window.DASH_APP.part('board-rows', function (shared) {
-    ({ S } = shared);
-    return { rows, one, drawnAs, busyOff, boxes, glide };
+    ({ S, issues, ctl, say, send } = shared);
+    return { rows, one, drawnAs, busyOff, boxes, glide, pinsBack };
   });
 })();

@@ -731,7 +731,7 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
@@ -783,7 +783,7 @@
   // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
   // the Rules'), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
   // order from another waits: both would start from the same pins. undo(f, repo, rec, now, no) marks f, an Undo that
-  // sends a whole order, with rec's pins; clicked while now() (or a later rec: stale) holds others, it calls no().
+  // sends a whole order, with rec's pins; clicked while now() (or a later rec: stale) holds others, it calls no(). back: parts/app-pins.js.
   const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
   let ctlOut = 0;
   const control = {

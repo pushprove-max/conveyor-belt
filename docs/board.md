@@ -602,6 +602,9 @@ one control, and the value in force is the selected part.
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
+**Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
+pinned or unpinned. A pin that you set in the other panel after that change stays. **Order first** of an issue that is
+already first changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
 
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.
