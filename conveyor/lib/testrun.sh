@@ -46,14 +46,15 @@
 # has the runner's next line joined to its last, and could else hide its case by leaving the later file no line.
 # A case has its first such line, cut to 200 characters at a word. of is the files selected,
 # else those the logs name (null when none). timeout is null unless the run ran out of time (exit 124): then the
-# seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none), never one still waiting for its temp space (a `TESTRUN wait<TAB><file>` line and no `TESTRUN start<TAB><file>` line after it: share_run, .conveyor/test-share.sh), as its tests never started. passed is the files the logs say
+# seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none), never one another log ended (it passed), nor one still waiting for its temp space (a `TESTRUN wait<TAB><file>` line and no `TESTRUN start<TAB><file>` line after it: share_run, .conveyor/test-share.sh), as its tests never started. passed is the files the logs say
 # ended ok (tests() runs them no more on the same change), a file begun and not ended in one log too when another log
 # ended it (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
 # once that command ends), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
 # (or node's `✔ <name> (<n>ms)`, or TAP's `ok <n> - <name>`) under it says passed (a runner killed part-way runs
 # them no more); passcases, the same of each file that passed (what a batch that takes the card need not run again:
-# testlist.sh passlist()); stopped, with a timeout only, each file begun and not ended (its own limit stopped it, or
-# the run's did): timeout names only the last of them, and another file's cases may have passed; ownLimit, when there is one, each its own limit stopped (`-- timeout <file>`: fileeach()). A run whose command wrote no such
+# testlist.sh passlist()); stopped, with a timeout only, each file begun and not ended, but one another log ended or one still waiting for its temp space (its own limit stopped it, or
+# the run's did): timeout names only the last of them, and another file's cases may have passed; waiting, with a timeout only and when there is one, each file begun and not
+# ended that still waited for its temp space (no test of it ran, so it neither passed nor failed); ownLimit, when there is one, each its own limit stopped (`-- timeout <file>`: fileeach()). A run whose command wrote no such
 # log is one file, named by the command (test.command): its cases are that file's, and a timeout is in it. An output
 # that is no run's (norun(): no log folder) names no file. notRun, only when there is one, is each file a card's run
 # that stopped at its first failure did not run or did not finish (`-- notrun <file>` log lines: fileeach()): none of
@@ -157,11 +158,11 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
     | recs($rec; $log) | .files |= ([.[] | select(.file != "") | .cases[].name] as $fc | map(if .file == "" then .cases |= map(select(IN(.name; $fc[]) | not)) else . end) | map(select(.file != "" or .cases != []))) | (($log.open | flatten) - $log.notrun - $log.host) as $open | ([range(0; $log.open | length) as $r | $log.open[$r][] | select(. as $f | any(range(0; $log.ended | length); . != $r and IN($log.ended[.][]; $f)))] - $log.limit) as $shut | ($log.files - $log.failed - ($open - $shut) - $log.notrun - $log.host) as $passed | .files as $fs
     | {of: ($log.n // ($log.files | length | if . == 0 then null else . end)),
        files: (.files | map((.cases |= map(. + if $at[.name] then {at: $at[.name]} else {} end)) + if .cases == [] and $fat[.file] then {at: $fat[.file]} else {} end)),
-       timeout: (if $rc == "124" then ($only // ($open - $log.waiting | last)) as $tf | {sec: (if $tf and ($log.limit | index($tf)) then $own[$tf] else null end // ($sec | tonumber? // $sec)), file: $tf} else null end),
+       timeout: (if $rc == "124" then ($only // ($open - $shut - $log.waiting | last)) as $tf | {sec: (if $tf and ($log.limit | index($tf)) then $own[$tf] else null end // ($sec | tonumber? // $sec)), file: $tf} else null end),
        passed: $passed,
        okcases: [.oks | to_entries[] | .key as $f | select(IN($passed[]; $f) | not)
          | {file: $f, cases: ((.value | unique) - [$fs[] | select(.file == $f) | .cases[].name])} | select(.cases != [])],
-       passcases: [.oks | to_entries[] | select(IN($passed[]; .key)) | {file: .key, cases: (.value | unique)}]} + (if $rc == "124" then {stopped: (if $only then [$only] else $open | unique end)} else {} end) + ($log.limit - $log.notrun - $log.host | if . == [] then {} else {ownLimit: .} end) + (if $log.notrun == [] then {} else {notRun: $log.notrun} end) + (if $log.host == [] then {} else {host: $log.host} end)') || return 1
+       passcases: [.oks | to_entries[] | select(IN($passed[]; .key)) | {file: .key, cases: (.value | unique)}]} + (if $rc == "124" then {stopped: (if $only then [$only] else $open - $shut - $log.waiting | unique end)} + ([($open - $shut)[] | select(IN($log.waiting[]))] | unique | if . == [] then {} else {waiting: .} end) else {} end) + ($log.limit - $log.notrun - $log.host | if . == [] then {} else {ownLimit: .} end) + (if $log.notrun == [] then {} else {notRun: $log.notrun} end) + (if $log.host == [] then {} else {host: $log.host} end)') || return 1
   [[ $out == *'"at":['* ]] || { printf '%s\n' "$out"; return 0; }
   atsource "$wd" <<<"$out"
 }
@@ -672,8 +673,9 @@ noresult() { # <worktree> <exit> <file>...
 }
 # A card's test run that failed with no result (card(): it proves nothing, so none of it runs on main, goes to the
 # main-red record, a wait for main or a fix session; the test step runs again): it was killed by a signal (an exit
-# over 128: the service stopping or restarting), or its time ran out with no test file begun and not ended (the runner
-# itself, not a test, ran out of time), or its runner wrote logs that name nothing it ran (no `TESTRUN`, `== ` or `-- `
+# over 128: the service stopping or restarting), or its time ran out with no test file begun and not ended and none
+# failed (the runner itself, not a test, ran out of time; a file that failed and then ran out of time in its runner's
+# cleanup is a result), or its runner wrote logs that name nothing it ran (no `TESTRUN`, `== ` or `-- `
 # line), or its only failure is the test command itself (testfails()'s name for a run that logged no file, when its
 # output names no failing case either), or a host problem kept a file from starting, whatever else failed (hostonly()). Or it
 # passed with a file whose filter ran no case (nocases(): <worktree>.noresult). Prints why; fails on a result.
@@ -684,7 +686,7 @@ voidrun() { # <worktree> <exit>
   [ ! -s "$1.noresult" ] || { cat "$1.noresult"; return 0; }
   mapfile -t l < <(testlogs "$1" | grep -v '/cache$') # the loop's own file there (cacheoff()) is none of the runner's
   if [ "$2" = 124 ]; then
-    f=$(testfails "$1.test" 124 | jq -r '.timeout.file // empty' 2>/dev/null)
+    f=$(testfails "$1.test" 124 | jq -r '.timeout.file // ([.files[].file | select(. != "")] | first) // empty' 2>/dev/null)
     [ -n "$f" ] && [ ${#l[@]} -gt 0 ] && grep -qxF -- "== $f" "${l[@]}" 2>/dev/null \
       || { echo "exit 124: the run's time ran out with no test file running"; return 0; }
   fi

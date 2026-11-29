@@ -184,3 +184,18 @@ t_voidhosttimeout() {
   [ "$got" = '{"timeout":"a.test.sh","stopped":["a.test.sh"],"files":[],"passed":[],"host":["h.test.sh"]}' ] \
     || fail "the failures of a run that timed out in a.test.sh with h.test.sh not started for want of room (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) do not name a.test.sh alone as stopped and h.test.sh as host: $got"
 }
+
+# Bug it catches (#1594 follow-up): the run's limit fired (exit 124) while .conveyor/test-changed.sh cleaned up after it
+# logged `-- FAIL a.test.sh` for the only file, so the run's own log `files` has a.test.sh begun and not ended.
+# testfails() names no file as the timeout's (a.test.sh ended), and voidrun() took the run as one with no test file
+# running, so cardfailed() ran the step again and the failure never reached verdicts(). The failure is a result.
+t_voidshutfail() {
+  local w=$T/$CASE/wt got
+  mkdir -p "$w.testlog" && printf '%s\n' 'TESTRUN files=1' '== a.test.sh' > "$w.testlog/files" \
+    && printf '%s\n' '== a.test.sh' 'not ok one' '-- FAIL a.test.sh' > "$w.testlog/test-changed.log" \
+    && : > "$w.test" || fail "the run's logs could not be made"
+  got=$( ( eval "$(sed -n '/^voidrun() {/,/^}/p; /^testfails() {/,/^}/p; /^RECJQ=/p' "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^hostonly() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^tapjq() {/p' "$SRC/lib/failat.sh")"
+    packget() { return 1; }; TEST_TIMEOUT=60 voidrun "$w" 124 && echo void; TEST_TIMEOUT=60 testfails "$w.test" 124 | jq -c '{timeout: .timeout.file, files: [.files[].file]}' ) )
+  [ "$got" = '{"timeout":null,"files":["a.test.sh"]}' ] \
+    || fail "a run (exit 124) whose only file logged -- FAIL in its runner's log before the limit fired in cleanup (logs: $(cat "$w.testlog"/* | tr '\t\n' ':|')) was taken as one with no result, or its failure is lost: $got"
+}

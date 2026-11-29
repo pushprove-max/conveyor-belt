@@ -147,6 +147,8 @@ t_fileeachkeep() {
 # does) and then cleaned up had no end line in the run's log `files` yet, so a machine that stopped in that cleanup
 # left the file open there, testfails() dropped its pass, and recovery ran it again. a.test.sh logs its pass in a log
 # of its own, then waits for $T/$CASE/go; the log as a stopped machine leaves it then (copied) reads a.test.sh passed.
+# Bug it catches too (#1594 follow-up): when the run's limit fires in that cleanup (exit 124), testfails() put a.test.sh
+# in passed but still named it as the timeout's file and in stopped, so the main-red check blamed a file that passed.
 t_fileeachrunnerok() {
   local rc sp l=$T/$CASE/wt.testlog/a
   sidewt 1
@@ -154,10 +156,12 @@ t_fileeachrunnerok() {
   siderun a.test.sh > "$T/$CASE/out" 2>&1 & sp=$!
   wait_until "grep -qxF -- '-- ok a.test.sh' '$l'" || { touch "$T/$CASE/go"; wait "$sp"; fail "a.test.sh did not log its pass: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"; }
   cp -R "$T/$CASE/wt.testlog" "$T/$CASE/cut.testlog" && : > "$T/$CASE/cut.test" || fail "the copy of the log"
-  rc=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && testfails "$T/$CASE/cut.test" 137 | jq -c .passed) 2>&1)
+  rc=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && testfails "$T/$CASE/cut.test" 137 | jq -c .passed \
+    && testfails "$T/$CASE/cut.test" 124 | jq -c '[.passed, .timeout.file, .stopped]') 2>&1)
   touch "$T/$CASE/go"; wait "$sp"; [ $? = 0 ] || fail "the run of a file that passes failed: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
   grep -qxF '== a.test.sh' "$T/$CASE/cut.testlog/files" && ! grep -qF -- '-- ok' "$T/$CASE/cut.testlog/files" || fail "the copy is not of a.test.sh begun and not ended in files: $(cat "$T/$CASE/cut.testlog/files")"
-  [ "$rc" = '["a.test.sh"]' ] || fail "the log of a run stopped as a.test.sh's runner cleaned up after its pass does not read a.test.sh passed: $rc $(cat "$T/$CASE/cut.testlog"/*)"
+  [ "$rc" = $'["a.test.sh"]\n[["a.test.sh"],null,[]]' ] \
+    || fail "the log of a run stopped (exit 137, then 124) as a.test.sh's runner cleaned up after its pass does not read a.test.sh passed, named neither as the timeout's file nor stopped: $rc $(cat "$T/$CASE/cut.testlog"/*)"
 }
 
 # Bug it catches (#1594): the run's limit stopped the runner but not the files beside the one it waited for, which ran

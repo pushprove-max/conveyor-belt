@@ -250,9 +250,11 @@ t_mainredstopped() {
 
 # Bug (E6, follow-up of #1594): main's run stopped c.test and d.test at their time limits (testfails() stopped; timeout
 # names only d.test). mainkeep() left out only timeout's file, so it kept c.test as passed on main (res null), and the
-# next card's probe took that result and did not run c.test there. Only a.test, which ended, is kept.
+# next card's probe took that result and did not run c.test there. Only a.test, which ended, is kept. Bug it catches
+# too (E3, #1594 follow-up): b.test, which still waited for its temp space (testfails() waiting, not stopped), was kept
+# as passed on main though none of its tests ran.
 t_mainkeepstopped() {
-  local mf='{"files":[],"timeout":{"sec":1,"file":"d.test"},"stopped":["c.test","d.test"]}' u='[{"file":"a.test","case":null},{"file":"c.test","case":null},{"file":"d.test","case":null}]' out
+  local mf='{"files":[],"timeout":{"sec":1,"file":"d.test"},"stopped":["c.test","d.test"],"waiting":["b.test"]}' u='[{"file":"a.test","case":null},{"file":"b.test","case":null},{"file":"c.test","case":null},{"file":"d.test","case":null}]' out
   mrshared
   out=$(eng 'rm -f "$MAINPROBE"; sha='"$s"' dk="" hits="[]" ctl="[]" mf='"'$mf'"'; mainkeep c7 '"'$u'"'; jq -c ".files | keys" "$MAINPROBE"' 2>&1)
   [ "$out" = '["a.test"]' ] || fail "mainkeep of units $u after main's run $mf kept files other than a.test: $out"
