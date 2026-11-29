@@ -9,9 +9,20 @@
 # And a rules.md of 4.5 KB never fitted beside the fixed text, so every start sent only a line telling the Foreman to Read it.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
+# The cases' folder $B is in every path of a start's text, so the size checks count it many times: it is 40 characters
+# long under any TMPDIR, the length of a card's test slot's folder (as in foreman-launcher.test.sh). A shorter mktemp
+# folder is padded to it; a longer one (test-full.sh gives each file a TMPDIR of the run's own TMPDIR, a folder and the
+# file's number, so its length changes with where the run is and how many files it has) is swapped for a folder of a
+# 3-character name in the same TMPDIR, or in /tmp when even that is too long, and padded the same way.
+# Bug it catches (#1794): $B took the length of TMPDIR, so a start that fitted from one runner went over its room from
+# another, and old_live and own failed or passed with no change to the code.
 B=$(mktemp -d) || exit 1
-trap 'rm -rf "$B"' EXIT
-cd "$B" || exit 1
+[ "${#B}" -le 38 ] || { rmdir "$B"; B=$(mktemp -d "${TMPDIR:-/tmp}/XXX") || exit 1; }
+[ "${#B}" -le 38 ] || { rmdir "$B"; B=$(mktemp -d /tmp/XXX) || exit 1; }
+BASE=$B
+trap 'rm -rf "$BASE"' EXIT
+B+=/$(printf '%*s' $((39 - ${#B})) '' | tr ' ' p)
+mkdir "$B" && cd "$B" || exit 1
 unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_LAUNCH CONVEYOR_CARD CONVEYOR_LANE CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR CONVEYOR_MACHINE_ID
 export CLAUDE_PLUGIN_OPTION_boardAutoOpen=false
 fail() { echo "FAIL [size-$CASE]: $*" >&2; exit 1; }
@@ -188,25 +199,11 @@ t_old_gap() {
 # (every standing kind on, its auto.reserved), its record's name, the plugin-home text, the state folder in the checkout
 # and the live summary of a quiet belt. The start is the real one, with no --rules-apart, so the owner rules and rules.md
 # come from context() itself. Its folder, in every path of the text, has its length in a card's test slot (40
-# characters, as in foreman-launcher.test.sh) and stays under the runner's TMPDIR (the share of temp space it counts): a
-# shorter one is padded to it, so a shorter TMPDIR does not make the start fit when it does not fit in the slot; a longer
-# one (a hand run of test-changed.sh from /tmp gives each file a TMPDIR of 27 characters, and mktemp's folder in it is
-# 42) is swapped for a folder of a 3-character name in the same TMPDIR, padded the same way, so the start does not fail
-# for room the slot has.
+# characters: $B, above), so the start fits here only when it fits in the slot.
 # Bug it catches (follow-up of #1536): t_old's sample fitted only a start smaller than this repository's own; here the
 # standing text and the owner rules left rules.md 4 of its 10 lines.
 t_own() {
-  local st own n B=$B
-  CASE=own
-  if [ "${#B}" -gt 39 ]; then
-    # The case runs in a subshell of its own: its exit removes this folder (OWN_TMP is global, so the trap still finds it
-    # after t_own returns, when $B is the file's own folder again).
-    OWN_TMP=$(mktemp -d "${B%/*}/XXX") || fail "the folder in ${B%/*} was not made"
-    trap 'rm -rf "$OWN_TMP"' EXIT
-    B=$OWN_TMP
-    [ "${#B}" -le 39 ] || fail "TMPDIR ${B%/*} is too long for a folder of a card's test slot's length (40 characters)"
-  fi
-  [ "${#B}" -ge 39 ] || B+=/$(printf '%*s' $((39 - ${#B})) '' | tr ' ' p)
+  local st own n
   fixture own; allkinds
   own=$(jq -r '.repository | if type == "object" then .url else . end' "$SRC/../../.claude-plugin/plugin.json")
   git -C "$M" remote set-url origin "git@github.com:${own#https://github.com/}.git" \
