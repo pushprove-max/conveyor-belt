@@ -287,14 +287,23 @@ restartcancel() {
 # record between turns, sayself() in lib/run.sh, as it moves to another engine: a card that waits is in no count then)
 # counts as busy. A loop that is gone counts while its run lock is held (its cards run on). A state folder that cannot
 # be named counts as busy: its cards are not known.
+# A slot file that no record names (its record renamed or removed, and its loop not yet stopped by machineloop()),
+# or that a record names but whose run is another checkout's (the name given to a new record), counts too: while
+# its loop lives, by its count, or at 0 by its loop.json's (busy when that loop.json is not the loop's: its
+# cards are not known; a loop at 0, such as an idle `serve` started by hand, is not), and once its loop is gone,
+# while its run lock (the file's run) is held, unless that run lock is a record's own, which its record's look has read.
 restartbusy() {
-  local recs r m _e s n k p t f gone out=''
+  local recs r m _e s n k p t f u gone out='' seen=$'\n' runs=$'\n'
   recs=$(projects) || return 1
   while IFS=$'\t' read -r r m _e; do
     [ -n "$r" ] || continue
-    s=$(CONVEYOR_MAIN=$m bash "$HERE/conveyor.sh" state-dir 2>/dev/null) && [ -n "$s" ] || { out+=", $r (its state folder could not be named)"; continue; }
+    s=$(CONVEYOR_MAIN=$m bash "$HERE/conveyor.sh" state-dir 2>/dev/null) && [ -n "$s" ] || { seen+="$r.json"$'\n'; out+=", $r (its state folder could not be named)"; continue; }
+    runs+="$s/cards.jsonl.run"$'\n'
+    # The slot file of the record's name is its own only when its run is the record's (or it names none).
+    u=$(jq -r '.run // empty | tostring' "$MACH/slots/$r.json" 2>/dev/null) || u=''
+    if [ -z "$u" ] || [ "$u" = "$s/cards.jsonl.run" ]; then seen+="$r.json"$'\n' u=$MACH/slots/$r.json; else u=''; fi
     n=0 gone=''
-    for f in "$s/loop.json" "$MACH/slots/$r.json"; do
+    for f in "$s/loop.json" ${u:+"$u"}; do
       IFS=$'\t' read -r p t k <<<"$(jq -r '[.pid, .started, .running] | map(tostring) | join("\t")' "$f" 2>/dev/null)"
       if p_alive "$p" "$t"; then
         if [[ $k =~ ^[0-9]+$ ]]; then [ "$k" -le "$n" ] || n=$k; elif [ "$f" = "$s/loop.json" ]; then gone=live; fi
@@ -304,6 +313,23 @@ restartbusy() {
     elif [ "$gone" = live ]; then out+=", $r (its loop's cards are not known: it moves to another engine)"
     elif [ -n "$gone" ]; then out+=", $r (cards of a loop that ended)"; fi
   done <<<"$recs"
+  for f in "$MACH"/slots/*.json "$MACH"/slots/.*.json; do # a project's name can start with a dot
+    [ -f "$f" ] && [[ $seen != *$'\n'"${f##*/}"$'\n'* ]] || continue
+    r=${f##*/}; r=${r%.json}
+    # Split on \037, as roomed() reads it: read joins tabs around an empty field.
+    IFS=$'\037' read -r p t k u <<<"$(jq -r '[.pid, .started, .running, .run] | map(if . == null then "" else tostring end) | join("\u001f")' "$f" 2>/dev/null)"
+    if p_alive "$p" "$t"; then
+      # A slot at 0 leaves out a card that waits: the count is then the loop's own loop.json, beside its run lock
+      # (SAYS, lib/paths.sh), read only when it is that same loop's and its running a whole number.
+      n=''; [[ ! $k =~ ^[1-9][0-9]*$ ]] || n=$k
+      [ -n "$n" ] || [[ $u != /*/cards.jsonl.run ]] || n=$(jq -r --arg p "$p" --arg t "$t" 'select((.pid | tostring) == $p and .started == $t)
+        | .running | select(type == "number" and . >= 0 and . == floor)' "${u%/*}/loop.json" 2>/dev/null) || n=''
+      if [[ ! $n =~ ^[0-9]+$ ]]; then out+=", $r (a loop that no record of the host file names: its cards are not known)"
+      elif [ "$n" != 0 ]; then out+=", $r ($n card$([ "$n" = 1 ] || echo s) running, of a loop that no record of the host file names)"; fi
+    elif [ -n "$u" ] && [[ $runs != *$'\n'"$u"$'\n'* ]] && [ -e "$u" ] && ! ( flock -n 5 ) 5>>"$u" 2>/dev/null; then
+      out+=", $r (cards of a loop that ended, of no record of the host file)"
+    fi
+  done
   [ -z "$out" ] || echo "${out#, }"
 }
 # The machine's service started again: systemd's unit on Linux, launchd's agent on macOS (install-service).
