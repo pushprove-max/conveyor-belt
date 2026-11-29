@@ -479,7 +479,8 @@ own setting. `conveyor.sh control rules split=shadow` sets Shadow, `split=off` s
 
 Conveyor checks an issue one time, when it picks the issue and before the card builds it. It checks the issue again
 only after you edit its title or body, and when two or more cards of the issue have blocked. It does not check follow-ups, the
-slices of a split issue, or fix cards that have no issue.
+slices of a split issue, or fix cards that have no issue. It also does not check an issue when the card will land the kept patch that
+waited for your yes, though the `Visible change approved:` line changed the body.
 
 The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.

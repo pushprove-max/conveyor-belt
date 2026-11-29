@@ -98,6 +98,39 @@ t_splitforcedland() {
   [ "$RC" = 0 ] && [ "$(judged)" = 0 ] || fail "the third card of #7 asked the judge though review-land gave it back (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
 }
 
+# #7 over the limits (split.doneWhen 3) after its two cards stopped for the owner's yes on the issue as card c1-7
+# checked it, each with a kept patch and its body; then the body changed by <jq> (an approval line, say).
+yesover7() { # <jq on the issue>
+  local yes
+  forcedissue "$SPLIT2"
+  fx_in 'printf %s "$YES"'; yes=$(cat "$T/$CASE/run.out")
+  blocked7 c1-7 "${yes}a button" 1; blocked7 c2-7 "${yes}a button" 1; retried7
+  jq -c '.[0] | {body}' "$STUB/issues.json" > "$ST/kept/c2-7/c2-7.body"
+  jq -c "map($1)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; tune '.split.doneWhen = 3'
+}
+# Bug caught: the owner's approval line changed the hash of an issue over the limits, so the card that was to land the
+# approved kept patch asked the judge and filed slices in its place. It goes on (0), with no judge call and no split line.
+t_splitforcedyesover() {
+  yesover7 '.body += "\n\nVisible change approved: example 2026-11-02 (yes)\n"'
+  fx_in 'splitcheck c3-7 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 0 ] && [ -z "$(st 'select(.step == "split" and .card == "c3-7") | .card')" ] && [ ! -s "$STUB/filed" ] \
+    || fail "the card that lands #7's approved kept patch asked the judge or split it (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
+}
+# Bug caught: an issue whose section of what customers or staff will see changed since the yes stop (its card builds
+# from nothing, keptway() build) was let past the split check too. It asks the judge.
+t_splitforcedyesask() {
+  yesover7 '.body += "\n\n## What customers or staff will see\nA new Pay button.\n"'
+  fx_in 'splitcheck c3-7 7'
+  [ "$(judged)" = 1 ] || fail "#7 with a new visible section did not go to the judge (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
+}
+# Bug caught: an issue that gained a Done-when item with no approval line since the yes stop (keptway() review: the
+# patch is built on and reviewed, not landed) was let past the split check too. It asks the judge.
+t_splitforcedyesedit() {
+  yesover7 '.body += "\n- fourth"'
+  fx_in 'splitcheck c3-7 7'
+  [ "$(judged)" = 1 ] || fail "#7 with a new Done-when item and no approval did not go to the judge (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug caught: a forced check made for one blocked card whose blocked line is there twice (a card that was ending when
 # `retry` took its lines writes a second one, issues.sh retry): the count is of distinct cards. The second card of #7
 # asks no judge: its text has a split line, in retried.jsonl where `retry` puts it, and one card is under SPLIT_TRIES.
