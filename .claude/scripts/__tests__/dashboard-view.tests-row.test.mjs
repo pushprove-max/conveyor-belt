@@ -57,23 +57,35 @@ test('Tests row: Overview opens first with the diagnosis, the next step as the p
   act(pane(w, 'overview'), 'timeline-all').click();
   assert.equal(pane(w, 'timeline').hidden, false);
   assert.equal(w.document.activeElement, act(opened(w, MERGE), 'tab-timeline'));
+  // Bug it catches: the page head, which stays at the top of the window, covered the opened row's text as the page
+  // scrolled; a pane is at most the window under the head, and scrolls inside. Drawn through jsdom's cascade with
+  // app.css's one-line .tests-pane rules (the whole file costs jsdom far more to match). jsdom drops a value that
+  // holds var(), so each var() is filled in: --head-h as app-feed.js sets it from the head's height, the others from :root.
+  const root = w.document.documentElement;
+  root.style.setProperty('--head-h', '100px');
+  const value = (name, fallback) => root.style.getPropertyValue(name) || (new RegExp(`^ {2}.*${name}: ([^;]+);`, 'm').exec(css) || [])[1] || fallback;
+  const rules = css.split('\n').filter((l) => /^\.tests-pane\b.*\{.*\}$/.test(l)).join('\n');
+  assert.ok(rules, 'app.css has one-line rules for .tests-pane');
+  const sheet = w.document.createElement('style');
+  sheet.textContent = rules.replace(/var\((--[\w-]+)(?:, ([^)]+))?\)/g, (_, name, fallback) => value(name, fallback));
+  w.document.head.append(sheet);
+  const drawn = w.getComputedStyle(pane(w, 'timeline'));
+  assert.equal(drawn.maxHeight, `${w.innerHeight - 100 - 2 * 12}px`, `the window under a 100px head, less the gaps: ${sheet.textContent}`);
+  assert.equal(drawn.overflowY, 'auto', 'a pane scrolls inside');
 });
 
+// One row, judged keep, for four bugs (one render, as each costs the run a page boot).
 // Bug it catches: the next step did not follow from the file's state and its judge's verdict. Judged, the slow file's
 // next step is Run; no step raises a budget, which no test file has (#349).
-test('Tests row: a keep verdict on a slow file suggests Run, and no step raises a budget', () => {
-  const w = show(landed([judged('keep', REPORT)]));
+test('Tests row: a keep verdict on a slow file suggests Run and folds its report; a new snapshot keeps the place read; the arrows and the Timeline\'s filters', () => {
+  const d = landed([judged('keep', REPORT)]);
+  const w = show(d);
   const diag = open(w, MERGE).querySelector('.tests-diag');
   assert.deepEqual(words(diag.querySelectorAll('.btn-primary')), ['Run']);
   assert.equal(act(diag, 'raise-budget'), null);
   assert.doesNotMatch(diag.textContent, /budget/i);
-});
-
-// Bug it catches: the judge's text, about 60 lines, was shown whole and open and pushed the rest off the screen; it
-// said its verdict three times.
-test('Tests row: the judge\'s report is folded under its one-line verdict, and the Judge tab says its verdict once', () => {
-  const w = show(snap({ acts: [judged('keep', REPORT)] }));
-  open(w, MERGE);
+  // Bug it catches: the judge's text, about 60 lines, was shown whole and open and pushed the rest off the screen; it
+  // said its verdict three times.
   assert.equal(pane(w, 'overview').querySelector('.tests-md'), null, 'no report on Overview');
   const line = pane(w, 'overview').querySelector('.tests-diag-verdict');
   assert.equal(line.querySelector('.chip').textContent, 'keep');
@@ -85,6 +97,28 @@ test('Tests row: the judge\'s report is folded under its one-line verdict, and t
   assert.equal(pane(w, 'overview').hidden, true);
   assert.ok(judge.querySelector('.tests-md').textContent.includes('no other test file checks'));
   assert.equal((judge.textContent.match(/keep/gi) || []).length, 1, `the verdict once: ${judge.textContent}`);
+  // Bug it catches: each snapshot built the panes new, so a reader part way down the Judge report was put back at its top.
+  judge.scrollTop = 300;
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).cpu += 1;
+  next(w, d);
+  assert.notEqual(pane(w, 'judge'), judge, 'the pane is built new');
+  assert.equal(pane(w, 'judge').hidden, false);
+  assert.equal(pane(w, 'judge').scrollTop, 300);
+  // Bug it catches: the Timeline's filter chips did not show one kind of event alone; the left and right arrows did
+  // not move between the tabs (the left arrow from the first tab goes round to the last).
+  const key = (k, name) => act(opened(w, MERGE), `tab-${k}`).dispatchEvent(new w.KeyboardEvent('keydown', { key: name, bubbles: true }));
+  key('overview', 'ArrowLeft');
+  assert.equal(pane(w, 'mutation').hidden, false);
+  key('mutation', 'ArrowRight');
+  key('overview', 'ArrowRight');
+  assert.deepEqual(Array.from(opened(w, MERGE).querySelectorAll('.tests-pane'), (p) => p.hidden), [true, false, true, true]);
+  const tl = pane(w, 'timeline');
+  assert.deepEqual(words(tl.querySelectorAll('[data-filter]')), ['All 5', 'Runs 3', 'Optimize 1', 'Test edits 0', 'Judge 1']);
+  assert.deepEqual(Array.from(tl.querySelectorAll('.tests-tl-item'), (li) => li.dataset.kind), ['judge', 'runs', 'runs', 'optimize', 'runs']);
+  act(tl, 'tl-judge').click();
+  const only = Array.from(pane(w, 'timeline').querySelectorAll('.tests-tl-item'));
+  assert.deepEqual(only.map((li) => li.dataset.kind), ['judge']);
+  assert.equal(only[0].querySelector('.chip').textContent, 'keep');
 });
 
 // Bug it catches (#219): after a judge with a verdict and a newer one that failed, Overview said the first one's verdict
@@ -102,25 +136,18 @@ test('Tests row: Full report opens the judge behind Overview\'s verdict when a n
   assert.equal(judge.querySelector('.tests-judge-newer').textContent, 'A newer judge ended with no verdict (Failed). It shows on Timeline.');
 });
 
-// Bug it catches: each snapshot built the panes new, so a reader part way down the Judge report was put back at its top.
-test('Tests row: a new snapshot keeps the place read in the opened tab\'s pane', () => {
-  const d = snap({ acts: [judged('keep', REPORT)] });
-  const w = show(d);
-  open(w, MERGE);
-  act(opened(w, MERGE), 'tab-judge').click();
-  const was = pane(w, 'judge');
-  was.scrollTop = 300;
-  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).cpu += 1;
-  next(w, d);
-  assert.notEqual(pane(w, 'judge'), was, 'the pane is built new');
-  assert.equal(pane(w, 'judge').hidden, false);
-  assert.equal(pane(w, 'judge').scrollTop, 300);
-});
-
 // Bug it catches (owner, 2026-11-16): Optimize with this verdict opened a preview off the screen, with
-// the cursor in its title, and the preview did not show the verdict.
-test('Tests row: Optimize with this verdict scrolls to the preview, puts the cursor in its body, and shows the verdict', () => {
-  const w = show(snap({ acts: [judged('delete', REPORT.replace('keep', 'delete'))] }));
+// the cursor in its title, and the preview did not show the verdict. Bug caught too (owner, 2026-11-16): a
+// whole-suite run was "card null" in the preview's Last runs; and (#1036) a survey's saved time was "a card".
+test('Tests row: Optimize with this verdict scrolls to the preview, puts the cursor in its body, and shows the verdict; its Last runs say "whole suite, passed" or "whole suite, failed", a card run its issue, and a survey time the survey', () => {
+  const d = snap({ acts: [judged('delete', REPORT.replace('keep', 'delete'))] });
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).runs = [
+    { cpu: 12, sec: 30, card: null, time: iso(T0 - 3600000), whole: true, result: 'ok' },
+    { cpu: 11, sec: 28, card: null, time: iso(T0 - 7200000), whole: true, result: 'fail' },
+    { cpu: 10, sec: 20, card: 'c3-509', issue: 509, url: `${P}/509`, time: iso(T0 - 10800000), whole: false },
+    // #1036: a time the test-speed survey saved has no card and is no whole-suite run; it was said "a card".
+    { cpu: 9, sec: 18, card: null, time: iso(T0 - 14400000), whole: false, survey: true }];
+  const w = show(d);
   const scrolled = [];
   w.HTMLElement.prototype.scrollIntoView = function (o) { scrolled.push([this.className, JSON.stringify(o)]); };
   open(w, MERGE);
@@ -131,43 +158,8 @@ test('Tests row: Optimize with this verdict scrolls to the preview, puts the cur
   assert.deepEqual([body.selectionStart, body.selectionEnd], [0, 0]);
   assert.deepEqual(scrolled, [['tests-preview', '{"block":"start"}']]);
   assert.equal(opened(w, MERGE).querySelector('.tests-preview-verdict .chip').textContent, 'delete');
-});
-
-// Bug it catches (owner, 2026-11-16): a whole-suite run was "card null" in the preview's Last runs; and (#1036) a
-// survey's saved time was "a card".
-test('Tests row: the preview\'s Last runs say "whole suite, passed" or "whole suite, failed", a card run its issue, and a survey time the survey', () => {
-  const d = snap();
-  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).runs = [
-    { cpu: 12, sec: 30, card: null, time: iso(T0 - 3600000), whole: true, result: 'ok' },
-    { cpu: 11, sec: 28, card: null, time: iso(T0 - 7200000), whole: true, result: 'fail' },
-    { cpu: 10, sec: 20, card: 'c3-509', issue: 509, url: `${P}/509`, time: iso(T0 - 10800000), whole: false },
-    // #1036: a time the test-speed survey saved has no card and is no whole-suite run; it was said "a card".
-    { cpu: 9, sec: 18, card: null, time: iso(T0 - 14400000), whole: false, survey: true }];
-  const w = show(d);
-  act(open(w, MERGE), 'optimize').click();
-  const body = act(opened(w, MERGE), 'issue-body').value;
-  assert.ok(body.includes('- Last runs, newest first: 12.0 CPU s (whole suite, passed), 11.0 CPU s (whole suite, failed), 10.0 CPU s (card #509), 9.0 CPU s (test-speed survey)'), body);
-  assert.doesNotMatch(body, /card null|c3-509/);
-});
-
-// Bug it catches: the Timeline's filter chips did not show one kind of event alone; the left and right arrows did
-// not move between the tabs (the left arrow from the first tab goes round to the last).
-test('Tests row: the arrows move between the tabs; the Timeline lists every event newest first, and a filter chip shows one kind alone', () => {
-  const w = show(landed([judged('keep', REPORT)]));
-  open(w, MERGE);
-  const key = (k, name) => act(opened(w, MERGE), `tab-${k}`).dispatchEvent(new w.KeyboardEvent('keydown', { key: name, bubbles: true }));
-  key('overview', 'ArrowLeft');
-  assert.equal(pane(w, 'mutation').hidden, false);
-  key('mutation', 'ArrowRight');
-  key('overview', 'ArrowRight');
-  assert.deepEqual(Array.from(opened(w, MERGE).querySelectorAll('.tests-pane'), (p) => p.hidden), [true, false, true, true]);
-  const tl = pane(w, 'timeline');
-  assert.deepEqual(words(tl.querySelectorAll('[data-filter]')), ['All 5', 'Runs 3', 'Optimize 1', 'Test edits 0', 'Judge 1']);
-  assert.deepEqual(Array.from(tl.querySelectorAll('.tests-tl-item'), (li) => li.dataset.kind), ['judge', 'runs', 'runs', 'optimize', 'runs']);
-  act(tl, 'tl-judge').click();
-  const only = Array.from(pane(w, 'timeline').querySelectorAll('.tests-tl-item'));
-  assert.deepEqual(only.map((li) => li.dataset.kind), ['judge']);
-  assert.equal(only[0].querySelector('.chip').textContent, 'keep');
+  assert.ok(body.value.includes('- Last runs, newest first: 12.0 CPU s (whole suite, passed), 11.0 CPU s (whole suite, failed), 10.0 CPU s (card #509), 9.0 CPU s (test-speed survey)'), body.value);
+  assert.doesNotMatch(body.value, /card null|c3-509/);
 });
 
 // Bugs it catches (#217, #251): the snapshot's runs and edits hold a file's newest five alone, so a sixth run or test
@@ -239,13 +231,4 @@ test('Tests row: a failed read of the older runs is said on the Timeline', async
   act(opened(w, MERGE), 'tab-overview').click();
   act(opened(w, MERGE), 'tab-timeline').click();
   assert.equal(w.olderAsks.length, 2, 'opening the Timeline again tries the read again');
-});
-
-// jsdom lays nothing out, so this reads the rule. Bug it catches: the page head, which stays at the top of the
-// window, covered the opened row's text as the page scrolled; a pane is at most the window under the head, and scrolls inside.
-test('Tests row: a tab\'s pane is never taller than the window under the page head, and scrolls inside', () => {
-  const rule = /(?:^|\})\s*\.tests-pane\s*\{([^}]*)\}/.exec(css.replace(/\/\*[\s\S]*?\*\//g, ''));
-  assert.ok(rule, 'a rule of its own for .tests-pane');
-  assert.match(rule[1], /max-height:\s*calc\(100vh - var\(--head-h, 64px\)/);
-  assert.match(rule[1], /overflow-y:\s*auto/);
 });
