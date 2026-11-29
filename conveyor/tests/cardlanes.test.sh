@@ -351,8 +351,10 @@ t_lanesunserved() {
   [ "$(jq -c '.queue.unserved' "$snap")" = "$want" ] || fail "10 lanes of issue and followup, laneLend off: queue.unserved $(jq -c '.queue.unserved' "$snap"), not $want"
   mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "the host file could not be written"
   out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1)
-  grep -qxF 'no lane takes test cards: 2 queued (Rules, Lanes)' <<<"$out" && ! grep -qF 'no lane takes followup' <<<"$out" \
-    || fail "foreman status (watch-conveyor.sh --status on a snapshot with queue.unserved $want) does not print the test kind's line alone: $out"
+  # Once: the queue's line, with no second "needs you:" copy of it from the wake's list of Needs you kinds.
+  grep -qxF 'no lane takes test cards: 2 queued (Rules, Lanes)' <<<"$out" && [ "$(grep -cF 'no lane takes test cards' <<<"$out")" = 1 ] \
+    && ! grep -qF 'no lane takes followup' <<<"$out" \
+    || fail "foreman status (watch-conveyor.sh --status on a snapshot with queue.unserved $want) does not print the test kind's line once and alone: $out"
 }
 # Bug it catches: lanesunserved() named a kind an open lane takes, or the lanes past the record's list (open, at the
 # default cap), or a record that does not read named nothing and said nothing.

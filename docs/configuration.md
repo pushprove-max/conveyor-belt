@@ -1113,6 +1113,11 @@ comes. With `conveyor.sh control lanes lend on` (Lends itself to any card, on th
 next card of any kind. Then a test fix can wait until that card ends. `conveyor.sh control lanes lend off` sets the
 default again.
 
+While lanes do not lend themselves, no lane starts a queued card of a kind that no lane takes. Such a card starts on
+no lane only when a card on the belt waits for it, or when it fixes a red main and all the cards at once are on the
+belt. Each such kind shows in Needs you on the Board, with the number of its cards in the queue and a link to Lanes on
+the Rules tab. Give a lane that kind, or let lanes lend themselves, and the item goes.
+
 A card keeps its lane until it ends. A change of the lanes applies to the next card that a lane starts. A card that
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
 on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs

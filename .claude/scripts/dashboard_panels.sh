@@ -364,6 +364,8 @@ PANELS_JQ='
   | ($R // [] | map(. as $r | .snap.needsYou.testRules | objects | tag($r) | {repo, time, matched, cap})) as $testRules
   # The models the loop of a record runs or offers with no price (needsYou.prices), which Model prices lists.
   | ($R // [] | map(. as $r | .snap.needsYou.prices | objects | select(.models | arrays | length > 0) | tag($r) | {repo, models})) as $prices
+  # Each kind of the queued cards of a record that no lane takes (queue.unserved, lib/snapshot.sh), with its count.
+  | ($R // [] | map(. as $r | .snap.queue.unserved | arrays | .[] | objects | select((.kind | strings) and (.count | numbers) > 0) | tag($r) | {repo, kind, count})) as $unserved
   # The card that lands the Fast lane of a record (conveyor.sh land-branch), one of the cards of that record: a branch named as a card id of the record
   # (c<time>-<project>-<issue>) is a card of that issue, and any other branch, a number in its name or not, is a card of issue 0 titled with the first commit of the branch. The landed list
   # holds only the cards of today, so a card that landed on an earlier day is found in the branches of the snapshot (the
@@ -390,7 +392,7 @@ PANELS_JQ='
   [$belt[] | select(pushFailed) | . as $c | {repo, card, issue, name: (.name // null), title, url,
        fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
-      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices,
+      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.

@@ -589,10 +589,14 @@ answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.before = [{issue: 40, title:
 run
 q '.panels.machine.data.projects[1].needs | map([.repo, .card, .issue, .title, .url]) == [["widgetshop", null, 40, "New price list", "'"$CU"'/40"]]' "a project's Needs you has its issues waiting for the yes before their build"
 # Bug: a follow-up filed held because it changes a pipeline file was in no list the owner reads: held, and never seen.
-answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.pipeline = [{issue: 41, title: "[P1] conveyor/conveyor.sh:9 a slow gate", cost: "not assessed", parent: 30, since: "2026-11-12T08:00:00Z"}]' <<<"$C")" "$C_URL" 0
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.pipeline = [{issue: 41, title: "[P1] conveyor/conveyor.sh:9 a slow gate", cost: "not assessed", parent: 30, since: "2026-11-12T08:00:00Z"}]
+  | .queue.unserved = [{kind: "test", count: 2, cards: [6, "c0-6"]}, {kind: "red", count: 0, cards: []}]' <<<"$C")" "$C_URL" 0
 run
 q '.panels.needs.data.cards.pipeline | map([.repo, .issue, .cost, .parent, .url]) == [["widgetshop", 41, "not assessed", 30, "'"$CU"'/41"]]' "a held pipeline follow-up is in Needs you with its repo, its cost line, its parent and its link"
 q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 41]]' "a project's Needs you counts its held pipeline follow-ups"
+# Bug (#1890): a queued kind no lane takes (the snapshot's queue.unserved) was in no list the owner reads. Needs you
+# is sent each kind with a card queued, with its project and count; a kind whose cards all left (count 0) is not.
+q '.panels.needs.data.unserved == [{repo: "widgetshop", kind: "test", count: 2}]' "Needs you is sent the queued kinds no lane takes (queue.unserved [test 2, red 0])"
 # Bug (#617): the page and the Foreman watcher kept two lists of the kinds of Needs you. The page is sent the one list
 # (dashboard_needs.json) and each kind's entries, read from the snapshot field the list names.
 q '.panels.needs.data | .kinds == '"$(jq -c . "$SOURCE/.claude/scripts/dashboard_needs.json")"' and (.entries.pipeline | map([.repo, .issue, .title, .url]))

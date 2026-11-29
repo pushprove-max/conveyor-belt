@@ -728,6 +728,9 @@
     // of its own.
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row'), (x) => [x.dataset.rule, x]));
     const rowsOf = (keys) => keys.filter((x) => byRule.has(x)).map((x) => byRule.get(x));
+    // The address's rule (?rule=, as Needs you's View in Lanes gives it), read once: the group that holds its row is picked.
+    const want = S.ctx.param('rule'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : null;
+    if (want !== null) { S.ctx.params({ rule: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; } }
     const sets = h('div', 'rules-sets');
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');

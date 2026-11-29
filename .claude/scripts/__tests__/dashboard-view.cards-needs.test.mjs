@@ -142,6 +142,48 @@ test('Needs you: the models with no price show as one line that counts them and 
   assert.equal(new URL(w.location.href).searchParams.get('repo'), 'widgetshop');
 });
 
+// Bug (#1890): with laneLend off and no lane that takes a kind, the cards of that kind waited in the queue and the
+// Board said nothing. The snapshot's queue.unserved names each such kind; Needs you draws one item a kind, with a
+// No lane chip, the kind and the count, and a link that opens the Rules tab on the group that holds Lanes (Rules
+// opens on another group, so without the link's ?rule= the owner lands where Lanes is hidden).
+test('Needs you: a queued kind no lane takes shows as one No lane item that opens Lanes on the Rules tab', async () => {
+  const w = boot();
+  const data = full();
+  data.panels.needs.data.unserved = [{ repo: 'sample', kind: 'test', count: 2 }];
+  deliver(w, data);
+  const group = panel(w, 'needs').querySelector('[data-group="unserved"]');
+  assert.equal(group.hidden, false, `queue.unserved ${JSON.stringify(data.panels.needs.data.unserved)}: the group shows`);
+  assert.equal(group.querySelector('.group-title').textContent, 'Kinds no lane takes');
+  assert.equal(group.querySelectorAll('li').length, 1, 'one item for the one kind');
+  const row = group.querySelector('li[data-key="unserved:sample:test:2"]');
+  assert.equal(row.querySelector('.row-main .title').textContent, 'No lane takes test cards: 2 queued.');
+  assert.equal(row.querySelector('.row-main .chip').textContent, 'No lane');
+  const a = row.querySelector('a[data-act="lanes-see"]');
+  assert.match(a.getAttribute('href'), /\?tab=rules&project=sample&repo=sample&rule=lanes#panel-rules$/);
+  a.click();
+  await settle();
+  assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
+  assert.equal(w.document.activeElement, panel(w, 'rules'), 'on the Rules panel');
+  const lanes = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
+  assert.equal(lanes.closest('.rules-set').hidden, false, 'the group that holds Lanes is the one shown');
+  assert.equal(lanes.hidden, false, 'with the Lanes row in it');
+  assert.equal(new URL(w.location.href).searchParams.get('rule'), null, 'the rule is read once, so a later pick of a group stays');
+  // Bug: a second View in Lanes, after the owner picked Models and a refresh changed only the Rules part's readAt, kept
+  // Models open: the Rules tab drew nothing for that refresh's same content, so ?rule= was not read.
+  panel(w, 'rules').querySelector('[data-act="rules-set-models"]').click();
+  data.panels.rules.data.readAt = '2026-11-09T17:05:00Z';
+  next(w, data);
+  tabBtn(w, 'overview').click();
+  panel(w, 'needs').querySelector('[data-group="unserved"] a[data-act="lanes-see"]').click();
+  await settle();
+  const again = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
+  assert.equal(again.closest('.rules-set').hidden, false, 'Models picked, then a refresh of readAt alone: View in Lanes again shows the group that holds Lanes');
+  tabBtn(w, 'overview').click();
+  data.panels.needs.data.unserved = [];
+  next(w, data);
+  assert.equal(panel(w, 'needs').querySelector('[data-group="unserved"]').hidden, true, 'with no kind left, the group goes');
+});
+
 // An issue whose section "What customers or staff will see" names a change waits for the owner's yes before it is
 // built. Bug: it was built first, and only then did it stop for their yes, so a no wasted the build and the reviews.
 test('Needs you: an issue waiting for the yes before its build shows its section and the three actions', async () => {

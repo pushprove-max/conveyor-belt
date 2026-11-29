@@ -698,8 +698,8 @@
   // Every panel of the tab is drawn from the same part: the first of them to get a snapshot takes it and draws them
   // all; the others, given the same snapshot for the same project, draw only themselves.
   const render = (id) => (el, d, ctx) => {
-    // This panel shows S.d already, with the filters the address holds now (Back or Forward can bring others).
-    const drawn = S.at.has(id) && S.at.get(id).el === el && !!el.querySelector('.rules') && S.shown.get(id) === filtersOf(ctx);
+    // This panel shows S.d already, with the filters the address holds now (Back or Forward can bring others), and no ?rule= to read.
+    const drawn = S.at.has(id) && S.at.get(id).el === el && !!el.querySelector('.rules') && S.shown.get(id) === filtersOf(ctx) && !ctx.param('rule');
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
