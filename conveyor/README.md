@@ -1634,7 +1634,7 @@ Then the check depends on what the change does:
 
 - The change keeps the file and adds no test file: the check is the speed-up check above, with main's cost of the file
   in the same step (for stabilise, and for a merge that removes no test file, the file may cost up to 1.10 times its
-  cost on main's code, or as much as its recent runs when that run gives no CPU seconds; for a merge that removes test
+  cost on main's code, or as much as its recent runs when that run fails or gives no CPU seconds; for a merge that removes test
   files, the limit is the one given for merge above).
 - The change adds test files (a split): the new files run alone, with the change, on a test slot, and so does the rest
   of the old file when the change keeps it. When the command also runs other test files, a failure of one of them is
@@ -1658,9 +1658,11 @@ removes the file and changes another test file is a merge into that file; one th
 delete.
 
 The build of a speed-up or Optimize card is told the target. Before the build, the file runs alone on main's code to
-count its cases. The brief gives the CPU seconds that the check holds the file to (the median of its recent runs, or
-its median on record), its count of cases and their average CPU seconds. It also says how the check above takes a
-split, and what the issue's verdict asks.
+count its cases. The brief gives the CPU seconds of the file's recent runs (their median, or its median on record),
+its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
+each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists
+above give for its verdict. That limit comes from runs on main's code in the same step. The check uses the figure in
+the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks.
 
 The loop retries a blocked card by itself when the check above has changed since the card was blocked. When the loop
 starts, it looks at each issue whose last card is blocked by an older version of this check. It retries the card one
