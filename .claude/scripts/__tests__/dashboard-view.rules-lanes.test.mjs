@@ -72,18 +72,18 @@ test('Rules lanes: the lanes in order with their numbers, and a kind picked then
 });
 
 // Bugs this guards: the order of a lane's kinds could not be changed, × took off another kind, and a drag from the
-// tray or from a lane put the kind in the wrong place.
+// tray or from a lane put the kind in the wrong place; and each of them erased Card 4, saved past the 3 cards at once.
 test('Rules lanes: up, down, × and drops change a lane\'s kinds and their order', async () => {
-  const w = shownWith(3, [[], ['test', 'red'], []]);
+  const w = shownWith(3, [[], ['test', 'red'], [], ['issue']]);
   const tok = (k) => row(w).querySelector(`.lanes-lane:nth-child(2) .lanes-tok[data-kind="${k}"]`);
   assert.equal(act(row(w), 'lane-2-test-up').disabled, true, 'the first kind has no up');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-down').click()), lanesSent([[], ['red', 'test'], []]), 'down moves the kind after the next');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-red-up').click()), lanesSent([[], ['red', 'test'], []]), 'up moves the kind before the one above');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-off').click()), lanesSent([[], ['red'], []]), '× takes only that kind off');
-  assert.deepEqual(await sent(w, () => drop(w, lane(w, 2), 'heal')), lanesSent([[], ['test', 'red', 'heal'], []]), 'a kind dropped on a lane from the tray goes last');
-  assert.deepEqual(await sent(w, () => drop(w, tok('red'), 'release')), lanesSent([[], ['test', 'release', 'red'], []]), 'a kind dropped on a token goes before it');
-  assert.deepEqual(await sent(w, () => drop(w, tok('test'), '1:red')), lanesSent([[], ['red', 'test'], []]), 'a token dragged above another in its lane goes before it');
-  assert.deepEqual(await sent(w, () => drop(w, lane(w, 3), '1:test')), lanesSent([[], ['red'], ['test']]), 'a token dragged to another lane leaves its own');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-down').click()), lanesSent([[], ['red', 'test'], [], ['issue']]), 'down moves the kind after the next');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-red-up').click()), lanesSent([[], ['red', 'test'], [], ['issue']]), 'up moves the kind before the one above');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-off').click()), lanesSent([[], ['red'], [], ['issue']]), '× takes only that kind off');
+  assert.deepEqual(await sent(w, () => drop(w, lane(w, 2), 'heal')), lanesSent([[], ['test', 'red', 'heal'], [], ['issue']]), 'a kind dropped on a lane from the tray goes last');
+  assert.deepEqual(await sent(w, () => drop(w, tok('red'), 'release')), lanesSent([[], ['test', 'release', 'red'], [], ['issue']]), 'a kind dropped on a token goes before it');
+  assert.deepEqual(await sent(w, () => drop(w, tok('test'), '1:red')), lanesSent([[], ['red', 'test'], [], ['issue']]), 'a token dragged above another in its lane goes before it');
+  assert.deepEqual(await sent(w, () => drop(w, lane(w, 3), '1:test')), lanesSent([[], ['red'], ['test'], ['issue']]), 'a token dragged to another lane leaves its own');
   // jsdom gives a key on a button no click, so the button's own action sends nothing here: only the lane's could.
   act(row(w), 'lanes-kind-release').click();
   assert.deepEqual(await sent(w, () => key(w, act(row(w), 'lane-2-test-down'), 'Enter')), [], 'Enter on a token\'s down button, Release fixes picked, gives the lane no Release fixes');
@@ -118,6 +118,20 @@ test('Rules lanes: at 9 cards at once, 9 lanes, Card 9 with its kinds, and a cha
   assert.deepEqual(shown(w)[8], ['1 Test fixes'], 'Card 9 shows its kind');
   act(row(w), 'lanes-kind-issue').click();
   assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], ...nine.slice(1)]), 'the change keeps Card 9');
+});
+
+// Bug this guards: at 2 cards at once with lanes saved past them (`control lanes` keeps them, and raising Cards at once
+// brings them back), a change sent only the 2 lanes shown, and its Undo the same 2: Card 3's Test fixes were erased.
+// The lanes past those shown are sent as the record holds them, with only known kinds, each once, and no open lanes
+// after the last with kinds.
+test('Rules lanes: at 2 cards at once, a change and its Undo keep the lanes saved past them', async () => {
+  const w = shownWith(2, [[], [], ['test', 'nope', 'test'], ['red'], []]);
+  assert.equal(row(w).querySelectorAll('.lanes-lane').length, 2, 'a lane for each card at once');
+  act(row(w), 'lanes-kind-issue').click();
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test'], ['red']]), 'GitHub issues on Card 1 keeps Card 3 and Card 4');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), lanesSent([[], [], ['test'], ['red']]),
+    'Undo puts back the lanes as they were, Card 3 and Card 4 with them');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], [], ['test'], ['red']]), 'All open opens the 2 lanes shown alone');
 });
 
 // Bugs this guards: the preview said a card starts on a lane that does not run its kind, or kept the queue's order

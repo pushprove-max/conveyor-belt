@@ -1215,7 +1215,9 @@ A card keeps its lane until it ends. A change of the lanes applies to the next c
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
 on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
-at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
+at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. A lane that
+`conveyor.sh control lanes` saves past the cards at once stays in the record, and comes back with its kinds when you
+raise the cards at once. A change on Lanes on the Rules tab, and its Undo, keep that lane too. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
 lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
 wide or less, the lanes stack, one lane to a row.

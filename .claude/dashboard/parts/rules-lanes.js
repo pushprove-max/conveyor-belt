@@ -88,8 +88,14 @@
     return el;
   }
   const dot = (k) => { const d = S.ctx.h('span', `lanes-dot lk-${k}`); d.setAttribute('aria-hidden', 'true'); return d; };
-  // A lanes change, sent at once; Undo sends the lanes shown before it.
-  const sendLanes = (next, was) => send('lanes', [JSON.stringify(next)], null, ['lanes', [JSON.stringify(was)]]);
+  // A lanes change, sent at once; Undo sends the lanes shown before it. Both keep the record's lanes past those shown
+  // (tail: the lanes past Cards at once, which come back when it is raised; `control lanes` keeps them).
+  const sendLanes = (next, was, tail) => send('lanes', [JSON.stringify(next.concat(tail))], null, ['lanes', [JSON.stringify(was.concat(tail))]]);
+  // The record's lanes past the n shown (up to SHOWN), each with its known kinds once; none past the last with kinds.
+  function lanesPast(c, n) {
+    const all = lanesOf(c, list(c && c.lanes).length), last = all.findLastIndex((l) => l.length > 0);
+    return all.slice(n, last + 1);
+  }
   // A kind given to lane i: before the kind at `before` of that lane, else last; taken off any place it had there.
   function placed(lanes, i, k, before) {
     const next = lanes.map((l) => l.slice()), l = next[i].filter((x) => x !== k), at = before == null ? -1 : l.indexOf(before);
@@ -98,41 +104,42 @@
     return next;
   }
   // A token in lane i, at place n: its number, its name, its up and down buttons and its ×. It takes a dragged kind
-  // before it; dragged, it moves to where it is dropped.
-  function laneToken(lanes, i, n) {
+  // before it; dragged, it moves to where it is dropped. tail: the lanes past those shown, sent with each change.
+  function laneToken(lanes, i, n, tail) {
     const h = S.ctx.h, l = lanes[i], k = l[n], t = h('span', `lanes-tok lk-${k}`);
     t.draggable = true; t.dataset.kind = k;
     t.append(h('span', 'lanes-rank', String(n + 1)), h('span', null, NAME[k]));
-    const move = (to) => { const next = lanes.map((x) => x.slice()); next[i].splice(n, 1); next[i].splice(to, 0, k); sendLanes(next, lanes); };
+    const move = (to) => { const next = lanes.map((x) => x.slice()); next[i].splice(n, 1); next[i].splice(to, 0, k); sendLanes(next, lanes, tail); };
     const up = button('↑', 'lanes-btn', `lane-${i + 1}-${k}-up`, `Move ${NAME[k]} up on Card ${i + 1}`, (e) => { e.stopPropagation(); move(n - 1); });
     const down = button('↓', 'lanes-btn', `lane-${i + 1}-${k}-down`, `Move ${NAME[k]} down on Card ${i + 1}`, (e) => { e.stopPropagation(); move(n + 1); });
     const x = button('×', 'lanes-btn', `lane-${i + 1}-${k}-off`, `Take ${NAME[k]} off Card ${i + 1}`, (e) => {
-      e.stopPropagation(); sendLanes(lanes.map((y, j) => (j === i ? y.filter((z) => z !== k) : y.slice())), lanes);
+      e.stopPropagation(); sendLanes(lanes.map((y, j) => (j === i ? y.filter((z) => z !== k) : y.slice())), lanes, tail);
     });
     up.disabled = n === 0; down.disabled = n === l.length - 1;
     t.append(up, down, x);
     t.addEventListener('dragstart', (e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `${i}:${k}`); });
     t.addEventListener('dragover', (e) => e.preventDefault());
-    t.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), k); });
+    t.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), k, tail); });
     return t;
   }
   // A drop on lane i (before the kind `before`, else last): a kind from the tray ("<kind>"), or one moved from a lane
-  // ("<lane>:<kind>"), which leaves the lane it was on.
-  function dropped(lanes, i, data, before) {
+  // ("<lane>:<kind>"), which leaves the lane it was on. tail: the lanes past those shown, sent with it.
+  function dropped(lanes, i, data, before, tail) {
     const m = /^(?:(\d+):)?([a-z]+)$/.exec(String(data || ''));
     if (!m || !IDS.includes(m[2]) || m[2] === before) return;
     const from = m[1] == null ? null : Number(m[1]), base = from === null || from === i ? lanes : lanes.map((l, j) => (j === from ? l.filter((x) => x !== m[2]) : l));
     S.laneHeld = null;
-    sendLanes(placed(base, i, m[2], before), lanes);
+    sendLanes(placed(base, i, m[2], before), lanes, tail);
   }
   // The lanes view, for capNow cards at once (2 or more), under Cards at once. The whole queue goes through the lanes,
   // as the pick reads it (a card past the QUEUED listed can take a lane first), the lanes the belt holds (busy) not free.
+  // A change keeps the record's lanes past capNow (tail), so raising Cards at once brings them back.
   function lanesView(c, capNow) {
-    const h = S.ctx.h, lanes = lanesOf(c, capNow), lend = c.laneLend === true, box = h('div', 'lanes');
+    const h = S.ctx.h, lanes = lanesOf(c, capNow), tail = lanesPast(c, lanes.length), lend = c.laneLend === true, box = h('div', 'lanes');
     const held = IDS.includes(S.laneHeld) ? S.laneHeld : null;
     const shape = SHAPES.find(([, , make]) => JSON.stringify(make(Math.min(capNow, SHOWN))) === JSON.stringify(lanes));
     box.append(h('span', 'board-from', 'Start from'), seg('Start from', ...SHAPES.map(([id, text, make]) => choice(text, `lanes-shape-${id}`, `Start from: ${text}`,
-      !!shape && shape[0] === id, () => sendLanes(make(Math.min(capNow, SHOWN)), lanes)))));
+      !!shape && shape[0] === id, () => sendLanes(make(Math.min(capNow, SHOWN)), lanes, tail)))));
     // The tray: tap a kind, then a lane (Enter on each; Escape drops it), or drag it onto a lane.
     const tray = h('div', 'lanes-tray');
     tray.setAttribute('aria-label', 'Kinds of card');
@@ -150,7 +157,7 @@
     lanes.forEach((l, i) => {
       const lane = h('div', 'lanes-lane'), top = h('div', 'lanes-top'), body = h('div', 'lanes-body'), now = h('div', 'lanes-now');
       top.append(h('span', 'lanes-name', `Card ${i + 1}`), h('span', 'rules-what', l.length ? plural(l.length, 'kind', 'kinds') : 'open'));
-      if (l.length) l.forEach((_, n) => body.append(laneToken(lanes, i, n)));
+      if (l.length) l.forEach((_, n) => body.append(laneToken(lanes, i, n, tail)));
       else body.append(h('div', 'lanes-open', 'Any kind: drop a kind here to narrow it'));
       const got = flow.find((f) => f.to === i);
       now.append(h('span', 'rules-what', 'would start now'));
@@ -159,13 +166,13 @@
       lane.dataset.act = `lane-${i + 1}`;
       lane.setAttribute('aria-label', held ? `Card ${i + 1}: give it ${NAME[held]}` : `Card ${i + 1}`);
       if (held) { lane.tabIndex = 0; lane.setAttribute('role', 'button'); lane.classList.add('lanes-target'); }
-      const give = () => { if (held) { S.laneHeld = null; sendLanes(placed(lanes, i, held, null), lanes); } };
+      const give = () => { if (held) { S.laneHeld = null; sendLanes(placed(lanes, i, held, null), lanes, tail); } };
       // A lane is kept at a refresh (parts/rules-place.js): its press and its drop are its last draw's (on).
       on(lane, 'click', give);
       // Only a key on the lane itself: Enter on a token's button in it is that button's.
       on(lane, 'keydown', (e) => { if (e.target === e.currentTarget && held && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); give(); } });
       lane.addEventListener('dragover', (e) => e.preventDefault());
-      on(lane, 'drop', (e) => { e.preventDefault(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), null); });
+      on(lane, 'drop', (e) => { e.preventDefault(); dropped(lanes, i, e.dataTransfer.getData('text/plain'), null, tail); });
       grid.append(lane);
     });
     box.append(grid);

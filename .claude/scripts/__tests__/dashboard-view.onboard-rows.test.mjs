@@ -8,6 +8,7 @@ import { clone, boot, deliver, next, full, settle, act, rulesP, cases } from './
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
+const PRESETS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8'));
 const box = (w) => w.document.getElementById('onboard');
 const steps = (w) => Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
 const step = (w) => box(w).querySelector('[aria-current="step"]').textContent;
@@ -144,6 +145,29 @@ for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']],
       `Careful (cap 2), lanes ${JSON.stringify(lanes)}: GitHub issues on Card 1 sends ${JSON.stringify(want)}`);
   });
 }
+
+// Bug: at cap 2 with Card 3 at Test fixes (`control cap 2`, then `control lanes '[[],[],["test"]]'`), Setup on its
+// Factory default picked drew Lanes at the cap in force, and GitHub issues given to Card 1 sent
+// `lanes '[["issue"],[]]'`: raising Cards at once to 3 then no longer brought back Card 3's Test fixes.
+test('Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved past it', async () => {
+  const d = snap(null);
+  Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [[], [], ['test']] });
+  // Factory default as the plugin ships it (conveyor/lib/presets.json), so its own cap and rules are the ones picked.
+  const factory = PRESETS.presets.find((p) => p.id === 'factory-default');
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [factory] };
+  const w = boot({ tab: 'rules' });
+  deliver(w, d);
+  const pick = act(box(w), 'onboard-copy');
+  pick.value = 'preset:factory-default';
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(pick.value, 'preset:factory-default', 'Start from a preset or a project holds Factory default');
+  await toLimits(w);
+  act(box(w), 'lanes-kind-issue').click();
+  const posts = await sent(w, () => act(box(w), 'lane-1').click());
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', [JSON.stringify([['issue'], [], ['test']])]]],
+    `cap 2, lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 3 too: ${JSON.stringify(posts)}`);
+});
 
 // Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap).
 async function limits(cap, lanes) {
