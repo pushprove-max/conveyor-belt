@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: the snapshot's figures by running hour (metrics.rates) and its projection (metrics.projection).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The fixture, its snapshot taken at 12:30 UTC of today ($d), so the current hour is 12:00 and the 24 hours start at
+# 13:00 yesterday. Sessions on claude-sonnet-5-5 are $2 (1M input tokens), reviews on gpt-6.1-sol $1, the judge's 10M
+# Haiku tokens $1.
+#   c1: build 09:10 ($2), judge 09:19 ($1, 30 s), review 09:20 ($1), landed 09:30; weekly limit 10 to 12.
+#   c2: picked 02:30, its build ends 04:30 ($2 over 2 h: $0.5 at 02, $1 at 03, $0.5 at 04), on the belt; the loop
+#       is paused from 03:00 (its samples), and the hour still runs.
+#   c3: picked 06:00, its build of 06:20 has no price (no token split): hour 06 runs, with no dollars, leftOut 1.
+#   c4: picked 10:00, its build runs now: $2 so far (its live record), from 10:00 to 12:30.
+#   c6: picked 11:00, its live record's start is no time: it adds nothing, and the snapshot is still made.
+#   c10: picked 07:00, blocked 07:05 at its worktree: no step, no landing, so hour 07 stays idle with no block rate.
+#   c11: picked 08:00, its test skipped 08:10 (the rule Skip the Test step, 0 seconds): no test ran.
+#   c12: waits for room under the card cap from 07:30 (start line waitFor: cap, its live record); c13 waits for its
+#       seat's CLI from 08:00 (its live record's cli): neither runs a step.
+#   07:00, 08:00 and every hour before 02:00 in the 24 hours are idle. The 24 hours before have nothing.
+#   c5: landed 3 days ago at 10:30 ($2 build, $1 review): in the 7 days, not in the 24 hours; limit 20 to 25.
+#   c9: landed 9 days ago at 10:30 ($2 build): in the 7 days before. c19: its review ($1) NO-GO 9 days ago at 10:20,
+#       blocked at 10:40.
+# So h24 runs 8 hours (02, 03, 04, 06, 09, 10, 11, 12), 1 landed, $8; d7 runs 9 hours, 2 landed, $11; d7's prev runs
+# 1 hour, 1 landed, $3.
+ratesfx() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" --argjson b "$(issue 8 2026-01-01)" '[$a, $b]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  seatset model claude-sonnet-5-5; seatset reviewer gpt-6.1-sol
+  w=$(date -u -d "$d 3 days ago" +%F); p=$(date -u -d "$d 9 days ago" +%F)
+  B='{"tokens":{"claude":1000000,"codex":0},"usage":{"input":1000000,"write":0,"write1h":0,"read":0,"output":0},"model":"claude-sonnet-5-5"}'
+  V='{"tokens":{"claude":0,"codex":500000},"usage":{"input":500000,"read":0,"output":0},"counts":{"P0":0,"P1":0,"P2":0,"P3":0},"model":"gpt-6.1-sol"}'
+  J='{"of":"review","model":"claude-haiku-5-5","sec":30,"tokens":{"claude":10000000,"codex":0},"usage":{"input":10000000,"write":0,"write1h":0,"read":0,"output":0}}'
+  jq -cn --arg d "$d" --arg w "$w" --arg p "$p" --argjson B "$B" --argjson V "$V" --argjson J "$J" '
+    def at($day; $i; $hm; $s; $r; $x): {card: "c\($i)", issue: $i, step: $s, time: "\($day)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    def l($i; $hm; $s; $r; $x): at($d; $i; $hm; $s; $r; $x);
+    l(1; "09:00"; "picked"; "ok"; {title: "T1"}), l(1; "09:00"; "worktree"; "ok"; {limit: 10}), l(1; "09:10"; "build"; "ok"; $B),
+    l(1; "09:19"; "judge"; "ok"; $J), l(1; "09:20"; "review"; "GO"; $V), l(1; "09:30"; "landed"; "ok"; {sha: "s1", product: false, limit: 12}),
+    l(2; "02:30"; "picked"; "ok"; {title: "T2"}), l(2; "04:30"; "build"; "ok"; $B),
+    l(3; "06:00"; "picked"; "ok"; {title: "T3"}), l(3; "06:20"; "build"; "ok"; {tokens: {claude: 500000, codex: 0}}),
+    l(4; "10:00"; "picked"; "ok"; {title: "T4"}), l(4; "10:00"; "start"; "ok"; {of: "build"}),
+    l(6; "11:00"; "picked"; "ok"; {title: "T6"}), l(6; "11:00"; "start"; "ok"; {of: "build"}),
+    l(10; "07:00"; "picked"; "ok"; {title: "T10"}), l(10; "07:05"; "blocked"; "fail"; {reason: "the worktree could not be made"}),
+    l(11; "08:00"; "picked"; "ok"; {title: "T11"}),
+    l(11; "08:10"; "test"; "skipped"; {reason: "the rule Skip the Test step is on", sec: 0, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}}),
+    l(12; "07:30"; "picked"; "ok"; {title: "T12"}), l(12; "07:30"; "start"; "ok"; {of: "build", waitFor: "cap"}),
+    l(13; "08:00"; "picked"; "ok"; {title: "T13"}), l(13; "08:00"; "start"; "ok"; {of: "build"}),
+    at($w; 5; "10:00"; "picked"; "ok"; {title: "T5"}), at($w; 5; "10:00"; "worktree"; "ok"; {limit: 20}), at($w; 5; "10:10"; "build"; "ok"; $B),
+    at($w; 5; "10:20"; "review"; "GO"; $V), at($w; 5; "10:30"; "landed"; "ok"; {sha: "s5", product: false, limit: 25}),
+    at($p; 9; "10:00"; "picked"; "ok"; {title: "T9"}), at($p; 9; "10:20"; "build"; "ok"; $B), at($p; 9; "10:30"; "landed"; "ok"; {sha: "s9", product: false}),
+    at($p; 19; "10:00"; "picked"; "ok"; {title: "T19"}), at($p; 19; "10:20"; "review"; "NO-GO"; $V),
+    at($p; 19; "10:40"; "blocked"; "fail"; {reason: "the review found P1 findings"})' > "$S/cards.jsonl"
+  recok "$S/cards.jsonl" "the rates fixture"
+  mkdir -p "$T/$CASE/cards"
+  echo "{\"step\":\"build\",\"at\":\"${d}T10:00:00Z\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input\":1000000,\"write\":0,\"write1h\":0,\"read\":0,\"output\":0}}" > "$T/$CASE/cards/c4.live"
+  echo '{"step":"build","at":"not a time"}' > "$T/$CASE/cards/c6.live"
+  # The live records of two cards that only wait (caphold(), seatlive()): no step runs.
+  echo "{\"step\":\"build\",\"at\":\"${d}T07:30:00Z\",\"turns\":0,\"action\":\"waiting for room under the card cap\"}" > "$T/$CASE/cards/c12.live"
+  echo "{\"step\":\"build\",\"at\":\"${d}T08:00:00Z\",\"turns\":0,\"cli\":\"codex\",\"action\":\"waiting for codex\"}" > "$T/$CASE/cards/c13.live"
+  printf '{"time":"%sT03:00:00Z","slots":1,"cap":4,"state":"paused","queued":2}\n{"time":"%sT05:00:00Z","slots":1,"cap":4,"state":"paused","queued":2}\n' "$d" "$d" > "$S/samples.jsonl"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the rates fixture exited non-zero"
+}
+rq() { jq -c "$1" <<<"$out"; }
+
+# Bugs: an hour in which the loop was paused while a card in work spent is not a running hour, or its dollars are left
+# out; a step that ran over three clock hours puts all its dollars in one; a step with no price is not a running hour or
+# not counted in leftOut; an idle hour is counted in a rate; the judge's dollars are under review or byStep does not add
+# up to the window; the period before is not the fixture's; a step running now is left out.
+t_ratesh24() {
+  ratesfx
+  # D1: cards and cost per running hour of the 24 hours.
+  [ "$(rq '.metrics.rates.h24 | [.hours, .runningHours, .landed, .usd, .leftOut, .cardsPerHour, .usdPerHour, .perLandedUsd]')" = '[24,8,1,8,1,0.125,1,8]' ] \
+    || fail "h24's figures, for the fixture's records: $(rq '.metrics.rates.h24 | del(.totals, .buckets, .prev)')"
+  # The buckets, oldest first: 24, from 13:00 yesterday.
+  [ "$(rq '.metrics.rates.h24.buckets | [length, .[0].start, .[-1].start]')" = "[24,\"$(date -u -d "$d 1 day ago" +%F)T13:00:00Z\",\"${d}T12:00:00Z\"]" ] \
+    || fail "h24's buckets: $(rq '.metrics.rates.h24.buckets | map(.start)')"
+  b() { rq ".metrics.rates.h24.buckets[] | select(.start == \"${d}T$1:00:00Z\") | $2"; }
+  # D1: the paused hour 03 runs, with its dollar; D3: c2's build puts $0.5, $1 and $0.5 in 02, 03 and 04, summing to its $2.
+  [ "$(for h in 02 03 04; do b "$h" '[.runningHours, .usd]'; done | tr '\n' ' ')" = '[1,0.5] [1,1] [1,0.5] ' ] \
+    || fail "a step over three clock hours, the loop paused in one: $(rq '.metrics.rates.h24.buckets | map(select(.usd > 0 or .runningHours > 0))')"
+  # D4: c3's build has no price: hour 06 runs, adds no dollars and counts in leftOut.
+  [ "$(b 06 '[.runningHours, .usd, .leftOut, .usdPerHour]')" = '[1,0,1,0]' ] || fail "a step with no price, hour 06: $(b 06 .)"
+  # D2: hours 07 and 08 are idle: in no rate, their rates null. Bugs: c10's block in 07 gives an idle hour a block
+  # rate; c11's skipped test, c12's wait for the cap or c13's wait for its CLI makes 07 or 08 a running hour.
+  [ "$(for h in 07 08; do b "$h" '[.runningHours, .landed, .usd, .cardsPerHour, .usdPerHour, .perLandedUsd, .cycleSec, .firstReviewPass, .blockRate]'; done | tr '\n' ' ')" \
+    = '[0,0,0,null,null,null,null,null,null] [0,0,0,null,null,null,null,null,null] ' ] || fail "idle hours 07 and 08: $(b 07 .) $(b 08 .)"
+  # Hour 09: c1 landed, its build, judge and review; c4's live build is in 10, 11 and the current hour 12, as a whole one.
+  [ "$(b 09 '[.landed, .usd, .cardsPerHour, .cycleSec, .firstReviewPass]')" = '[1,4,1,1800,1]' ] || fail "hour 09: $(b 09 .)"
+  [ "$(for h in 10 11 12; do b "$h" '[.runningHours, .usd]'; done | tr '\n' ' ')" = '[1,0.8] [1,0.8] [1,0.4] ' ] \
+    || fail "the step running now, from its start to now: $(rq '.metrics.rates.h24.buckets[-3:]')"
+  # D5: byStep sums to the window's dollars; the judge's $1 is under judge, not under review.
+  [ "$(rq '.metrics.rates.h24 | [.byStep.build.usd, .byStep.review.usd, .byStep.judge.usd, .byStep.fix.usd, ([.byStep[].usd] | add) == .usd, .byStep.judge.perLandedUsd]')" \
+    = '[6,1,1,0,true,1]' ] || fail "h24's byStep: $(rq '.metrics.rates.h24 | {usd, byStep}')"
+  # D6: the 24 hours before ran no hour: null rates, so no change to show; the cards of the window are in its totals.
+  [ "$(rq '.metrics.rates.h24.prev | [.runningHours, .cardsPerHour, .usdPerHour, .perLandedUsd, (.buckets | length), .buckets[0]]')" \
+    = "[0,null,null,null,24,{\"start\":\"$(date -u -d "$d 2 days ago" +%F)T13:00:00Z\",\"runningHours\":0,\"cardsPerHour\":null,\"usdPerHour\":null}]" ] \
+    || fail "h24's period before: $(rq '.metrics.rates.h24.prev | del(.buckets)')"
+  [ "$(rq '.metrics.rates.h24 | [.totals.cards, .totals.landed, .landedAfter, .stepSec.build, (.costly | map([.card, .usdKnown])), .cardUsdLimit]')" \
+    = '[2,1,{"1":1,"2":0,"3":0,"more":0},{"p50":600,"p90":600},[["c1",4],["c2",2],["c11",0],["c3",0]],10]' ] \
+    || fail "h24's totals, step times, costly cards and card limit: $(rq '.metrics.rates.h24 | {totals: (.totals | {cards, landed}), landedAfter, stepSec, costly, cardUsdLimit}')"
+  # totals().perLanded.byModel names the step kinds each model ran.
+  [ "$(rq '.metrics.rates.h24.totals.perLanded.byModel | map_values(.steps)')" = '{"claude-haiku-5-5":["judge"],"claude-sonnet-5-5":["build"],"gpt-6.1-sol":["review"]}' ] \
+    || fail "byModel's steps: $(rq '.metrics.rates.h24.totals.perLanded.byModel')"
+  # D6: the 7 days and the 7 before follow the fixture; d7.totals is metrics.week.
+  [ "$(rq '. as $root | .metrics.rates.d7 | [.hours, .runningHours, .landed, .usd, .cardsPerHour, .usdPerHour, .perLandedUsd, (.buckets | length), .buckets[-1].usd, (.totals == $root.metrics.week)]')" \
+    = '[168,9,2,11,0.222,1.2222,5.5,7,8,true]' ] || fail "d7's figures: $(rq '.metrics.rates.d7 | del(.totals, .buckets, .prev, .costly)')"
+  # Each figure a tile compares with the period before: c9's cycle of 30 minutes, c19's NO-GO and its block.
+  [ "$(rq '. as $root | .metrics.rates.d7.prev | [.runningHours, .landed, .usd, .cardsPerHour, .usdPerHour, .perLandedUsd, (.buckets | length), (.buckets | map(.runningHours) | add),
+      (.totals | [.cards, .landed, .cycleSec.p50, .firstReviewPass, .blockRate]), (.totals == $root.metrics.prev)]')" \
+    = '[1,1,3,1,3,3,7,1,[2,1,1800,0,0.5],true]' ] || fail "d7's period before: $(rq '.metrics.rates.d7.prev | del(.buckets)')"
+  # The heat: 7 days by 24 hours; today's 09:00 landed, 07:00 idle, 13:00 not come yet.
+  [ "$(rq ".metrics.rates.heat | [length, (.[] | select(.day == \"$d\" and (.hour | IN(7, 9, 13))) | [.hour, .landed, .running])]")" = '[168,[7,0,false],[9,1,true],[13,null,null]]' ] \
+    || fail "the heat of the 7 days: $(rq ".metrics.rates.heat | map(select(.day == \"$d\"))")"
+  # D7: the projection at h24's rates: 2 queued at 0.125 cards an hour is 16 hours; $6 spent today (c3's build has no
+  # price, c4's live step is no step yet) plus $1 an hour for the 11.5 hours to midnight; c1's 2 points of the limit (c5's 5 are older).
+  [ "$(rq '.metrics.projection | [.queued, .queueEmptyHours, .queueEmptyAt, .dayUsd, .dayUsdAtMidnight, .yesterdayUsd, .limitPts24h]')" \
+    = "[2,16,\"$(date -u -d "@$((now + 16 * 3600))" +%FT%TZ)\",6,17.5,0,2]" ] || fail "the projection: $(rq '.metrics.projection')"
+}
+
+# Bug: a window with no running hour gives a rate of 0 (or divides by 0), and the projection a figure from it.
+t_ratesnone() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"; : > "$S/cards.jsonl"
+  out=$(loop snapshot --fresh) || fail "snapshot of no records exited non-zero"
+  [ "$(rq '.metrics.rates | [.h24.runningHours, .h24.cardsPerHour, .h24.usdPerHour, .d7.cardsPerHour, .d7.prev.usdPerHour, .h24.costly, .d7.totals.cards]')" = '[0,null,null,null,null,[],0]' ] \
+    || fail "rates of a window with no running hour: $(rq '.metrics.rates | del(.heat, .h24.buckets, .d7.buckets, .h24.prev.buckets, .d7.prev.buckets)')"
+  [ "$(rq '.metrics.projection | [.queued, .queueEmptyHours, .queueEmptyAt, .dayUsdAtMidnight]')" = '[1,null,null,null]' ] \
+    || fail "the projection with null rates: $(rq '.metrics.projection')"
+}
+
+# Bug: each hour's part of a step, or each step kind's sum, is cut to 4 places on its own, so the parts add up to more
+# than the step or the window. c1's $0.0002 build ran 09:00 to 12:00 today, a third an hour; c2's $0.0001 build and
+# c3's $0.0001 review each ran from 12:40 yesterday to 13:30, 0.6 of it in the 24 hours (they start at 13:00 yesterday).
+t_ratesround() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); y=$(date -u -d "$d 1 day ago" +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  seatset model claude-sonnet-5-5; seatset reviewer gpt-6.1-sol
+  jq -cn --arg d "$d" --arg y "$y" '
+    def at($day; $i; $hm; $s; $r; $x): {card: "c\($i)", issue: $i, step: $s, time: "\($day)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    def u($n): {input: $n, write: 0, write1h: 0, read: 0, output: 0};
+    at($d; 1; "09:00"; "picked"; "ok"; {title: "T1"}), at($d; 1; "12:00"; "build"; "ok"; {tokens: {claude: 100}, usage: u(100), model: "claude-sonnet-5-5"}),
+    at($y; 2; "12:40"; "picked"; "ok"; {title: "T2"}), at($y; 2; "13:30"; "build"; "ok"; {tokens: {claude: 50}, usage: u(50), model: "claude-sonnet-5-5"}),
+    at($y; 3; "12:40"; "picked"; "ok"; {title: "T3"}),
+    at($y; 3; "13:30"; "review"; "GO"; {tokens: {codex: 50}, usage: {input: 50, read: 0, output: 0}, counts: {P0: 0, P1: 0, P2: 0, P3: 0}, model: "gpt-6.1-sol"})' > "$S/cards.jsonl"
+  recok "$S/cards.jsonl" "the rounding fixture"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the rounding fixture exited non-zero"
+  # In ten-thousandths of a dollar: the window, build, review, the sum of byStep, the sum of the buckets, c1's three hours.
+  [ "$(rq '.metrics.rates.h24 | def t: . * 10000 | round; [(.usd | t), (.byStep.build.usd | t), (.byStep.review.usd | t), ([.byStep[].usd] | add | t),
+      ([.buckets[].usd] | add | t), (.buckets | map(select(.start | test("T(09|10|11):"))) | map(.usd) | add | t)]')" = '[4,3,1,4,4,2]' ] \
+    || fail "the parts of tiny steps: $(rq '.metrics.rates.h24 | {usd, byStep, buckets: (.buckets | map(select(.usd > 0)))}')"
+}

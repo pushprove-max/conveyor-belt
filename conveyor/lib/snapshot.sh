@@ -331,6 +331,11 @@ SNAPKEEP=20 PUSHKEEP=100
 # steps, each card with a step that ended in the last 25 h ({card, issue, name when it has one, steps: those steps'
 # {step, time, writes, judgeWrites}}), not cut at SNAPKEEP as cards is: the Board's cache-write alert names the card step of each
 # session that wrote cache in its 24 h by them, from more cards than the newest SNAPKEEP.
+# rates: the figures by running hour, {h24, d7, heat}, as rates() in jq/metrics.jq says (d7.totals is week, d7.prev.totals
+# prev); costly's dollars are usdKnown, cardUsdLimit the rule cardusd (null when off). projection, at h24's rates, every
+# hour ahead a running hour: queued (the issues of queue.order), queueEmptyHours and queueEmptyAt, dayUsd (cost.today),
+# dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the weekly limit points the cards that
+# ended in the 24 hours used, a card with none read left out); a figure whose rate is null is null.
 METRICS=$(<"$HERE/jq/metrics.jq")
 # CARDRUNS (after METRICS; cardruns.py runs it on the cards of the issues that changed): given cards, every card of
 # each issue among them, it prints for each, in their order, the card with its metrics and its runs' sums, then its
@@ -968,14 +973,15 @@ snapshot() (
   # A bug card's check of its new tests on main's code (proofs()) runs between two steps, no start line before it: while
   # it runs (its live record there, the card open, its last line no start), it is the card's proof, the step in progress.
   # A step that waits for its seat's CLI (seatwait(), its live record's cli) is shown with no start line before it too:
-  # the judge's check of a test file for hollow cases waits after the build line.
+  # the judge's check of a test file for hollow cases waits after the build line. Its live record keeps cli, so the
+  # running hours (rates(), jq/metrics.jq) leave the wait out.
   # A running step whose result named the models that ran it keeps their split (stats.byModel, watch()): its live part is priced at each one's rate.
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
   archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
   allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs "$ARCHJOIN" "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
   jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
       | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
-      | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
+      | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before, cli} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
       | if ($p | type) == "object" and .result == "" and (.x.log | last | .step != "start") then .proof = ($p | {at, files, tests, list, action}) else . end)
     + ($old[0] | map(.x.retried = true)) | map(.models = $m))[]' "$allrows" > "$d/all" || exit 1
   # The pack's model prices, added models and aliases (prices) win over the built-in table; a pack that does not read
@@ -1642,7 +1648,7 @@ snapshot() (
              | map(select(map(.card) | unique | length >= 2) | {group: .[0].x.pick.group, model: .[0].x.pick.choice.model, effort: .[0].x.pick.choice.effort, cards: (map(.card) | unique)})),
            flagged: [$all[0][] | select(.x.pick.trial == true and (.x.pick.pipeline | type == "array")) | {card, issue, group: .x.pick.group, files: .x.pick.pipeline}],
            groups: $pg}}),
-       metrics: {
+       metrics: ({
          today: totals([$all[0][] | select(.x.endAt != null and (.x.endAt | day) == $day)]; [$smp[] | select((.time | day) == $day)]; [$pu[] | select((.time | day) == $day)]; $every; $waits; $t0d; $nowt),
          week: totals([$all[0][] | select(.x.endAt != null and (.x.endAt | day) >= $since)]; [$smp[] | select((.time | day) >= $since)]; [$pu[] | select((.time | day) >= $since)]; $every; $waits; $t0w; $nowt),
          prev: totals([$all[0][] | select(.x.endAt != null and (.x.endAt | day) >= $prev and (.x.endAt | day) < $since)]; [$smp[] | select((.time | day) >= $prev and (.time | day) < $since)];
@@ -1654,7 +1660,18 @@ snapshot() (
            | map({hour: .[0].hour, slots: ([.[].slots] | add / length | r3), cap: ([.[].cap | numbers] | max)})),
          cards: ([$all[0][] | select((.x.endAt // .stepAt | day) >= $since)
            | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), at: (.x.endAt // .stepAt), sha, metrics}]
-           | sort_by(.at) | reverse)}, cols: $cols} + $cr
+           | sort_by(.at) | reverse)}
+         | .rates = rates($all[0]; $later; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
+         # The projection, at the rates of h24: every hour ahead counts as a running hour.
+         | .rates.h24 as $r | ($q.order | if type == "array" then length else null end) as $qn
+         | (if $r.cardsPerHour == null or $qn == null then null elif $qn == 0 then 0 elif $r.cardsPerHour == 0 then null else $qn / $r.cardsPerHour | r3 end) as $qh
+         | ($nowt | floor | localtime) as $lt | (if $priced then $steps | map(select((.time | day) == $day)) | priced else null end) as $du
+         | .projection = {queued: $qn, queueEmptyHours: $qh, queueEmptyAt: (if $qh == null then null else $nowt + $qh * 3600 | floor | todate end),
+             dayUsd: $du, dayUsdAtMidnight: (if $du == null or $r.usdPerHour == null then null
+               else $du + $r.usdPerHour * (86400 - ($lt[3] * 3600 + $lt[4] * 60 + ($lt[5] | floor))) / 3600 | . * 10000 | round / 10000 end),
+             yesterdayUsd: (if $priced then $steps | map(select((.time | day) == ($t0d - 43200 | strflocaltime("%Y-%m-%d")))) | priced else null end),
+             limitPts24h: ([$all[0][] | select(.x.endAt != null and (.x.endAt | fromdate) >= ($r.buckets[0].start | fromdate)) | .metrics.limit.used | numbers]
+               | add // 0 | . * 100 | round / 100)}), cols: $cols} + $cr
     # Every object naming a main-red fix card (card) carries its name (rows.jq), as in health: it has no issue.
     | ([$all[0][] | select(.name) | {key: .card, value: .name}] | from_entries) as $nm
     | walk(if type == "object" and (.card | type) == "string" and $nm[.card] then .name = $nm[.card] else . end)' > "$d/out" || exit 1

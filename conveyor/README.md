@@ -2268,7 +2268,11 @@ neither is told nothing. The check of an ALREADY-DONE claim is not a review of a
 
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the
-history. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each
+history. `metrics.rates` gives cards and dollars for each running hour: an hour in which a card landed or a model step
+or a test ran. A card that only waits does not make an hour running. `metrics.rates` covers the last 24 hours, the last
+7 days and the period before each, and a 7-day map by hour. `metrics.projection` gives the hours until the queue is
+empty and the day's dollars at midnight at the rates of the last 24 hours. It is null when its rate is null. In the
+totals, each model in `perLanded.byModel` names the steps it ran. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each
 list that grows with every card that lands holds only its newest 20 entries (`landed`, `metrics.cards`, `cost.cards`,
 `cost.unpriced` and `declinedRest`; `landedCount` is how many landed today, which Projects and Foremen shows for each
 project, and `landedUsd` their cost), `branches` its newest 20 landed Fast-lane branches, and `pushedCards` its newest 100

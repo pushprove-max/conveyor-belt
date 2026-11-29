@@ -117,7 +117,7 @@ EOF
   # The snapshot is taken late in the fixture's day, so its steps are all past whatever the hour the test runs at.
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the fixture exited non-zero"
   q() { jq -c "$1" <<<"$out"; }
-  [ "$(q '.metrics.today | del(.waitMaxSec, .pushes)')" = '{"cards":4,"landed":2,"blocked":2,"leadSec":{"p50":7110,"p90":8460},"cycleSec":{"p50":1710,"p90":2160},"firstReviewPass":0.667,"findingsPerCard":1,"followupRate":0.5,"blockRate":0.5,"blocks":{"timeout":1,"visible change":1},"rebuildRate":0,"testFailures":{"card":0,"main":0,"flaky":0,"mainSec":0},"perLanded":{"usd":4.5,"leftOut":0,"estimate":0,"tokens":2250000,"tokensLeftOut":0,"byModel":{"claude-sonnet-5-5":{"usd":3,"leftOut":0,"estimate":0,"tokens":1500000,"tokensLeftOut":0},"gpt-6.1-sol":{"usd":1.5,"leftOut":0,"estimate":0,"tokens":750000,"tokensLeftOut":0}}},"limitPerCard":2,"loop":{"samples":4,"utilisation":0.438,"slotsMax":4,"idleSec":60,"idleUnreadSec":0,"heldSec":60},"host":{"loadMax":4.5,"memUsedMaxKb":1000,"diskFreeMinKb":8996}}' ] \
+  [ "$(q '.metrics.today | del(.waitMaxSec, .pushes)')" = '{"cards":4,"landed":2,"blocked":2,"leadSec":{"p50":7110,"p90":8460},"cycleSec":{"p50":1710,"p90":2160},"firstReviewPass":0.667,"findingsPerCard":1,"followupRate":0.5,"blockRate":0.5,"blocks":{"timeout":1,"visible change":1},"rebuildRate":0,"testFailures":{"card":0,"main":0,"flaky":0,"mainSec":0},"perLanded":{"usd":4.5,"leftOut":0,"estimate":0,"tokens":2250000,"tokensLeftOut":0,"byModel":{"claude-sonnet-5-5":{"usd":3,"leftOut":0,"estimate":0,"tokens":1500000,"tokensLeftOut":0,"steps":["build","fix"]},"gpt-6.1-sol":{"usd":1.5,"leftOut":0,"estimate":0,"tokens":750000,"tokensLeftOut":0,"steps":["review"]}}},"limitPerCard":2,"loop":{"samples":4,"utilisation":0.438,"slotsMax":4,"idleSec":60,"idleUnreadSec":0,"heldSec":60},"host":{"loadMax":4.5,"memUsedMaxKb":1000,"diskFreeMinKb":8996}}' ] \
     || fail "today's totals: $(q '.metrics.today')"
   # Waiting on the owner: the blocked cards, each from its end to the snapshot's time, clipped to the window: card 5,
   # blocked yesterday, counts from midnight today and from its end in the 7 days.
@@ -417,7 +417,7 @@ t_metricsbymodel() {
   recok "$S/cards.jsonl" "the two-model fixture"
   out=$(loop snapshot --fresh) || fail "snapshot of the two-model fixture exited non-zero"
   [ "$(jq -c '.metrics.week.perLanded' <<<"$out")" \
-    = '{"usd":16.5,"leftOut":1,"estimate":0,"tokens":4000000,"tokensLeftOut":1,"byModel":{"claude-opus-5-5":{"usd":12,"leftOut":0,"estimate":0,"tokens":2000000,"tokensLeftOut":0},"claude-sonnet-5-5":{"usd":4.5,"leftOut":1,"estimate":0,"tokens":2000000,"tokensLeftOut":1}}}' ] \
+    = '{"usd":16.5,"leftOut":1,"estimate":0,"tokens":4000000,"tokensLeftOut":1,"byModel":{"claude-opus-5-5":{"usd":12,"leftOut":0,"estimate":0,"tokens":2000000,"tokensLeftOut":0,"steps":["build"]},"claude-sonnet-5-5":{"usd":4.5,"leftOut":1,"estimate":0,"tokens":2000000,"tokensLeftOut":1,"steps":["build","fix"]}}}' ] \
     || fail "the totals by model: $(jq -c '.metrics.week.perLanded' <<<"$out")"
   # Its day in the sparkline: with a step unpriced the day's cost is only part of it, so it has no value, never $16.50.
   [ "$(jq -c '.metrics.days[-2] | [.day, .landed, .perLandedUsd]' <<<"$out")" = "[\"$y\",1,null]" ] \

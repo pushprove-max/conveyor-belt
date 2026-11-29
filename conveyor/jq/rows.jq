@@ -112,6 +112,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                # A test line, or the test step's start line, of the run before the first review (pretest(), lib/cardland.sh): the track draws
                # that run and its fix apart from the Test step's.
                before: (if .step == "test" or (.step == "start" and .of == "test") then .before else null end),
+               # A start line of a wait (caphold(), releasewait(), landwait()): what it waits for, so the running hours
+               # (rates(), jq/metrics.jq) leave the wait out.
+               waitFor: (if .step == "start" then .waitFor else null end),
                # A build, fix or rebase line whose Done-when check failed items: the fix that starts next is the reply
                # check's (donewhen.sh checked()), which the track draws on the step of the session it checks.
                checkFailed: (if (.step | IN("build", "fix", "rebase")) and ((.doneWhen.failed? // []) | length > 0) then true else null end),
