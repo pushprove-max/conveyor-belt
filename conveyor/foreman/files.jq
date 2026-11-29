@@ -12,7 +12,8 @@
 def strict: ($ARGS.named.strict // "") != "";
 def flags: "(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*";
 def vword: if strict then "(?!)" else "(?!-)\\S*[$`]" end;
-# The stack .k holds the open contexts: s and d quotes, c for (, C for $(, b for a backtick, B for an escaped backtick (\`)
+# The stack .k holds the open contexts: s and d quotes, c for (, C for $(, m for the second ( of a (( or $(( (arithmetic,
+# where << is a shift), b for a backtick, B for an escaped backtick (\`)
 # inside a backtick command, which only another \` ends (a \` in a b opens a B), a for a case up to its esac (a ) that
 # ends a case pattern ends no substitution), h for a # comment (a # that starts a word, out of quotes; quotes in it open
 # nothing, and it ends at the line's end or at the backtick it is in, where a backslash makes the next character text, so
@@ -26,13 +27,34 @@ def vword: if strict then "(?!)" else "(?!-)\\S*[$`]" end;
 def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + if $c >= 97 then $c - 87 else $c - 48 end);
 def esc: "\\\\u(?<u>[0-9a-fA-F]{4})|\\\\x(?<x>[0-9a-fA-F]{2})|%(?<p>[0-9a-fA-F]{2})";
 def decoded: gsub(esc; [.u // .x // .p | hex] | implode);
-def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: false, p: ""};
-  (.k[-1] // "") as $t | ($c | test("\\s")) as $w
+# A here-document (<< or <<- and its word, out of quotes, comments and arithmetic; <<< is a here-string) opens H at the
+# next newline that ends a line of the command, and the line that is its word (quotes and backslashes removed, tabs before
+# it removed for <<-) closes it, then the next pending one opens. When its word holds no quote or backslash, a backslash
+# and a newline in it join two lines, as in bash, so the line they make is the one checked against the word. Each of its
+# lines is scanned as a command line of its own, as bash can run it (bash <<EOF, or a $(...) in it), so its quotes are
+# masked, but a quote or # in a line ends at the line's end, so an apostrophe in it hides no later line. .r reads the
+# operator ("o") and its word ("w", at the stack depth .d), .hd holds the words read and not yet closed (q when the word
+# is quoted), .l is the line read so far in H and .he is true after a backslash in an unquoted one.
+def heredoc($c; $t; $e; $q; $n):
+  if .r == "w" then (if $n == .d and ($e | not) and ($c | test("[\\s;&|()<>]")) then .hd += [{w: (.w | gsub("[\"'\\\\]"; "")), t: .t, q: (.w | test("[\"'\\\\]"))}] | .r = null else .w += $c end)
+  elif .r == "o" then (if $c == "<" then .r = null elif $c == "-" and $q == "<" then .t = true elif $c == " " or $c == "\t" then .
+    elif ($c | test("[\\n;&|()<>]")) then .r = null else .r = "w" | .w = $c | .d = $n end)
+  elif $c == "<" and $q == "<" and ($e | not) and ($t | test("^[sdhH]$") | not) and ((.k | map(select(test("^[mCb]$"))) | last) != "m")
+  then .r = "o" | .t = false
+  else . end
+  | if $c == "\n" and (.hd | length) > 0 and .r == null and ($e | not) and (.k[-1] // "") != "H" and ($t | test("^[sd]$") | not)
+    then .k += ["H"] | .l = "" else . end;
+def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: false, p: "", r: null, hd: [], he: false};
+  (.k[-1] // "") as $t | .e as $e | .p as $q | (.k | length) as $n | ($c | test("\\s")) as $w
   | if ($c | length) > 1 then (if $t == "h" then . else ($c | decoded) as $d
       | .o += [if ($d | test("\\s")) and ($t == "s" or $t == "d") then "_" else $d end] | .p = "a" end) | .e = false
     elif .e then (if $c == "\n" and $t != "h" then . else (if $c == "`" and $t != "h" and any(.k[]; . == "b") then (if $t == "B" then .k |= .[:-1] else .k += ["B"] end) else . end)
       | .o += [if $t == "h" then empty elif $w and ($t == "s" or $t == "d") then "_" else $c end]
       | .p = (if $c == "$" and any(.k[]; . == "b") then "$" else "\\" end) end) | .e = false
+    elif $t == "H" then (if .he then .he = false | (if $c == "\n" then . else .l += "\\" + $c end)
+      elif $c == "\\" and (.hd[0].q | not) then .he = true elif $c != "\n" then .l += $c
+      else .o += [(.l | scan), $c] | (if (if .hd[0].t then .l | sub("^\t+"; "") else .l end) == .hd[0].w
+        then .k |= .[:-1] | .hd |= .[1:] else . end) | .l = "" end) | .p = $c
     elif $t == "h" then (if $c == "\n" then .k |= .[:-1] | .o += [$c] | .p = $c elif .k[-2] != "b" then . elif $c == "\\" then .e = true
       elif $c == "`" then .k |= .[:-2] | .o += [$c] | .p = "a" else . end)
     elif $t == "s" then (if $c == "\u0027" then .k |= .[:-1] else . end) | .o += [if $w then "_" else $c end] | .p = $c
@@ -42,11 +64,11 @@ def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: f
     else (if $t == "a" and ($c | test("[\\s;&|)`]")) and (.o | join("") | test("(^|[;&|()`\\n]|\\bin\\s)\\s*esac$")) then .k |= .[:-1] else . end)
       | (.k[-1] // "") as $t
       | (if $c == "\\" then .e = true elif $c == "\u0027" then .k += ["s"] elif $c == "\"" then .k += ["d"]
-      elif $c == "`" then (if $t == "b" then .k |= .[:-1] else .k += ["b"] end) elif $c == "(" then .k += [if .p == "$" then "C" else "c" end]
-      elif $c == ")" and ($t == "c" or $t == "C") then .k |= .[:-1]
+      elif $c == "`" then (if $t == "b" then .k |= .[:-1] else .k += ["b"] end) elif $c == "(" then .k += [if .p == "$" then "C" elif .p == "(" then "m" else "c" end]
+      elif $c == ")" and ($t == "c" or $t == "C" or $t == "m") then .k |= .[:-1]
       elif $w and (.o | join("") | test("(^|[;&|()`{!\\n]|\\b(do|then|else|if|elif|while|until|time)\\s)\\s*case$")) then .k += ["a"] else . end) | .o += [$c]
       | .p = (if ($c == "`" and $t == "b") or ($c == ")" and $t == "C") then "a" elif $c == "\\" then .p else $c end)
-    end) | .o | join("");
+    end | heredoc($c; $t; $e; $q; $n)) | .o + (if .k[-1] == "H" then [.l | scan] else [] end) | join("");
 def masked: if strict then scan else decoded end;
 def unedits: if strict then [splits("[;&|\n]")] | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");

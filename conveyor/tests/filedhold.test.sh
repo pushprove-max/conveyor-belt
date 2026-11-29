@@ -254,7 +254,12 @@ t_filedgrep() {
 # which is text, not a comment, so the -X PATCH in a quoted text after it is still no flag; a filing after a comment that
 # ends in a backslash, where bash ends the comment at the newline but a line continuation read there joined the filing
 # to the comment; and a filing after a URL with a %20 and then a # in one word, where the %20 decoded before scan made the
-# # start a comment.
+# # start a comment; and a filing after a here-document whose lines hold an apostrophe (after a # in a line, with <<- and
+# a tab before its end word, as the second of two on one line, or inside a $(...)), where bash reads the lines as text but
+# scan read the apostrophe as a quote that hid the filing, also when a backslash and a newline in an unquoted one join
+# a line to its end word, which bash then does not read as the end; and a filing inside a here-document that bash runs
+# (a $(...) in its lines, or bash <<'EOF') whose quoted title says -X PATCH, where scan kept the quotes unmasked; and a
+# filing after an arithmetic shift ($((1<<2))), which scan read as a here-document.
 t_filedvar() {
   filedsetup
   for cmd in 'v=create; gh issue "$v" --title a --body a >/dev/null' 'gh api -X PATCH repos/o/r/issues/4 -f body=x; gh api repos/o/r/issues -f title=a --jq .number' \
@@ -273,7 +278,15 @@ t_filedvar() {
     "gh api repos/o/r/issues -f title=\$(printf a)# -f body='Use -X PATCH here' --jq .number" \
     "gh api repos/o/r/issues -f title=\`printf a\`# -f body='Use -X PATCH here' --jq .number" \
     $'# don\'t print a link \\\ngh api repos/o/r/issues -f title=a --jq .number' \
-    'gh api -f body=https://example.com/release%20#changes repos/o/r/issues --jq .number'; do
+    'gh api -f body=https://example.com/release%20#changes repos/o/r/issues --jq .number' \
+    $'cat <<\'EOF\' >/dev/null\n# Don\'t change the title\nThe issue\'s title is set by GitHub.\nEOF\ngh api repos/o/r/issues -f title=a --jq .number' \
+    $'cat <<-"EOF" >/dev/null\n\tit\'s\n\tEOF\ngh api repos/o/r/issues -f title=a --jq .number' \
+    $'cat <<A <<\'B\'\nit\'s\nA\nA\nB\ngh api repos/o/r/issues -f title=a --jq .number' \
+    $'x=$(cat <<EOF\nit\'s\nEOF\n); gh api repos/o/r/issues -f title=a --jq .number' \
+    $'cat <<EOF >/dev/null\ntext \\\nEOF\n# Don\'t change the title\nThe issue\'s title is set by GitHub.\nEOF\ngh api repos/o/r/issues -f title=a --jq .number' \
+    $'cat <<EOF >/dev/null\n$(gh api repos/o/r/issues -f title=\'Document gh api -X PATCH calls\' --jq .number)\nEOF' \
+    $'bash <<\'EOF\'\ngh api repos/o/r/issues -f title=\'Document gh api -X PATCH calls\' --jq .number\nEOF' \
+    $'echo $((1<<2)) >/dev/null\ngh api repos/o/r/issues -f title=\'Document gh api -X PATCH calls\' --jq .number'; do
     out=$(hook filed "$cmd" $'5\n')
     jq -e '.hookSpecificOutput.additionalContext | test("no link for each issue")' <<<"$out" >/dev/null \
       || fail "filed did not say the output links no issue (command: $cmd, output: 5): $out"
