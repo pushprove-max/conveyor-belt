@@ -364,6 +364,43 @@ t_splitresumereplaced() {
     || fail "#100102, kept, does not wait on #100103, filed in place of the #100101 it depends on: $(jq -r 'select(.number == 100102) | .body' "$STUB/filed")"
 }
 
+# The same stop and close, and #100102 is read before #7's next card. Bugs caught: after `retry` moved c6's lines to
+# the retried records, nothing held #100102 (its only dependency, #100101, is closed), so it started before c7-7 made
+# it wait on #100103; a pick that read the open issues before c7-7's edit and the records after its split line still
+# started it; the Board, from the records' summaries (HEALTHLINE), listed it as ready; the hold dropped it from the list
+# of all issues, so a run limited to it named a label; an issue that quoted its note in a code block was held too.
+# #100102, with a line the owner wrote above its note, is listed with the split as its rule, in the pick's list and the
+# Board's alike, until c7-7 records the split and the issues read show it waits on #100103.
+t_splitresumeheld() {
+  local open stale quote held='"the split of #7 that card c6 stopped filing, until a card of #7 records it or withdraws this slice"'
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopline
+  echo 100101 >> "$STUB/closed"
+  # Each opened by the owner (the stub's have no author, and the pick holds those): only the split's hold keeps one back.
+  quote=$(jq -c '{number: 100200, title: "Quotes a slice", body: ("```\n" + .body + "\n```\n> " + .body), labels: []}' <<<"$(sed -n 2p "$STUB/filed")")
+  stale=$(jq -sc --argjson q "$quote" 'map(select(.number == 100102) | .body = "Owner note.\n" + .body) + [$q] | map(. + {authorAssociation: "OWNER"})' "$STUB/filed")
+  # The pick's records (recs, olds) and the Board's (their HEALTHLINE summaries, as snapshot() gives them: UPREC, UPOLD).
+  local rows="upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'; recs | jq -cR \"\$HEALTHLINE\" > '$T/$CASE/hrec'; olds | jq -cR \"\$HEALTHLINE\" > '$T/$CASE/hold'
+    UPREC='$T/$CASE/hrec' UPOLD='$T/$CASE/hold' upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'"
+  fx_in "$rows"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[[100102,$held],[100200,null]]"$'\n'"[[100102,$held],[100200,null]]" ] \
+    || fail "upnext of $stale (pick, then Board), c6's plan not recorded and its lines retried, does not hold #100102 by the split and leave #100200 free (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(splitline)" = '[[100103,100102],null,"c6"]' ] || fail "splitcheck c7-7 7 did not finish c6's plan (exit $RC): $(cat "$T/$CASE/run.out")"
+  # The pick itself, with the open issues read before c7-7's edit: #100102 there names only the closed #100101.
+  fx_in "ONLY='[100102]' locked pick '' '' '$stale'"
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
+    || fail "pick of #100102 with $stale, read before c7-7 made it wait on #100103, started it (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.step == "picked") | .issue')"
+  held='"the split that a later card finished, until this issue'"'"'s Depends on: lines name #100103"'
+  fx_in "$rows"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[[100102,$held],[100200,null]]"$'\n'"[[100102,$held],[100200,null]]" ] \
+    || fail "upnext of $stale (pick, then Board), read before c7-7's edit, does not hold #100102 until it names #100103 (exit $RC): $(cat "$T/$CASE/run.out")"
+  open=$(jq -sc 'map(select(.number != 100101))' "$STUB/filed")
+  fx_in "upnext '$open' '' all | jq -c 'map([.number, .waits, .rule])'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[100103,[],null],[100102,[100103],null]]' ] \
+    || fail "upnext of $open, after c7-7 recorded the split, does not offer #100103 and #100102 waiting on it (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Card c6 files #100101 and #100102 and is killed at its split line; the owner closes #100101 as not planned. c7-7
 # files #100103 in its place and is killed as it makes #100102 wait on #100103 (`control depends`), as a second
 # restart would stop it. Bug caught (review of #1684): c8-7 kept both #100103 and #100102 (neither filed in its own
@@ -403,7 +440,8 @@ t_splitresumetaken() {
 # sets the rule Off, and c7-7 withdraws #100101; then the turn picks, under the lock, from the list it asked before the
 # close (turnask() and turnpick(), lib/run.sh). Bug caught (review of #1684): c7-7's last check for a card of #100101
 # came before that pick, so the pick took #100101 while #7 built whole. #100101 is held before it closes, so the pick
-# does not take it; once the owner releases it, the same pick would.
+# does not take it. The plan is ended with no line, so the split keeps it back too: once the owner releases it, the
+# pick's order shows it no longer held, and still kept back by the split c6 did not record.
 t_splitresumestale() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
   stopfiling
@@ -416,9 +454,14 @@ t_splitresumestale() {
   # The dry pick is the pick's order (upnext()) on the same card records and control record, and writes nothing.
   p=$(loop pick --dry --issues "$STUB/asked.json" --state "$ST") && [ "$p" != 100101 ] \
     || fail "the pick from the open list asked before #100101 closed ($(jq -c 'map(.number)' "$STUB/asked.json")) took the withdrawn #100101 (exit $?): $p"
+  local held='"the split of #7 that card c6 stopped filing, until a card of #7 records it or withdraws this slice"'
+  fx_in "upnext \"\$(cat '$STUB/asked.json')\" '' all | jq -c 'map(select(.number == 100101) | [.hold, .rule])'"
+  [ "$(cat "$T/$CASE/run.out")" = "[[true,$held]]" ] \
+    || fail "upnext of the open list $(jq -c 'map(.number)' "$STUB/asked.json") does not show #100101 held by the control record and by the split (exit $RC): $(cat "$T/$CASE/run.out")"
   loop control release 100101 > /dev/null || fail "control release 100101 failed"
-  [ "$(loop pick --dry --issues "$STUB/asked.json" --state "$ST")" = 100101 ] \
-    || fail "with #100101 released, the dry pick from the open list $(jq -c 'map(.number)' "$STUB/asked.json") did not take it, so its hold is not what kept it back"
+  fx_in "upnext \"\$(cat '$STUB/asked.json')\" '' all | jq -c 'map(select(.number == 100101) | [.hold, .rule])'"
+  [ "$(cat "$T/$CASE/run.out")" = "[[false,$held]]" ] && [ "$(loop pick --dry --issues "$STUB/asked.json" --state "$ST")" != 100101 ] \
+    || fail "with #100101 released, upnext of the open list $(jq -c 'map(.number)' "$STUB/asked.json") does not show it released and still kept back by the split, or the dry pick took it (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # The card records' append as a failing disk's: a line asked on disk (state.py append cards sync) is written and its

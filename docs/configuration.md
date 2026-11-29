@@ -554,7 +554,10 @@ records the verdict, the slices and the reason.
 
 A card can stop while it files the slices of a split. Then the next card of the issue files the slices that are
 missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also
-gets `Depends on:` the new slice. In all other cases, the issue gets back the place of the slices that the stopped
+gets `Depends on:` the new slice. Conveyor does not pick a slice that the stopped card filed until the next card of
+the issue records the split or withdraws that slice. It does not pick a kept slice until its `Depends on:` lines name
+each new slice that it depends on. The Board and a run with `--only` show the split as the reason. An issue that
+only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
 already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not

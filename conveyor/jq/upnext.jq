@@ -13,6 +13,36 @@
     # The issues whose card is filing the slices of their split now: its newest line is the start of file (splitcheck(),
     # lib/slices.sh), written before the first slice is created; the split line comes once each is held or placed.
     | (reduce ($cards[] | select(.issue | type == "number")) as $l ({}; .[$l.issue | tostring] = ($l.step == "start" and $l.of == "file"))) as $filing
+    # The cards whose plan of a split (on the start line of their filing) no split line records, neither theirs nor
+    # that of a card that finished it (split.resumed), in the live and the retried records, as splitplan() reads them:
+    # a card that stopped as it filed, also once `retry` gave it back. Their slices wait until the parent's next card
+    # finishes the plan (a kept slice is first made to wait on one filed in place of a withdrawn one it depends on,
+    # splitfile()); a plan ended (splitend()) leaves no line, and each of its slices is withdrawn or its card blocked.
+    # Bug: after `retry`, a kept slice whose dependency was closed as not planned started before that edit, as nothing
+    # held it.
+    | ([$cards[], $retried[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
+    | (reduce ($cards[], $retried[] | select(.step == "start" and .plan != null and (.card | type == "string")) | .card | select($recorded[.] | not)) as $c ({}; .[$c] = true)) as $unrecorded
+    # The slices a card that finished such a plan (split.resumed) recorded, each with the slices now in the places it
+    # depends on (split.filed by split.slices[].dependsOn). The card makes a kept one wait on a slice filed in place of
+    # a withdrawn one before its split line (splitfile()), but the open issues this pick reads can be older than that
+    # line: a slice whose Depends on: lines, as read here, do not name each of them is not picked. Bug: a pick that read
+    # the open issues before that edit and the records after the split line started the slice before its dependency.
+    | (reduce ($cards[], $retried[] | select(.step == "split" and (.split.resumed? | type == "string")) | .split
+        | (.filed | arrays) as $f | .slices | arrays | to_entries[] | ($f[.key] | numbers) as $n
+        | {n: $n, d: [.value.dependsOn | arrays | .[] | numbers | select(. >= 1) | $f[. - 1] | numbers]}) as $s ({}; .[$s.n | tostring] = $s.d)) as $resumed
+    # The lines of an issue's own text, as splitmade() reads them (BODYLINES, lib/slices.sh): not in a fenced code block
+    # and not quoted. Bug: an issue that quoted a slice's note was held as that slice.
+    | def ownlines: . // "" | split("\n") | reduce .[] as $l ({f: false, o: []};
+        if $l | test("^\\s*(```|~~~)") then .f |= not elif .f or ($l | test("^\\s*>")) then . else .o += [$l] end) | .o;
+      # Why a slice of a split is not picked yet (null: it may be): its split is being filed now, it is of a plan not
+      # recorded, or its recorded dependencies are not yet in the issue read. A rule, so a list of all issues, the
+      # Board and a run limited by --only show it and name why. Its note is read on any line of its own text, as
+      # splitmade() finds it there: an owner may write above it.
+      def splitwait: [.body | ownlines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
+        | (first($s[] | select($filing[.p] == true) | "the split of #\(.p), whose slices are being filed now")
+          // first($s[] | select($unrecorded[.c // ""] == true) | "the split of #\(.p) that card \(.c) stopped filing, until a card of #\(.p) records it or withdraws this slice")
+          // (($resumed[.number | tostring] // []) - needs | if . == [] then null
+              else "the split that a later card finished, until this issue's Depends on: lines name \(map("#\(.)") | join(", "))" end)); .
     # --only takes the slices of a split for size too (a grown line's filed, growcheck()), with those of a card `retry`
     # gave back (approved(): a parent blocked for the owner's yes), whose grown line is in $retried; they are no
     # followups for waits(), as each such slice depends on its parent, and would wait on itself. They are taken only once
@@ -42,8 +72,6 @@
       | select((.parts // []) == [])
       | select($mode != "retried" or (.number | IN($again[])))
       | select(($l | index($fu) | not) or (.number | IN($ready[])) or (.body // "" | test("^Follow-up to #[0-9]+ \\(Conveyor card ") | not))
-      # A slice of a split still being filed: not yet held or placed as its parent is (splitplace()), so not picked.
-      | select(.body // "" | [capture("^Follow-up of #(?<p>[0-9]+): slice ") | .p] | any($filing[.] == true) | not)
       | . + {later: ($l | index($fu) | not), p: level($l; $prio), rank: rank($l; $prio), again: (.number | IN($again[])),
              waits: waitsof($fc; $open; $done), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
     # forced: `control force` lets it past its open dependencies, only while the dependency guard is off.
@@ -55,6 +83,9 @@
         // (if .later | not then (if $ctl.rules.followups then null else "follow-ups" end) elif $ctl.rules[.p] == false then .p else null end)
         // (if $loud and (.title // "" | startswith("Test-speed survey, ")) then "the survey hour" else null end)
         // (if .number | IN($guarded[]) then "the weekly limit guard" else null end)
+        # A slice of a split not yet held or placed as its parent is (splitplace()), or not yet known to wait on what it
+        # depends on (splitwait).
+        // splitwait
         # A Depends on: line it cannot read (baddeps, DEPS) would otherwise count as only the #N it holds (none for
         # `# 2 3`, #2 alone for `#2 3`), and the issue would start before the other issues it names.
         // (baddeps | first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end)
