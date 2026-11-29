@@ -437,20 +437,25 @@
   // keeps the first shown panel whose bottom is below the top of the viewport, with its place in the page (its top on
   // screen plus the page scroll); putPlace(), once arrange() laid the round out and the head and the banner above the
   // grid are drawn, scrolls the page by what that panel moved in the page. What the reader scrolled in between is
-  // theirs, and stays. A page at the top stays at the top. One place is held at a time: a round that starts before
-  // the last one was put back keeps the place from before both.
+  // theirs, and stays. A page at the top when the place is put back stays at the top, also one the reader scrolled to
+  // the top in between. One place is held at a time: a round that starts before the last one was put back keeps the
+  // place from before both.
   let held = null;
   const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
   function holdPlace() {
     if (held || !app.grid) return;
-    const anchor = window.scrollY > 0 ? shownPanels().find((p) => p.el.getBoundingClientRect().bottom > 0) : undefined;
-    held = { anchor, at: anchor ? anchor.el.getBoundingClientRect().top + window.scrollY : 0 };
+    const anchor = shownPanels().find((p) => p.el.getBoundingClientRect().bottom > 0);
+    held = { anchor, at: anchor ? anchor.el.getBoundingClientRect().top + window.scrollY : 0, inner: [] };
   }
   function putPlace() {
     const was = held;
     held = null;
-    const p = was && was.anchor;
-    if (!p || !p.el.isConnected || p.el.hidden) return;
+    if (!was) return;
+    // An inner scroll the browser cut short as the draws ended, put back now that arrange() cut its body to its
+    // length again, unless the reader scrolled it since.
+    was.inner.forEach((e) => { if (e.p.el.isConnected && e.p.body.scrollTop === e.got) e.p.body.scrollTop = e.y; });
+    const p = was.anchor;
+    if (!p || !p.el.isConnected || p.el.hidden || window.scrollY <= 0) return;
     const by = p.el.getBoundingClientRect().top + window.scrollY - was.at;
     if (by) window.scrollBy({ top: by, left: 0, behavior: 'instant' });
   }
@@ -460,10 +465,17 @@
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(putPlace); else putPlace();
   }
   // The inner scroll of each panel body scrolled down, held for one round's draws and put back as they end, before the
-  // next frame, so no scroll of the reader's own comes in between: [[panel, scrollTop], ...].
-  const holdInner = () => (app.grid ? shownPanels().filter((p) => p.body.scrollTop > 0).map((p) => [p, p.body.scrollTop]) : []);
+  // next frame, so no scroll of the reader's own comes in between: [{ p, y }, ...]. A body whose new content is
+  // shorter than the height it was cut to has less to scroll until arrange() cuts it again, so the browser cuts the
+  // scroll short (got): the held place keeps it, and putPlace() puts it back after arrange().
+  const holdInner = () => (app.grid ? shownPanels().filter((p) => p.body.scrollTop > 0).map((p) => ({ p, y: p.body.scrollTop })) : []);
   function putInner(inner) {
-    inner.forEach(([p, y]) => { if (p.el.isConnected && p.body.scrollTop !== y) p.body.scrollTop = y; });
+    inner.forEach((e) => {
+      if (!e.p.el.isConnected) return;
+      if (e.p.body.scrollTop !== e.y) e.p.body.scrollTop = e.y;
+      e.got = e.p.body.scrollTop;
+      if (e.got !== e.y && held) held.inner.push(e);
+    });
   }
   function apply(data) {
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
@@ -553,10 +565,17 @@
   function shownAgain() {
     if (doc.hidden) return;
     if (app.grid && app.loaded) app.grid.setAttribute('aria-busy', 'false');
-    if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+    // A round as a live one: the reader's place is kept through the parts that changed while hidden.
+    if (app.last) {
+      holdPlace();
+      const inner = holdInner();
+      idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+      putInner(inner);
+    }
     drawHead();
     arrangeSoon();
     drawTabs();
+    if (app.last) putPlaceSoon();
     if (missed) { missed = false; app.aliveOld = true; refresh(); }
     tick();
   }

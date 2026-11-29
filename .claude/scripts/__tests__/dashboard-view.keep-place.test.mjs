@@ -3,7 +3,7 @@
 // down every refresh, and a panel's own inner scroll was lost with its body drawn anew.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { clone, boot, panel, deliver, next, full, tick, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, panel, deliver, next, full, tick, seen, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const GROWN = 'Grown card for the place test';
@@ -104,18 +104,93 @@ test('a polled refresh that grows a panel above, and ends the Stale banner, keep
 });
 
 // Bug: a page at the top that kept its first panel in place was scrolled off the top when what is above the grid
-// changed in the same round.
+// changed in the same round. With no Stale banner to take away, the head line's wrap moves the grid 40 px down, so
+// the first panel moves and a place held at the top would scroll the page.
 test('a refresh at the top of the page leaves the page at the top', () => {
   const w = boot({ width: 600 });
   deliver(w, full());
   frames(w);
   laidOut(w);
-  tick(w, 400000);
-  assert.equal(w.document.getElementById('banner').hidden, false, 'the Stale banner shows');
+  const first = shown(w)[0], before = topOf(first), head = headSays(w);
+  assert.equal(w.document.getElementById('banner').hidden, true, 'no Stale banner: nothing moves the grid back up');
   const snap = full(w.clock); snap.panels.belt = grown();
   next(w, snap);
   assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new data shows');
-  assert.equal(w.document.getElementById('banner').hidden, true, 'the grid moved up in the round');
+  assert.notEqual(headSays(w), head, 'the head line changed in the round');
+  assert.equal(topOf(first), before + 40, 'the first panel moved down the page in the round');
   assert.deepEqual(w.scrolls, [], 'the page is not scrolled');
   assert.equal(w.y, 0, 'the page stays at the top');
+});
+
+// Bug: a reader who scrolled to the top between a live update and the next frame was scrolled down again by what the
+// panel above the held one grew.
+test('a live update leaves the page at the top when the reader scrolled there before the next frame', () => {
+  const w = feedLaidOut();
+  scrolledTo(w);
+  w.sources[0].emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  w.y = 0;  // the reader drags the scrollbar to the top before the next frame
+  frames(w);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new data shows');
+  assert.deepEqual(w.scrolls, [], 'the page is not scrolled');
+  assert.equal(w.y, 0, 'the page stays at the top');
+});
+
+// The browser's clamp of an inner scroll: a body drawn anew with less content than the height it was cut to has
+// nothing to scroll until arrange() cuts it again (writes its maxHeight), so a scrollTop set in between is cut to 0.
+function clamps(w, body) {
+  const seen = new w.MutationObserver(() => {});
+  seen.observe(body, { childList: true, subtree: true, characterData: true });
+  let at = 120, room = 400, max = body.style.maxHeight;
+  const look = () => { if (seen.takeRecords().length) { room = 0; at = 0; } };
+  Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => { look(); return at; }, set: (v) => { look(); at = Math.max(0, Math.min(v, room)); } });
+  Object.defineProperty(body.style, 'maxHeight', { configurable: true, get: () => max, set: (v) => { look(); max = v; room = 400; } });
+}
+function feedLaidOut() {
+  const w = boot({ feed: true, width: 600 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frames(w);
+  laidOut(w);
+  es.emit('snapshot', full());
+  frames(w);
+  return w;
+}
+
+// Bug: the inner scroll was put back before arrange() cut the body to its length again, while the browser had cut
+// the scroll to 0, so the reader's place in the panel was lost though it fit after the layout.
+test('a live update keeps an inner scroll the browser cut short until the panel is laid out', () => {
+  const w = feedLaidOut();
+  const body = panel(w, 'belt').querySelector('.panel-body');
+  clamps(w, body);
+  w.sources[0].emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  frames(w);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new data shows');
+  assert.equal(body.scrollTop, 120, 'Belt\'s inner scroll is put back after the layout');
+});
+
+test('a polled refresh keeps an inner scroll the browser cut short until the panel is laid out', () => {
+  const w = boot({ width: 600 });
+  deliver(w, full());
+  frames(w);
+  const body = panel(w, 'belt').querySelector('.panel-body');
+  clamps(w, body);
+  const snap = full(w.clock); snap.panels.belt = grown();
+  next(w, snap);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new data shows');
+  assert.equal(body.scrollTop, 120, 'Belt\'s inner scroll is put back after the layout');
+});
+
+// Bug: the page shown again drew the parts that changed while it was hidden with no place held, so a panel above the
+// one the reader was on that grew moved it down the screen.
+test('the page shown again after a live update in the background keeps the panel on screen', () => {
+  const w = feedLaidOut();
+  const anchor = scrolledTo(w), before = topOf(anchor);
+  seen(w, false);
+  w.sources[0].emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  assert.ok(!panel(w, 'belt').textContent.includes(GROWN), 'a hidden page draws nothing');
+  seen(w, true);
+  frames(w);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new data shows');
+  assert.equal(topOf(anchor), before, `${anchor.dataset.panel} stays at the same height on screen (scrolls: ${JSON.stringify(w.scrolls)})`);
 });
