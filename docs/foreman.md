@@ -131,6 +131,10 @@ see only that project. It shows:
   host).
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
+- with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
+  Lanes)`. To start them, give a lane that kind on the Rules tab (**Lanes**), or turn `laneLend` on. With `laneLend`
+  on, a lane starts a card of another kind only while the queue has no card of its own kinds, so the line goes away
+  but those cards can still wait.
 - the cards that wait on other issues, and the held issues, by number. After each held issue, in brackets, what holds it
   and the step that clears it: `#12 (your hold: control release)`, `#13 (split: waits for its parts #14 #15)` or
   `#16 (card blocked: retry)`. `control release` frees only an issue you hold. For any other, it changes nothing and

@@ -144,6 +144,9 @@
 #   read. Given with or without the open issues.
 #   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
+#   unserved: each kind of the queued issues (order), cards (cards, less the held and those a rule skips) and main-red
+#   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), lib/cardlanes.sh), as {kind, count,
+#   cards: the issue numbers, card ids and main-red commits}; [] when every queued kind has a lane, or the control record does not read.
 # open: every open issue and where it is (issues: each with its labels), below at open; umbrellas: each open parent
 #   (an issue with GitHub sub-issues) as one entry {issue, title, parts, done, all, inFlight, closed}; null when gh cannot list the issues.
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
@@ -1159,8 +1162,8 @@ snapshot() (
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
-    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
-    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE"'
+    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
+    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;
     # The totals: the dollars of the steps that are priced, and how many are left out for having no price.
@@ -1550,12 +1553,15 @@ snapshot() (
          # The step that runs now after a stall (stalled, in the live record) has no line yet: its stall is counted here.
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
          beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind} + umbrella + byof + times],
-       queue: {next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
+       queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
          cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $shuts; $fu; $control.rules // {}; $prio)
            | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end),
-         red: $rq},
+         red: $rq}
+         | .unserved = unserved($control; $cap0; $lmax; [(.order // [])[] | {id: .issue, kind: .cardKind}]
+           + [(.cards // [])[] | select((.held | not) and .rule == null) | {id: .card, kind: .cardKind}]
+           + [(.red // [])[] | {id: .sha, kind: "red"}])),
        open: $openpart,
        control: $control,
        modelSettings: $settings,
