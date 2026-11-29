@@ -91,10 +91,12 @@ t_tadebug() {
   grep -q -- '--model m-debug --effort high --permission-mode acceptEdits' "$STUB/td-args.$a" && grep -q -- '--tools Read,Grep,Glob,Bash,Edit,Write' "$STUB/td-args.$a" \
     || fail "the claude debugger was not started on its model and effort with tools that run commands and edit, its edits accepted in its worktree alone: $(cat "$STUB/td-args.$a")"
   # Its commands run in Claude Code's sandbox, which writes in the worktree and /tmp alone, with no way out of it, and
-  # the session does not start without it.
+  # the session does not start without it. Bug it catches: the main checkout's shared Git folder left writable, which
+  # Claude Code's sandbox grants a linked worktree's commands, so a debugger could move a branch of main.
   out=$(sed -nE 's/.* --settings (\{.*\}) --strict-mcp-config .*/\1/p' "$STUB/td-args.$a")
-  jq -e '.sandbox | .enabled == true and .failIfUnavailable == true and .autoAllowBashIfSandboxed == true and .allowUnsandboxedCommands == false
-    and (.filesystem.allowWrite | index("/tmp"))' <<<"$out" > /dev/null || fail "the claude debugger's commands do not run in a sandbox that holds them in its worktree: $(cat "$STUB/td-args.$a")"
+  jq -e --arg g "$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)" '.sandbox | .enabled == true and .failIfUnavailable == true and .autoAllowBashIfSandboxed == true and .allowUnsandboxedCommands == false
+    and (.filesystem.allowWrite | index("/tmp")) and .filesystem.denyWrite == [$g]' <<<"$out" > /dev/null \
+    || fail "the claude debugger's commands do not run in a sandbox that holds them in its worktree, with main's Git folder denied: $(cat "$STUB/td-args.$a")"
   grep -q -- '-s workspace-write .*-m x-debug1 -c model_reasoning_effort="low"' "$STUB/td-args.$b" || fail "the codex debugger was not started on its model and effort in a sandbox it may write: $(cat "$STUB/td-args.$b")"
   # The brief asks for the report's headings in their order, in at most 80 lines, and names the case.
   out=$(cat "$STUB/td-prompt.$a")

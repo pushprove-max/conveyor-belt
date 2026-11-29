@@ -81,12 +81,17 @@ tadebugstart() { # <id> <the record, running> <worktree>
 }
 # The settings a Claude debugger runs with (tarun(), --settings): its Bash commands in Claude Code's sandbox, which
 # writes only in its working folder, the worktree, and in /tmp and $TMPDIR, where a test run writes its scratch files;
-# no command out of it; and no start at all when the sandbox cannot start. Its edits are accepted in the worktree alone
+# no command out of it; and no start at all when the sandbox cannot start. The worktree is a linked one, and Claude
+# Code's sandbox lets a linked worktree's commands write the main checkout's shared Git folder (its refs, its index):
+# that folder is denied (denyWrite), so a debugger cannot move a branch of main. With no Git folder to deny it fails,
+# and the session does not start. Its edits are accepted in the worktree alone
 # (--permission-mode acceptEdits): one out of it asks, and a session with no one to answer is refused it. A Codex
 # debugger's sandbox (workspace-write) holds it in the same places.
 tadebugbox() {
-  jq -cn --arg t "${TMPDIR:-/tmp}" '{sandbox: {enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true,
-    allowUnsandboxedCommands: false, filesystem: {allowWrite: (["/tmp", $t] | unique)}}}'
+  local g
+  g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$g" ] || return 1
+  jq -cn --arg t "${TMPDIR:-/tmp}" --arg g "$g" '{sandbox: {enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true,
+    allowUnsandboxedCommands: false, filesystem: {allowWrite: (["/tmp", $t] | unique), denyWrite: [$g]}}}'
 }
 # A debugger's end (tarun(), before its worktree is removed): <id>.diff, the worktree's diff against <commit>, new files
 # and all; its run list and script go. A diff that cannot be kept (a full disk) fails, printing the reason as a JSON

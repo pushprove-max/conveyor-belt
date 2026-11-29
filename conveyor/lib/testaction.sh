@@ -619,10 +619,10 @@ tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force
 # TESTACTION_TIMEOUT (a debugger's, lib/testdebug.sh: TADEBUGLIMIT, with tools that run commands and write in its worktree alone: tadebugbox()) with its text going to <id>.txt as it comes, and its record written last with how it ended.
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.
 tarun() { # <the record> <worktree> <prompt>
-  local r=$1 wt=$2 f tp='' tx txp stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID px='' keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=()
+  local r=$1 wt=$2 f tp='' tx txp stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID px='' keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=() bx
   trap 'stopped=1' TERM
   jqget "$r" id id cli cli model model effort effort action how || return 1
-  [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; box=(--settings "$(tadebugbox)"); }
+  [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; [ "$cli" != claude ] || { bx=$(tadebugbox) || { tadrop "$wt"; tafail "$id" "the sandbox of the debugger could not be set: no Git folder of $MAIN"; return 1; }; box=(--settings "$bx"); }; }
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
   : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)")

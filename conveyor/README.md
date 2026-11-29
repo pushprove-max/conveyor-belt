@@ -1897,7 +1897,8 @@ a session's, with `action` debug, `case`, its own `cli`, `model` and `effort`, a
 debugger of the same command. Each debugger works in a worktree of its own of the commit of main at the ask, and it
 can run commands and change files there. It can write only in the worktree, `/tmp` and `$TMPDIR`: `codex` runs in its
 `workspace-write` sandbox, and `claude` runs its commands in the Claude Code sandbox and does not start when that
-sandbox cannot start. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) names only that
+sandbox cannot start. The Claude Code sandbox lets a command in a linked worktree write the main checkout's `.git`
+folder, so the debugger's settings deny writes to that folder: a debugger cannot move a branch of main. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) names only that
 case, and `test.fileCommand` (or Conveyor's own runner when the pack sets none) runs it. Its brief asks for the root
 cause with evidence, the smallest fix that keeps every check, the fault (test or engine), and 10 runs in a row after
 the fix. It asks for a report of at most 80 lines with the headings Cause, Evidence, Fault, Runs and Fix, in that
