@@ -314,13 +314,17 @@ t_pretestlimit() {
 }
 
 # pretest() called as cardreview() calls it, on c7's change to a.txt (linked to a.test.sh). A pass writes one test line
-# with before: "review"; a second call writes nothing (once a card).
-# Bugs it catches: no test line, or one without before; the tests ran twice.
+# with before: "review" and <worktree>.pretest holding only {patch}, cardpatch() of the change that passed, in place of
+# a stale one from an earlier run; a second call writes nothing (once a card).
+# Bugs it catches: no test line, or one without before; the tests ran twice; no .pretest, or a stale or wrong patch in it.
 t_pretestpass() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  echo '{"patch":"stale"}' > "$FXWT.pretest"
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0
-    pretest; echo "1: go=$go"; pretest; echo "2: go=$go"'
+    pretest; echo "1: go=$go"; pretest; echo "2: go=$go"
+    p=$(cardpatch "$wt"); [ -n "$p" ] && jq -e --arg p "$p" ". == {patch: \$p}" "$wt.pretest" > /dev/null && echo "patch: ok"'
   [ "$(grep '^[12]:' "$T/$CASE/run.out" | paste -sd , -)" = "1: go=,2: go=" ] || fail "pretest() did not go on to the review: $(cat "$T/$CASE/run.out")"
+  grep -qx 'patch: ok' "$T/$CASE/run.out" || fail "pretest()'s pass did not write <worktree>.pretest as {patch} of cardpatch(): $(cat "$FXWT.pretest" 2>&1)"
   [ "$(st 'select(.step == "test") | "\(.result) \(.before)"')" = "pass review" ] && [ "$(wc -l < "$STUB/tests")" = 1 ] \
     || fail "pretest() run twice did not write one pass line with before review, its tests run once: $(st 'select(.step == "test") | tojson') $(cat "$STUB/tests" 2>&1)"
   recok "$ST/cards.jsonl" "pretest()"
@@ -339,6 +343,20 @@ t_pretestcheck() {
     cardfailed() { echo "cardfailed"; go=next; }; pretest; echo "go=$go tfix=$tfix"'
   [ "$(grep -E '^(cardfailed|go=)' "$T/$CASE/run.out" | paste -sd , -)" = "go= tfix=" ] && [ ! -e "$STUB/tests" ] && [ -z "$(st 'select(.step == "test")')" ] \
     || fail "pretest() ran the tests, or sent the failed project checks to a test fix, in place of going on to the review: $(cat "$T/$CASE/run.out") $(st 'select(.step == "test") | tojson')"
+}
+
+# pretest()'s run fails on c7's change: it goes to cardfailed() (stubbed: a fix round) and leaves no <worktree>.pretest,
+# though one from an earlier pass is there. Bug it catches: a stale .pretest said the tests passed on a change whose
+# run failed.
+t_pretestfailfile() {
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  echo 'echo x >> "$STUB/tests"; echo "a.test.sh: one failed"; exit 1' > "$STUB/test-cmd"
+  echo '{"patch":"stale"}' > "$FXWT.pretest"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 tmain=""
+    cardfailed() { echo "cardfailed before=$tbefore"; go=next; }; pretest; echo "go=$go"'
+  [ "$(grep -E '^(cardfailed|go=)' "$T/$CASE/run.out" | paste -sd , -)" = "cardfailed before=review,go=next" ] && [ -s "$STUB/tests" ] && [ ! -e "$FXWT.pretest" ] \
+    || fail "pretest()'s failed run did not go to cardfailed() as a run before the review, or left <worktree>.pretest: $(cat "$T/$CASE/run.out") $(cat "$FXWT.pretest" 2>&1)"
 }
 
 # pretest() passes a.test.sh run whole, timed (1 CPU second), and the Test step's run after it (tests(), as cardtest()
@@ -447,8 +465,8 @@ t_pretestskips() {
   tune 'del(.test.fileCommand)'; fx_in "$v"'; pretest; echo "nofilecmd: go=$go runs=$(cat "$STUB/tests" 2>/dev/null | wc -l)"'; out+=$'\n'$(cat "$T/$CASE/run.out")
   [ "$(grep -E '^(fin|land|red|redfix|nofilecmd):' <<<"$out" | paste -sd , -)" = "fin: go= runs=0,land: go= runs=0,red: go= runs=0,redfix: go= runs=0,nofilecmd: go= runs=0" ] \
     || fail "pretest() ran tests, or did not go on to the review, for a port's review (fin), a kept review (land), a red main in a run with no LOOPFIX (red) or for its fix card (redfix), or no test.fileCommand (nofilecmd): $out"
-  [ -z "$(st 'select(.step == "test")')" ] && [ ! -e "$STUB/tests" ] \
-    || fail "pretest() ran the tests for a port's review, a kept review, a red main or a pack with no test.fileCommand: $(st 'select(.step == "test") | tojson') $out"
+  [ -z "$(st 'select(.step == "test")')" ] && [ ! -e "$STUB/tests" ] && [ ! -e "$FXWT.pretest" ] \
+    || fail "pretest() ran the tests, or wrote <worktree>.pretest, for a port's review, a kept review, a red main or a pack with no test.fileCommand: $(st 'select(.step == "test") | tojson') $out"
 }
 
 # A card that carries an earlier card's review only for its findings (resumeplan(): its review file beside the

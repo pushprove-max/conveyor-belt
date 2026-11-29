@@ -650,7 +650,8 @@ when the project's checks (`test.checkCommand`) fail. The Test step then gives t
 a card that starts from a kept review, for the one review of a blocked card's kept work that a card brings onto main
 after the review loop of that work ended, or for a review that is reused. A card that keeps only the findings of an
 earlier review has the run. A pass writes a `pass` line with
-`before: "review"`, and the review starts. A failure writes a `fail` line with `before: "review"`, and the card goes
+`before: "review"` and the file `<worktree>.pretest`, which holds the change that passed (`{patch}`), and the review
+starts. A failure writes a `fail` line with `before: "review"`, and the card goes
 on as after a failed Test step. The failed cases run on main. When each one also fails there, the card waits for
 main. When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
