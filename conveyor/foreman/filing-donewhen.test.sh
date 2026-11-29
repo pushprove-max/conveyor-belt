@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # The Foreman refuses an issue with no `## Done when` section that holds a `- <text>` bullet: its filing hook
-# (foreman.sh filing, filing-cause.sh no_donewhen, after no_benefit) and its filing ask (foreman/lib.sh ask: `card`,
+# (foreman.sh filing, filing-donewhen.sh no_donewhen, after no_benefit) and its filing ask (foreman/lib.sh ask: `card`,
 # `testissue` and each body of `parts <parent> --new`, issueform after benefit_line).
 # Bug caught: only gh_write asked for the section, after the Foreman's issue had passed every check of its own, so a
 # Foreman's `gh issue create` or `ask <project> card` with a Cause, a Benefit line and no Done-when items got no word
@@ -59,6 +59,23 @@ printf 'Benefit: a row.\n  ## Done when\n- The row shows.\n' > "$M/body.md"
 nodonewhen 'gh issue create --title x --body-file body.md'
 printf 'Benefit: a row.\n## Done when\n## Done when\n- The row shows.\n' > "$M/body.md"
 nodonewhen 'gh issue create --title x --body-file body.md'
+# Bug caught: the hook took `--body "` or `body=` anywhere in a body file line as the start of an inline body, so a
+# heading named in prose was a section.
+printf 'Benefit: a row.\nSee --body "## Done when\n- The row shows.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+printf 'Benefit: a row.\nSee body=## Done when\n- The row shows.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+# Bug caught: the hook counted the headings with the fenced blocks taken out, so a fenced `## Done when` before the
+# real one was not a second heading, though issueform refuses it and DONEWHEN reads the fenced one, with no item.
+printf 'Benefit: a row.\n```\n## Done when\n```\n## Done when\n- The row shows.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n\`\`\`\n## Done when\n\`\`\`\n## Done when\n- The row shows.'"
+# Bug caught: the hook read the options after an inline body's closing quote as the text of its last bullet.
+nodonewhen "gh issue create --body \$'Benefit: a row.\n## Done when\n- ' --title x"
+filed "gh issue create --body \$'Benefit: a row.\n## Done when\n- The row shows.' --title x"
+filed 'gh issue create --body "Benefit: a row.
+## Done when
+- \"Save\" shows the row." --title x'
 # Bug caught: the hook took a bullet that starts with a quote for no text, though a quote in a body file ends nothing.
 printf 'Benefit: a row.\n## Done when\n- "Save" shows the new row.\n' > "$M/body.md"
 filed 'gh issue create --title x --body-file body.md'
@@ -71,6 +88,18 @@ filed "gh issue create --title One --body \$'Benefit: a row.\n## Done when\n- It
 filed "gh api repos/example/alpha/issues -f title=example -f 'body=## Done when
 - The row shows.
 Benefit: the owner asked for it.'"
+# Bug caught: dw_bodies cut the text before an option by the BASH_REMATCH of its field match, not of the body match, so
+# a body before a later field (`-f title=x`) was never read and the issue was refused (with set -u on bash 5.1, every
+# inline body was).
+filed "gh api repos/example/alpha/issues -f 'body=## Done when
+- The row shows.
+Benefit: the owner asked for it.' -f title=example"
+# Bug caught (review E2): dw_bodies joined every body of the command, but gh files only the last of a repeated `--body`,
+# `-b` or `body=` field, so an earlier body with a section passed a last one without.
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' --body 'Benefit: a row.'"
+nodonewhen "gh issue create --title x -b \$'Benefit: a row.\n## Done when\n- The row shows.' -b 'Benefit: a row.'"
+nodonewhen "gh api repos/example/alpha/issues -f \$'body=Benefit: a row.\n## Done when\n- The row shows.' -f title=x -f 'body=Benefit: a row.'"
+filed "gh issue create --title x --body 'Benefit: a row.' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
 # A command taken for filing whose body cannot be read (another client, a subcommand made by an expansion with no body)
 # is held, not refused, as the benefit check leaves it: refusing it would block the Foreman's reads of the issues list.
 filed "curl --netrc https://api.github.com/repos/example/alpha/issues"

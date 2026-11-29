@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # filing-cause.sh: the Foreman's check that a fix issue it files has a `## Cause` section (no_cause), sourced by
 # foreman.sh, whose filing hook calls it; it uses foreman.sh files, lib.sh stdin_file and lib/issueform.sh ISSUEFORM_WHY
-# (no_donewhen, below, the last of its four checks). It is a file of its own so that
+# (no_donewhen, in filing-donewhen.sh, which it sources, the last of its four checks). It is a file of its own so that
 # a change to it selects its tests and only them: in foreman.sh, they were one of more linked test files than a card's
 # Test step runs. Its name selects them (conveyor/foreman/filing-cause.test.sh, its stem and `.test.sh`) in both the
 # engine's selector and .conveyor/test-changed.sh, which finds only a test whose name starts with the source's stem.
@@ -284,9 +284,9 @@ heredocs() {
   printf '%s' "$o"
 }
 # filing_read <hook input>: reads the issue text of a filing command, once, for no_cause and no_design: 0 when the
-# command files an issue, with one entry for each issue it files (filing_parts) in FT_TEXTS, FT_TIS, FT_OS and
-# FT_UNREADS, each as filing_part reads it; 1 when it files none (the four are then not set).
-FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=()
+# command files an issue, with one entry for each issue it files (filing_parts) in FT_TEXTS, FT_TIS, FT_OS,
+# FT_UNREADS and FT_DWS, each as filing_part reads it; 1 when it files none (the five are then not set).
+FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=()
 filing_read() {
   local cmd t p k n d pre='' bo parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
@@ -298,14 +298,14 @@ filing_read() {
   d=$(jq -r '.cwd // empty | strings' <<<"$1" 2>/dev/null); [ -n "$d" ] || d=$PWD
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
-  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=()
+  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=()
   mapfile -d '' parts < <(filing_parts "$cmd")
   # A part with more than one `"$(cat <file>)"` body word is read once for each, so each file is checked alone.
   for p in "${parts[@]}"; do
     k=0 bo=$(heredocs "$pre" 0); [[ $pre != *$'\n' ]] || bo+=$'\n'
     while :; do
       filing_part "$p" "$k" "$d" "$bo"
-      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD")
+      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW")
       n=$FT_NCAT k=$((k + 1))
       [ "$k" -lt "$n" ] || break
     done
@@ -346,23 +346,33 @@ filing_parts() {
   printf '%s\0' "${s:p}"
 }
 # shell_word <text>: the shell word that starts the text, printed as Bash reads it, with its quotes and backslashes taken
-# out (`body=@"$f"` is `body=@$f`, `'a b.md'` is `a b.md`). It ends at an unquoted blank or a character that ends a word
+# out (`body=@"$f"` is `body=@$f`, `'a b.md'` is `a b.md`). In a `$'...'` quote `\n`, `\t` and `\r` are that
+# character and `\\`, `\'` and `\"` the character after the backslash; in a double quote a backslash goes only before
+# `$`, a backquote, `"` or `\`. It ends at an unquoted blank or a character that ends a word
 # (`;`, `|`, `&`, `<`, `>`, `)`, a backquote: `-<<<'text'` is `-`).
 shell_word() {
   local s=$1 w='' i=0 c q=''
   while ((i < ${#s})); do
     c=${s:i:1}
     i=$((i + 1))
+    if [ "$q" = a ]; then
+      if [ "$c" = "'" ]; then q=''
+      elif [ "$c" = '\' ]; then
+        c=${s:i:1} i=$((i + 1))
+        case $c in n) w+=$'\n' ;; t) w+=$'\t' ;; r) w+=$'\r' ;; \\ | \' | \") w+=$c ;; *) w+=\\$c ;; esac
+      else w+=$c; fi
+      continue
+    fi
     if [ -n "$q" ]; then
       if [ "$c" = "$q" ]; then q=''
-      elif [ "$q" = '"' ] && [ "$c" = '\' ]; then w+=${s:i:1}; i=$((i + 1))
+      elif [ "$q" = '"' ] && [ "$c" = '\' ] && [[ ${s:i:1} == [\$\`\"\\] ]]; then w+=${s:i:1}; i=$((i + 1))
       else w+=$c; fi
       continue
     fi
     case $c in
       "'" | '"') q=$c ;;
       '\') w+=${s:i:1}; i=$((i + 1)) ;;
-      '$') [[ ${s:i:1} == [\'\"] ]] || w+=$c ;;
+      '$') if [ "${s:i:1}" = "'" ]; then q=a i=$((i + 1)); elif [ "${s:i:1}" != '"' ]; then w+=$c; fi ;;
       [[:space:]\;\|\&\<\>\)\`]) break ;;
       *) w+=$c ;;
     esac
@@ -599,12 +609,13 @@ inline_bodies() {
 }
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
-# path of the body file it names when that file cannot be read (else empty). FT_NCAT: how many `"$(cat <file>)"` body
+# path of the body file it names when that file cannot be read (else empty), FT_DW the body text the Done-when check
+# reads (issue_no_donewhen). FT_NCAT: how many `"$(cat <file>)"` body
 # words the part has; the text read carries the file of the one numbered k (from 0, the default). A relative body file
 # is read from <dir> (the folder the command starts in, the current one by default) moved by the `cd` commands before
 # it (cd_dir), in <before> (the command text before the part, with its comments and here-document bodies left out, as
 # in FT_O) and in the part.
-FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0
+FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW=''
 filing_part() {
   local cmd=$1 k=${2:-0} d=${3-$PWD} f t ti=0 fc='' bd r='' bo=${4-}
   # u: the command with its shell comments made spaces (uncommented), as bash reads no word in them. o: u with its
@@ -651,7 +662,10 @@ filing_part() {
   local sp se us
   sp=$(filing_cmd "$(heredocs "$cmd" 2)" at); se=$((${sp% *} + ${sp#* }))
   uq=$(unquoted "$u"); bcut "$uq" 0 "$se"; uq=${BCUT//$'\\\n'/}
-  if [[ $uq =~ $hd ]]; then hc=$(unfenced 0 "" "$(heredocs "$cmd" 1 0 "$se")")
+  # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the
+  # inline bodies read as Bash reads them (dw_bodies) and a body file whole, each with its fenced blocks kept.
+  local dw=''
+  if [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 0 "$se"); hc=$(unfenced 0 "" "$dw")
   else
     bcut "$u" 0 "$se"; us=$BCUT
     # `ask <project> testissue <test file> <title> <body>` has no --body (a `--body` in its text is text): its body is
@@ -689,10 +703,11 @@ filing_part() {
     fi
     # The quotes are found and read in us, u up to the end of the filing command.
     inline_bodies "$us" "$pre" "$ask" "$w"; hc+=$IB_TEXT
+    dw=$(dw_bodies "$us" "$pre" "$ask" "$w")
   fi
   hc=${hc//$'\002'/\\n}
-  [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc")
-  FT_TEXT=$hc FT_TI=$ti FT_O=$o
+  [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc") dw+=$'\n'$fc
+  FT_TEXT=$hc FT_TI=$ti FT_O=$o FT_DW=$dw
 }
 # has_heading <title>: 0 when FT_TEXT has a `## <title>` heading: the line whole, exactly two hashes, at a line start (up
 # to three spaces before them, as Markdown allows), after a newline or the quote that opens the body, so '### Cause' and
@@ -702,11 +717,11 @@ has_heading() {
   [[ $FT_TEXT =~ ${hs}${t}${he} ]]
 }
 # filing_each <check>: 0 when the check is 0 for one issue of the command filing (read by filing_read), with FT_TEXT,
-# FT_TI, FT_O and FT_UNREAD set to that issue's; 1 when it is 0 for none.
+# FT_TI, FT_O, FT_UNREAD and FT_DW set to that issue's; 1 when it is 0 for none.
 filing_each() {
   local i
   for i in "${!FT_TEXTS[@]}"; do
-    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]}
+    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]}
     "$1" && return 0
   done
   return 1
@@ -766,29 +781,5 @@ benefit_refusal() {
     printf 'Not run: the body file %s cannot be read, so its "Benefit:" line could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_BENEFIT"; fi
 }
-# no_donewhen: 0 when the command filing (read by filing_read) files an issue in a form that can be read (issue_files)
-# whose text has not exactly one Done-when heading, a `## Done when` line (any case) followed, before the next heading,
-# by a line `- <text>`, as gh_write's issueform (lib/issueform.sh) asks. A heading is read at a line start, or just after
-# the word that opens an inline body (`--body`, `-b`, a field's `body=`, the body word of `ask <project> testissue`)
-# and its quote: an indented one, or one after a quote in prose (`See "## Done when`), is none. A second `# Done when` or
-# `## Done when` line fails, as DONEWHEN reads the first section alone. A bullet whose only text is the quote that closes
-# the body (`- '`) has no text; one that starts with a quote (`- "Save" shows.`) has. FT_UNREAD is then that issue's.
-no_donewhen() { filing_each issue_no_donewhen; }
-issue_no_donewhen() {
-  issue_files || return 1
-  ! awk 'BEGIN { w = "(\\$?\047[^\047]*\047|\\$?\"[^\"]*\"|[^ \t\"\047])+"
-      o = "((^|[ \t;&|])(--body|-b)[ \t=]+|body=|testissue[ \t]+" w "[ \t]+" w "[ \t]+)\\$?[\"\047]?"
-      any = "^(.*" o ")?##?[ \t]+done when[ \t]*$"; two = "^(.*" o ")?##[ \t]+done when[ \t]*$" }
-    { l = $0; sub(/\r$/, "", l); t = tolower(l) }
-    t ~ any { n++; s = n == 1 && t ~ two; next }
-    l ~ /^[ \t]*#+([ \t]|$)/ { s = 0; next }
-    s && sub(/^[ \t]*-[ \t]+/, "", l) { sub(/["\047][ \t]*$/, "", l); if (l ~ /[^ \t]/) ok = 1 }
-    END { exit !(ok && n == 1) }' <<<"$FT_TEXT"
-}
-# donewhen_refusal: the refusal text of no_donewhen: ISSUEFORM_WHY (lib/issueform.sh, which lib.sh sources), the text
-# gh_write gives, or, when the body file the command names cannot be read, a text that names its path (FT_UNREAD).
-donewhen_refusal() {
-  if [ -n "$FT_UNREAD" ]; then
-    printf 'Not run: the body file %s cannot be read, so its "## Done when" section could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
-  else printf '%s' "$ISSUEFORM_WHY"; fi
-}
+# no_donewhen, its dw_bodies and donewhen_refusal: filing-donewhen.sh.
+. "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
