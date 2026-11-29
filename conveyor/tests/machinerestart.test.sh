@@ -121,13 +121,64 @@ t_restartcancelgap() {
   [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "the service was restarted after --cancel said it was stopped (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
   [ ! -e "$MARK" ] || fail "a marker was left after the cancelled restart: $(cat "$MARK")"
 }
+# Bug it catches: a loop on a pin older than the marker reads no marker in its roomed(), so it took a slot after the
+# last look at the cards found none, and the go, which read only the marker, restarted the service over that card.
+# Here beta's loop runs roomed() with no marker read, through the real lock, right after that look: within a 1-minute
+# limit, machine-restart restarts nothing and names beta's card.
+t_restartoldpin() {
+  mrsetup 0 0
+  mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
+    restartbusy() { local b; b=$(realbusy) || return 1
+      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json; restarting() { return 1; }; mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" )
+      printf "%s" "$b"; }
+    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ -e "$T/$CASE/took" ] && [ ! -s "$T/$CASE/took" ] || fail "beta's older roomed() took no slot after the last look: $(cat "$T/$CASE/took" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "machine-restart restarted, or did not fail, over the card beta started after the last look (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  grep -qF "beta (1 card running)" "$T/$CASE/run.out" || fail "the end does not name beta's card: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the go counted only the slot files under the lock, so a card that beta's older loop started after
+# the last look and that waits by its next turn (loop.json 1, written first, then the slot file 0 under the lock, as
+# turncount() and slotturn() write them) was stopped by the restart. Here beta's loop takes a slot through the real
+# roomed(), then writes that turn: within a 1-minute limit, machine-restart restarts nothing and names beta's card.
+t_restartoldidle() {
+  mrsetup 0 0
+  mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
+    restartbusy() { local b; b=$(realbusy) || return 1
+      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json; restarting() { return 1; }
+        mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" && says "$B" 1 && mlocked slotput 0 false )
+      printf "%s" "$b"; }
+    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ -e "$T/$CASE/took" ] && [ ! -s "$T/$CASE/took" ] && jq -e '.running == 0' "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" >/dev/null \
+    || fail "beta's older loop did not take a slot and then count its card as waiting: $(cat "$T/$CASE/took" "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "machine-restart restarted, or did not fail, over the waiting card beta started after the last look (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  grep -qF "beta (1 card running)" "$T/$CASE/run.out" || fail "the end does not name beta's waiting card: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the go let the machine's lock open before the service was restarted, so a loop on an older pin,
+# which reads no marker, took a slot after the go's last count and the restart stopped that new card. Here beta's
+# older roomed() asks through the real lock while the service restarts (onkick), its wait for the lock cut to 1 s:
+# it gets no slot, and the restart goes on.
+t_restartgolock() {
+  mrsetup 0 0
+  mrrun 'flock() { [ "$1" != -w ] || set -- -w 1 "${@:3}"; command flock "$@"; }
+    onkick() { ( RUNNING=0 MSLOT=$MACH/slots/beta.json; restarting() { return 1; }; mlocked roomed "{\"cap\":null,\"paused\":false}" ); echo $? > "$T/$CASE/took.rc"; }
+    machinerestart'
+  [ "$(cat "$T/$CASE/took.rc" 2>/dev/null)" = 1 ] && ! jq -e '.running > 0' "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" >/dev/null 2>&1 \
+    || fail "beta's older roomed() took a slot while the service restarted (exit $(cat "$T/$CASE/took.rc" 2>&1)): $(cat "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] && [ ! -e "$MARK" ] \
+    || fail "machine-restart with no card did not restart the service once and remove the marker (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: a --cancel while the service was being restarted said the restart was stopped. Here --cancel runs
-# through the real command while the restart runs: it fails and says the restart cannot be stopped; the restart was
-# asked once and its marker is removed.
+# through the real command while the restart runs, so it waits for the machine's lock, which the go holds until the
+# marker is removed (fd 4, the go's hold of it, is closed in the cancel): it fails and says nothing is stopped; the
+# restart was asked once and its marker is removed.
 t_restartcancellate() {
   mrsetup 0 0
-  mrrun 'onkick() { ( machinerestart --cancel ) > "$T/$CASE/cancel.out" 2>&1; echo $? > "$T/$CASE/cancel.rc"; }; machinerestart'
-  [ "$(cat "$T/$CASE/cancel.rc" 2>/dev/null)" = 1 ] && grep -qF 'cannot be stopped' "$T/$CASE/cancel.out" \
+  # The cancel is a child of the lock's subshell, so its status comes back through a FIFO, read once it ends; its
+  # stdout is not the go's $(...), which would wait for it.
+  mkfifo "$T/$CASE/cancel.fifo"
+  mrrun 'onkick() { { ( machinerestart --cancel ) > "$T/$CASE/cancel.out" 2>&1; echo $? > "$T/$CASE/cancel.fifo"; } 4>&- >/dev/null 2>&1 & }
+    machinerestart; rc=$?; cat "$T/$CASE/cancel.fifo" > "$T/$CASE/cancel.rc"; exit $rc'
+  [ "$(cat "$T/$CASE/cancel.rc" 2>/dev/null)" = 1 ] && grep -qF 'nothing is stopped' "$T/$CASE/cancel.out" && ! grep -qF 'is not restarted' "$T/$CASE/cancel.out" \
     || fail "--cancel while the service restarted did not refuse: exit $(cat "$T/$CASE/cancel.rc" 2>&1): $(cat "$T/$CASE/cancel.out" 2>&1)"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "the restart was not asked once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
   [ ! -e "$MARK" ] || fail "the marker was left after the restart: $(cat "$MARK")"
