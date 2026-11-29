@@ -483,14 +483,16 @@ A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then 
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. If the copied
 value would remove a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that
 lane. When you set Lanes, Cards at once is set too, at its value
-now or at the value copied from a project, so that **Next** does not cut the lanes you set.
+now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
+remove a lane with kinds is not copied: Cards at once stays at its value now.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
 them. This occurs when Cards at once shows its default, or a value from a preset, which holds no lanes. That value
 would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
 The build machine makes the same check on the lanes it holds, so a lane given kinds after the Board last read the project
-is not removed either: **Next** says that it was not done and names the lane.
+is not removed either: **Next**, or the change on Lanes that sets the copied Cards at once, says that it was not done
+and names the lane.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
 first.
@@ -545,7 +547,10 @@ one control, and the value in force is the selected part.
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
    tests. The **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
    100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes fill a row and go on to a new row
-   when they do not fit. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
+   when they do not fit. A change on Lanes, and its Undo, changes only the lanes it changes on the screen. Each other
+   lane keeps the kinds the project holds for it: a lane past those shown, if the project holds more lanes than Cards
+   at once (`conveyor.sh control lanes`), and a lane given kinds after the Board last read the project. A starting
+   shape sets each lane shown, so a lane that had kinds before the Board read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude use reaches this percent. The use now is beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots

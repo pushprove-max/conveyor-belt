@@ -353,8 +353,11 @@
   // shown when that is Off: the engine refuses solo while it is on (onbOrder). In the same way, Skip the Test step On
   // leads with Only the Test step runs tests as shown when that is Off, and Only the Test step runs tests On leads with
   // Skip the Test step as shown when that is Off and The Test step as shown when that is On (ONB_PAIR). Lanes leads
-  // with Cards at once only when Lanes is copied too (a project's lanes): a copied Cards at once alone (a preset's,
-  // which holds no lanes) would cut the lanes shown, so Lanes keeps Cards at once at its value now. The copied
+  // with Cards at once only when Lanes is copied too (a project's lanes) and drawn at the copied count (onbLaneCap): a
+  // copied Cards at once alone (a preset's, which holds no lanes), or one that cuts a lane with kinds (a project's 2
+  // with Card 3 at Test fixes), would cut the lanes shown, so Lanes keeps Cards at once at its value now. With no whole
+  // list of lanes sent after it, the lead is `cap <n> keep`: the host refuses it if a lane saved since the snapshot
+  // has kinds it would cut (onbNext does the same). The copied
   // changes themselves (onbConfirm) are not sent twice, and a default button (OB.plain) sends its default alone. A rule
   // the box does not ask (confirmed before) leads with nothing.
   // Of the test rules: whether rule k is at its value the engine takes with any other (ONB_OFF), and the rules a sent
@@ -373,7 +376,10 @@
       if (!cp || same(cp[1], steps)) return [];
       return cp[1].map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
     };
-    const out = (k === 'lanes' && onbCopy('lanes', c) ? lead('cap') : []).concat(lead(k), steps);
+    const ln = k === 'lanes' ? onbCopy('lanes', c) : null, its = lead(k);
+    const whole = its.some(([a, as]) => a === 'lanes' && !['lend', 'edit'].includes(list(as)[0]));
+    const cap = ln && onbLaneCap(['lanes'], (x) => OB.set.has(x), c, ln, ln[2]) ? lead('cap') : [];
+    const out = cap.map(([a, as]) => (a === 'cap' && !whole ? [a, list(as).concat('keep')] : [a, as])).concat(its, steps);
     const sent = out.flatMap(([a, as]) => (a === 'rules' ? list(as) : []));
     const pre = [...new Set(sent.flatMap((s) => ONB_PAIR[s] || []))].filter((x) => x !== k && !mine.has(x) && OB.keys.includes(x) && !OB.set.has(x));
     return pre.flatMap((x) => { const cp = onbCopy(x, c); return cp && ONB_OFF[x](cp[2].rules) ? cp[1] : []; }).concat(out);

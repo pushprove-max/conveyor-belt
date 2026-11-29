@@ -128,8 +128,14 @@
   const GUESS = {
     rules: (r, action, a) => rulesGuess(r, a),
     cap: limitGuess,
-    // The lanes (parts/rules-lanes.js): `lanes <json>` or `lanes lend on|off`.
-    lanes: (r, action, a) => { if (a[0] === 'lend') r.laneLend = a[1] === 'on'; else r.lanes = JSON.parse(a[0]); return [r, 'lanes']; },
+    // The lanes (parts/rules-lanes.js): `lanes <json>`, `lanes edit <json>` (null: a lane kept, as is each past it) or
+    // `lanes lend on|off`.
+    lanes: (r, action, a) => {
+      if (a[0] === 'lend') r.laneLend = a[1] === 'on';
+      else if (a[0] === 'edit') { const e = JSON.parse(a[1]), got = list(r.lanes); r.lanes = Array.from({ length: Math.max(e.length, got.length) }, (_, i) => (i < e.length && e[i] !== null ? e[i] : got[i] || [])); }
+      else r.lanes = JSON.parse(a[0]);
+      return [r, 'lanes'];
+    },
     guard: limitGuess,
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },

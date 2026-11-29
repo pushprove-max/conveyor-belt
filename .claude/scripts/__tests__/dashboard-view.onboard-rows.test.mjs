@@ -114,8 +114,8 @@ test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut t
   const drop = new w.Event('drop', { bubbles: true, cancelable: true });
   drop.dataTransfer = { getData: () => 'issue' };
   const posts = await sent(w, () => act(box(w), 'lane-1').dispatchEvent(drop));
-  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', [JSON.stringify([['issue'], [], [], [], [], [], [], ['test']])]]],
-    'the drop of GitHub issues on Card 1 sends all eight lanes, Card 8\'s Test fixes kept');
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null, null, null, null, null, null, null])]]],
+    'the drop of GitHub issues on Card 1 sends Card 1 of the eight lanes, Card 8\'s Test fixes kept');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'true', 'the saved drop sets Lanes');
   assert.equal(rowOf(w, 'cap').dataset.set, 'true', 'the saved drop sets Cards at once, at the 8 the lanes were drawn for');
   const nexts = await sent(w, () => act(box(w), 'onboard-next').click());
@@ -126,7 +126,7 @@ test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut t
 // the preset's 2 cards: GitHub issues given to Card 1 sent two lanes and the host dropped Card 3's Test fixes, with an
 // Undo that put back only the two. Lanes is now drawn at the cap in force when the preset's cap would cut a lane with
 // kinds; with no such lane it is still drawn at the preset's cap.
-for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']], [['issue'], [], ['test']]], ['three open lanes', [[], [], []], [['issue'], []]]]) {
+for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']], [['issue'], null, null]], ['three open lanes', [[], [], []], [['issue'], null]]]) {
   test(`Setup: a preset's Cards at once 2 and a Lanes edit at cap 3 with ${shape}`, async () => {
     const d = snap(null);
     Object.assign(d.panels.rules.data.control, { cap: 3, lanes });
@@ -141,8 +141,8 @@ for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']],
     await toLimits(w);
     act(box(w), 'lanes-kind-issue').click();
     const posts = await sent(w, () => act(box(w), 'lane-1').click());
-    assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', [JSON.stringify(want)]]],
-      `Careful (cap 2), lanes ${JSON.stringify(lanes)}: GitHub issues on Card 1 sends ${JSON.stringify(want)}`);
+    assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify(want)]]],
+      `Careful (cap 2), lanes ${JSON.stringify(lanes)}: GitHub issues on Card 1 sends the edit ${JSON.stringify(want)}`);
   });
 }
 
@@ -165,8 +165,30 @@ test('Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved past i
   await toLimits(w);
   act(box(w), 'lanes-kind-issue').click();
   const posts = await sent(w, () => act(box(w), 'lane-1').click());
-  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', [JSON.stringify([['issue'], [], ['test']])]]],
-    `cap 2, lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 3 too: ${JSON.stringify(posts)}`);
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null])]]],
+    `cap 2, lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone, and the host keeps Card 3: ${JSON.stringify(posts)}`);
+});
+
+// Bug: at cap 2 with three saved lanes (`control lanes '[[],[],["test"]]'`), Setup drew Lanes for the two cards in
+// force, and GitHub issues given to Card 1 sent only two lanes: `control lanes` replaced the list and Card 3's Test
+// fixes was lost, with no Undo. A Lanes edit now sends only the lanes it changes, null for each other, and the host
+// keeps the rest (t_lanesedit, conveyor/tests/cardlanes.test.sh, runs this input on the host and keeps Card 3).
+test('Setup: a preset\'s Cards at once 2 and a Lanes edit at cap 2 keep Card 3\'s Test fixes saved past the cap', async () => {
+  const d = snap(null);
+  Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [[], [], ['test']] });
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null,
+    presets: [{ id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2 } }] };
+  const w = boot({ tab: 'rules' });
+  deliver(w, d);
+  const pick = act(box(w), 'onboard-copy');
+  pick.value = 'preset:careful';
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  await toLimits(w);
+  act(box(w), 'lanes-kind-issue').click();
+  const posts = await sent(w, () => act(box(w), 'lane-1').click());
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null])]]],
+    'Careful (cap 2), cap 2 and lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone of the two lanes drawn');
 });
 
 // Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap).

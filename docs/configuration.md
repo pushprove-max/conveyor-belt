@@ -1229,8 +1229,13 @@ wide or less, the lanes stack, one lane to a row.
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for
 test fixes and main-red fixes, test fixes first. `conveyor.sh control lanes '<lanes>' from '<was>'` sets them only
-while the record holds the lanes `<was>` (`[]` when it lists none), and else changes nothing. The Rules tab's Undo
-sends it this way. The Rules tab shows the queue as it goes through the lanes, and each
+while the record holds the lanes `<was>` (`[]` when it lists none), and else changes nothing.
+`conveyor.sh control lanes edit '<lanes>'` changes only some lanes:
+Card 1 first, each item a lane's kinds, or `null` to keep that lane. Each lane past the list stays as saved too. For
+example, `conveyor.sh control lanes edit '[["issue"], null]'` gives Card 1 GitHub issues and keeps every other lane. A change on Lanes on the
+Rules tab, and its Undo, is sent this way, so it does not remove a lane that it does not show, or one that was given kinds
+after the Board last read the project. A starting shape is different: it sets each lane shown, and keeps only the lanes
+past those. The Rules tab shows the queue as it goes through the lanes, and each
 card on the belt shows its lane ("Card 2") in the colour of its kind.
 
 Setup writes the control record of a new project. In it, new issues start held, and each issue that is open at setup

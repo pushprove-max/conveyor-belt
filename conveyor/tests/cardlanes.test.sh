@@ -136,6 +136,39 @@ t_lanesfrom() {
   [ "$(jq -c .lanes "$ST/control.json")" = '[["test"]]' ] || fail "a refused shape changed the lanes: $(jq -c .lanes "$ST/control.json")"
 }
 
+# Bug: a Board Lanes edit sent the whole list it drew, and `control lanes` replaced the saved list with it. At cap 2
+# with `[[],[],["test"]]` saved, GitHub issues on Card 1 sent two lanes and Card 3's Test fixes was lost; at cap 3, a
+# `control lanes` saved after the Board's snapshot was lost the same way. The Board now sends only the lanes it
+# changes (`control lanes edit`, null for each other lane): the host keeps each other lane as the record it holds has it.
+t_lanesedit() {
+  setup '[]'
+  local out x
+  # shellcheck disable=SC2329 # called below
+  lanes() { jq -c .lanes "$ST/control.json"; }
+  loop control cap 2 > /dev/null && loop control lanes '[[],[],["test"]]' > /dev/null || fail "cap 2 and the lanes were refused"
+  loop control lanes edit '[["issue"],null]' > /dev/null && [ "$(lanes)" = '[["issue"],[],["test"]]' ] \
+    || fail "at cap 2, control lanes edit '[[\"issue\"],null]' did not keep Card 3's Test fixes: $(lanes)"
+  loop control lanes edit '[[],null]' > /dev/null && [ "$(lanes)" = '[[],[],["test"]]' ] \
+    || fail "the Undo, control lanes edit '[[],null]', did not keep Card 3's Test fixes: $(lanes)"
+  # The snapshot the Board drew at cap 3 has three open lanes; Card 3 gets Test fixes after it, before the edit.
+  loop control cap 3 > /dev/null && loop control lanes '[[],[],[]]' > /dev/null && loop control lanes '[[],[],["test"]]' > /dev/null || fail "cap 3 and the lanes were refused"
+  loop control lanes edit '[["issue"],null,null]' > /dev/null && [ "$(lanes)" = '[["issue"],[],["test"]]' ] \
+    || fail "control lanes edit '[[\"issue\"],null,null]', from a snapshot older than Card 3's Test fixes, lost it: $(lanes)"
+  # A move changes both lanes; lanes past the record's are open, and the open ones sent past it are saved.
+  loop control lanes '[["red"],["issue"],["test"]]' > /dev/null
+  loop control lanes edit '[["issue"],["red"]]' > /dev/null && [ "$(lanes)" = '[["issue"],["red"],["test"]]' ] || fail "a move from Card 1 to Card 2 was not saved: $(lanes)"
+  loop control lanes '[]' > /dev/null && loop control lanes edit '[null,["heal"],[]]' > /dev/null && [ "$(lanes)" = '[[],["heal"],[]]' ] || fail "an edit with no lanes saved did not save it: $(lanes)"
+  loop control lanes '[["test"]]' > /dev/null
+  for x in '[]' '[["nope"]]' '[["test","test"]]' '[1]' '{"a":1}' 'null' 'not json' "[$(printf 'null,%.0s' {1..100})null]"; do
+    out=$(loop control lanes edit "$x" 2>&1); [ $? = 2 ] || fail "control lanes edit $x was not refused: $out"
+  done
+  for x in 'edit' 'edit [[]] [[]]' '[[]] [[]]'; do
+    # shellcheck disable=SC2086 # each word is one argument
+    out=$(loop control lanes $x 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "control lanes $x was not refused with the usage: $out"
+  done
+  [ "$(lanes)" = '[["test"]]' ] || fail "a refused control lanes edit changed the lanes: $(lanes)"
+}
+
 # Bug: every place on the belt took the next card of any kind. With Card 1 held, the free Card 2 runs test fixes, then
 # release fixes: the flaky-test issue #6 starts on it before the older #5 and the release fix #7. With the order
 # turned round, #7 starts there. Each picked line names its lane and kind, and passes the record check.

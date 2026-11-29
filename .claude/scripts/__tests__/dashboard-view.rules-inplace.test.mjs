@@ -183,19 +183,19 @@ test('Lanes: a queue change that moves one lane\'s forecast keeps each lane', ()
   lanes().forEach((l, i) => assert.equal(l, was[i], `lane ${i + 1} is the node it was`));
 });
 
-// Bug it catches: a lane kept through a refresh dropped with the lanes of its first draw: a kind dropped on Card 1
-// after another tab gave Card 3 Main-red fixes sent every lane without it, and took Main-red fixes off.
+// Bug it catches: a lane kept through a refresh dropped with the lanes of its first draw: a kind dropped on Card 3
+// after another tab gave it Main-red fixes sent Card 3 without it, and took Main-red fixes off.
 test('Lanes: a kind dropped on a lane kept through a refresh keeps the lanes the refresh brought', async () => {
   const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]);
   answer(w, e);
   deliver(w, d);
-  const first = act(lanesRow(w), 'lane-1');
+  const third = act(lanesRow(w), 'lane-3');
   next(w, e);
-  assert.equal(act(lanesRow(w), 'lane-1'), first, 'Card 1 is the lane it was');
+  assert.equal(act(lanesRow(w), 'lane-3'), third, 'Card 3 is the lane it was');
   const drop = new w.Event('drop', { bubbles: true, cancelable: true });
   drop.dataTransfer = { getData: () => 'heal' };
-  assert.deepEqual(await sent(w, () => first.dispatchEvent(drop)), [{ action: 'lanes', args: [JSON.stringify([['heal'], [], ['test', 'red']])], repo: 'sample' }],
-    'the drop sends the lanes of the refresh, with Self-heals on Card 1');
+  assert.deepEqual(await sent(w, () => third.dispatchEvent(drop)), [{ action: 'lanes', args: ['edit', JSON.stringify([null, null, ['test', 'red', 'heal']])], repo: 'sample' }],
+    'the drop sends Card 3 as the refresh brought it, with Self-heals last');
 });
 
 // Bug it catches: a control drawn the same was kept through a refresh with new data, and its press read the snapshot

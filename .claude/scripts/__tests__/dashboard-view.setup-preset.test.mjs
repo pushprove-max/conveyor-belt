@@ -66,7 +66,7 @@ test('Setup preset: a drop on Lanes sends every lane of the Cards at once in for
   await settle(); await settle();
   const sends = w.posts.splice(0).map((p) => p.body);
   assert.deepEqual(sends.filter((p) => p.action === 'cap' || p.action === 'lanes').map((p) => [p.action, p.args]),
-    [['lanes', [JSON.stringify([['issue'], [], ['test']])]]], `Lanes (${input}) sends all three lanes and no cap: ${JSON.stringify(sends)}`);
+    [['lanes', ['edit', JSON.stringify([['issue'], null, null])]]], `Lanes (${input}) sends an edit of all three lanes, Card 1 alone changed, and no cap: ${JSON.stringify(sends)}`);
 });
 
 // Bug it catches: a preset's Pack's setting of Test before a push was sent as the pack's value now (push-check on), so

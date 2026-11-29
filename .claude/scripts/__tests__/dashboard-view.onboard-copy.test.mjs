@@ -294,6 +294,8 @@ test('Setup: Copy from a project in a Review changes no rule confirmed before', 
 
 // Bug: with the copied lanes and lending the same as this project's, Keep as shown on Lanes sent nothing and set
 // Cards at once with it (onbSet), so the step was confirmed at this project's cap 2 while Lanes showed the copied 4.
+// With no list of lanes sent after it, the cap goes with keep: the host refuses it if a lane saved since the snapshot
+// has kinds it would cut.
 test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards at once', async () => {
   const w = boot({ query: RULES_SAMPLE });
   const d = snap('buildhost');
@@ -303,8 +305,27 @@ test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards 
   copy(w);
   await walk(w, 'Limits');
   const keep = await sent(w, () => act(box(w), 'onboard-keep-lanes').click());
-  assert.deepEqual(args(keep, 'cap'), [['4']], `Keep as shown on Lanes sets Cards at once to the copied 4: ${JSON.stringify(keep)}`);
+  assert.deepEqual(args(keep, 'cap'), [['4', 'keep']], `Keep as shown on Lanes sets Cards at once to the copied 4, with keep: ${JSON.stringify(keep)}`);
   assert.equal(args(keep, 'lanes').length, 0, `and sends no lanes, the same here: ${JSON.stringify(keep)}`);
+});
+
+// Bug: with [[],[],["test"]] and lending off in both projects, at cap 3 here and cap 2 in widgetshop, GitHub issues
+// given to Card 1 sent widgetshop's `cap 2` first, which cut Card 3, and the edit, the same on Card 3 before and after,
+// did not put it back. A copied Cards at once that cuts a lane with kinds is not sent: Lanes is drawn at the 3 in force.
+test('Setup: Copy from a project at a lower Cards at once keeps Card 3\'s Test fixes through a Lanes edit', async () => {
+  const w = boot({ query: RULES_SAMPLE });
+  const d = snap('buildhost', { cap: 2, lanes: [[], [], ['test']], laneLend: false });
+  Object.assign(d.panels.rules.data.control, { cap: 3, lanes: [[], [], ['test']], laneLend: false });
+  deliver(w, d);
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  copy(w);
+  await walk(w, 'Limits');
+  const input = 'cap 3 here, cap 2 in widgetshop, [[],[],["test"]] in both, GitHub issues on Card 1';
+  assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-lane').length, 3, `Lanes (${input}) shows the three lanes in force`);
+  act(box(w), 'lanes-kind-issue').click();
+  const posts = await sent(w, () => act(box(w), 'lane-1').click());
+  assert.deepEqual(posts.filter((p) => p.action === 'cap' || p.action === 'lanes').map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null, null])]]],
+    `Lanes (${input}) sends no cap and Card 1 alone: ${JSON.stringify(posts)}`);
 });
 
 // Bug: with Skip the Test step on here and widgetshop holding Only the Test step runs tests on and Skip the Test step

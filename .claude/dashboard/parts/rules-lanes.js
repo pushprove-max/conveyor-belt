@@ -89,9 +89,16 @@
   }
   const dot = (k) => { const d = S.ctx.h('span', `lanes-dot lk-${k}`); d.setAttribute('aria-hidden', 'true'); return d; };
   // A lanes change, sent at once; Undo sends the lanes shown before it, and only while the record holds the lanes the
-  // change left (lanesStill). Both keep the record's lanes past those shown (tail: the lanes past Cards
-  // at once, which come back when it is raised; `control lanes` keeps them).
-  const sendLanes = (next, was, tail) => send('lanes', [JSON.stringify(next.concat(tail))], null, ['lanes', [JSON.stringify(was.concat(tail))]]);
+  // change left (lanesStill). Each sends only the lanes it changes, Card 1 first, null for each other (`lanes edit`): the
+  // host keeps each other lane as its record holds it, past the lanes drawn too (tail: the lanes past Cards at once,
+  // which come back when it is raised; `control lanes` keeps them, and so does an edit, so it is not sent). The lanes
+  // drawn are a snapshot's, at most the cap shown, and the whole list sent dropped the rest: a Card 1 edit at cap 2
+  // dropped Card 3's kinds, as did one sent after a `control lanes` the snapshot did not have yet.
+  // An edit is never longer than the whole list, so it fits the request the whole list fits at 100 lanes. A starting
+  // shape (whole) sends every lane drawn, none kept: it sets each lane, and a lane the snapshot shows as the shape has
+  // it may hold other kinds on the host by now. Its Undo sends only the lanes it changed.
+  const changed = (to, from) => JSON.stringify(to.map((l, i) => (JSON.stringify(l) === JSON.stringify(from[i]) ? null : l)));
+  const sendLanes = (next, was, tail, whole) => send('lanes', ['edit', whole ? JSON.stringify(next) : changed(next, was)], null, ['lanes', ['edit', changed(was, next)]]);
   // The record's lanes past the n shown (up to SHOWN), each with its known kinds once; none past the last with kinds.
   function lanesPast(c, n) {
     const all = lanesOf(c, list(c && c.lanes).length), last = all.findLastIndex((l) => l.length > 0);
@@ -140,7 +147,7 @@
     const held = IDS.includes(S.laneHeld) ? S.laneHeld : null;
     const shape = SHAPES.find(([, , make]) => JSON.stringify(make(Math.min(capNow, SHOWN))) === JSON.stringify(lanes));
     box.append(h('span', 'board-from', 'Start from'), seg('Start from', ...SHAPES.map(([id, text, make]) => choice(text, `lanes-shape-${id}`, `Start from: ${text}`,
-      !!shape && shape[0] === id, () => sendLanes(make(Math.min(capNow, SHOWN)), lanes, tail)))));
+      !!shape && shape[0] === id, () => sendLanes(make(Math.min(capNow, SHOWN)), lanes, tail, true)))));
     // The tray: tap a kind, then a lane (Enter on each; Escape drops it), or drag it onto a lane.
     const tray = h('div', 'lanes-tray');
     tray.setAttribute('aria-label', 'Kinds of card');
