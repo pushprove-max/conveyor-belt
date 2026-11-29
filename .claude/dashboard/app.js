@@ -588,6 +588,7 @@
 
   // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
+  // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
   // render, empty, error, isEmpty, and optionally count, tick, same and attention(data) (how many things on it need
   // the owner: the count on its tab), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,

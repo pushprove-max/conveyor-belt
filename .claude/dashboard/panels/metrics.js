@@ -57,6 +57,9 @@
     projects: true,  // filtered to one project, its measurements alone, and its row beside the machine's in the side-by-side table
     // The tiles and charts always show; the rows are the recent cards under them.
     rows: 5, // the step of its lists of cards (ctx.more)
+    // With no recent cards (none, or a snapshot with no measurements per card) it has no rows: its sections are never
+    // counted as rows and cut at the panel's length.
+    rowsOnly: true,
     // The live part holds the newest cards the snapshot keeps; the others of the 7 days come from the history, with
     // the machine's time to land, a median over every one of them.
     older: (d, o) => Object.assign({}, d, {

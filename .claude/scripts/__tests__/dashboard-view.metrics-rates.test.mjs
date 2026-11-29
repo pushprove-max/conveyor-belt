@@ -105,7 +105,7 @@ const FIGURES = {
     steps: [['Build', '$396.00', '55%', '$2.20', '▲ $0.20'], ['Review', '$144.00', '20%', '$0.80', '▼ $0.20'], ['Judge', '$36.00', '5%', '$0.20', '= same'], ['Fix', '$144.00', '20%', '$0.80', '▼ $0.20']],
     times: ['Slot wait4 min · 13 min', 'Build16 min · 32 min'], queue: /an issue waited 2 h 10 min in the queue \(median\)/,
     models: [['$3.00', '1.9M', '75%'], ['$1.00', '610k', '25%']], projects: [['sample', '1.25', '$5.00', '$4.00']],
-    after: '60% of the landed cards landed after one review.',
+    after: '60% of the landed cards landed after one review.', afterBars: ['108', '50', '14', '8'],
     quality: [['Passed first review', '60%', '▲ from 55%'], ['Rebuild rate', '7%', '▼ from 9%'], ['Follow-up rate', '34%', '▲ from 33%'], ['Findings per card', '2.0', '▼ from 2.3']],
     blocks: ['tests failed 12 (60%)', 'conflict 8 (40%)'],
     costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked r3 · 3 reviews · 2 fixes', '89% of the $10.00 card limit']],
@@ -124,7 +124,7 @@ const FIGURES = {
     times: ['Slot wait2 min · 6 min', 'Build8 min · 16 min'], queue: /an issue waited 1 h 05 min in the queue \(median\)/,
     models: [['$3.20', '2.1M', '80%'], ['$0.80', '440k', '20%']], projects: [['sample', '1.50', '$6.00', '$4.00']],
     // 20 of the 33 landings: the one with no review counts in the whole.
-    after: '60.6% of the landed cards landed after one review. 1 landed with no review.',
+    after: '60.6% of the landed cards landed after one review. 1 landed with no review.', afterBars: ['20', '9', '3', '0'],
     quality: [['Passed first review', '64%', '▲ from 58%'], ['Rebuild rate', '6%', '= same'], ['Follow-up rate', '31%', '▼ from 36%'], ['Findings per card', '1.8', '▼ from 2.1']],
     blocks: ['tests failed 2 (67%)', 'visible change 1 (33%)'],
     costly: [[['#422', 'Orders: sort by date', '$8.91'], ['changes asked r3 · 3 reviews · 2 fixes', '89% of the $10.00 card limit']]],
@@ -145,6 +145,9 @@ function figures(w, e) {
   assert.deepEqual(rowsOf(w, 'models').map((r) => r.slice(1)), e.models);
   assert.deepEqual(rowsOf(w, 'projects'), e.projects);
   assert.equal(text(chartOf(w, 'after').querySelector('.foot')), e.after);
+  // The count over each bar of Reviews to land (1, 2, 3, more): the foot uses only the first, so counts swapped
+  // between the bars of 2 and 3 reviews pass the foot and fail here.
+  assert.deepEqual(Array.from(chartOf(w, 'after').querySelectorAll('g.bar text.count'), text), e.afterBars, `${e.tab}: the count of each bar of Reviews to land`);
   assert.deepEqual(rowsOf(w, 'quality'), e.quality);
   assert.deepEqual(Array.from(chartOf(w, 'quality').querySelectorAll('.legend li'), text), e.blocks);
   const parts = (el) => Array.from(el.children, text);
@@ -190,6 +193,23 @@ test('metrics by running hour: Most costly cards are not counted as rows of the 
   assert.equal(panel(w, 'metrics').querySelector('.panel-foot').hidden, true, 'no "5 of 7" foot');
   assert.equal(body(w).querySelectorAll('.rows > li').length, 5, 'the five recent cards are the rows');
 });
+
+// Bug it catches: with no Recent cards list (a snapshot with no measurements per card gives cards: null; or none
+// landed: []), the panel's length control counted the sections as its rows and cut the panel after five of them.
+function noRecentCards(cards) {
+  const d = data();
+  d.panels.metrics.data.cards = cards;
+  const w = boot();
+  deliver(w, d);
+  const p = panel(w, 'metrics'), what = `cards: ${JSON.stringify(cards)}`;
+  assert.deepEqual(headings(w), SECTIONS('average per running hour, by day'), `${what}: every section is drawn`);
+  assert.equal(body(w).querySelector('h3.group-title'), null, `${what}: no Recent cards list`);
+  assert.equal(body(w).classList.contains('scrolls'), false, `${what}: the panel is not cut`);
+  assert.equal(p.dataset.rows, '0', `${what}: the sections are not counted as rows`);
+  assert.equal(p.querySelector('.panel-foot').hidden, true, `${what}: no "5 of N" foot`);
+}
+test('metrics by running hour: with no measurements per card (cards: null) the sections are not rows of the panel\'s length', () => noRecentCards(null));
+test('metrics by running hour: with no recent cards (cards: []) the sections are not rows of the panel\'s length', () => noRecentCards([]));
 
 // Bug it catches: an idle hour (no step ran, no card landed) drew as a bar or a point of 0, as if the loop had run and
 // done nothing, or was left out of the grid; and a period with no running hour gave a rate of 0 or NaN in place of
