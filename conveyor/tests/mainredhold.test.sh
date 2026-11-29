@@ -106,6 +106,36 @@ t_mainredholdzero() {
     || fail "a card of issue 0 that no entry names did not wait for main and then go on: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (follow-up of #1813): the fix a Foreman files for a red main is a Tests page card about the failing
+# test file ($TACARDS; no entry of the main-red record names it), which the loop starts beyond the cap (pick.sh
+# redtests()). It reached its test step and waited for main to change as any card: for its own repair, and for good when
+# no other fix card comes. Card c7 of issue 0, the Tests page card about a.test, with main failing a.test: one, runs its
+# tests at once.
+t_mainredholdtests() {
+  redholdsetup
+  redholdnow 'mainred c1 "a.test: one" a.test "$s"; n=0; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"id\": \"t1\", \"file\": \"a.test\", \"card\": \"c7\"}]}" > "$TACARDS"' \
+    "the Tests page card c7 about a.test, with main failing a.test: one"
+}
+
+# Bug it catches: the exemption of t_mainredholdtests taken too wide or read loosely. redhere() for card c7, with main's
+# entry failing `a.test: one` and the file b.test: only a Tests page card record that names c7 as its card now with one
+# of those files lets it run. No record, an empty one, c7 about another file, another card about a.test, c7 only in an
+# entry's earlier cards (was), a file that is a whole case name, and a record that is not json each leave it waiting.
+t_redheretests() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'cd "$R" || exit 8; LOOPFIX=1; s=$(git rev-parse "refs/heads/$BRANCH"); mkdir -p "${TACARDS%/*}"
+    echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}, {\"case\": \"b.test\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
+    for r in none "{\"cards\": []}" "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c7\"}, {\"file\": \"a.test\", \"card\": \"c8\"}]}" \
+      "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c9\", \"was\": [\"c7\"]}]}" "{\"cards\": [{\"file\": \"a.test: one\", \"card\": \"c7\"}]}" "not json" \
+      "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c8\"}, {\"file\": \"a.test\", \"card\": \"c7\"}]}" "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c7\"}]}"; do
+      if [ "$r" = none ]; then rm -f "$TACARDS"; else printf "%s\n" "$r" > "$TACARDS"; fi
+      if redhere c7 > /dev/null; then echo "waits: $r"; else echo "runs: $r"; fi
+    done'
+  [ "$(grep -c '^waits: ' "$T/$CASE/run.out")" = 6 ] && [ "$(grep -c '^runs: ' "$T/$CASE/run.out")" = 2 ] \
+    && [ "$(tail -n 2 "$T/$CASE/run.out" | cut -d: -f1 | tr '\n' ' ')" = 'runs runs ' ] \
+    || fail "redhere c7 with main failing a.test: one and b.test, for each Tests page card record (none, empty, c7 on z.test, c7 only in was, a case name as file, not json; then c7 on a.test, c7 on b.test): not the first six waiting and the last two running: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (E7): a run limited by --only (ONLY) started no fix card (pick.sh; run.sh redfix()) and its loop lets no
 # second one start, yet its card waited on main's open entry for a fix that never came. In that run it starts its tests.
 t_mainredholdonly() {

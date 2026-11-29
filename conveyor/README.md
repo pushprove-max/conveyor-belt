@@ -803,7 +803,8 @@ failure gets a verdict:
   for its change is kept, and so is its place in a batch. A card that waits at a file claim for another card runs no
   test of its own while its worktree is on a commit that the record holds an entry for, even when main has moved past
   that commit: it is fitted onto main first. A card with no GitHub issue (a branch's, a Tests page card) waits as any
-  card does. A card that has given way as many times as it may also gives up its files for this wait, and for a wait
+  card does, but for a Tests page card about a test file that fails on main: it is the fix for main, so it runs its
+  tests at once. A card that has given way as many times as it may also gives up its files for this wait, and for a wait
   after a failed run whose failures all fail on main too, so it cannot hold up the fix card. Only a card that a loop with no limit on its picks started (`conveyor.sh serve`, or
   `conveyor.sh run` with no number) waits. A card of `conveyor.sh land-branch` (it may land the repair itself), and a
   card of a run limited with a number or with `--only` (it may start no fix card), start their tests. Its other steps
