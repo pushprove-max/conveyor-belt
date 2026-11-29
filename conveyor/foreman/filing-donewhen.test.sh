@@ -143,12 +143,27 @@ filed 'gh issue create --title x --body "$(cat old.md)" -b"$(cat good.md)"'
 filed 'gh issue create --title x --body "$(cat old.md)" --body "$(cat old.md)" --body "$(< good.md)"'
 nodonewhen 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md)"'
 nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body "$(cat good.md)" --body "$(cat old.md)"'
+# Bug caught (review E1): dw_bodies took any last `"$(cat ` body for the file filing_part reads, which reads only a cat of
+# one plain file name, so `"$(cat old.md old.md)"` was checked as the earlier good.md; such a body is refused by name.
+oddbody 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md old.md)"' '-b"$(cat old.md old.md)"'
+# Bug caught (review E1): a `"$(cat good.md)"` body with more text joined to its word was checked as good.md alone, but
+# gh files both, here with a second Done-when heading; a cat body that is no whole word is refused by name. Its file is
+# then not read for any check, so the title holds the line the benefit check reads.
+oddbody "gh issue create --title 'Benefit: a row.' -b\"\$(cat good.md)\"\$'\\n## Done when'" "-b\"\$(cat good.md)\"\$'\\n## Done when'"
 # Bug caught (review E2): dw_bodies took a quoted body option word (`'-bText'`) for text, though Bash takes its quotes
 # out and gh files it as the last body; such a word is refused by name. One that is the value of an option is text.
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' \"--body\" 'Benefit: a row.'" '"--body"'
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' \\-b'Benefit: a row.'" "\\-b'Benefit: a row.'"
 filed "gh issue create --title '-b is a flag' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
+# Bug caught (review E2): the scan took an option's value that starts with a dash (`'-b is a flag'`) for an option
+# whose value the next word may be, so a quoted last body option after it was skipped.
+oddbody "gh issue create --body \$'Benefit: a row.\n## Done when\n- The row shows.' --title '-b is a flag' '-bBenefit: a row.'" "'-bBenefit: a row.'"
+# Bug caught (review E2): the scan took any word with a leading dash for an option whose value the next word may be,
+# so `-b<v>`, which holds its own value, let a quoted last body option after it through, and made `--title` a value,
+# so its value `'-b is a flag'` was refused as a body option.
+oddbody "gh issue create --title x -b\$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
+filed "gh issue create -b'Benefit: a row.' --title '-b is a flag' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
 }
 
 # askd <ask arguments>: foreman/lib.sh ask alpha M <arguments> with the real ask (no seam), where M's engine is a stub

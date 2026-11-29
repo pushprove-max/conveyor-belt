@@ -682,18 +682,18 @@ filing_part() {
     # found in the filing command (jc; one in a later command is no body of the issue), as the quotes are (the text
     # before a match is searched again), into cats in command order; this read takes the one numbered k, and FT_NCAT is
     # how many there are, so filing_read reads each one as its own entry: a second one (a later
-    # `--body "$(cat good.md)"`) never stands in for the body that lacks a section.
+    # `--body "$(cat good.md)"`) never stands in for the body that lacks a section. cv: the value cb reads, dw_bodies's only cat body.
     local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
-    local cb="${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
+    local cv="(\"?)[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]" cb; cb="${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=)${cv}"
     # cpos: where each one's `ask` or `--body` word starts in jc, as its file is read from the folder of the `cd`
-    # commands before it, in ja and in jc up to there. One inside a `(...)` (nested: a title's `$(printf %s --body "$(cat x.md)" | wc -c)`) is none.
-    local cats=() cpos=() cr=$jc cf tl
+    # commands before it, in ja and in jc up to there. One inside a `(...)` (nested: a title's `$(printf %s --body "$(cat x.md)" | wc -c)`) is none, and so is one that is no whole word (dw_catend: `"$(cat a.md)"x`).
+    local cats=() cpos=() cr=$jc cf tl cq cl cn cg
     if [ -z "$f" ]; then
       tl=$(toplevel "${jc//x/y}")
       while [[ $cr =~ $cb ]]; do
-        nested "$tl" "${BASH_REMATCH[1]}" \
-          || cats=("${BASH_REMATCH[-4]}" "${cats[@]}") cpos=("${#BASH_REMATCH[1]}" "${cpos[@]}")
-        cr=${cr:0:${#BASH_REMATCH[1]}}
+        cq=${BASH_REMATCH[-6]} cl=${#BASH_REMATCH[0]} cn=${#BASH_REMATCH[1]} cg=${BASH_REMATCH[-4]}
+        nested "$tl" "${cr:0:cn}" || ! dw_catend "$cq" "${cr:cl}" || cats=("$cg" "${cats[@]}") cpos=("$cn" "${cpos[@]}")
+        cr=${cr:0:cn}
       done
     fi
     FT_NCAT=${#cats[@]}
@@ -703,7 +703,7 @@ filing_part() {
     fi
     # The quotes are found and read in us, u up to the end of the filing command.
     inline_bodies "$us" "$pre" "$ask" "$w"; hc+=$IB_TEXT
-    dw_part "$us" "$pre" "$ask" "$w" "$k" "$f" "$d" "$bo" "$ja${jc:0:FT_NCAT ? cpos[FT_NCAT - 1] : 0}" "${cats[@]: -1}"
+    dw_part "$us" "$pre" "$ask" "$w" "$cv" "$k" "$f" "$d" "$bo" "$ja${jc:0:FT_NCAT ? cpos[FT_NCAT - 1] : 0}" "${cats[@]: -1}"
   fi
   hc=${hc//$'\002'/\\n} # A `"$(cat <file>)"` body's file is in dw only when it is the last body (dl), as gh files the last.
   [ -z "$fc" ] ||{ hc+=$'\n'$(unfenced 0 "" "$fc"); { [ "$k" -lt "$FT_NCAT" ] && { [ -z "$dl" ] || [ "$k" -lt $((FT_NCAT - 1)) ]; }; } || dw+=$'\n'$fc; }
