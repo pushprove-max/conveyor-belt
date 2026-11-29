@@ -55,19 +55,27 @@ runs() {
 # $( )): any << whose end word has no quote or \, also one in quotes or a comment, makes the guard read the whole text
 # this way. It refuses more, never less: a search for the restart text next to such a here-document is refused too.
 heredoc_runs() {
-  [[ $1 == *'<<'* && ($1 == *'$('* || $1 == *'`'*) ]] || return 1
-  local rest=$1 t=$1 d open=0 re
-  while [[ $rest =~ (^|[^\<])\<\<-?[[:space:]]*([^[:space:]\<\>\;\&\|\(\)]+)(.*)$ ]]; do
-    rest=${BASH_REMATCH[3]}
-    [[ ${BASH_REMATCH[2]} == *[\'\"\\]* ]] || { open=1; break; }
+  # Bash joins a line that ends in \ to the next one before it reads an opener, so `<\` then `<EOF` opens one too. In a
+  # comment it joins nothing, so `# <\` then `<<EOF` opens one as written: the guard reads the text both ways.
+  local j=${1//$'\\\n'/} s t rest d open re
+  local -a texts=("$1")
+  [ "$j" = "$1" ] || texts+=("$j")
+  for s in "${texts[@]}"; do
+    [[ $s == *'<<'* && ($s == *'$('* || $s == *'`'*) ]] || continue
+    rest=$s open=0
+    while [[ $rest =~ (^|[^\<])\<\<-?[[:space:]]*([^[:space:]\<\>\;\&\|\(\)]+)(.*)$ ]]; do
+      rest=${BASH_REMATCH[3]}
+      [[ ${BASH_REMATCH[2]} == *[\'\"\\]* ]] || { open=1; break; }
+    done
+    [ "$open" = 1 ] || continue
+    # The last $'...' first; each pass makes the text shorter, so the loop ends.
+    t=$s re="^(.*)\\\$'(([^'\\\\]|\\\\.)*)'(.*)\$"
+    while [[ $t =~ $re ]]; do printf -v d '%b' "${BASH_REMATCH[2]}"; t=${BASH_REMATCH[1]}$d${BASH_REMATCH[4]}; done
+    t=${t//[\'\"]/}
+    # A text with no quotes to take off and no lines to join reads the same both ways, and runs has read it already.
+    [ "$t" != "$1" ] && runs "$t" && return 0
   done
-  [ "$open" = 1 ] || return 1
-  # The last $'...' first; each pass makes the text shorter, so the loop ends.
-  re="^(.*)\\\$'(([^'\\\\]|\\\\.)*)'(.*)\$"
-  while [[ $t =~ $re ]]; do printf -v d '%b' "${BASH_REMATCH[2]}"; t=${BASH_REMATCH[1]}$d${BASH_REMATCH[4]}; done
-  t=${t//[\'\"]/}
-  # A text with no quotes to take off reads the same both ways, and runs has read it already.
-  [ "$t" != "$1" ] && runs "$t"
+  return 1
 }
 # live_sub <command>: 0 when bash runs a $( ) or backtick substitution of the command as written: one outside single
 # quotes and $'...' with no backslash before it (one in double quotes runs). seg_words takes the quotes off, so a word

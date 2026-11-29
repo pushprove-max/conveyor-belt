@@ -90,6 +90,14 @@ check "a restart in a here-document after a quoted << is refused" rc=2 \
   "$(run "printf '%s\n' '<<IGNORED' | cat <<EOF"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
 check "a restart after a line that bash joins to the end word is refused" rc=2 \
   "$(run "cat <<EOF"$'\nx\\\nEOF\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+# Bug: the opener `<\` newline `<EOF` (as in conveyor/foreman/filing-cause.test.sh) has no `<<` as written, so the
+# body was not read as a here-document and the apostrophes round the restart were taken as quotes.
+check "a restart in a here-document with an opener split by a \\ line end is refused" rc=2 \
+  "$(run "cat <\\"$'\n'"<EOF"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+# Bug: joining every \ line end also joined a comment's `<\` to the next line's `<<EOF`, which made `<<<EOF` (a here-
+# string, no opener), though bash keeps a comment's lines apart and opens the here-document.
+check "a restart in a here-document after a comment that ends in <\\ is refused" rc=2 \
+  "$(run "# <\\"$'\n'"<<EOF cat"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
 check "a restart in a case inside \$( ) in a here-document is refused" rc=2 \
   "$(run "cat <<EOF"$'\n'"'\$(case x in x) systemctl --user restart conveyor-machine;; esac)'"$'\n'"EOF" | tail -n 1)"
 check "a restart with the verb in \$'...' escapes inside \$( ) in a here-document is refused" rc=2 \
