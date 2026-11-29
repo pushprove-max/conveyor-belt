@@ -172,6 +172,31 @@ t_fidhealsmovedtwin() {
     || fail "after a fix that moved a.txt:3 (guard), replaced a.txt:6 (guard) and a.txt:9 and changed x/b.txt, fixedheals took off other entries than a.txt:9: $out"
 }
 
+# Bug: moveto() gave null for any removed line of a file the diff deletes, before it counted the removed and added
+# lines, so a GO (fixedheals()) took off the self-heals entry of a line that only moved out of that file. The fix moves
+# a.txt:3 (guard) unchanged into the existing h.txt, replaces the same text at a.txt:6 and moves the other lines into
+# the existing r.txt, so Git shows a.txt as deleted: guard is removed twice and added once, so which one moved is not
+# known and both entries stay. The entry at a.txt:1, whose unique line the fix dropped, still goes.
+t_fidhealsmovedgone() {
+  W=$T/$CASE/w; mkdir -p "$W" "$W.rounds"
+  local old ent='' f out d
+  printf '%s\n' one two guard four five guard seven > "$W/a.txt" && echo h > "$W/h.txt" && echo r > "$W/r.txt" \
+    && git -C "$W" init -q && git -C "$W" add -A && old=$(git -C "$W" write-tree) || fail "the worktree could not be made"
+  rm "$W/a.txt" && printf '%s\n' h guard > "$W/h.txt" && printf '%s\n' r two four five call seven > "$W/r.txt" \
+    && git -C "$W" add -A || fail "the fix could not be staged"
+  d=$(git -C "$W" diff "$old" "$(git -C "$W" write-tree)")
+  { grep -qx -- '+++ /dev/null' <<<"$d" && [ "$(grep -cx -- '-guard' <<<"$d")" = 2 ] && [ "$(grep -cx -- '+guard' <<<"$d")" = 1 ]; } \
+    || fail "the fix did not delete a.txt with guard removed twice and added once: $d"
+  for f in a.txt:1 a.txt:3 a.txt:6; do
+    ent+=$(jq -cn --arg f "[P3] $f the guard says too little. Proof: $f" '{card: "c0", from: "review", finding: $f}')$'\n'
+    jq -cn --arg f "[P3] $f the guard says too little. Proof: $f" --arg t "$old" '{finding: $f, tree: $t}' >> "$W.rounds/heals.jsonl"
+  done
+  printf '%s' "$ent" > "$T/$CASE/selfheals.jsonl"
+  out=$(fid_eng 'SELFHEALS=$T/$CASE/selfheals.jsonl DOCSDRIFT=$T/$CASE/none fixedheals c0 "$W"') || fail "fixedheals failed: $out"
+  [ "$(jq -c 'map(capture("(?<p>[a-z./]+:[0-9]+)").p)' <<<"$out")" = '["a.txt:1"]' ] \
+    || fail "after a fix that deleted a.txt, moved a.txt:3 (guard) to h.txt, replaced a.txt:6 (guard) and dropped a.txt:1, fixedheals took off other entries than a.txt:1: $out"
+}
+
 # Bug: the review line went to jq as one argument, and a long review (its full text in both reason and tail) passed
 # Linux's 128 KiB limit for one argument, so jq could not start and the fix round kept no findings and no ids.
 t_fidlongreview() {
