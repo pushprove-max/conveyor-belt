@@ -521,6 +521,9 @@ The Foreman's start text lists each kind that is on, with these limits. It reads
 on the host that runs its belt, where the Board turns them on or off. The commands the Foreman runs for a kind also
 run on that host, for that project. `conveyor.sh auto standing` is different: it reads the pack of the checkout where
 you run it, not the pack on the host. Each step
-taken under a kind goes into the ruling log with its kind (source `standing`). For each kind but `review-retry`, the
+taken under a kind goes into the ruling log with its kind (source `standing`). When the engine files a review
+follow-up that `review-followup` lets through, its line names the follow-up (its issue, or its card when it has no
+GitHub issue) and its parent card. It also gives the count of the findings that were not held, and each of them. A
+step that the Foreman logs with `conveyor.sh auto act` keeps the text the Foreman gives. For each kind but `review-retry`, the
 Foreman then tells you about it in one line. A landing by `review-retry` while auto is on is in auto's log, so
 `auto status`, the auto band and the Foreman's account of what auto did show it.

@@ -96,14 +96,18 @@ t_standingretry() {
 # on a.txt: one names only a.txt, one names lib/b.sh too (another pipeline file, not in the change), and one names only
 # a.txt but holds "security", a word of the default auto.reserved. followups()
 # files them, as a landing card does; the pack's kinds are <auto.standing json>. The held findings share one
-# follow-up, the others another (#1893): it prints <the follow-ups json>.
-stfu() { # <auto.standing json> <the follow-ups json>
+# follow-up, the others another (#1893): it prints <the follow-ups json>. With <findings> (one a line), the review has
+# those in place of the three; with "card", the rule followupissues is off, so each follow-up is a card with no issue.
+# STLOG, when set, is the ruling log in place of rulings.jsonl.
+stfu() { # <auto.standing json> <the follow-ups json> [<findings> [card]]
   local w=$T/$CASE/wt
   setup "[$(issue 7 2026-01-01 P1)]"; tune --argjson k "$1" '.pipelineFiles = ["a.txt", "lib/"] | .auto.standing = $k'
-  export CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  [ "${4:-}" != card ] || loop control rules followupissues=off > /dev/null || fail "control rules followupissues=off was refused"
+  export CONVEYOR_RULING_LOG=${STLOG:-$T/$CASE/rulings.jsonl}
   git -C "$R" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || fail "the card's worktree"
-  printf '%s\n' '[P1] a.txt:2 the new line is wrong' '[P1] a.txt:2 does not match lib/b.sh:3' '[P1] a.txt:2 Fix the Security check' \
-    'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$w.review"
+  printf '%s\n' "${3:-[P1] a.txt:2 the new line is wrong
+[P1] a.txt:2 does not match lib/b.sh:3
+[P1] a.txt:2 Fix the Security check}" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$w.review"
   out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && followups c1-7 "$(issue 7 2026-01-01 P1)" "$w.review" ) \
     && [ "$out" = "$2" ] || fail "the follow-ups $2 were not filed: $out"
@@ -117,6 +121,42 @@ t_standingfu() {
     || fail "held with the kind on: $(jq -c .held "$ST/control.json"), not #100102 with the two findings that name lib/b.sh or a reserved word: $(cat "$STUB/filed")"
   [ "$(jq -r 'select(.source == "standing" and .kind == "review-followup") | .answer | test("^#100101, a follow-up of #7 \\(card c1-7\\), was not held: its finding names only files")' "$CONVEYOR_RULING_LOG")" = true ] \
     || fail "the follow-up not held was not logged once: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
+}
+# Two findings that name only the card's own file a.txt, which one follow-up holds.
+STFU2='[P1] a.txt:2 the new line is wrong
+[P2] a.txt:3 the old line is gone'
+STFU2LOG="was not held: its 2 findings name only files of that card's change: F1: [P1] a.txt:2 the new line is wrong; F2: [P2] a.txt:3 the old line is gone"
+# Bug: the log of a grouped follow-up let through said "its findings" with no count and named only the first finding.
+t_standingfugroup() {
+  stfu '["review-followup"]' '[100101]' "$STFU2"
+  [ "$(jq -c .held "$ST/control.json")" = '[]' ] || fail "the follow-up of two findings on a.txt alone was held: $(jq -c .held "$ST/control.json")"
+  [ "$(jq -r 'select(.source == "standing") | .answer' "$CONVEYOR_RULING_LOG")" = "#100101, a follow-up of #7 (card c1-7), $STFU2LOG" ] \
+    || fail "the log of the follow-up of the findings \"$STFU2\" does not count and name both: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
+}
+# Bug: the log of a follow-up that groups a finding off the pipeline (docs/x.md) with one the standing order lets
+# through counted neither: it must say 1 of the 2, and name the freed one by its place in the body (F2).
+t_standingfupart() {
+  stfu '["review-followup"]' '[100101]' '[P2] docs/x.md:1 the word is wrong
+[P1] a.txt:2 the new line is wrong'
+  [ "$(jq -c .held "$ST/control.json")" = '[]' ] || fail "the follow-up of a finding on docs/x.md and one on a.txt alone was held: $(jq -c .held "$ST/control.json")"
+  [ "$(jq -r 'select(.source == "standing") | .answer' "$CONVEYOR_RULING_LOG")" = "#100101, a follow-up of #7 (card c1-7), was not held: 1 of its 2 findings name only files of that card's change: F2: [P1] a.txt:2 the new line is wrong" ] \
+    || fail "the log of the follow-up of a finding on docs/x.md and one on a.txt alone does not count 1 of 2 and name F2: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
+}
+# Bug: the log of a follow-up card with no GitHub issue did not name the card's id.
+t_standingfucard() {
+  local id
+  stfu '["review-followup"]' '[]' "$STFU2" card
+  id=$(jq -r '[.cards[] | .id] | if length == 1 then .[0] else "not one card: \(.)" end' "$ST/testactions/cards.json")
+  [ "$(jq -r 'select(.source == "standing") | .answer' "$CONVEYOR_RULING_LOG")" = "card $id, a follow-up of #7 (card c1-7), $STFU2LOG" ] \
+    && [ "$(jq -c '[.cards[] | .held // false]' "$ST/testactions/cards.json")" = '[false]' ] \
+    || fail "the follow-up card $id of the findings \"$STFU2\" was held, or its log does not name it: $(cat "$CONVEYOR_RULING_LOG" 2>&1) $(cat "$ST/testactions/cards.json")"
+}
+# Bug: a follow-up card with no GitHub issue whose standing yes cannot be logged (the ruling log is under a file, so it
+# cannot be written) goes unheld, with no record that the standing order let it through.
+t_standingfucardnolog() {
+  STLOG=$T/$CASE/wt.review/rulings.jsonl stfu '["review-followup"]' '[]' "$STFU2" card
+  [ "$(jq -c '[.cards[] | .held // false]' "$ST/testactions/cards.json")" = '[true]' ] && [ ! -e "$CONVEYOR_RULING_LOG" ] \
+    || fail "the follow-up card of the findings \"$STFU2\" whose log $CONVEYOR_RULING_LOG could not be written was not held: $(cat "$ST/testactions/cards.json")"
 }
 # Bug: with the kind off (as setup writes the pack), a follow-up on a pipeline file goes unheld with no one asked.
 t_standingfuoff() {

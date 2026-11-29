@@ -18,7 +18,7 @@ fufile() { # <card> <issue json> <review file> <group> <from> <index>...
     # Its Done-when item (gh_write files no issue without one): a bug's asks for a test, a cleanup one's (no type label) for none.
     d="The finding's proof input no longer shows the problem, and a test runs that input."; [ -n "${fb[k]}" ] || d='The finding no longer holds, and the code does what it did before.'
     dw+=$'\n- '"$([ $# = 1 ] || echo "F$i: ")$d"
-    [ -z "${fr[k]}" ] || { fre=$((fre + 1)); frf=${frf:-${ff[k]}}; }
+    [ -z "${fr[k]}" ] || { fre=$((fre + 1)); frf+="${frf:+; }F$i: ${ff[k]:0:200}"; } # each freed finding, as its ### F<i> of the body
   done
   [ $# != 1 ] || w=finding them=it; title="Review follow-ups of $pn: $# findings"; [ $# != 1 ] || title=$(futitle "${ft[$1]}")
   kind=${bug:+$TYPE} fa=${fz[$1]} mark=$(jq -r --argjson i "$lv" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] end' <<<"$PRIOS")
@@ -32,11 +32,10 @@ fufile() { # <card> <issue json> <review file> <group> <from> <index>...
 
 Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$from}"
   [ "$grp" != held ] || hold=1
-  local sl="its $w name"; [ $# != 1 ] || sl+=s; [ "$fre" = $# ] || sl="$fre of its findings name" # the standing yes of review-followup
-  sl="was not held: $sl only files of that card's change: ${frf:0:200}"
+  # The standing yes of review-followup: the count of the findings it let through, and each of them (frf).
+  local sl="its finding names"; [ $# = 1 ] || sl="its $# findings name"; [ "$fre" = $# ] || sl="$fre of its $# findings name"
+  sl="was not held: $sl only files of that card's change: $frf"
   if [ -n "$nocard" ]; then
-    # The standing yes is logged before the card exists (it has no id yet); one that cannot be logged is held, as an issue is.
-    [ "$fre" = 0 ] || standinglog review-followup "a follow-up card of $pn (card $c) $sl" >/dev/null 2>&1 || hold=1
     # Its parent's card is filed before it lands: the card waits on that id, as an issue waits on its parent's landed line (jq/upnext.jq).
     # It has the area label the follow-up issue has (fa), so an area set to Never build holds it too.
     num=$(tcadd "" "$title" "$body"$'\n'"Depends on: $c" "${hold:+held}" "Review follow-up of $pn" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
@@ -55,7 +54,15 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
     [ -z "${fw[k]}" ] || jq -cn --arg f "${ff[k]}" "$ia" i "$num" '{finding: $f, issue: $i}' >> "$ofc" \
       || { unfile "$n" "$r"; echo "follow-up $id filed, but the engine could not note it as an outside finding's, so nothing landed (finding: ${ff[k]:0:200})"; return 1; }
   done
-  [ -z "$nocard" ] || return 0
+  if [ -n "$nocard" ]; then
+    # The standing yes is logged once the card exists, so the line names its id. One that cannot be logged holds the
+    # card (testcardact(), lib/testcardact.sh), as an issue is held below: no pick takes it first, as it waits on its
+    # parent card (<card>), which lands only after this.
+    [ "$fre" = 0 ] || standinglog review-followup "card $id, a follow-up of $pn (card $c), $sl" >/dev/null 2>&1 \
+      || { . "$HERE/lib/testcardact.sh" && out=$(testcardact hold "$num" 2>&1 >/dev/null); } \
+      || { unfile "$n" "$r"; echo "a follow-up that changes a pipeline file could not be held, so nothing landed (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
+    return 0
+  fi
   [ "$fre" = 0 ] || standinglog review-followup "#$num, a follow-up of $pn (card $c), $sl" >/dev/null 2>&1 || hold=1
   [ -z "$hold" ] || out=$(locked control hold "$num" 2>&1 >/dev/null) \
     || { unfile "$n" "$r"; echo "a follow-up that changes a pipeline file could not be held, so nothing landed (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
