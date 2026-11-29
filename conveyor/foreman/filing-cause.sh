@@ -346,19 +346,69 @@ shell_word() {
   done
   printf '%s' "$w"
 }
+# filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, or a
+# `testissue`; with none, gh's `api`), printed; the text whole when no command does. A command ends at an unquoted `;`,
+# `&`, `|`, newline or backquote, or at the `)` that closes the `(` it is in; a `$(...)` in it (`--body "$(cat x.md)"`)
+# is part of it. The words of a nested `(...)` are not read when a command is matched, so `u=$(gh issue create ...)` is
+# the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
+# `$(...)` is not. The words are read as Bash reads them: the quote marks are dropped, and a quoted or \-escaped blank
+# or character that ends a word is x, so `printf '%s' 'gh issue create'` files nothing and `gh issue 'create'` does.
+# The body options are read in this command only: a `--body-file`, a `$(cat <file>)` or a `< file` in a later
+# command (`; printf '%s' --body-file good.md`) is no body of the issue. The text has its comments made spaces and its
+# line continuations taken out (j of filing_part); the ends are found outside quotes (unquoted, which keeps the length).
+filing_cmd() {
+  local -x LC_ALL=C
+  local s=$1 a l w best='' api='' v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+  local f="(^|[[:space:]])(gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|(ask[[:space:]]+[^[:space:]]+|[^[:space:]]*conveyor\\.sh)[[:space:]]+testissue)([[:space:]]|\$)"
+  local g="(^|[[:space:]])gh(-write)?${v}[[:space:]]+api([[:space:]]|\$)"
+  while read -r a l w; do
+    if [[ $w =~ $f ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
+    if [[ $w =~ $g ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
+  done < <(unquoted "$s" | FC_S=$s awk '{ q = q (NR > 1 ? "\n" : "") $0 }
+    END {
+      s = ENVIRON["FC_S"]; n = length(q); d = 0; b[0] = 1; t[0] = ""; e = "[ \t\n;&|()`<>]"
+      for (i = 1; i <= n; i++) {
+        ch = substr(q, i, 1); c = substr(s, i, 1); if (c == "\n") c = " "
+        if (ch == "\\") { x = substr(s, ++i, 1); if (x ~ e) x = "x"; t[d] = t[d] x; continue }
+        if (ch == "\"" || ch == "\047") continue
+        if (ch == "x" && c ~ e) c = "x"
+        if (ch == "(") { t[d] = t[d] c; b[++d] = i + 1; t[d] = ""; continue }
+        if (ch == ")" && d > 0) { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
+        if (ch ~ /[;&|\n`)]/) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
+        t[d] = t[d] c }
+      for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
+  [ -n "$best" ] || best=$api
+  if [ -n "$best" ]; then printf '%s' "${s:${best% *}:${best#* }}"; else printf '%s' "$s"; fi
+}
+# toplevel <command>: the command with each character inside a `(...)` outside quotes (a `$(...)`, also one in a double
+# quote: unquoted) made x, which keeps its length: a `--body-file` or a `< file` written in a title's `$(printf ...)` is
+# none of the command's own.
+toplevel() {
+  local -x LC_ALL=C
+  unquoted "$1" | TL_S=$1 awk '{ q = q (NR > 1 ? "\n" : "") $0 }
+    END {
+      s = ENVIRON["TL_S"]; d = 0; o = ""
+      for (i = 1; i <= length(q); i++) {
+        ch = substr(q, i, 1)
+        if (ch == "\\") { o = o (d ? "xx" : substr(s, i, 2)); i++; continue }
+        if (ch == ")" && d) d--
+        o = o (d ? "x" : substr(s, i, 1))
+        if (ch == "(") d++ }
+      printf "%s", o }'
+}
 # body_file <command>: BF the body file the command names, and BF_AT the place in the command where its option starts
 # (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
 # `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
 # one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
 # `--raw-field` send `@<file>` as text. The options are found outside quotes (unquoted), so one written in a quoted body
-# (`--body 'Use -F body=@x.md'`) is text; a value is read as one shell word, so `-F body=@"$f"` and `-Fbody=@x.md` name
+# (`--body 'Use -F body=@x.md'`) is text, and so is one in a `$(...)` (toplevel: a title's `$(printf ...)`); a value is read as one shell word, so `-F body=@"$f"` and `-Fbody=@x.md` name
 # their files. Bash and awk both count bytes (LC_ALL=C): an offset in the unquoted text is the same in the command, as
 # mawk counts bytes in any locale, and Bash counts a character such as `é` as one.
 BF='' BF_AT=0
 body_file() {
   local -x LC_ALL=C
   local s=$1 q p=0 at o f re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
-  q=$(unquoted "$s")
+  q=$(unquoted "$(toplevel "$s")")
   while [[ ${q:p} =~ $re ]]; do
     at=${q:p}
     at=${at%%"${BASH_REMATCH[0]}"*}
@@ -445,13 +495,18 @@ filing_part() {
   t=${j//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] && ti=1
   FT_UNREAD='' FT_NCAT=0 f=''
+  # jc: the command in j that files the issue (filing_cmd): its body options are read there, not in a later command.
+  local jc ja
+  jc=$(filing_cmd "$j")
   # A relative body file is read from the folder the command is in where it names the file (cd_dir), not from the
-  # hook's own folder: `cd /tmp/x && gh issue create --body-file body.md` files /tmp/x/body.md.
-  if body_file "$j"; then
-    f=$BF bd=$(cd_dir "$d" "$j" "$BF_AT")
-    # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads j, with
-    # its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
-    [ "$f" != - ] || f=$(stdin_file "$j") || f=-
+  # hook's own folder: `cd /tmp/x && gh issue create --body-file body.md` files /tmp/x/body.md. BF_AT is the place in
+  # jc; ja, the part of j before jc, makes it the place in j, so the `cd` commands before jc are read.
+  if body_file "$jc"; then
+    ja=${j%%"$jc"*}
+    f=$BF bd=$(cd_dir "$d" "$j" "$((${#ja} + BF_AT))")
+    # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads jc
+    # outside its `$(...)` (toplevel), with its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
+    [ "$f" != - ] || f=$(stdin_file "$(toplevel "$jc")") || f=-
     if [ "$f" != - ] && { ! r=$(at_dir "$bd" "$f") || [ ! -f "$r" ] || ! fc=$(cat "$r" 2>/dev/null); }; then FT_UNREAD=${r:-$f}; fi
   fi
   # A line inside a fenced code block (``` or ~~~) is no heading: the headings are read from the text without its fences.
@@ -483,14 +538,15 @@ filing_part() {
     rest=${u//$'\\\n'/}
     # A body word `"$(cat <file>)"` or `"$(< <file>)"` (of `ask ... testissue` or `--body`) carries that file's text: it is
     # read as a body file. cw: the file word, with no expansion and no character that ends a word. Each such word is
-    # found, as the quotes are (the text before a match is searched again), into cats in command order; this read takes
-    # the one numbered k, and FT_NCAT is how many there are, so filing_read reads each one as its own entry: a second
-    # one (a later `--body "$(cat good.md)"`, or one in a later command) never stands in for the body that lacks a section.
+    # found in the filing command (jc; one in a later command is no body of the issue), as the quotes are (the text
+    # before a match is searched again), into cats in command order; this read takes the one numbered k, and FT_NCAT is
+    # how many there are, so filing_read reads each one as its own entry: a second one (a later
+    # `--body "$(cat good.md)"`) never stands in for the body that lacks a section.
     local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
     local cb="${pre}(${ask}|(--body|-b)[[:space:]=]+)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
-    # cpos: where each one's `ask` or `--body` word starts in rest, as its file is read from the folder of the `cd`
+    # cpos: where each one's `ask` or `--body` word starts in jc, as its file is read from the folder of the `cd`
     # commands before it.
-    local cats=() cpos=() cr=$rest cf
+    local cats=() cpos=() cr=$jc cf
     if [ -z "$f" ]; then
       while [[ $cr =~ $cb ]]; do
         cats=("${BASH_REMATCH[-4]}" "${cats[@]}") cpos=("${#BASH_REMATCH[1]}" "${cpos[@]}"); cr=${cr:0:${#BASH_REMATCH[1]}}

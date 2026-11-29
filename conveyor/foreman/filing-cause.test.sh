@@ -432,6 +432,8 @@ for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api 
   [ -z "$out" ] || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
 done
 nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -F title=x -F body=@$T/bad.md"
+# Bug (E3): another command's `--body-file` gave a `gh api` PATCH the Benefit line its own body file does not have.
+nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
 nobenefit "gh issue create --title x --body 'Use --field body=@$T/none.md'"
 nobenefit "gh issue create --title x --body 'Use -F $T/none.md'"
 }
@@ -536,9 +538,17 @@ filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(< '$T/good.
 filed "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\""
 refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\""
 refused "gh issue create --title x --body \"\$(cat $T/bad.md)\""
-# A later `$(cat <file>)` body word (in a later command, or a second --body) does not stand in for the body's own file.
+# Bug: a body option outside the filing command's own body stood in for it: a second `--body`, one in a later command
+# (a bad body passed, a good one was refused), in a `printf` of the quoted words `gh issue create` (E1), in a title's `$(...)` (E2).
 refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\"; printf '%s\n' --body \"\$(cat $T/good.md)\""
 refused "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\" --body \"\$(cat $T/bad.md)\""
+refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\"; printf '%s\n' --body-file \"$T/good.md\""
+refused "gh issue create --title x --label bug --body 'It breaks.'; printf '%s\n' --body-file $T/good.md"
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""
+refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
+refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
+refused "gh issue create --title \"\$(printf '%s ' --body-file \"$T/good.md\")\" --label bug --body 'It breaks.'"
+refused "printf 'It breaks.' | gh issue create --title \$(head -c 3 < $T/good.md) --label bug --body-file -"
 local c="foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/none.md)\""
 out=$(hook "$c")
 jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecisionReason | contains("cannot be read") and contains($p)' <<<"$out" >/dev/null \
