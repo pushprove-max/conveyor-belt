@@ -127,25 +127,31 @@ t_slicecapgrowfive() {
     || fail "growcheck of split parts c7 (an answer of 5 slices) and c8 (6 slices), 10 files with split.partFiles 9, did not split c7 and refuse c8 (exit $RC): $(cat "$ST/cards.jsonl" "$T/$CASE/run.out" 2>/dev/null)"
 }
 
-# #7 split into slice cards a and b; a grew and was cut into a core and slice g (its grown line's cards). a and b
-# landed, g is held: umbrellas() leaves #7 open and the snapshot's sliceCards shows g waiting; g lands, and #7 closes.
-# Bug caught: the umbrella read only the split line's cards, so #7 closed (and the Board's wait list ended) while g
-# was still held.
+# #7 split into slice cards a and b; a grew and was cut into a core and slice g (its grown line's cards), and g grew
+# again and was cut into a core and slice k. a and b landed, g and k are held: umbrellas() leaves #7 open and the
+# snapshot's sliceCards shows g and k waiting; g lands and #7 stays open while k is held; k lands, and #7 closes.
+# Bugs caught: the umbrella read only the split line's cards, so #7 closed (and the Board's wait list ended) while g
+# was still held; a splitgrown() that follows one grown level only closed #7 while k, the slice of grown slice g, was
+# still held.
 t_slicecapumbrella() {
-  local a b g h
+  local a b g k h
   setup "[$(issue 7 2026-01-01)]"; loop control hold 7 > /dev/null || fail "control hold 7 failed"
   h=$(git -C "$R" rev-parse HEAD)
   fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" '"'"'[{"title":"First part","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"Second part","doneWhen":["b"],"covers":[2],"dependsOn":[1]}]'"'"' 1 > /dev/null || exit 7
-    tcadd "" "Grown slice" "the grown slice" held "Split part of #7" "[]" 7 > /dev/null || exit 8'
-  a=$(jq -r '.cards[0].id' "$(nicards)"); b=$(jq -r '.cards[1].id' "$(nicards)"); g=$(jq -r '.cards[2].id' "$(nicards)")
+    tcadd "" "Grown slice" "the grown slice" held "Split part of #7" "[]" 7 > /dev/null || exit 8
+    tcadd "" "Regrown slice" "the slice of the grown slice" held "Split part of #7" "[]" 7 > /dev/null || exit 9'
+  a=$(jq -r '.cards[0].id' "$(nicards)"); b=$(jq -r '.cards[1].id' "$(nicards)"); g=$(jq -r '.cards[2].id' "$(nicards)"); k=$(jq -r '.cards[3].id' "$(nicards)")
   fx_in 'append "$(line c1-7 7 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":3,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"'"$a"'\",\"'"$b"'\"],\"filed\":[]}}")"
     append "$(line c1-7 7 closed ok "{\"reason\":\"split\"}")"
     append "$(line '"$a"' 0 grown split "{\"grown\":{\"mode\":\"on\",\"files\":11,\"limit\":10,\"verdict\":\"split\",\"why\":\"w\",\"core\":[\"a.sh\"],\"slices\":[{\"title\":\"Grown slice\",\"doneWhen\":[\"g\"],\"files\":[\"g.sh\"],\"dependsOn\":[]}],\"filed\":[],\"cards\":[\"'"$g"'\"],\"after\":1}}")"
+    append "$(line '"$g"' 0 grown split "{\"grown\":{\"mode\":\"on\",\"files\":11,\"limit\":10,\"verdict\":\"split\",\"why\":\"w\",\"core\":[\"g.sh\"],\"slices\":[{\"title\":\"Regrown slice\",\"doneWhen\":[\"k\"],\"files\":[\"k.sh\"],\"dependsOn\":[]}],\"filed\":[],\"cards\":[\"'"$k"'\"],\"after\":1}}")"
     append "$(line '"$a"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"
     append "$(line '"$b"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"; umbrellas "$(asked)"'
   [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed with slice $g of grown part $a still held: $(cat "$STUB/closed") $(cat "$T/$CASE/run.out")"
-  [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | .sliceCards | map([.card, .state])')" = "[[\"$a\",\"landed\"],[\"$b\",\"landed\"],[\"$g\",\"waiting\"]]" ] \
-    || fail "the snapshot's sliceCards of #7 does not name $g, the slice of grown part $a, as waiting: $(loop snapshot --fresh | jq -c '.open.held')"
+  [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | .sliceCards | map([.card, .state])')" = "[[\"$a\",\"landed\"],[\"$b\",\"landed\"],[\"$g\",\"waiting\"],[\"$k\",\"waiting\"]]" ] \
+    || fail "the snapshot's sliceCards of #7 does not name $g, the slice of grown part $a, and $k, the slice of grown slice $g, as waiting: $(loop snapshot --fresh | jq -c '.open.held')"
   fx_in 'append "$(line '"$g"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"; umbrellas "$(asked)"'
-  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "the umbrella #7 was not closed once $a, $b and the grown slice $g landed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed with slice $k of grown slice $g still held: $(cat "$STUB/closed") $(cat "$T/$CASE/run.out")"
+  fx_in 'append "$(line '"$k"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"; umbrellas "$(asked)"'
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "the umbrella #7 was not closed once $a, $b and the grown slices $g and $k landed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
 }
