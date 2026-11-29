@@ -134,9 +134,12 @@
   // takes them): an unpin keeps each pin set since, even one set in another browser tab that this page has not seen
   // yet, and the engine refuses an order with no issues. The newest pins are those of the project on screen, so an
   // Undo for another project (r) is refused, as Rules refuses it, and the line keeps its Undo for when r is picked.
+  // The order names the pins it was worked out from (--was): the host refuses it when its record holds others, such
+  // as a pin a tab at another address of the Board set, which this tab never hears of.
   function pinsBack(was, moved, r) {
     if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`, () => pinsBack(was, moved, r)); return Promise.resolve(false); }
-    if (moved.some((n) => was.includes(n))) return send('order', window.DASH_APP.control.back(was, moved, issues((ctl() || {}).order).map(String)), null, r);
+    const now = issues((ctl() || {}).order).map(String);
+    if (moved.some((n) => was.includes(n))) return send('order', ['--was', JSON.stringify(now)].concat(window.DASH_APP.control.back(was, moved, now)), null, r);
     return moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => ok && send('unpin', moved.slice(i, i + 50), null, r))), Promise.resolve(true));
   }
   window.DASH_APP.part('board-rows', function (shared) {

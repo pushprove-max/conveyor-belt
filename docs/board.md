@@ -128,10 +128,12 @@ the note under **Pause all projects** say what the button does, at each width.
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
   on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the
-  Board, in the same browser or another. It uses the pins as they are when you click it. If the change only pinned
-  issues, its Undo only unpins them, so a pin set after it stays, even one from another browser that the Board does
-  not show yet. If you click such an Undo while another project is on screen, it sends nothing and stays on the line:
-  pick its project, then click it.
+  Board, in the same browser or another. It uses the pins as they are when you click it. The build machine refuses an
+  Undo that puts back pins if its pins are not the pins that the Undo was made from, for example after a change from a
+  tab open at another address of the Board, such as `127.0.0.1` in place of `localhost`. The line then says "Not
+  done", and no pin changes. If the change only pinned issues, its Undo only unpins them, so a pin set after it stays,
+  even one from another browser that the Board does not show yet. If you click such an Undo while another project is
+  on screen, it sends nothing and stays on the line: pick its project, then click it.
 - **Tests**: the project's test files.
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
   tab shows the count of entries on the list, "Self-heals · 5".

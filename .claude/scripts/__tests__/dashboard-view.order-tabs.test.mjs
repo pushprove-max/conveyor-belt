@@ -77,14 +77,14 @@ test('the note Undo of Order first in one tab keeps the pin a Move up in another
   const a = await pinnedInOtherTab();
   undoOf(listP(a)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(a), [{ action: 'order', args: ['21', '20'], repo: 'sample' }], 'tab A: the note Undo of Order first of #22 after tab B was answered order [21, 20, 22]');
+  assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["21","20","22"]', '21', '20'], repo: 'sample' }], 'tab A: the note Undo of Order first of #22 after tab B was answered order [21, 20, 22]');
 });
 test('the Undo in Last change here in one tab keeps the pin a Move up in another tab set', async () => {
   const a = await pinnedInOtherTab();
   tabBtn(a, 'rules').click();
   lastUndo(a).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(a), [{ action: 'order', args: ['21', '20'], repo: 'sample' }], 'tab A: the Undo of Order first of #22 in Last change here after tab B was answered order [21, 20, 22]');
+  assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["21","20","22"]', '21', '20'], repo: 'sample' }], 'tab A: the Undo of Order first of #22 in Last change here after tab B was answered order [21, 20, 22]');
 });
 
 // The channel's reader takes only a message of the shape a tab sends ({repo, rec with its mode, at}): one with no
@@ -106,5 +106,31 @@ test('a message from another tab in any other shape is not heard', async () => {
   }
   undoOf(panel(a, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(a), [{ action: 'order', args: ['20'], repo: 'sample' }], 'tab A: the Undo of the Move up of #21 over [21, 20] after messages it does not read');
+  assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["21","20"]', '20'], repo: 'sample' }], 'tab A: the Undo of the Move up of #21 over [21, 20] after messages it does not read');
 });
+
+// The finding's proof: tab A at https://localhost:<port>/ and tab B at https://127.0.0.1:<port>/ are of two origins,
+// so they share no BroadcastChannel (a channel class each). Bug it catches: tab A never heard tab B's answer, and its
+// Undo sent `control order 20`, which the host saved over tab B's pin. Now the Undo names the pins it was worked out
+// from, the host refuses it (`control order --was`, t_cardorderwas), and tab A says so. F2: the Board's Move up, tab B's
+// Order first; F1: tab A's Order first and its note Undo, tab B's Move up.
+const refused = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out; nothing changed') };
+async function otherAddress(f, mine, bPins, theirs, args, where) {
+  const a = boot({ channel: tabsChannel() }), b = boot({ channel: tabsChannel() });
+  deliver(a, shown([20]));
+  mine(a); await settle(); await settle();
+  deliver(b, shown(bPins));
+  theirs(b); await settle(); await settle();
+  bodies(a); bodies(b);
+  a.reply = refused;
+  undoOf(where(a)).click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(a), [{ action: 'order', args, repo: 'sample' }], `${f}: tab A's Undo after tab B, at another address, was answered order ${JSON.stringify(bPins)}`);
+  assert.match(where(a).querySelector('.board-note, .rules-note').textContent, /Not done: .*the pins changed since this order was worked out/, `${f}: tab A says the host refused its Undo ${JSON.stringify(args)}`);
+}
+test('F2: the Board\'s Undo in a tab at another address names its pins, and says the refusal', () => otherAddress('F2',
+  (a) => { a.reply = record({ order: [21, 20] }); act(bcard(a, 21), 'up').click(); }, [21, 20],
+  (b) => { b.reply = record({ order: [22, 21, 20] }); orderFirst(b, 22); }, ['--was', '["21","20"]', '20'], (a) => panel(a, 'board')));
+test('F1: the Undo of Order first in a tab at another address names its pins, and says the refusal', () => otherAddress('F1',
+  (a) => { a.reply = record({ order: [22, 20] }); orderFirst(a, 22); }, [22, 20],
+  (b) => { b.reply = record({ order: [21, 22, 20] }); act(bcard(b, 21), 'up').click(); }, ['--was', '["22","20"]', '20'], (a) => listP(a)));

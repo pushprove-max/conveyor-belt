@@ -160,7 +160,9 @@ that skips it. A record saved before a rule existed reads that rule at its defau
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
 replaces the list, so give every issue that is to stay on it. It takes issue numbers and card IDs. With no issue, it
-is refused and the list stays as it was; `conveyor.sh control` prints the list. `conveyor.sh control unpin <issue>...`
+is refused and the list stays as it was; `conveyor.sh control` prints the list. With `--was <json list>` before the
+issues, the list changes only when it now holds the pins in that JSON list (each a string), and the command is
+refused otherwise; the Board's Undo of a pin change sends it. `conveyor.sh control unpin <issue>...`
 takes issues out of the list and leaves the others in their order.
 
 `conveyor.sh control land-as main|pr|default` sets Land as (`landAs` in the record; null, the default, is the pack's

@@ -20,6 +20,9 @@
   // where each panel hears it as one from another panel (control.answered): so an Undo there that sends a whole order
   // checks it against the newest pins, not against those of that tab's last snapshot, and a whole order starts from
   // them. A message in any other shape is not heard. With no BroadcastChannel, each tab hears only its own answers.
+  // A tab at another address of the Board (localhost or a loopback address) is of another origin and hears none of
+  // them: there, the Undo's order names the pins it was worked out from (--was), and the host refuses it when its
+  // record holds others (pinsBack, board-rows.js; orderBack, rules-produce.js).
   const control = window.DASH_APP.control, mine = control.answered, Chan = window.BroadcastChannel;
   if (typeof Chan !== 'function') return;
   const chan = new Chan('conveyor-board-control');

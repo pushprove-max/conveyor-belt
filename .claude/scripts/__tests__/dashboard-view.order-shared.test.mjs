@@ -522,7 +522,7 @@ test('the Board\'s Undo of a pinned card id\'s Move down keeps the pin Order fir
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', b, a], repo: 'sample' }], `Order first of #22 after order [${b}, ${a}]`);
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', a, b], repo: 'sample' }], `Undo of the Move down over order [22, ${b}, ${a}]: #22 keeps its pin`);
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', JSON.stringify(['22', b, a]), '22', a, b], repo: 'sample' }], `Undo of the Move down over order [22, ${b}, ${a}]: #22 keeps its pin`);
 });
 
 // A kept Undo of Order first this page cannot read (here, its pins are not a JSON list) sends nothing and says so.
@@ -572,7 +572,7 @@ test('the Board\'s Undo of a drag puts back the held issue\'s pin the drag dropp
   assert.deepEqual(bodies(w).filter((b) => b.action === 'order'), [{ action: 'order', args: ['20', '22'], repo: 'sample' }], 'drag of #22 onto #21 with held #76 pinned');
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['76'], repo: 'sample' }], 'Undo of the drag over order [20, 22]: #76 is pinned again');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["20","22"]', '76'], repo: 'sample' }], 'Undo of the drag over order [20, 22]: #76 is pinned again');
 });
 
 // Bug it catches: the Board's Undo, clicked after another project was picked, built the order from the pins of the

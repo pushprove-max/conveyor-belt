@@ -123,7 +123,7 @@ def control_ok(body):
         return issues(1, 50)
     # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
     if a in ('order', 'unpin'):
-        return (0 if a == 'order' else 1) <= n <= (500 if a == 'order' else 50) and all(globals()['ISSUE'].fullmatch(x) or globals()['CARD'].fullmatch(x) for x in v)  # the base part's
+        return globals()['order_ok'](a, v)  # the base part's
     if a == 'rules':
         # Self-heals expiry (the days before an unfixed, unseen entry leaves the Self-heals list) goes alone: a whole
         # number from 1 to 3650, as conveyor.sh's control rules takes it.
