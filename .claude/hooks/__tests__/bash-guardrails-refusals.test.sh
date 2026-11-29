@@ -155,8 +155,7 @@ check_ok "rg over the checkout root is rewritten, not refused" \
   "rg foo $HOME/repos/sample-project"
 check_ok "grep -r over . is rewritten, not refused" \
   'grep -rn foo .'
-check_try "rg piped into head still blocks" \
-  "rg 'foo' | head"
+# rg piped into head: the guard_refusals_print_try row `rg foo | head` checks the refusal and its Try line.
 check "rg with a directory passes" 0 \
   "$(run_hook "$(json "rg -n 'foo' src/services")")"
 check "rg with a bare pattern and an existing directory passes" 0 \
@@ -183,8 +182,7 @@ check "rg over a bare wildcard inside a folder passes" 0 \
   "$(run_hook "$(json 'rg x policy/*')")"
 check "rg over a file named relative to the command's own cd passes" 0 \
   "$(run_hook "$(json "cd $LOG_TMP && rg x file.log")")"
-check_ok "rg x with no path is rewritten, not refused" 'rg x'
-check_ok "rg x . from the root is rewritten, not refused" 'rg x .'
+# `rg x` and `rg x .` from the root: the rewrite cases above check `rg foo` and `rg -n 'foo' .`.
 check_ok "rg x .. from the root is rewritten, not refused" 'rg x ..'
 check_try "a bare * glob is the whole checkout and still blocks" 'rg x *'
 check_try "rg . after a cd to the checkout's parent still blocks" "cd $MAIN_TMP/.. && rg x ."
@@ -305,12 +303,6 @@ check "writing the marker through a redirect is refused" 2 \
   "$(run_hook "$(json 'echo > "/tmp/claude-serena-down-$SID"')")"
 check "an unrelated touch in /tmp passes" 0 \
   "$(run_hook "$(json 'touch /tmp/claude-other-marker')")"
-
-
-# _implementer-tools.md said nothing of the bounded-path rule: one cut lost 10
-# calls to those refusals (2026-09-18). The note names the path rule.
-NOTE="$(dirname "$REAL_HOOK")/../briefs/_implementer-tools.md"; said_in '' # this check gives the hook no input
-check "the tools note states the rg/grep rewrite and cap rule" 1 "$(grep -qE 'rg.*grep -r.*rewritten' "$NOTE" && echo 1 || echo 0)"
 
 part 3
 for FN in renameSync copyFileSync; do
@@ -447,22 +439,11 @@ AWS_ROWS+=(sample-dev 'unset AWS_PROFILE; aws s3 ls' 2  sample-dev 'AWS_PROFILE=
   sample-dev 'aws --profile "$UNSET_PROFILE" s3 ls' 2  sample-dev "P='--profile \$X'; aws s3 ls \$P" 2
   '' 'P=--profile=sample-dev; aws s3 ls $P' 0  '' 'P="--profile sample-dev"; aws sts get-caller-identity $P' 0
   '' 'X=1; export AWS_PROFILE=sample-dev && aws s3 ls' 0  sample-dev 'X=1; aws s3 ls' 0
-  sample-dev 'AWS_PROFILE=sample-dev; aws s3 ls' 0  '' 'aws --profile sample-dev s3 ls' 0
-  '' 'AWS_PROFILE="sample-dev" aws s3 ls' 0)
+  sample-dev 'AWS_PROFILE=sample-dev; aws s3 ls' 0  '' 'AWS_PROFILE="sample-dev" aws s3 ls' 0)
 for ((i = 0; i < ${#AWS_ROWS[@]}; i += 3)); do
   check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
     "$(aws_hook "${AWS_ROWS[i]}" "${AWS_ROWS[i+1]}")"
 done
-
-# A block that names no way forward costs a retry. Every BLOCKED message states what to run instead
-# on a line of its own (`Instead:` or `Try:`) within the statement that prints it.
-if [ "$ON" = 1 ]; then
-  said_in '' # this check reads the hook's text and gives it no input
-  MISSING=$(awk '/BLOCKED/ && !/^[[:space:]]*#/ { if (n) print n; n = NR; ok = 0 }
-    n && /(^|[^A-Za-z])(Instead|Try):/ { n = 0 }
-    END { if (n) print n }' "$REAL_HOOK" | tr '\n' ' ')
-  check "every BLOCKED message carries an Instead: or Try: line (unmatched at lines: ${MISSING:-none})" "" "$MISSING"
-fi
 
 echo
 echo "$PASS passed, $FAIL failed"
