@@ -581,12 +581,22 @@ pretestrun() {
 }
 # Issue 1744 D2. Bug it catches: the Test step runs the tests again on the change whose tests passed before its GO review.
 t_pretestreuse() {
-  t=$(pretestrun go); [ "$t" = '[{"result":"pass","reused":true}] 1' ] || fail "the GO review's change, tested before it, did not reuse that pass at the Test step: $t"
+  pretestrun go > "$T/$CASE/pretest.out"; t=$(<"$T/$CASE/pretest.out") # in this shell: the gather() check below needs its main ($R)
+  [ "$t" = '[{"result":"pass","reused":true}] 1' ] || fail "the GO review's change, tested before it, did not reuse that pass at the Test step: $t"
   # Bug it catches: the reused pass marked the card tested before its landing gates ran, with batches on, so settle()
   # skipped its lint, contract and push gates while it waited and a batch could take it (gather() takes no alone card),
   # or it led a batch that ran its test files again.
   jq -e '.tested == true and .alone == true' "$T/$CASE/ready.seen" > /dev/null \
     || fail "the reused pass did not keep #7 out of batches (alone) at its turn: $(cat "$T/$CASE/ready.seen" 2>/dev/null)"
+  # The run above has #7 alone, so no batch can form there: another card's gather() is called on that ready record.
+  # r7 waits with it, r9 with the same record less alone, each a live claim on a.txt; c8, ready on a.txt, makes its
+  # batch. Bug it catches: gather() took a candidate whose ready record says alone (its `.ready.alone != true`).
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; for w in r7 r9 c8; do echo "{\"pid\":$$,\"paths\":[\"a.txt\"]}" > "$CARDS/$w.claim"; done; rm -f "$CARDS/land.turn"
+    cp "$T/$CASE/ready.seen" "$CARDS/r7.ready"; jq -c "del(.alone)" "$T/$CASE/ready.seen" > "$CARDS/r9.ready"; jq -c ".issue = 8" "$CARDS/r9.ready" > "$CARDS/c8.ready"
+    gather c8 "$CARDS/c8" $$ | sed "s/^/took /"'
+  [ "$(grep '^took ' "$T/$CASE/run.out" | sort | paste -sd , -)" = 'took c8,took r9' ] \
+    || fail "#8's batch (gather c8, with r7 ready alone and r9 ready, all on a.txt) did not take r9 alone: $(cat "$T/$CASE/run.out")"
   pagesays_reuse docs/cards.md 'its Test step runs no test and its line says `reused: true`' "$t"
 }
 # Bug it catches: the Test step reuses the pass from before the review when a merge put it in doubt (<worktree>.whole).
