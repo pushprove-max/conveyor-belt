@@ -219,7 +219,7 @@ speedothers() { # <worktree> <exit> <file run>...
 }
 # The check of a speed-up card (card(): a bug card whose issue speedfile() names a test file), in place of the bug-card check (bugproof.sh bugproof()): a speed-up keeps what the file tests, so its
 # tests pass on main's code by design. The file runs alone, on a test slot, through the pack's test.fileCommand, in a worktree of the commit the card was built on with the whole staged change
-# ($CARDS/mainrun/<card>.speed). Before the change is applied there, the file runs alone the same way on main's code (mergecpu(), #1864), under the same load. It must pass, and its CPU seconds with
+# ($CARDS/mainrun/<card>.speed). Before the change is applied there, the file runs alone the same way on main's code (mergecpu(), #1864), in the same step; each run takes its own test slot, so other cards can start or end between them. It must pass, and its CPU seconds with
 # the change (its runner's `TESTRUN sec` line, testlist.sh timed()) must be lower than that run's; under the verdict stabilise or merge, at most MAINSLACK times that run's. When main's run fails or
 # gives no CPU seconds, it is held to recentcpu()'s figure, and the reason says so: lower than the median of the recent runs its issue lists, else its median on record, or, when the issue lists
 # recent runs, lower than the slowest of them (slowestrun(): inside their spread); under stabilise or merge, at most that figure. Under stabilise the build's reply must name the cause of each flaky
@@ -230,7 +230,7 @@ speedothers() { # <worktree> <exit> <file run>...
 # run that could not be made, failed or gave no CPU seconds, or CPU seconds over the limit above. Given the test files a split adds (optproof()), it runs them too, with the file when the change
 # keeps it: they must all pass, and their CPU seconds summed (after) must be at most recentcpu()'s figure plus a start-up allowance for each file the split adds. The allowance (splitstart()) is
 # measured only when the sum is over the figure. The reason names a sum over its limit with the allowance and where it came from: the file it was measured on, or the pack's value and why not.
-# MAINSLACK: two runs of one file under the same load still differ a little, and stabilise and merge may leave the file as dear as main has it.
+# MAINSLACK: two runs of one file in the same step still differ a little (other cards can start or end between them), and stabilise and merge may leave the file as dear as main has it.
 MAINSLACK=1.10
 speedproof() { # <card> <worktree> <issue json> <test file> [<test file the change adds>...]
   local mwt=$CARDS/mainrun/$1.speed f=$4 out='' rc='' sha before after='' why='' run=() l sa='' cpus='[]' over='' al='' alf='' lim='' tl='' cs='' cmd oth own v bw miss='' top='' mrg=() gone=() mi=() mb='' mbt='' ml='' who mc='' mw='' sm=''
@@ -256,7 +256,7 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
       && git worktree add -q --detach "$mwt" "$sha" && deps "$mwt"; } 2>&1 < /dev/null) && { [ ${#mrg[@]} = 0 ] || mb=$(mergecpu "$mwt" "${mrg[@]}") || { mb=fail; mbt=$(tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'); }; } \
     && { [ $# != 4 ] || [ ${#mrg[@]} != 0 ] || mc=$(mergecpu "$mwt" "$f") || mc=fail; } \
     && out=$({ git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index; } 2>&1 < /dev/null); then
-    # A file kept whole is held to its run on main's code just above, under the same load (#1864); with no CPU seconds from it, to recentcpu()'s figure.
+    # A file kept whole is held to its run on main's code just above, in the same step (#1864); with no CPU seconds from it, to recentcpu()'s figure.
     if [ $# = 4 ] && [ ${#mrg[@]} = 0 ]; then case $mc in fail) mw="its run on main's code in the same step failed" ;; '') mw="its run on main's code in the same step gave no CPU seconds" ;;
       *) sm=$MAINSLACK before=$mc bw="its cost on main's code in the same step"; [ "$v" = stabilise ] || [ "$v" = merge ] || sm=0 ;; esac; fi
     # A split whose change removes the file runs the files it adds alone; a merge into the file, the test files it keeps.

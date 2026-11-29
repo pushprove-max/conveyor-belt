@@ -270,7 +270,8 @@ runs, its claim is wrong, its defect is already fixed on main, or, at a level th
 declined for that: the judge marks it outside. It becomes an `OUTSIDE:` line of the review, with no fix round for
 this card, and a review with no accepted finding is a GO. When the card lands, each outside finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is; a card
-at the follow-up depth cap puts it on the self-heals list instead. The card's filed line names the follow-up of each
+at the follow-up depth cap puts it on the self-heals list instead, as does a card whose issue is a follow-up when the
+outside finding is of level P2 or P3 and names no pipeline file. The card's filed line names the follow-up of each
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. A line the reviewer
 itself starts with `OUTSIDE:` is a finding. From the first review on, a NO-GO whose findings are all new and all P2
 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
@@ -1595,7 +1596,7 @@ the title's next word. Such a change keeps what the file tests, so its tests pas
 there. The file runs alone, with the change, on a test slot, through the pack's `test.fileCommand`. When that command
 also runs other test files, a failure of one of them is named as another test file the change selects, apart from the
 file's own failure. Before the change is applied, the file runs alone in the same way on main's code, in the same
-step, so both runs have the same load. The file must pass, and its CPU seconds with the change must be lower than on
+step. Other cards can start or end between the two runs, so the load on the machine can be different for each run. The file must pass, and its CPU seconds with the change must be lower than on
 main's code. When they are not, the card is blocked with "the file costs <after> CPU s with the change against
 <before> CPU s on main in the same step", with no review. When the run on main's code fails or gives no CPU seconds,
 the file is held to the median of its recent runs: the runs on the issue's "Last runs, newest first" line, as

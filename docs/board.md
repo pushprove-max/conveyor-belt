@@ -655,7 +655,8 @@ for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
 flaky-test issue that Conveyor files or opens again. On, Conveyor holds the flaky-test issue that it files or opens again
 after a push, when the pre-push hook failed on test files that pass alone, until you release it. A flaky-test issue
-that Conveyor files for a case that failed in several places is not held. From a shell,
+that Conveyor files for a case that failed in several places is not held by this switch, but while new issues start
+held (`conveyor.sh control start held`), it starts held as any new issue does. From a shell,
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
@@ -1286,7 +1287,8 @@ For each Mutation check, the bar shows the state of the check of that file. One 
 
 An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
 not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
-alone on main's code and then with the change, in the same step, so the two runs have the same load. With the change, it
+alone on main's code and then with the change, in the same step. Other cards can start or end between the two runs, so
+the load on the machine can be different for each run. With the change, it
 must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and
 both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). When the run on main's code fails
 or gives no CPU seconds, the file must pass in fewer CPU seconds than the median of the last runs that the issue lists,
