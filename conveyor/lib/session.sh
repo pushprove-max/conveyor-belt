@@ -426,14 +426,13 @@ apihold() { # <worktree> <step> <output file>
 }
 apitries() { # <worktree> <step> <output file> <command ...>
   local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false said APIRESUME='' APIRESUMED=''; shift 3
-  # Codex's words are read as Codex's (APISAID) for a Codex review and for a session on a Codex builder model alike.
-  case $1 in
-    codexreview) codex=true ;;
-    session1) [ "$(seat "${5:-builder}" | jq -r .agent 2>/dev/null)" != codex ] || codex=true ;; # its seat (session1's 4th argument)
-  esac
+  # Codex's words are read as Codex's (APISAID) for a Codex review and for a session a try of which ran on Codex
+  # (<worktree>.out.codex, session1()): not the seat before the first try, as `control model` can move it in a wait.
+  [ "$1" != codexreview ] || codex=true
   apihold "$wt" "$st" "$o"
   while :; do
     rm -f "$wt.spent"; t=$("$@"); rc=$?
+    [ "$1" != session1 ] || [ ! -e "$wt.out.codex" ] || codex=true
     # What the tries the API refused before this one used is on the step's line too, or on the blocked one's spent.
     if [ "$used" != null ]; then
       if [ $rc = 0 ]; then s=$(jq -c --argjson p "$used" "$APIFOLD" <<<"$t") && t=$s
@@ -468,8 +467,8 @@ apitries() { # <worktree> <step> <output file> <command ...>
 # changed tests), else the builder's. With up as its 5th argument it runs one effort level above the seat's (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh).
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix] [up]
   local p=$2; newtexts p; usdstop "$1" || return 1
-  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced"
-  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced"; replyout "$1"; return $rc # replyout: the draft reply precheck left out, out of the change (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
+  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"
+  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex"; replyout "$1"; return $rc # replyout: the draft reply precheck left out, out of the change (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
 # order of its switches (switchcode(), lib/card.sh); newtexts() puts the new ones in a prompt, in that order.
@@ -572,6 +571,7 @@ session1() {
     codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
     *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; } ;;
   esac
+  [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
   local KEEP bp p rid rd='' k; slot_keepwords
