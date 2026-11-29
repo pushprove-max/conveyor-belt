@@ -229,7 +229,7 @@ test('Self-heals: "What is a self-heal?" is closed at first, opens on a click wi
   later.panels.declined.data.heals = heals({ days: 22 });
   next(w, later);
   const again = q(w, '.sh-head details.sh-about');
-  assert.notEqual(again, about, 'the next snapshot draws the part again');
+  assert.equal(again, about, 'the next snapshot keeps the part, its node the same (#1939)');
   assert.ok(again.querySelector('li[data-about="drop"]').textContent.includes('22 days'), 'with the days of the new snapshot');
   assert.equal(again.open, true, 'the next snapshot keeps it open');
   assert.equal(w.document.activeElement, again.querySelector('.sh-about-more a'), 'bug: the snapshot took the focus off the guide link');
@@ -439,4 +439,62 @@ test('Self-heals: a list whose entries all have an area draws no "No area" card'
   assert.deepEqual(qa(w, '.sh-area').map((c) => c.dataset.area), ['area:board', 'area:engine/review']);
   assert.equal(q(w, '.sh-area[data-area=""]'), null);
   assert.ok(!qa(w, '.sh-area .sh-group').some((g) => g.textContent === 'No area'), 'no card is named No area');
+});
+
+// #1939: the parts of the page that a refresh writes in place (the open detail, the selection bar, the dropped
+// entries). spy: each node on the page that replaceChildren is called on from now on.
+function spy(w) {
+  const own = w.Element.prototype.replaceChildren, on = [];
+  w.Element.prototype.replaceChildren = function (...a) { if (this.isConnected) on.push(this.className || this.tagName); return own.apply(this, a); };
+  return on;
+}
+const redata = (data, f) => { const d = JSON.parse(JSON.stringify(data)); f(d.panels.declined.data.heals[0]); return d; };
+// Bug it catches: a new sighting of the entry picked drew its detail panel anew, so the file link that the owner was on
+// was taken off the page, with the focus.
+test('Self-heals: a new sighting of the entry picked writes its detail in place, the focused file link kept', () => {
+  const { w, data } = open();
+  q(w, '.sh-row[data-key="sample:h0000000000a2"]').click();
+  const detail = q(w, '.sh-detail'), link = detail.querySelector('a.sh-file'), title = detail.querySelector('.sh-detail-title');
+  assert.ok(link, 'the detail shows its file as a link');
+  link.focus();
+  const calls = spy(w);
+  next(w, redata(data, (x) => { Object.assign(x.entries[1], { sightings: 1, seen: iso(T0 - DAY) }); }));
+  assert.deepEqual(calls.filter((c) => /sh-detail|panel-body/.test(c)), [], 'no replaceChildren on the detail or the body when a2 is seen again');
+  assert.equal(q(w, '.sh-detail a.sh-file'), link, 'the file link is the node it was');
+  assert.equal(w.document.activeElement, link, 'the file link keeps the focus');
+  assert.equal(q(w, '.sh-detail-title'), title, 'the title is the node it was');
+  assert.match(detail.querySelector('.sh-facts').textContent, /Seen again1×, last/, 'the sighting is shown in place');
+});
+// Bug it catches: an entry checked that expired drew the selection bar anew, so its buttons were new nodes.
+test('Self-heals: one of two checked entries leaving writes the selection bar in place', () => {
+  const { w, data } = open();
+  ['h0000000000a2', 'h0000000000a3'].forEach((id) => { const b = q(w, `.sh-row[data-key="sample:${id}"] .sh-check`); b.checked = true; b.dispatchEvent(new w.Event('change')); });
+  const bar = q(w, '.sh-bar'), n = bar.querySelector('.sh-bar-n'), clear = bar.querySelector('[data-act="clear"]'), batch = bar.querySelector('[data-act="heals-batch"]');
+  assert.equal(n.textContent, '2 selected');
+  const calls = spy(w);
+  next(w, redata(data, (x) => { x.entries.splice(2, 1); }));
+  assert.deepEqual(calls.filter((c) => /sh-bar|panel-body/.test(c)), [], 'no replaceChildren on the bar or the body when a3 leaves');
+  assert.equal(q(w, '.sh-bar .sh-bar-n'), n, 'the count is the node it was');
+  assert.equal(n.textContent, '1 selected', 'the new count is shown in place');
+  assert.equal(q(w, '.sh-bar [data-act="clear"]'), clear, 'Clear is the node it was');
+  assert.equal(q(w, '.sh-bar [data-act="heals-batch"]'), batch, 'File a batch card is the node it was');
+  // The kept button files the entries checked now: a2 alone, not the a3 that left.
+  batch.click();
+  assert.deepEqual(qa(w, '.sh-sheet-row').map((r) => r.dataset.key), ['sample:h0000000000a2'], 'the kept button opens the sheet with the entry checked now');
+});
+// Bug it catches: an entry that came to the dropped entries drew the whole list anew, its kept rows with it.
+test('Self-heals: an entry that is dropped adds its row to the open dropped entries, and one that left takes its row out', () => {
+  const { w, data } = open();
+  q(w, '.sh-dropped-link').click();
+  const rows = () => new Map(qa(w, '.sh-dropped > li').map((li) => [li.dataset.key.split('|')[0], li])), was = rows();
+  assert.deepEqual([...was.keys()].sort(), ['sample:h0000000000e1', 'sample:h0000000000e2']);
+  const calls = spy(w);
+  next(w, redata(data, (x) => {
+    x.dropped = [x.dropped[1], entry('h0000000000e3', { time: iso(T0 - 4 * DAY), area: 'area:board', effect: 'self-heals', why: 'w', finding: '[P2] new.js:2 a late wait', dropped: { time: iso(T0 - DAY), why: 'expired' } })];
+  }));
+  const now = rows();
+  assert.deepEqual([...now.keys()].sort(), ['sample:h0000000000e2', 'sample:h0000000000e3'], 'e1 left, e3 came');
+  assert.equal(now.get('sample:h0000000000e2'), was.get('sample:h0000000000e2'), 'the row of e2 is the node it was');
+  assert.deepEqual(calls.filter((c) => /sh-dropped|sh-foot|panel-body/.test(c)), [], 'no replaceChildren on the dropped entries, the footer or the body');
+  assert.match(q(w, '.sh-dropped-link').textContent, /\(2\)/, 'the Dropped button counts the entries now');
 });

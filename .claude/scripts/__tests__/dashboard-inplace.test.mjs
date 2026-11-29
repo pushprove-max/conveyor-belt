@@ -51,7 +51,7 @@ test('setText, setAttr and toggle change a node only when the value differs', ()
 
 // A panel on the guard's list: its tab and boot options, its rows (key -> row node) and each row's title node in the
 // body, and how its part changes. rename: the same rows, each title with RENAMED after it. churn: one row leaves
-// (gone: the keys of its rows) and one comes (came).
+// (gone: the keys of its rows) and one comes (came); churned: a kept row's part and the new text the churn gives it.
 const SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { return /webgl/.test(k) ? {} : null; };
   window.DASH_BELT3D_SCENE = { createScene() { return { frame() { return true; }, resize() {} }; } };`;
 const byKey = (nodes, keyOf) => new Map(Array.from(nodes, (n) => [keyOf(n), n]));
@@ -59,6 +59,9 @@ const newCard = (c, card, issue) => Object.assign(clone(c), { card, issue, title
 // The Rules tab's presets and model prices: a saved preset, and the built-in prices with two models that also ran
 // (one priced, one with no price).
 const PRESET = (id, what) => ({ id, name: `Preset ${id}`, from: null, version: 1, what, builtin: false, set: { cap: 1 } });
+// A Self-heals entry of project sample, its finding at a file and line, not seen again.
+const HEAL = (id, area, what) => ({ repo: 'sample', repoUrl: 'https://github.com/example/sample', id, card: `c3-${id}`, issue: 63, url: `${P}/63`, from: 'review',
+  seen: null, sightings: null, time: '2026-11-01T10:00:00Z', area, effect: 'self-heals', why: 'the next turn picks it up', finding: `[P2] src/${id}.js:4 ${what}` });
 const price = (model, input, output) => ({ model, input, output, cacheRead: input / 10, cacheWrite: input * 1.25 });
 const PRICES = {
   builtIn: [price('claude-opus-5-5', 4, 20), price('claude-sonnet-5-5', 2, 10), price('gpt-6.1-sol', 2, 10), price('gpt-6-astra', 10, 50)],
@@ -267,6 +270,40 @@ const PANELS = [
     parts: (row) => [row.querySelector(':scope > .rules-key > .board-label')],
     churn: (d) => { const s = d.panels.tests.data.tests.settings; delete s.slowIssues; s.box = { on: true }; },
     gone: ['limit:off-card-runs'], came: ['limit:box'] },
+  // #1939, the Self-heals page (parts/heals-page.js): an entry's row by its key, an area card by its area, a tile by
+  // its name and a Docs row by its key. An entry row's title is its open button (its level and its finding). Bug it
+  // catches: each refresh drew the whole page anew, so it flashed, and the row or the tile the owner was on lost the
+  // focus; an open detail panel was drawn again.
+  { id: 'selfheals', opts: { tab: 'selfheals' },
+    base: (d) => {
+      d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], dropped: [],
+        entries: [HEAL('h1', 'area:board', 'a row waits'), HEAL('h2', 'area:board', 'a label lags'), HEAL('h3', 'area:engine/merge', 'a retry runs')],
+        docs: { areas: [], entries: [HEAL('d1', 'area:docs', 'the page omits it'), HEAL('d2', 'area:docs', 'the guide lags')] } }];
+    },
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.sh-entries .sh-row'), (n) => `row:${n.dataset.key}`),
+      ...byKey(body.querySelectorAll('.sh-area'), (n) => `area:${n.dataset.area}`),
+      ...byKey(body.querySelectorAll('.sh-tile'), (n) => `tile:${n.dataset.tile}`),
+      ...byKey(body.querySelectorAll('.sh-docs .sh-doc'), (n) => `doc:${n.dataset.key}`)]),
+    title: (row) => row.querySelector(':scope > .sh-row-main > button.sh-open'),
+    untitled: (row) => row.matches('.sh-area, .sh-tile, .sh-doc'),
+    kept: (body) => [body.querySelector('.sh-head'), body.querySelector('.sh-tiles'), body.querySelector('.sh-chips'), body.querySelector('.sh-area-grid')],
+    rename: (d) => {
+      const x = d.panels.declined.data.heals[0];
+      [...x.entries, ...x.docs.entries].forEach((e) => { e.finding += RENAMED; });
+      // The last row is seen again: more days left keeps it last, as the rows are sorted by days left.
+      x.entries[2].sightings = 2; x.entries[2].seen = d.updatedAt;
+    },
+    renamed: (body) => [[body.querySelector('.sh-tile[data-tile="seen"] .sh-tile-n'), '1'], [body.querySelector('.sh-row[data-key="sample:h3"] .sh-seen'), 'seen 2×'],
+      [body.querySelector('.sh-doc[data-key="sample:d2"] .sh-row-title'), /lags \(renamed\)$/], [body.querySelector('.sh-chip[data-kind="all"] .sh-chip-n'), '3']],
+    parts: (row) => [row.querySelector(':scope > .sh-check'), row.querySelector(':scope > .sh-area-batch'), ...row.querySelectorAll(':scope > .sh-pills > .sh-kind')].filter(Boolean),
+    churn: (d) => {
+      const x = d.panels.declined.data.heals[0];
+      // h10 comes to the kept area board: its card counts 3 (bug: an area card set its count at its first draw alone).
+      x.entries = [x.entries[0], x.entries[1], HEAL('h9', 'area:engine/review', 'a poll lags'), HEAL('h10', 'area:board', 'a pill lags')];
+      x.docs.entries = [x.docs.entries[0], HEAL('d3', 'area:docs', 'the readme lags')];
+    },
+    churned: (body) => [[body.querySelector('.sh-area[data-area="area:board"] .sh-area-n'), '3']],
+    gone: ['row:sample:h3', 'area:area:engine/merge', 'doc:sample:d2'], came: ['row:sample:h9', 'row:sample:h10', 'area:area:engine/review', 'doc:sample:d3'] },
 ];
 
 // Each call of replaceChildren from now on on a node on the page: the node it was called on. A node the draw is still
@@ -337,6 +374,8 @@ for (const p of PANELS) {
     assert.deepEqual(keys.filter((k) => !was.has(k)).sort(), [...p.came].sort(), `${p.id}: only the rows ${p.came} that came are added: ${keys.join(', ')}`);
     assert.deepEqual([...was.keys()].filter((k) => !after.has(k)).sort(), [...p.gone].sort(), `${p.id}: only the rows ${p.gone} that left are taken out: ${keys.join(', ')}`);
     for (const [k, row] of after) if (was.has(k)) assert.equal(row, was.get(k), `${p.id}: the row ${k} is the node it was`);
+    // A kept row whose own values the churn changed (churned: its part and the text it shows now) shows them in place.
+    for (const [node, text] of p.churned ? p.churned(body) : []) assert.equal(node && node.textContent, text, `${p.id}: a kept row shows its new text ${text} in place`);
     assert.deepEqual(calls.filter(inKept).map(where), [], `${p.id}: no replaceChildren on the body, a kept row or a part of one`);
   });
 }

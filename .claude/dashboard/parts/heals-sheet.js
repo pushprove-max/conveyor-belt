@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Self-heals tab's batch sheet, drawn in place of the page (parts/heals-page.js asks for it by name, DASH_APP.use,
+// with what it shares). An area card's Review batch, the bar's File a batch card, the detail panel's Add to the <area>
+// batch and a docs area's File docs sweep card open it (heals-page.js openSheet). The owner keeps or leaves out each
+// entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
+// queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
+(() => {
+  let S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ;
+  const closeSheet = () => { S.sheet = null; S.ctx.redraw(); };
+  // The entries the sheet can hold (its project's, of its list) and those it shows: an entry another filing took off the
+  // list leaves it.
+  const poolOf = (m, sh) => (sh.list === 'docs' ? m.docs : m.es).filter((r) => r.e.repo === sh.repo);
+  function sheetModel(m) {
+    const sh = S.sheet, pool = poolOf(m, sh), rs = sh.keys.map((k) => pool.find((r) => r.key === k)).filter(Boolean);
+    const kept = rs.filter((r) => sh.keep.has(r.key)), docs = sh.list === 'docs';
+    const name = sh.area ? areaOf(sh.area).name : 'no area';
+    return { sh, pool, rs, kept, docs, auto: `${docs ? 'Docs sweep' : 'Self-heals batch'}: ${name} (${plural(kept.length, 'entry', 'entries')})` };
+  }
+  const titleSaid = (v) => (v.sh.title === null ? v.auto : v.sh.title.trim());
+  // The sheet drawn, and the sheet (S.sheet) it is of: the same sheet is written in place (patch, heals-page.js), so a
+  // refresh or a click keeps its nodes, the caret in its title with them; a sheet just opened takes the body.
+  let drawn = null, drawnFor = null;
+  function drawSheet() { // keeps the focus, and a filing button armed by a first click, in its window (twice(), app.js)
+    const a = document.activeElement, k = a && a.closest && a.closest('.sh-sheet') ? a.dataset.focus || null : null, armed = Array.from(S.el.querySelectorAll('.sh-sheet [data-armed][data-act]')).map((b) => [b.dataset.act, b.dataset.armEnd]);
+    const fresh = sheetEl(S.m);
+    if (drawn && drawnFor === S.sheet && drawn.parentNode === S.el && S.el.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
+    else { S.el.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
+    armed.map(([x, end]) => [S.el.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
+    if (k) Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k)?.focus({ preventScroll: true });
+  }
+  // The two filing buttons: off with no entry kept, no title or a filing on its way.
+  const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
+  // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
+  // again for each snapshot the Board reads (S.at): by render, and by tick, as a source card that lands changes no entry of this part.
+  const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
+  function sheetEl(m) {
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : countNow(v);
+    box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
+    const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
+    crumb.setAttribute('aria-label', 'Where this sheet is');
+    back.type = 'button'; back.addEventListener('click', closeSheet);
+    crumb.append(back, ' › ', h('span', null, place.group), ' › ', h('span', null, place.name));
+    const head = h('div', 'sh-sheet-head'), main = h('div', 'sh-head-main'), acts = h('div', 'sh-acts');
+    const title = h('h3', 'sh-title sh-sheet-title', docs ? 'File a docs sweep card' : 'File a batch card');
+    title.tabIndex = -1;
+    main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
+      : 'One card fixes the entries you keep here together. An entry you leave out stays on the list.'));
+    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
+    cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
+    [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
+      b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.disabled = fileOff(v);
+      S.ctx.twice(b, 'spend', ask, () => fileSheet(how === 'held'));
+    });
+    acts.append(cancel, held, queue);
+    head.append(main, acts);
+    const note = h('p', 'sh-note', sh.note);
+    note.setAttribute('aria-live', 'polite');
+    const split = h('div', 'sh-split sh-sheet-split');
+    split.append(sheetEntries(v), sheetCard(v));
+    box.append(crumb, head, note, split);
+    return box;
+  }
+  function sheetEntries(v) {
+    const { sh, docs } = v, side = h('div', 'sh-list sh-sheet-entries'), top = h('div', 'sh-sheet-top');
+    const all = h('button', 'btn btn-quiet', 'Keep all'), more = h('button', 'btn btn-quiet', 'Add from other areas');
+    all.type = 'button'; all.dataset.act = 'sheet-keep-all'; all.dataset.focus = 'keep-all';
+    // The sheet is written in place, so each control that it keeps reads the sheet as it is now (sheetModel), not v.
+    all.addEventListener('click', () => { sheetModel(S.m).rs.forEach((r) => sh.keep.add(r.key)); drawSheet(); });
+    more.type = 'button'; more.dataset.act = 'sheet-more'; more.dataset.focus = 'more'; more.setAttribute('aria-expanded', String(sh.adding));
+    more.addEventListener('click', () => { sh.adding = !sh.adding; drawSheet(); });
+    top.append(h('strong', 'sh-sheet-n', `Entries in this card ${v.kept.length} of ${v.rs.length}`), all, more);
+    const ul = h('ul', 'sh-rows');
+    v.rs.forEach((r) => {
+      const on = sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
+      li.dataset.key = r.key;
+      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in the card: ${r.title}`);
+      box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); drawSheet(); });
+      const t = h('p', 'sh-open');
+      t.append(h('code', 'sh-key', r.e.id), pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
+      const meta = h('p', 'sh-row-meta');
+      if (!docs) meta.append(kindPill(r.kind));
+      meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'));
+      if (!docs) meta.append(h('span', 'sh-left-n', daysLeft(r)));
+      main.append(t, meta);
+      const fix = fixOf(r.e);
+      if (fix) main.append(said(h('p', 'sh-fix'), `Fix: ${fix}`, r.e));
+      main.append(...notesOf(r.e));
+      li.append(box, main);
+      ul.append(li);
+    });
+    if (!v.rs.length) ul.append(h('li', 'sh-none', 'No entry of this card is on the list now.'));
+    side.append(top, ul);
+    if (sh.adding) {
+      const others = v.pool.filter((r) => (r.e.area || null) !== (sh.area || null) && !sh.keys.includes(r.key)), add = h('ul', 'sh-rows sh-sheet-more');
+      add.setAttribute('aria-label', 'Entries of other areas');
+      others.forEach((r) => {
+        const li = h('li', 'sh-row sh-doc'), main = h('div', 'sh-row-main'), b = h('button', 'btn btn-quiet', 'Add');
+        li.dataset.key = r.key;
+        main.append(said(h('span', 'sh-row-title'), r.title, r.e), h('p', 'sh-row-meta', r.e.area || 'No area'));
+        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to the card: ${r.title}`);
+        b.addEventListener('click', () => { sh.keys.push(r.key); sh.keep.add(r.key); drawSheet(); });
+        li.append(main, b);
+        add.append(li);
+      });
+      if (!others.length) add.append(h('li', 'sh-none', 'No entry of another area is on the list.'));
+      side.append(add);
+    }
+    side.append(h('p', 'sh-sheet-foot', docs ? 'An entry you leave out stays on the docs list.' : 'An entry you leave out stays on the list with its days left.'));
+    return side;
+  }
+  function sheetCard(v) {
+    const { sh, docs } = v, card = h('aside', 'sh-detail sh-sheet-card'), name = h('input', 'sh-search sh-sheet-name'), prio = h('select', 'sh-sort sh-sheet-prio');
+    card.setAttribute('aria-label', 'The card');
+    name.type = 'text'; name.maxLength = 200; name.value = sh.title === null ? v.auto : sh.title; name.dataset.focus = 'name';
+    // The title is the owner's once edited; until then it follows the count kept. The buttons follow it as it is typed.
+    name.addEventListener('input', () => {
+      sh.title = name.value;
+      const off = fileOff(sheetModel(S.m));
+      S.el.querySelectorAll('.sh-sheet [data-act="sheet-held"], .sh-sheet [data-act="sheet-queue"]').forEach((b) => { b.disabled = off; });
+    });
+    ['P3', 'P2'].forEach((p) => { const o = h('option', null, p); o.value = p; o.selected = sh.prio === p; prio.append(o); });
+    prio.dataset.focus = 'prio';
+    prio.addEventListener('change', () => { sh.prio = prio.value; });
+    const lt = h('label', 'sh-sheet-field', 'Title'), lp = h('label', 'sh-sheet-field', 'Priority');
+    lt.append(name); lp.append(prio);
+    const dl = h('dl', 'sh-facts'), dd = h('dd', null);
+    // A sheet of no area sends '-': the engine then labels the card as healsbatch() does (filearea(), lib/areas.sh).
+    dd.append(sh.area ? h('code', null, sh.area)
+      : 'Set when filed: the area of the file that the entry added first names, else the other area of the pack\'s area map. With no map, none.');
+    dl.append(h('dt', null, 'Area label'), dd);
+    const files = new Map();
+    // Each file an entry names (its place and each other place it quotes), counted once for the entry.
+    const fileOf = (p) => p.replace(/:[0-9]+(?:[–-][0-9]+)?$/, '');
+    v.kept.forEach((r) => new Set(r.place ? [r.place, ...r.also].map(fileOf) : [`file ${NOT_READ}`]).forEach((f) => files.set(f, (files.get(f) || 0) + 1)));
+    const fl = h('ul', 'sh-files');
+    Array.from(files).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).forEach(([f, n]) => {
+      const li = h('li', null);
+      li.append(h('code', 'sh-at', f), h('span', 'sh-files-n', plural(n, 'entry', 'entries')));
+      fl.append(li);
+    });
+    if (!files.size) fl.append(h('li', 'sh-none', 'No entry is kept.'));
+    const how = h('div', 'sh-how'), hl = h('ul', null);
+    (docs ? ['Each entry is done when the docs match what the code does. The card changes no code.',
+      'The card checks each entry against main first. Its reply names an entry that is already fixed or no longer true.']
+      : ['Each entry is done when its Proof no longer holds. The card checks each entry against main first. Its reply names an entry that is already fixed or no longer true.',
+        'A self-heals entry gets a test that fails without the fix.',
+        'For an already guarded entry, the card checks that its guard still stops the outcome. If the guard no longer does, the card fixes it as harm, with a test.'])
+      .forEach((s) => hl.append(h('li', null, s)));
+    how.append(h('p', 'sh-label', 'How this card is reviewed'), hl);
+    card.append(h('h4', 'sh-detail-title', 'The card'), lt, lp, dl, h('p', 'sh-label', 'Files it touches'), fl, how,
+      h('p', 'sh-hint', docs ? 'When the card lands, its entries leave the docs list as fixed. If you shut it before it lands, they come back on the docs list.'
+        : 'When the card lands, its entries leave the list as fixed. If you shut it before it lands, they come back on the list, and their days start again.'));
+    return card;
+  }
+  // POST /control heals <batch | docs> <area | -> <--held | --queue> --prio P<n> --title <title> <the ids kept>. The
+  // host's answer says what it filed and which entries wait; an entry it filed leaves the list with the next snapshot,
+  // one that waits for its card stays. A refusal keeps the sheet open with the answer.
+  function fileSheet(held) {
+    const v = sheetModel(S.m), { sh } = v, ctx = S.ctx;
+    if (fileOff(v)) return;
+    const args = [sh.list, sh.area || '-', held ? '--held' : '--queue'].concat(['--prio', sh.prio, '--title', titleSaid(v)], v.kept.map((r) => r.e.id));
+    S.busy = true; sh.note = 'Sending…'; drawSheet();
+    ctx.post('control', { action: 'heals', args, repo: sh.repo })
+      .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
+        () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+      .then((a) => {
+        S.busy = false;
+        if (!a.ok) { if (S.sheet === sh) sh.note = `Not filed: ${a.said}`; ctx.redraw(); return; }
+        v.kept.forEach((r) => S.checked.delete(r.key));
+        if (S.sheet === sh) S.sheet = null;
+        S.note = `Filed: ${a.said.split('\n').map((s) => s.trim()).filter(Boolean).join('; ')}`; // a line a card filed
+        ctx.redraw();
+      });
+  }
+  window.DASH_APP.part('heals-sheet', (shared) => {
+    ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ } = shared);
+    return { drawSheet, sheetModel, countNow };
+  });
+})();

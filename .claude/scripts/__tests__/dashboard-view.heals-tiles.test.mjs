@@ -73,8 +73,8 @@ test('Self-heals tiles: Seen again shows the entries it counts, pressed and name
   next(w, d);
   assert.deepEqual(rowIds(w), ['s2', 'x1'], 'the tile and the chip hold through a redraw, and apply to the new entries');
   assert.deepEqual(pressed(w), ['seen']);
-  // Bug: a redraw replaces the tiles, and the focused tile lost the focus to the page.
-  assert.notEqual(tile(w, 'seen'), before, 'the redraw draws the tiles again');
+  // Bug: a redraw replaced the tiles, and the focused tile lost the focus to the page. Since #1939 the tile is kept.
+  assert.equal(tile(w, 'seen'), before, 'the redraw keeps the tile node');
   assert.equal(w.document.activeElement, tile(w, 'seen'), 'the focused tile keeps the focus through a redraw');
   assert.equal(filterSaid(w), 'Showing: seen again, last 7 days × clear');
   q(w, '.sh-chip[data-kind="all"]').click();

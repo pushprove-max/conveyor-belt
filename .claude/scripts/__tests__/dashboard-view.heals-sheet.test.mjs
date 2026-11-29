@@ -320,3 +320,44 @@ test('Batch sheet: File docs sweep card files a docs sweep card of the docs entr
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['docs', 'area:docs', '--queue', '--prio', 'P3', '--title', 'Docs sweep: docs (1 entry)', D1]]);
   assert.deepEqual(w.counts, [], 'a docs sweep is one card: no count is asked (the server refuses one for docs)');
 });
+
+// #1939: a refresh keeps an area card and a docs area, their buttons with them. Bug it catches: a kept button opened
+// the sheet with the entries of the snapshot it was first drawn from, so an entry that came to the area since was left
+// out of the batch card.
+const A5 = 'h0000000000a5', D2 = 'd0000000000d2';
+const later = (entries, docs) => { const d = full(); d.panels.declined.data.heals = heals(docs); d.panels.declined.data.heals[0].entries = entries; return d; };
+test('Batch sheet: Review batch on an area card kept through a refresh holds the entries of now', () => {
+  const w = open(), card = q(w, '.sh-area[data-area="area:engine/review"]');
+  next(w, later(ENTRIES.concat(entry(A5, { time: iso(T0 - DAY), area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] lib/b.sh:4 a late poll' }))));
+  assert.equal(q(w, '.sh-area[data-area="area:engine/review"]'), card, 'the refresh keeps the area card');
+  card.querySelector('[data-act="heals-batch"]').click();
+  assert.deepEqual(sheetIds(w).map(([id]) => id).sort(), [A1, A2, A5], 'the sheet holds the entry that came, by the kept card');
+});
+test('Batch sheet: File docs sweep card on a docs area kept through a refresh holds the entries of now', () => {
+  const w = open(), sec = q(w, '.sh-docs-area[data-area="area:docs"]');
+  next(w, later(ENTRIES, [DOC1, entry(D2, { time: iso(T0 - DAY), area: 'area:docs', effect: 'docs drift', why: 'the guide lags', finding: '[P3] docs/cards.md:4 lags' })]));
+  assert.equal(q(w, '.sh-docs-area[data-area="area:docs"]'), sec, 'the refresh keeps the docs area');
+  sec.querySelector('[data-act="heals-docs"]').click();
+  assert.deepEqual(sheetIds(w).map(([id]) => id), [D2, D1], 'the sheet holds the entry that came, newest first, by the kept area');
+});
+// #1939: a refresh writes an open sheet in place. Bug it catches: each refresh drew the sheet anew, so the title field
+// the owner was typing in was a new field, the caret moved to its end, and each row was a new node.
+test('Batch sheet: a refresh while the owner edits the title keeps the field, its caret and the rows, with the new text', async () => {
+  const w = open();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  const sheet = q(w, '.sh-sheet'), name = q(w, '.sh-sheet-name'), row = q(w, `.sh-sheet-row[data-key="sample:${A1}"]`);
+  name.focus(); name.value = 'Fix the poll'; name.dispatchEvent(new w.Event('input')); name.setSelectionRange(3, 3);
+  const own = w.Element.prototype.replaceChildren, calls = [];
+  w.Element.prototype.replaceChildren = function (...a) { if (this.isConnected) calls.push(this.className || this.tagName); return own.apply(this, a); };
+  const renamed = ENTRIES.map((e) => (e.id === A1 ? { ...e, finding: e.finding.replace('one turn', 'two turns') } : e));
+  next(w, later(renamed.concat(entry(A5, { time: iso(T0 - DAY), area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] lib/b.sh:4 a late poll' }))));
+  await settle();
+  assert.deepEqual(calls, [], 'no replaceChildren on the body or the sheet when A1 is renamed and A5 comes');
+  assert.equal(q(w, '.sh-sheet'), sheet, 'the sheet is the node it was');
+  assert.equal(q(w, '.sh-sheet-name'), name, 'the title field is the node it was');
+  assert.equal(w.document.activeElement, name, 'the title field keeps the focus');
+  assert.deepEqual([name.value, name.selectionStart, name.selectionEnd], ['Fix the poll', 3, 3], 'the typed title and its caret stay');
+  assert.equal(q(w, `.sh-sheet-row[data-key="sample:${A1}"]`), row, 'the row of A1 is the node it was');
+  assert.match(row.querySelector('.sh-row-title').textContent, /two turns/, 'the row shows its new text in place');
+});
