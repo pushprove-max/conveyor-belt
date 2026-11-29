@@ -128,9 +128,9 @@ the note under **Pause all projects** say what the button does, at each width.
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo that puts back a whole pin
   order goes from that line and from **Last change here** when the pins change after it. This includes a change from
-  the other panel, or one made while another project is on screen. Such an Undo would drop the new pin. If the pins
-  changed in another browser tab, a click on that Undo sends nothing and the line tells you. An Undo that only
-  unpins, holds or queues stays.
+  the other panel or from another tab of the Board in the same browser, and one made while another project is on
+  screen. Such an Undo would drop the new pin. If the pins changed in some other way, a click on that Undo sends
+  nothing once the Board shows the new pins, and the line tells you. An Undo that only unpins, holds or queues stays.
 - **Tests**: the project's test files.
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
   tab shows the count of entries on the list, "Self-heals · 5".
@@ -610,8 +610,8 @@ one control, and the value in force is the selected part.
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
 **Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
-pinned or unpinned. A pin that you set in the other panel after that change stays. **Order first** of an issue that is
-already first changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
+pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
+**Order first** of an issue that is already first changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
 
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.

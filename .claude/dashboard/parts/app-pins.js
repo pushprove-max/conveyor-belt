@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The pins that undo a change to the pins (DASH_APP.control.back), for the Undo of the Board (pinsBack, board-rows.js)
-// and of Rules (orderBack, rules-produce.js). Part of app.js; boot.js loads it before the panels.
+// and of Rules (orderBack, rules-produce.js), and the control records the page's other tabs were answered with. Part of app.js; boot.js loads it before the panels.
 (() => {
   'use strict';
   // The pins that undo a change to the pins was that pinned or moved the pins moved, from the newest pins now: a pin
@@ -16,4 +16,21 @@
     return out;
   }
   window.DASH_APP.control.back = back;
+  // A control record one tab of the page was answered with goes to the page's other open tabs as well (BroadcastChannel),
+  // where each panel hears it as one from another panel (control.answered): so an Undo there that sends a whole order
+  // checks it against the newest pins, not against those of that tab's last snapshot, and a whole order starts from
+  // them. A message in any other shape is not heard. With no BroadcastChannel, each tab hears only its own answers.
+  const control = window.DASH_APP.control, mine = control.answered, Chan = window.BroadcastChannel;
+  if (typeof Chan !== 'function') return;
+  const chan = new Chan('conveyor-board-control');
+  control.answered = (from, repo, rec, at) => {
+    mine(from, repo, rec, at);
+    try { chan.postMessage({ repo, rec, at: Number.isFinite(at) ? at : null }); } catch { /* a record that cannot be copied stays in this tab */ }
+  };
+  chan.onmessage = (e) => {
+    const m = e && e.data;
+    if (!m || typeof m !== 'object' || typeof m.repo !== 'string' || !m.repo || !m.rec || typeof m.rec !== 'object' || Array.isArray(m.rec)
+      || typeof m.rec.mode !== 'string' || !(m.at === null || Number.isFinite(m.at))) return;
+    mine(null, m.repo, m.rec, m.at);
+  };
 })();

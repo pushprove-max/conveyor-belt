@@ -781,7 +781,7 @@
     return panelParts.get(name)(shared);
   }
   // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
-  // the Rules'), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
+  // the Rules'), in this tab and the page's other tabs (parts/app-pins.js), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
   // order from another waits: both would start from the same pins. undo(f, repo, rec, now, no) marks f, an Undo that
   // sends a whole order, with rec's pins; clicked while now() (or a later rec: stale) holds others, it calls no(). back: parts/app-pins.js.
   const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);

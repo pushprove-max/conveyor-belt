@@ -285,8 +285,8 @@ export function bootFiles(w, failing = []) {
 // a POST to time writes), null before any browser sent one. `serverOpen` is the Open at start choice it keeps
 // ({openAtStart}: its open.json, which a POST to open-at-start writes), null for none. `patch`: a part's file (as
 // parts/<name>.js) to the change a test makes to its text before the page runs it, as a later version of that part
-// would be.
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {} } = {}) {
+// would be. `channel`: the page's BroadcastChannel (jsdom has none), one class two pages share as two tabs do.
+export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
@@ -297,6 +297,7 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
   w.Date.now = () => w.clock;
   for (const [k, v] of Object.entries(store)) w.localStorage.setItem(k, v);
   if (session) Object.defineProperty(w, 'sessionStorage', { configurable: true, get: () => session });
+  if (channel) w.BroadcastChannel = channel;
   // The viewport is `width` wide: a max-width query matches at or under it.
   w.matchMedia = (q) => {
     const max = /max-width: (\d+)px/.exec(q);
