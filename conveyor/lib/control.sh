@@ -1222,7 +1222,7 @@ pickcall() { # <issue json> <control record> [<seats' models>]
     def models($s): if $k == null then okmodels(if $s == "builder" then "builder" else "reviewer" end) | to_entries | map(.key as $g | .value[]
         | {model: ., g: $g, efforts: (if $s == "builder" and $g == "opencode" then [] else $e[$g] end)}) else $k[$s] // [] end;
     def list($s): models($s) | map("- \(.model) (\(.g); efforts: \(if .efforts == [] then "none" else .efforts | join(", ") end); "
-      + (($pr[.model] // $pr[.model | sub("^opencode:"; "")]) as $x | if $x == null then "no price" else "$\($x.input) input, $\($x.output) output per million tokens" end) + ")") | join("\n");
+      + ((.model | priced($pr)) as $x | if $x == null then "no price" else "$\($x.input) input, $\($x.output) output per million tokens" end) + ")") | join("\n");
     "# Models allowed for the builder\n\(list("builder"))\n\n"
     + (if models("reviewer") == models("judge") then "# Models allowed for the reviewer and the judge\n\(list("reviewer"))\n\n"
        else "# Models allowed for the reviewer\n\(list("reviewer"))\n\n# Models allowed for the judge\n\(list("judge"))\n\n" end)

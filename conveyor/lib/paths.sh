@@ -297,12 +297,16 @@ EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low
 # ones (opencode:<provider>/<model>, OpenCode's provider/model). A reviewer's model is OpenCode's by that name alone:
 # one listed under another program is not that program's, and one with no provider is no model. Both seats have the
 # Antigravity models (antigravity: agy's slugs, as `agy models` lists them; a name of another shape is none).
+# priced($pr), on a model name, is its row in the price table $pr ({<model>: {input, output}}, pickcall()'s): the
+# name's own, else its OpenCode name with no opencode: mark, else an agy slug's with no effort at its end
+# (gemini-4-neon-high is priced as gemini-4-neon, as known() of dashboard_limit_pricing.py prices it); null with none.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/pick.sh, which conveyor.sh sources beside this file
 OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antigravity // [] | map(strings | select(test("^[A-Za-z0-9][A-Za-z0-9._:-]*$")))) as $agy | if $s == "builder" then {claude: ($a.claude // [] | map(strings)), opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/]+/.")))),
     codex: ($a["codex-builder"] // [] | map(strings)), antigravity: $agy}
   else {codex: ($a.codex // [] | map(strings | select(oc | not))), claude: ($a["claude-reviewer"] // [] | map(strings | select(oc | not))),
     opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/[:space:]]+/[^[:space:]]+$")))), antigravity: $agy} end;
-  def seed($s): {model: ([okmodels($s)[][]] | first), effort: "medium"};'
+  def seed($s): {model: ([okmodels($s)[][]] | first), effort: "medium"};
+  def priced($pr): $pr[.] // $pr[sub("^opencode:"; "")] // $pr[sub("^(?<m>(gemini|claude)-.+)-(low|medium|high|xhigh|max)$"; "\(.m)")];'
 # The models.allowed of a pack that sets none (modelsallowed()): Claude's are this list, as Claude Code reports no
 # list of the models an account can use; Codex's are the ones Codex reports (climodels()), none when it is not
 # installed, and these only when an installed Codex has reported none. A pack that sets a codex list with a model in it

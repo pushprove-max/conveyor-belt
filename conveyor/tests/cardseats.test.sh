@@ -356,6 +356,25 @@ t_pickjudgealias() {
     || fail "the judge's prompt did not price the reviewer anthropic/claude-sonnet-4-6 as claude-sonnet-4-6: $(grep -- '^- ' "$STUB/pick-asked")"
 }
 
+# Bug: an agy slug names its effort at its end (gemini-4-neon-high), and the judge's price table is keyed by the
+# model (gemini-4-neon), so the judge's prompt showed the slug as `no price`, and the clamp, finding no price for it,
+# moved a builder off the list (claude-sonnet-5-5, $18 a million) to the only priced one (Opus 5.5, $30), not to the
+# antigravity model nearest in price (gemini-4-neon-high, $18). A slug with no row (gemini-3.7-flash-low) stays unpriced.
+t_pickjudgeagy() {
+  seatsetup "[$(issue 7 2026-01-01)]"
+  tune '.models.allowed.claude += ["claude-opus-5-5", "claude-sonnet-5-5"] | .models.allowed.antigravity = ["gemini-4-neon-high", "gemini-3.7-flash-low"]
+    | .pick = {builder: {"claude-opus-5-5": {}, "gemini-4-neon-high": {}, "gemini-3.7-flash-low": {}}}
+    | .prices = {"claude-opus-5-5": {input: 5, output: 25, cacheRead: 0}, "claude-sonnet-5-5": {input: 3, output: 15, cacheRead: 0}, "gemini-4-neon": {input: 3, output: 15, cacheRead: 0}}'
+  loop control rules pick=on >/dev/null || fail "control rules pick=on was refused"
+  pjask 'claude-sonnet-5-5 medium' 'x2 high' 'j2 max'
+  fx_in "N=7; $PJ"
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = 'gemini-4-neon-high medium' ] \
+    || fail "the judge's builder claude-sonnet-5-5 (\$18) was not clamped to gemini-4-neon-high, priced as gemini-4-neon (\$18): $(cat "$T/$CASE/run.out")"
+  grep -qx -- '- gemini-4-neon-high (antigravity; efforts: low, medium, high, xhigh, max; $3 input, $15 output per million tokens)' "$STUB/pick-asked" \
+    && grep -qx -- '- gemini-3.7-flash-low (antigravity; efforts: low, medium, high, xhigh, max; no price)' "$STUB/pick-asked" \
+    || fail "the judge's prompt did not price gemini-4-neon-high as gemini-4-neon, or priced gemini-3.7-flash-low: $(grep -- '^- ' "$STUB/pick-asked")"
+}
+
 # Bugs: a seat the owner set for the issue (`control card`) was moved to the judge's; a trial card left its challenger
 # for the judge's builder, or did not take the judge's effort fitted to the builder's range (xhigh: high), or its
 # reviewer was moved off the project's (a trial card's review stays at the defaults); or its choice took that effort,
