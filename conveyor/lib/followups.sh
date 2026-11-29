@@ -19,10 +19,10 @@
 # goes to <worktree>.withdrawn, in the order filed (the review's finding lines, as followups() reads them), and from
 # the kept folder into the brief of the issue's next card; the comment names that issue.
 # Each follow-up's body holds its depth, "Follow-up depth: N": its parent's depth (fudepth()) plus 1. A card whose
-# issue is at the cap, MAX_DEPTH (lib/paths.sh), files none, so no chain goes deeper: its last review's findings go on
-# the self-heals list when it lands, with FUCAP as the reason (capheals(); issue 1670); when they cannot be written there the
-# card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
-# files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes on the list with FUCAP. One not written there lands nothing.
+# issue is at the cap, MAX_DEPTH (lib/paths.sh), files none, so no chain goes deeper: when it lands, its last review's P2
+# and P3 findings go on the self-heals list with FUCAP as the reason, and each P0 or P1 gets its own card (capheals(),
+# healscap(); issue 1670); when one cannot be written or filed the card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
+# files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes the same way. One not written or filed lands nothing.
 # Each finding parked by FUCAP or FULOW is written with effect harm: it is a finding no judge sorted as a list kind.
 # A finding that names one of the pack's pipelineFiles (how the engine builds, reviews, fixes, tests, lands or
 # pushes), or a file under one (onpipeline()), is filed held: the control record holds its issue, as `control hold` does, before the card lands,
@@ -191,13 +191,13 @@ harmonly() { # <worktree>
 # <review file>: why a last NO-GO with no finding line files nothing, with the reviewer's own line (its first UNPROVEN
 # line, else its VERDICT line, as afterreview() quotes one), cut at 200 characters.
 nofiling() { local w; w=$(grep -m1 '^UNPROVEN:' "$1" || grep -m1 '^VERDICT:' "$1"); echo "the last review said NO-GO and named no finding to file${w:+: ${w:0:200}}"; }
-# The findings on stdin, one a line, of a card at the follow-up depth cap: each on the self-heals list (healsadd()) with FUCAP as its
-# reason and effect harm, under the first area label of <issue json>. Issue 1670: they went to the declined list, where nothing builds them.
+# The harm findings on stdin, one a line, of a card at the follow-up depth cap, under the first area label of <issue json>: a P2 or P3
+# on the self-heals list with FUCAP as its reason and effect harm, a P0 or P1 its own card (healscap(), lib/heals.sh). Issue 1670: they went to the declined list, where nothing builds them.
 capheals() { # <card> <issue number> <issue json>
   local f a; a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
-    [ -z "$f" ] || healsadd "$1" "$2" "$a" "$FUCAP" "$f" review harm >/dev/null \
-      || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS" >&2; return 1; }
+    [ -z "$f" ] || healscap "$1" "$2" "$a" "$f" >/dev/null \
+      || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card" >&2; return 1; }
   done
 }
 # <finding>, the pack's pipelineFiles on stdin: prints 1 when the finding names one of them, or a file under one. Each
@@ -337,7 +337,11 @@ followups() { # <card> <issue json> <review file>
   [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
   for f in "${found[@]}"; do
     mark=$(grep -oE '\[P[0-3]\]' <<<"$f" | head -n 1 | tr -d '[]P'); cost=$(onpipeline "$f" <<<"$pipe") || { unfile "$n" "$3" "${nums[@]}"; echo "cannot tell whether a finding names a pipeline file, so nothing landed (finding: ${f:0:200})"; return 1; }
-    lw=''; [ "$depth" -lt "$MAX_DEPTH" ] || lw=$FUCAP; [ -n "$lw" ] || [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # at the cap (an unread depth counts as it) each finding goes on the self-heals list (FUCAP), as capheals() puts it; below it, at depth 1 or more, a P2 or P3 (FULOW), unless it names a pipeline file: a self-heals batch card is never held, so that one is filed held (below)
+    if [ "$depth" -ge "$MAX_DEPTH" ]; then # at the cap (an unread depth counts as it), as capheals() files it (healscap()): a P0 or P1 its own card, which unfile() withdraws (fc), a P2 or P3 on the self-heals list (FUCAP)
+      lw=$(healscap "$1" "$(jq -r .number <<<"$2")" "$area" "$f"); k=$?; [ -z "$lw" ] || printf '%s\t%s\n' "$lw" "$f" >> "$fc"
+      [ "$k" != 0 ] || { printf '%s\n' "$f" >> "${3%.review}.fulow"; continue; }; unfile "$n" "$3" "${nums[@]}"; echo "a finding at the follow-up depth cap could not be written to $SELFHEALS, or filed as its own card, so nothing landed (finding: ${f:0:200})"; return 1
+    fi
+    lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: a self-heals batch card is never held, so that one is filed held (below)
     # The finding's level, P0 to P3 (P1 when it names none), is the pack's priority at that place, or its last one.
     # A P3 finding in a pack of fewer than four priorities gets none of them: the engine reads an issue with none as P3
     # (LEVEL), and the pack's last one would file it at a higher level. Bug: P3 follow-ups were filed as P2.

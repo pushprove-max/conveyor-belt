@@ -270,6 +270,10 @@ healsred() { # <card>
 # A finding that names one of the pack's pipelineFiles (onpipeline(), lib/followups.sh) is filed held, as followups()
 # files one, with its "Cost to every card:" line: a card with no GitHub issue held as it is made; an issue made with the
 # built label, which the pick skips, then held in the control record and the label taken off (healsholdnow()).
+# With harmcap set to the finding (healscap(): a P0 or P1 at the follow-up depth cap, one id), the card files that text,
+# not the entry's (a sort's entry keeps the text the sort stored, healsagain()), its body says that the cap filed it, not
+# the owner, and the entry leaves the list with no new dropped record: it was never a list entry the Board shows. One
+# that came back from the dropped record goes back there as it was, so the dropped record keeps the rows it had.
 healsharm() { # <id>...
   [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -qvE '^h[0-9A-Za-z-]{1,40}$' || { echo "usage: conveyor.sh heals harm <id>..." >&2; return 2; }
   local tl='' rc
@@ -280,7 +284,7 @@ healsharm() { # <id>...
     pm=''; [ "$noissue" = 1 ] || packget privacy.mode pm || { echo "conveyor: the pack's privacy mode could not be read; nothing filed" >&2; exit 1; }
     pipe=''; packget pipelineFiles pipe || { echo "conveyor: the pack's pipeline files could not be read; nothing filed" >&2; exit 1; }
     for id; do
-      e=$(jq -c --arg id "$id" 'select(type == "object" and .id == $id)' "$SELFHEALS" | head -n 1) && f=$(jq -r .finding <<<"$e") && g=$f \
+      e=$(jq -cn --arg id "$id" 'first(inputs | select(type == "object" and .id == $id))' "$SELFHEALS") && f=$(jq -r .finding <<<"$e") && f=${harmcap:-$f} && g=$f \
         || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
       [ "$pm" != public ] || g=$(privmask "$f") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
       mark=$(grep -oE '\[P[0-3]\]' <<<"$f" | head -n 1 | tr -d '[]P'); where=$(grep -oE '[^[:space:]]+:[0-9]+' <<<"$g" | head -n 1)
@@ -297,7 +301,8 @@ healsharm() { # <id>...
       a=$(filearea "$pa" "$f") || a=$pa
       [ -n "$a" ] || a=$(jq -r '.area // empty' <<<"$e")
       cost=$(onpipeline "$f" <<<"$pipe") || { echo "conveyor: whether entry $id names a pipeline file could not be told; it is not filed" >&2; exit 1; }
-      body=$(jq -r --arg w "${where:-the finding names no file:line}" '"Conveyor'"'"'s self-heals list held the finding below. The owner moved it up to harm on the Board: it shows up in real logs or records, so it is fixed in a card of its own.\n\nFinding: \(.finding)\nWhere: \($w)\nKind: harm (moved up from the self-heals list, where the judge had sorted it as \(.effect // "self-heals"): \(.why))\nFrom: card \(.card), issue #\(.issue) (list entry \(.id))"' <<<"$e") \
+      body=$(jq -r --arg w "${where:-the finding names no file:line}" --arg cap "${harmcap:-}" 'if $cap == "" then "Conveyor'"'"'s self-heals list held the finding below. The owner moved it up to harm on the Board: it shows up in real logs or records, so it is fixed in a card of its own.\n\nFinding: \(.finding)\nWhere: \($w)\nKind: harm (moved up from the self-heals list, where the judge had sorted it as \(.effect // "self-heals"): \(.why))\nFrom: card \(.card), issue #\(.issue) (list entry \(.id))"
+        else "The review of a card at the follow-up depth cap found the P0 or P1 harm finding below. That card files no deeper follow-up, so the finding is fixed in a card of its own.\n\nFinding: \($cap)\nWhere: \($w)\nKind: harm (\(.why))\nFrom: card \(.card), issue #\(.issue)" end' <<<"$e") \
         || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
       [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
       [ -z "$cost" ] || body+=$'\nCost to every card: not assessed'
@@ -311,11 +316,32 @@ healsharm() { # <id>...
           && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: entry $id was not filed: ${out:0:400}" >&2; exit 1; }
         [ -z "$cost" ] || hold+=("$num")
       fi
-      healsgone "$(jq -cn '[$ARGS.positional[0]]' --args "$id")" harm "$num" || { echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }
+      if [ -n "${harmcap:-}" ]; then # no new dropped record: the Board would count it under Moved up to harm and list it in Dropped entries
+        # One that healsagain() took back from the dropped record (expired) goes back there with its mark as it was, so an
+        # earlier move up to harm stays counted. The dropped line is written first, as healsgone() writes it.
+        jq -c --arg id "$id" 'select(type == "object" and .id == $id and .batched == null and .expired != null) | .dropped = .expired | del(.expired, .freed)' "$SELFHEALS" >> "$HEALSDROPPED" \
+          && jq -c --arg id "$id" 'select(type != "object" or .id != $id or .batched != null)' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" \
+          || { rm -f "$SELFHEALS.new"; echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }
+      else healsgone "$(jq -cn '[$ARGS.positional[0]]' --args "$id")" harm "$num" || { echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }; fi
       echo "conveyor: entry $id moved up to harm: filed $num"
     done ) 9>>"$SELFHEALS.lock"
   rc=$?; [ -z "$tl" ] || exec {tl}>&-
   return $rc
+}
+# <card> <issue> <area | ""> <finding>: a harm finding of a card at the follow-up depth cap (capheals(), followups(),
+# lib/followups.sh). A P2 or P3 goes on the self-heals list (healsadd()) with FUCAP as its reason and effect harm. A P0
+# or P1 (P1 when it names none) goes there and is moved up at once (healsharm(), harmcap set to this finding: the card
+# has this text and level, whatever entry it matched, and its body names the cap), so it gets its own card and leaves
+# no list entry and no new dropped record; one already in a batch card is that card's. Prints the card it
+# filed (#<issue>, or the card id), even when the hold of a held one then fails. Bug: a P1 at the cap was only listed.
+healscap() {
+  local id out rc m='' re='\[P([0-3])\]'; [[ ! $4 =~ $re ]] || m=${BASH_REMATCH[1]} # its first [P<n>]
+  id=$(healsadd "$1" "$2" "$3" "$FUCAP" "$4" review harm) || return 1
+  [[ $m != [23] ]] || return 0
+  out=$(harmcap=$4 healsharm "$id"); rc=$?; [ "$rc" != 2 ] || return 0
+  out=$(sed -n 's/^conveyor: entry .* moved up to harm: filed \([^ ]*\)$/\1/p' <<<"$out" | tail -n 1)
+  [[ ! $out =~ ^[0-9]+$ ]] || out="#$out"; [ -z "$out" ] || printf '%s\n' "$out"
+  return "$rc"
 }
 # On the exit of healsharm()'s or healsbatch()'s subshell, whatever ended it (heldwhy: why it is held, a pipeline file
 # when unset): each issue <n> it filed with the built label is held in the

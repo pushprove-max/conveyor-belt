@@ -645,9 +645,9 @@ cardland() {
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
     extra=$(landextra "$left" "$yesfrom" "$ro")
     if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
-    # Landed: its findings at the depth cap go on the self-heals list (capheals()); when they cannot, the card ends blocked, its review kept.
+    # Landed: its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or P1 its own card (capheals()); when one cannot, the card ends blocked, its review kept.
     t=$(locked land "${t5[@]}") && { [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
-      || { block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list. The findings are in the kept review"; return; }; go=landed; return; }
+      || { block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return; }; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it

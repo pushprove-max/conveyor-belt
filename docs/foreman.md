@@ -509,8 +509,8 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
 - `fixed-block`: a fix that landed removed the cause of a blocked card. The Foreman adds `Depends on: #<fix>` to the
   card's issue and runs `conveyor.sh retry <issue> --fresh`.
 - `review-retry`: the review blocks no card on a finding. The card lands, and each open finding becomes a follow-up
-  ([When the fix loop ends](cards.md#when-the-fix-loop-ends)). For an issue at the follow-up depth cap, a finding goes
-  on the self-heals list in place of a follow-up. This kind acts only on a card that the card records
+  ([When the fix loop ends](cards.md#when-the-fix-loop-ends)). For an issue at the follow-up depth cap, a P0 or P1 gets a card
+  of its own and a P2 or P3 goes on the self-heals list, in place of a follow-up. This kind acts only on a card that the card records
   still show blocked because the fix for a finding did not hold after its fix rounds. The Foreman's watcher runs
   `conveyor.sh retry <issue>` for that card on the host itself, one time for each issue, and logs the step in the
   ruling log. While auto is on, the engine on the host does this step too, also when the watcher is not running. The

@@ -281,9 +281,12 @@ reason. It declines a finding only when its proof cannot happen with what the pr
 runs, its claim is wrong, its defect is already fixed on main, or, at a level that `control judge rare` names (below), it is a rare case. A real defect in code that the card neither changed nor broke is never
 declined for that: the judge marks it outside. It becomes an `OUTSIDE:` line of the review, with no fix round for
 this card, and a review with no accepted finding is a GO. When the card lands, each outside finding is filed as a
-follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is; a card
-at the follow-up depth cap puts it on the self-heals list instead, as does a card whose issue is a follow-up when the
-outside finding is of level P2 or P3 and names no pipeline file. The card's filed line names the follow-up of each
+follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is. A card
+at the follow-up depth cap files no follow-up: a P0 or P1 gets a card of its own, which the card's filed
+line does not name. That card goes in the queue, or is filed held with its `Cost to every card:` line when the finding
+names a pipeline file. A P2 or P3 goes on the self-heals list. A card whose issue is a follow-up also puts an
+outside finding on the self-heals list when it is of level P2 or P3 and names no pipeline file. For each other
+outside finding, the card's filed line names its follow-up
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. The findings of a
 card are filed together: one follow-up holds each finding that is filed the same way (held, released by the owner's
 standing order, or neither), 8 findings at most, each in its own block with its `Kind:` line (docs/cards.md,

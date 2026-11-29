@@ -169,17 +169,68 @@ t_fulownolist() {
     || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$p' and '$q' and a self-heals list it cannot write did not fail with no follow-up filed (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
 }
 
-# A depth that cannot be read counts as the cap: no finding is filed, the P1 too goes on the self-heals list, with
-# FUCAP and effect harm. Bug it catches: an unread depth read as 0 or 1 files the P1 as a follow-up, one level past what
-# can be shown; and the parked P1 written as self-heals, so the list hid a harm finding.
+# A depth that cannot be read counts as the cap: no follow-up is filed. A P1 and a P0 get their own card (healscap(),
+# healsharm()), the P0 on a pipeline file held with its cost line, and leave no list entry, which unfile() withdraws;
+# the P2 goes on the self-heals list with FUCAP and effect harm. Bugs it catches: an unread depth read as 0 or 1 files
+# the P1 as a follow-up, one level past what can be shown; a P1 at the cap only listed, where a batch card builds it
+# late; and the parked P2 written as self-heals, so the list hid a harm finding.
 t_fulownodepth() {
-  local p='[P1] a.txt:1 the count is off by one'
-  setup "[$(issue 7 2026-01-01)]"
-  printf '%s\n' "$p" 'VERDICT: NO-GO' > "$STUB/r.review"
+  local p='[P1] a.txt:1 the count is off by one' o='[P0] b.txt:1 the lock is never taken' q='[P2] a.txt:2 the word is wrong'
+  setup "[$(issue 7 2026-01-01)]"; tune '.pipelineFiles = ["b.txt"]'
+  printf '%s\n' "$p" "$o" "$q" 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'fudepth() { return 1; }; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && printf "\n%s" "$FUCAP"'
-  [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[]' ] && [ ! -s "$STUB/filed" ] \
-    && jq -e -s --arg p "$p" --arg w "$(tail -n 1 "$T/$CASE/run.out")" 'length == 1 and .[0].finding == $p and .[0].why == $w and .[0].effect == "harm"' "$ST/selfheals.jsonl" > /dev/null \
-    || fail "followups of card c1-7 (issue 7, fudepth failing) with the finding '$p' did not put it on the self-heals list with FUCAP and effect harm and file nothing (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+  local why="followups of card c1-7 (issue 7, fudepth failing, pipelineFiles b.txt) with the findings '$p', '$o' and '$q'"
+  [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[]' ] \
+    && jq -e -s --arg q "$q" --arg w "$(tail -n 1 "$T/$CASE/run.out")" 'length == 1 and .[0].finding == $q and .[0].why == $w and .[0].effect == "harm"' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "$why did not list only the P2, with FUCAP and effect harm (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+  [ "$(jq -sc 'map([.title, (.labels | map(.name) | sort), (.body | test("\nCost to every card: not assessed"))])' "$STUB/filed" 2>&1)" \
+    = "$(jq -cn --arg p "$p" --arg o "$o" '[[$p, ["P1", "bug", "conveyor-followup"], false], [$o, ["P0", "bug", "conveyor-followup"], true]]')" ] \
+    || fail "$why did not file the P1 and the P0 each as its own card with the follow-up, type and priority labels, the P0 with its cost line: $(cat "$STUB/filed" 2>&1)"
+  [ "$(loop control | jq -c .held)" = "[$(jq -s '.[1].number' "$STUB/filed")]" ] && [ "$(cut -f2 "$STUB/r.fucards" 2>&1)" = "$p"$'\n'"$o" ] \
+    || fail "$why did not hold only the P0's card (it names the pipeline file b.txt), or did not write both cards to r.fucards for unfile(): held $(loop control | jq -c .held), fucards $(cat "$STUB/r.fucards" 2>&1)"
+  [ ! -s "$ST/healsdropped.jsonl" ] || fail "$why left a dropped record of the P1 or the P0, which the Board lists under Dropped entries: $(cat "$ST/healsdropped.jsonl")"
+}
+
+# Bug it catches: capheals() (cardland(): the findings of a card at the depth cap, after it lands) only listed a P1, so a
+# real bug waited for a batch card. The P1 gets its own card, whose body says the cap filed it, and no list entry; the
+# P2 is listed with effect harm.
+t_fucapown() {
+  local p='[P1] a.txt:1 the count is off by one' q='[P2] a.txt:2 the word is wrong'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 2"')]"
+  fx_in 'printf "%s\n" "$p" "$q" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
+  [ "$RC" = 0 ] && jq -e -s --arg q "$q" 'length == 1 and .[0].finding == $q and .[0].effect == "harm"' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "capheals c1-7 7 with the findings '$p' and '$q' did not list only the P2 with effect harm (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+  jq -e -s --arg p "$p" 'length == 1 and .[0].title == $p and (.[0].labels | map(.name) | sort) == ["P1", "bug", "conveyor-followup"]
+      and (.[0].body | test("at the follow-up depth cap") and (test("The owner moved it up") | not))' "$STUB/filed" > /dev/null \
+    || fail "capheals c1-7 7 with the findings '$p' and '$q' did not file the P1 as its own card with the follow-up, type and priority labels and a body that names the cap: $(cat "$STUB/filed" 2>&1)"
+  [ ! -s "$ST/healsdropped.jsonl" ] || fail "capheals c1-7 7 with the findings '$p' and '$q' left a dropped record of the P1, which the Board counts under Moved up to harm and lists in Dropped entries: $(cat "$ST/healsdropped.jsonl")"
+}
+
+# Bug it catches: a P1 at the cap that matched a sort's P2 entry of the same finding was filed with the sort's text, so
+# as a P2, not held, with no cost line, though its proof names a pipeline file.
+t_fucapstale() {
+  local s='[P2] hooks/index.tsx:10 the count is wrong' p='[P1] hooks/index.tsx:10 the count is wrong. Proof: the hook in conveyor/lib/followups.sh counts it twice'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 2"')]"; tune '.pipelineFiles = ["conveyor/lib/followups.sh"]'
+  fx_in 'healsadd c0-7 7 "" "sorted" "$s" sort >/dev/null && printf "%s\n" "$p" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
+  local why="capheals c1-7 7 with the finding '$p', after a sort listed '$s'"
+  [ "$RC" = 0 ] && jq -e -s --arg p "$p" 'length == 1 and (.[0].labels | map(.name) | index("P1")) != null and (.[0].body | contains($p) and test("\nCost to every card: not assessed"))' "$STUB/filed" > /dev/null \
+    || fail "$why did not file the P1 with its own text, its P1 label and its cost line (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1)"
+  [ "$(loop control | jq -c .held)" = "[$(jq -s '.[0].number' "$STUB/filed")]" ] && [ ! -s "$ST/selfheals.jsonl" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
+    || fail "$why did not hold its card (the proof names a pipeline file), or left the entry on the list or in the dropped record: held $(loop control | jq -c .held) list: $(cat "$ST/selfheals.jsonl" 2>&1) dropped: $(cat "$ST/healsdropped.jsonl" 2>&1)"
+}
+
+# Bug it catches: the owner moved a finding up to harm, then a card at the cap found it again as a P1. healsagain() took
+# the dropped record's row back to the list for that sighting, and the cap filing deleted it, so the Board no longer
+# counted the earlier move under Moved up to harm. The row goes back as it was; the P1 gets a second card.
+t_fucapmoved() {
+  local p='[P1] a.txt:1 the count is off by one'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 2"')]"
+  fx_in 'id=$(healsadd c0-7 7 "" "judged" "$p" review harm) && healsharm "$id" >/dev/null && printf "%s\n" "$p" | capheals c1-7 7 "$(jq -c ".[0]" "$STUB/issues.json")"'
+  local why="capheals c1-7 7 with the finding '$p', after the owner moved it up to harm from card c0-7"
+  [ "$RC" = 0 ] && [ "$(jq -s length "$STUB/filed")" = 2 ] && [ ! -s "$ST/selfheals.jsonl" ] \
+    || fail "$why did not file it a second time with no list entry left (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+  jq -e -s --argjson n "$(jq -s '.[0].number' "$STUB/filed")" 'length == 1 and .[0].dropped.why == "harm" and .[0].dropped.filed == $n and .[0].expired == null and .[0].sightings == 1' "$ST/healsdropped.jsonl" > /dev/null \
+    || fail "$why did not keep the owner's move up to harm, filed as the first card, as the one row of the dropped record, with the sighting that took it back to the list (sightings 1): $(cat "$ST/healsdropped.jsonl" 2>&1)"
 }
 
 # A P2 of a follow-up that names a pipeline file is filed held, not put on the self-heals list. Bug it catches: on the
