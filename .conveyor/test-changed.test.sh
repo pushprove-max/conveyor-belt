@@ -332,6 +332,13 @@ p_cover() {
   [ "$got" = aone ] && grep -qxF 'coverage map rule: conveyor/x.sh xone(): covof' "$T/out" \
     && ok "a current coverage row runs the map's case alone, not the tests callersof gives" \
     || no "xone changed, its row current, callersof reads it: ran '$got': $(cat "$T/out")"
+  # Bug it catches: callersof cleared CFN before it refused a Board file, so a stale row of dashboard.sh logged
+  # `a change outside its functions: covof` in place of the changed function's name.
+  sed 's/echo a/echo aa/' "$R/.claude/scripts/dashboard.sh" > "$T/e" && cat "$T/e" > "$R/.claude/scripts/dashboard.sh"; git -C "$R" commit -qam stale
+  sed 's/echo aa/echo ab/' "$R/.claude/scripts/dashboard.sh" > "$T/e" && cat "$T/e" > "$R/.claude/scripts/dashboard.sh"; got=$(ran)
+  grep -qxF 'coverage map rule: .claude/scripts/dashboard.sh dfa(): covof' "$T/out" && ! grep -qF 'outside its functions: covof' "$T/out" \
+    && ok "a stale coverage row of a Board file logs the changed function's name, not a change outside its functions" \
+    || no "dfa changed since the trace (stale row), callersof refuses the path: ran '$got': $(cat "$T/out")"
 }
 
 # Issue 598. Bug it catches: a change to lib/a.sh broke tests/l.test.sh, which no card changing lib/a.sh selects, so it

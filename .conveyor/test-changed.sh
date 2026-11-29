@@ -1651,7 +1651,7 @@ addedsrc() {
 # The tests of the changed files <file>...: into run (test files), area (engine case files) and all (the whole engine
 # test), then (but in textonly's pick) pick's cases (the engine runner's cases, none for all of them) and run[the runner].
 pick() {
-local f t s named stem dir cov cal cpart helpers of nmap co
+local f t s named stem dir cov cal cfn cpart helpers of nmap co
 # PICKING: the files this pick reads, one a line, for callersof (not in textonly's pick, NOTEXT: its files are not changed).
 # A pick of one file of a change (freshen) reads the files of the whole change (PICKALL), so that it selects what the
 # pick of the whole change selects for the file.
@@ -1726,9 +1726,9 @@ for f; do
   # A change to functions alone that the coverage map holds: the cases it lists (issue 527), and of the tests below,
   # those the map names nowhere (a test the trace did not run); not its area.
   cov=; COVSTALE=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; [ -n "$COVSTALE" ] || covpick[$f]=1; }
-  # Else, or with a stale row (COVSTALE, issue 1822), a change to functions alone of an engine shell file: the tests that
-  # name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
-  cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1
+  # Else, or with a stale row (COVSTALE, issue 1822), a change to functions alone of an engine shell file: the tests that name them or their
+  # callers, and the tests named after the file or listed for it; not its area (issue 1775). A failed callersof puts covof's CFN back (callersof clears it, also for a path it refuses: a Board or hook file).
+  cfn=$CFN; cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1; [ -n "$cal" ] || CFN=$cfn
   [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+${cov:++}callersof}"
   # A change to commands of conveyor.sh alone: the tests that run them (issue 514). A change to the control record's
   # defaults: the tests of the code that reads the keys it changed (issue 530).
