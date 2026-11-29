@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # filing-cause.sh: the Foreman's check that a fix issue it files has a `## Cause` section (no_cause), sourced by
 # foreman.sh, whose filing hook calls it; it uses foreman.sh files, lib.sh stdin_file and lib/issueform.sh ISSUEFORM_WHY
-# (no_donewhen, in filing-donewhen.sh, which it sources, the last of its four checks). It is a file of its own so that
+# (no_donewhen, in filing-donewhen.sh, which it sources, the last of its five checks; no_exceptions in filing-exceptions.sh). It is a file of its own so that
 # a change to it selects its tests and only them: in foreman.sh, they were one of more linked test files than a card's
 # Test step runs. Its name selects them (conveyor/foreman/filing-cause.test.sh, its stem and `.test.sh`) in both the
 # engine's selector and .conveyor/test-changed.sh, which finds only a test whose name starts with the source's stem.
@@ -795,6 +795,6 @@ benefit_refusal() {
     printf 'Not run: the body file %s cannot be read, so its "Benefit:" line could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_BENEFIT"; fi
 }
-# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, dw_bodies, donewhen_refusal: filing-donewhen.sh.
-. "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
+# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, dw_bodies, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
+. "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" && . "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/filing-exceptions.sh" || return 1

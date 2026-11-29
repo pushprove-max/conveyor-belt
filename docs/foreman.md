@@ -83,6 +83,8 @@ The same second output starts with the rules on working with the owner. Every pr
 12. A hold that you took off (on the Board, or with `control release`) is your release, not a fault. The Foreman does
     not hold that issue again unless you order it, and does not report it as a plugin problem.
 13. An issue with a `## What to build` section needs a `## Design` section that settles what that section leaves open.
+    When a `## Done when` line asks the docs or the brief for a flat rule, the `## Design` section has an `Exceptions:`
+    line that names each case the rule does not cover.
 
 The Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of
@@ -264,6 +266,13 @@ decide what `## What to build` leaves open: where each new piece of data is kept
 limit as a number with its unit, the one place that reads it, and each choice made where the text says "for example" or
 "A or B". A fix issue with neither `## Cause` nor `## Design` is refused for the missing `## Cause` first. The text of
 the section is not judged.
+
+A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
+`docs/`, `README`, `.md`, `brief`, `guide`, `help text` or `says`, and has a word such as `no`, `never`, `only`, `every`,
+`all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
+the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, the filing command does
+not run, and the Foreman is told which `## Done when` line needs it. A line with such a word and no doc, such as "no
+card starts while paused", is a test of behaviour and needs no `Exceptions:` line.
 
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the

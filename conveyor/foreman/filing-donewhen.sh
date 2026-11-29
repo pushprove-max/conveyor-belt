@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# filing-donewhen.sh: the filing hook's Done-when check (no_donewhen), the last of the four checks of filing-cause.sh,
+# filing-donewhen.sh: the filing hook's Done-when check (no_donewhen), the last of the five checks of filing-cause.sh,
 # which sources this file. It reads the issues filing_read (filing-cause.sh) read, with issueform and ISSUEFORM_WHY of
 # lib/issueform.sh. Its name selects its tests (filing-donewhen.test.sh) by its stem.
 # dw_bodies <text> <pre> <ask> <word>: prints the inline body of the text (us of filing_part: u up to the end of its
