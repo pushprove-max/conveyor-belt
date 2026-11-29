@@ -20,11 +20,14 @@ hids() { jq -rs 'map(objects | .id) | join(" ")' "$1" 2>/dev/null; }
 
 # The Done-when case: 31 days old with no sighting leaves; seen again 10 days ago stays (although it is 40 days old); no
 # date stays and is dated now, so it leaves only 30 days after this run; one a batch card holds stays however old, and
-# so does one of effect harm.
+# so does one of effect harm; one with no effect field is self-heals and leaves.
 t_healsexpire() {
   local HNOW=$HNOW
   judging '[]'
   { hline h-old 'F-old' '{"time": "2026-10-31T00:00:00Z"}'
+    # Bug it catches: an older entry with no effect field (read as self-heals, healsmove() in lib/heals.sh) was kept
+    # forever by an expiry predicate that needs the field.
+    hline h-noeff 'F-noeff' '{"time": "2026-10-31T00:00:00Z"}' | jq -c 'del(.effect)'
     hline h-seen 'F-seen' '{"time": "2026-10-22T00:00:00Z", "seen": "2026-11-21T00:00:00Z"}'
     hline h-none 'F-none'
     hline h-batch 'F-batch' '{"time": "2026-01-01T00:00:00Z", "batched": 100101}'
@@ -34,7 +37,7 @@ t_healsexpire() {
     hline h-clean 'F-clean' '{"time": "2026-10-31T00:00:00Z", "effect": "cleanup"}'
     hline h-guard 'F-guard' '{"time": "2026-10-31T00:00:00Z", "effect": "already guarded"}'; } > "$ST/selfheals.jsonl"
   hrun healsexpire
-  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = 'h-seen h-none h-batch h-harm' ] && [ "$(hids "$ST/healsdropped.jsonl")" = 'h-old h-clean h-guard' ] \
+  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = 'h-seen h-none h-batch h-harm' ] && [ "$(hids "$ST/healsdropped.jsonl")" = 'h-old h-noeff h-clean h-guard' ] \
     || fail "the 31-day-old entries other than harm did not leave the list alone (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
   [ "$(jq -rc 'select(.id == "h-old") | [.id, .dropped.time, .dropped.why, .finding] | tojson' "$ST/healsdropped.jsonl" 2>&1)" = '["h-old","2026-12-01T00:00:00Z","expired","F-old"]' ] \
     || fail "the entry that left is not kept in the dropped record with its date and why: $(cat "$ST/healsdropped.jsonl" 2>&1)"
@@ -42,7 +45,7 @@ t_healsexpire() {
     || fail "the entry with no date was not dated at this run: $(cat "$ST/selfheals.jsonl")"
   # Thirty days on (2026-12-31), the entry that was dated by that run and nobody saw leaves, and the seen one too (70 days since its time, 40 since its sighting).
   HNOW=$((HNOW + 30 * 86400)); hrun healsexpire
-  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = 'h-batch h-harm' ] && [ "$(hids "$ST/healsdropped.jsonl")" = 'h-old h-clean h-guard h-seen h-none' ] \
+  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = 'h-batch h-harm' ] && [ "$(hids "$ST/healsdropped.jsonl")" = 'h-old h-noeff h-clean h-guard h-seen h-none' ] \
     || fail "30 days on, the dated entries other than harm did not all leave, or the 61-day-old harm entry left (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
