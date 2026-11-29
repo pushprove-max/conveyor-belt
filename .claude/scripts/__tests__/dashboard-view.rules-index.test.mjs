@@ -11,14 +11,34 @@ const shown = (el) => !el.closest('[hidden]');
 const shownRules = (w) => Array.from(rulesP(w).querySelectorAll('.rules-row'), (r) => r).filter(shown).map((r) => r.dataset.rule);
 const shownSets = (w) => Array.from(rulesP(w).querySelectorAll('.rules-set')).filter(shown).map((s) => s.dataset.set);
 const typeFind = (w, v) => { const f = act(rulesP(w), 'rules-find'); f.value = v; f.dispatchEvent(new w.Event('input')); };
+// Bug (#1038): the Rules panel took two of three columns, beside a small panel, and a layout kept with it at that
+// width kept it there; its group list and label columns then left a rule's help a word a line.
+const spansAll = (w, cols, layout) => {
+  assert.equal(w.document.getElementById('grid').dataset.cols, String(cols), layout);
+  assert.equal(rulesP(w).style.gridColumn, `1 / span ${cols}`, layout);
+  assert.deepEqual(Array.from(w.document.getElementById('size-rules').options, (o) => o.value), ['full'], `${layout}: no narrower width is offered`);
+};
 
 // Bugs: the index did not list the five groups, or a group showed another group's rules, or the search missed a rule
 // by its name or showed the groups with no match, so a rule could not be found or the pane stayed a long flat list.
 // Redesign B: the group Issue order is gone (the order is set in Held and queued issues, on Overview); this fails while
 // the index still lists it.
-test('Rules: the index lists five groups and no Issue order; Which issues to build shows only its ten rules; "push" shows only the matching rules of Landing and push', () => {
+// Bug: docs/board.md put "Last change here" at the top of the Rules panel and the save line under it, while the panel
+// draws the save line first, so a user read the two lines in the wrong order. The page's Rules section must name its
+// two top lines in the order they are drawn.
+// The 1440 px default layout of #1038 (below) and the docs check read this same first draw, so they share its page.
+test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists five groups and no Issue order; Which issues to build shows only its ten rules; "push" shows only the matching rules of Landing and push', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
+  spansAll(w, 3, 'the default layout at 1440 px');
+  const drawn = Array.from(rulesP(w).querySelector('.rules-top').children, (c) => c.textContent);
+  const saves = drawn.findIndex((t) => t.startsWith('The Board saves a rule')), last = drawn.findIndex((t) => t.startsWith('Last change here'));
+  assert.ok(saves >= 0 && last >= 0, drawn.join(' | '));
+  const doc = readFileSync(new URL('../../../docs/board.md', import.meta.url), 'utf8');
+  const top = doc.split(/^## Rules$/m)[1].split(/\n\n/)[1];
+  const dSaves = top.indexOf('when each change is saved'), dLast = top.indexOf('last change you made here');
+  assert.ok(dSaves >= 0 && dLast >= 0, top);
+  assert.equal(dSaves < dLast, saves < last, `the page: ${top}`);
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('.rules-index button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]),
     [['Models', 'true'], ['Limits', 'false'], ['Which issues to build', 'false'], ['Landing and push', 'false'], ['Done without asking', 'false']]);
   assert.equal(rulesP(w).querySelector('[data-rule="held"], [data-rule="order"]'), null, 'no row Held issues or Pinned issues');
@@ -122,10 +142,19 @@ test('Rules: an On/Off rule is one control with its state pressed and saves at o
 });
 
 // Bug: the segmented control hides what overflows it, so the focus outline, drawn 2px outside each part, was cut
-// at its top and bottom. A stylesheet test: jsdom draws no layout, so the rule itself is what can be checked.
+// at its top and bottom. A stylesheet test: jsdom draws no layout, so the rule values are what can be checked.
+// An outline is drawn from outline-offset outward by its width, so it stays inside the part when offset + width <= 0.
 test('Rules: a part of a segmented control draws its focus outline inside the control', () => {
-  assert.match(css, /\.rules-seg \{[^}]*overflow: hidden;/);
-  assert.match(css, /\.rules-seg > \.rules-tog:focus-visible \{ outline-offset: -2px; \}/);
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel) => {
+    const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
+    assert.ok(block, `app.css has a rule for ${sel}`);
+    return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
+  };
+  assert.equal(rule('.rules-seg').overflow, 'hidden', '.rules-seg clips what overflows it');
+  const width = parseFloat(rule(':focus-visible').outline), offset = parseFloat(rule('.rules-seg > .rules-tog:focus-visible')['outline-offset']);
+  assert.ok(Number.isFinite(width) && Number.isFinite(offset), `focus outline width ${width}, part offset ${offset}`);
+  assert.ok(offset + width <= 0, `a ${width}px outline at offset ${offset}px reaches ${offset + width}px outside the part, where .rules-seg cuts it`);
 });
 
 // Bug: the inset outline of the pressed part was in --focus, the same color as its --accent fill in each theme, so
@@ -155,34 +184,14 @@ test('Rules: an armed part of a segmented control draws its focus outline in a c
   }
 });
 
-// Bug: docs/board.md put "Last change here" at the top of the Rules panel and the save line under it, while the panel
-// draws the save line first, so a user read the two lines in the wrong order. The panel is drawn and the page's
-// Rules section must name its two top lines in the order they are drawn.
-test('Rules: docs/board.md names the two lines at the top of the panel in the order the panel draws them', () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, full());
-  const drawn = Array.from(rulesP(w).querySelector('.rules-top').children, (c) => c.textContent);
-  const saves = drawn.findIndex((t) => t.startsWith('The Board saves a rule')), last = drawn.findIndex((t) => t.startsWith('Last change here'));
-  assert.ok(saves >= 0 && last >= 0, drawn.join(' | '));
-  const doc = readFileSync(new URL('../../../docs/board.md', import.meta.url), 'utf8');
-  const top = doc.split(/^## Rules$/m)[1].split(/\n\n/)[1];
-  const dSaves = top.indexOf('when each change is saved'), dLast = top.indexOf('last change you made here');
-  assert.ok(dSaves >= 0 && dLast >= 0, top);
-  assert.equal(dSaves < dLast, saves < last, `the page: ${top}`);
-});
-
-// Bug (#1038): the Rules panel took two of three columns, beside a small panel, and a layout kept with it at that
-// width kept it there; its group list and label columns then left a rule's help a word a line.
-// One case a width and layout, so each Board fixture runs in its own case.
+// Bug (#1038), the other widths and layouts (the 1440 px default layout is checked in the first case): one case a
+// width and layout, so each Board fixture runs in its own case.
 const keptWide = JSON.stringify({ tabs: { rules: { order: ['rules', 'rules-presets'], sizes: { rules: 'wide', 'rules-presets': 'small' }, lengths: {}, collapsed: [], hidden: [] } } });
-for (const [width, cols] of [[1440, 3], [900, 2]]) {
-  for (const [layout, store] of [['the default layout', {}], ['a kept narrower width', { [STORE]: keptWide }]]) {
-    test(`Rules: at ${cols} grid columns the Rules panel spans every column, with ${layout}`, () => {
-      const w = boot({ tab: 'rules', width, store });
-      deliver(w, full());
-      assert.equal(w.document.getElementById('grid').dataset.cols, String(cols));
-      assert.equal(rulesP(w).style.gridColumn, `1 / span ${cols}`);
-      assert.deepEqual(Array.from(w.document.getElementById('size-rules').options, (o) => o.value), ['full'], 'no narrower width is offered');
-    });
-  }
+for (const [width, cols, layout, store] of [[1440, 3, 'a kept narrower width', { [STORE]: keptWide }], [900, 2, 'the default layout', {}],
+  [900, 2, 'a kept narrower width', { [STORE]: keptWide }]]) {
+  test(`Rules: at ${cols} grid columns the Rules panel spans every column, with ${layout}`, () => {
+    const w = boot({ tab: 'rules', width, store });
+    deliver(w, full());
+    spansAll(w, cols, `${layout} at ${width} px`);
+  });
 }
