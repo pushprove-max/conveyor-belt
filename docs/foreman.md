@@ -291,7 +291,8 @@ fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field,
 a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
 `--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
 curl part after `--next` that goes to one issue, not to the list, files no issue. The value of a curl option is only a
-value: in `--user-agent '--next'`, the `--next` does not start a new part. A here-document or here-string is part of the body
+value: in `--user-agent '--next'`, the `--next` does not start a new part. A redirection such as `>/dev/null` is not
+the value of the option before it. The hook also finds the issues list in the value of `--request-target`. A here-document or here-string is part of the body
 only when it is in the filing command, or in a plain `cat` that pipes straight into a filing command with
 `--body-file -`, with no redirection of its output other than `2>file`, `2>>file` or `2>&1`
 (`cat <<EOF | gh issue create --body-file -`). Bash gives stdin only the last here-document or here-string, so a piped

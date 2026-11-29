@@ -14,8 +14,8 @@
 # its bodies as a query (a read), and one that names no issues list files no issue: their bodies are not counted
 # (rest_next), and RD_G is 0 when rest_data ends. Always 0.
 RD_N=0 RD_F=0 RD_G=0 RD_C=0 RD_V=''
-# RD_LONG: curl's long options that take a value (`curl --help all`), but for its body options and `--url`, which
-# rest_data reads itself. rest_data skips the value of one, and of its `--expand-` form, in a curl command, so a value
+# RD_LONG: curl's long options that take a value (`curl --help all`), but for its body options, `--url` and
+# `--request-target` (whose value can name the issues list), which rest_data reads itself. rest_data skips the value of one, and of its `--expand-` form, in a curl command, so a value
 # that looks like an option (`--user-agent '--next'`, `--header '-:'`) is not read as one.
 RD_LONG=' abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout connect-to
  continue-at cookie cookie-jar create-file-mode crlfile curves data-urlencode delegation dns-interface dns-ipv4-addr
@@ -27,7 +27,7 @@ RD_LONG=' abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ci
  pinnedpubkey preproxy proto proto-default proto-redir proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type
  proxy-ciphers proxy-crlfile proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name
  proxy-tls13-ciphers proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 pubkey quote random-file
- range rate referer request request-target resolve retry retry-delay retry-max-time sasl-authzid service-name sigalgs
+ range rate referer request resolve retry retry-delay retry-max-time sasl-authzid service-name sigalgs
  socks4 socks4a socks5 socks5-gssapi-service socks5-hostname speed-limit speed-time ssl-sessions stderr telnet-option
  tftp-blksize time-cond tls-max tls13-ciphers tlsauthtype tlspassword tlsuser trace trace-ascii trace-config
  unix-socket upload-file upload-flags url-query user user-agent variable vlan-priority write-out '
@@ -36,12 +36,23 @@ rest_data() {
   local -x LC_ALL=C
   local r d k='' p='' u=0 tu=0 x=0 sn=0 sf=0 sv=''
   # A word: parts with no unquoted blank and no unquoted character that ends a word.
-  local w="^(\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|[^[:space:]'\"\\\\;&|<>()\`])+"
+  # A process substitution (`<(cat)`, `>(cat)`, its text made x by toplevel) is a part of a word: Bash gives its
+  # `/dev/fd/<n>` path as an argument, or as the word of a redirection (`> >(cat)`).
+  local w="^(\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|[<>]\\(x*\\)|[^[:space:]'\"\\\\;&|<>()\`])+"
   local il='^(https?://[^/[:space:]]+(/api/v3)?)?/?repos/[^/[:space:]]+/[^/[:space:]]+/issues([^/[:alnum:]_.-]|$)'
+  local rd='^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(<<<|<<-?|<>|<&|>&|>>|>\||&>>|&>|<|>)[[:blank:]]*'
+  local ps='^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?[<>]\('
   RD_N=0 RD_F=0 RD_G=0 RD_C=0 RD_V=''
   r=$(toplevel "$1")
   while [ -n "$r" ]; do
     if [[ $r =~ ^[[:blank:]]+ ]]; then r=${r:${#BASH_REMATCH[0]}}; continue; fi
+    # A redirection (`>/dev/null`, `2>x`, `&>x`, `{fd}<x`) and its word are no argument of the command, so they never
+    # take the place of an option's value. A `<(` or `>(` (also after digits, `2>(cat)`) starts a word, not a redirection.
+    if ! [[ $r =~ $ps ]] && [[ $r =~ $rd ]]; then
+      r=${r:${#BASH_REMATCH[0]}}
+      [[ ! $r =~ $w ]] || r=${r:${#BASH_REMATCH[0]}}
+      continue
+    fi
     if ! [[ $r =~ $w ]]; then
       # The command ends: when it names no issues list (a post to one issue), the next curl or wget is read.
       if [ "$RD_C" = 1 ] && [[ ${r:0:1} == [$'\n'\;\&\|\)] ]]; then
@@ -69,7 +80,7 @@ rest_data() {
       --next) rest_next ;;
       --data | --data-raw | --data-binary | --data-ascii | --json | --post-data) k=1 ;;
       --data=* | --data-raw=* | --data-binary=* | --data-ascii=* | --json=* | --post-data=*) rest_word "${d#*=}" ;;
-      --url | --expand-url) k=u ;;
+      --url | --expand-url | --request-target | --expand-request-target) k=u ;;
       --expand-data | --expand-data-raw | --expand-data-binary | --expand-data-ascii | --expand-json) k=s ;;
       --*) [ "$p" != curl ] || [[ $RD_LONG != *" ${d#--expand-} "* && $RD_LONG != *" ${d#--} "* ]] || k=s ;;
       -[!-]*) rest_short "${d:1}" ;;

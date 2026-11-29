@@ -43,6 +43,10 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # its name, so a blank benefit line passed. Bug caught (fix E1): a `gh api` post after a good curl post was read in the
 # curl's part, so the curl's body hid the gh post's missing benefit line. Bug caught (fix E3): the value of a long option
 # (`--user-agent '--next'`, `'-:'`, `--expand-header`, `--url`) was read as curl's `--next`, so the post was dropped.
+# Bug caught (follow-up F1): a redirection (`>/dev/null`, `2>`, `&>`) after `--user-agent` let its word be taken as the
+# value, so the quoted `'--next'` after it split the post. Bug caught (fix E1): a process substitution (`> >(cat)`, or
+# `<(cat)` as the value) was not read as one word, and its `)` ended the command, so the post was held. Bug caught (follow-up F2): the value of `--request-target`
+# was skipped, so a POST that names the issues list only there passed.
 t_refused() {
   local c out dw='\n\n## Done when\n- The row shows.'
   case_ refused
@@ -69,7 +73,15 @@ t_refused() {
     "curl --netrc $U --user-agent '--next' --json '{\"title\":\"example\"}'" \
     "curl --netrc $U --user-agent '-:' --json '{\"title\":\"example\"}'" \
     "curl --netrc $U --expand-header '--next' --json '{\"title\":\"example\"}'" \
-    "curl --url $U --url '--next' --json '{\"title\":\"example\"}'"; do
+    "curl --url $U --url '--next' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent >/dev/null '--next' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent >/dev/null '-:' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent 2>/dev/null '--next' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent &>/dev/null '--next' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent > >(cat) '--next' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $U --user-agent <(cat) --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://api.github.com --request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://api.github.com --expand-request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'"; do
     out=$(hook "$c")
     jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
       || fail "a curl or wget post with no benefit line was not refused for it; command: $c; output: $out"
