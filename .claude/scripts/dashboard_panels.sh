@@ -58,7 +58,8 @@
 #           heals: each record's self-heals list, {repo, repoUrl, sorted (its last sort of the queued follow-ups, or null), areas
 #           ([{area, count}]), days (its rules.healsdays, or null), entries (each with repo, repoUrl, id, time, card, issue, url,
 #           area, finding, why, effect, from, seen, sightings, expired (the dropped mark it had before a sighting took it
-#           back to the list); docs entries without the last four),
+#           back to the list), file (the file its finding names, as the batch groups it; null for none); docs entries
+#           without the last five),
 #           docs (its docs list, {areas, entries} alike), dropped (the entries that left the list, each with dropped
 #           {time, why} and left, the time it left)}, as its selfheals gives it.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
@@ -449,7 +450,7 @@ PANELS_JQ='
         + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
             days: ($r.snap.control.rules.healsdays // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null),
-              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null)}],
+              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null)}]}) // {areas: [], entries: []},
             dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and Landed today as above, each card with what its

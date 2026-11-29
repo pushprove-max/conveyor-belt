@@ -210,7 +210,8 @@
 # declinedRest: every other line of the list, newest first, as its line is, with built (the issue filed for it) or
 #   dismissed ({time, by}) when it has them: the panel's "Show every line" shows them.
 # selfheals: the self-heals list (SELFHEALS) as the Board's Self-heals tab shows it (healssnap()): entries,
-#   every line no batch card holds yet (each one a batch card would file), newest first, each as its line is; areas,
+#   every line no batch card holds yet (each one a batch card would file), newest first, each as its line is with
+#   file, the file its finding names as healsgroups() groups it (fileof(), lib/areas.sh; null for none); areas,
 #   [{area (null for none), count}] of those lines, the most first; docs, the docs list (DOCSDRIFT) as {entries, areas}
 #   alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
 #   dropped: {time, why}, the latest first; sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
@@ -699,13 +700,17 @@ archrows() { # <scratch folder> <to> <pushes to> <judged to>
 # One push or pushed line of the records, as the state database's pushes question gives it: {step, time, sec[, head]}.
 ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {step, time, sec}
   + if (.head | type) == "string" and .head != "" then {head} else {} end'
-# The self-heals list and the last sort as the snapshot gives them (selfheals, above).
+# The self-heals list and the last sort as the snapshot gives them (selfheals, above). A map that cannot be read is
+# read as none here: the batch itself then fails (healsgroups()), and the snapshot still shows the list.
 healssnap() {
+  local m
+  m=$(areamap 2> /dev/null) || m=null
   jq -cn --slurpfile e <(jq -c 'objects' "$SELFHEALS" 2>/dev/null) --slurpfile d <(jq -c 'objects' "$DOCSDRIFT" 2>/dev/null) \
     --slurpfile x <(jq -c 'objects' "$HEALSDROPPED" 2>/dev/null) \
     --slurpfile s <({ tail -n 1 "$HEALSSORT" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) \
-    'def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
-    ($e | open) as $o | ($d | open) as $do
+    --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ"'
+    def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
+    ($e | open | map(. + {file: ((.finding // "") | tostring | fileof($m; $c))})) as $o | ($d | open) as $do
     | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse),
        sorted: ($s[0] // null | if . == null then null else {time, ended, items: ([.items[]? | select(.moved == null)] | length),
          moved: ([.items[]? | select((.effect // "harm") != "harm" and .done)] | length)} + (if .judge.failed then {failed: .judge.failed} else {} end) end)}'

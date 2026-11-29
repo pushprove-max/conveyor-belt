@@ -46,7 +46,7 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   assert.equal(w.document.activeElement, q(w, '.sh-sheet-title'), 'the focus goes to the sheet');
   assert.equal(q(w, '.sh-crumb').textContent, 'Self-heals list › Engine › review');
   assert.equal(q(w, '.sh-sheet-title').textContent, 'File a batch card');
-  assert.deepEqual(qa(w, '.sh-sheet-head .sh-acts button').map((b) => b.textContent), ['Cancel', 'File held', 'File and queue · 2 entries']);
+  assert.deepEqual(qa(w, '.sh-sheet-head .sh-acts button').map((b) => b.textContent), ['Cancel', 'File held', 'File 1 batch card and queue']);
   assert.equal(q(w, '.sh-sheet-n').textContent, 'Entries in this card 2 of 2');
   assert.deepEqual(sheetIds(w), [[A2, false], [A1, false]], 'the area\'s entries, leaving soonest first, each kept');
   const row2 = q(w, `.sh-sheet-row[data-key="sample:${A2}"]`);
@@ -73,7 +73,7 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   for (const el of [out, ...out.querySelectorAll('*')]) assert.equal(w.getComputedStyle(el).opacity, '1', `opacity of ${el.className || el.tagName} in the left-out row`);
   assert.notEqual(w.getComputedStyle(out).backgroundColor, w.getComputedStyle(kept).backgroundColor, 'a left-out row looks apart from a kept one');
   assert.equal(q(w, '.sh-sheet-n').textContent, 'Entries in this card 1 of 2');
-  assert.equal(act(w, 'sheet-queue').textContent, 'File and queue · 1 entry');
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue');
   assert.equal(q(w, '.sh-sheet-name').value, 'Self-heals batch: review (1 entry)', 'the title follows the entries kept until it is edited');
   assert.deepEqual(qa(w, '.sh-files li').map((li) => li.textContent), ['lib/a.sh1 entry'], 'a left-out entry touches no file');
   act(w, 'sheet-keep-all').click();

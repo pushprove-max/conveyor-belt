@@ -1729,8 +1729,9 @@ the sheet shows No area, and the card gets the area of the file that its first e
 `other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
-- **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File and queue ·
-  N entries**. **Cancel** and **Self-heals list** go back to the page.
+- **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
+  queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
+  **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
   shows no kind and no days left: each is docs drift, and the docs list never expires. Clear the checkbox to leave an entry out. The entry stays in
@@ -1746,7 +1747,7 @@ also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
 `followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than 10 entries files cards of
 at most 10 entries. The entries of one file go in one card when they fit. Each card gets the title with "(1 of 2)" and the
-next number at its end, and the answer gives a line for each card. Filed entries leave the list with the next read. An
+next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 

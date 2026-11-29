@@ -607,7 +607,8 @@
   // The two filing buttons: off with no entry kept, no title or a filing on its way.
   const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
   function sheetEl(m) {
-    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet');
+    // n: the cards it files, by healsgroups()'s rule (parts/heals-cards.js); a docs sweep is one card.
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = window.DASH_APP.use('heals-cards').cardsOf(v.kept.map((r) => r.e)).length;
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
     crumb.setAttribute('aria-label', 'Where this sheet is');
@@ -618,7 +619,7 @@
     title.tabIndex = -1;
     main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
       : 'One card fixes the entries you keep here together. An entry you leave out stays on the list.'));
-    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', `File and queue · ${plural(v.kept.length, 'entry', 'entries')}`);
+    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
       b.type = 'button'; b.dataset.act = `sheet-${how}`; b.disabled = fileOff(v);
@@ -736,7 +737,7 @@
         if (!a.ok) { if (S.sheet === sh) sh.note = `Not filed: ${a.said}`; ctx.redraw(); return; }
         v.kept.forEach((r) => S.checked.delete(r.key));
         if (S.sheet === sh) S.sheet = null;
-        S.note = `Filed: ${a.said}`;
+        S.note = `Filed: ${a.said.split('\n').map((s) => s.trim()).filter(Boolean).join('; ')}`; // a line a card filed
         ctx.redraw();
       });
   }
