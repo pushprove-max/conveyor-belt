@@ -397,6 +397,11 @@ t_controlusd() {
       ! ctlcheck <<<"{\"rules\":{\"$k\":$v}}" >/dev/null || fail "the record {\"rules\":{\"$k\":$v}} was read, though $v is no whole number of dollars from 0 to 100000"
     done
   done
+  # usdraise, an issue's raised dollar limit (`retry <issue> --usd`): issue numbers to whole dollars from 1 to 100000, and nothing else.
+  [ "$(ctlcheck <<<'{"usdraise":{"5":30,"12":100000}}' | jq -c .usdraise)" = '{"5":30,"12":100000}' ] || fail "the record {\"usdraise\":{\"5\":30,\"12\":100000}} was not read with its raises"
+  for v in '[]' '{"5":0}' '{"5":100001}' '{"5":1.5}' '{"5":"30"}' '{"0":30}' '{"x":30}' '{"5":null}'; do
+    ! ctlcheck <<<"{\"usdraise\":$v}" >/dev/null || fail "the record {\"usdraise\":$v} was read, though it is no map of issue numbers to whole dollars from 1 to 100000"
+  done
   setup '[]'; C=$ST/control.json
   loop control rules cardusd=7 >/dev/null || fail "cardusd=7 was refused"; before=$(cat "$C")
   out=$(loop control rules issueusd=5 cardusd=-1 2>&1); [ $? = 2 ] && [ "$(cat "$C")" = "$before" ] || fail "control rules issueusd=5 cardusd=-1 was not refused with the record unchanged: $out $(cat "$C")"

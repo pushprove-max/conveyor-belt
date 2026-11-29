@@ -59,6 +59,11 @@
   was landing a branch (a land-branch card, or a split part landed by hand) starts again from the tip of that
   branch, not from nothing. Its text then has the commit messages up to that tip, with their `Depends on:` lines.
   `retry` refuses it when the branch is gone, and changes nothing.
+- `conveyor.sh retry <issue> --usd <dollars>` gives a card back that stopped at a dollar limit, and raises the dollar
+  limit of that issue alone. The value is a whole number of dollars from 1 to 100000. It replaces `cardusd` and
+  `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
+  until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue
+  spent, says that amount, and changes nothing. See [Dollar limits](configuration.md#dollar-limits).
 - `conveyor.sh unblock <issue> --hold` takes a blocked card off the belt and holds its issue. Its kept work stays.
   After `conveyor.sh control release <issue>`, the loop picks the issue again and starts from that kept work. This is
   the Board's **Hold**.

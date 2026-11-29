@@ -483,6 +483,14 @@ spent $12 of $10`. A step that runs is never ended, so a card can pass a limit b
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
 not known and the limits are not checked: the session starts, and the log of the loop says so.
 
+To let one issue go on without a change to the limits of the other cards, run `conveyor.sh retry <issue> --usd
+<dollars>`. The value is a whole number of dollars from 1 to 100000. For that issue, it replaces both `cardusd` and
+`issueusd`: each card of the issue, and all of its cards together, can spend up to it. The other issues keep the
+project limits. The raise stays until you give the issue a new value with `--usd`. `retry` refuses a value at or below
+what the cards of the issue spent, says that amount, and does not give the card back. It also refuses when that amount
+is not known. At the raised limit, the reason says so, for example `stopped at the dollar limit of issue #12 (raised
+for this issue): its cards spent $31 of $30`.
+
 ## Split large issues
 
 The rule **Split large issues** on the Rules tab sets what Conveyor does with a large issue before it builds it. It

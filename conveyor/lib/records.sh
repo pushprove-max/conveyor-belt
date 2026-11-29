@@ -362,17 +362,22 @@ spent() { # <card> <issue>
 # worktree) or issue (SEATCARD, set by card()) has spent the limit or more (spent(): the step lines at list price) does
 # not start: this prints why, the issue's limit first, and fails, and the caller blocks the card, which keeps its patch. A
 # running session is never ended, so a card can pass a limit by one step. A total with no price (a step whose model has
-# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit.
+# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit. An issue the owner
+# raised the limit of (`retry <issue> --usd <dollars>`: the control record's usdraise."<issue>", which usdraise(),
+# commands/retry.sh, writes) has that one value in place of both rules, for each card of it and for all of them together.
+USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il s
+  local c=${1##*/} n=${SEATCARD:-0} cl il r s
   [[ $n =~ ^[0-9]+$ ]] || n=0
-  ctlread 2>/dev/null && read -r cl il <<<"$(jq -r '[.rules.cardusd // 0, .rules.issueusd // 0] | @tsv' <<<"$CTL_V" 2>/dev/null)" && [[ $cl =~ ^[0-9]+$ && $il =~ ^[0-9]+$ ]] || return 0
-  [ "$n" != 0 ] || il=0
+  ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \
+    && [[ $cl =~ ^[0-9]+$ && $il =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || return 0
+  [ "$n" != 0 ] || { il=0; r=0; }
+  [ "$r" = 0 ] || { cl=$r; il=$r; }
   [ "$cl" != 0 ] || [ "$il" != 0 ] || return 0
   s=$(spent "$c" "$n") || return 0
-  jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" '
-    def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);
-    if $il > 0 and .issue != null and .issue >= $il then "stopped at the dollar limit of issue #\($n): its cards spent \(.issue | usd) of $\($il)"
+  jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" "$USDFMT"'
+    if $il > 0 and .issue != null and .issue >= $il then "stopped at the dollar limit of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
+    elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "stopped at the dollar limit of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"
     elif $cl > 0 and .card != null and .card >= $cl then "stopped at the dollar limit of the card: it spent \(.card | usd) of $\($cl)"
     else empty end' <<<"$s" 2>/dev/null && return 1
   jq -e --argjson cl "$cl" --argjson il "$il" '($cl > 0 and .card == null) or ($il > 0 and .issue == null)' <<<"$s" >/dev/null 2>&1 \
