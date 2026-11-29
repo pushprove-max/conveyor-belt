@@ -455,13 +455,14 @@ for E in "${ODD_ENDS[@]}"; do
   check "an end word that is not plain is refused: $E" 2 "$(run_hook "$(json "cat $E
 note")")"
 done
-# The refusal sits above every rule, so what follows the note cannot change it: one case each, as the end word does
-# not change what a later rule reads. Bug: with the check gone, a later rule misreads the note and both pass.
-check "and so is a search after such a note" 2 "$(run_hook "$(json "cat <<'A B'
+# The refusal sits above every rule, so what follows the note cannot change it: one case each. Each note closes where
+# bash closes it (at `END NOTE`, and at EOF for E'OF'), so a real command runs after it. Bug: with the check gone,
+# the rules misread the note and both pass: the quote mark hides the search, the odd end word hides the write.
+check "and so is a search after such a note" 2 "$(run_hook "$(json "cat <<'END NOTE'
 It's a note
-EOF
+END NOTE
 rg -n foo")")"
-check "and an in-place source write after such a note" 2 "$(run_hook "$(json "cat <<'A B'
+check "and an in-place source write after such a note" 2 "$(run_hook "$(json "cat <<E'OF'
 note
 EOF
 sed -i s/a/b/ src/index.ts")")"
@@ -499,13 +500,20 @@ END NOTE")")"
 check "a plain end word after a \$'...' string passes" 0 "$(run_hook "$(json "echo \$'a\\'b'; cat <<'EOF'
 note
 EOF")")"
-# Nothing may sit above the check that lets a command leave the hook unread. Bug: a rule that rewrites a command
-# (the heap cap, the pathless search) and ran first would hand on a command with an odd end word, unread.
+# Nothing may sit above the check that lets a command leave the hook unread. Bug: the heap cap rewrite, run first,
+# would hand on a command with an odd end word, unread.
 check "an odd end word on a bare node --test is refused, not run with the cap" rc=2 \
   "$(rewritten "$(json "node --test x.test.mjs <<'A B'
 note
 A B")")"
-check "an odd end word on a pathless search is refused, not rewritten" rc=2 \
+# The search rewrite needs no order case: it takes no command with a here-document, whatever its end word. Bug: a
+# rewrite_safe() that let one through would hand on a note the end-word check might not have read.
+check "a search with a here-document is never rewritten, even with a plain end word" rc=2 \
+  "$(rewritten "$(json "rg -n foo . <<'EOF'
+note
+EOF")")"
+# Bug: with the check gone, the search rule reads the note as the search's input and lets it pass.
+check "an odd end word on a search that reads the note as its input is refused" rc=2 \
   "$(rewritten "$(json "rg -n foo <<'A B'
 note
 A B")")"
