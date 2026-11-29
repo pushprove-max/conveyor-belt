@@ -408,6 +408,11 @@ rule `the weekly limit guard` until its accounts are below the limit. It does no
 a role on an API route, which has no usage limit (see `roles` in [docs/configuration.md](../docs/configuration.md)). The Board's Health panel lists
 every account it can read, on its own machine and on the host, each with its own usage and what it is used for.
 
+A Claude fix session for review findings continues the card's last Claude session (`claude --resume`) only when both
+ran on the same account and model, the last session ended 280 seconds ago or less, and its context was under 120,000
+tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
+([Review and the judge](../docs/cards.md#review-and-the-judge)).
+
 ## OpenCode builder
 
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with

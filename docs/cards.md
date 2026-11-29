@@ -448,6 +448,14 @@ A review after a fix gets the findings that the fix was told to fix and the find
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined
 findings again only with a new, concrete reason.
 
+A Claude fix session for review findings continues the card's last Claude session (`claude --resume`) while that
+session is still in the prompt cache. This happens when the last session ended 280 seconds ago or less, ran on the same
+model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
+The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
+cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
+session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
+session, and its line still shows `resumedFix: true`.
+
 ### When the fix loop ends
 
 After a `NO-GO`, a fix session fixes the findings, and the card goes to its next review. The first fix session of a
