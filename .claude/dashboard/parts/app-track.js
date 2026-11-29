@@ -6,9 +6,9 @@
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, now, num, output,
-    parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, testFails, tip, took, verdictSaid, when;
+    parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, setText, since, testFails, tip, took, verdictSaid, when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
-    now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, testFails, tip, took, verdictSaid,
+    now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, setText, since, testFails, tip, took, verdictSaid,
     when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
@@ -73,10 +73,12 @@
       join.hidden = x.i === 0;
       join.setAttribute('aria-hidden', 'true');
       join.dataset.filled = String(s.state !== 'todo');
-      mark.textContent = STEP_MARK[s.state];
-      name.textContent = label;
-      const tm = stepTime(s, six);
-      time.replaceChildren(...(tm ? [tm] : []));
+      setText(mark, STEP_MARK[s.state]);
+      setText(name, label);
+      // The step's time is drawn again only when what it shows changed (its key, kept on the node): a running step's
+      // time counts on in place (since) through a refresh.
+      const tk = JSON.stringify([s.state, s.state === 'now' ? six.since : null, testTime(s), s.sec, form()]);
+      if (time.key !== tk) { time.key = tk; const tm = stepTime(s, six); time.replaceChildren(...(tm ? [tm] : [])); }
       const extra = x.i === 5 && num(s.followups) && s.followups > 0 ? `, ${s.followups} follow-up${s.followups === 1 ? '' : 's'} filed` : '';
       const why = s.state === 'failed' && x.i === 5 && six.reason ? `: ${six.reason}` : '';
       const said = `${label}: ${STEP_WORD[s.state]}${s.state === 'done' && testTime(s) ? `, ${testTime(s)}` : s.state === 'done' && num(s.sec) ? `, took ${took(s.sec)}` : ''}${why}${extra}`;

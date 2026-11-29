@@ -48,7 +48,7 @@
 
   // One panel on the page: its elements and its scene live from one refresh to the next.
   const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', counts: {}, steps: [], tip: null, detail: null, close: null, detailSig: '', note: null, heads: [], bayHeads: [],
-    rows: [], tags: new Map(), badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
+    rows: [], rowOf: new Map(), tags: new Map(), badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
     ctx: null, scene: null, loading: false, failed: false, raf: null, last: 0, still: false, seenAt: 0, resized: false, inView: true, filled: null, deck: null, ro: null };
 
   // ---- the cards: one flat list, each with its kind (run, blocked, queued, waiting, held, landed) ----
@@ -194,9 +194,9 @@
   }
 
   // ---- writes that touch the page only when something changed ----
-  const txt = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const txt = (el, t) => view.ctx.setText(el, t);
   const cls = (el, name) => { if (el.className !== name) el.className = name; };
-  const attr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+  const attr = (el, k, v) => view.ctx.setAttr(el, k, v);
   // A bar filled to a share (0 to 1), by its transform, so its fill glides without laying the page out again.
   const fill = (el, share) => { const v = `scaleX(${Math.round(Math.min(1, Math.max(0, share)) * 1000) / 1000})`; if (el.style.transform !== v) el.style.transform = v; };
 
@@ -210,7 +210,7 @@
     const marks = NAMES.map(() => h('div', 'b3-lb b3-mk'));
     // "← back to Review", over the stretch of belt a card went back along.
     const back = h('div', 'b3-lb b3-bk off');
-    view.labels.append(name, now, ...marks, back);
+    // Put on the page at its lane's place (drawRows).
     return { name, now, marks, back, text: l1.lastChild, ret, bar: bar.firstChild, why };
   }
   function lanes() {
@@ -244,9 +244,20 @@
     if (s.style.getPropertyValue('--b3-room') !== v) s.style.setProperty('--b3-room', v);
   }
   function drawRows(list) {
-    const h = view.ctx.h;
-    while (view.rows.length < list.length) view.rows.push(rowEls(h));
-    while (view.rows.length > list.length) { const r = view.rows.pop(); [r.name, r.now, ...r.marks, r.back].forEach((el) => el.remove()); }
+    const h = view.ctx.h, live = new Set(list.map((c) => c.key)), els = (r) => [r.name, r.now, ...r.marks, r.back];
+    // A card's labels are its own (view.rowOf, by its key): a card that leaves takes only its own labels with it, and
+    // the others keep theirs, their text changed in place.
+    view.rowOf.forEach((r, k) => { if (!live.has(k)) { els(r).forEach((el) => el.remove()); view.rowOf.delete(k); } });
+    view.rows = list.map((c) => { if (!view.rowOf.has(c.key)) view.rowOf.set(c.key, rowEls(h)); return view.rowOf.get(c.key); });
+    // The labels stay in the lanes' order (a screen reader reads them so): a new lane's labels go in at its place, after
+    // the lane before it (the first, before the next lane on the page), and only a kept lane out of place is moved.
+    view.rows.forEach((r, i) => {
+      const at = i ? view.rows[i - 1].back : null;
+      if (r.name.isConnected && (!at || r.name.previousSibling === at)) return;
+      if (at) { at.after(...els(r)); return; }
+      const next = view.rows.find((x, j) => j > i && x.name.isConnected);
+      if (next) next.name.before(...els(r)); else view.labels.append(...els(r));
+    });
     // The stage is as deep as the floor (2.6 of its lengths a lane and 12.4 for the heads and the bays, belt3d-scene.js), set
     // only when the number of lanes changes.
     if (view.lanes !== list.length) { view.lanes = list.length; view.stage.style.setProperty('--b3-depth', String(2.6 * list.length + 12.4)); }
@@ -280,16 +291,24 @@
     const h = view.ctx.h;
     // A card in its test run says how far it has got, as its lane on the floor does (progress(): the file that runs now).
     const said = (c) => { const p = c.kind === 'run' ? progress(c) : null; return p ? `${stepName(c)} · ${p.text}` : stepName(c); };
-    const rows = list.map((c) => [c.kind === 'blocked', named(c), c.title || 'untitled',
-      c.kind === 'blocked' ? (c.yes ? 'Waiting for your yes' : `Stuck at ${NAMES[c.at]}`) : said(c), Number.isNaN(c.since) ? '' : minutes(mins(c))]);
-    const sig = JSON.stringify(rows);
+    const rows = list.map((c) => ({ key: `card:${c.key}`, bad: c.kind === 'blocked', text: [named(c), c.title || 'untitled',
+      c.kind === 'blocked' ? (c.yes ? 'Waiting for your yes' : `Stuck at ${NAMES[c.at]}`) : said(c), Number.isNaN(c.since) ? '' : minutes(mins(c))] }));
+    const shown = rows.length ? rows : [{ key: 'none', bad: false, text: null }];
+    const sig = JSON.stringify(shown);
     if (view.listSig === sig) return;
     view.listSig = sig;
-    view.list.replaceChildren(...(rows.length ? rows.map(([bad, no, title, step, min]) => {
-      const li = h('li', bad ? 'b3-row bad' : 'b3-row');
-      li.append(h('b', null, no), h('span', 'b3-row-title', title), h('span', 'b3-row-step', step), h('span', 'b3-row-min', min));
+    // A card's row is kept by its card (ctx.list): a refresh changes its words in place, and adds or takes out only the
+    // rows of the cards that came or left.
+    view.ctx.list(view.list, shown, (r) => r.key, (r) => {
+      if (!r.text) return h('li', 'b3-row-none', 'No card is on the belt or stuck.');
+      const li = h('li', 'b3-row');
+      li.append(h('b'), h('span', 'b3-row-title'), h('span', 'b3-row-step'), h('span', 'b3-row-min'));
       return li;
-    }) : [h('li', 'b3-row-none', 'No card is on the belt or stuck.')]));
+    }, (li, r) => {
+      if (!r.text) return;
+      view.ctx.toggle(li, 'bad', r.bad);
+      r.text.forEach((t, i) => txt(li.children[i], t));
+    });
   }
   // ---- the round badge a crate carries ("2", "3", …) once its card is past its first round in a step ----
   function drawBadges() {

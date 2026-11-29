@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Board updates a panel in place at each refresh (#1935, part 1 of #1930): the shared setters (parts/app-text.js
+// setText, setAttr, toggle) write only a value that differs, and a panel on the list below keeps each row node it
+// already has, shows the new text in it, adds and takes out only the rows that came or left, and calls no
+// replaceChildren on its body or on a kept row. Bug it catches: each 15 s refresh rebuilt a panel's rows, so the page
+// jumped, flashed and lost open folds while the owner read it. Later parts of #1930 add their panels to PANELS.
+// Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { boot, panel, deliver, next, full, clone, P, cases } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const RENAMED = ' (renamed)';
+
+// The setters as app.js hands them to its parts (DASH_APP.core): app.toggleClass is the panels' ctx.toggle.
+const setters = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
+
+// Bug it catches: a setter that writes the same value again is a change to the page (a mutation) at every refresh:
+// a selection in the text is lost and a screen reader reads it again. Each must write only when the value differs.
+test('setText, setAttr and toggle change a node only when the value differs', () => {
+  const w = boot(), { setText, setAttr, toggleClass } = setters(w), d = w.document;
+  const node = d.createElement('span');
+  node.className = 'row';
+  d.body.append(node);
+  const seen = new w.MutationObserver(() => {});
+  seen.observe(node, { attributes: true, childList: true, characterData: true, subtree: true });
+  const writes = () => seen.takeRecords().length;
+  // [what is done, the call, the writes it makes, what the node is after it]
+  const steps = [
+    ['setText new', () => setText(node, 'Build'), 1, () => node.textContent === 'Build'],
+    ['setText same', () => setText(node, 'Build'), 0, () => node.textContent === 'Build'],
+    ['setText a number as its text', () => setText(node, 3), 1, () => node.textContent === '3'],
+    ['setText the same number', () => setText(node, 3), 0, () => node.textContent === '3'],
+    ['setText null empties it', () => setText(node, null), 1, () => node.textContent === ''],
+    ['setText empty on empty', () => setText(node, ''), 0, () => node.textContent === ''],
+    ['setAttr new', () => setAttr(node, 'data-issue', 12), 1, () => node.getAttribute('data-issue') === '12'],
+    ['setAttr same', () => setAttr(node, 'data-issue', '12'), 0, () => node.getAttribute('data-issue') === '12'],
+    ['setAttr other value', () => setAttr(node, 'data-issue', 13), 1, () => node.getAttribute('data-issue') === '13'],
+    ['setAttr null takes it off', () => setAttr(node, 'data-issue', null), 1, () => !node.hasAttribute('data-issue')],
+    ['setAttr undefined when off', () => setAttr(node, 'data-issue', undefined), 0, () => !node.hasAttribute('data-issue')],
+    ['toggle on', () => toggleClass(node, 'bad', true), 1, () => node.className === 'row bad'],
+    ['toggle on again', () => toggleClass(node, 'bad', true), 0, () => node.className === 'row bad'],
+    ['toggle off', () => toggleClass(node, 'bad', false), 1, () => node.className === 'row'],
+    ['toggle off again', () => toggleClass(node, 'bad', 0), 0, () => node.className === 'row'],
+  ];
+  for (const [what, call, n, after] of steps) {
+    call();
+    assert.equal(writes(), n, `${what}: ${n} write(s) to the node (${node.outerHTML})`);
+    assert.ok(after(), `${what}: the node is ${node.outerHTML}`);
+  }
+});
+
+// A panel on the guard's list: its tab and boot options, its rows (key -> row node) and each row's title node in the
+// body, and how its part changes. rename: the same rows, each title with RENAMED after it. churn: one row leaves
+// (gone: the keys of its rows) and one comes (came).
+const SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { return /webgl/.test(k) ? {} : null; };
+  window.DASH_BELT3D_SCENE = { createScene() { return { frame() { return true; }, resize() {} }; } };`;
+const byKey = (nodes, keyOf) => new Map(Array.from(nodes, (n) => [keyOf(n), n]));
+const newCard = (c, card, issue) => Object.assign(clone(c), { card, issue, title: `New card ${issue}`, url: `${P}/${issue}` });
+const PANELS = [
+  { id: 'belt', opts: {},
+    rows: (body) => byKey(body.querySelectorAll('ul.belt > li'), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > .row-main > .title'),
+    // A card moves on to its next review, the review before it done: its issue link (which may hold the focus) and its
+    // earlier review's line stay the nodes they were (bug: a new step drew the head again, a new review all the lines).
+    rename: (d) => d.panels.belt.data.cards.forEach((c) => {
+      c.title += RENAMED;
+      if (c.card !== 'c3-63') return;
+      c.review = 3; c.track.label = 'review 3 of 3';
+      c.reviews.push({ round: 2, verdict: 'NO-GO', counts: c.reviews[0].counts, sec: 120, fixed: true });
+    }),
+    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .reviews > li')].filter(Boolean),
+    churn: (d) => { const cs = d.panels.belt.data.cards; cs.push(newCard(cs[1], 'c8-80', 80)); cs.shift(); },
+    gone: ['sample:c3-63'], came: ['widgetshop:c8-80'] },
+  { id: 'needs', opts: {},
+    // The cards that wait (one first read from its records) or are blocked (one with the Foreman's note), an issue that
+    // waits for the yes before its build, and an entry of a kind with no row of its own.
+    base: (d) => {
+      const n = d.panels.needs.data;
+      n.kinds = [...n.kinds, { kind: 'newKind', from: ['needsYou', 'newKind'], title: 'A new kind' }];
+      n.entries = { newKind: [{ repo: 'sample', issue: 40, title: 'A new kind of wait', reason: 'it waits on the owner', since: n.cards.waiting[0].since, url: `${P}/40` }] };
+      n.cards.waiting[0].fromRecords = true;
+      n.cards.blocked[0].foreman = { note: 'looking at the logs', ask: false, since: n.cards.blocked[0].since };
+      n.cards.before = [{ repo: 'sample', issue: 14, title: 'Green Pay', section: 'Staff see a green button.', since: n.cards.waiting[0].since, url: `${P}/14` }];
+    },
+    rows: (body) => byKey(body.querySelectorAll(['waiting', 'blocked', 'before', 'newKind'].map((g) => `[data-group="${g}"] li[data-key]`).join(', ')), (n) => n.dataset.key),
+    title: (row) => row.querySelector(':scope > .row-main > .title'),
+    // Bugs it catches: a new Foreman note, or the whole card read after its records, drew the row anew; and a row kept
+    // showed its old section, note or reason, as each was drawn only when the row was made.
+    rename: (d) => {
+      const n = d.panels.needs.data;
+      [...n.cards.waiting, ...n.cards.blocked, ...n.cards.before, ...n.entries.newKind].forEach((x) => { x.title += RENAMED; });
+      n.entries.newKind[0].reason = 'it still waits on the owner';
+      delete n.cards.waiting[0].fromRecords;
+      n.cards.waiting[0].sentence = 'Staff see a new blue button.';
+      n.cards.blocked[0].foreman.note = 'fix card filed';
+      n.cards.before[0].section = 'Staff see a blue button.';
+    },
+    renamed: (body) => [
+      [body.querySelector('[data-group="newKind"] li > .reason'), 'it still waits on the owner'],
+      [body.querySelector('[data-group="waiting"] li > .reason'), 'What customers or staff will see: Staff see a new blue button.'],
+      [body.querySelector('[data-group="blocked"] li > .foreman-note'), /^Foreman: fix card filed · /],
+      [body.querySelector('[data-group="before"] li'), /Staff see a blue button\./],
+    ],
+    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .yes input')].filter(Boolean),
+    churn: (d) => { const c = d.panels.needs.data.cards; c.waiting.push(newCard(c.waiting[0], 'c9-90', 90)); c.blocked = []; },
+    gone: ['blocked:c2-13'], came: ['waiting:c9-90'] },
+  // Its rows are the phone's list of the cards (li, keyed by card) and each lane's labels on the floor (by issue).
+  { id: 'belt3d', opts: { tab: 'belt3d', extra: SCENE },
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.b3-list > li'), (n) => n.dataset.key), ...byKey(body.querySelectorAll('.b3-nm'), (n) => `lane:${n.dataset.issue}`)]),
+    title: (row) => (row.matches('.b3-nm') ? row.lastChild : row.querySelector('.b3-row-title')),
+    rename: (d) => { const b = d.panels.belt3d.data; [...b.belt, ...b.needs].forEach((c) => { c.title += RENAMED; }); },
+    churn: (d) => { const b = d.panels.belt3d.data.belt; b.push(newCard(b[1], 'c8-80', 80)); b.shift(); },
+    gone: ['lane:63', 'card:sample:c3-63'], came: ['lane:80', 'card:widgetshop:c8-80'] },
+];
+
+// Each call of replaceChildren from now on: the node it was called on.
+function spy(w) {
+  const own = w.Element.prototype.replaceChildren, on = [];
+  w.Element.prototype.replaceChildren = function (...a) { on.push(this); return own.apply(this, a); };
+  return on;
+}
+const where = (n) => (n.dataset && n.dataset.key) || n.className || n.tagName;
+
+for (const p of PANELS) {
+  test(`${p.id}: a refresh changes each kept row's text in place, and adds and takes out only the rows that came or left`, () => {
+    const w = boot(p.opts), data = full();
+    if (p.base) p.base(data);
+    deliver(w, data);
+    const body = panel(w, p.id).querySelector('.panel-body'), was = p.rows(body);
+    assert.ok(was.size >= 2 && p.gone.every((k) => was.has(k)), `${p.id} draws two rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
+    const titles = new Map([...was].map(([k, row]) => [k, [p.title(row), p.title(row).textContent]]));
+    const parts = new Map([...was].map(([k, row]) => [k, p.parts ? p.parts(row) : []]));
+
+    // The same rows with new values: each row and its title is the node it was, with the new text.
+    const renamed = clone(data);
+    p.rename(renamed);
+    const calls = spy(w);
+    next(w, renamed);
+    const now = p.rows(body);
+    assert.deepEqual([...now.keys()], [...was.keys()], `${p.id}: the same rows`);
+    for (const [k, row] of was) {
+      assert.equal(now.get(k), row, `${p.id}: the row ${k} is the node it was`);
+      const [node, text] = titles.get(k);
+      assert.equal(p.title(row), node, `${p.id}: the title of ${k} is the node it was`);
+      assert.equal(node.textContent, text + RENAMED, `${p.id}: the row ${k} shows its new title`);
+      for (const n of parts.get(k)) assert.ok(row.contains(n), `${p.id}: the part ${n.outerHTML.slice(0, 80)} of ${k} is the node it was`);
+    }
+    for (const [node, text] of p.renamed ? p.renamed(body) : []) {
+      assert.ok(node, `${p.id}: the part that shows ${text} is drawn`);
+      if (text instanceof RegExp) assert.match(node.textContent, text, `${p.id}: the new text is shown in place`);
+      else assert.equal(node.textContent, text, `${p.id}: the new text is shown in place`);
+    }
+    // The body, a kept row and every node inside a kept row: a refresh calls replaceChildren on none of them.
+    const inKept = (n) => n === body || [...was.values()].some((row) => row.contains(n));
+    assert.deepEqual(calls.filter(inKept).map(where), [], `${p.id}: no replaceChildren on the body, a kept row or a part of one`);
+
+    // One row leaves and one comes: only those two change; every other row is the node it was.
+    const churned = clone(renamed);
+    p.churn(churned);
+    calls.length = 0;
+    // A node taken off the page and put back in the same refresh is moved (bug: a lane that came was put at the end of
+    // the labels and then moved to its place, so the labels after it were detached and put in again).
+    const moves = new w.MutationObserver(() => {});
+    moves.observe(body, { childList: true, subtree: true });
+    next(w, churned);
+    const moved = moves.takeRecords().flatMap((m) => Array.from(m.removedNodes)).filter((n) => n.isConnected);
+    assert.deepEqual(moved.map(where), [], `${p.id}: no node is moved when rows come and leave`);
+    const after = p.rows(body);
+    const keys = [...after.keys()];
+    assert.deepEqual(keys.filter((k) => !was.has(k)).sort(), [...p.came].sort(), `${p.id}: only the rows ${p.came} that came are added: ${keys.join(', ')}`);
+    assert.deepEqual([...was.keys()].filter((k) => !after.has(k)).sort(), [...p.gone].sort(), `${p.id}: only the rows ${p.gone} that left are taken out: ${keys.join(', ')}`);
+    for (const [k, row] of after) if (was.has(k)) assert.equal(row, was.get(k), `${p.id}: the row ${k} is the node it was`);
+    assert.deepEqual(calls.filter(inKept).map(where), [], `${p.id}: no replaceChildren on the body, a kept row or a part of one`);
+  });
+}

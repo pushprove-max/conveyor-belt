@@ -24,8 +24,8 @@ test('Needs you: a Close clicked once on a blocked card still closes it after th
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'close', args: ['13'], repo: 'sample' } }]);
 });
 
-// Bug: a card first drawn from its records has a key of its own (':records'); the full snapshot's row replaced it, and
-// the focus in its Condition field was dropped with the old row.
+// Bug: the full snapshot's row replaced the row of a card first drawn from its records, and the focus in its Condition
+// field was dropped with the old row: the row is kept, its field the same node (#1935).
 test('Needs you: the full snapshot of a card drawn from its records keeps the focus on its Condition field', () => {
   const w = boot({ list: ['needs'] });
   const d = full(), c = d.panels.needs.data.cards.waiting[0];
@@ -35,9 +35,9 @@ test('Needs you: the full snapshot of a card drawn from its records keeps the fo
   const was = field();
   was.focus();
   next(w, full());
-  assert.notEqual(field(), was, 'the row was drawn anew');
+  assert.equal(field(), was, 'the row and its field are kept');
   assert.equal(field().closest('li').dataset.key, `waiting:${c.card}`, 'the full card\'s row');
-  assert.equal(w.document.activeElement, field(), 'the focus is on the new row\'s Condition field');
+  assert.equal(w.document.activeElement, field(), 'the focus is on the row\'s Condition field');
 });
 
 // Bug: a records-only blocked row was replaced by the full row when the snapshot first gave the whole card (with
@@ -60,22 +60,26 @@ test('Needs you: a Close clicked once on a records-only blocked card still close
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'close', args: ['13'], repo: 'sample' } }]);
 });
 
-// Bug: the new row's Close was armed by a fresh click, so its five-second window started again when the full snapshot
-// came: a Close clicked once, then again six seconds later, closed the card. The window ends five seconds after the first click.
+// Bug: the Close was armed again when the full snapshot came, so its five-second window started again: a Close clicked
+// once, then again six seconds later, closed the card. The window ends five seconds after the first click: the row and
+// its Close are kept (#1935), so the first click's own window ends it.
 test('Needs you: the full snapshot of a records-only blocked card keeps the end of its Close window', async () => {
   const w = boot({ list: ['needs'] });
   const d = full();
   d.panels.needs.data.cards.blocked[0].fromRecords = true;
   deliver(w, d);
   const close = () => panel(w, 'needs').querySelector('li[data-key^="blocked:c2-13"] button[data-act="close"]');
-  close().click();
+  const was = close();
+  w.timeouts = [];
+  was.click();
+  const arm = w.timeouts.slice();
+  assert.equal(arm.length, 1, `the first click starts one window: ${JSON.stringify(arm.map((t) => t.ms))}`);
   w.clock += 4000;
   w.timeouts = [];
   next(w, full());
-  assert.equal(close().closest('li').dataset.key, 'blocked:c2-13', 'the full card\'s row');
-  assert.ok(close().hasAttribute('data-armed'), 'the new Close is armed');
-  const arm = w.timeouts.filter((t) => t.ms === 1000);
-  assert.equal(arm.length, 1, `the new Close's window ends one second on, at the first click's end: ${JSON.stringify(w.timeouts.map((t) => t.ms))}`);
+  assert.equal(close(), was, 'the full card\'s row keeps its Close');
+  assert.ok(close().hasAttribute('data-armed'), 'the Close is still armed');
+  assert.deepEqual(w.timeouts.map((t) => t.ms), [], 'the full snapshot starts no new window');
   w.clock += 1000;
   arm[0].fn();
   assert.ok(!close().hasAttribute('data-armed'), 'the window ended');
@@ -84,8 +88,8 @@ test('Needs you: the full snapshot of a records-only blocked card keeps the end 
   assert.deepEqual(w.posts, [], 'a click six seconds after the first only arms Close again');
 });
 
-// Bug: the focus moved to the new row only from a control with data-act or aria-label, so the issue link of a
-// records-only waiting or blocked row lost the focus when the full snapshot replaced the row.
+// Bug: the issue link of a records-only waiting or blocked row lost the focus when the full snapshot came: the row is
+// kept, its link the same node (#1935).
 for (const kind of ['waiting', 'blocked']) {
   test(`Needs you: the full snapshot of a ${kind} card drawn from its records keeps the focus on its issue link`, () => {
     const w = boot({ list: ['needs'] });
@@ -97,8 +101,8 @@ for (const kind of ['waiting', 'blocked']) {
     was.focus();
     assert.equal(w.document.activeElement, was, 'the link took the focus');
     next(w, full());
-    assert.notEqual(link(), was, 'the row was drawn anew');
-    assert.equal(w.document.activeElement, link(), 'the focus is on the new row\'s issue link');
+    assert.equal(link(), was, 'the row and its link are kept');
+    assert.equal(w.document.activeElement, link(), 'the focus is on the row\'s issue link');
   });
 }
 
