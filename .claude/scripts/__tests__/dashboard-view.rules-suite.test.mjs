@@ -5,7 +5,7 @@
 // dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, ruled, rulesP, css, heldP, pickProject } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, ruled, rulesP, css, pricesP, pickProject } from './dashboard-view.helpers.mjs';
 
 const DEVBOX = { kind: 'devbox', size: '4x8', tag: 'conveyor-suite-sample', idleStop: '15m' };
 const SSH = { kind: 'ssh', target: 'me@box.example.com', dir: '~/conveyor-suite' };
@@ -19,6 +19,7 @@ function data(machine, slots = 4) {
   delete r.control.suiteMachine;
   if (machine !== undefined) r.control.suiteMachine = machine;
   r.cores = { reserved: [], slots, unavailable: null };
+  r.prices = { builtIn: [], overrides: {}, names: {}, seen: [] };  // read, so Model prices has its search
   return d;
 }
 const row = (w) => ruled(w).querySelector('[data-rule="suite"]');
@@ -225,21 +226,21 @@ test('Rules: Release suite runs on, with no Namespace login, shows devbox login,
 });
 
 // Bugs this guards: the login retry of a readAt-only refresh drew the tab when it started and when it ended, replacing
-// the open Group by select (issue 294) for a login that was still missing. A changed answer is still drawn. The same
+// a field the owner was in (issue 294: the held list's Group by select) for a login that was still missing. A changed answer is still drawn. The same
 // refresh (the live feed sends one every few seconds) also returned before the login retry, so Check the box stayed
 // off after the owner logged in to Namespace.
-test('Rules: the login retry of a readAt-only refresh keeps the open Group by select while the login stays missing', async () => {
+test('Rules: the login retry of a readAt-only refresh keeps the Model prices search in use while the login stays missing', async () => {
   const w = boot({ tab: 'rules' });
   await devboxShown(w, false);
-  const by = act(heldP(w), 'held-by');
-  assert.ok(by, 'the Group by select is shown');
+  const by = act(pricesP(w), 'price-search');
+  assert.ok(by, 'the Model prices search is shown');
   by.focus();
   w.clock += 16000;
   const d = data(DEVBOX);
   d.panels.rules.data.readAt = '2026-11-22T00:00:30Z';
   assert.deepEqual(await sent(w, () => next(w, d)), [{ action: 'suite-machine-check', args: [], repo: 'sample' }],
     'the login is read again');
-  assert.equal(act(heldP(w), 'held-by'), by, 'the select the user has open is the same node');
+  assert.equal(act(pricesP(w), 'price-search'), by, 'the field the user is in is the same node');
   assert.equal(w.document.activeElement, by);
   w.reply = reply(login(true));
   w.clock += 16000;

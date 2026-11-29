@@ -11,8 +11,14 @@
   const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, h,
     icon, idsOf, modules, now, panels, partOf, restart, say, tabOf, twice, when } = app);
 
-  // ---- the tabs: Overview, 3D View, Control, Rules and Tests, kept in the address and in this browser ----
-  const tabFromAddress = () => { try { const t = new URL(window.location.href).searchParams.get('tab'); return TABS.some((x) => x[0] === t) ? t : null; } catch { return null; } };
+  // ---- the tabs (TABS), kept in the address and in this browser ----
+  // The Control tab's parts are on Overview now: an old address to it opens Overview.
+  const tabFromAddress = () => {
+    try {
+      const t = new URL(window.location.href).searchParams.get('tab');
+      return t === 'control' ? 'overview' : TABS.some((x) => x[0] === t) ? t : null;
+    } catch { return null; }
+  };
   function address(t, push) {
     try {
       const u = new URL(window.location.href);
@@ -132,9 +138,10 @@
     const repo = projectOnly(), sort = projectSort();
     return mod.projects === true && (repo || sort) ? byProject(data, repo, sort) : data;
   }
-  // A panel that holds one project at a time: one off Overview that does not list every project's rows. With more than
-  // one project on the host and Show at every project, it shows pickBlock in place of its data.
-  const holdsOne = (mod) => tabOf(mod.id) !== 'overview' && mod.projects !== true;
+  // A panel that holds one project at a time: one that does not list every project's rows (projects, panel() in
+  // app.js), such as the Board's panels on Overview. With more than one project on the host and Show at every project,
+  // it shows pickBlock in place of its data.
+  const holdsOne = (mod) => !mod.projects;
   const needsPick = (mod) => holdsOne(mod) && !projectOnly() && repoNames().length > 1;
   // The project choice: the first such panel of its tab that the layout shows names the tab and has a button for each
   // project (the same filter as the machine head's Show); each other one says where the choice is. A hidden panel

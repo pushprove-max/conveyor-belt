@@ -41,7 +41,7 @@ test('Rules: Push when a card lands, on by default, is turned off and on from it
   // #1621: the words also name the exception, as Push after a combined test run holds the cards for one push.
   assert.equal(row(w, 'push').querySelector('.rules-what').textContent,
     'Conveyor pushes each card when it lands, or the cards together after their combined test run when Push after a combined test run is On');
-  assert.equal(row(w, 'push').querySelector('.rules-off').textContent, 'off: land only: cards land on main, and Push landed on the Control tab pushes them');
+  assert.equal(row(w, 'push').querySelector('.rules-off').textContent, 'off: land only: cards land on main, and Push landed on the Overview tab pushes them');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'push-on').click()), [{ action: 'rules', args: ['push=on'], repo: 'sample' }]);
   // A record with no rules.push is an engine that does not know the rule: neither choice is sent.
   const old = boot({ tab: 'rules' });

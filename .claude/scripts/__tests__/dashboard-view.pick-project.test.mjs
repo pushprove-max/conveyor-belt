@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Issue 1342: with Show at "All projects", the Control, Rules, Tests and Benchmarks tabs hold one project at a time, so
-// they showed the project picked last, with nothing on the tab saying it was one project only. They now show a choice
-// of project and no project's data; a pick there sets the same filter as Show in the machine head.
-// Shared setup: dashboard-view.helpers.mjs.
+// Issue 1342: with Show at "All projects", the panels of one project at a time (the Board's and the Rules part's on
+// Overview, and the Rules, Tests and Benchmarks tabs) showed the project picked last, with nothing on the tab saying it
+// was one project only. They now show a choice of project and no project's data; a pick there sets the same filter as
+// Show in the machine head. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { clone, boot, deliver, next, full, iso, T0, panel, pickProject, tabBtn, cases, order, act, settle, ruled, STORE, TA } from './dashboard-view.helpers.mjs';
 
@@ -23,10 +23,13 @@ function two() {
   return d;
 }
 
-// What each panel the tab shows (but the machine's, which lists every project) has in its body: the choice and nothing
-// else, so no project's controls, rows or "Reading the runs…" sit beside it.
+// The Overview's panels of one project at a time; its others list the rows of every project.
+const ONE = ['board-loop', 'board', 'rules-issues', 'board-push', 'rules-produce'];
+// What each panel the tab shows (but the machine's, which lists every project, and on Overview the panels that list
+// every project's rows) has in its body: the choice and nothing else, so no project's controls, rows or "Reading the
+// runs…" sit beside it.
 function onlyChoice(w, where) {
-  const ids = order(w).filter((id) => id !== 'machine');
+  const ids = order(w).filter((id) => id !== 'machine' && (where !== 'overview' || ONE.includes(id)));
   assert.ok(ids.length, `${where}: the tab shows panels`);
   for (const id of ids) {
     const body = panel(w, id).querySelector('.panel-body');
@@ -36,8 +39,8 @@ function onlyChoice(w, where) {
 
 // Bug: after Show went back to "All projects", each of these tabs kept the project picked last and drew its data, so
 // the owner read it as "all projects" showing one.
-test('Show at All projects after one project: Control, Rules, Tests and Benchmarks show the project choice and none of the first project\'s data', () => {
-  const w = boot({ tab: 'control' });
+test('Show at All projects after one project: Overview, Rules, Tests and Benchmarks show the project choice and none of the first project\'s data', () => {
+  const w = boot();
   deliver(w, two());
   pickProject(w, 'sample');
   assert.ok(panel(w, 'board').querySelector('.bcard'), 'with sample picked, the Board shows its cards');
@@ -46,13 +49,13 @@ test('Show at All projects after one project: Control, Rules, Tests and Benchmar
   pickProject(w, '');
   const url = w.location.href;
   assert.equal(shown(w), '', `Show says every project (${url})`);
-  for (const [tab, id] of [['bench', 'bench'], ['tests', 'tests'], ['rules', 'rules'], ['control', 'board-loop']]) {
+  for (const [tab, id] of [['bench', 'bench'], ['tests', 'tests'], ['rules', 'rules'], ['overview', 'board-loop']]) {
     tabBtn(w, tab).click();
     assert.ok(choice(w, id), `${tab}: the project choice (${url})`);
     assert.match(panel(w, id).textContent, /holds one project's settings/, `${tab}: it says it holds one project`);
     onlyChoice(w, tab);
   }
-  assert.equal(panel(w, 'board').querySelector('.panel-title').textContent, 'Board', 'Control: the heading names no project');
+  assert.equal(panel(w, 'board').querySelector('.panel-title').textContent, 'Held and queued issues', 'Overview: the heading names no project');
 });
 
 // Bug: a pick in the choice must be the filter itself, or the machine head would say All projects over one project.
@@ -65,19 +68,19 @@ test('A project picked from the choice shows on the tab, and Show in the machine
   assert.equal(shown(w), 'sample', 'Show names the project picked');
   assert.deepEqual([url.get('project'), url.get('repo')], ['sample', 'sample'], 'the address keeps it');
   assert.equal(choice(w, 'rules'), null, 'the choice is gone');
-  assert.equal(panel(w, 'rules').querySelector('.panel-title').textContent, 'Rules: sample');
+  assert.equal(panel(w, 'rules').querySelector('.panel-title').textContent, 'Rules', 'the heading is the panel\'s name; Show names the project');
   assert.ok(panel(w, 'rules').querySelector('.rules-row'), 'its rules');
   pickProject(w, '');
   const again = panel(w, 'rules').querySelector('[data-project="widgetshop"]');
   assert.ok(again, 'the choice lists each project');
   again.click();
   assert.equal(shown(w), 'widgetshop');
-  assert.equal(panel(w, 'rules').querySelector('.panel-title').textContent, 'Rules: widgetshop');
+  assert.ok(panel(w, 'rules').querySelector('.rules-row'), 'its rules');
 });
 
 // Guard: a panel that lists rows of every project (projects: true) is not turned into a choice.
 test('Show at All projects: a panel that lists every project\'s rows still does', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, two());
   pickProject(w, '');
   assert.deepEqual(Array.from(panel(w, 'machine').querySelectorAll('.project'), (p) => p.dataset.project), REPOS);
@@ -86,8 +89,8 @@ test('Show at All projects: a panel that lists every project\'s rows still does'
 
 // Bug (E1): each of these panels draws itself again from its own timer or reply (Stop now's arming running out, a
 // history read, a save answered), and that draw put the project last shown over the choice.
-test('Control: the arming of Stop now running out, after Show went to All projects, leaves the choice alone', () => {
-  const w = boot({ tab: 'control' });
+test('Overview: the arming of Stop now running out, after Show went to All projects, leaves the choice alone', () => {
+  const w = boot();
   deliver(w, two());
   pickProject(w, 'sample');
   act(panel(w, 'board-loop'), 'stop').click();
@@ -95,7 +98,7 @@ test('Control: the arming of Stop now running out, after Show went to All projec
   const arming = w.timeouts.filter((t) => t.ms === 5000);
   assert.ok(arming.length, 'Stop now armed a timer');
   arming.forEach((t) => t.fn());
-  onlyChoice(w, 'control');
+  onlyChoice(w, 'overview');
 });
 
 test('Benchmarks: a history that arrives after Show went to All projects leaves the choice alone', async () => {
@@ -149,17 +152,17 @@ test('Tests: a setting saved and answered after Show went to All projects leaves
 
 // Bug (E2): the choice sat in the first panel of the tab even when the saved layout hid it, so no choice showed.
 test('A panel hidden in the layout does not hold the choice: the next panel shown does, and a hiding made later moves it', () => {
-  const w = boot({ tab: 'control', store: { [STORE]: JSON.stringify({ tabs: { control: { hidden: ['board-loop'] } } }) } });
+  const w = boot({ store: { [STORE]: JSON.stringify({ tabs: { overview: { hidden: ['board-loop'] } } }) } });
   deliver(w, two());
-  assert.equal(panel(w, 'board-loop').hidden, true, 'the saved layout hides Loop');
-  assert.ok(choice(w, 'board-push'), 'the choice is in Push landed, the first panel shown');
-  assert.equal(choice(w, 'board-loop'), null, 'and not in the hidden Loop');
+  assert.equal(panel(w, 'board-loop').hidden, true, 'the saved layout hides Pause and stop');
+  assert.ok(choice(w, 'board'), 'the choice is in Held and queued issues, the first such panel shown');
+  assert.equal(choice(w, 'board-loop'), null, 'and not in the hidden Pause and stop');
   const box = w.document.getElementById('show-board-loop');
   box.checked = true; box.dispatchEvent(new w.Event('change'));
-  assert.ok(choice(w, 'board-loop'), 'Loop shown again holds it');
-  assert.equal(choice(w, 'board-push'), null, 'and Push landed no longer does');
+  assert.ok(choice(w, 'board-loop'), 'Pause and stop shown again holds it');
+  assert.equal(choice(w, 'board'), null, 'and Held and queued issues no longer does');
   box.checked = false; box.dispatchEvent(new w.Event('change'));
-  assert.ok(choice(w, 'board-push'), 'Loop hidden again: the choice moves back');
+  assert.ok(choice(w, 'board'), 'Pause and stop hidden again: the choice moves back');
 });
 
 // Bug (E5): the live feed sends a changed part at a time, Benchmarks' own before the machine part that lists the projects.

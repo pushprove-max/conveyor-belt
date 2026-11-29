@@ -20,8 +20,8 @@ const waitRows = (w) => Array.from(produced(w).querySelectorAll('.rules-wait'), 
 
 // Bug: the Rules tab said only how many cards wait ("waiting on another card"), never which, on what, nor how far
 // that card had come, so cards meant to build in sequence were released together.
-test('Rules: "waiting on another card" opens the list of each waiting card, the cards it waits on and where each is', async () => {
-  const w = boot({ tab: 'rules' });
+test('Queue forecast: "waiting on another card" opens the list of each waiting card, the cards it waits on and where each is', async () => {
+  const w = boot();
   deliver(w, waiting());
   assert.equal(figure(w, 'waiting'), '1');
   assert.deepEqual(waitRows(w), [], 'the list starts closed');
@@ -42,11 +42,11 @@ test('Rules: "waiting on another card" opens the list of each waiting card, the 
 
 // Bug: a waiting card also held by you, or also skipped by a rule, was left out of the waiting list, so what it waits
 // on and where each is could not be seen; Build anyway is not offered on one, as something else still keeps it.
-test('Rules: the waiting list shows a waiting card also held or skipped, with what else keeps it', async () => {
+test('Queue forecast: the waiting list shows a waiting card also held or skipped, with what else keeps it', async () => {
   const d = waiting({ held: [76, 24], depGuard: false }), r = d.panels.rules.data;
   r.waits.push({ ...clone(WAITER), issue: 23, title: 'Infra thing', url: `${P}/23`, waitsFor: [20] });
   r.open.held = r.open.held.map((x) => (x.issue === 23 ? { ...x, reasons: [...x.reasons, { kind: 'waits', waitsFor: [20] }] } : x));
-  const w = boot({ tab: 'rules' });
+  const w = boot();
   deliver(w, d);
   assert.equal(figure(w, 'waiting'), '2', 'the count matches the list it opens');
   act(produced(w), 'waits-open').click();
@@ -63,13 +63,13 @@ test('Rules: the waiting list shows a waiting card also held or skipped, with wh
 // Bug: the guard off, the owner had no way to build one waiting card before its dependency lands; and a Queue anyway
 // that sent at once would build a card early on one stray click. Issue 407: it was "Build anyway" (one of five words
 // for queueing) and asked in a browser dialog, unlike every other guard on the page.
-test('Rules: Queue anyway is drawn only with the dependency guard off, and sends force on a second click', async () => {
-  const on = boot({ tab: 'rules' });
+test('Queue forecast: Queue anyway is drawn only with the dependency guard off, and sends force on a second click', async () => {
+  const on = boot();
   deliver(on, waiting());
   act(produced(on), 'waits-open').click();
   await settle();
   assert.equal(act(produced(on), 'force'), null, 'the guard on: no Queue anyway');
-  const w = boot({ tab: 'rules' });
+  const w = boot();
   deliver(w, waiting({ depGuard: false }));
   act(produced(w), 'waits-open').click();
   await settle();
@@ -113,6 +113,7 @@ test('Rules: the dependency guard is On or Off, and drawn disabled for an engine
   assert.match(ruled(old).querySelector('[data-rule="dep-guard"]').textContent, /needs a newer Conveyor/);
   gOff.click();
   await settle();
+  old.document.getElementById('tab-overview').click();  // Queue forecast is on Overview
   act(produced(old), 'waits-open').click();
   await settle();
   assert.equal(act(produced(old), 'force'), null, 'no Build anyway for an engine that does not know force');
@@ -121,7 +122,7 @@ test('Rules: the dependency guard is On or Off, and drawn disabled for an engine
 
 // Bug: a card in Held did not say it waits on another, and releasing it gave no sign that it still would not be built.
 test('the Board: a waiting card in Held carries "Waits on #N"; released, it says at once it still waits', async () => {
-  const w = boot({ tab: 'control' });
+  const w = boot();
   const d = full(), b = d.panels.board.data;
   b.control = { ...clone(CONTROL), held: [76, 44] };
   b.held = b.held.concat([{ repo: 'sample', card: null, issue: 44, title: 'Second half', url: `${P}/44` }]);
@@ -146,8 +147,8 @@ test('the Board: a waiting card in Held carries "Waits on #N"; released, it says
 });
 
 // Bug: a card forced past its wait (`control force`, the guard off) lost what it waits on once queued: Next up drew it
-// "ready", the Board's queue drew it with no tag, and the Queue panel dropped its waiting row and tagged nothing.
-test('a forced card keeps its dependency tag: "forced past #N" in Next up, "Forced past #N" on the Board and in the Queue', async () => {
+// "ready", and the Board's queue drew it with no tag.
+test('a forced card keeps its dependency tag: "forced past #N" in Next up and "Forced past #N" on the Board', async () => {
   const forced = { ...clone(WAITER), waitsFor: [20], forced: true };
   const d = waiting({ depGuard: false, forced: [24] }), r = d.panels.rules.data;
   r.waits = [clone(forced)];
@@ -156,36 +157,24 @@ test('a forced card keeps its dependency tag: "forced past #N" in Next up, "Forc
   d.panels.board.data.queue = [clone(forced)].concat(d.panels.board.data.queue);
   d.panels.board.data.waits = [clone(forced)];
   d.panels.board.data.control = { ...d.panels.board.data.control, depGuard: false, forced: [24] };
-  d.panels.queue.data.next = [clone(forced)].concat(d.panels.queue.data.next);
-  d.panels.queue.data.waiting = [clone(forced)];
 
-  const rules = boot({ tab: 'rules' });
-  deliver(rules, d);
-  assert.deepEqual(nextUp(rules).find(([n]) => n === 24), [24, 'forced past #20'], 'not "ready", not "waits on"');
-  assert.equal(figure(rules, 'waiting'), '0', 'not counted as waiting');
-
-  const c = boot({ tab: 'control' });
+  const c = boot();
   deliver(c, d);
+  assert.deepEqual(nextUp(c).find(([n]) => n === 24), [24, 'forced past #20'], 'not "ready", not "waits on"');
+  assert.equal(figure(c, 'waiting'), '0', 'not counted as waiting');
   assert.ok(inCol(c, 'queue').includes(24));
   const chips = Array.from(bcard(c, 24).querySelectorAll('.board-tags .chip'), (x) => x.textContent);
   assert.ok(chips.includes('Forced past #20') && !chips.some((t) => /^Waits on/.test(t)), `its tags: ${chips.join(' | ')}`);
-
-  const q = boot();
-  deliver(q, d);
-  const lists = Array.from(panel(q, 'queue').querySelectorAll('.rows'), (l) => Array.from(l.children, (li) => li.textContent));
-  assert.match(lists[0][0], /Second half.*Forced past #20/, 'its next row says what it was forced past');
-  assert.ok(!lists.slice(1).some((l) => l.some((t) => /Second half/.test(t))), 'not listed again as waiting');
 });
 
 // Bug (issue 605): a dependency in another repository ("other/repo#600" in waitsFor and dependsOn) was drawn as
 // "#other/repo#600" or as a link to this project's #600, and the Depends on… control offered a × the host refuses.
-test('another repository\'s dependency is said as owner/repo#N on the Board, in Depends on… (no ×) and in the Queue', async () => {
+test('another repository\'s dependency is said as owner/repo#N on the Board and in Depends on… (no ×)', async () => {
   const d = full(), b = d.panels.board.data;
   b.open = { count: 1, split: { queued: 0, you: 0, labelOrRule: 1, belt: 0 },
     held: [{ repo: 'sample', issue: 76, title: 'Split the PROD stack', url: `${P}/76`, priority: 'P2', labels: [], reasons: [{ kind: 'waits', waitsFor: [20, 'other/repo#600'] }] }],
     issues: [{ issue: 76, title: 'Split the PROD stack', priority: 'P2', labels: [], dependsOn: [20, 'other/repo#600'] }] };
-  d.panels.queue.data.waiting = [{ repo: 'sample', card: null, issue: 76, title: 'Split the PROD stack', url: `${P}/76`, waitsFor: [20, 'other/repo#600'] }];
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, d);
   const chip = bcard(w, 76).querySelector('.chip[data-reason="waits"]');
   assert.equal(chip.textContent, 'Waiting on #20, other/repo#600');
@@ -194,9 +183,6 @@ test('another repository\'s dependency is said as owner/repo#N on the Board, in 
   await settle();
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('[data-act="dep-remove"]'), (x) => x.textContent), ['× #20']);
   assert.match(bcard(w, 76).querySelector('.board-deps').textContent, /other\/repo#600in another repository/);
-  const q = boot();
-  deliver(q, d);
-  assert.ok(Array.from(panel(q, 'queue').querySelectorAll('.rows li'), (li) => li.textContent).some((t) => /Split the PROD stack.*Waiting on #20, other\/repo#600/.test(t)));
 });
 
 // The host's answer to depends: a line of text, not a record; ok false is its refusal.
@@ -205,7 +191,7 @@ const said = (ok, text) => ({ ok, status: ok ? 200 : 409, text: () => Promise.re
 // Bug: a dependency could be set only by editing the issue on GitHub; the Board showed the wait but had no way to add
 // one, and an answered add left the card looking as if nothing had changed until the next snapshot.
 test('the Board: "Depends on…" on an open issue sends depends <issue> add <n>, and the card then says it waits on #<n>', async () => {
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, full());
   const n = inCol(w, 'queue')[0];
   assert.equal(act(bcard(w, n), 'dep-input'), null, 'the field starts closed');
@@ -224,7 +210,7 @@ test('the Board: "Depends on…" on an open issue sends depends <issue> add <n>,
   assert.match(bcard(w, n).textContent, /waits on #76/);
   assert.equal(act(bcard(w, n), 'dep-input'), null, 'the field closes once it is answered');
   // A refused add says the host's reason and claims no wait.
-  const r = boot({ tab: 'control' });
+  const r = boot();
   deliver(r, full());
   act(bcard(r, n), 'depends').click();
   await settle();
@@ -239,10 +225,10 @@ test('the Board: "Depends on…" on an open issue sends depends <issue> add <n>,
 // Bug: the Rules waiting list named what each card waits on but could not take a dependency off it or add one. And
 // the × came from waitsFor, which adds the open follow-ups of a dependency (#63 here) and leaves out a closed one
 // (#50): the host refuses removing a number the issue's Depends on: lines do not name, and #50 could not be removed.
-test('Rules: the × on a dependency in the waiting list sends depends <issue> remove <n>; Add dependency sends add', async () => {
+test('Queue forecast: the × on a dependency in the waiting list sends depends <issue> remove <n>; Add dependency sends add', async () => {
   const d = waiting();
   d.panels.rules.data.open.issues = [{ issue: 24, title: 'Second half', priority: 'P2', labels: [], dependsOn: [7, 20, 50] }];
-  const w = boot({ tab: 'rules' });
+  const w = boot();
   deliver(w, d);
   act(produced(w), 'waits-open').click();
   await settle();
@@ -270,7 +256,7 @@ test('the Board: "Depends on…" offers a × for each number the issue\'s Depend
   d.panels.board.data.open = { count: 1, split: { queued: 0, you: 1, labelOrRule: 0, belt: 0 },
     held: [{ repo: 'sample', issue: 76, title: 'Split the PROD stack', url: `${P}/76`, priority: 'P2', labels: [], reasons: [{ kind: 'you' }, { kind: 'waits', waitsFor: [100101, 100102] }] }],
     issues: [{ issue: 76, title: 'Split the PROD stack', priority: 'P2', labels: [], dependsOn: [50] }] };
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, d);
   act(bcard(w, 76), 'depends').click();
   await settle();

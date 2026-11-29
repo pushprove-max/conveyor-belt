@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, boot, panel, state, order, settle, deliver, next, tick, full, tabBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
+import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, OVERVIEW_IDS, boot, panel, state, order, settle, deliver, next, tick, full, tabBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -755,7 +755,7 @@ test('belt3d: a kept layout from when Belt 3D was on Overview loads Overview wit
   const w = boot({ store });
   deliver(w, full());
   assert.equal(panel(w, 'belt3d'), null, 'Overview does not draw Belt 3D');
-  assert.deepEqual(order(w), OVERVIEW, 'the kept order without it');
+  assert.deepEqual(order(w), ['needs', 'belt', ...OVERVIEW_IDS.filter((id) => id !== 'needs' && id !== 'belt')], 'the kept order without it, then the panels it does not name');
   for (const id of OVERVIEW) assert.equal(state(w, id), 'ready', `${id} draws`);
   tabBtn(w, 'belt3d').click();
   assert.deepEqual(order(w), BELT3D_IDS);

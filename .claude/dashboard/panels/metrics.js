@@ -31,6 +31,7 @@
     title: 'Metrics',
     size: 'wide',
     tab: 'overview',
+    order: 9,
     phoneFolded: true,  // a report: on a phone it starts as its heading (issue 413)
     projects: true,  // filtered to one project, its measurements alone, and its row beside the machine's in the side-by-side table
     // The tiles and charts always show; the rows are the recent cards under them.

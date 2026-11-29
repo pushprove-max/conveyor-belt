@@ -488,7 +488,7 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit a
   const bar = () => loopP(w).querySelector('.board-bar');
   // A control anywhere on the Board part's three panels.
   const onTab = (a) => [loopP(w), pushP(w), board(w)].map((p) => act(p, a)).find(Boolean) || null;
-  for (const a of SETTINGS) assert.equal(onTab(a), null, `the Control tab draws no ${a}`);
+  for (const a of SETTINGS) assert.equal(onTab(a), null, `the Overview draws no ${a}`);
   assert.equal(bar().querySelector('.board-stepper, .board-models, .board-model, [data-role]'), null, 'no stepper, and no Build, Review or Judge row');
   assert.doesNotMatch(bar().textContent, /At once|Pause at|pause at/, 'neither cards at once nor pause at is named');
   assert.ok(bar().querySelector('.board-state').textContent.includes('Running'), 'the loop state');
@@ -506,7 +506,7 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit a
   for (const a of ['cards at once-up', 'cards at once-down', 'guard-off', 'guard-90', 'guard-95', 'guard-98', 'builder-model', 'builder-effort', 'reviewer-model', 'reviewer-effort',
     'judge-on', 'judge-off', 'judge-model', 'judge-effort', 'judge-kind', 'rule-P0', 'rule-P1', 'rule-P2', 'rule-P3', 'rule-followups']) assert.ok(act(ruled(w), a), `the Rules tab draws ${a}`);
   for (const k of ['build', 'cap', 'guard', 'builder', 'reviewer', 'judge']) assert.ok(ruled(w).querySelector(`[data-rule="${k}"]`), `the Rules tab has its ${k} row`);
-  tabBtn(w, 'control').click();
+  tabBtn(w, 'overview').click();
   w.reply = record({ mode: 'pause' });
   await sends(() => act(loopP(w), 'pause').click(), { action: 'pause', args: [] });
   assert.ok(loopP(w).querySelector('.board-state').textContent.includes('Paused'), 'the host\'s answer shows at once');

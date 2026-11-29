@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you: what waits on the owner, and the one place it is answered (the Control tab's Needs you column links here).
+// Needs you: what waits on the owner, and the one place it is answered (the Overview's On the belt and Held and queued issues link here).
 // Blocked cards with the reason, visible changes waiting for their yes, and the open decisions, each with its project
 // (repo) and answered here (POST answer, to the page's own host). A blocked card leads with why it failed, in one plain
 // sentence and its first finding or failing test (ctx.failureShort), then its next step and its buttons; the rest of
@@ -108,7 +108,7 @@ const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices
   waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards ? d.cards.blocked : []) };
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
 // wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
-// through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. The held list's Read and queue… (Rules tab)
+// through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. An address with walk
 // opens it on one group: the address's walk (collaborator or outside), read once. An issue a label also holds (holds) stays out of the queue after its
 // release, and the note says so. A walk-through is of the project Show showed when it began: a change of Show ends it, so it never releases one out of view.
 const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
@@ -174,7 +174,7 @@ window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
   size: 'wide',
-  tab: 'overview',
+  tab: 'overview', order: 2,
   projects: true,
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
@@ -185,7 +185,7 @@ window.DASH_APP.panel({
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
-  // The same part drawn again: the walk-through still reads the address (the held list's Read and queue…).
+  // The same part drawn again: the walk-through still reads the address (its walk).
   same(el, d, ctx) { needsOpened(el, d, ctx); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && this.count(d) === 0; },

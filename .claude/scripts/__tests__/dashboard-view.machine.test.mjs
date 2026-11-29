@@ -2,9 +2,11 @@
 // The dashboard page with the machine's one Conveyor over two projects: the machine head on every tab, a section a
 // project, each Foreman, and the filter and sort by project on every list. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, deliver, refresh, settle, panel, full, tabBtn, act, METRIC_TOTALS, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, deliver, refresh, settle, panel as panelOf, full, tabBtn, act, METRIC_TOTALS, TAB, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// Projects and Foremen is on the Rules tab, the report panels on Overview: a panel is read on its own tab.
+const panel = (w, id) => { const b = tabBtn(w, TAB(id)); if (b.getAttribute('aria-selected') !== 'true') b.click(); return panelOf(w, id); };
 
 // Bug: with two projects on one machine the page showed no machine at all: not whether the machine was paused, not
 // its cap nor the slots both projects hold of it, and its pause could only be set by hand in the host file; a mixed
@@ -19,13 +21,12 @@ function two() {
     needs: [wi(41, 'Widget blocked', { card: 'c7-41' })], belt: [wi(5, 'Widget build', { card: 'c4-5', step: 'build' })], queue: [wi(46, 'Widget next')], held: null,
     order: [], rules: { P0: true, P1: true, P2: false, P3: true, followups: false, never: [] }, models: null, landedToday: 1, todayUsd: 2.25 });
   m.foremen = [{ projects: ['sample', 'widgetshop'], group: true, held: true, since: iso(T0 - 3600000), lastWakeAt: null, waiting: [] }];
-  // The second project's rows in the lists of every project; its queue row comes first, so a sort by project moves it.
+  // The second project's rows in the lists of every project.
   d.panels.needs.data.cards.blocked.push(wi(41, 'Widget blocked', { card: 'c7-41', reason: 'tests failed', since: iso(T0 - 600000) }));
-  // The belt holds one card of each project already (full()); a second of widgetshop's makes it 3 cards of 8 slots.
-  d.panels.belt.data.cards.push({ ...clone(d.panels.belt.data.cards[0]), ...wi(6, 'Widget build', { card: 'c4-6' }) });
+  // The belt holds one card of each project already (full()); a second of widgetshop's makes it 3 cards of 8 slots. It
+  // comes first, so a sort by project moves it.
+  d.panels.belt.data.cards.unshift({ ...clone(d.panels.belt.data.cards[0]), ...wi(6, 'Widget build', { card: 'c4-6' }) });
   Object.assign(d.panels.belt.data, { cap: 8, byRepo: { sample: { cap: 3 }, widgetshop: { cap: 5 } } });
-  d.panels.queue.data.next.unshift(wi(46, 'Widget next', { priority: 'P1', followup: false, retried: false }));
-  d.panels.queue.data.byRepo = { sample: { held: 2 }, widgetshop: { held: 4 } };
   const rec = d.panels.metrics.data.records[0];
   d.panels.metrics.data.records.push({ ...clone(rec), repo: 'widgetshop', week: { ...METRIC_TOTALS, cards: 3, landed: 3, blocked: 0 } });
   // widgetshop comes first in the host's order here, so a sort by project moves its row.
@@ -35,44 +36,20 @@ function two() {
   Object.assign(d.panels.board.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: wboard } });
   return d;
 }
-// Bug: GitHub did not list one project's issues, and the page filtered to the other, whose queue was read, still said
-// the queue was unknown: the part held only the queue of all.
-test('queue: filtered to a project whose issues were listed, its queue shows while another project\'s is unknown', async () => {
-  const d = two(), q = d.panels.queue.data;
-  const mine = q.next.filter((x) => x.repo === 'widgetshop');
-  const unread = { next: null, held: null, awaitingDeploy: null, waiting: null };
-  Object.assign(q, unread, { issuesError: 'GitHub did not list the open issues on devbox.', byRepo: {
-    sample: { ...unread, issuesError: 'GitHub did not list the open issues of sample on devbox.' },
-    widgetshop: { next: mine, held: 4, awaitingDeploy: [], waiting: [], issuesError: null } } });
-  const w = boot({ query: '?project=widgetshop' });
-  deliver(w, d);
-  await settle();
-  assert.deepEqual(tagsOf(w, 'queue'), ['widgetshop'], 'the read project\'s queue row');
-  assert.match(panel(w, 'queue').textContent, /Widget next.*Holds keep 4 issues back: see Held\./);
-  const other = boot({ query: '?project=sample' });
-  deliver(other, d);
-  await settle();
-  assert.match(panel(other, 'queue').textContent, /did not list the open issues of sample on devbox/, 'the unread project says so, by name');
-  const all = boot({});
-  deliver(all, d);
-  await settle();
-  assert.match(panel(all, 'queue').textContent, /did not list the open issues on devbox/, 'every project: the queue of all stays unknown');
-});
-
 const head = (w) => w.document.getElementById('machine-head');
 const said = (el) => el.textContent.replace(/\s+/g, ' ');
 const sections = (w) => Array.from(panel(w, 'machine').querySelectorAll('.project'));
 const section = (w, repo) => sections(w).find((s) => s.dataset.project === repo);
 const tagsOf = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows .project-tag'), (t) => t.textContent);
 const choose = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event('change')); };
-// A panel that shows one project names it in its heading ("Board: widgetshop"); Show in the machine head picks it.
-const heading = (w, id) => panel(w, id).querySelector('.panel-title').textContent;
+// The project the Board shows, as its pause names it ("Pause widgetshop after current"); Show in the machine head picks it.
+const boardOf = (w) => act(panel(w, 'board-loop'), 'pause').textContent.replace(/^Pause (\S+) after current$/, '$1');
 
 test('the machine: one machine head on every tab, with its state, the slots both projects hold of the machine cap, and today\'s cost', () => {
   const w = boot();
   assert.equal(head(w).hidden, true, 'nothing to show before the machine is read');
   deliver(w, two());
-  for (const t of ['overview', 'belt3d', 'control', 'rules']) {
+  for (const t of ['overview', 'belt3d', 'rules', 'tests']) {
     tabBtn(w, t).click();
     assert.equal(w.document.querySelectorAll('.machine').length, 1, `one machine head on ${t}`);
     assert.equal(head(w).hidden, false, `shown on ${t}`);
@@ -124,7 +101,7 @@ test('the machine: its one control pauses or resumes the whole machine and names
 });
 
 test('the machine: two projects are two sections, each with its own state, slots, lists, rules and models', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, two());
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['sample', 'widgetshop']);
   assert.equal(panel(w, 'machine').querySelector('.panel-count').textContent, '2');
@@ -142,7 +119,7 @@ test('the machine: two projects are two sections, each with its own state, slots
 // Bug it catches: a card id in the pinned order (`control order` takes card ids) was shown as an issue, "branch",
 // with no id. It shows as its id, as text, beside the pinned issue.
 test('the machine: a pinned card id shows as its id, as text, not as an issue', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   const d = two(), id = 'c20261101T000001-widgetshop-0';
   d.panels.machine.data.projects[1].order = [id, 46];
   deliver(w, d);
@@ -154,7 +131,7 @@ test('the machine: a pinned card id shows as its id, as text, not as an issue', 
 // The judge decides which review findings count: the project list named each project's builder and reviewer but not
 // whether a judge reads its reviews, nor on which model.
 test('the machine: each project names its judge beside its builder and reviewer: its model when on, "judge off" when off', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   const d = two(), [sample, shop] = d.panels.machine.data.projects;
   sample.models.judge = { on: true, model: 'claude-sonnet-5-5', effort: 'high' };
   shop.models = { builder: { model: 'claude-opus-5-5', effort: null }, reviewer: { model: 'gpt-6.1-sol', effort: null }, judge: { on: false } };
@@ -169,7 +146,7 @@ test('the machine: each project names its judge beside its builder and reviewer:
 // that pauses both projects: dashboard-server.test.sh (pause_of_one_project_leaves_the_other) holds that the host
 // runs the one command, on the named project's checkout.
 test('the machine: a pause of one project is sent for that project alone, and a reading with it paused shows the other running', async () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, two());
   act(section(w, 'widgetshop'), 'pause').click();
   await settle(); await settle();
@@ -184,7 +161,7 @@ test('the machine: a pause of one project is sent for that project alone, and a 
   assert.ok(act(section(w, 'widgetshop'), 'pause'), 'a later running reading still shows Pause');
   // A reading with widgetshop paused (made here, not the server's): it offers its resume; sample and the machine show running.
   const next = two(); Object.assign(next.panels.machine.data.projects[1], { state: 'paused', mode: 'pause' });
-  const n = boot({ tab: 'control' }); deliver(n, next);
+  const n = boot({ tab: 'rules' }); deliver(n, next);
   assert.deepEqual(sections(n).map((s) => s.dataset.state), ['running', 'paused']);
   assert.equal(act(section(n, 'widgetshop'), 'pause'), null);
   assert.equal(act(section(n, 'widgetshop'), 'resume').textContent, 'Resume widgetshop');
@@ -195,7 +172,7 @@ test('the machine: a pause of one project is sent for that project alone, and a 
   assert.deepEqual(n.posts.splice(0), [{ url: 'control', body: { action: 'resume', args: [], repo: 'widgetshop' } }]);
   // A project whose control record was not read has no control: nothing can be sent for it without knowing its state.
   const unread = two(); unread.panels.machine.data.projects[1].mode = null;
-  const u = boot({ tab: 'control' }); deliver(u, unread);
+  const u = boot({ tab: 'rules' }); deliver(u, unread);
   assert.deepEqual([act(section(u, 'widgetshop'), 'pause'), act(section(u, 'widgetshop'), 'resume')], [null, null]);
 });
 
@@ -203,30 +180,28 @@ test('the machine: the filter shows one project only on every list, each row tag
   const w = boot();
   deliver(w, two());
   assert.deepEqual(Array.from(act(head(w), 'project').options, (o) => [o.value, o.textContent]), [['', 'All projects'], ['sample', 'sample'], ['widgetshop', 'widgetshop']]);
-  assert.deepEqual(tagsOf(w, 'queue').slice(0, 3), ['widgetshop', 'sample', 'sample'], 'a mixed list, in pick order');
-  assert.ok(tagsOf(w, 'needs').includes('widgetshop') && tagsOf(w, 'needs').includes('sample') && tagsOf(w, 'belt').includes('widgetshop'));
+  const mixed = tagsOf(w, 'belt');
+  assert.deepEqual(mixed, ['widgetshop', 'sample', 'widgetshop'], 'a mixed list, in the host\'s order');
+  assert.ok(tagsOf(w, 'needs').includes('widgetshop') && tagsOf(w, 'needs').includes('sample'));
   const hue = (id, repo) => Array.from(panel(w, id).querySelectorAll('.project-tag')).find((t) => t.textContent === repo).dataset.hue;
-  assert.deepEqual([hue('queue', 'sample'), hue('queue', 'widgetshop'), hue('belt', 'widgetshop')], ['0', '1', '1'], 'a project keeps one colour on every list, beside its name');
+  assert.deepEqual([hue('belt', 'sample'), hue('belt', 'widgetshop'), hue('needs', 'widgetshop')], ['0', '1', '1'], 'a project keeps one colour on every list, beside its name');
   assert.equal(panel(w, 'belt').querySelector('.panel-count').textContent, '3 of 8');
   // Sorted by project: each project's rows together, their own order kept.
   act(head(w), 'psort').click();
-  assert.deepEqual(tagsOf(w, 'queue').slice(0, 3), ['sample', 'sample', 'widgetshop']);
+  assert.deepEqual(tagsOf(w, 'belt'), ['sample', 'widgetshop', 'widgetshop']);
   assert.equal(new URL(w.location.href).searchParams.get('psort'), '1');
   act(head(w), 'psort').click();
-  assert.deepEqual(tagsOf(w, 'queue').slice(0, 3), ['widgetshop', 'sample', 'sample']);
+  assert.deepEqual(tagsOf(w, 'belt'), mixed);
   // One project only.
   choose(w, act(head(w), 'project'), 'widgetshop');
-  for (const id of ['needs', 'belt', 'queue']) assert.deepEqual([...new Set(tagsOf(w, id))], ['widgetshop'], `${id} shows widgetshop only`);
+  for (const id of ['needs', 'belt']) assert.deepEqual([...new Set(tagsOf(w, id))], ['widgetshop'], `${id} shows widgetshop only`);
   assert.equal(panel(w, 'belt').querySelector('.panel-count').textContent, '2 of 5', 'the belt counts that project\'s cards of its own cap');
-  assert.match(panel(w, 'queue').textContent, /Holds keep 4 issues back: see Held\./, 'the queue\'s held count is that project\'s');
-  assert.equal(panel(w, 'queue').querySelector('.panel-count').textContent, '1');
   assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-tab')), [], 'metrics shows that project\'s measurements alone');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('project'), u.get('repo')], ['widgetshop', 'widgetshop'], 'kept in the address, and the Board and Rules show that project');
   assert.match(said(head(w)), /7 of 10 cards at once/, 'the machine head stays the whole machine\'s');
-  tabBtn(w, 'control').click();
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['widgetshop'], 'one project section');
-  assert.equal(heading(w, 'board'), 'Board: widgetshop');
+  assert.equal(act(head(w), 'project').value, 'widgetshop', 'Show names the project the Board shows');
   // A reload, or a link, keeps the filter; every project again brings both back.
   const again = boot({ query: '?tab=overview&project=widgetshop' });
   deliver(again, two());
@@ -244,7 +219,7 @@ test('the machine: the filter shows one project only on every list, each row tag
 });
 
 test('the machine: a group\'s Foreman is shown once with both its projects; a project with no Foreman says so', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, two());
   const lines = () => Array.from(panel(w, 'machine').querySelectorAll('.foreman'));
   assert.equal(lines().length, 1, 'one Foreman for the group, not one a project');
@@ -259,14 +234,14 @@ test('the machine: a group\'s Foreman is shown once with both its projects; a pr
   own.panels.machine.data.foremen = [
     { projects: ['sample'], group: false, held: true, since: iso(T0 - 7200000), lastWakeAt: iso(T0 - 300000), waiting: ['Conveyor: sample: blocked: #13', 'Limit: 91% of the week used'] },
     { projects: ['widgetshop'], group: false, held: false, since: null, lastWakeAt: null, waiting: [] }];
-  const o = boot({ tab: 'control' }); deliver(o, own);
+  const o = boot({ tab: 'rules' }); deliver(o, own);
   const [a, b] = Array.from(panel(o, 'machine').querySelectorAll('.foreman'));
   assert.match(said(a), /Foreman of sample.*A session holds the role.*claimed 2 h 00 min ago.*last woken 5 min ago.*2 waiting on it.*blocked: #13.*Limit: 91%/);
   assert.equal(b.dataset.held, 'false');
   assert.match(said(b), /Foreman of widgetshop.*No Foreman.*No Claude session is its Foreman now: open one in widgetshop to take the role\..*never woken yet/);
   // Foremen that could not be read are said, with why; the projects still show.
   const bad = two(); Object.assign(bad.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
-  const x = boot({ tab: 'control' }); deliver(x, bad);
+  const x = boot({ tab: 'rules' }); deliver(x, bad);
   assert.match(panel(x, 'machine').textContent, /The Board could not read the Foremen, so it shows none\. It reads them again in about a minute\./);
   // Issue 415 (UX5): the reason names a file, so it is on tap only.
   assert.equal(panel(x, 'machine').querySelector('.warn-note[data-tip]').dataset.tip, 'Details: conveyor/host.json records are not understood');
@@ -367,36 +342,36 @@ test('the machine: a project\'s cost today says how many steps have no price', (
   const d = two();
   Object.assign(d.panels.machine.data.projects[1], { todayUsd: 5, todayLeftOut: 1 });
   d.panels.machine.data.projects[0].todayLeftOut = 0;
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   assert.match(said(section(w, 'widgetshop').querySelector('.project-head')), /\$5\.00 today \(1 step has no price\)/);
   assert.doesNotMatch(said(section(w, 'sample').querySelector('.project-head')), /no price/);
 });
 
-// Bug: a link that carried the filter and no ?repo= (?tab=control&project=widgetshop) cut every list to widgetshop
+// Bug: a link that carried the filter and no ?repo= (?tab=rules&project=widgetshop) cut every list to widgetshop
 // while the Board, and its controls, stayed on the host's first project: a hold or a pause went to the wrong project.
 test('the machine: a link filtered to one project shows that project\'s Board, and Show picks the Board\'s project with the filter', () => {
-  const w = boot({ query: '?tab=control&project=widgetshop' });
+  const w = boot({ query: '?tab=rules&project=widgetshop' });
   deliver(w, two());
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['widgetshop']);
-  assert.equal(heading(w, 'board'), 'Board: widgetshop', 'the Board is the filtered project\'s, with no ?repo= in the address');
+  assert.equal(boardOf(w), 'widgetshop', 'the Board is the filtered project\'s, with no ?repo= in the address');
   // The filter wins over a ?repo= that names another project.
-  const mixed = boot({ query: '?tab=control&project=sample&repo=widgetshop' });
+  const mixed = boot({ query: '?tab=rules&project=sample&repo=widgetshop' });
   deliver(mixed, two());
-  assert.equal(heading(mixed, 'board'), 'Board: sample');
+  assert.equal(boardOf(mixed), 'sample');
   // Another project picked in Show moves the Board with it: the Board never shows a project the filter hides.
   choose(w, act(head(w), 'project'), 'sample');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('project'), u.get('repo')], ['sample', 'sample']);
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['sample']);
-  assert.equal(heading(w, 'board'), 'Board: sample');
+  assert.equal(boardOf(w), 'sample');
 });
 
 // Bug: a project's section listed only its cards as Needs you: an open decision of its ledger was left out.
 test('the machine: a project\'s Needs you names its open decisions beside its issues', () => {
   const d = two();
   d.panels.machine.data.projects[1].needs.push({ repo: 'widgetshop', decision: 'w-pay', title: 'Take card payments from Monday?' });
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   assert.match(said(section(w, 'widgetshop').querySelector('[data-list="Needs you"]')), /Needs you \(2\).*#41.*decision: Take card payments from Monday\?/);
 });

@@ -1761,7 +1761,7 @@ test. The helpers themselves depend on each project's stack, so the survey finds
 
 A project's full test suite is its pack's `test.full`, which `setup` sets to the test command in a new pack; a pack
 that names none has none, and the Board shows both of
-its buttons disabled with that reason. It runs only when asked, from the Board's Control tab (`conveyor.sh full-test`),
+its buttons disabled with that reason. It runs only when asked, from Push and tests on the Board's Overview tab (`conveyor.sh full-test`),
 on main as it is at that moment, in a worktree of that commit alone and on one of the machine's test slots. Cards keep
 landing while it runs. One run at a time per project: a second press while one runs is refused and says so.
 
@@ -2251,8 +2251,8 @@ the Timeline of that file. `conveyor.sh history debug <round>` prints one debug 
 `testaction debug` started, by the id of the first): the commit of the run, main now, the commits of main since that
 commit, and the whole report and diff of each debugger, with each `path:line` of its report's Evidence part marked
 `same` (the line has the same text on main now), `changed`, or null (the commit has no such line). The Tests page asks
-the page server for it (`GET /debug`) when it shows that run. The Control tab's Landed today column shows the newest, and links to the Overview's Landed today for
-the older ones.
+the page server for it (`GET /debug`) when it shows that run. The Landed today column of Held and queued issues shows the newest, and links to the Overview's Landed today
+panel for the older ones.
 
 ## Belt 3D
 

@@ -161,8 +161,7 @@ q '.panels.belt3d == {error: null, data: {repos: ["sample", "widgetshop"], byRep
   deck: {host: "devbox", state: "running", used: 0, cap: 6}}}' \
   "Belt 3D on an empty host: measured empty lists (a snapshot with no held or waiting issues has none of them), and no slot in use of both records' 6"
 q '.panels.needs.data.cards == {waiting: [], blocked: [], before: [], pipeline: [], farDeps: []} and .panels.needs.data.cardsError == null' "no blocked card is a measured empty list"
-q '.panels.queue.data == {next: [], held: null, awaitingDeploy: [], waiting: [], issuesError: null, byRepo: {sample: {held: null}, widgetshop: {held: null}}}' \
-  "an empty queue is an empty list, and so is what waits for a PROD deploy or on another issue; a snapshot that lists no open issues has no held count, never 0"
+q '.panels.board.data | .queue == [] and .waits == []' "an empty queue is an empty list, and so is what waits on another issue"
 q '.panels.machine.data | .host == "devbox" and .state == "running" and .cap == 6 and .used == 0 and .todayUsd == 0 and .repos == ["sample", "widgetshop"]
   and (.projects | map([.repo, .cap, .used, .needs, .belt, .landedToday])) == [["sample", 3, 0, [], [], 0], ["widgetshop", 3, 0, [], [], 0]]' \
   "a machine with nothing on it: no card holds a slot (a measured 0), with no machine cap the slots in force are both projects' 6, and each project is there on its own"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Board, on the Control tab: the host's answer against the snapshots, and every open issue in its
+// The dashboard page's Board, on the Overview tab: the host's answer against the snapshots, and every open issue in its
 // column, Held with its reasons and filters, and a long column. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, deliver, next, later, settle, P, CONTROL, full, board, loopP, pushP, bcard, column, inCol, act, note, record, dragTo, OPEN, withOpen, moreText, rulesP, groupEl, rowsOf, heldMany, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, deliver, next, later, settle, P, CONTROL, full, board, loopP, pushP, bcard, column, inCol, act, note, record, dragTo, OPEN, withOpen, moreText, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -366,11 +366,11 @@ test('the Board: the Held filter searches every held issue, not only the 100 sho
 });
 
 // A page shown while a change is out is as locked as the rest: its cards cannot send a second change.
-test('the Board and Rules: a page shown while a change is out has its controls off', async () => {
+test('the Board: a page shown while a change is out has its controls off', async () => {
   const many = Array.from({ length: 275 }, (_, i) => ({ repo: 'example', issue: 1000 + i, title: `Dormant ${i}`, url: null, priority: 'P3', labels: ['dormant'], reasons: [{ kind: 'label', label: 'dormant' }] }));
   const d = withOpen({ held: OPEN.held.concat(many) });
   d.panels.board.data.queue = queueOfBoard(279).panels.board.data.queue;
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, d);
   w.reply = { ok: true, status: 200, text: () => new Promise(() => {}) };
   act(loopP(w), 'pause').click();
@@ -380,19 +380,6 @@ test('the Board and Rules: a page shown while a change is out has its controls o
     const on = Array.from(column(w, k).querySelectorAll('.bcard button')).filter((b) => !b.disabled);
     assert.equal(on.length, 0, `${k}: no card control is on after Show 100 more while the change is out`);
   }
-  const r = boot({ tab: 'rules' });
-  deliver(r, heldMany());
-  // The held list grouped by Area (its default is Opened by), to open the group web.
-  const by = r.document.querySelector('#panel-rules-held [data-act="held-by"]');
-  by.value = 'area'; by.dispatchEvent(new r.Event('change'));
-  groupEl(r, 'web').querySelector('[data-act="group"]').click();
-  r.reply ={ ok: true, status: 200, text: () => new Promise(() => {}) };
-  act(rulesP(r), 'rule-P0').click();
-  await settle();
-  act(groupEl(r, 'web'), 'list-more').click();
-  assert.ok(rowsOf(groupEl(r, 'web')).length > 5);
-  const on = Array.from(groupEl(r, 'web').querySelectorAll('.rules-held-row button, .rules-held-row input, .rules-held-row select')).filter((b) => !b.disabled && b.dataset.act !== 'held-link');
-  assert.deepEqual(on.map((b) => b.dataset.act), [], 'no held-row control is on after Show 5 more while the change is out');
 });
 
 // Bug (#320): a card whose test run had ended and whose live record said fix was shown in Building as "testing", timed

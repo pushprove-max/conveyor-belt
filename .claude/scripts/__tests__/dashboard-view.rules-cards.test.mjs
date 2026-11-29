@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab and the waiting cards with no GitHub issue (the snapshot's queue.cards).
-// Shared setup: dashboard-view.helpers.mjs.
+// Queue forecast (drawn from the Rules part, on Overview) and the waiting cards with no GitHub issue (the snapshot's
+// queue.cards). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, settle, panel, P, CONTROL, full, act, produced, figure, heldP, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, panel, P, CONTROL, full, act, produced, figure, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -15,7 +15,7 @@ function rules(cards, order = []) {
   Object.assign(r, { cards, queue: [issue(20), issue(22)], waits: [], skipped: [], held: [], control: { ...CONTROL, held: [], order }, open: { ...r.open, held: [] } });
   return d;
 }
-const shown = (d) => { const w = boot({ tab: 'rules' }); deliver(w, d); return w; };
+const shown = (d) => { const w = boot(); deliver(w, d); return w; };
 const THREE = () => [card(1, 'Review follow-up of #3'), card(2, 'Docs sweep'), card(3, 'Split part of #2')];
 // Next up's rows: an issue's number or a card's kind, then its marks; a folded run by its name and count.
 const flow = (w) => Array.from(produced(w).querySelectorAll('.rules-flow > li'), (x) => (x.classList.contains('rules-cards')
@@ -67,7 +67,6 @@ test('Rules: with the open issues not listed, the cards with no GitHub issue sti
   assert.deepEqual(counts(w), ['1', '0', '1', '1']);
   assert.match(produced(w).querySelector('.warn-note').textContent, /GitHub did not list the open issues/);
   assert.match(produced(w).querySelector('.rules-skip').textContent, /Tests page/);
-  assert.match(heldP(w).querySelector('[data-card]').textContent, /Foreman order.*Card 2.*held/);
 });
 
 // Bug: a review follow-up's title, its finding, showed its backticks as text.
@@ -78,7 +77,7 @@ test('Rules: text in backticks in a card title is a code span, with no backtick 
   assert.deepEqual(Array.from(title.querySelectorAll('code.why-code'), (x) => x.textContent), ['testpick()']);
   // jsdom draws no layout, so that the title's sentences share its line can only be read from the rule of app.css.
   const css = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');
-  assert.match(css, /\.rules-side \[data-card\] \.declined-line, \.rules-held \[data-card\] \.declined-line \{ display: inline; \}/);
+  assert.match(css, /\.rules-side \[data-card\] \.declined-line \{ display: inline; \}/);
 });
 
 // Bug: a held, waiting or skipped card shown as ready, or not shown at all, so nobody sees why it is not built.
@@ -88,19 +87,12 @@ test('Rules: a held card shows as held, a waiting one what it waits on, a skippe
     card(4, 'Tests page', { held: true, waitsFor: [first] })]));
   assert.deepEqual(counts(w), ['2', '2', '2', '1']);
   assert.deepEqual(flow(w), [['#20', 'ready'], ['#22', 'ready']]);
-  assert.match(heldP(w).querySelector('.board-head').textContent, /· 2$/);
-  assert.match(heldP(w).querySelector('[data-card]').textContent, /Foreman order.*Card 1.*held/);
   assert.match(produced(w).querySelector('.rules-skip').textContent, /Docs sweep.*Conveyor never builds area:infra/);
   act(produced(w), 'waits-open').click();
   await settle();
   const waits = Array.from(produced(w).querySelectorAll('.rules-wait'), (x) => x.textContent);
   assert.match(waits[0], /Review follow-up of #20.*waits on #20 \(queued\)/);
   assert.match(waits[1], new RegExp(`Tests page.*waits on card ${first}also held`));
-  // The held search finds a card by its kind, and leaves out the others.
-  const search = act(heldP(w), 'held-search');
-  search.value = 'foreman';
-  search.dispatchEvent(new w.Event('input'));
-  assert.deepEqual(Array.from(heldP(w).querySelectorAll('[data-card] .issue'), (x) => x.textContent), ['Foreman order']);
 });
 
 // Bug: a hundred follow-ups listed one by one push every issue out of Next up.

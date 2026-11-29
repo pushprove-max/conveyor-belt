@@ -87,8 +87,11 @@ one card for each area in 24 hours ([Harm or self-heals](docs/cards.md#harm-or-s
 ## The Board
 
 The Board is a local web page that shows the belt: what needs you, the cards and their steps, what landed and what
-each card cost. Its Rules tab holds the settings, such as how many cards run at once and which model builds, reviews
-and judges ([how to install it](docs/board.md#install-the-board)).
+each card cost. Its tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks. Overview is the live page:
+Pause and stop, Needs you, Health, On the belt, Lanes, Held and queued issues, All open issues, Push and tests,
+Metrics, Cost, Landed today, Release, Declined findings and Queue forecast. The Rules tab holds the settings, such as
+how many cards run at once and which model builds, reviews and judges, with Projects and Foremen
+([how to install it](docs/board.md#install-the-board), [Tabs and panels](docs/board.md#tabs-and-panels)).
 
 ## Tests
 

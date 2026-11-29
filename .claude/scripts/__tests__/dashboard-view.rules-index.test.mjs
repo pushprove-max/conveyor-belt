@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules panel as indexed settings (#861): a search box and six groups on the left, the group's rules on the right,
-// each rule's choices one segmented control, and the pinned issues one row a pin with its title, dragged or moved by
-// its menu. Shared setup: dashboard-view.helpers.mjs.
+// The Rules panel as indexed settings (#861): a search box and five groups on the left, the group's rules on the right,
+// each rule's choices one segmented control. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, clone, settle, full, act, rulesP, record, css, cases, STORE } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, record, css, cases, STORE } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
@@ -13,13 +12,16 @@ const shownRules = (w) => Array.from(rulesP(w).querySelectorAll('.rules-row'), (
 const shownSets = (w) => Array.from(rulesP(w).querySelectorAll('.rules-set')).filter(shown).map((s) => s.dataset.set);
 const typeFind = (w, v) => { const f = act(rulesP(w), 'rules-find'); f.value = v; f.dispatchEvent(new w.Event('input')); };
 
-// Bugs: the index did not list the six groups, or a group showed another group's rules, or the search missed a rule
+// Bugs: the index did not list the five groups, or a group showed another group's rules, or the search missed a rule
 // by its name or showed the groups with no match, so a rule could not be found or the pane stayed a long flat list.
-test('Rules: the index lists six groups; Picking shows only its nine rules; "push" shows only the matching rules of Landing and push', () => {
+// Redesign B: the group Issue order is gone (the order is set in Held and queued issues, on Overview); this fails while
+// the index still lists it.
+test('Rules: the index lists five groups and no Issue order; Picking shows only its nine rules; "push" shows only the matching rules of Landing and push', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('.rules-index button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]),
-    [['Models', 'true'], ['Capacity', 'false'], ['Picking', 'false'], ['Landing and push', 'false'], ['Done without asking', 'false'], ['Issue order', 'false']]);
+    [['Models', 'true'], ['Capacity', 'false'], ['Picking', 'false'], ['Landing and push', 'false'], ['Done without asking', 'false']]);
+  assert.equal(rulesP(w).querySelector('[data-rule="held"], [data-rule="order"]'), null, 'no row Held issues or Pinned issues');
   assert.deepEqual(shownSets(w), ['models'], 'no search text: the group picked alone');
   act(rulesP(w), 'rules-set-picking').click();
   assert.equal(act(rulesP(w), 'rules-set-picking').getAttribute('aria-pressed'), 'true');
@@ -80,109 +82,12 @@ test('Rules: every rule of the old pane is in a group, with the same value and t
   for (const k of ['asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry']) {
     await check(`standing-${k}`, 'standing', pressed(`standing-${k}`), [`standing-${k}-off`], click(`standing-${k}-on`), [{ action: 'standing', args: [k, 'on'] }]);
   }
-  await check('held', 'order', act(rulesP(w), 'held-link').getAttribute('href'), '#rules-held', () => {}, []);
-  await check('order', 'order', row('order').querySelector('.rules-pin').textContent, '#21 Later', click('unpin'), [{ action: 'unpin', args: ['21'] }]);
-});
-
-// Bugs: a pin showed its number alone, so the pinned list read as a wall of numbers; a drag sent another order than
-// Move down, or none; pins past the first rows were lost instead of behind "View remaining"; View remaining took the
-// keyboard focus away with it (the redraw removed the focused button), so Tab started again from the top of the page.
-test('Rules: a pinned row shows its title; dragging the first pin onto the second sends what Move down sends', async () => {
-  const w = boot({ tab: 'rules' });
-  const d = full(), order = [21, 23, 20, 22, 24, 76, 99];
-  d.panels.rules.data.control.order = order;
-  w.reply = record({ order });
-  deliver(w, d);
-  const pins = () => Array.from(rulesP(w).querySelectorAll('[data-rule="order"] .rules-pin-row'));
-  assert.deepEqual(pins().map((p) => p.querySelector('.rules-pin').textContent), ['#21 Later', '#23 Infra thing', '#20 Next up', '#22 Last', '#24 Second half'],
-    'the first five, each with its title (#23 is only in the skipped and open issues)');
-  // Bug (hand/pins-overflow): a long title widened the pinned list past the panel, or wrapped the row under its grip and
-  // menu; the title ends in an ellipsis, so with no title on hover its end could not be read at all.
-  assert.deepEqual(pins().map((p) => p.querySelector('.rules-pin').title), ['#21 Later', '#23 Infra thing', '#20 Next up', '#22 Last', '#24 Second half'],
-    'each pin has its whole title on hover');
-  const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);  // the row layout, by the computed styles of app.css
-  const list = w.getComputedStyle(rulesP(w).querySelector('[data-rule="order"] .rules-pins'));
-  assert.equal(list.display, 'grid');
-  assert.equal(list.gridTemplateColumns, 'minmax(0px, 1fr)', 'a title\'s own width does not set the list\'s');
-  assert.equal(list.minWidth, '0px', 'the list shrinks to the panel');
-  const rowStyle = w.getComputedStyle(pins()[0]), text = w.getComputedStyle(pins()[0].querySelector('.rules-pin'));
-  assert.equal(rowStyle.flexWrap, 'nowrap', 'the grip, title and menu keep to one line (over .rules-item\'s wrap)');
-  assert.equal(rowStyle.minWidth, '0px');
-  assert.deepEqual([text.minWidth, text.overflow, text.textOverflow, text.whiteSpace], ['0px', 'hidden', 'ellipsis', 'nowrap'], 'a long title ends in an ellipsis');
-  // With the search box empty the panel shows one group at a time, and a control in a hidden group cannot take the focus: open the group that holds the pins.
-  act(rulesP(w), 'rules-set-order').click();
-  const more = act(rulesP(w), 'pins-all');
-  more.focus();
-  more.click();
-  assert.equal(w.document.activeElement, pins()[5].querySelector('.rules-menu > summary'), 'the focus goes to the menu of the first pin View remaining shows');
-  assert.deepEqual(pins().slice(5).map((p) => p.querySelector('.rules-pin').textContent), ['#76 Split the PROD stack', '#99'], 'View remaining shows the rest; no title known: the number');
-  // Bug (issue 1430): the menu's summary had no data-act, so the redraw of the next snapshot lost the focus to the body.
-  const again = clone(d);
-  again.panels.rules.data.control.cap = 7;
-  next(w, again);
-  assert.equal(w.document.activeElement, pins()[5].querySelector('.rules-menu > summary'), 'a new snapshot leaves the focus on that pin\'s menu');
-  const down = await sent(w, () => pins()[0].querySelector('[data-act="pin-down"]').click());
-  assert.deepEqual(down, [{ action: 'order', args: ['23', '21', '20', '22', '24', '76', '99'], repo: 'sample' }]);
-  const drag = await sent(w, () => {
-    const [a, b] = pins();
-    a.dispatchEvent(new w.Event('dragstart', { bubbles: true }));
-    b.dispatchEvent(new w.Event('dragover', { bubbles: true, cancelable: true }));
-    b.dispatchEvent(new w.Event('drop', { bubbles: true, cancelable: true }));
-  });
-  assert.deepEqual(drag, down, 'the drag sends the order Move down sends');
-  const far = await sent(w, () => {
-    pins()[0].dispatchEvent(new w.Event('dragstart', { bubbles: true }));
-    pins()[3].dispatchEvent(new w.Event('drop', { bubbles: true, cancelable: true }));
-  });
-  assert.deepEqual(far, [{ action: 'order', args: ['23', '20', '22', '21', '24', '76', '99'], repo: 'sample' }], 'a drop further down moves the one pin there');
-});
-
-// Bug (#1359): a pin stayed in Pinned issues after its issue closed (the record's order is cleaned only at the next read
-// of the open issues), so a finished issue looked pinned. With no list of open issues every pin shows (as the case above).
-test('Rules: Pinned issues shows only the pins whose issue is still open in the snapshot', () => {
-  const w = boot({ tab: 'rules' });
-  const d = full();
-  d.panels.rules.data.control.order = [21, 19, 20];
-  d.panels.rules.data.open = { ...d.panels.rules.data.open, issues: [20, 21, 22].map((issue) => ({ issue, title: `Open ${issue}`, labels: [] })) };
-  deliver(w, d);
-  assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-rule="order"] .rules-pin-row'), (p) => p.dataset.issue), ['21', '20'], '#19 is below #22 and not open: closed, not pinned');
-});
-
-// Bug (#1558): the engine keeps the pin of an issue above every number in the open list (it may be newer than the list),
-// but Pinned issues hid it, and a move of another pin sent an order without it, which the host saved whole.
-test('Rules: Pinned issues shows a pin newer than the open list, and a move sends it with the others', async () => {
-  const w = boot({ tab: 'rules' });
-  const d = full();
-  d.panels.rules.data.control.order = [9, 1, 4, 3];
-  d.panels.rules.data.open = { ...d.panels.rules.data.open, issues: [1, 4].map((issue) => ({ issue, title: `Open ${issue}`, labels: [] })) };
-  w.reply = record({ order: [9, 4, 1] });
-  deliver(w, d);
-  const pins = () => Array.from(rulesP(w).querySelectorAll('[data-rule="order"] .rules-pin-row'));
-  assert.deepEqual(pins().map((p) => p.dataset.issue), ['9', '1', '4'], '#9 is above every listed issue: shown; #3 is inside the range and not open: hidden');
-  const down = await sent(w, () => pins()[1].querySelector('[data-act="pin-down"]').click());
-  assert.deepEqual(down, [{ action: 'order', args: ['9', '4', '1'], repo: 'sample' }], 'Move down for #1 keeps #9 in the order sent');
-});
-
-// Bug it catches: a card id in the record's order (`control order` takes card ids) was hidden from Pinned issues, as it
-// is in no open-issue list, or shown as "#c2026..."; a move of another pin then sent an order without it. And: a card id
-// saved above an issue was shown above it, though pick() takes a ready pinned issue before every card.
-test('Rules: Pinned issues shows a pinned card id as text after the pinned issues, and a move sends it with the others', async () => {
-  const w = boot({ tab: 'rules' });
-  const d = full(), id = 'c20261101T000001-sample-0';
-  d.panels.rules.data.control.order = [1, id, 4];
-  d.panels.rules.data.open = { ...d.panels.rules.data.open, issues: [1, 4].map((issue) => ({ issue, title: `Open ${issue}`, labels: [] })) };
-  w.reply = record({ order: [1, id, 4] });
-  deliver(w, d);
-  const pins = () => Array.from(rulesP(w).querySelectorAll('[data-rule="order"] .rules-pin-row'));
-  assert.deepEqual(pins().map((p) => p.querySelector('.rules-pin').textContent), ['#1 Open 1', '#4 Open 4', id], `order [1, ${id}, 4]: the card id is not shown as its id, after the issues`);
-  const up = await sent(w, () => pins()[2].querySelector('[data-act="pin-up"]').click());
-  assert.deepEqual(up, [{ action: 'order', args: ['1', id, '4'], repo: 'sample' }], `order [1, ${id}, 4]: Move up of the card id`);
 });
 
 // Bug it catches: Next up drew the ready cards with no GitHub issue in the snapshot's record order, so with B pinned by
 // its id it showed A first, though testpick() takes B first.
-test('Rules: Next up shows a ready card pinned by its id before an older one not pinned', () => {
-  const w = boot({ tab: 'rules' });
+test('Queue forecast: Next up shows a ready card pinned by its id before an older one not pinned', () => {
+  const w = boot();
   const d = full(), a = 'c20261101T000000-sample-0', b = 'c20261101T000001-sample-0';
   d.panels.rules.data.cards = [a, b].map((card, i) => ({ card, title: `Card ${i}`, kind: 'Card', priority: null, created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null }));
   d.panels.rules.data.control.order = [b];
@@ -266,10 +171,10 @@ test('Rules: docs/board.md names the two lines at the top of the panel in the or
   assert.equal(dSaves < dLast, saves < last, `the page: ${top}`);
 });
 
-// Bug (#1038): the Rules panel took two of three columns, beside What these rules produce, and a layout kept with it
-// at that width kept it there; its group list and label columns then left a rule's help a word a line.
+// Bug (#1038): the Rules panel took two of three columns, beside a small panel, and a layout kept with it at that
+// width kept it there; its group list and label columns then left a rule's help a word a line.
 // One case a width and layout, so each Board fixture runs in its own case.
-const keptWide = JSON.stringify({ tabs: { rules: { order: ['rules', 'rules-produce'], sizes: { rules: 'wide', 'rules-produce': 'small' }, lengths: {}, collapsed: [], hidden: [] } } });
+const keptWide = JSON.stringify({ tabs: { rules: { order: ['rules', 'rules-presets'], sizes: { rules: 'wide', 'rules-presets': 'small' }, lengths: {}, collapsed: [], hidden: [] } } });
 for (const [width, cols] of [[1440, 3], [900, 2]]) {
   for (const [layout, store] of [['the default layout', {}], ['a kept narrower width', { [STORE]: keptWide }]]) {
     test(`Rules: at ${cols} grid columns the Rules panel spans every column, with ${layout}`, () => {

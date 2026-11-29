@@ -1,24 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dashboard page's Rules tab: the rules, what they produce, and the held issues, each its own panel.
+// The dashboard page's Rules part: the rules (the Rules tab) and what they produce (Queue forecast, on Overview).
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, clone, boot, state, deliver, next, settle, P, CONTROL, MODELS, CLIS, full, act, record, panel,
-  rulesP, rulesAll, rulesText, ruled, produced, figure, nextUp, heldP, groupsOf, groupEl, rowsOf, heldMany, cases, pickProject } from './dashboard-view.helpers.mjs';
+import * as H from './dashboard-view.helpers.mjs';
 
+const { T0, clone, boot, state, deliver, next, settle, P, CONTROL, MODELS, CLIS, full, act, record, panel, cases, pickProject } = H;
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
 const guide = (name) => readFileSync(new URL(`../../../${name.includes('/') ? name : `docs/${name}`}`, import.meta.url), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ');
 const test = cases(import.meta.url);
-// The held list grouped by Area (its default is Opened by): the cases below find each issue in its area's group.
-const byArea = (w) => { const s = act(heldP(w), 'held-by'); s.value = 'area'; s.dispatchEvent(new w.Event('change')); };
+// The Rules panel is on the Rules tab and Queue forecast on Overview: each accessor opens its panel's tab first (a tab
+// switch sends nothing, and the Rules part keeps its state across it).
+const on = (w, t) => { const b = w.document.getElementById(`tab-${t}`); if (b.getAttribute('aria-selected') !== 'true') b.click(); };
+const rulesP = (w) => { on(w, 'rules'); return H.rulesP(w); };
+const ruled = (w) => { on(w, 'rules'); return H.ruled(w); };
+const produced = (w) => { on(w, 'overview'); return H.produced(w); };
+const figure = (w, k) => { on(w, 'overview'); return H.figure(w, k); };
+const nextUp = (w) => { on(w, 'overview'); return H.nextUp(w); };
+const rulesText = (w) => `${ruled(w).textContent}\n${produced(w).textContent}`;
 
 test('Rules: one row a rule on the left, what the snapshot says they produce on the right', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores',
     'build', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible',
-    'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'held', 'order']);
+    'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld']);
   assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'Your issues start in: Queue, the default');
   assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /Your issues start in/);
   for (const r of ruled(w).querySelectorAll('.rules-row')) assert.ok(r.querySelector('.rules-what').textContent, `${r.dataset.rule} says what it does`);
@@ -40,9 +47,10 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
   assert.equal(produced(w).querySelector('[data-figure="after"], [data-figure="minutes"]'), null);
   assert.doesNotMatch(produced(w).textContent, /to empty the queue/);
   assert.deepEqual(Array.from(produced(w).querySelectorAll('.rules-skip'), (x) => [Number(x.dataset.issue), x.lastChild.textContent]), [[23, 'Conveyor never builds area:infra']]);
-  // The overrides of before are gone: no chip a held issue, no Overrides heading; a pin is one line among the rules.
+  // The overrides of before are gone: no chip a held issue, no Overrides heading; the order is set in Held and queued
+  // issues, not among the rules.
   assert.doesNotMatch(rulesText(w), /Overrides|: held/);
-  assert.equal(ruled(w).querySelector('[data-rule="order"]').textContent.includes('#21 Later'), true);
+  assert.equal(ruled(w).querySelector('[data-rule="order"], [data-rule="held"]'), null);
   assert.ok(Number(rulesP(w).dataset.rows) > 0, `the Rules panel counts its rows: ${rulesP(w).dataset.rows}`);
   // A waiting issue pinned first keeps its pin's place in Next up.
   const pinned = full();
@@ -69,23 +77,16 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
   Object.assign(none.panels.rules.data, { queue: [], skipped: [], held: [], waits: [], open: { ...none.panels.rules.data.open, held: [] }, building: 0,
     control: { ...CONTROL, held: [], order: [], rules: { ...CONTROL.rules, never: [] } }, forecast: { ...none.panels.rules.data.forecast, cards: 0, usd: 0 } });
   next(w, none);
+  rulesP(w);
   assert.equal(state(w, 'rules'), 'ready', 'no queue is still rules to set');
   assert.ok(produced(w).textContent.includes('Nothing to build under these rules.'));
   assert.equal(produced(w).querySelector('.rules-skipped'), null);
   assert.equal(ruled(w).querySelector('[data-rule="never"] .rules-list').textContent, 'none');
-  assert.equal(ruled(w).querySelector('[data-rule="order"]'), null, 'no pin: no line for it');
-  assert.ok(heldP(w).textContent.includes('Nothing holds an issue.'));
   const unlisted = full();
   Object.assign(unlisted.panels.rules.data, { held: null, queue: null, skipped: null, waits: null, open: null, issuesError: 'GitHub did not list the open issues on buildhost.' });
   next(w, unlisted);
   assert.equal(produced(w).querySelector('.warn-note').textContent, 'GitHub did not list the open issues on buildhost.');
   assert.equal(produced(w).querySelector('.rules-stats'), null, 'never shown as an empty queue');
-  // The held issues are not known either: never "Nothing holds an issue" or a count of 0 while the control record holds some.
-  assert.doesNotMatch(heldP(w).textContent, /Nothing holds an issue|· 0/);
-  assert.match(heldP(w).querySelector('.warn-note').textContent, /GitHub did not list the open issues on buildhost\. Not known: .*\(1 issue held by you\)/);
-  assert.equal(heldP(w).querySelector('.rules-groups'), null);
-  assert.match(ruled(w).querySelector('[data-rule="held"]').textContent, /Not known/);
-  assert.doesNotMatch(ruled(w).querySelector('[data-rule="held"]').textContent, /0 held issues|No issue is held/);
   assert.ok(act(rulesP(w), 'rule-P0'), 'the rules can still be set');
 });
 
@@ -103,151 +104,6 @@ test('Rules: a new snapshot keeps where "What these rules produce" was scrolled 
   next(w, after);
   assert.notEqual(produced(w), was, 'the snapshot rebuilt the box');
   assert.equal(produced(w).scrollTop, 120);
-});
-
-test('Rules: with 183 held issues the rules list none, and the held section is one line a group, largest first and closed', () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, heldMany());
-  assert.equal(act(heldP(w), 'held-by').value, 'opened', 'Opened by is the default');
-  byArea(w);
-  assert.equal(ruled(w).querySelectorAll('[data-issue], .issue').length, 0, 'no issue among the rules');
-  assert.match(ruled(w).querySelector('[data-rule="held"]').textContent, /View 183 held issues/);
-  assert.equal(ruled(w).querySelector('[data-act="held-link"]').getAttribute('href'), '#rules-held');
-  assert.equal(heldP(w).id, 'rules-held');
-  // Bug (issue 1430): with the Held panel collapsed (its body hidden), the link jumped to a hidden list. It opens the panel.
-  panel(w, 'rules-held').querySelector('.tool.collapse').click();
-  assert.equal(panel(w, 'rules-held').dataset.collapsed, 'true', 'the Held panel is collapsed');
-  ruled(w).querySelector('[data-act="held-link"]').click();
-  assert.deepEqual([panel(w, 'rules-held').dataset.collapsed, panel(w, 'rules-held').querySelector('.panel-body').hidden], ['false', false], 'the link opens it');
-  assert.equal(heldP(w).querySelector('.board-head').textContent, 'Held by you or a label · 183');
-  assert.equal(figure(w, 'held'), '183');
-  assert.deepEqual(groupsOf(w), [['web', 52, '31 ux-change'], ['No area', 41, ''], ['backend', 33, ''], ['infra', 21, '9 dormant'], ['tooling', 19, ''], ['console', 11, ''], ['site', 6, '']]);
-  assert.equal(heldP(w).querySelectorAll('.rules-held-row').length, 0, 'every group starts closed');
-  assert.ok(Array.from(heldP(w).querySelectorAll('.rules-group-toggle')).every((b) => b.getAttribute('aria-expanded') === 'false'));
-  // A group opens to five issues, then "Show 5 more" and "Show all (52)": the page's shared long list.
-  groupEl(w, 'web').querySelector('[data-act="group"]').click();
-  const web = groupEl(w, 'web');
-  assert.equal(web.querySelector('[data-act="group"]').getAttribute('aria-expanded'), 'true');
-  assert.equal(rowsOf(web).length, 5);
-  assert.deepEqual(Array.from(web.querySelectorAll('.show-more button'), (b) => b.textContent), ['Show 5 more', 'Show all (52)']);
-  const row = web.querySelector('.rules-held-row');
-  assert.ok(row.querySelector('.issue') && row.querySelector('.board-title') && row.querySelector('.rules-prio') && row.querySelector('[data-act="queue"]'), 'number, title, priority and Queue');
-  act(web, 'list-more').click();
-  assert.equal(rowsOf(groupEl(w, 'web')).length, 10);
-  act(groupEl(w, 'web'), 'list-all').click();
-  assert.equal(rowsOf(groupEl(w, 'web')).length, 52);
-  assert.equal(groupEl(w, 'web').querySelector('.show-more').hidden, true, 'all shown: no control');
-  assert.ok(Array.from(groupEl(w, 'web').querySelectorAll('.rules-held-row')).some((r) => r.textContent.includes('ux-change')), 'and its holding label');
-  // Group by priority, or by holding label.
-  const by = act(heldP(w), 'held-by');
-  assert.deepEqual(Array.from(by.options, (o) => o.textContent), ['Opened by', 'Area', 'Priority', 'Label']);
-  by.value = 'priority'; by.dispatchEvent(new w.Event('change'));
-  assert.deepEqual(groupsOf(w).map((g) => [g[0], g[1]]), [['P2', 120], ['P1', 63]], 'every third issue of an area is P1');
-  const by2 = act(heldP(w), 'held-by');
-  by2.value = 'label'; by2.dispatchEvent(new w.Event('change'));
-  assert.deepEqual(groupsOf(w).map((g) => [g[0], g[1]]), [['No label: held by you', 143], ['ux-change', 31], ['dormant', 9]]);
-});
-
-// Issue 1674: the umbrella of a split into cards with no GitHub issue is in the control record's held list, so the Rules
-// tab listed it under "No label: held by you", though the split holds it, not the owner. Its hold (split: true) is no hold of yours.
-test('Rules: a split umbrella is not listed as held by you', () => {
-  const w = boot({ tab: 'rules' });
-  const d = heldMany(), x = d.panels.rules.data.open.held.find((h) => h.reasons[0].kind === 'you');
-  x.reasons = [{ kind: 'you', split: true }, { kind: 'card', step: 'closed', card: 'c1' }];
-  deliver(w, d);
-  const by = act(heldP(w), 'held-by');
-  by.value = 'label'; by.dispatchEvent(new w.Event('change'));
-  assert.deepEqual(groupsOf(w).map((g) => [g[0], g[1]]), [['No label: held by you', 142], ['ux-change', 31], ['dormant', 9]], `#${x.issue} is held by its split, not by you`);
-});
-
-test('Rules: the search narrows the groups to their matches, by number or title, and opens them', () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, heldMany());
-  byArea(w);
-  const search = act(heldP(w), 'held-search');
-  search.value = 'console thing 1'; search.dispatchEvent(new w.Event('input'));
-  assert.deepEqual(groupsOf(w).map((g) => [g[0], g[1]]), [['console', 2]], 'console thing 1 and 10');
-  assert.equal(rowsOf(groupEl(w, 'console')).length, 2, 'a group with matches opens');
-  assert.equal(w.document.activeElement === search || act(heldP(w), 'held-search') === search, true, 'the field is the same one: typing goes on');
-  search.value = '#100000'; search.dispatchEvent(new w.Event('input'));
-  assert.deepEqual(groupsOf(w).map((g) => g[0]), ['web']);
-  assert.deepEqual(rowsOf(groupEl(w, 'web')), [100000]);
-  assert.deepEqual(groupsOf(w), [['web', 1, '1 ux-change']], 'the label mark counts only the matches');
-  search.value = '#100031'; search.dispatchEvent(new w.Event('input'));
-  assert.deepEqual(groupsOf(w), [['web', 1, '']], 'a match no label holds shows no label mark');
-  search.value = 'no such thing'; search.dispatchEvent(new w.Event('input'));
-  assert.ok(heldP(w).textContent.includes('No held issue matches the search.'));
-  search.value = ''; search.dispatchEvent(new w.Event('input'));
-  assert.equal(groupsOf(w).length, 7);
-  assert.equal(heldP(w).querySelectorAll('.rules-held-row').length, 0, 'closed again');
-});
-
-test('Rules: Queue releases an issue the record holds; on one a label holds it says so first, then removes the label', async () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, full());
-  byArea(w);
-  assert.deepEqual(groupsOf(w), [['infra', 1, ''], ['web', 1, '1 ux-change']]);
-  groupEl(w, 'infra').querySelector('[data-act="group"]').click();
-  groupEl(w, 'infra').querySelector('[data-issue="76"] [data-act="queue"]').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'release', args: ['76'], repo: 'sample' } }]);
-  // Issue 407: a queue is undone by a hold, from the line that says it was done.
-  act(rulesP(w), 'undo').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'hold', args: ['76'], repo: 'sample' } }]);
-  groupEl(w, 'web').querySelector('[data-act="group"]').click();
-  const q = () => groupEl(w, 'web').querySelector('[data-issue="35"] [data-act="queue"]');
-  q().click();
-  await settle();
-  assert.deepEqual(w.posts, [], 'nothing is sent on the first click');
-  assert.match(heldP(w).closest('.panel').querySelector('.rules-note').textContent, /The label ux-change holds #35\. Click once more to remove it on GitHub for good and queue #35/);
-  assert.equal(q().textContent, 'Click again: remove the label ux-change on GitHub');
-  q().click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'unlabel', args: ['35', 'ux-change'], repo: 'sample' } }], 'the Board\'s "Remove the label and queue it"');
-  assert.match(groupEl(w, 'web').querySelector('[data-issue="35"]').textContent, /Label removed: it goes into the queue in about a minute\./);
-  // Bug (#1436): the guide gave the Queue note for every Queue, but a row queued by removing its label says this one.
-  assert.ok(guide('board.md').includes('Label removed: it goes into the queue in about a minute.'), 'docs/board.md names the note of a row queued by removing its label');
-});
-
-test('Rules: Queue all asks once, naming the count and the labelled ones, and leaves those out unless asked', async () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, heldMany());
-  byArea(w);
-  act(groupEl(w, 'web'), 'queue-all').click();
-  await settle();
-  assert.deepEqual(w.posts, [], 'it asks first');
-  const ask = groupEl(w, 'web').querySelector('.rules-ask');
-  assert.match(ask.textContent, /Queue all 52 issues of web\? A label holds 31 of them \(31 ux-change\): if you do not include them, Conveyor leaves them out\./);
-  assert.equal(act(ask, 'queue-all-yes').textContent, 'Queue 21');
-  act(ask, 'queue-all-no').click();
-  assert.equal(groupEl(w, 'web').querySelector('.rules-ask'), null, 'Cancel sends nothing');
-  act(groupEl(w, 'web'), 'queue-all').click();
-  act(groupEl(w, 'web'), 'queue-all-yes').click();
-  await settle();
-  const sent = w.posts.splice(0);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].body.action, 'release');
-  assert.deepEqual(sent[0].body.args.map(Number).sort((a, b) => a - b), Array.from({ length: 21 }, (_, i) => 100031 + i), 'the 21 the record holds, none a label holds');
-  // Asked to include them: the labels are removed too, one issue at a time.
-  act(groupEl(w, 'web'), 'queue-all').click();
-  const box = act(groupEl(w, 'web'), 'queue-all-labels');
-  box.checked = true; box.dispatchEvent(new w.Event('change'));
-  assert.equal(act(groupEl(w, 'web'), 'queue-all-yes').textContent, 'Queue 52');
-  act(groupEl(w, 'web'), 'queue-all-yes').click();
-  await settle();
-  const all = w.posts.splice(0);
-  assert.deepEqual(all.map((p) => p.body.action), ['release'].concat(Array(31).fill('unlabel')));
-  assert.deepEqual(all.slice(1).map((p) => p.body.args).sort((a, b) => a[0] - b[0]), Array.from({ length: 31 }, (_, i) => [String(100000 + i), 'ux-change']));
-  // A group of more than 50 is released in batches the host takes.
-  const big = heldMany();
-  big.panels.rules.data.open.held.forEach((x) => { x.labels = x.labels.filter((l) => !l.startsWith('area:')); x.reasons = [{ kind: 'you' }]; });
-  big.panels.rules.data.control.held = big.panels.rules.data.open.held.map((x) => x.issue);
-  next(w, big);
-  act(groupEl(w, 'No area'), 'queue-all').click();
-  act(groupEl(w, 'No area'), 'queue-all-yes').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.length), [50, 50, 50, 33]);
 });
 
 test('Rules: turning a Build choice off, or a Never build label, says how many queued issues it would skip before it is made', () => {
@@ -307,7 +163,7 @@ test('Rules: each rule sends its one change through POST control; the host\'s re
   await sends(twice('rule-P2'), { action: 'rules', args: ['P2=off'] });
   // Issue 407: a switch is easily undone, so the line that says it was done has Undo, which sends the opposite; the
   // wait is said as everywhere, "in about a minute".
-  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Done. What the rules produce updates in about a minute. Undo');
+  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Done. Queue forecast updates in about a minute. Undo');
   await sends(() => act(rulesP(w).querySelector('.rules-note'), 'undo').click(), { action: 'rules', args: ['P2=on'] });
   assert.equal(act(rulesP(w), 'rule-P2').getAttribute('aria-pressed'), 'true', 'undone, the switch shows on again');
   assert.equal(act(rulesP(w), 'rule-P2').dataset.guard, undefined, 'a switch is not a spend or final guard');
@@ -338,8 +194,6 @@ test('Rules: each rule sends its one change through POST control; the host\'s re
   const effort = act(rulesP(w), 'reviewer-model');
   effort.value = 'gpt-6-astra'; effort.dispatchEvent(new w.Event('change'));
   await sends(() => act(rulesP(w), 'reviewer-save').click(), { action: 'reviewer', args: ['codex', 'gpt-6-astra'] });
-  // Unpin takes the one issue out of the order on the host: a pin set elsewhere since this record was read stays.
-  await sends(() => act(rulesP(w), 'unpin').click(), { action: 'unpin', args: ['21'] });
   // The host's answer is the record: the left shows it at once; the right is the snapshot's until the next one.
   w.reply = record({ rules: { ...CONTROL.rules, P1: false }, order: [21] });
   await sends(() => act(rulesP(w), 'rule-P1').click(), { action: 'rules', args: ['P1=off'] });
@@ -361,9 +215,9 @@ test('Rules: each rule sends its one change through POST control; the host\'s re
   act(rulesP(w), 'rule-P0').click();
   await settle();
   assert.equal(w.posts.splice(0).length, 1);
-  for (const b of rulesAll(w).flatMap((p) => Array.from(p.querySelectorAll('.rules button, .rules input, .rules select')))) {
-    assert.equal(b.disabled, !['held-search', 'held-by', 'rules-find', 'rules-set-models', 'rules-set-capacity', 'rules-set-picking', 'rules-set-landing',
-      'rules-set-standing', 'rules-set-order'].includes(b.dataset.act),`${b.dataset.act} is ${b.disabled ? 'off' : 'on'} while the change is out`);
+  for (const b of H.rulesAll(w).filter(Boolean).flatMap((p) => Array.from(p.querySelectorAll('.rules button, .rules input, .rules select')))) {
+    assert.equal(b.disabled, !['rules-find', 'rules-set-models', 'rules-set-capacity', 'rules-set-picking', 'rules-set-landing',
+      'rules-set-standing'].includes(b.dataset.act),`${b.dataset.act} is ${b.disabled ? 'off' : 'on'} while the change is out`);
   }
   answer(JSON.stringify(CONTROL));
   await settle();
@@ -513,25 +367,6 @@ test('Rules: a control keeps the keyboard focus through the change it sends', as
   await settle();
   assert.equal(w.document.activeElement, act(rulesP(w), 'rule-P2'), 'the toggle has the focus again once the host answers');
   assert.equal(act(rulesP(w), 'rule-P2').getAttribute('aria-pressed'), 'false');
-  // A control on an issue gets it back on the same issue's row.
-  const twice = full();
-  twice.panels.rules.data.control.order = [21, 22];
-  twice.panels.rules.data.control.rules.P2 = false;  // it read the change the host took
-  next(w, twice);
-  act(rulesP(w), 'rules-set-order').click();  // the group that holds the pins
-  // Issue 1430: Unpin sits in the pin's closed menu; jsdom clicks it there all the same, so a redraw that shut the menu
-  // went unseen. The menu is opened as the owner opens it, and must stay open.
-  const menu22 = () => rulesP(w).querySelector('.rules-item[data-issue="22"] .rules-menu');
-  menu22().querySelector('summary').click();
-  await settle();
-  assert.equal(menu22().open, true, 'the menu of #22 is open');
-  const unpin22 = rulesP(w).querySelector('.rules-item[data-issue="22"] [data-act="unpin"]');
-  unpin22.focus();
-  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the record is locked') };
-  unpin22.click();
-  await settle();
-  assert.equal(menu22().open, true, 'a refused unpin leaves the menu of #22 open');
-  assert.equal(w.document.activeElement, rulesP(w).querySelector('.rules-item[data-issue="22"] [data-act="unpin"]'), 'a refused unpin leaves the focus on its own row');
 });
 
 // The owner pressed Judge On; the record held it, but the page went back to Off: a snapshot begun before the host

@@ -30,6 +30,8 @@ const chip = (w) => card(w).querySelector('[data-figure="status"]').textContent;
 const stepOf = (w, name) => card(w).querySelector(`[data-step="${name}"]`);
 // Shown: neither the element nor a parent of it is hidden or drawn with display: none.
 const shown = (w, el) => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
+// Release starts closed to its heading on Overview: opened, its body shows.
+const openRel = (w) => panel(w, 'release').querySelector('.tool.collapse').click();
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bugs this guards: the panel shows a project that does not release with Conveyor; the
@@ -37,6 +39,7 @@ const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.p
 test('D1: one card, for the project that releases with Conveyor: No release yet, notes done, Suite not run, 1.0.0, Run suite on a second press', async () => {
   const w = boot();
   deliver(w, data(null));
+  openRel(w);
   assert.deepEqual(Array.from(rel(w).querySelectorAll('[data-project]'), (x) => x.dataset.project), ['plugin'], 'the shop, with no docs/releases/, is left out');
   assert.equal(card(w).querySelector('[data-figure="tag"]').textContent, 'No release yet');
   assert.equal(card(w).querySelector('[data-figure="count"]').textContent, '26 changes since');
@@ -197,6 +200,7 @@ test('D2: a run under way shows a progress bar of files done of all, the failed 
   const w = boot();
   deliver(w, data({ ...RUN, ended: null, state: 'running', done: 120, of: 1400, failed: 2, cases: ['code.test: breaks', 'code.test: flips'],
     files: { done: 12, of: 140, failed: ['code.test'] } }));
+  openRel(w);
   const bar = stepOf(w, 'full-suite').querySelector('progress');
   assert.deepEqual([bar.value, bar.max], [12, 140]);
   assert.match(stepOf(w, 'full-suite').querySelector('[data-figure="progress"]').textContent, /12 of 140 files done · 1 failed/);

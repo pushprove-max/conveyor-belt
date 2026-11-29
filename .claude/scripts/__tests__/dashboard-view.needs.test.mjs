@@ -7,7 +7,7 @@
 // own, which saves evaluating the other tabs' scripts and making their panel frames: the Board draws only the tab in
 // view either way.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, settle, full, trackOf, counts, board, loopP, bcard, act, note, record, rulesP, clone, cases, pickProject, P, LIST, TAB } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, next, settle, full, trackOf, counts, board, loopP, bcard, act, note, record, rulesP, clone, cases, pickProject, P, LIST, TAB, family } from './dashboard-view.helpers.mjs';
 const test = cases(import.meta.url);
 
 const blockedRow = (w, card = 'c2-13') => panel(w, 'needs').querySelector(`li[data-key="blocked:${card}"]`);
@@ -553,7 +553,7 @@ test('the Board and Rules: Undo pressed after another project is picked goes to 
 
 // Bug: a project's Pause said "The page shows it at the next reading" and could not be taken back from the line.
 test('the machine: a project paused here says "in about a minute", and Undo resumes it', async () => {
-  const w = boot({ tab: 'control', list: ['machine'] });
+  const w = boot({ tab: 'rules', list: ['machine'] });
   deliver(w, full());
   const sec = () => panel(w, 'machine').querySelector('.project[data-project="sample"]');
   act(sec(), 'pause').click();
@@ -575,18 +575,15 @@ const queueWords = (tab) => async () => {
     const d = full();
     d.panels.needs.data.cards.pipeline = [{ repo: 'sample', issue: 41, title: 'a slow gate', cost: 'not assessed', parent: 30, since: d.panels.needs.data.cards.waiting[0].since, url: null }];
     d.panels.rules.data.control = { ...d.panels.rules.data.control, depGuard: false };
-    const w = boot({ tab, list: LIST.filter((id) => TAB(id) === tab) });
+    const w = boot({ tab, list: LIST.filter((id) => family(id).some((x) => TAB(x) === tab)) });
     deliver(w, d);
-    if (tab === 'rules') { const open = act(panel(w, 'rules-produce'), 'waits-open'); if (open && !open.disabled) open.click(); await settle(); }
+    if (tab === 'overview') { const open = act(panel(w, 'rules-produce'), 'waits-open'); if (open && !open.disabled) open.click(); await settle(); }
     // The Release panel's "Release <version>" button makes a project release, and the Merge PR rule's "Release" choice
     // means the release merges the pull request, and the lanes editor's "Release fixes" kind names a kind of card a
     // lane may run: none of them is a card joining the queue.
     const words = Array.from(w.document.querySelectorAll('#grid button')).filter((b) => !b.closest('#panel-release, [data-rule="pr-merge"], .lanes')).map((b) => b.textContent);
     for (const old of ['Release', 'Build this', 'Queue again', 'Build anyway']) assert.ok(!words.some((x) => x === old || x.startsWith(`${old} `)), `${tab}: no "${old}" button: ${words.join(' | ')}`);
-    if (tab === 'overview') assert.ok(words.includes('Queue') && words.includes('File as issue'), `${tab}: ${words.join(' | ')}`);
-    if (tab === 'control') assert.ok(words.includes('Queue'), `${tab}: ${words.join(' | ')}`);
-    if (tab === 'rules') assert.ok(words.includes('Queue all') && words.includes('Queue anyway'), `${tab}: ${words.join(' | ')}`);
+    if (tab === 'overview') assert.ok(words.includes('Queue') && words.includes('File as issue') && words.includes('Queue anyway'), `${tab}: ${words.join(' | ')}`);
 };
 test('every tab (overview): one word, Queue, for an issue joining the queue, and File as issue in Declined', queueWords('overview'));
-test('every tab (control): one word, Queue, for an issue joining the queue', queueWords('control'));
 test('every tab (rules): one word, Queue, for an issue joining the queue', queueWords('rules'));

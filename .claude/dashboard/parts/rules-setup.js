@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, held, rules, CAP0, onbMake,
+  let BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
     lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
 
   // ---- the setup of a repository not yet onboarded ----
@@ -20,7 +20,7 @@
   ];
   const OTHER_STEP = 'Other rules';
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
-  // and the rows not asked: held and order (the queue's live state), by their key, and cores. The pack's own setup
+  // and the row not asked: cores. The pack's own setup
   // answers stay with /conveyor-belt:setup.
   const NOT_ASKED = {
     mode: 'the loop\'s state: run, pause or stop',
@@ -68,7 +68,7 @@
   function onbAsked(c) {
     let drawn;
     S.probe = true;
-    try { drawn = Array.from(rules(held()).querySelectorAll('.rules-row')); } finally { S.probe = false; }
+    try { drawn = Array.from(rules().querySelectorAll('.rules-row')); } finally { S.probe = false; }
     const asked = drawn.filter((row) => {
       const k = row.dataset.rule, ks = (row.dataset.keys || '').split(' ').filter(Boolean), ctls = Array.from(row.querySelectorAll('button, select, input'));
       return !own(NOT_ASKED, k) && k !== 'judge-always' && onbHas(k, c)
@@ -415,9 +415,9 @@
     S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
     try {
       S.ctl = drawn; S.d = shown;
-      rows = new Map(Array.from(rules(held()).querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
+      rows = new Map(Array.from(rules().querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
       S.ctl = cap ? cap[2] : lanes ? lanes[2] : keep; S.d = keepD;
-      if (keys.includes('lanes')) real = rules(held()).querySelector('.rules-row[data-rule="lanes"]');
+      if (keys.includes('lanes')) real = rules().querySelector('.rules-row[data-rule="lanes"]');
     } finally { S.ctl = keep; S.d = keepD; S.probe = false; }
     if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }
     const label = (k) => rows.get(k).querySelector('.board-label').textContent, from = onbFrom();
@@ -484,7 +484,8 @@
       OB.box.hidden = true;
     }
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
-    OB.line.hidden = !todo.length;
+    // The line is on the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
+    OB.line.hidden = !todo.length || window.DASH_APP.tab !== 'rules';
     if (!todo.length) { if (OB.open) onbClose(false); return; }
     const setUp = onbSetUp(c), open = OB.line.querySelector('button');
     OB.line.querySelector('span').textContent = setUp
@@ -499,7 +500,7 @@
     onbFocusStep();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
-    ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, held, rules, CAP0, onbMake,
+    ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
     return { onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };

@@ -138,7 +138,7 @@ test('Needs you: the models with no price show as one line that counts them and 
   await settle();
   assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
   assert.equal(w.document.activeElement, panel(w, 'rules-prices'), 'on Model prices');
-  assert.match(panel(w, 'rules').querySelector('.panel-title').textContent, /widgetshop/, 'of the row\'s project');
+  assert.equal(w.document.querySelector('#machine-head [data-act="project"]').value, 'widgetshop', 'of the row\'s project, as Show names it');
   assert.equal(new URL(w.location.href).searchParams.get('repo'), 'widgetshop');
 });
 
@@ -331,7 +331,11 @@ test("a review step says what the judge made of it, in flight and landed, and on
   assert.equal(titles().length, 1, 'the panel shows the line not filed; the filed one (of c5-7) is in the rest');
   const open = row.querySelector('.reviews button[data-act="declined-of"]');
   assert.equal(open.textContent, '2 declined');
+  // Declined findings starts closed on Overview: the jump opens it, or the lines it picked stay out of sight.
+  assert.equal(panel(w, 'declined').dataset.collapsed, 'true', 'Declined findings starts closed');
   open.click();
+  assert.equal(panel(w, 'declined').dataset.collapsed, 'false', 'the declined count opens Declined findings');
+  assert.equal(panel(w, 'declined').querySelector('.panel-body').hidden, false, 'its lines are in view');
   assert.deepEqual(titles(), ['[P1] b.txt:2 no mark here'], "the card's own lines, no other card's");
   assert.match(panel(w, 'declined').textContent, /Showing the line of #63 only/);
   assert.equal(new URL(w.location.href).searchParams.get('declined'), 'c3-63', 'the address keeps it through a reload');

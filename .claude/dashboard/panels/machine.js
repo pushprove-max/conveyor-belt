@@ -118,7 +118,7 @@
       b.addEventListener('click', () => { ctx.pickRepo(p.repo); ctx.setTab(tab, true); });
       return b;
     };
-    acts.append(open('Open its Board', 'open-board', 'control'), open('Open its rules', 'open-rules', 'rules'), note);
+    acts.append(open('Open its Board', 'open-board', 'overview'), open('Open its rules', 'open-rules', 'rules'), note);
     li.append(acts);
     return li;
   }
@@ -172,7 +172,9 @@
     id: 'machine',
     title: 'Projects and Foremen',
     size: 'full',
-    tab: 'control',
+    tab: 'rules',
+    order: 2,  // after the Rules panel
+    closed: true,
     rows: 'all',
     rowSelector: '.projects > li, .foremen > li',
     projects: true,

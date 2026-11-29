@@ -117,24 +117,27 @@ test('D1: a panel head\'s width control sets its width and the saved layout; Cus
 // so a figure could not be told apart from another. Show in the machine head is the one select; the Board and the
 // Rules show the project it picks and name it in their heading. With Show at every project they show a choice of
 // project (buttons that set Show, issue 1342), not a select and not the last project.
-test('one project select: the Board and the Rules have no select of their own, follow Show, and name the project they show', () => {
+// Redesign B: a heading is the panel's short name; the machine head's Show names the project, not the heading.
+test('one project select: the Board and the Rules have no select of their own, follow Show, and keep their headings', () => {
   const d = full();
   const two = ['sample', 'widgetshop'];
   d.panels.machine.data.repos = two;
   Object.assign(d.panels.board.data, { repos: two, others: { widgetshop: { ...d.panels.board.data, repo: 'widgetshop' } } });
   Object.assign(d.panels.rules.data, { repos: two, others: { widgetshop: { ...d.panels.rules.data, repo: 'widgetshop' } } });
-  const w = boot({ tab: 'control' });
+  const w = boot();
   deliver(w, d);
   const show = w.document.querySelector('#machine-head [data-act="project"]');
   assert.equal(show.value, '', 'Show says every project');
   assert.equal(w.document.querySelectorAll('#grid select[data-act="repo"]').length, 0, 'no select of its own in a panel');
   pickProject(w, 'sample');
-  assert.equal(heading(panel(w, 'board')), 'Board: sample', 'the Board names the one project it shows');
+  assert.equal(heading(panel(w, 'board')), 'Held and queued issues', 'the heading does not name the project');
+  assert.equal(show.value, 'sample', 'Show names the one project shown');
   pickProject(w, 'widgetshop');
-  assert.equal(heading(panel(w, 'board')), 'Board: widgetshop');
+  assert.equal(heading(panel(w, 'board')), 'Held and queued issues');
   w.document.getElementById('tab-rules').click();
   assert.equal(act(panel(w, 'rules'), 'repo'), null);
-  assert.equal(heading(panel(w, 'rules')), 'Rules: widgetshop');
+  assert.equal(heading(panel(w, 'rules')), 'Rules');
+  assert.equal(w.document.querySelector('#machine-head [data-act="project"]').value, 'widgetshop');
 });
 
 // UX25: the login page said nothing of which machine's Board it was, which matters with more than one.
@@ -168,7 +171,7 @@ test('the account page has the Board\'s head: the name, the tiles, the status ma
   Object.defineProperty(w.document, 'hidden', { get: () => false });  // jsdom's page is hidden: this one is in view
   w.eval(read('app.js')); w.eval(read('head.js')); bootFiles(w);
   assert.deepEqual(Array.from(w.document.querySelectorAll('#tabs a.tab'), (a) => [a.textContent, a.getAttribute('href')]),
-    [['Overview', 'index.html?tab=overview'], ['3D View', 'index.html?tab=belt3d'], ['Control', 'index.html?tab=control'], ['Rules', 'index.html?tab=rules'], ['Tests', 'index.html?tab=tests'], ['Benchmarks', 'index.html?tab=bench'], ['Self-heals', 'index.html?tab=selfheals']]);
+    [['Overview', 'index.html?tab=overview'], ['3D View', 'index.html?tab=belt3d'], ['Rules', 'index.html?tab=rules'], ['Tests', 'index.html?tab=tests'], ['Self-heals', 'index.html?tab=selfheals'], ['Benchmarks', 'index.html?tab=bench']]);
   assert.equal(w.document.querySelectorAll('#stats > .stat').length, 7, 'the seven tiles');
   assert.equal(w.document.querySelector('#stats .stat[data-stat="needs"]').getAttribute('href'), 'index.html?tab=overview#panel-needs', 'a tile opens its panel on the Board');
   assert.equal(w.document.getElementById('status').textContent, 'Loading', 'the status mark');

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules tab's moves and controls: the issues an action moved, a change in words and as the record would hold it,
-// the controls a rule's row is drawn with, what a change would skip, and the held issues. Part of panels/rules.js,
+// the controls a rule's row is drawn with, what a change would skip, and the held issues counted. Part of panels/rules.js,
 // which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let AREA, RELEASE_MAX, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
-    areaName, PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw;
+  let AREA, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
+    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw;
 
-  // ---- the issues an action here moved (Queue, Queue all, Hold, a label removed, and their Undo) ----
+  // ---- the issues an action here moved (Queue, Hold, a label removed, and their Undo) ----
   // By project and issue: {repo, issue, action ('release', 'hold' or 'unlabel'), labels (those unlabel removes), out (sent,
   // not answered yet), at (when the host answered, as post gives it; null: no time), error (why it did not move, in words)}.
   // A moved row shows as moved until a snapshot begun at or after the answer (with no time, the next one) shows the move;
@@ -306,8 +306,7 @@
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
-    releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'), held: ['held'],
-    order: ['order'],
+    releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
   };
   // One rule: its name and what it does, then its control.
   function row(key, name, what, ...kids) {
@@ -368,79 +367,11 @@
     // Within a group: the higher priority first, then the newer issue.
     return out.sort((a, b) => (prio(a) < prio(b) ? -1 : prio(a) > prio(b) ? 1 : (num(b.issue) || 0) - (num(a.issue) || 0)));
   }
-  // GitHub did not list the open issues: what is held is not known (the control record holds only numbers), and is
-  // never shown as nothing held.
-  const unlisted = () => !Array.isArray(S.d.held) && !(S.d.open && Array.isArray(S.d.open.held));
-  function heldUnknown() {
-    const c = ctl(), n = c ? list(c.held).length : 0;
-    return `Not known: GitHub did not list the open issues${n ? ` (${plural(n, 'issue', 'issues')} held by you)` : ''}.`;
-  }
-  // Opened by (the default): who opened the issue (the snapshot's by.role), in the order outside, collaborators, you;
-  // an issue the snapshot does not say it of last.
-  const OPENED = [['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
-  const roleOf = (x) => (x.by && OPENED.some(([k]) => k === x.by.role) ? x.by.role : '');
-  function groupOf(x) {
-    if (S.by === 'opened') return roleOf(x);
-    if (S.by === 'priority') return prio(x);
-    if (S.by === 'label') return x.holds.slice().sort()[0] || '';
-    return list(x.labels).filter(isArea).sort()[0] || '';
-  }
-  function groupName(key) {
-    if (S.by === 'opened') return key ? OPENED.find(([k]) => k === key)[1] : 'Opened by: not known';
-    if (S.by === 'priority') return key;
-    if (S.by === 'label') return key || 'No label: held by you';
-    return key ? areaName(key) : 'No area';
-  }
-  const openedAt = (k) => (k ? OPENED.findIndex(([r]) => r === k) : OPENED.length);
-  function groups(all) {
-    const m = new Map();
-    all.forEach((x) => { const k = groupOf(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); });
-    return Array.from(m, ([key, items]) => ({ key, name: groupName(key), items }))
-      .sort((a, b) => (S.by === 'opened' ? openedAt(a.key) - openedAt(b.key)
-        : b.items.length - a.items.length || (a.key === '' ? 1 : b.key === '' ? -1 : a.name.localeCompare(b.name))));
-  }
-  // How many in a list a label holds, label by label: "31 ux-change · 2 backlog".
-  function labelMark(items) {
-    const m = new Map();
-    items.forEach((x) => x.holds.forEach((l) => m.set(l, (m.get(l) || 0) + 1)));
-    return Array.from(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([l, k]) => `${k} ${l}`).join(' · ');
-  }
-  // By number, title or who opened it (`@login`, or a part of the login).
-  function matches(x) {
-    const q = S.search.trim().toLowerCase().replace(/^#/, '');
-    const login = x.by && typeof x.by.login === 'string' && x.by.login ? `@${x.by.login.toLowerCase()}` : '';
-    return !q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q) || (login !== '' && login.includes(q));
-  }
-
   // A two-click control: n is the issue of a Queue that removes a label, or `rule-<key>` for a Build choice.
   function arm(n) {
     S.armed = n; draw();
     if (S.unarm) window.clearTimeout(S.unarm);
     S.unarm = window.setTimeout(() => { if (S.armed === n) { S.armed = null; draw(); } }, ARM_MS);
-  }
-  // Queue one issue: release one the record holds; remove the labels of one a label holds, once the owner has read so.
-  function queueOne(x) {
-    const t = `#${x.issue}`;
-    if (x.how === 'release') { send('release', [String(x.issue)], null, ['hold', [String(x.issue)]]); return; }
-    if (x.how !== 'unlabel') return;
-    if (S.armed !== x.issue) {
-      arm(x.issue);
-      say(`${x.holds.length === 1 ? 'The label' : 'The labels'} ${x.holds.join(', ')} ${x.holds.length === 1 ? 'holds' : 'hold'} ${t}. Click once more to remove ${x.holds.length === 1 ? 'it' : 'them'} on GitHub for good and queue ${t}.`);
-      return;
-    }
-    S.armed = null;
-    send('unlabel', [String(x.issue)].concat(x.holds));
-  }
-  // Queue a whole group: the ones the record holds, in batches; with the labelled ones, their labels removed one by one.
-  function queueAll(g, withLabels) {
-    const free = g.items.filter((x) => x.how === 'release').map((x) => String(x.issue));
-    const labelled = withLabels ? g.items.filter((x) => x.how === 'unlabel' && !pendingMove(x.issue)) : [];
-    const steps = [];
-    for (let i = 0; i < free.length; i += RELEASE_MAX) steps.push(['release', free.slice(i, i + RELEASE_MAX)]);
-    labelled.forEach((x) => steps.push(['unlabel', [String(x.issue)].concat(x.holds)]));
-    S.asking = null; S.withLabels = false;
-    if (!steps.length) { draw(); say('You cannot queue anything in this group from here.'); return; }
-    run(steps, `queued ${plural(free.length + labelled.length, 'issue', 'issues')} of ${g.name}`);
   }
   // Where new issues start, by who opened them (openedby, lib/paths.sh). Your issues start in: Queue or Held (start;
   // a follow-up is queued, unless the filing mark holds it: lib/control.sh adopted()). Collaborators' issues start in:
@@ -518,10 +449,10 @@
     });
   }
   window.DASH_APP.part('rules-moves', function (shared) {
-    ({ AREA, RELEASE_MAX, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
-      areaName, PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
+    ({ AREA, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
+      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, unlisted, heldUnknown, groups, labelMark, matches, arm, queueOne, queueAll, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits };
+      held, arm, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits };
   });
 })();

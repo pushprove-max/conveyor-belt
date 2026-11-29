@@ -382,11 +382,6 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .reason { margin-top: var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .seen { margin-top: var(--sp-1); font: inherit; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hint, .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
-/* The Queue's folded groups (Waiting on another card, Built, waiting for your PROD deploy): the heading is the summary's line. */
-.queue-group { margin-top: var(--sp-2); }
-.queue-group > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); }
-.queue-group-head { display: inline; font: inherit; font-weight: 600; }
-.queue-group > .rows { margin-top: var(--sp-1); }
 .warn-note { margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; }
 /* A text the Board rewrites in place (each second, or as a figure counts to its new value) never wraps, and its digits
@@ -534,7 +529,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .declined-line { display: block; }
 .declined-claim .declined-line, .declined-more .declined-line { display: inline; }
 /* A queued card's title on the Rules tab is drawn as a finding (code spans), its sentences on one line. */
-.rules-side [data-card] .declined-line, .rules-held [data-card] .declined-line { display: inline; }
+.rules-side [data-card] .declined-line { display: inline; }
 .declined-proof { margin-top: var(--sp-1); }
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
@@ -859,13 +854,6 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 @media (max-width: 720px) {
   .lanes-grid { grid-template-columns: 1fr; }
 }
-/* The pins keep to the panel's width: a long title ends in an ellipsis on its one line, with its menu beside it.
-   min-width 0 and the minmax column stop the title's own width from setting the list's; .rules-pins > raises the
-   nowrap over .rules-item's wrap, which comes later in this file. */
-.rules-pins { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.rules-pins > .rules-pin-row { flex-wrap: nowrap; min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--surface-2); border-radius: var(--radius-sm); }
-.rules-pin-row .rules-pin { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-.rules-grip { cursor: grab; color: var(--muted); }
 .rules-menu { position: relative; }
 .rules-menu > summary { list-style: none; cursor: pointer; }
 .rules-menu > summary::-webkit-details-marker { display: none; }
@@ -956,7 +944,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .rules-flow { display: grid; gap: var(--sp-1); margin: var(--sp-1) 0 var(--sp-3); list-style: none; }
 .rules-next { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--surface-2); }
 .rules-next:first-child { border-top: 0; }
-.rules-next .board-title, .rules-held-row .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-next .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-marks { display: flex; flex: none; gap: var(--sp-1); }
 .rules-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); margin: var(--sp-3) 0; }
 /* By the produce panel's own width, not the window's: in a small panel (a third of a 1280px window) the four tiles go
@@ -1283,8 +1271,8 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
 .show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
 /* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
-.rules-held-row, .rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
-.rules-held-row:first-child, .rules-issue:first-child { border-top: 0; }
+.rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
+.rules-issue:first-child { border-top: 0; }
 /* Show the change: the text at your yes beside the text now, one under the other on a narrow screen. */
 .rules-change { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); min-width: 0; }
 .rules-change-side { min-width: 0; }
@@ -1674,12 +1662,12 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .rules-model { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 100%; }
   .rules-model > .field { width: 100%; }
   /* An issue's row on the Rules tab wraps: its chips, age and buttons go under its title, not past the panel. */
-  .rules-next, .rules-held-row, .rules-issue { flex-wrap: wrap; }
-  .rules-next .board-title, .rules-held-row .board-title, .rules-issue .board-title { flex-basis: 100%; }
+  .rules-next, .rules-issue { flex-wrap: wrap; }
+  .rules-next .board-title, .rules-issue .board-title { flex-basis: 100%; }
   .rules-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rules-held-list, .rules-group .show-more { margin-left: var(--sp-2); }
   /* An issue's row wraps its chips and labels under its title rather than run past the panel. */
-  .rules-next, .rules-held-row, .rules-issue { flex-wrap: wrap; }
+  .rules-next, .rules-issue { flex-wrap: wrap; }
 }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50

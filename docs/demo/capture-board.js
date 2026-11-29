@@ -293,7 +293,7 @@ async function main() {
       await sleep(1800);
     });
     // 7. The controls: the cards-at-once setting changed, here to 6 (three clicks up), and the builder model
-    // switched (both are on the Rules tab in this Board), then on the Control tab an issue held, then released (the
+    // switched (both are on the Rules tab in this Board), then on the Overview tab an issue held, then released (the
     // arrow keys on its card).
     await beat(browser, base, 'beat7', { t0: 3, speed: 0.3, tab: 'rules', length: 9.5 }, async (page) => {
       await sleep(300);
@@ -301,7 +301,7 @@ async function main() {
       await pick(page, '[data-act="builder-model"]', 'claude-opus-5-5');
       await click(page, '[data-act="builder-save"]');
       await sleep(300);
-      await click(page, '#tab-control');
+      await click(page, '#tab-overview');
       await sleep(500);
       await key(page, '.bcard[data-issue="45"]', 'ArrowLeft');
       await sleep(900);

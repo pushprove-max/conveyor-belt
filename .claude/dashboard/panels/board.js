@@ -48,13 +48,13 @@
 // (only when a pack names checks.progress: each record's {repo, error}, or its run with repo, counts, done, all and leftSec;
 // with repo null too, when the Board shows those runs under "No loop to steer"), areaPrefix, repos (every project on
 // the host) and others ({repo: the same part} of every other project)}. With more than one project the machine head's
-// Show picks the one shown (?project=, with ?repo=; with Show at every project the Board asks for a project), and the
-// heading names it ("Board: sample"); every change names it. One row filters every column by number or title,
+// Show picks the one shown (?project=, with ?repo=; with Show at every project the Board asks for a project), and
+// names it; every change names it. One row filters every column by number or title,
 // priority, area and label and sorts it by priority, number or time in the column, the choices but the text kept in the
 // address too; a column the filter empties says so, with Clear. Landed today shows its newest five, then "Show all (N)".
-// Its one part is drawn as three panels of the Control tab (PANELS): Loop (the control bar), Push landed and full test
-// suite (pushTest and the check runs), and Board (the row that filters, the split, its line and the columns). Each
-// panel has its own line, saying what an action in it did (say).
+// Its one part is drawn as three panels of the Overview tab (PANELS), each at its place there (order): Pause and stop
+// (the control bar), Push and tests (pushTest and the check runs), and Held and queued issues (the row that filters,
+// the split, its line and the columns). Each panel has its own line, saying what an action in it did (say).
 (function () {
   'use strict';
   const MOTION_MS = 260;
@@ -135,14 +135,25 @@
   }
   // A pinned card id (`control order`) names a card with no GitHub issue, so it is in no lane: the Queue shows it as its
   // id, as text, after the pinned issues and before the issues not pinned, as pick() takes them. It is not dragged:
-  // Rules' Pinned issues moves and unpins it. rows: the cards drawn for xs (or the empty note, which a pin replaces).
+  // Move up and Move down swap it with the card id above or below it in the record's order (the issues keep their
+  // places), and Unpin takes this one id out of the order on the host, under its lock; Undo of each sends the order as
+  // it was. rows: the cards drawn for xs (or the empty note, which a pin replaces).
   function withPins(xs, rows) {
     const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string');
     if (!ids.length) return rows;
-    const pins = ids.map((id) => {
-      const li = h('li', 'board-pin');
+    const back = (r) => send('order', order.map(String), null, r);
+    const move = (k, by) => {
+      const o = order.slice(), i = o.indexOf(ids[k]), j = o.indexOf(ids[k + by]);
+      [o[i], o[j]] = [o[j], o[i]];
+      send('order', o.map(String), null, null, back);
+    };
+    const pins = ids.map((id, k) => {
+      const li = h('li', 'board-pin'), acts = h('div', 'board-moves');
       li.dataset.card = id;
-      li.append(h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'));
+      acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(k, -1)) : null,
+        k < ids.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(k, 1)) : null,
+        button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back))].filter(Boolean));
+      li.append(h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), acts);
       return li;
     });
     if (!xs.length) return pins;
@@ -444,8 +455,8 @@
     return tile;
   }
   // Held, grouped by reason: a count a group, open and closed by the owner (a long one starts closed). got: the held
-  // cards the filter keeps; all: every held card.
-  function drawHeld(col, got, all) {
+  // cards the filter keeps; all: every held card; cards: the held cards with no GitHub issue (heldCardsOf).
+  function drawHeld(col, got, all, cards) {
     const h = S.ctx.h, box = col.querySelector('.board-groups');
     // The filter searches every held card; the matches, group by group, are then shown PAGE at a time.
     const order = (a, b) => groupRank(groupOf(a)) - groupRank(groupOf(b)) || groupOf(a).localeCompare(groupOf(b));
@@ -468,8 +479,10 @@
         det.addEventListener('toggle', () => { S.groups.set(k, det.open); relength(); });
         return det;
       }));
-      if (!all.length) box.replaceChildren(h('p', 'board-empty', EMPTY.held));
-      else if (!shown.length) box.replaceChildren(unmatched('p', UNMATCHED.held));
+      if (!all.length && !cards.all.length) box.replaceChildren(h('p', 'board-empty', EMPTY.held));
+      else if (!shown.length && !cards.shown.length) box.replaceChildren(unmatched('p', UNMATCHED.held));
+      const group = heldCards(cards);
+      if (group) box.append(group);
       lock(box);
     };
     return cx(PART).more('held', shown, paint, PAGE);
@@ -546,9 +559,9 @@
   // its column, glides from where it was to where it is now (transform only), and keeps the keyboard focus; a card new
   // to the board comes in with `enter`.
   // While a change is out the cards' controls are off, on a page drawn by "Show more" too.
-  const lock = (root) => { if (S.busy) root.querySelectorAll('.bcard button').forEach((b) => { b.disabled = true; }); };
-  // The tab's panels, in their default order, each drawn from the one Board part: [id, title].
-  const PANELS = [[LOOP, 'Loop'], [PUSH, 'Push landed and full test suite'], [PART, 'Board']];
+  const lock = (root) => { if (S.busy) root.querySelectorAll('.bcard button, .board-pin button').forEach((b) => { b.disabled = true; }); };
+  // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
+  const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at). A draw from
   // render (rendered) does not work the lengths out: the page runs arrange() after it draws a part, which cuts every
   // panel once; relength() here would measure each panel's rows a second time.
@@ -627,8 +640,9 @@
       // A column shows its first PAGE cards (Landed today its first LANDED), then "Show PAGE more" and "Show all (N)";
       // its count is every card, "N of M" when the filter hides some.
       let more = null;
+      const cards = k === 'held' ? heldCardsOf() : { all: [], shown: [] };
       if (k === 'held') {
-        if (got === null) col.querySelector('.board-groups').replaceChildren(); else more = drawHeld(col, got, raw.held);
+        if (got === null) col.querySelector('.board-groups').replaceChildren(...[heldCards(cards)].filter(Boolean)); else more = drawHeld(col, got, raw.held, cards);
       } else {
         const list = col.querySelector('.board-cards');
         // Landed today pages by landing: the cards of one batch are one entry, so a page never cuts a batch short.
@@ -639,7 +653,11 @@
       const old = col.querySelector('.show-more');
       if (old) old.remove();
       if (more) col.append(more);
-      const n = (got || []).length, of = (raw[k] || []).length;
+      const wasBuilt = col.querySelector(':scope > .board-built'), isBuilt = k === 'queue' ? built() : null;
+      if (wasBuilt) wasBuilt.remove();
+      if (isBuilt) col.append(isBuilt);
+      // Held counts its held cards with no GitHub issue too.
+      const n = (got || []).length + cards.shown.length, of = (raw[k] || []).length + cards.all.length;
       // Landed today holds the day's newest cards (the snapshot's cut): the older ones are in Overview's Landed today,
       // which reads them from the history, and the column says how many and links there.
       const older = col.querySelector('.board-older');
@@ -691,8 +709,6 @@
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
     const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     const view = ctx.project(d);
-    // The Board shows one project: with more than one on the host the Board panel's heading names it, whatever Show says.
-    if (id === PART) ctx.title(issues(view.repos).length > 1 && view.repo ? `Board: ${view.repo}` : null);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { draw(id, true); return; }
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
     if (S.d && view.repo !== S.d.repo) { S.ctl = null; S.ctlAt = null; S.moved.clear(); S.floor = null; S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear(); }
@@ -713,22 +729,25 @@
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
-    draw };
+    draw, LONG };
   Object.assign(shared, window.DASH_APP.use('board-filters', shared));
   Object.assign(shared, window.DASH_APP.use('board-push', shared));
   Object.assign(shared, window.DASH_APP.use('board-cards', shared));
   const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, landings, landing, foremanHas, filtering, shape, viewBar,
-    EMPTY, UNMATCHED, queueEmpty, LANDED, unshaped, groupOf, groupTitle, groupRank, unmatched } = shared;
+    EMPTY, UNMATCHED, queueEmpty, LANDED, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built } = shared;
 
-  PANELS.forEach(([id, title]) => window.DASH_APP.panel({
+  PANELS.forEach(([id, title, order]) => window.DASH_APP.panel({
     id,
     title,
+    order,
     size: 'full',
-    tab: 'control',  // it changes the loop
+    tab: 'overview',
     part: PART,
     rows: 'all',     // its own columns; a long Held group starts closed
     rowSelector: '.bcard',
-    // The count of a paused loop is on the Rules tab, where the pause setting is.
+    // The Overview says when the loop is paused, or the guard has paused it: the pause is in Pause and stop, which
+    // counts it, once.
+    attention: id === LOOP ? (d) => (d.state === 'paused' || d.state === 'paused by guard' ? 1 : 0) : undefined,
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.checkRuns) && d.checkRuns.length) && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
     empty(el, ctx) { el.append(noLoop(ctx)); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the Board panel', message)); },

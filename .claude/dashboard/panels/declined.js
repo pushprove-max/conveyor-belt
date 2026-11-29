@@ -200,9 +200,11 @@
   const noAnswer = () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' });
   window.DASH_APP.panel({
     id: 'declined',
-    title: 'Declined',
+    title: 'Declined findings',
     size: 'wide',
     tab: 'overview',
+    order: 13,
+    closed: true,
     projects: true,
     declinedOf: 'declined',
     rows: 5, // the step of its list (ctx.more)

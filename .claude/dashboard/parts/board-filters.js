@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board panel's filters (priority, area, label), its sort and its groups. Part of panels/board.js, which asks
+// The Board panel's filters (priority, area, label), its sort and its groups (with the groups of held cards with no
+// GitHub issue and of issues built and waiting for a PROD deploy). Part of panels/board.js, which asks
 // for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw;
+  let KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG;
   // ---- every column filtered by priority, area and label, and sorted, the choice kept in the address ----
   // A card's priority and labels are its own, else its open issue's (open.issues). A card whose issue is closed
   // (landed) has neither, and the Board cannot say what they were: it matches no filter, so a filter hides it. Time in a
@@ -132,9 +133,54 @@
     p.append(button('Clear', 'btn-quiet', 'filter-clear', 'Clear the filter', clearFilters));
     return p;
   }
+  // The held cards with no GitHub issue (the snapshot's queue.cards that say held; none when their record was not
+  // read): all, and shown, those the column's filter keeps, as it keeps an issue (the card id in place of a number;
+  // a card has no area or label, so a filter by one hides it).
+  function heldCardsOf() {
+    const all = (Array.isArray(S.d.cards) ? S.d.cards : []).filter((x) => x && x.held);
+    return { all, shown: shape('held', all.map((x) => Object.assign({}, x, { issue: x.card }))) };
+  }
+  // A group of Held or Queue (a board-group): its title and count over its rows, open as the owner left it (S.groups,
+  // by key), else as open says.
+  function group(key, cls, title, count, rows, open) {
+    const h = S.ctx.h, det = h('details', cls), sum = h('summary', 'board-group-head'), ul = h('ul', 'board-cards');
+    det.dataset.group = key;
+    sum.append(h('span', null, title), h('span', 'panel-count', count));
+    ul.setAttribute('aria-label', title);
+    ul.append(...rows);
+    det.append(sum, ul);
+    det.open = S.groups.has(key) ? S.groups.get(key) : open;
+    det.addEventListener('toggle', () => { S.groups.set(key, det.open); relength(); });
+    return det;
+  }
+  // The held cards with no GitHub issue that the filter keeps (cards: heldCardsOf()), one more group of Held: they have
+  // no issue to drag or queue, so each shows its kind and title. Null when the filter keeps none.
+  function heldCards(cards) {
+    const h = S.ctx.h, T = window.DASH_APP.text, xs = cards.shown, of = cards.all.length;
+    if (!xs.length) return null;
+    return group('cards', 'board-group', 'Held cards with no GitHub issue', xs.length === of ? String(of) : `${xs.length} of ${of}`, xs.map((x) => {
+      const li = h('li', 'bcard'), title = x.title || 'untitled';
+      li.dataset.card = String(x.card);
+      li.append(S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'));
+      return li;
+    }), xs.length <= LONG);
+  }
+  // The issues built and waiting for the owner's PROD deploy (the part's awaitingDeploy, labelled awaiting-deploy):
+  // never picked, so not in the queue; under it, in a group of their own that is closed until opened, each with how long
+  // it has waited. Null when there is none, or GitHub did not list them.
+  function built() {
+    const h = S.ctx.h, xs = issues(S.d.awaitingDeploy);
+    if (!xs.length) return null;
+    return group('built', 'board-group board-built', 'Built, waiting for your PROD deploy', String(xs.length), xs.map((x) => {
+      const li = h('li', 'bcard');
+      li.dataset.built = String(x.issue);
+      li.append(S.ctx.issueLink(x), h('p', 'board-title', x.title || 'untitled'), ...(x.since ? [S.ctx.since(x.since, ' waiting')] : []));
+      return li;
+    }), false);
+  }
   window.DASH_APP.part('board-filters', function (shared) {
-    ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw } = shared);
+    ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     return { filtering, shape, clearFilters, viewBar, EMPTY, UNMATCHED, queueEmpty, LANDED, unshaped, groupOf,
-      groupTitle, groupRank, unmatched };
+      groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

@@ -38,17 +38,17 @@ async function walk(w) {
 
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules tab later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
-// the Rules tab draws but Reserved cores (the machine's), Held issues and Pinned issues (the queue's state) and Outside
-// issues (a row that sets nothing), in at most 7 steps; Finish records each rule asked. Also: Serena, not installed,
-// has every box drawn off, and the box dropped it as a rule of an older engine, though the record has the rule.
-test('Setup: a record with every rule is asked each row the Rules tab draws, but cores, held, order and start-outside', async () => {
+// the Rules tab draws but Reserved cores (the machine's) and Outside issues (a row that sets nothing), in at most 7
+// steps; Finish records each rule asked. Also: Serena, not installed, has every box drawn off, and the box dropped it as
+// a rule of an older engine, though the record has the rule.
+test('Setup: a record with every rule is asked each row the Rules tab draws, but cores and start-outside', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
-  assert.ok(['cores', 'held', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena'].every((k) => drawn.includes(k)), `the Rules tab draws each kind of row: ${drawn}`);
+  assert.ok(['cores', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena'].every((k) => drawn.includes(k)), `the Rules tab draws each kind of row: ${drawn}`);
   assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
   const all = await walk(w);
-  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'held', 'order', 'start-outside'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores, held, order and start-outside');
+  assert.deepEqual([...all].sort(), drawn.filter((k) => !['cores', 'start-outside'].includes(k)).sort(), 'the box asks each row the Rules tab draws but cores and start-outside');
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
   assert.equal(fin.action, 'onboarded');

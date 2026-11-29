@@ -22,14 +22,14 @@ function page(heights, width = 1440) {
 }
 const columnsOf = (w) => Object.fromEntries(OVERVIEW.map((id) => [id, panel(w, id).dataset.col]));
 const frames = (w) => { while (w.frames.length) w.frames.shift()(); };
-// The Queue, in the right column, grown so tall that a fresh packing puts the panels under it in the left columns.
-const TALL = { queue: 1500 };
+// Health, in the right column, grown so tall that a fresh packing puts the panels under it in the left columns.
+const TALL = { health: 1500 };
 
 test('a refresh where one panel grows taller keeps every panel in the column it had', () => {
   const w = page({});
   const before = columnsOf(w);
   // Release is Small by default (#97), so it starts in the right column with the other small ones.
-  assert.deepEqual([before.queue, before.release, before.health, before.lanes], ['2', '2', '2', '2'], 'the four start in the right column');
+  assert.deepEqual([before.health, before.lanes, before.cost, before.release], ['2', '2', '2', '2'], 'the four start in the right column');
   w.heights = TALL;
   next(w, full());
   frames(w);
@@ -48,7 +48,7 @@ test('moving a panel places the panels again', () => {
   panel(fresh, 'metrics').querySelector('.move-up').click();
   frames(fresh);
   assert.deepEqual(columnsOf(w), columnsOf(fresh));
-  assert.notEqual(columnsOf(w).health, '2', 'Health left the right column, beside the tall Queue');
+  assert.notEqual(columnsOf(w).lanes, '2', 'Lanes left the right column, beside the tall Health');
 });
 
 test('a change in column count places the panels again', () => {

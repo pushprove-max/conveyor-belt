@@ -2,7 +2,7 @@
 
 The Board is a local web page that shows the belt: what needs you, the cards on the belt and their steps, the queue,
 what landed, the Declined findings and why, what each card cost, and the loop's health. With more than one project on
-the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Control tab, each
+the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
 ## Install the Board
@@ -64,46 +64,47 @@ serves the Board, because its requests come from a loopback address. An admin se
 On a narrow screen, the row of tabs is wider than the screen and shows no scroll bar: swipe it sideways to reach the other
 tabs.
 
-- **Overview**: the panels Needs you, On the belt, Queue, Landed today, Release, Declined, Health, Lanes, Cost and Metrics. The
-  tab shows the count of cards stopped for you, "Overview · 4". The browser tab's title shows the same count,
-  "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is "Conveyor Board".
+The tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks, in this order. Overview is the live page: you
+see a thing and act on it there. Rules holds each thing that you set once.
+
+- **Overview**: the panels **Pause and stop**, **Needs you**, **Health**, **On the belt**, **Lanes**, **Held and queued
+  issues**, **All open issues**, **Push and tests**, **Metrics**, **Cost**, **Landed today**, **Release**, **Declined
+  findings** and **Queue forecast**, in this order. Lanes, All open issues, Cost, Landed today, Release, Declined
+  findings and Queue forecast start closed to their heading. Click a heading to open its panel. The tab shows the count
+  of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
+  count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
+  "Conveyor Board".
+  - **Pause and stop** has the loop's state, **Pause <project> after current**, **Stop now and requeue N cards**, the
+    weekly limit bar, and today's landed count and cost. The machine head has **Pause all projects**.
+  - **Held and queued issues** has the cards in their columns. Above the columns, each open parent issue is one row:
+    its title, its parts done of all with a bar, and each part being built with its step. Open the row to see each part
+    as landed, building, waiting or blocked, with **Show its card**. Each part also keeps its own card in its column, so
+    a blocked part is also in Needs you ([Issues](commands.md#issues)).
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-- **Control**: the panels **Projects and Foremen**, **Loop**, **Push landed and full test suite** and **Board**. Loop
-  has the loop's state, **Pause <project> after current**, **Stop now and requeue N cards**, the weekly limit bar, and
-  today's landed count and cost. Board has the cards in their columns. The machine head has **Pause all projects**.
-  Above the columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part
-  being built with its step. Open the row to see each part as landed, building, waiting or blocked, with **Show its
-  card**. Each part also keeps its own card in its column, so a blocked part is also in Needs you
-  ([Issues](commands.md#issues)).
-- **Rules**: the panels **Rules**, **Presets**, **Preview**, **Edit preset**, **Presets on this machine**, **What these
-  rules produce**, **Model prices**, **Held by you or a label** and **Open issues**. On
-  Control and Rules, the line that says what an action did, with its Undo, shows in the panel where you did it.
+- **Rules**: the panels **Rules**, **Projects and Foremen** (closed to its heading until you open it), **Presets**,
+  **Preview**, **Edit preset**, **Presets on this machine** and **Model prices**. On Overview and Rules, the line that
+  says what an action did, with its Undo, shows in the panel where you did it.
 - **Tests**: the project's test files.
-- **Benchmarks**: the project's SWE-bench runs and their arms ([Benchmarks tab](#benchmarks-tab)).
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
   tab shows the count of entries on the list, "Self-heals · 5".
+- **Benchmarks**: the project's SWE-bench runs and their arms ([Benchmarks tab](#benchmarks-tab)).
+
+An address with `?tab=control` opens Overview.
 
 Keys on the page:
 
-- `1` to `5` open Overview, 3D View, Control, Rules and Tests.
+- `1` to `6` open Overview, 3D View, Rules, Tests, Self-heals and Benchmarks.
 - `n` goes to Needs you.
-- `/` goes to the filter of the Board panel, and opens the Board panel if it is collapsed.
+- `/` goes to the filter of Held and queued issues, and opens that panel if it is collapsed.
 - `?` shows the list of keys. Escape closes it, and the focus goes back to where it was.
 
 The keys do nothing while you type in a field, and with Ctrl, Alt or Meta.
 
-The Queue panel lists the issues that Conveyor builds next, in order. Under them are two groups, each a heading with
-its count: **Waiting on another card (N)** and **Built, waiting for your PROD deploy (N)**. A group is closed until
-you click its heading. It stays open when the Board gets new data. The length of the panel counts only the issues
-that Conveyor builds next, so the two headings also show when a group is long.
+The Queue column of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
+the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
+Conveyor never picks, each with how long it has waited. The group is closed until you click its heading.
 
-Each row shows who opened the issue: **You**, **@login · collaborator** or **@login · outside**. An outside author
-who had a pull request merged before also shows **past contributor**. An outside issue in the queue shows **released
-by you**, because it always starts held. A follow-up of an issue that someone else opened shows **from @login**. The
-**Opened by** choices above the rows are **All**, **You**, **Collaborators** and **Outside**, each with its count.
-Click one to show only the issues of that group.
-
-A long list in Needs you, Landed today, Declined, Cost or Metrics shows as many rows as the panel's length. Under the
+A long list in Needs you, Landed today, Declined findings, Cost or Metrics shows as many rows as the panel's length. Under the
 list are **Show 5 more** (the panel's length) and **Show all (N)**, where N is the number of items in the list. This is
 the one **Show all** of the panel. It also shows all of a panel that you made shorter with its lower edge. The panel's
 foot shows how many items it shows of all its items, for example "10 of 58". When the list shows all its items, the
@@ -198,11 +199,12 @@ cursor goes to the heading of that group.
 
 **Show**, in the machine bar, picks the project that every tab shows.
 
-The Control, Rules, Tests and Benchmarks tabs hold one project at a time. With **Show** at **All projects**, each of their
-panels that holds one project shows no project's data. It says that the tab holds one project's settings. The first
-such panel of the tab that is not hidden lists a button for each project; the others say where that choice is. A
-button sets **Show** to that project, the same as picking it in the machine bar. **Projects and Foremen** on Control
-lists every project's rows, so it stays as it is.
+Pause and stop, Held and queued issues, All open issues, Push and tests and Queue forecast on Overview, and the Rules,
+Tests and Benchmarks tabs, hold one project at a time. With **Show** at **All projects**, each of these panels shows
+no project's data. It says that it holds one project's settings. The first such panel of the tab that is not hidden
+lists a button for each project; the others say where that choice is. A button sets **Show** to that project, the
+same as picking it in the machine bar. **Projects and Foremen** on Rules lists every project's rows, so it stays as it
+is.
 
 ## Needs you
 
@@ -217,7 +219,7 @@ lists every project's rows, so it stays as it is.
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
-  Foremen** on Control shows the same count in its "cards at once" as On the belt.
+  Foremen** on Rules shows the same count in its "cards at once" as On the belt.
 - **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence; the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
   any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
@@ -262,7 +264,7 @@ lists every project's rows, so it stays as it is.
 - **The Foreman has it.** When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
   [The Foreman](foreman.md)). The card then shows "Foreman has it" in place of Blocked, and the note and its age
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
-  wait for you, here and in the Needs you column of Control, where the note takes the place of why the card failed
+  wait for you, here and in the Needs you column of Held and queued issues, where the note takes the place of why the card failed
   and the cards are under the heading "Foreman has it". A card that waits for your answer to the Foreman's picker
   stays with the others and shows "Waits for your answer:" and the note. The Board reads the note from the
   snapshot, as /units does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
@@ -414,8 +416,7 @@ at the top says **Conveyor is not set up for this repository yet**. Its **Set up
 rule that you did not set, the box does not open by itself. A line at the top says **<n> new rules to review**. Its
 **Review** button opens the box, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
 
-The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for
-Held issues and Pinned issues either: they show the queue now. It does not ask for Outside issues, which has one
+The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for Outside issues, which has one
 choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
@@ -424,7 +425,7 @@ command, the product paths and the owner stay with `/conveyor-belt:setup`.
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**.
 
-On the left are a search box and an index of six groups. Click a group to show its rules on the right. You change
+On the left are a search box and an index of five groups. Click a group to show its rules on the right. You change
 each rule there, in its row. Type in the search box to find a rule in all the groups. The search reads the group
 name, the rule name and the rule key. Only the rules that match show, and a group with no match hides. When no rule
 matches, a line says so. The group you chose and the search text stay only while the page is open.
@@ -497,13 +498,9 @@ one control, and the value in force is the selected part.
 5. **Done without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
    **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**
    and the other switches for cards with no issue, then **Flaky-test issues start held**, each On or Off.
-6. **Issue order**: **Held issues** shows the count. Click it to go to the held list. **Pinned issues** shows one
-   row for each pinned issue, with its number and title, and then one row for each pinned card ID. Conveyor picks
-   the issues first, from top to bottom, then the cards with no GitHub issue. The Queue on the Board also shows each
-   pinned card ID, after the pinned issues. A long title ends in an ellipsis (…): point at it to see the whole title.
-   Drag a row to
-   a new place, or use its menu (**⋯**): **Move up**, **Move down** or **Unpin**. The first five pins show. **View
-   remaining N pins** shows the others.
+
+You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
+Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
 
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.
@@ -568,7 +565,7 @@ from there collects them until you merge it. The tab then says "one pull request
 cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
 **Merge PR** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
-leaves the merge to you, with **Merge** on the Control tab. Release merges the pull request when you make a release.
+leaves the merge to you, with **Merge** in Push and tests on the Overview tab. Release merges the pull request when you make a release.
 Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Push after a
 combined test run** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
@@ -674,28 +671,29 @@ no **File on GitHub**.
 ## Queued cards with no GitHub issue
 
 Some cards wait to be picked and have no GitHub issue, for example review follow-ups and docs sweep cards
-([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them on the Rules tab. Each one shows
-its kind, for example "Review follow-up of #12", and its title.
+([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them in **Queue forecast** and **Held and queued issues**, on
+Overview. Each one shows its kind, for example "Review follow-up of #12", and its title.
 
-- **What these rules produce** counts them with the issues. A card that is ready counts in "ready to build".
+- **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build".
 - **Next up** shows the cards that are ready, at their place in the pick order.
 - "waiting on another card" opens the list of the cards that wait. Each one says what it waits on.
 - **Skipped** shows each card that a rule skips, with the rule.
-- **Held by you or a label** shows the held cards.
+- The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
+  issue**.
 
 When a list has more than five of these cards, they are one row with their count. Click the row to see them. When the
 Board cannot read these cards, it shows the issues and the line "Conveyor could not read the cards with no GitHub
-issue." When GitHub does not list the open issues, the Rules tab still shows these cards. `/units` shows how many of
+issue." When GitHub does not list the open issues, Queue forecast and the Held column still show these cards. `/units` shows how many of
 these cards wait.
 
 ## Held issues and dependencies
 
 An issue that is not being built is in Held for one of four reasons: **Held by you**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "What these mean", under the Held heading, says where to change each.
-With the rule **Push on landing** off, an open issue whose card landed is not work to build. The Rules tab shows it
+With the rule **Push on landing** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
-After **Queue** or **Queue all**, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
+After **Queue** in All open issues, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
 that you queued by removing its label says "Label removed: it goes into the queue in about a minute." instead. If
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
@@ -703,19 +701,12 @@ it** in place of **Held by you** ([The control record](configuration.md#the-cont
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 
-On the Rules tab, **Held by you or a label** groups the held issues by **Opened by** first: **Outside**, then
-**Collaborators**, then **You**. **Group by** also gives Area, Priority and Label. Each row shows who opened it, as in
-the Queue panel. The Outside and Collaborators groups have **Read and queue…** in place of **Queue all** when you hold
-one of their issues. It opens the walk-through in Needs you for the issues you hold in that group. A group that only
-labels hold keeps **Queue all**. The search finds an issue by its number, its title or
-`@login`.
+A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
+to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
+your yes**) beside the text now (**Now**). Click it again (**Hide the change**) to close them. Read the new text, then
+use **Queue** to release the issue again.
 
-A row that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
-to build it** and a **Show the change** button. The button shows the text at your release (**At your yes**) beside the
-text now (**Now**). Click it again (**Hide the change**) to close them. Read the new text, then use **Queue** to
-release the issue again.
-
-**Open issues** on the Rules tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
+**All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
@@ -727,10 +718,10 @@ a drag to Queue does not release it: queue its slices, which keep their own **Qu
 for <card ids>" in place of **Held by you**, and has no **Queue**. After you release the umbrella with `conveyor.sh
 control release <umbrella issue>`, its closed card still holds it, and the same text shows in place of **Card
 closed**. A shut slice has "(shut)" after its id. Its card is
-in the group of its closed card, not in **Held by you**, and the Rules tab does not list it as held by you. When each
+in the group of its closed card, not in **Held by you**, and All open issues does not list it as held by you. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn".
 
-On the Rules tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
+In Queue forecast, on the Overview tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". The **Dependency guard** row sets the guard On or Off. With it Off,
 each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
 
@@ -776,11 +767,11 @@ press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes eac
 With **Push after a combined test run** On too, it pushes the cards together after their combined test run passes.
 
 With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/units` ON THE BELT. Landed
-today shows it as "Landed, waiting for Push landed", and the Control tab counts it in "N landed, not pushed". Its Push
+today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
 step stays to come until you press Push landed or Push now. With the rule On, a landed card stays on the belt as
 "pushing" until Conveyor pushes it.
 
-**Push landed** and **Run full test suite** are on the Control tab, which shows "N landed, not pushed". Push landed runs
+**Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed". Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
 it runs each failed case alone and judges it. Only an engine case or a case of a node test file runs by itself: a Python

@@ -219,38 +219,43 @@ const PAGE_LISTS = (() => { const window = {}; new Function('window', read('pane
 export const LIST = PAGE_LISTS.DASH_PANELS;
 export const PARTS = PAGE_LISTS.DASH_PARTS;
 export const T0 = Date.parse('2026-11-09T17:00:00Z');
-export const STORE = 'conveyor-board-layout';
+export const STORE = 'conveyor-board-layout-2';
 export const SEEN = 'conveyor-board-seen';
 export const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 export const clone = (x) => JSON.parse(JSON.stringify(x));
 
-// The Board changes the loop: it is on the Control tab; the Rules panel is a tab of its own, Rules, and Belt 3D
-// one of its own, 3D View, and the Tests panel one of its own, Tests; every other panel reports, on Overview.
-// The Board's part and the Rules part are each drawn as more than one panel, [id, title] in their default order.
+// Overview is the live page: what reports and what changes the loop. Rules holds each thing set once; Belt 3D is a
+// tab of its own, 3D View, and the Tests panel one of its own, Tests.
+// The Board's part and the Rules part are each drawn as more than one panel, [id, title] in their part's order.
 export const SPLIT = {
-  board: [['board-loop', 'Loop'], ['board-push', 'Push landed and full test suite'], ['board', 'Board']],
+  board: [['board-loop', 'Pause and stop'], ['board-push', 'Push and tests'], ['board', 'Held and queued issues']],
   rules: [['rules', 'Rules'], ['rules-presets', 'Presets'], ['rules-preview', 'Preview'], ['rules-preset-edit', 'Edit preset'], ['rules-preset-projects', 'Presets on this machine'],
-    ['rules-produce', 'What these rules produce'], ['rules-prices', 'Model prices'], ['rules-held', 'Held by you or a label'], ['rules-issues', 'Open issues']],
+    ['rules-produce', 'Queue forecast'], ['rules-prices', 'Model prices'], ['rules-issues', 'All open issues']],
   tests: [['tests', 'Tests'], ['tests-settings', 'Test settings']],
 };
 // The panels drawn from one part of the list: the part's own panel, or each one SPLIT names for it.
 export const family = (id) => (SPLIT[id] ? SPLIT[id].map(([x]) => x) : [id]);
 // A panel's heading: SAYS's for a part's own panel, SPLIT's for another panel drawn from a part.
 export const titleOf = (id) => (SAYS[id] ? SAYS[id].title : Object.values(SPLIT).flat().find(([x]) => x === id)[1]);
-export const CONTROL_IDS = ['machine', ...family('board')];
-export const RULES_IDS = family('rules');
-// Their default widths: the rules beside what they produce, every other one the tab's width.
-export const CONTROL_SIZES = { machine: 'full', 'board-loop': 'full', 'board-push': 'full', board: 'full' };
-export const RULES_SIZES = { rules: 'full', 'rules-presets': 'small', 'rules-preview': 'wide', 'rules-preset-edit': 'full', 'rules-preset-projects': 'full', 'rules-produce': 'small', 'rules-prices': 'full', 'rules-held': 'full', 'rules-issues': 'full' };
+// The Overview's 14 panels in their default order, and the 7 of them that start closed to their heading.
+export const OVERVIEW_IDS = ['board-loop', 'needs', 'health', 'belt', 'lanes', 'board', 'rules-issues', 'board-push', 'metrics', 'cost', 'landed', 'release', 'declined', 'rules-produce'];
+export const OVERVIEW_CLOSED = ['lanes', 'rules-issues', 'cost', 'landed', 'release', 'declined', 'rules-produce'];
+// The Rules tab's panels in their default order: Rules, then Projects and Foremen, then the rest of the Rules part.
+export const RULES_IDS = ['rules', 'machine', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'rules-prices'];
+// Their default widths.
+export const OVERVIEW_SIZES = { 'board-loop': 'full', needs: 'wide', health: 'small', belt: 'wide', lanes: 'small', board: 'full', 'rules-issues': 'full', 'board-push': 'full',
+  metrics: 'wide', cost: 'small', landed: 'wide', release: 'small', declined: 'wide', 'rules-produce': 'small' };
+export const RULES_SIZES = { rules: 'full', machine: 'full', 'rules-presets': 'small', 'rules-preview': 'wide', 'rules-preset-edit': 'full', 'rules-preset-projects': 'full', 'rules-prices': 'full' };
 export const BELT3D_IDS = ['belt3d'];
 export const TESTS_IDS = family('tests');
 export const TESTS_SIZES = { tests: 'full', 'tests-settings': 'full' };
 export const BENCH_IDS = ['bench'];
 // The Self-heals tab's page, drawn from the Declined part (not a file of the panel list).
 export const SELFHEALS_IDS = ['selfheals'];
-export const TAB = (id) => (CONTROL_IDS.includes(id) ? 'control' : RULES_IDS.includes(id) ? 'rules' : BELT3D_IDS.includes(id) ? 'belt3d' : TESTS_IDS.includes(id) ? 'tests'
+export const TAB = (id) => (RULES_IDS.includes(id) ? 'rules' : BELT3D_IDS.includes(id) ? 'belt3d' : TESTS_IDS.includes(id) ? 'tests'
   : BENCH_IDS.includes(id) ? 'bench' : SELFHEALS_IDS.includes(id) ? 'selfheals' : 'overview');
-export const OVERVIEW = LIST.filter((id) => TAB(id) === 'overview');
+// The Overview's report parts: each a part of the list drawn as its own one panel, in the Overview's order.
+export const OVERVIEW = OVERVIEW_IDS.filter((id) => LIST.includes(id) && !SPLIT[id]);
 
 // boot.js in page `w`, as a browser runs it: each file it adds runs in its order and then has its load event, which
 // starts the page after the last (one in `failing` fails to load: its error event). jsdom here runs no script file of
@@ -429,8 +434,6 @@ export const order = (w) => Array.from(w.document.getElementById('grid').childre
 export const saved = (w) => JSON.parse(w.localStorage.getItem(STORE));
 // The layout kept for one tab (each tab keeps its own).
 export const kept = (w, tab = 'overview') => saved(w).tabs[tab];
-// Cost is one column wide, so on a wide screen it fills the right column under Lanes (UX36).
-export const SIZES0 = { needs: 'wide', belt: 'wide', queue: 'small', landed: 'wide', release: 'small', declined: 'wide', health: 'small', lanes: 'small', cost: 'small', metrics: 'wide' };
 // A panel's width is set by the width control on its head (whether it shows, in Customize only).
 export function setSize(w, id, size) { const s = w.document.getElementById(`size-${id}`); s.value = size; s.dispatchEvent(new w.Event('change')); }
 export const hidePanel = (w, id) => w.document.getElementById(`show-${id}`).click();
@@ -653,13 +656,6 @@ export function full(now = T0) {
         // force (here the same 2 of 3 as the belt part above). The collector gives the machine bar the same count; the
         // machine part above is not filled to match (its cap is null, so its bar shows 2).
         deck: { host: 'buildhost', state: 'running', used: 2, cap: 3 } } },
-      queue: { error: null, data: { next: [
-        { repo: 'sample', issue: 20, title: 'Next up', priority: 'P1', followup: true, retried: false, url: `${P}/20` },
-        { repo: 'sample', issue: 21, title: 'Later', priority: 'P3', followup: false, retried: true, url: `${P}/21` },
-      ], held: 2, awaitingDeploy: [
-        { repo: 'sample', issue: 76, title: 'Stack split', since: iso(now - 2 * 86400000), url: `${P}/76` },
-        { repo: 'sample', issue: 35, title: 'No label time', since: null, url: `${P}/35` },
-      ], issuesError: null } },
       // The landed card has a rollout action: a row that does not show it beside its push hides the step a deploy needs.
       landed: { error: null, data: { day: '2026-11-09', cards: [
         { repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', url: `${P}/7`, step: 'landed', time: iso(now - 3600000), start: iso(now - 5400000), tookSec: 1800, usd: 2.5, reviews: 2, followups: [31], sha: 'abc', pushed: true,
@@ -722,7 +718,6 @@ export const EMPTY = {
   needs: { cards: { waiting: [], blocked: [] }, cardsError: null, decisions: [], decisionsError: null, kinds: KINDS, entries: {} },
   belt: { cap: 3, cards: [] },
   belt3d: { repos: ['sample'], byRepo: {}, belt: [], queue: { next: [], held: [], waiting: [] }, needs: [], landed: [] },
-  queue: { next: [], held: 0, awaitingDeploy: [], issuesError: null },
   landed: { day: '2026-11-09', cards: [] },
   release: { records: [] },
   declined: { lines: [], rest: [] },
@@ -737,20 +732,19 @@ export const SAYS = {
     'Pinned order (1)', '#21', 'Rules: builds P0, P1, P2, P3, follow-ups; never area:infra', 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium', 'Pause sample', 'Open its Board', 'Open its rules',
     'Foremen', 'Foreman of sample', 'A session holds the role', 'claimed 2 h 00 min ago', 'last woken 10 min ago', '1 waiting on it', 'Conveyor: sample: blocked: #13'],
   empty: 'No project on the build machine', failed: 'The Board could not read the projects' },
-  board: { title: 'Board', count: '', data: ['Conveyor', 'Running', 'Pause sample after current', 'Stop now and requeue 2 cards', 'Weekly limit', '44%',
+  board: { title: 'Held and queued issues', count: '', data: ['Conveyor', 'Running', 'Pause sample after current', 'Stop now and requeue 2 cards', 'Weekly limit', '44%',
     '2 landed', '$3.00',
     'Held', 'Split the PROD stack', 'Held by you', 'Queue', 'Next up', 'Next in the queue', 'Follow-up', 'Later', '#2 in the queue', 'Retried', 'Infra thing', 'Skipped by a rule: area:infra',
     'Building', 'Plugin thing', 'building', 'no reading yet', 'Review', 'Rebuild the dashboard', 'review 2 of 3', '$1.25',
     'Needs you', 'Button copy', 'Visible change: Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Landed today', 'Landed one', '2 reviews · $2.50', 'Fixed before', 'already fixed'],
   empty: 'Nothing to steer here', failed: 'The Board could not read the Board panel' },
   rules: { title: 'Rules', count: '', data: ['The Board saves a rule when you change it.','Rules', 'Choose a group or search for a rule to edit it in place.',
-    'Models', 'Capacity', 'Picking', 'Landing and push', 'Done without asking', 'Issue order', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',
+    'Models', 'Capacity', 'Picking', 'Landing and push', 'Done without asking', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',
     'Turning P2 off would skip 2 of the 3 queued issues. Turning Follow-ups off would skip 1 of the 3 queued issues.',
     'Never build', 'labels Conveyor skips', 'area:infra', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count', 'the default', 'Weekly pause', 'pause when the weekly Claude limit reaches', 'Off', '90%', '95%', '98%', '44% used',
-    'Builder', 'Builds the card and fixes findings.', 'Reviewer', 'Reviews each round of changes.', 'Held issues', 'View 2 held issues',
-    'Pinned issues', '#21 Later', 'Unpin',
-    'What these rules produce', 'ready to build', 'waiting on another card', 'held by you or a label', 'skipped by a rule', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
-    'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra', 'Held by you or a label · 2', 'infra', 'web', '1 ux-change', 'Queue all'],
+    'Builder', 'Builds the card and fixes findings.', 'Reviewer', 'Reviews each round of changes.',
+    'Queue forecast', 'ready to build', 'waiting on another card', 'held by you or a label', 'skipped by a rule', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
+    'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra'],
   empty: 'No rules to show', failed: 'The Board could not read the rules' },
   needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
   belt: { title: 'On the belt', count: '2 of 3', data: ['Rebuild the dashboard', '↳ #58', 'Review 2 of 3', '5 min in this step', 'started 11:20 AM', '40 min overall', 'gpt-x', '$1.25 · 412k tokens so far', 'Plugin thing', 'Building', 'no reading yet',
@@ -764,11 +758,10 @@ export const SAYS = {
   // With no run going the tab opens on the Scoreboard (#1177), which reads the runs when it is shown.
   bench: { title: 'Benchmarks', count: '', data: ['Scoreboard', 'Plan a run', 'This page answers: Which way of building a change resolves the most real issues', 'Reading the runs…'],
     empty: 'No benchmarks to show', failed: 'The Board could not read the benchmarks' },
-  queue: { title: 'Queue', count: '2', data: ['Next up', 'P1', 'Follow-up', 'Later', 'Retried', 'Holds keep 2 issues back: see Held.','Built, waiting for your PROD deploy (2)', 'Stack split', '2 d 0 h waiting', 'No label time'], empty: 'The queue is empty', failed: 'The Board could not read the queue' },
   landed: { title: 'Landed today', count: '2', data: ['Landed one', '2 reviews', 'started 10:30 AM', '30 min overall', 'landed 11:00 AM', '$2.50', 'Landed and pushed', 'follow-ups #31', 'Before deploy: Run migration 0004. Without it: the new column is missing. At db/0004.sql:1', 'Fixed before', 'Already fixed', '2 cards, $3.00 at list prices'], empty: 'No card landed today', failed: 'The Board could not read the landed cards' },
   release: { title: 'Release', count: '', data: ['sample', 'Newest release v1.2.0', '2 changes since', 'Notes missing', 'docs/releases/1.3.0.md on main: missing: Draft notes writes them',
     'Draft notes', 'Show 2 changes'], empty: 'No project releases with Conveyor.', failed: 'The Board could not read the release state' },
-  declined: { title: 'Declined', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'File as issue',
+  declined: { title: 'Declined findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'File as issue',
     'Dismiss', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
   health: { title: 'Health', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
   lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'on fix-123-fast', 'Landing: on the belt', 'review 1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'on research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
@@ -819,42 +812,16 @@ export const OPEN = {
 };
 export const withOpen = (over = {}) => { const d = full(); d.panels.board.data.open = { ...clone(OPEN), ...over }; return d; };
 
-// The Rules tab.
+// The Rules part: the Rules panel and Model prices on the Rules tab, Queue forecast and All open issues on Overview.
 export const rulesP = (w) => panel(w, 'rules');
-// Every panel of the Rules tab, in order, and what they say together.
-export const rulesAll = (w) => RULES_IDS.map((id) => panel(w, id));
-export const rulesText = (w) => rulesAll(w).map((p) => p.textContent).join('\n');
+// Every panel drawn from the Rules part, in its order (null for one on another tab than the one in view).
+export const rulesAll = (w) => family('rules').map((id) => panel(w, id));
 export const ruled = (w) => rulesP(w).querySelectorAll('.rules-side')[0];
 export const produced = (w) => panel(w, 'rules-produce').querySelector('.rules-side');
 export const figure = (w, k) => produced(w).querySelector(`[data-figure="${k}"] .rules-big`).textContent;
 export const nextUp = (w) => Array.from(produced(w).querySelectorAll('.rules-next'), (x) => [Number(x.dataset.issue), x.querySelector('.rules-marks').textContent]);
-export const heldP = (w) => panel(w, 'rules-held').querySelector('.rules-held');
 export const issuesP = (w) => panel(w, 'rules-issues').querySelector('.rules-issues');
 export const pricesP = (w) => panel(w, 'rules-prices').querySelector('.rules-prices');
-export const groupsOf = (w) => Array.from(heldP(w).querySelectorAll('.rules-group'), (g) => [g.querySelector('.rules-group-name').textContent, Number(g.querySelector('.rules-group-count').textContent),
-  (g.querySelector('.rules-group-mark') || { textContent: '' }).textContent]);
-export const groupEl = (w, name) => Array.from(heldP(w).querySelectorAll('.rules-group')).find((g) => g.querySelector('.rules-group-name').textContent === name);
-export const rowsOf = (g) => Array.from(g.querySelectorAll('.rules-held-row'), (r) => Number(r.dataset.issue));
-// 183 held issues, by area: web 52 (31 held by ux-change), none 41, backend 33, infra 21 (9
-// held by dormant), tooling 19, console 11, site 6. The ones no label holds are held in the control record.
-const AREAS = [['web', 52, 'ux-change', 31], [null, 41], ['backend', 33], ['infra', 21, 'dormant', 9], ['tooling', 19], ['console', 11], ['site', 6]];
-export function heldMany() {
-  const d = full(), held = [], mine = [];
-  let n = 100000;
-  for (const [area, k, label, byLabel] of AREAS) {
-    for (let i = 0; i < k; i++, n++) {
-      const lab = label && i < byLabel ? label : null;
-      if (!lab) mine.push(n);
-      held.push({ repo: 'sample', card: null, issue: n, title: `${area || 'loose'} thing ${i}`, url: `${P}/${n}`, priority: i % 3 ? 'P2' : 'P1',
-        labels: [`P${i % 3 ? 2 : 1}`].concat(area ? [`area:${area}`] : [], lab ? [lab] : []), reasons: lab ? [{ kind: 'label', label: lab }] : [{ kind: 'you' }] });
-    }
-  }
-  const r = d.panels.rules.data;
-  r.control = { ...r.control, held: mine, order: [] };
-  r.held = [];
-  r.open = { count: 186, split: { queued: 3, you: mine.length, labelOrRule: 183 - mine.length, belt: 0 }, held };
-  return d;
-}
 
 // A long list: the first five, then "Show 5 more" and "Show all (N)".
 export const moreOf = (el) => el.querySelector('.show-more');
@@ -876,18 +843,23 @@ export const shownTiles = (w) => tiles(w).filter((t) => !t.hidden).map((t) => t.
 // line asserts, so the line says what the case proves and is not hollow.
 export const PANEL_STATES = { data: 'with data', empty: 'empty', failed: 'failed to load', own: 'draws from its own part alone' };
 export const PANEL_DRAWN = { data: 'ready', empty: 'empty', failed: 'error', own: 'ready' };
-// What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT).
-const shown = (w, id) => family(id).map((x) => panel(w, x).textContent).join('\n');
 export const panelState = {
+  // What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT), each on its tab.
   data(id) {
-    const w = boot({ tab: TAB(id) });
-    deliver(w, full());
-    for (const x of family(id)) assert.equal(state(w, x), 'ready', `${x} is drawn`);
-    const text = shown(w, id);
+    let text = '', own = null;
+    for (const t of new Set(family(id).map(TAB))) {
+      const w = boot({ tab: t });
+      deliver(w, full());
+      for (const x of family(id).filter((y) => TAB(y) === t)) {
+        assert.equal(state(w, x), 'ready', `${x} is drawn`);
+        assert.equal(panel(w, x).querySelector('.skeleton'), null, 'the loading skeleton is gone');
+        text += `${panel(w, x).textContent}\n`;
+      }
+      if (t === TAB(id)) own = w;
+    }
     for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} shows "${s}": ${text}`);
-    assert.equal($(w, `#panel-${id} .panel-count`).textContent, SAYS[id].count);
-    for (const x of family(id)) assert.equal(panel(w, x).querySelector('.skeleton'), null, 'the loading skeleton is gone');
-    return state(w, id);
+    assert.equal($(own, `#panel-${id} .panel-count`).textContent, SAYS[id].count);
+    return state(own, id);
   },
   empty(id) {
     const w = boot({ tab: TAB(id) });
@@ -922,11 +894,18 @@ export const panelState = {
     return state(w, id);
   },
   own(id) {
-    const w = boot({ tab: TAB(id) });
-    deliver(w, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
-    for (const x of family(id)) assert.equal(state(w, x), 'ready', `${x} is drawn`);
-    for (const s of SAYS[id].data) assert.ok(shown(w, id).includes(s), `${id} needs no other panel's part to show "${s}"`);
-    return state(w, id);
+    let text = '', own = null;
+    for (const t of new Set(family(id).map(TAB))) {
+      const w = boot({ tab: t });
+      deliver(w, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
+      for (const x of family(id).filter((y) => TAB(y) === t)) {
+        assert.equal(state(w, x), 'ready', `${x} is drawn`);
+        text += `${panel(w, x).textContent}\n`;
+      }
+      if (t === TAB(id)) own = w;
+    }
+    for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} needs no other panel's part to show "${s}"`);
+    return state(own, id);
   },
 };
 

@@ -151,6 +151,7 @@ test('in the Landed panel, a tip closed with Escape stays shut when the row is d
   card.track = trackOf('++-++>', 'pushing', { records: [{ name: 'picked', state: 'done', sec: null, at: at(0) },
     { name: 'lint', state: 'done', sec: 5, at: at(10), why: REASON, lint: [{ n: 1, run: RUFF, result: 'pass', sec: 1, findings: 0 }] }] });
   deliver(w, data);
+  panel(w, 'landed').querySelector('.tool.collapse').click();  // Landed today starts closed on Overview
   const row = () => panel(w, 'landed').querySelector(`li[data-key="sample/${card.card}"]`);
   openEvery(w, row().querySelector('details.track-detail')).querySelector('.lint-cmd-word').focus();
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
@@ -172,6 +173,7 @@ test('keyboard focus stays on a command name in the Landed panel when the row is
   card.track = trackOf('++-++>', 'pushing', { records: [{ name: 'picked', state: 'done', sec: null, at: at(0) },
     { name: 'lint', state: 'done', sec: 5, at: at(10), why: REASON, lint: [{ n: 1, run: SHELL, result: 'pass', sec: 4, findings: 0 }, { n: 2, run: RUFF, result: 'pass', sec: 1, findings: 0 }] }] });
   deliver(w, data);
+  panel(w, 'landed').querySelector('.tool.collapse').click();  // Landed today starts closed on Overview
   const row = () => panel(w, 'landed').querySelector(`li[data-key="sample/${card.card}"]`);
   const d = openEvery(w, row().querySelector('details.track-detail'));
   const old = d.querySelectorAll('.lint-cmd-word')[1];

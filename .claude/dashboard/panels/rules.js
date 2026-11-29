@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab (the owner chose R1's rules and their effect with R3's held issues grouped by
-// area). It is a tab of its own, after Overview and Control, and carries the count
-// of a paused loop, since the pause setting is here. Its one part is drawn as five panels (PANELS): Rules, What these
-// rules produce, Model prices, the held issues and Open issues.
-// Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of six groups
+// The Rules part (the owner chose R1's rules and their effect). Its one part is drawn as the panels of PANELS: Rules,
+// the preset panels and Model prices on the Rules tab, each thing set once; All open issues and Queue forecast on
+// the Overview, each at its place there (order).
+// Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of five groups
 // (SETS) on the left, the group picked on the right; with search text, every rule that matches, by group (index()).
 // One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg).
 // Models: Builder and Reviewer (CLI, model and effort), Judge (on or off, CLI, model and effort), Always accept (the
@@ -34,11 +33,10 @@
 // pack's auto.standing: Requested fix, Review follow-up, Release check, Fixed block, Review retry, each On or Off;
 // disabled the same way for a snapshot with no standing), then its group Cards with no GitHub issue (NOISSUE): Tests
 // page actions (On or Off: On, a Tests page action starts its card with no GitHub issue, the record's rules.testissues
-// false, #1330; disabled the same way for a record with no rules.testissues). Issue order: Held issues (the count, a link to the list
-// below) and, when there is one, the pinned order, one row a pin with its title, dragged to a new place or moved by its
-// menu's Move up (not on the first), Move down (not on the last) and Unpin.
+// false, #1330; disabled the same way for a record with no rules.testissues). The order of the issues is set in Held
+// and queued issues (panels/board.js), not here.
 // A switch's words under its name say what it does, whichever choice is set; what Off means shows beside it only
-// while Off is set. Push landed and Run full test suite are actions, not rules: they are on the Board (Control tab).
+// while Off is set. Push landed and Run full test suite are actions, not rules: they are in Push and tests, on the Overview tab.
 // No issue is listed among the rules. A change is saved at once (a Builder, Reviewer or Judge CLI, model and effort
 // when its Save is pressed: modelCtl); the head says so and shows the last change made here for this project, with
 // Undo, which sends the setting's value from before it. A setting changed here shows its
@@ -47,7 +45,7 @@
 // Build choice off, or a Never build label about to be added, says first how many queued issues it would skip; a
 // Build choice that would skip any takes a second click, its button naming the count, and so does an Undo (the head's
 // or the line's) that would turn one off.
-// What these rules produce, read from the snapshot alone: four counts (ready to build, waiting on another card, held by you, skipped by a
+// Queue forecast (on Overview), read from the snapshot alone: four counts (ready to build, waiting on another card, held by you, skipped by a
 // rule; waiting counts and opens the list of the waiting cards, held or skipped ones too, each with the issues it
 // waits on and where each is, what else holds or skips it, and, on one nothing else keeps, with the
 // dependency guard Off a "Queue anyway" that acts on a second click, sending force; each row removes a dependency (×) or adds
@@ -55,21 +53,15 @@
 // ready or "waits on #N"), the queue's dollar forecast as one line,
 // the guard's warning when the forecast says it pauses the loop before the queue ends, and the skipped issues. The
 // waiting cards with no GitHub issue (cards) are counted and listed with the issues, each named by its kind: the ready
-// ones in Next up where pick takes them, the others in the waiting and skipped lists, the held ones under Held by you
-// or a label; more than five in one list fold to one row with their count. A title's text in backticks is a code span.
+// ones in Next up where pick takes them, the others in the waiting and skipped lists, the held ones counted (they are
+// listed in the Held column of Held and queued issues); more than five in one list fold to one row with their count. A title's text in backticks is a code span.
 // When their record was not read, one line says so. When GitHub did not list the open issues, they show all the same.
 // Model prices: the built-in prices and the pack's prices, added models and aliases, grouped, searched and each
-// changed in its row here (pricesSection). Held by you or a label: the issues held by you (the control record) or by a label (awaiting-deploy),
-// one line a group (by area by default, or by priority or holding label): its name, count and how
-// many a label holds. Groups start closed, largest first; one opens to five issues, then "Show 5 more"
-// and "Show all (M)" (the page's shared long list). Queue releases an issue the record holds; on one a label holds it removes the label
-// and queues it, as the Board's "Remove the label and queue it", after saying so with a first click. Queue
-// all asks once, naming the count and how many a label holds, and leaves those out unless asked. A row these, Hold or
-// their Undo move shows as moved until a snapshot made after the change shows it (moveJudge). A search by number
-// or title opens the groups with matches. Every change is POST control; the record the host answers with shows at
-// once, and What these rules produce waits for the next snapshot: this file never computes the queue.
+// changed in its row here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
+// moved until a snapshot made after the change shows it (moveJudge). Every change is POST control; the record the host
+// answers with shows at once, and Queue forecast waits for the next snapshot: this file never computes the queue.
 // The guard rule, as everywhere on the Board: a change easily undone (a switch, a cap, a pin, Queue, Hold) acts on one
-// click and the line that says it was done has Undo; one that costs money or time (Retry, Queue all, Queue anyway) or
+// click and the line that says it was done has Undo; one that costs money or time (Retry, Queue anyway) or
 // cannot be undone (removing a label) acts on a second click, as does a Build choice that would skip queued issues.
 // No browser dialog.
 // Open issues: every open issue of the project, each with its state, filtered, sorted, picked and managed (issuesSection).
@@ -103,7 +95,7 @@
   ];
   // A group of rows inside a group of the index (rulesIndexed()): its key, its name, then its rows (by their rule).
   const NOISSUE = ['noissue', 'Cards with no GitHub issue', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld'];
-  // The Rules panel's six groups, in the index's order: key, name, what it holds, and what it shows: a row (by its
+  // The Rules panel's five groups, in the index's order: key, name, what it holds, and what it shows: a row (by its
   // rule) or a group of rows (NOISSUE) each.
   const SETS = [
     ['models', 'Models', 'Three seats for each card.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
@@ -111,9 +103,7 @@
     ['picking', 'Picking', 'Choose which issues enter the belt.', ['build', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'cardusd', 'issueusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],
-    ['order', 'Issue order', 'Inspect held issues and set the order of pinned work.', ['held', 'order']],
   ];
-  const PINS_SHOWN = 5;  // the pins shown before "View remaining N pins"
   const ORDER_MAX = 500;  // the issues one order takes (dashboard_server.py)
   const ARM_MS = 5000;    // a Queue that removes a label, or a Build choice that skips queued issues, waits this long for its second click
   // The finding kinds offered to pick from: those the review prompt names (its P0 level: security, data; its three
@@ -125,15 +115,14 @@
   const DRAFT_KEY = 'conveyor-board-rules-drafts';  // the roles picked here and not yet saved, by project, in this browser
   const ROLES = ['builder', 'reviewer', 'judge'];
   const OTHER = '*other';  // the model list's Other…: a name it does not list, typed in (no model starts with *: MODEL)
-  const BY = [['opened', 'Opened by'], ['area', 'Area'], ['priority', 'Priority'], ['label', 'Label']];
-  // The part, and the ids of the tab's panels drawn from it (PANELS): Rules is the part's own id.
-  const PART = 'rules', HELD_P = `${PART}-held`;
+  // The part, and the ids of the panels drawn from it (PANELS): Rules is the part's own id.
+  const PART = 'rules';
   const S = { d: null, ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, read: null, turned: false, refused: null,
-    kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, busy: false, area: '', kind: '', keep: null, search: '', by: 'opened',
-    open: new Set(), armed: null, unarm: null, asking: null, withLabels: false, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
+    kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, busy: false, area: '', kind: '', keep: null,
+    open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', pinsAll: false, pinMenu: null, dragPin: null, choosing: null, probe: false };
+    ruleSet: 'models', ruleFind: '', choosing: null, probe: false };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
@@ -153,7 +142,7 @@
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
   // pickDraft, each project's seat's models checked and ranges picked, not yet saved ("<repo> <seat>": {<model>: {min, max}}).
   // The Rules panel's index (index()), kept for this page only: ruleSet, the group picked (SETS); ruleFind, the search
-  // typed. pinsAll: every pin shown; pinMenu, the pin whose menu is open; dragPin, the place of the pin being dragged.
+  // typed.
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -365,7 +354,7 @@
         if (rule && repo === OB.repo) onbSet(rule);
         lastWrite(what, undo || null, repo);
         if (done && repo === S.d.repo) done();
-        tell('Done. What the rules produce updates in about a minute.', undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo), repo) : null);
+        tell('Done. Queue forecast updates in about a minute.', undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo), repo) : null);
       }
       return free(ok);
     }, () => { tell('Not done: the host did not answer.'); return free(false); });
@@ -389,9 +378,10 @@
     return b;
   }
 
-  // ---- the held issues: held by you (the control record) or by a label ----
-  // Their name everywhere on this tab: the two of the Board's four "not being built" states they are (the other two,
-  // Skipped by a rule and Waiting on another card, are counted apart).
+  // ---- the open issues (All open issues) ----
+  // The name of the held issues, held by you (the control record) or by a label, in Queue forecast's count: the two of
+  // the Board's four "not being built" states they are (the other two, Skipped by a rule and Waiting on another card,
+  // are counted apart).
   const HELD = 'Held by you or a label';
   const IFILTERS = ['iq', 'istate', 'iprio', 'iarea', 'ilabel', 'iby', 'isort', 'idir'];
   function issuesSection() {
@@ -565,27 +555,27 @@
 
   // Controls that change nothing (the searches, the grouping, the rules' index, the issue filters and picks, and showing
   // more) stay on while a change is out.
-  const STILL = new Set(['held-search', 'held-by', 'held-link', 'list-more', 'list-all', 'pick', 'pick-all', 'rules-find', 'pins-all']
+  const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find']
     .concat(IFILTERS, SETS.map(([k]) => `rules-set-${k}`)));
   // While a change is out every other control is off, a page drawn by "Show more" too.
   const lock = (root) => { if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
-  // The tab's panels, in their default order, each drawn from the one Rules part: [id, title, width, its sections].
-  // Each has its own line (.rules-note: say) under its sections.
+  // The panels drawn from the one Rules part, in their default order: [id, title, width, its sections, its count,
+  // where it is: {tab, order, closed} (the Rules tab when it has none: panel() in app.js)]. Each has its own line
+  // (.rules-note: say) under its sections.
   // A panel's heading actions and title, set from what its draw gave (the presets' panels: parts/rules-presets.js).
   const headOf = (id, acts, title) => { const p = S.at.get(id); if (p) { p.ctx.headActs(...(acts || [])); if (title !== undefined) p.ctx.title(title); } };
   const PANELS = [
-    [PART, 'Rules', 'full', (all) => { headOf(PART, book() ? [button('Export these rules', 'btn-quiet', 'preset-export-rules', 'Export these rules as a preset file', exportRules)] : []);
-      return [head(), presetBar(), index(rules(all))]; }],
+    [PART, 'Rules', 'full', () => { headOf(PART, book() ? [button('Export these rules', 'btn-quiet', 'preset-export-rules', 'Export these rules as a preset file', exportRules)] : []);
+      return [head(), presetBar(), index(rules())]; }, undefined, { order: 1 }],
     [`${PART}-presets`, 'Presets', 'small', () => { const [el, acts] = presetsSection(); headOf(`${PART}-presets`, acts); return [el]; },
       (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null)],
     [`${PART}-preview`, 'Preview', 'wide', () => { const [el, title] = previewSection(); headOf(`${PART}-preview`, [], title || null); return [el]; }],
     [`${PART}-preset-edit`, 'Edit preset', 'full', () => { const [el, acts, title] = editSection(); headOf(`${PART}-preset-edit`, acts, title || null); return [el]; }],
     [`${PART}-preset-projects`, 'Presets on this machine', 'full', () => [projectsSection()[0]],
       (d) => { const n = d && Array.isArray(d.repos) && d.repos.length ? d.repos.length : 1; return `${n} ${n === 1 ? 'project' : 'projects'}`; }],
-    [`${PART}-produce`, 'What these rules produce', 'small', (all) => [produce(all)]],
+    [`${PART}-produce`, 'Queue forecast', 'small', (all) => [produce(all)], undefined, { tab: 'overview', order: 14, closed: true }],
     [`${PART}-prices`, 'Model prices', 'full', () => [pricesSection()]],
-    [HELD_P, HELD, 'full', (all) => [heldSection(all)]],
-    [`${PART}-issues`, 'Open issues', 'full', () => [issuesSection()]],
+    [`${PART}-issues`, 'All open issues', 'full', () => [issuesSection()], undefined, { tab: 'overview', order: 7, closed: true }],
   ];
   // An Undo on a note line armed by undoAsk whose arming ended (timed out, or another armed): the page's reload waits
   // on each [data-armed].
@@ -627,7 +617,7 @@
         note.setAttribute('aria-live', 'polite');
         el.replaceChildren(h('div', 'rules'), note);
       }
-      // "What these rules produce" scrolls inside when taller than the window (app.css): a new snapshot keeps its place.
+      // Queue forecast scrolls inside when taller than the window (app.css): a new snapshot keeps its place.
       const was = el.querySelector('.rules-produce'), top = was ? was.scrollTop : 0;
       el.querySelector('.rules').replaceChildren(...PANELS.find((x) => x[0] === id)[3](all));
       const out = el.querySelector('.rules-produce');
@@ -655,8 +645,8 @@
   const relength = () => S.at.forEach((p) => p.ctx.relength());
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
-  const shared = { AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, PINS_SHOWN, ARM_MS,
-    KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, BY, HELD_P, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
+  const shared = { AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, ARM_MS,
+    KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
     draftPut, draftDrop, say, run, button, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared));
@@ -669,7 +659,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
-    held, rules, index, produce, heldSection, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
+    held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
     presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
@@ -703,9 +693,6 @@
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
-    const view = ctx.project(d);
-    // The Rules show one project: with more than one on the host the Rules panel's heading names it, whatever Show says.
-    if (id === PART) ctx.title(Array.isArray(view.repos) && view.repos.length > 1 && view.repo ? `Rules: ${view.repo}` : null);
     take(d, ctx, id, drawn);
   };
   // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup over every tab (id null).
@@ -734,7 +721,7 @@
     // The machine's cores kept, whichever project is drawn (only the part's top names them); null from an older engine.
     S.cores = d && d.cores && typeof d.cores === 'object' && Array.isArray(d.cores.reserved) ? d.cores : null;
     if (S.d && view.repo !== S.d.repo) {
-      S.picked.clear(); S.open.clear(); S.armed = null; S.asking = null; S.turned = false; S.dep = null;
+      S.picked.clear(); S.open.clear(); S.armed = null; S.turned = false; S.dep = null;
       const pin = !S.ctl && S.floor !== null ? ctl() : null;
       S.kept.set(S.d.repo, { ctl: pin || S.ctl, ctlAt: pin ? S.floor : S.ctlAt, was: S.was, guessed: S.guessed, floor: S.floor, refused: S.refused });
       Object.assign(S, { ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, refused: null }, S.kept.get(view.repo));
@@ -756,22 +743,21 @@
     draw();
   }
 
-  PANELS.forEach(([id, title, size, , count]) => window.DASH_APP.panel({
+  PANELS.forEach(([id, title, size, , count, at]) => window.DASH_APP.panel({
     id,
     title,
     size,
     count,
-    tab: 'rules',  // a tab of its own
+    tab: (at && at.tab) || 'rules',
+    order: at && at.order,
+    closed: !!(at && at.closed),
     part: PART,
     // The Rules panel takes the grid's whole width: in a column beside another panel its label columns left a rule's
     // help a word a line (#1038). A kept layout's other width for it is read as full.
     widths: id === PART ? ['full'] : undefined,
     rows: 'all',
-    // Its rows: each rule, the figures, the next issues and each group of the held issues (so its length can be set).
+    // Its rows: each rule, the figures, the next issues and each group of rules (so its length can be set).
     rowSelector: '.rules-row, .rules-stats, .rules-next, .rules-group',
-    // The Rules tab says when the loop is paused, or the guard has paused it: the pause setting is here. Its first
-    // panel counts it, once.
-    attention: id === PART ? (d) => (d.state === 'paused' || d.state === 'paused by guard' ? 1 : 0) : undefined,
     isEmpty: (d) => d.repo === null && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No rules to show', 'Conveyor did not run on this project on the build machine yet, so it has no rules. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the rules', message)); },

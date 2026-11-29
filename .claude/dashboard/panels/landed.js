@@ -26,6 +26,8 @@ window.DASH_APP.panel({
   title: 'Landed today',
   size: 'wide',
   tab: 'overview',
+  order: 11,
+  closed: true,
   projects: true,
   rows: 5, // the step of its list (ctx.more)
   // The live part holds the newest cards of the day the snapshot keeps; the others of the same day come from the

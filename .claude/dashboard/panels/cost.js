@@ -106,7 +106,8 @@ window.DASH_APP.panel({
   // the page with the left column running on.
   size: 'small',
   tab: 'overview',
-  phoneFolded: true,  // a report: on a phone it starts as its heading (issue 413)
+  order: 10,
+  closed: true,
   projects: true,  // filtered to one project, its cards and its own figures (cards' byRepo); the sessions stay the machine's
   // The figures always show; the rows are the lists under them (the steps not priced, the cost per card).
   rows: 5, // the step of its per-card list (ctx.more)

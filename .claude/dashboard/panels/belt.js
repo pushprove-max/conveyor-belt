@@ -96,6 +96,7 @@
     title: 'On the belt',
     size: 'wide',
     tab: 'overview',
+    order: 4,
     projects: true,  // filtered to one project, cap is that project's own (the part's byRepo)
     rows: 5,  // a card is four lines: five of them fill the panel's default length
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)

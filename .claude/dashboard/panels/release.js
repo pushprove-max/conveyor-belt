@@ -676,6 +676,9 @@
     title: 'Release',
     size: 'small',
     tab: 'overview',
+    order: 12,
+    closed: true,
+    projects: 'each',  // a row for each project that releases with Conveyor, whatever Show picks
     rows: 'all',
     isEmpty: (d) => !releasing(d).length,
     empty(el, ctx) { el.append(ctx.state('empty', 'No project releases with Conveyor.')); },

@@ -212,7 +212,7 @@ adds the path of the file at the end of the command. The files run at the same t
 a file uses the slot of the card's test run when no other file of the card uses it, else a free slot of the pool. A card never
 runs more files at once than it holds slots. A file waits until a slot is free. The output shows each file whole, in
 the order of the card's list. When the time limit of the run stops it, Conveyor stops every file that runs. The suite command (`test.full`) runs when you click Push landed or
-Run full test suite on the Control tab, and in a release. These do not always run every file. When the suite passed
+Run full test suite in Push and tests on the Overview tab, and in a release. These do not always run every file. When the suite passed
 on the same commit, no test runs. After a suite run on an earlier commit, the files that failed there run again, and
 so do the files that the commits since then add or change, and the files that `test.command` picks for those changes.
 A change to the `test` settings of the pack, or to a file that its suite commands name (`test.full` and
@@ -1324,7 +1324,7 @@ decides when a push happens.
 
 Merge PR sets who merges the pull request of Land as `pr`.
 
-- `button` (the default): only you merge it. Use **Merge** on the Board's Control tab, or `conveyor.sh pr merge`.
+- `button` (the default): only you merge it. Use **Merge** in Push and tests on the Board's Overview tab, or `conveyor.sh pr merge`.
 - `release`: the release merges it. `release-prep` runs the whole suite on `conveyor/landing` while its pull request
   is open, and on the default branch on GitHub when none is open. `release` checks
   that head first: the checkout must be on the local default branch, at the head of `conveyor/landing`, while the pull
@@ -1341,7 +1341,7 @@ Merge PR sets who merges the pull request of Land as `pr`.
   the pack cannot run one test file, Conveyor merges with no test run first while Push after a combined test run is
   off, and does not merge while it is on ([Which tests a card runs](#which-tests-a-card-runs)).
 
-With every rule, **Merge** shows on the Control tab while a pull request is open. Conveyor merges with a merge
+With every rule, **Merge** shows in Push and tests on the Overview tab while a pull request is open. Conveyor merges with a merge
 commit. Then your local default branch moves to the remote's default branch, Conveyor closes the issues of the cards
 in the pull request, and the next push opens a new pull request.
 

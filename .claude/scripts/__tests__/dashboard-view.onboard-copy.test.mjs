@@ -35,7 +35,8 @@ function snap(host, over = {}) {
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   return d;
 }
-// Picks widgetshop under Copy from a project.
+// The cases open the page on 3D View: it lists every project, so with Show at All projects it shows no project choice
+// for the setup box to stay off. Picks widgetshop under Copy from a project.
 function copy(w) {
   const sel = act(box(w), 'onboard-copy');
   sel.value = 'widgetshop';
@@ -65,7 +66,7 @@ const far = (w) => box(w).querySelector('.onboard-far');
 // Done without asking and the Split limits not copied, a Never build label sent with the other project's area prefix
 // (the engine here refuses it), and The Test step solo sent while Only the Test step runs tests is still on (refused).
 test('Setup: Copy from a project on another build machine fills each step with its values, its accounts not', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });
   deliver(w, snap('otherhost', { suiteMachine: { kind: 'ssh', target: 'box.example.com' } }));
   assert.ok(!box(w).hidden, 'the setup box is open');
   assert.equal(pressed(w, 'rule-P3'), 'true', 'before the copy, What to build shows its default: P3 on');
@@ -119,7 +120,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
 // again (Next sent suite-machine local, an action only an admin may send, so a member's setup stopped at Limits). From
 // a project on the same build machine, the accounts are copied, and a suite machine the same as this one's sends nothing.
 test('Setup: Copy from a project on the same build machine copies its accounts and sends no value this project holds', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });
   deliver(w, snap('buildhost'));
   copy(w);
   const sends = await walk(w, 'Your yes');
@@ -134,7 +135,7 @@ test('Setup: Copy from a project on the same build machine copies its accounts a
 // were lost; and the Devbox copied into the preview of Release suite runs on started a check (which can lease a box)
 // before the owner confirmed that machine.
 test('Setup: Copy from a project: a click in a copied row keeps its other values; a copied Devbox starts no check', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });
   deliver(w, snap('buildhost', { suiteMachine: { kind: 'devbox' } }));
   copy(w);
   await settle();
@@ -156,7 +157,7 @@ test('Setup: Copy from a project: a click in a copied row keeps its other values
 // lanes; a click on the selected Off with 1 card sent teststep=solo while Only the Test step runs tests was still on
 // (the engine refuses it); and Check the box, on a copied ssh machine not saved, checked the saved machine.
 test('Setup: Copy from a project: a default button, Pick settings lists, Lanes and the Test step send what the box shows', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });
   const d = snap('buildhost', { suiteMachine: { kind: 'ssh', target: 'box.example.com' } }), r = d.panels.rules.data, theirs = r.others.widgetshop;
   delete theirs.control.laneLend;
   theirs.control.rules.pick = 'shadow';
@@ -188,7 +189,7 @@ test('Setup: Copy from a project: a default button, Pick settings lists, Lanes a
 // before) drew Lanes for the copied Cards at once and sent Only the Test step runs tests off before solo: rules the
 // box does not show, changed without being asked.
 test('Setup: Copy from a project in a Review changes no rule confirmed before', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });
   const d = snap('buildhost');
   d.panels.rules.data.control.onboarded = { at: '2026-11-01T00:00:00Z', rules: ['cap', 'teststeponly'] };
   deliver(w, d);
@@ -209,7 +210,7 @@ test('Setup: Copy from a project in a Review changes no rule confirmed before', 
 // Bug: with the copied lanes and lending the same as this project's, Keep as shown on Lanes sent nothing and set
 // Cards at once with it (onbSet), so the step was confirmed at this project's cap 2 while Lanes showed the copied 4.
 test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards at once', async () => {
-  const w = boot();
+  const w = boot({ tab: 'belt3d' });
   const d = snap('buildhost');
   Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [['issue'], ['test']], laneLend: true });
   deliver(w, d);

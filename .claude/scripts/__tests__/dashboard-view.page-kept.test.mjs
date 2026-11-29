@@ -31,11 +31,11 @@ test('a page booted again with the same sessionStorage shows the draft, the Decl
   type(a, yes(a, 'Condition for the yes to #12'), 'Only on Friday');
   type(a, yes(a, 'Why not, for #12'), 'Not this week');
   assert.equal(declined(a).length, 5);
+  panel(a, 'declined').querySelector('.tool.collapse').click();  // it starts closed on Overview
   act(panel(a, 'declined'), 'list-more').click();
   assert.equal(declined(a).length, 10);
   // Bug: the focus stayed on the button, and a keyboard user had to find the first new row again.
   assert.equal(a.document.activeElement, declined(a)[5], 'the focus is on the first new row');
-  tabBtn(a, 'control').click();
   type(a, filter(a), '21');
   assert.deepEqual(inCol(a, 'queue'), [21]);
 
@@ -45,7 +45,6 @@ test('a page booted again with the same sessionStorage shows the draft, the Decl
   assert.equal(yes(b, 'Condition for the yes to #12').value, 'Only on Friday');
   assert.equal(yes(b, 'Why not, for #12').value, 'Not this week');
   assert.equal(declined(b).length, 10, 'the same number of Declined rows');
-  tabBtn(b, 'control').click();
   assert.equal(filter(b).value, '21');
   assert.deepEqual(inCol(b, 'queue'), [21], 'the kept filter filters the columns');
 });
@@ -113,7 +112,6 @@ test('a page whose sessionStorage throws on each call boots, draws every panel, 
   act(panel(w, 'declined'), 'list-more').click();
   assert.equal(declined(w).length, 10, 'the length is kept for the page\'s life');
   type(w, answer(w), 'Ship on Monday');
-  tabBtn(w, 'control').click();
   assert.equal(state(w, 'board'), 'ready');
   type(w, filter(w), '21');
   assert.deepEqual(inCol(w, 'queue'), [21]);

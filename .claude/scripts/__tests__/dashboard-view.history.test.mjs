@@ -144,7 +144,7 @@ test('a history read the server answers 304 to, its ETag unchanged, draws nothin
 test('a collapsed Declined, alone of the four on the tab, asks for no history until it is expanded', async () => {
   const w = boot();
   for (const id of ['landed', 'metrics', 'cost']) hidePanel(w, id);
-  panel(w, 'declined').querySelector('.tool.collapse').click();
+  assert.equal(panel(w, 'declined').dataset.collapsed, 'true', 'Declined starts closed on Overview');
   w.historyBody = { updatedAt: iso(T0), panels: clone(full().panels) };
   deliver(w, full());
   await settle(); await settle();

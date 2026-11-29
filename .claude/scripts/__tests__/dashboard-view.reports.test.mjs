@@ -4,7 +4,7 @@
 // (UX30) are in dashboard-view.belt3d.test.mjs. No test lays the page out in a browser.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { STORE, iso, T0, P, OVERVIEW, CARD_METRICS, METRIC_TOTALS, boot, panel, saved, kept, deliver, full, later, cases } from './dashboard-view.helpers.mjs';
+import { STORE, iso, T0, P, OVERVIEW, OVERVIEW_CLOSED, CARD_METRICS, METRIC_TOTALS, boot, panel, saved, kept, deliver, full, later, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -14,9 +14,9 @@ const folded = (w, id) => panel(w, id).querySelector('.panel-body').hidden;
 
 // Bug it catches: on the phone, Overview was one column about 13,600 px tall, every panel open, so Needs you and the
 // belt were followed by fifteen screens of reports. At 390 and 600 px (one column) Lanes, Cost and Metrics start
-// collapsed, each still its heading with its control to open it; every other panel is open, and nothing is kept until
-// the owner changes something.
-test('on a phone, Lanes, Cost and Metrics start as their headings and every other Overview panel is open', () => {
+// collapsed, each still its heading with its control to open it; every other panel is open but those that start closed
+// at every width (OVERVIEW_CLOSED), and nothing is kept until the owner changes something.
+test('on a phone, Lanes, Cost and Metrics start as their headings and every other Overview panel not marked closed is open', () => {
   for (const width of [390, 600]) {
     const w = boot({ width });
     deliver(w, full());
@@ -28,17 +28,17 @@ test('on a phone, Lanes, Cost and Metrics start as their headings and every othe
       assert.equal(fold.getAttribute('aria-expanded'), 'false');
       assert.match(fold.getAttribute('aria-label'), /^Expand /);
     }
-    for (const id of OVERVIEW.filter((x) => !REPORTS.includes(x))) assert.equal(folded(w, id), false, `${id} is open at ${width} px`);
+    for (const id of OVERVIEW.filter((x) => !REPORTS.includes(x))) assert.equal(folded(w, id), OVERVIEW_CLOSED.includes(id), `${id} is ${OVERVIEW_CLOSED.includes(id) ? 'closed' : 'open'} at ${width} px`);
     assert.equal(w.localStorage.getItem(STORE), null, 'a default, not a kept layout');
   }
 });
 
 // Bug it catches: the phone's default folding the reports on a laptop too, where there is room for them.
-test('on a wider screen every Overview panel starts open', () => {
+test('on a wider screen only the Overview panels marked closed start closed', () => {
   for (const width of [701, 1000, 1440]) {
     const w = boot({ width });
     deliver(w, full());
-    for (const id of OVERVIEW) assert.equal(folded(w, id), false, `${id} is open at ${width} px`);
+    for (const id of OVERVIEW) assert.equal(folded(w, id), OVERVIEW_CLOSED.includes(id), `${id} is ${OVERVIEW_CLOSED.includes(id) ? 'closed' : 'open'} at ${width} px`);
   }
 });
 
@@ -49,7 +49,7 @@ test('on a phone, a report the owner opened stays open on the next visit', () =>
   panel(w, 'metrics').querySelector('.tool.collapse').click();
   later(w);
   assert.equal(folded(w, 'metrics'), false);
-  assert.deepEqual(kept(w).collapsed, ['lanes', 'cost']);
+  assert.deepEqual(kept(w).collapsed, OVERVIEW_CLOSED, 'the closed ones (Lanes and Cost among them), not Metrics');
   const again = boot({ width: 390, store: { [STORE]: JSON.stringify(saved(w)) } });
   deliver(again, full());
   assert.deepEqual(REPORTS.map((id) => folded(again, id)), [true, true, false]);

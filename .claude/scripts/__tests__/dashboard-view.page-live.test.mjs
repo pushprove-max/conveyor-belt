@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { read, html, css, LIST, T0, iso, clone, CONTROL_IDS, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, boot, $, panel, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, groupEl, heldMany, P, full, SAYS, cases, settle } from './dashboard-view.helpers.mjs';
+import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A case loads only the panels it reads (`list`): a tab's panels are on the page only while that tab is open, and
@@ -18,7 +18,6 @@ test('source text is shown as text, never as markup', () => {
   data.panels.belt.data.cards[0].title = evil;
   data.panels.needs.data.decisions[0].question = evil;
   data.panels.needs.data.cards.blocked[0].reason = evil;
-  data.panels.queue.data.next[0].title = evil;
   data.panels.landed.data.cards[0].title = evil;
   data.panels.lanes.data.records[0].research.run.topic = evil;
   data.panels.health.data.host.error = evil;
@@ -31,27 +30,24 @@ test('source text is shown as text, never as markup', () => {
   deliver(w, data);
   assert.equal(w.document.querySelectorAll('img, b').length, 0, 'no element came from source text');
   assert.ok(panel(w, 'belt').textContent.includes(evil), 'the text itself is shown');
-  const c = boot({ tab: 'control', list: CONTROL_IDS });
+  const c = boot({ list: ['board'] });
   deliver(c, data);
-  assert.equal(c.document.querySelectorAll('img, b').length, 0, 'no element came from source text on the Control tab');
+  assert.equal(c.document.querySelectorAll('img, b').length, 0, 'no element came from source text in the Board\'s panels');
   assert.ok(panel(c, 'board').textContent.includes(evil));
 });
 
 test('an issue number is a link only to a GitHub issue address', () => {
-  const w = boot({ list: ['belt', 'queue'] });
+  const w = boot({ list: ['belt'] });
   const data = full();
-  data.panels.queue.data.next[0].url = 'javascript:alert(1)';
-  data.panels.queue.data.next[1].url = 'https://github.com.evil.example/a/b/issues/21';
-  data.panels.queue.data.awaitingDeploy[0].url = 'javascript:alert(1)';
-  data.panels.queue.data.awaitingDeploy[1].url = null;
+  const [first, second] = data.panels.belt.data.cards;
+  data.panels.belt.data.cards = [first, { ...clone(second), card: 'c9-90', issue: 90, url: 'javascript:alert(1)' },
+    { ...clone(second), card: 'c9-91', issue: 91, url: 'https://github.com.evil.example/a/b/issues/91' }];
   deliver(w, data);
-  // a.issue: the queue's own "see Held" link (issue 415) is not an issue address.
-  assert.equal(panel(w, 'queue').querySelectorAll('a.issue').length, 0, 'neither address is a GitHub issue');
   const a = panel(w, 'belt').querySelector('a.issue');
   assert.equal(a.href, `${P}/63`);
   assert.equal(a.rel, 'noopener noreferrer');
   assert.equal(a.textContent, '#63');
-  assert.equal(panel(w, 'belt').querySelectorAll('a').length, 1, 'a card with no address shows its number as text');
+  assert.equal(panel(w, 'belt').querySelectorAll('a').length, 1, 'a javascript: address and one of another host are no link: their numbers show as text');
 });
 
 // ---- a refresh leaves a panel alone unless its own data changed ----
@@ -67,10 +63,10 @@ test('a refresh re-renders only the panels whose data changed', () => {
     assert.equal(panel(w, id).querySelector('.panel-body').firstElementChild, kept[id], `${id} keeps its nodes`);
   }
   const changed = full();
-  changed.panels.queue.data.next.pop();
+  changed.panels.landed.data.cards.pop();
   next(w, changed);
-  assert.equal(panel(w, 'queue').dataset.renders, '2');
-  for (const id of OVERVIEW) if (id !== 'queue') assert.equal(panel(w, id).dataset.renders, '1', `${id} did not change, so it was not drawn again`);
+  assert.equal(panel(w, 'landed').dataset.renders, '2');
+  for (const id of OVERVIEW) if (id !== 'landed') assert.equal(panel(w, id).dataset.renders, '1', `${id} did not change, so it was not drawn again`);
 });
 
 test('a time keeps counting between refreshes without a re-render: the time in the step and the overall time', () => {
@@ -127,7 +123,7 @@ test('the page loads only its own files and is never blank', () => {
   assert.deepEqual(Array.from(html.matchAll(/<script src="([^"]+)">/g), (m) => m[1]), ['app.js', 'head.js', 'panels/index.js', 'boot.js']);
   assert.doesNotMatch(html, /<script>|<style|style="|https?:\/\//, 'no inline code or style, and nothing from another host');
   assert.ok((html.match(/class="skeleton"/g) || []).length >= 3, 'placeholders show before the page\'s code has run');
-  for (const tab of ['overview', 'control', 'rules']) {
+  for (const tab of ['overview', 'rules']) {
     const w = boot({ tab, list: LIST.filter((x) => TAB(x) === tab) });
     for (const id of LIST.filter((x) => TAB(x) === tab)) {
       assert.equal(state(w, id), 'loading');
@@ -195,7 +191,7 @@ const bannerAsGuideSays = (w) => {
 };
 
 test('a first load that fails says so in every panel; a later one keeps the last snapshot', () => {
-  const w = boot({ list: [...OVERVIEW, ...BELT3D_IDS, ...CONTROL_IDS, ...RULES_IDS] });
+  const w = boot({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'] });
   pending(w, 'data.js').dispatchEvent(new w.Event('error'));
   assert.equal(w.document.getElementById('status').textContent, 'No data');
   assert.equal(w.document.getElementById('banner').hidden, false);
@@ -206,11 +202,10 @@ test('a first load that fails says so in every panel; a later one keeps the last
     assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
     assert.ok(panel(w, id).textContent.includes(SAYS[id].failed));
   }
+  for (const id of OVERVIEW_IDS.filter((x) => !OVERVIEW.includes(x))) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
   // The other tab, opened before any data: its panels say so too.
   w.document.getElementById('tab-belt3d').click();
   for (const id of BELT3D_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
-  w.document.getElementById('tab-control').click();
-  for (const id of CONTROL_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
   w.document.getElementById('tab-rules').click();
   for (const id of RULES_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
   w.document.getElementById('tab-overview').click();
@@ -349,24 +344,6 @@ test('a new copy waits while a panel\'s own two-click button is armed, whatever 
   assert.equal(w.navigations, 1);
 });
 
-// Bug: a question that waits for its confirm with no time limit (Rules' Queue all) was not seen, and the page reloaded
-// under it.
-test('a new copy waits while a question waits for its confirm, until it is cancelled', () => {
-  const w = boot({ tab: 'rules', list: ['rules'] });
-  deliver(w, heldMany());
-  // The held list grouped by Area (its default is Opened by), for the group web's Queue all.
-  const by = w.document.querySelector('#panel-rules-held [data-act="held-by"]');
-  by.value = 'area'; by.dispatchEvent(new w.Event('change'));
-  act(groupEl(w, 'web'), 'queue-all').click();
-  newCopy(w);
-  later(w);
-  tick(w, 1000);
-  assert.equal(w.navigations, 0, 'the question stays open');
-  act(groupEl(w, 'web'), 'queue-all-no').click();
-  tick(w, 1000);
-  assert.equal(w.navigations, 1);
-});
-
 // Bug: a panel drew a typed field again as a new element (Release's version), and the new one was not known as typed:
 // the page reloaded and lost the draft.
 const releaseRec = (repo) => ({ repo, url: `https://github.com/example/${repo}`, suites: [],
@@ -422,7 +399,7 @@ test('a new copy waits while a draft has text in a panel of another tab', async 
   deliver(w, full());
   const needs = panel(w, 'needs');
   type(w, answerField(w), 'Ship on Monday');
-  w.document.getElementById('tab-control').click();
+  w.document.getElementById('tab-rules').click();
   assert.equal(needs.isConnected, false, 'Needs you is out of the page');
   await settle();  // every read the page sent is answered: the draft alone holds the reload
   newCopy(w);
@@ -502,7 +479,7 @@ test('the collector can be restarted from the page, on a second click', async ()
 
 // ---- the live feed: the page server's /events ----
 // The page, not a panel, decides what the feed draws: three panels are enough to see one drawn and the others not.
-const FEW = ['belt', 'queue', 'health'];
+const FEW = ['belt', 'landed', 'health'];
 test('the live feed: its snapshot draws the page, a change redraws only its own panel, and data.js is read only while it is closed', () => {
   const w = boot({ feed: true, list: FEW });
   assert.deepEqual(w.sources.map((s) => s.url), ['events'], 'the page opens one feed, at its own address');
@@ -638,22 +615,23 @@ test('health stops saying Live when the live feed stops writing, with no new dat
 });
 
 test('the live feed: a change to a panel of the other tab is kept and drawn when that tab opens; its count on the tab moves at the next frame', () => {
-  const w = boot({ feed: true, list: ['rules'] });
+  const w = boot({ feed: true, list: ['board'], tab: 'rules' });
   const es = w.sources[0];
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
-  deliver(w, full());
+  const d = full();
+  d.panels.needs.data.cards = { waiting: [], blocked: [] };
+  deliver(w, d);
   es.readyState = 1; es.emit('open');
-  const part = clone(full().panels.rules);
+  const part = clone(full().panels.board);
   part.data.state = 'paused';
-  es.emit('panel', { id: 'rules', part, updatedAt: iso(T0) });
-  assert.equal(panel(w, 'rules'), null, 'the Rules panel is not drawn on Overview');
+  es.emit('panel', { id: 'board', part, updatedAt: iso(T0) });
+  assert.equal(panel(w, 'board-loop'), null, 'Pause and stop is not drawn on Rules');
   // The tabs are drawn at most once a frame, after every event that came before that frame (issue 498).
   for (const f of w.frames.splice(0)) f();
-  assert.equal(w.document.getElementById('tab-rules').querySelector('.tab-count').textContent, '· 1', 'Rules counts the pause');
-  w.document.getElementById('tab-rules').click();
-  assert.equal(state(w, 'rules'), 'ready');
-  // Its figures are in What these rules produce, a panel drawn from the same part.
-  assert.equal(panel(w, 'rules-produce').querySelector('[data-figure]') !== null, true);
+  assert.equal(w.document.getElementById('tab-overview').querySelector('.tab-count').textContent, '· 1', 'Overview counts the pause');
+  w.document.getElementById('tab-overview').click();
+  assert.equal(state(w, 'board-loop'), 'ready');
+  assert.match(panel(w, 'board-loop').querySelector('.board-state').textContent, /Paused/, 'drawn from the change kept while Rules was in view');
 });
 
 test('the seconds since a running step\'s last output count each second', () => {

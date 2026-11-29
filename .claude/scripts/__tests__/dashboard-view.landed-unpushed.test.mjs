@@ -43,8 +43,8 @@ test('the Board: a parent row shows a part that landed on an earlier day and is 
   assert.deepEqual(Array.from(det.querySelectorAll('.board-part'), (li) => [li.dataset.part, li.dataset.state]), [['#50', 'landed'], ['#61', 'waiting']]);
 });
 
-test('Rules: a landed, unpushed issue is Landed, not pushed among the open issues, not Skipped by a rule', () => {
-  const w = boot({ tab: 'rules' });
+test('All open issues: a landed, unpushed issue is Landed, not pushed among the open issues, not Skipped by a rule', () => {
+  const w = boot();
   const d = full(), r = d.panels.rules.data;
   r.open.held = r.open.held.concat([LANDED]);
   r.open.issues = [{ repo: 'sample', issue: 50, title: 'Landed one', priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' }];

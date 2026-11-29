@@ -195,12 +195,14 @@
   // drawn on every tab from the last data, whichever tab the parts are for, and count like a panel's figures.
   const DASH = '—';
   const panelHref = (id) => `index.html?tab=${modules.has(id) ? tabOf(id) : 'overview'}#panel-${id}`;
-  // Opens the tab a panel is on and takes the focus to it; a panel the owner hid says where to bring it back.
+  // Opens the tab a panel is on, expands the panel when it is collapsed (a jump goes to what the panel shows) and takes
+  // the focus to it; a panel the owner hid says where to bring it back.
   function goTo(id) {
     if (!modules.has(id)) return;
     setTab(tabOf(id), true);
     const p = panels.get(id);
     if (p.el.hidden) { say(`${p.mod.title} is not on the page. Use Customize to show it again.`); return; }
+    if (lay().collapsed.includes(id)) toggle('collapsed', id, false);
     p.el.tabIndex = -1;
     if (typeof p.el.scrollIntoView === 'function') p.el.scrollIntoView({ block: 'start', behavior: motion() ? 'smooth' : 'auto' });
     p.el.focus({ preventScroll: true });
@@ -342,7 +344,7 @@
     tiles.filter((t) => t.spec.drop).sort((a, b) => a.spec.drop - b.spec.drop).forEach((t) => {
       if (total > room) { total -= width.get(t); t.a.hidden = true; }
     });
-    // The sticky head's height, for a box that fits the window under it (the Rules' "What these rules produce", app.css).
+    // The sticky head's height, for a box that fits the window under it (Queue forecast, app.css).
     const top = box.closest('.top');
     if (top) doc.documentElement.style.setProperty('--head-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);
   }

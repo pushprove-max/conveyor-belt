@@ -480,6 +480,26 @@
     }
     if (col === 'held') heldWhy(el, item);
     moves(el, item, col);
+    if (col === 'held') changeView(el, item);
+  }
+  // A card the pick held again after someone changed its text since your release (the snapshot's open.held changed:
+  // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to beside the text now. The issues
+  // whose change is open stay so across redraws.
+  const changeOpen = new Set();
+  function changeView(el, item) {
+    const h = S.ctx.h, c = item.changed;
+    if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return;
+    const open = changeOpen.has(item.issue);
+    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes beside the text now`,
+      () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
+    b.setAttribute('aria-expanded', String(open));
+    el.querySelector('.board-moves').append(b);
+    if (!open) return;
+    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), h('pre', 'seen', text)); return p; };
+    const box = h('div', 'rules-change');
+    box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
+      side('Now', typeof c.now === 'string' ? c.now : ''));
+    el.append(box);
   }
   // The line of a card in Building or Review: its step, the time in it and its cost so far.
   function workMeta(col, item) {

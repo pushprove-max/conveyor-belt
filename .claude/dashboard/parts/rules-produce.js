@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// What the Rules tab's rules produce, the held issues grouped, and the open issues' rows and filters. Part of
+// What the rules produce (Queue forecast) and the open issues' rows and filters (All open issues). Part of
 // panels/rules.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let RELEASE_MAX, DEPENDS_MAX, BY, HELD_P, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
-    moveOf, moveNote, say, run, send, guarded, button, HELD, held, unlisted, heldUnknown, groups, labelMark, matches,
-    queueOne, queueAll, IFILTERS, lock, draw, relength;
+  let RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
+    moveOf, moveNote, say, run, send, guarded, button, HELD, IFILTERS, draw, relength;
 
   // ---- right: what the rules produce, as the snapshot says ----
   function stat(key, value, label) {
@@ -183,7 +182,6 @@
   }
   function produce(all) {
     const h = S.ctx.h, d = S.d, f = d.forecast && typeof d.forecast === 'object' ? d.forecast : null, el = h('section', 'rules-side rules-produce');
-    el.append(h('h3', 'board-head', 'What these rules produce'));
     if (S.ctl) el.append(h('p', 'board-from', 'Changed here: this side shows it in about a minute.'));
     const unread = Array.isArray(d.cards) ? [] : [h('p', 'warn-note', 'Conveyor could not read the cards with no GitHub issue.')];
     if (d.queue === null || d.queue === undefined) {
@@ -206,7 +204,7 @@
     if (readyCards().length) nextUp(el, [], []);
     skippedList(el, []);
   }
-  // The counts of What these rules produce: ready (q), waiting on another card (wa), held (all) and skipped (sk), each
+  // The counts of Queue forecast: ready (q), waiting on another card (wa), held (all) and skipped (sk), each
   // with the cards with no GitHub issue that are so.
   function produceStats(all, q, sk, wa) {
     const h = S.ctx.h, stats = h('div', 'rules-stats'), waiting = wa.length + waitingCards().length;
@@ -315,157 +313,6 @@
       ul.append(...folded('skipped', skc, (x) => cardRow('rules-skip', x, h('span', 'board-from', why(x.rule)))));
       el.append(h('h4', 'board-label', 'Skipped'), ul);
     }
-  }
-
-  // ---- under both: the held issues, grouped ----
-  // A row the pick held again after someone changed its text since your release (the snapshot's changed: {by, before,
-  // now}, edited() in lib/pick.sh): the warn chip that names them, and Show the change, which shows the text you said
-  // yes to beside the text now. The issues whose change is open stay so across redraws.
-  const changeOpen = new Set();
-  function changedPart(x, li) {
-    const h = S.ctx.h, c = x.changed;
-    if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return null;
-    li.append(S.ctx.chip(`Changed by @${c.by} after your yes: read it again to build it`, 'warn'));
-    const open = changeOpen.has(x.issue);
-    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${x.issue}: the text at your yes beside the text now`,
-      () => { if (changeOpen.has(x.issue)) changeOpen.delete(x.issue); else changeOpen.add(x.issue); draw(); });
-    b.setAttribute('aria-expanded', String(open));
-    li.append(b);
-    if (!open) return null;
-    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), h('pre', 'seen', text)); return p; };
-    const box = h('div', 'rules-change');
-    box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
-      side('Now', typeof c.now === 'string' ? c.now : ''));
-    return box;
-  }
-  function heldRow(x) {
-    const h = S.ctx.h, li = h('li', 'rules-held-row'), t = `#${x.issue}`;
-    li.dataset.issue = String(x.issue);
-    li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'rules-prio', prio(x)), ...[S.ctx.submitter(x.by)].filter(Boolean));
-    x.holds.forEach((l) => li.append(S.ctx.chip(l, 'warn')));
-    const change = changedPart(x, li);
-    const m = moveOf(x.issue);
-    if (m && !m.error) { li.classList.add('is-pending'); li.append(moveNote(m)); if (change) li.append(change); return li; }
-    if (m) li.append(moveNote(m));
-    if (x.how === 'release') li.append(button('Queue', 'btn-quiet', 'queue', `Queue ${t}: release it from the hold`, () => queueOne(x)));
-    else if (x.how === 'unlabel') {
-      const armed = S.armed === x.issue, what = `${x.holds.length === 1 ? 'the label' : 'the labels'} ${x.holds.join(', ')}`;
-      const b = button(armed ? `Click again: remove ${what} on GitHub` : 'Queue', armed ? 'board-danger' : 'btn-quiet', 'queue',
-        armed ? `Confirm: remove ${what} from ${t} on GitHub and queue it` : `Queue ${t}: remove ${what} and queue it`, () => queueOne(x));
-      b.setAttribute('aria-pressed', String(armed));
-      if (armed) b.dataset.armed = '';
-      li.append(b);
-    } else {
-      const r = x.rest[0] || {};
-      li.append(h('span', 'board-from', r.kind === 'standing' ? 'a standing rule skips it' : r.kind === 'rule' ? `also skipped: ${why(r.rule)}` : r.kind === 'waits' ? 'also waits for another issue' : r.kind === 'approve' ? 'also waits for your yes before its build' : 'also held by its card'));
-    }
-    if (change) li.append(change);
-    return li;
-  }
-  // The issues a collaborator or someone outside opened are read before they are queued: their Opened by group has
-  // Read and queue… in place of Queue all, which opens Needs you's walk-through on the group (the address's walk). The
-  // walk-through lists only the issues your hold holds (you), so a group that only labels hold keeps Queue all.
-  function readQueue(g) {
-    if (S.by !== 'opened' || (g.key !== 'outside' && g.key !== 'collaborator') || !g.items.some((x) => x.you)) return null;
-    return button('Read and queue…', 'btn-quiet', 'read-queue', `Read and queue the issues of ${g.name}, one at a time, in Needs you`,
-      () => { S.ctx.params({ walk: g.key }); S.ctx.goTo('needs'); });
-  }
-  function group(g, searching) {
-    const h = S.ctx.h, key = `${S.by}:${g.key}`, el = h('div', 'rules-group');
-    el.dataset.group = g.key;
-    const items = searching ? g.items.filter(matches) : g.items;
-    const open = searching || S.open.has(key);
-    const head = h('div', 'rules-group-head');
-    const tog = h('button', 'rules-group-toggle');
-    tog.type = 'button'; tog.dataset.act = 'group';
-    tog.setAttribute('aria-expanded', String(open));
-    const mark = labelMark(items);
-    tog.append(h('span', 'rules-caret', open ? '▾' : '▸'), h('span', 'rules-group-name', g.name), h('span', 'rules-group-count', String(items.length)));
-    if (mark) tog.append(h('span', 'rules-group-mark', mark));
-    tog.setAttribute('aria-label', `${g.name}: ${plural(items.length, 'issue', 'issues')}${mark ? `, ${mark}` : ''}; ${open ? 'open' : 'closed'}`);
-    tog.addEventListener('click', () => { if (S.open.has(key)) S.open.delete(key); else S.open.add(key); draw(); relength(); });
-    // Queue all costs a build of each: its second click is the "Queue N" of the question it opens.
-    const all = button('Queue all', 'btn-cost', 'queue-all', `Queue all ${g.items.length} of ${g.name}`, () => { S.asking = key; S.withLabels = false; draw(); });
-    all.dataset.guard = 'spend';
-    head.append(tog, readQueue(g) || all);
-    el.append(head);
-
-    // Queue all asks once: the count, how many a label holds, and those are left out unless asked.
-    if (S.asking === key) {
-      const labelled = g.items.filter((x) => x.holds.length).length, unlabel = g.items.filter((x) => x.how === 'unlabel').length;
-      const rel = g.items.filter((x) => x.how === 'release').length, none = g.items.length - rel - unlabel;
-      const ask = h('div', 'rules-ask');
-      ask.setAttribute('role', 'group'); ask.setAttribute('aria-label', `Queue all of ${g.name}`); ask.dataset.armed = '';
-      ask.append(h('p', null, `Queue all ${plural(g.items.length, 'issue', 'issues')} of ${g.name}? ${labelled ? `A label holds ${labelled} of them (${labelMark(g.items)}): if you do not include them, Conveyor leaves them out.` : 'No label holds any of them.'}${none ? ` Something else also holds ${plural(none, 'issue', 'issues')}, and you cannot queue ${none === 1 ? 'it' : 'them'} from here.` : ''}`));
-      const acts = h('div', 'rules-ask-acts');
-      if (unlabel) {
-        const lab = h('label', 'rules-check'), box = h('input');
-        box.type = 'checkbox'; box.checked = S.withLabels; box.dataset.act = 'queue-all-labels';
-        box.addEventListener('change', () => { S.withLabels = box.checked; draw(); });
-        lab.append(box, h('span', null, `Also remove the labels from ${unlabel} and queue them`));
-        acts.append(lab);
-      }
-      const k = rel + (S.withLabels ? unlabel : 0);
-      acts.append(button(`Queue ${k}`, 'btn-primary', 'queue-all-yes', `Queue ${plural(k, 'issue', 'issues')} of ${g.name}${S.withLabels && unlabel ? `, removing the labels of ${unlabel}` : ''}`, () => queueAll(g, S.withLabels)),
-        button('Cancel', 'btn-quiet', 'queue-all-no', 'Do not queue them', () => { S.asking = null; S.withLabels = false; draw(); }));
-      ask.append(acts);
-      el.append(ask);
-    }
-
-    if (open) {
-      const ul = h('ul', 'rules-held-list');
-      ul.setAttribute('aria-label', `Held: ${g.name}`);
-      el.append(ul, (S.at.has(HELD_P) ? S.at.get(HELD_P).ctx : S.ctx).more(`held:${key}`, items, (xs) => { ul.replaceChildren(...xs.map(heldRow)); lock(ul); }));
-    }
-    return el;
-  }
-  function heldGroups(all) {
-    const h = S.ctx.h, box = h('div', 'rules-groups'), searching = S.search.trim() !== '';
-    const gs = groups(all).filter((g) => !searching || g.items.some(matches));
-    gs.forEach((g) => box.append(group(g, searching)));
-    if (!all.length) box.append(h('p', 'board-empty', 'Nothing holds an issue.'));
-    else if (!gs.length) box.append(h('p', 'board-empty', 'No held issue matches the search.'));
-    // The held cards are searched by their kind and title.
-    heldCardList(box, heldCards().filter((x) => !searching || matches({ issue: '', title: `${x.kind} ${x.title}` })));
-    return box;
-  }
-  // The held cards with no GitHub issue (hc) under their own heading, added to box: the Board has no Queue for them.
-  function heldCardList(box, hc) {
-    if (!hc.length) return;
-    const h = S.ctx.h, ul = h('ul', 'rules-held-list');
-    ul.setAttribute('aria-label', 'Held cards with no GitHub issue');
-    ul.append(...folded('held', hc, (x) => cardRow('rules-held-row', x, h('span', 'rules-prio', prio(x)), S.ctx.chip('held', 'warn'))));
-    box.append(h('h4', 'board-label', 'Held cards with no GitHub issue'), ul);
-  }
-  function heldSection(all) {
-    const h = S.ctx.h, el = h('section', 'rules-held');
-    el.id = 'rules-held';
-    if (unlisted()) {
-      el.append(h('h3', 'board-head', HELD), h('p', 'warn-note', `${S.d.issuesError || 'GitHub did not list the open issues.'} ${heldUnknown()}`));
-      heldCardList(el, heldCards());
-      return el;
-    }
-    el.append(h('h3', 'board-head', `${HELD} · ${all.length + heldCards().length}`));
-    const tools = h('div', 'rules-held-tools');
-    const search = h('input', 'field rules-search');
-    search.type = 'search'; search.placeholder = 'Search number, title or @login'; search.dataset.act = 'held-search';
-    search.setAttribute('aria-label', 'Search the held issues by number, title or who opened them');
-    search.value = S.search;
-    search.addEventListener('input', () => {
-      S.search = search.value;
-      el.querySelector('.rules-groups').replaceWith(heldGroups(held()));
-      relength();
-    });
-    const by = h('select', 'field board-select');
-    by.dataset.act = 'held-by';
-    by.setAttribute('aria-label', 'Group the held issues by');
-    BY.forEach(([v, text]) => { const o = h('option', null, text); o.value = v; o.selected = v === S.by; by.append(o); });
-    by.addEventListener('change', () => { S.by = by.value; S.asking = null; draw(); relength(); });
-    const byLab = h('label', 'rules-by');
-    byLab.append(h('span', 'board-from', 'Group by'), by);
-    tools.append(search, byLab);
-    el.append(tools, heldGroups(all));
-    return el;
   }
 
   // ---- under them all: every open issue of the project, with its state, to filter, sort, pick and manage ----
@@ -581,10 +428,9 @@
     return li;
   }
   window.DASH_APP.part('rules-produce', function (shared) {
-    ({ RELEASE_MAX, DEPENDS_MAX, BY, HELD_P, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
-      moveOf, moveNote, say, run, send, guarded, button, HELD, held, unlisted, heldUnknown, groups, labelMark,
-      matches, queueOne, queueAll, IFILTERS, lock, draw, relength } = shared);
-    return { produce, heldSection, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
+    ({ RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
+      moveOf, moveNote, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
+    return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, issueRow };
   });
 })();

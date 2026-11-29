@@ -5,10 +5,10 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+  let KIND, MODEL, KINDS_MAX, STANDING, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
@@ -214,7 +214,7 @@
     sel.addEventListener('change', () => send(action, sel.value ? [sel.value] : []));
     return sel;
   }
-  function rules(all) {
+  function rules() {
     const h = S.ctx.h, d = S.d, c = ctl(), el = h('section', 'rules-side');
     el.append(h('h3', 'board-head', 'Rules'));
     // The machine answered (one it cannot reach gives the panel its error state), but the settings it holds do not
@@ -226,7 +226,7 @@
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
-    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); rulesHeld(el, all); rulesPins(el, c, d); presetMarks(el); rulesIndexed(el);
+    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); presetMarks(el); rulesIndexed(el);
     return el;
   }
   // The rows of the Rules panel (rules), a function each, in the panel's order: each appends its rows to el. d: the
@@ -397,7 +397,7 @@
     const pOff = choice('Off', 'push-off', 'Push on landing: off', !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
     pOn.disabled = pOff.disabled = !pushKnown;
     el.append(row('push', 'Push on landing', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Push after a combined test run is On',
-      seg('Push on landing', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Control tab pushes them') : newer(pushKnown)));
+      seg('Push on landing', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
   }
   function rulesLand(el, c) {
     const h = S.ctx.h;
@@ -409,7 +409,7 @@
     lMain.disabled = lPr.disabled = !landK;
     el.append(row('land-as', 'Land as', 'where the push sends the cards that landed',
       seg('Land as', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
-    // Merge PR: who merges that pull request. Button (the default): only you, with Merge on the Control tab; Release:
+    // Merge PR: who merges that pull request. Button (the default): only you, with Merge on the Overview tab; Release:
     // the release merges it before it tags; Idle: Conveyor merges it when nothing is on the belt and nothing can be
     // picked, once the test files linked to its cards succeed. The record's value, else the pack's (prNow).
     const pm = prNow(c), pmK = prKnown();
@@ -653,77 +653,9 @@
       el.append(row(`standing-${k}`, name, what, seg(name, sOn, sOff), standingOn ? offLine(on, 'the Foreman asks you first') : newer(false)));
     });
   }
-  function rulesHeld(el, all) {
-    const h = S.ctx.h;
-    // Held issues: the count, as a link to the list in the Held panel, which a click opens first when it is collapsed.
-    const link = h('a', 'rules-link', `View ${plural(all.length, 'held issue', 'held issues')}`);
-    link.href = '#rules-held'; link.dataset.act = 'held-link'; link.addEventListener('click', () => { if (typeof S.ctx.expand === 'function') S.ctx.expand('rules-held'); });
-    el.append(unlisted() ? row('held', 'Held issues', 'parked issues', h('span', 'board-from', heldUnknown()))
-      : row('held', 'Held issues', 'parked issues', all.length ? link : h('span', 'board-value', 'No issue is held.')));
-  }
-  // The pinned order, when there is one: one row a pin, the issues first and then the card ids (pick() takes a pinned issue before every card; a stable sort), with its number (a card id as text) and title (as the snapshot's queue, held,
-  // waiting, skipped and open issues give it), a drag handle and a menu of Move up (not on the first), Move down (not on the
-  // last) and Unpin; the first PINS_SHOWN, then "View remaining N pins". unpin takes this one issue out of the
-  // record's order on the host, under its lock: an order sent whole from here would drop a pin set elsewhere (the Board).
-  // A pin the snapshot's open issues lack is closed, and is not shown (the engine drops it at its next read of them), unless
-  // its number is above every listed one: it may be newer than the list, and the engine keeps it. No list: every pin shows.
-  function rulesPins(el, c, d) {
-    const h = S.ctx.h, opened = d.open && Array.isArray(d.open.issues) ? new Set(d.open.issues.map((x) => x && x.issue)) : null;
-    const order = list(c.order).filter((n) => typeof n === 'string' || !opened || opened.has(n) || n > Math.max(0, ...opened)).sort((x, y) => (typeof x === 'string') - (typeof y === 'string'));
-    if (!order.length) return;
-    const titles = new Map(list(d.queue).concat(list(d.held), list(d.waits), list(d.skipped), list(d.open && d.open.issues), list(d.open && d.open.held))
-      .filter((x) => x && typeof x.title === 'string' && x.title).map((x) => [x.issue, x.title]));
-    const pins = h('ol', 'rules-pins');
-    // Move up, Move down and a drop send the pinned order with the one pin moved: a move to the next place is the
-    // two swapped. Undo, of a move or an unpin, sends the pinned order as it was.
-    const move = (i, j) => { const o = order.slice(); o.splice(j, 0, o.splice(i, 1)[0]); send('order', o.map(String), null, ['order', order.map(String)]); };
-    order.forEach((n, i) => {
-      if (i >= PINS_SHOWN && !S.pinsAll) return;
-      pins.append(pinRow(n, i, order, titles, move));
-    });
-    const rest = order.length - PINS_SHOWN;
-    // The redraw takes "View remaining" away, so the focus goes to the menu of the first pin it shows.
-    const showRest = (e) => {
-      const box = e.currentTarget.closest('.rules');
-      S.pinsAll = true;
-      draw();
-      const next = box && box.querySelectorAll('[data-rule="order"] .rules-pin-row')[PINS_SHOWN];
-      if (next) next.querySelector('.rules-menu > summary').focus({ preventScroll: true });
-    };
-    el.append(row('order', 'Pinned issues', 'Picked first, from top to bottom: the issues, then the cards with no GitHub issue.', pins,
-      rest > 0 && !S.pinsAll ? button(`View remaining ${plural(rest, 'pin', 'pins')}`, 'btn-quiet', 'pins-all', null, showRest) : null));
-  }
-  // The row of pin n, at place i of the pinned order (rulesPins); move(i, j) moves a pin.
-  function pinRow(n, i, order, titles, move) {
-    const h = S.ctx.h, item = h('li', 'rules-item rules-pin-row');
-    item.dataset.issue = String(n);
-    item.draggable = true;
-    item.addEventListener('dragstart', (e) => { S.dragPin = i; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ref); } });
-    item.addEventListener('dragend', () => { S.dragPin = null; });
-    item.addEventListener('dragover', (e) => { if (S.dragPin !== null) e.preventDefault(); });
-    item.addEventListener('drop', (e) => {
-      const from = S.dragPin;
-      S.dragPin = null;
-      if (from === null) return;
-      e.preventDefault();
-      if (from !== i && !S.busy) move(from, i);
-    });
-    const ref = typeof n === 'string' ? n : `#${n}`, grip = h('span', 'rules-grip', '⠿'), pin = titles.has(n) ? `${ref} ${titles.get(n)}` : ref;  // a card id as text
-    grip.setAttribute('aria-hidden', 'true');
-    const menu = h('details', 'rules-menu'), sum = h('summary', 'btn btn-quiet', '⋯'), acts = h('span', 'rules-menu-acts');
-    sum.setAttribute('aria-label', `Actions for ${ref}`); sum.dataset.act = 'pin-menu';  // a redraw gives the focus back by data-act
-    menu.open = S.pinMenu === n;
-    menu.addEventListener('toggle', () => { if (menu.open) S.pinMenu = n; else if (S.pinMenu === n) S.pinMenu = null; });
-    acts.append(...[i > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${ref} up in the pinned order`, () => move(i, i - 1)) : null,
-      i < order.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${ref} down in the pinned order`, () => move(i, i + 1)) : null,
-      button('Unpin', 'btn-quiet', 'unpin', `Unpin ${ref}: pick takes it in its own order`, () => send('unpin', [String(n)], null, ['order', order.map(String)]))].filter(Boolean));
-    menu.append(sum, acts);
-    item.append(grip, Object.assign(h('span', 'rules-pin', pin), { title: pin }), menu);  // the whole title on hover: a long one ends in an ellipsis (app.css, .rules-pin)
-    return item;
-  }
   function rulesIndexed(el) {
     const h = S.ctx.h;
-    // The six groups (SETS), each with its rows, and a group of rows inside one under its own name; the index and the
+    // The five groups (SETS), each with its rows, and a group of rows inside one under its own name; the index and the
     // search pick which show (index()). The setup takes the rows by their rule from here, so a row stays a .rules-row
     // of its own.
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row'), (x) => [x.dataset.rule, x]));
@@ -790,10 +722,10 @@
     return el;
   }
   window.DASH_APP.part('rules-rows', function (shared) {
-    ({ KIND, MODEL, KINDS_MAX, STANDING, SETS, PINS_SHOWN, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+    ({ KIND, MODEL, KINDS_MAX, STANDING, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-      fieldLabel, areaWould, unlisted, heldUnknown, arm, limitsLine, standingShown, pickShown, CAP0, draw,
+      fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, presetMarks, presetIndexItem, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
     return { rules, index, pickModels }; // pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
   });

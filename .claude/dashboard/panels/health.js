@@ -21,6 +21,7 @@ window.DASH_APP.panel({
   title: 'Health',
   size: 'small',
   tab: 'overview',
+  order: 3,
   projects: true,  // filtered to one project, its record's checks and the limits of its accounts alone; the host, this machine's limit and the accounts stay the machine's
   rows: 'all',  // a figures panel: every check shows
   rowSelector: '.checks > dt',
@@ -150,7 +151,7 @@ window.DASH_APP.panel({
             : 'It is in Needs you. The push waits until a fix lands on main, and Conveyor does not try it again before that.';
       } else if (r.unpushed.length) {
         check(`Last push${of}`, ctx.chip(`${r.unpushed.length} not pushed`, 'warn'), 'oldest landed', ctx.since(r.unpushed[0].since, ' ago')).next =
-          'Conveyor pushes after each landing. If Push on landing is off, Push landed on the Control tab pushes them.';
+          'Conveyor pushes after each landing. If Push on landing is off, Push landed on the Overview tab pushes them.';
       } else check(`Last push${of}`, ctx.chip('All pushed', 'ok'), r.lastPushAt ? 'pushed' : 'no push recorded', r.lastPushAt ? ctx.since(r.lastPushAt, ' ago') : null);
       if (r.stuck.length) {
         const halted = r.stuck.filter((s) => s && s.stopped && typeof s.stopped === 'object');
