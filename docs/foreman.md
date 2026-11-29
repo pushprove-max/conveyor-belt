@@ -267,6 +267,14 @@ Each issue that the Foreman files needs a line `Benefit: <the live case it fixes
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
 again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`.
 
+Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
+for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
+section with no bullet does not count, and a body with two Done-when sections is refused. If the
+body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
+issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
+`foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends
+with exit 2 and files nothing.
+
 The Foreman can also file an issue about a test file with `conveyor.sh testissue`, the Tests page's command. For a
 Foreman session, this command holds the issue in the project's record and says so. It also holds an issue that it
 files when the project's Your issues start in is Held. When the Rules tab's **Tests page actions** (under **Cards with

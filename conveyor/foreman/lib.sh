@@ -13,6 +13,7 @@
 FHERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$FHERE/../lib/portable.sh" && require_bash 5.1 && p_tools || exit 1
 . "$FHERE/../lib/standing.sh" || exit 1 # HELDIN, for retryable()
+. "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask() and the filing hook (filing-cause.sh)
 ENGINE=$FHERE/../conveyor.sh
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 # LAUNCHER: the one command the start text gives for foreman.sh. Its path is the same in every version of the engine
@@ -374,7 +375,8 @@ status_tail() {
 # and its arguments, space-separated) set (the tests' seam).
 # A card or testissue, an issue the Foreman files, is refused (exit 2, nothing filed) when its body (the last argument)
 # has no line `Benefit: <text>` or `Guards: <text>` (benefit_line): the benefit hold reads why the issue is worth building.
-# A split, `parts <parent> --new <title> <body>...`, is refused so when any part's body has none.
+# A split, `parts <parent> --new <title> <body>...`, is refused so when any part's body has none. Each of those bodies is
+# then refused so when it has no `## Done when` section with a `- <text>` bullet (issueform, lib/issueform.sh).
 host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
   jq -er '.ssh | select(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))' "$HOSTF" 2>/dev/null || :
 }
@@ -389,10 +391,10 @@ ask() {
   [ -z "${CONVEYOR_REVIEWRETRY:-}" ] || fm+="CONVEYOR_REVIEWRETRY=$(printf %q "$CONVEYOR_REVIEWRETRY") "
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi
-  case $3 in card | testissue) benefit_line "${@: -1}" || return 2 ;; esac
+  case $3 in card | testissue) benefit_line "${@: -1}" || return 2; issueform "${@: -1}" > /dev/null || { echo "foreman: not filed: $ISSUEFORM_WHY" >&2; return 2; } ;; esac
   local i k=0
   if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
-    for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); done
+    for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); issueform "${!i}" > /dev/null || { echo "foreman: not filed: part $k: $ISSUEFORM_WHY" >&2; return 2; }; done
   fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"

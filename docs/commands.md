@@ -72,7 +72,9 @@
   first gets a line `Depends on: #<the part before it>`, and all of them are attached to the parent. Each body needs a
   `## Cause` section, as a Foreman order's does, and a body with a `## What to build` section needs a `## Design`
   section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
-  before it files a part, so a body that fails a check files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
+  before it files a part, so a body that fails a check files no part. The Foreman's `foreman.sh ask <project> parts
+  <parent> --new ...` refuses a body with no `## Done when` section before it runs the command: it names the part, ends
+  with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control.

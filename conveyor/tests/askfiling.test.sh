@@ -103,7 +103,7 @@ t_cardasksshafter() {
 # and the Foreman was told to hold that parent issue. Also: the engine had said the card was queued, yet the ask ended
 # 255 and told the Foreman to look for an issue that does not exist, so a retry queued a second card.
 t_cardasksshtitle() {
-  local a=(card "Fix the row of https://github.com/o/alpha/issues/77" "Guards: a wrong row.")
+  local a=(card "Fix the row of https://github.com/o/alpha/issues/77" $'Guards: a wrong row.\n## Done when\n- The row is right.')
   tassh after; tasetup
   loop control rules foremanissues=off > /dev/null || fail "control rules foremanissues=off was refused"
   taask 10 0 - "${a[@]}"
@@ -151,7 +151,7 @@ t_askparts() {
   [ "$rc" = 2 ] && grep -qF 'not filed: the body has no line "Benefit: ' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with no benefit line, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   # Part three has no Cause section (a fix issue needs one): the engine refuses before it files part one.
-  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' 'Benefit: in order.')
+  a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' $'Benefit: in order.\n## Done when\n- It lands.')
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 3 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part three with no Cause section, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
@@ -168,7 +168,7 @@ t_askparts() {
   [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Design heading only in a list item's fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   # A Cause heading only in a list item's fenced block is no Cause section either (the same bug, #1786 review).
-  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\n- ~~~\n  ## Cause\n  ~~~' 'Part three' "$b")
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\n- ~~~\n  ## Cause\n  ~~~\n## Done when\n- It lands.' 'Part three' "$b")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only in a list item's fenced block, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
@@ -178,14 +178,14 @@ t_askparts() {
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has a "## What to build" section and no "## Design" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Design heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
-  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\nSee the "## Cause\nnotes" page.' 'Part three' "$b")
+  a=(parts 7 --new 'Part one' "$b" 'Part two' $'Benefit: in order.\nSee the "## Cause\nnotes" page.\n## Done when\n- It lands.' 'Part three' "$b")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
-  # Part three has no Done-when bullet: gh_write refuses it, so the split filed and attached parts one and two first.
+  # Part three has no Done-when bullet: the ask (issueform, foreman/lib.sh) refuses it before it runs the split.
   a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "${b%%$'\n## Done when'*}")
   taask 10 0 - "${a[@]}"
-  [ "$rc" = 2 ] && grep -qF 'part 3: Not run: each issue you file needs a "## Done when" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
+  [ "$rc" = 2 ] && grep -qF 'part 3: Not run: each issue you file needs one "## Done when" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part three with no Done-when section, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
   a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "$b")
   taask 10 0 - "${a[@]}"

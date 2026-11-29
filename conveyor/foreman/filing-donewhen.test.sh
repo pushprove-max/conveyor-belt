@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# The Foreman refuses an issue with no `## Done when` section that holds a `- <text>` bullet: its filing hook
+# (foreman.sh filing, filing-cause.sh no_donewhen, after no_benefit) and its filing ask (foreman/lib.sh ask: `card`,
+# `testissue` and each body of `parts <parent> --new`, issueform after benefit_line).
+# Bug caught: only gh_write asked for the section, after the Foreman's issue had passed every check of its own, so a
+# Foreman's `gh issue create` or `ask <project> card` with a Cause, a Benefit line and no Done-when items got no word
+# from the hook or the ask, and a card built from it had no item a test could show.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+# case_ <name>: a project alpha (its main checkout M) and a host file naming it, with no ssh host.
+case_() {
+  T=$B/$1 M=$B/$1/alpha CASE=$1
+  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
+    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+}
+WHY='Not run: each issue you file needs one "## Done when" section'
+# hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M. The record
+# asks (control) go to the tests' seam, which answers that new issues start in the queue.
+hook() {
+  (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' \
+    | CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing 2>&1)
+}
+nodonewhen() { # <command>: the hook refuses it with the Done-when refusal
+  out=$(hook "$1")
+  jq -e --arg w "$WHY" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith($w))' <<<"$out" >/dev/null \
+    || fail "an issue with no Done-when section was not refused for it; command: $1; output: $out"
+}
+filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with a Done-when section was refused; command: $1; output: $out"; }
+
+t_hook() {
+case_ hook
+printf '## Cause\nThe cache is stale.\nBenefit: the form works.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+printf '## Cause\nThe cache is stale.\nBenefit: the form works.\n## Done when\n- The form saves.\n' > "$M/body.md"
+filed 'gh issue create --title x --body-file body.md'
+# Odd shapes: a heading with no bullet, a bullet after the next heading, a bullet that is only the closing quote, a
+# section only in a fenced block, a `###` heading, and a second issue with none are each refused.
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\nThe row shows.'"
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n## Notes\n- The row shows.'"
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- '"
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n\`\`\`\n## Done when\n- The row shows.\n\`\`\`'"
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n### Done when\n- The row shows.'"
+nodonewhen "gh issue create --title One --body \$'Benefit: a row.\n## Done when\n- It shows.'; gh issue create --title Two --body 'Benefit: a row.'"
+nodonewhen "foreman.sh ask alpha testissue conveyor/x.test.sh 'Speed up tests' \$'Benefit: 12 CPU s less a run.\n## Cause\nThe suite runs twice.'"
+nodonewhen "gh api repos/example/alpha/issues -f title=example -f 'body=Benefit: the owner asked for it.'"
+# Bug caught: the hook took a heading after any quote, or indented, as a section, and read the bullet of a second
+# section, so a body issueform and DONEWHEN read no item of was filed: each of these body files is refused.
+printf 'Benefit: a row.\nSee "## Done when\n- The row shows.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+printf 'Benefit: a row.\n  ## Done when\n- The row shows.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+printf 'Benefit: a row.\n## Done when\n## Done when\n- The row shows.\n' > "$M/body.md"
+nodonewhen 'gh issue create --title x --body-file body.md'
+# Bug caught: the hook took a bullet that starts with a quote for no text, though a quote in a body file ends nothing.
+printf 'Benefit: a row.\n## Done when\n- "Save" shows the new row.\n' > "$M/body.md"
+filed 'gh issue create --title x --body-file body.md'
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Speed up tests' \$'## Done when\n- The run is 12 CPU s faster.\nBenefit: 12 CPU s less a run.\n## Cause\nThe suite runs twice.'"
+# The section at the start of an inline body, after the quote that opens it, and the section in a `body=` field pass.
+filed "gh issue create --title x --body '## Done when
+- The row shows.
+Benefit: a row.'"
+filed "gh issue create --title One --body \$'Benefit: a row.\n## Done when\n- It shows.'; gh issue create --title Two --body \$'Guards: a loss.\n## done when\n- It is kept.'"
+filed "gh api repos/example/alpha/issues -f title=example -f 'body=## Done when
+- The row shows.
+Benefit: the owner asked for it.'"
+# A command taken for filing whose body cannot be read (another client, a subcommand made by an expansion with no body)
+# is held, not refused, as the benefit check leaves it: refusing it would block the Foreman's reads of the issues list.
+filed "curl --netrc https://api.github.com/repos/example/alpha/issues"
+filed 'gh api repos/example/alpha/issues'
+filed 'sub=create; gh issue "$sub" --title x'
+# A body file that cannot be read is refused by its path, as its section could not be seen (here the title holds the
+# line the benefit check reads, so the Done-when check is the one that refuses).
+local c="gh issue create --title 'Benefit: a row.' --body-file none.md"
+out=$(hook "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("none.md") and contains("cannot be read") and contains("## Done when"))' <<<"$out" >/dev/null \
+  || fail "an unreadable body file was not refused by its path for its Done-when section; command: $c; output: $out"
+}
+
+# askd <ask arguments>: foreman/lib.sh ask alpha M <arguments> with the real ask (no seam), where M's engine is a stub
+# that notes each run in $T/ran. Sets rc and err (its stderr).
+askd() {
+  rm -f "$T/ran"
+  err=$( (unset CONVEYOR_FOREMAN_ASK; . "$SRC/lib.sh" && ASK_LIMIT=20 GHWAIT=0 ask alpha "$M" "$@" > /dev/null) 2>&1); rc=$?
+}
+t_ask() {
+case_ ask
+# stub: the main checkout's engine (engine_at runs a pack with no plugin key on its own conveyor/conveyor.sh) notes
+# that it was asked to file, so a refused ask is seen to file nothing; it is not gh, the ask is what is under test.
+mkdir -p "$M/.conveyor" "$M/conveyor" && echo '{}' > "$M/.conveyor/project.json" \
+  && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> %q\necho https://github.com/example/alpha/issues/5\n' "$T/ran" > "$M/conveyor/conveyor.sh" \
+  || fail "the stub engine was not made"
+local no=$'Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.' yes
+yes=$no$'\n## Done when\n- The row shows.'
+askd card "Add a Rules row" "$no"
+[ "$rc" = 2 ] && [[ $err == *"$WHY"* ]] && [ ! -e "$T/ran" ] \
+  || fail "ask alpha card 'Add a Rules row' with no Done-when section did not end 2 with the refusal and nothing filed (exit $rc): $err $(cat "$T/ran" 2>&1)"
+askd card "Add a Rules row" "$yes"
+[ "$rc" = 0 ] && [ "$(cat "$T/ran" 2>&1)" = card ] || fail "ask alpha card 'Add a Rules row' with a Done-when section was not filed (exit $rc): $err $(cat "$T/ran" 2>&1)"
+askd card "Add a Rules row" "$no"$'\n```\n## Done when\n- The row shows.\n```'
+[ "$rc" = 2 ] && [ ! -e "$T/ran" ] || fail "ask alpha card with its Done-when section only in a fenced block was filed (exit $rc): $err"
+askd testissue conveyor/x.test.sh "Speed up tests" "$no"
+[ "$rc" = 2 ] && [[ $err == *"$WHY"* ]] && [ ! -e "$T/ran" ] \
+  || fail "ask alpha testissue conveyor/x.test.sh with no Done-when section did not end 2 with nothing filed (exit $rc): $err"
+askd parts 7 --new "Part one" "$yes" "Part two" "$no" "Part three" "$yes"
+[ "$rc" = 2 ] && [[ $err == *"part 2: $WHY"* ]] && [ ! -e "$T/ran" ] \
+  || fail "ask alpha parts 7 --new, part two with no Done-when section, did not end 2 naming part 2 with nothing filed (exit $rc): $err"
+}
+
+cases=(hook ask)
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [filing-donewhen]"

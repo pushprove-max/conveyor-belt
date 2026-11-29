@@ -373,8 +373,8 @@ ready
 # An issue the Foreman files is held from its first sight: before the command runs, every record starts new issues
 # held; after it, each issue linked is held in its own record, and the records start new issues in the queue again.
 : > "$T/calls"
-fileask
-cmd='conveyor.sh gh-write issue create --repo example/beta --title example --body "Benefit: example"; gh issue create -R example/beta --title example --body "Benefit: example"; gh issue create --title example --body "Benefit: example"'
+fileask; b="\$'Benefit: example\n## Done when\n- It shows.'" # b: a body, as written in the command, that the filing checks let through
+cmd="conveyor.sh gh-write issue create --repo example/beta --title example --body $b; gh issue create -R example/beta --title example --body $b; gh issue create --title example --body $b"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
 [ -z "$out" ] || fail "the filing command was refused: $out"
 [ "$(grep -c 'control start held' "$T/calls")" = 2 ] || fail "not every record starts new issues held before the command runs: $(cat "$T/calls")"
@@ -414,7 +414,7 @@ echo go > "$T/turn"; wait "$turn"; wait "$filed"
 [ "$(cat "$T/calls")" = 'alpha control start queue filed' ] && [ ! -s "$FH" ] \
   || fail "the Foreman did not start new issues in the queue again once the filer's turn was free: $(cat "$T/calls" "$T/filed")"
 # A quoted subcommand files an issue just the same: it is held before and after.
-cmd="gh issue 'create' --repo example/alpha --title example --body 'Benefit: example'"
+cmd="gh issue 'create' --repo example/alpha --title example --body $b"
 : > "$T/calls"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
 grep -q 'control start held' "$T/calls" || fail "a quoted filing command was not seen before it ran: $(cat "$T/calls")"
@@ -428,12 +428,12 @@ grep -qx 'alpha control adopt 31' "$T/calls" || fail "a quoted filing command's 
 # escape (\u, \x, %) spells the endpoint or createIssue all the same. So naming either endpoint is held, and so is a
 # request read from a file (a curl config, a wget input file) or made by an expansion.
 bs='\'
-for cmd in "sub=create; gh issue \"\$sub\" --title example --body 'Benefit: example'" 'gh issue ${sub} --title example' 'gh issue $(echo create) --title example' 'gh issue `echo new` --title example' \
+for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue ${sub} --title example' 'gh issue $(echo create) --title example' 'gh issue `echo new` --title example' \
   'sub=create; gh issue --repo example/alpha "$sub" --title example' 'gh issue -R example/alpha $sub' 'gh issue --repo=example/alpha $sub' \
-  "gh issue --repo example/alpha create --title example --body 'Benefit: example'" "gh issue -R example/alpha new --body 'Benefit: example'" \
-  "noun=issue; sub=create; gh \"\$noun\" \"\$sub\" --title example --body 'Benefit: example'" 'gh -R example/alpha $noun $sub' 'conveyor.sh gh-write "$noun" create' \
-  'repo=example/alpha; gh issue --repo "$repo" "$sub"' "sub=create; gh issue -Rexample/alpha \"\$sub\" --title example --body 'Benefit: example'" \
-  'gh -Rexample/alpha issue $sub' 'gh -Rexample/alpha $noun create' "gh api repos/example/alpha/issues -f title=example -f 'body=Benefit: example'" \
+  "gh issue --repo example/alpha create --title example --body $b" "gh issue -R example/alpha new --body $b" \
+  "noun=issue; sub=create; gh \"\$noun\" \"\$sub\" --title example --body $b" 'gh -R example/alpha $noun $sub' 'conveyor.sh gh-write "$noun" create' \
+  'repo=example/alpha; gh issue --repo "$repo" "$sub"' "sub=create; gh issue -Rexample/alpha \"\$sub\" --title example --body $b" \
+  'gh -Rexample/alpha issue $sub' 'gh -Rexample/alpha $noun create' "gh api repos/example/alpha/issues -f title=example -f \$'body=Benefit: example\n## Done when\n- It shows.'" \
   "gh api graphql -f query='mutation { createIssue(input: {repositoryId: \"x\", title: \"example\"}) { issue { url } } }'" \
   'gh api graphql -F query=@reports/create.graphql' 'gh api graphql --input reports/create.json' 'gh api graphql -f query="$q"' \
   "curl --netrc -X POST https://api.github.com/repos/example/alpha/issues -H 'Content-Type: application/json' -d '{\"title\":\"example\"}'" \
@@ -458,7 +458,7 @@ for cmd in 'gh issue view 7 --json "$f"' 'gh issue -R example/alpha view 7 --jso
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
   [ ! -s "$T/calls" ] || fail "reading an issue was taken for filing ($cmd): $(cat "$T/calls")"
 done
-cmd="gh issue 'create' --repo example/alpha --title example --body 'Benefit: example'"
+cmd="gh issue 'create' --repo example/alpha --title example --body $b"
 # Records that cannot be read hold nothing, so the filing command is refused, not run.
 jq '.records = []' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && cp "$XDG_CONFIG_HOME/conveyor/host.json" "$T/h0" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
@@ -490,7 +490,7 @@ out=$(askg 2>&1)
 # file, so the issue it filed was queued at once. ask adds the mark to testissue alone (the case clears the inherited
 # one first): a card session would claim the role.
 printf '#!/usr/bin/env bash\necho "$1 mark=${CONVEYOR_FOREMAN:-}"\n' > "$XDG_DATA_HOME/conveyor/versions/$PIN2/conveyor/conveyor.sh"
-for c in testissue health; do out=$(env -u CONVEYOR_FOREMAN -u CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_DIR="$FD" bash -c '. "$1/lib.sh" && ask gamma "$2" "$3" "Benefit: x"' _ "$SRC" "$T/gamma" "$c" 2>&1); echo "$out"; done > "$T/marks"
+for c in testissue health; do out=$(env -u CONVEYOR_FOREMAN -u CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_DIR="$FD" bash -c '. "$1/lib.sh" && ask gamma "$2" "$3" "$4"' _ "$SRC" "$T/gamma" "$c" $'Benefit: x\n## Done when\n- It is marked.' 2>&1); echo "$out"; done > "$T/marks"
 [ "$(cat "$T/marks")" = $'testissue mark=1\nhealth mark=' ] || fail "the Foreman's mark did not reach testissue alone: $(cat "$T/marks")"
 # Bug caught (#1589): over ssh the host's command has none of this machine's environment, so the watcher's
 # CONVEYOR_REVIEWRETRY must be in the command itself, or the host's retry is not marked as review-retry's and the

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # filing-cause.sh: the Foreman's check that a fix issue it files has a `## Cause` section (no_cause), sourced by
-# foreman.sh, whose filing hook calls it; it uses foreman.sh files and lib.sh stdin_file. It is a file of its own so that
+# foreman.sh, whose filing hook calls it; it uses foreman.sh files, lib.sh stdin_file and lib/issueform.sh ISSUEFORM_WHY
+# (no_donewhen, below, the last of its four checks). It is a file of its own so that
 # a change to it selects its tests and only them: in foreman.sh, they were one of more linked test files than a card's
 # Test step runs. Its name selects them (conveyor/foreman/filing-cause.test.sh, its stem and `.test.sh`) in both the
 # engine's selector and .conveyor/test-changed.sh, which finds only a test whose name starts with the source's stem.
@@ -764,4 +765,30 @@ benefit_refusal() {
   if [ -n "$FT_UNREAD" ]; then
     printf 'Not run: the body file %s cannot be read, so its "Benefit:" line could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_BENEFIT"; fi
+}
+# no_donewhen: 0 when the command filing (read by filing_read) files an issue in a form that can be read (issue_files)
+# whose text has not exactly one Done-when heading, a `## Done when` line (any case) followed, before the next heading,
+# by a line `- <text>`, as gh_write's issueform (lib/issueform.sh) asks. A heading is read at a line start, or just after
+# the word that opens an inline body (`--body`, `-b`, a field's `body=`, the body word of `ask <project> testissue`)
+# and its quote: an indented one, or one after a quote in prose (`See "## Done when`), is none. A second `# Done when` or
+# `## Done when` line fails, as DONEWHEN reads the first section alone. A bullet whose only text is the quote that closes
+# the body (`- '`) has no text; one that starts with a quote (`- "Save" shows.`) has. FT_UNREAD is then that issue's.
+no_donewhen() { filing_each issue_no_donewhen; }
+issue_no_donewhen() {
+  issue_files || return 1
+  ! awk 'BEGIN { w = "(\\$?\047[^\047]*\047|\\$?\"[^\"]*\"|[^ \t\"\047])+"
+      o = "((^|[ \t;&|])(--body|-b)[ \t=]+|body=|testissue[ \t]+" w "[ \t]+" w "[ \t]+)\\$?[\"\047]?"
+      any = "^(.*" o ")?##?[ \t]+done when[ \t]*$"; two = "^(.*" o ")?##[ \t]+done when[ \t]*$" }
+    { l = $0; sub(/\r$/, "", l); t = tolower(l) }
+    t ~ any { n++; s = n == 1 && t ~ two; next }
+    l ~ /^[ \t]*#+([ \t]|$)/ { s = 0; next }
+    s && sub(/^[ \t]*-[ \t]+/, "", l) { sub(/["\047][ \t]*$/, "", l); if (l ~ /[^ \t]/) ok = 1 }
+    END { exit !(ok && n == 1) }' <<<"$FT_TEXT"
+}
+# donewhen_refusal: the refusal text of no_donewhen: ISSUEFORM_WHY (lib/issueform.sh, which lib.sh sources), the text
+# gh_write gives, or, when the body file the command names cannot be read, a text that names its path (FT_UNREAD).
+donewhen_refusal() {
+  if [ -n "$FT_UNREAD" ]; then
+    printf 'Not run: the body file %s cannot be read, so its "## Done when" section could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
+  else printf '%s' "$ISSUEFORM_WHY"; fi
 }
