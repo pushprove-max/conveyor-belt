@@ -1158,6 +1158,13 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   has entries and no open docs sweep card, at most one card for each area in 24 hours. When it is off, only
   `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
   `conveyor.sh control rules docsweeps=on|off` sets it
+  ([Harm or self-heals](cards.md#harm-or-self-heals)),
+- `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
+  `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
+  list that has parked `harm` entries and no open harm batch card. The card holds up to 10 of those entries and goes
+  to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
+  only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)).
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a

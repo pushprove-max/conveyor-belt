@@ -100,7 +100,7 @@
   const SETS = [
     ['models', 'Models', 'Three roles work on each card: Builder, Reviewer and Judge.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
     ['capacity', 'Limits', 'How many cards and tests run at the same time.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores']],
-    ['picking', 'Which issues to build', 'Choose which issues enter the belt.', ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps', 'cardusd', 'issueusd']],
+    ['picking', 'Which issues to build', 'Choose which issues enter the belt.', ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],
   ];

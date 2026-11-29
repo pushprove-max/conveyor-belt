@@ -33,6 +33,7 @@
     "pushbatchtests": "linked",
     "flakyheld": false,
     "docsweeps": false,
+    "harmbatch": false,
     "serena": [],
     "never": []
   },

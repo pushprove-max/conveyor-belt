@@ -657,8 +657,13 @@ finding on a later card (its Proof aside), or rules it `harm` because its Proof 
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
 that a shut batch card gave back counts its days from that day, like any other. The docs list has no expiry.
-Nothing on the list needs you until you file the card. The Foreman's status gives the count and does not report the
-list as something to do.
+Nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
+the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
+With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
+entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
+and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
+do not have to release it. When that card lands or closes, the next `harm` entries of the area get a new card. The
+rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has

@@ -49,7 +49,7 @@
   // A rule the project's engine has: one whose switch is drawn disabled for an older engine (rules()) is not asked.
   function onbHas(k, c) {
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return typeof r[k] === 'boolean';
+    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps' || k === 'harmbatch') return typeof r[k] === 'boolean';
     if (k === 'split') return ['off', 'shadow', 'on'].includes(r.split);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
@@ -100,7 +100,7 @@
     return onbRuleDefault(k, r, at) || onbSettingDefault(k, at, role);
   }
   // onbDefault of a rule of the record's rules (r): What to build, Never build, Push on landing, Approve visible
-  // changes, Flaky-test issues start held, Automatic docs sweeps, Split large issues; null for another. at: the record with that rule at its default.
+  // changes, Flaky-test issues start held, Automatic docs sweeps, Harm batches, Split large issues; null for another. at: the record with that rule at its default.
   function onbRuleDefault(k, r, at) {
     if (k === 'build') return [BUILDS.map(([, n]) => n).join(', '), [['rules', BUILDS.map(([b]) => `${b}=on`)]], at({}, Object.fromEntries(BUILDS.map(([b]) => [b, true])))];
     if (k === 'never') {
@@ -108,7 +108,7 @@
       for (let i = 0; i < n.length; i += 10) steps.push(['rules', n.slice(i, i + 10).map((a) => `${a}=on`)]);
       return ['none', steps, at({}, { never: [] })];
     }
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
+    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps' || k === 'harmbatch') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
     // Follow-up depth: 3, as control-defaults.json has it.

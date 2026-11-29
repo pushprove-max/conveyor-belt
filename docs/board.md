@@ -590,7 +590,9 @@ one control, and the value in force is the selected part.
    start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
    collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Wait for the issues it depends on**, **Split large issues**, **Settings by card group**, **Self-heals expiry** (the days an
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
-   Off: `conveyor.sh control rules docsweeps=on|off`), **Card dollar limit** and **Issue
+   Off: `conveyor.sh control rules docsweeps=on|off`), **Harm batches** (On or Off: `conveyor.sh control rules
+   harmbatch=on|off`; On, the loop files a harm batch card of up to 10 parked harm entries for each area of the
+   Self-heals list with no open harm batch card), **Card dollar limit** and **Issue
    dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
    $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
    whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
