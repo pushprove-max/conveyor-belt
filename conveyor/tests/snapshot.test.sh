@@ -192,3 +192,23 @@ t_snapoffcap() {
   s=$(loop snapshot --fresh | jq -c '.belt[0].offCap')
   [ "$s" = true ] || fail "a card whose batch has landed, still asleep (<worktree>.idle), is counted against the cap: $s"
 }
+
+# Bug (#1947): with the rule Skip the Test step on, a card whose test line was skipped waits to land in the step tests,
+# and the Board said "running tests" for it: its belt entry did not say that no test ran. testSkipped reads the card's
+# last test line only: none yet, or one that ran after a skipped one, is false.
+t_snaptestskipped() {
+  local s
+  setup "[]"
+  # A line of a card's records: <issue> <step> <result> <minute of 2026-11-17T10> [extra json].
+  snaptestskipped_line() { jq -cn --argjson n "$1" --arg s "$2" --arg r "$3" --arg t "2026-11-17T10:$4:00Z" --argjson x "${5:-{\}}" \
+    '{card: "c20261117T100000-r-\($n)", issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: "", repo: "r"} * $x'; }
+  # Built and reviewed with a GO: issue 1 has no test line yet, 2 a failed run then a skipped one, 3 a skipped run then
+  # a passed one, 4 one skipped run.
+  { for n in 1 2 3 4; do snaptestskipped_line $n picked ok 00 '{"title": "t", "created": "2026-11-17T09:59:00Z"}'; snaptestskipped_line $n worktree ok 01
+      snaptestskipped_line $n deps ok 01; snaptestskipped_line $n brief ok 02; snaptestskipped_line $n build ok 05; snaptestskipped_line $n review GO 08; done
+    snaptestskipped_line 2 test fail 10; snaptestskipped_line 2 test skipped 12 '{"reason": "the rule Skip the Test step is on"}'
+    snaptestskipped_line 3 test skipped 10 '{"reason": "the rule Skip the Test step is on"}'; snaptestskipped_line 3 test pass 12
+    snaptestskipped_line 4 test skipped 10 '{"reason": "the rule Skip the Test step is on"}'; } > "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh | jq -c '[.belt[] | [.issue, .testSkipped]] | sort')
+  [ "$s" = '[[1,false],[2,true],[3,false],[4,true]]' ] || fail "testSkipped of cards whose last test line is none, skipped after a fail, passed after a skip, skipped: $s"
+}

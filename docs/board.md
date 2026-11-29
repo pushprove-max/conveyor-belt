@@ -573,7 +573,9 @@ one control, and the value in force is the selected part.
    sessions' own tests run". It is On by default, and On is the rule Skip the Test step off: a card's Test step runs the
    tests of the change. Off is the rule on: a card's Test step runs no test, and the run of its tests before its first
    review does not run either. The card lands after its review, and its test line says that no test ran. The track of
-   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. The build and
+   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. On the
+   belt, a card whose Test step ran no test (this rule, or **Test step** at **Off with 1 card**) shows the Test step as
+   skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and
    fix sessions still run their own tests. Conveyor refuses Skip the Test step on while Only the Test step runs tests is
    on. So while **Only the Test step runs tests** is On, the **Off** button of **Run the Test step** is off, and while
    **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a

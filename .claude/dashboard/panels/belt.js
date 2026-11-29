@@ -3,7 +3,8 @@
 // while a snapshot is behind the card records, else null), behind ([{repo, at}]: ctx.behind)}; a card is {repo, card,
 // issue, title, url, parent, step, review, of, stepAt, landed, model, tokens, usd, reading, atEnd, live ({turns, lastOutputAt,
 // action} | null), reviews, track, start, pickedAt, priorSec, earlier, totalSec, fromRecords, lane (the card at once it
-// started on, 1 for Card 1, else null), cardKind (its kind: lib/cardlanes.sh)}, as `conveyor.sh snapshot` gives its
+// started on, 1 for Card 1, else null), cardKind (its kind: lib/cardlanes.sh), testSkipped (its last test line was
+// skipped: unless a Test run is in work again, its Test step stays drawn skipped and it waits to land)}, as `conveyor.sh snapshot` gives its
 // belt (fromRecords: a card started since the kept snapshot, from the card records, with no track or cost yet). track is the six steps Build, Review, Fix,
 // Test, Land, Push, each done, now, skipped, failed or todo with its measured seconds, the step in progress (at, label,
 // since), reason (why Push failed), files and tests (a running test run's {run, of} and {done, of, failed}) and detail (every recorded step, shown on demand).
@@ -212,7 +213,13 @@
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
         // A card the snapshot reader added from the card records (fromRecords: in no full build yet) has no model or
         // cost yet: the next snapshot gives them.
-        const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
+        // A card whose last test line was skipped (testSkipped: the rule Skip the Test step, or Test step at Off with 1
+        // card, teststep=solo, with the card alone on the belt) ran no test: it waits to land, in Test or Landing. A Test step in work (now: a
+        // run after that skip, as when main moved and the rule changed) runs its tests, and says so.
+        const t = c.track && typeof c.track === 'object' ? c.track : null;
+        const testNow = !!(t && Array.isArray(t.steps) && t.steps[3] && t.steps[3].state === 'now');
+        const skipped = c.testSkipped === true && !testNow;
+        const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : skipped && (c.step === 'tests' || c.step === 'landing') ? 'waiting to land' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
         if (redo(meta, [c.repo, model])) meta.replaceChildren(ctx.tag(c.repo), h('span', null, model), h('span', 'live-cost'));
         // The cost is the same node from one change to the next: the dollars are drawn again only when they changed (so
         // they count on from the figure shown), the tokens' text is set in place.
@@ -225,8 +232,8 @@
           const text = tok !== null ? ` · ${count(tok)} tokens so far` : typeof c.usd === 'number' ? ' so far' : '';
           if (cost.lastChild.textContent !== text) cost.lastChild.textContent = text;
         }
-        const t = c.track && typeof c.track === 'object' ? c.track : null;
-        track.hidden = !ctx.track(track, t, c.testSkip);
+        // Its Test step that ran no test stays drawn, skipped as the track gives it, with the rule Skip the Test step on too.
+        track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);
         // The step in progress, measured: how long it has run, how far a running test run has got (its tests, else
         // its files: ctx.testProgress), why a push failed.
         // Each piece is its kind, what it shows and how to draw it. A piece whose kind and value are the ones shown stays

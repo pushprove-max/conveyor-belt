@@ -104,6 +104,30 @@ test('On the belt: a card of a project that skips the Test step draws five steps
   }
 });
 
+// Bug it catches (issue 1947): a card whose test line was skipped (the snapshot's testSkipped) waits to land, and its
+// row said "running tests", or, with the rule on, its track hid the Test step, though no test ran. The cards are as the
+// engine sends them: after the skipped test line track.jq draws Test skipped and Land now, the belt step tests (the live
+// record still names the test step) or landing (waiting for the landing turn).
+// Bug it also catches: a Test run in work after that skip (Test now: main moved, the rule changed) was drawn skipped
+// and said "waiting to land". A card with no skipped test line says "running tests" as before.
+test('On the belt: a card whose test line was skipped shows the Test step skipped and "waiting to land"; a Test run in work says "running tests"', () => {
+  const card = (k, issue, testSkip, step, marks, testSkipped) => ({ ...beltCard(k, testSkip), card: `c5-${issue}`, issue, step, model: null, track: trackOf(marks, step), testSkipped });
+  // [project, issue, testSkip, belt step, track, testSkipped, Test step drawn, waits to land]
+  const CASES = [['sample', 61, true, 'tests', '++-->.', true, 'skipped', true], ['sample', 65, true, 'landing', '++-->.', true, 'skipped', true],
+    ['bakery', 66, false, 'landing', '++-->.', true, 'skipped', true], ['bakery', 62, false, 'tests', '++->..', true, 'now', false],
+    ['bakery', 63, false, 'tests', '++->..', false, 'now', false], ['bakery', 64, false, 'tests', '++->..', undefined, 'now', false]];
+  const w = page({ belt: CASES.map(([repo, issue, skip, step, marks, ts]) => card(RULES.findIndex((r) => r[0] === repo), issue, skip, step, marks, ts)) });
+  for (const [repo, issue, skip, step, marks, ts, state, waits] of CASES) {
+    const what = `${repo}'s card ${issue} (testSkip ${skip}, step ${step}, track ${marks}, testSkipped ${ts})`;
+    const row = panel(w, 'belt').querySelector(`li[data-key="${repo}:c5-${issue}"]`), ol = row && row.querySelector('ol.track6');
+    assert.ok(ol, `the belt row of ${what} has a track`);
+    assert.deepEqual(names(ol), SIX, `the track of ${what} keeps its Test step`);
+    assert.equal(ol.children[3].dataset.state, state, `the Test step of ${what}`);
+    assert.equal(row.textContent.includes('running tests'), step === 'tests' && !waits, `"running tests" in the row of ${what}: ${row.textContent}`);
+    assert.equal(row.textContent.includes('waiting to land'), waits, `"waiting to land" in the row of ${what}: ${row.textContent}`);
+  }
+});
+
 test('Needs you: blocked and waiting cards of a project that skips the Test step draw five steps, the failed step counted among them', () => {
   const w = page({ waiting: RULES.map(([, , skip], k) => waitingCard(k, skip)), blocked: RULES.map(([, , skip], k) => blockedCard(k, skip)) });
   for (const [repo, skip, k] of RULES.map(([r, , s], i) => [r, s, i])) {
