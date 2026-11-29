@@ -227,7 +227,9 @@ the card it waits on, the main-red record and the test log. Then it fixes the ca
 rules allow it, it makes a fix by hand. If not, it files an issue.
 
 An issue that the Foreman files is held until you say yes. While the Foreman files it, every record of the host file
-starts new issues held, follow-ups too. A follow-up that review-land files for the finding of the card it gives back
+starts new issues held, follow-ups too. When the last filing in progress ends, they start new issues in the queue
+again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing
+never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. A follow-up that review-land files for the finding of the card it gives back
 is not held, on any file, unless the finding holds a word of `auto.reserved` or an item of your profile
 ([Standing yes](#standing-yes)). If the engine of one record cannot hold a follow-up that way, the filing
 command does not run, even when it files in another project, and the Foreman is told to update that engine. After it files the issue, the Foreman holds it in the record for its GitHub repository. That

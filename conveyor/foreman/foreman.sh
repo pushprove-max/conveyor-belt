@@ -115,7 +115,7 @@ case $1 in filing | filed) TID=$(jq -r '.tool_use_id // empty | strings' <<<"$IN
 SF=${HOSTF%/*}/filing
 case $1 in
   filing | filed) [ "${CONVEYOR_LANE:-}" = research ] || foreman "$SID" \
-    || { [ "$1" = filed ] && [ -n "$SID" ] && grep -qxF "$SID"$'\t'"$FD"$'\t'"$TID" "$SF/in" 2>/dev/null; } || exit 0 ;;
+    || { [ "$1" = filed ] && [ -n "$SID" ] && K="$SID"$'\t'"$FD"$'\t'"$TID" awk -F'\t' '($1 FS $2 FS $3) == ENVIRON["K"] { f = 1 } END { exit !f }' "$SF/in" 2>/dev/null; } || exit 0 ;;
 esac
 MAIN=${CONVEYOR_MAIN:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')}
 CAP=5000 LIVE_CAP=1500 CTX_LIMIT=9000 RULES_LIMIT=9000
@@ -626,10 +626,10 @@ files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
 . "$FHERE/filing-cause.sh" || exit 1
 # Every Foreman of the host file, and every lane's filer, files against the same records, so what filing set held is
 # kept in one list for all ($SF/held, beside the host file), and each filing in flight adds a line to $SF/in (the
-# session filing, a tab, the folder of the Foreman or filer filing, whole, a tab, and the Bash call's id; one line per
-# filing, so one Foreman's two at once are two, and a call's filed ends its own filing and no other): a filing that
-# finds a record held by another's still in flight has set nothing, and only the last filing to end starts them in the
-# queue again (queue_again). When the shared lock is not had, the command is refused.
+# session filing, the folder of the Foreman or filer filing, whole, the Bash call's id and the time it was added in epoch
+# seconds, tab-separated (ends drops it 600 s on); one line per filing, so one Foreman's two at once are two, and a call's
+# filed ends its own filing and no other): a filing that finds a record held by another's still in flight has set
+# nothing, and only the last filing to end starts them in the queue again (queue_again). No shared lock: it is refused.
 filing() {
   local in recs repo main c s bad=() kept=() sl
   in=$IN
@@ -642,7 +642,7 @@ filing() {
   # the queue again before it files any, and its output links none, so nothing it files would be held.
   ! jq -e '.tool_input.run_in_background == true' <<<"$in" >/dev/null 2>&1 \
     || { deny "Not run: a command that files an issue runs in the background, so the issues it files would not be held. Run it again in the foreground."; return 0; }
-  mkdir -p "$SF" && exec {sl}>>"$SF/lock" && flock -w 300 "$sl" && touch "$SF/held" && printf '%s\t%s\t%s\n' "$SID" "$FD" "$TID" >> "$SF/in" \
+  mkdir -p "$SF" && exec {sl}>>"$SF/lock" && flock -w 300 "$sl" && ends && touch "$SF/held" && printf '%s\t%s\t%s\t%s\n' "$SID" "$FD" "$TID" "$(filing_now)" >> "$SF/in" \
     || { deny "Not run: the filing lock ($SF/lock) was not had, so new issues could not be set to start held, and an issue you file could be built before the owner's yes. Try again; if it fails again, tell the owner."; return 0; }
   # Every record, not only the Foreman's own: the command may file in another project (`gh issue create -R`), and
   # that issue must be held from its first sight too.

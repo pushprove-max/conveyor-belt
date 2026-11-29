@@ -8,6 +8,7 @@
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$SRC/../.." && pwd -P)
+. "$SRC/../lib/portable.sh"; p_tools # GNU touch -d, as on macOS from Homebrew
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
@@ -108,7 +109,65 @@ out=$(hook PostToolUseFailure "$c" '{error: "Exit code 1\n{\"url\":\"https://api
 grep -qx 'alpha control adopt 41' "$T/calls" || fail "an issue filed by a command that then failed was not held; command: $c; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
 }
 
-cases=(quiet files testissue failed helpout failedfiled)
+# Bug (#1917): a filing call another PreToolUse hook refused after filing ran got no filed hook, so its line stayed in
+# $SF/in for good, no filing ended with none in flight, and new issues started held for good. refused <age> [legacy]:
+# such a call (x1) added that many seconds ago (legacy: by an older engine, its line with no time, the file that old),
+# then another filing (x2) runs and ends, the clock set (CONVEYOR_NOW) so its age is exact; the stub keeps alpha's
+# start as the control commands set it.
+startstub() {
+  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) printf '{\"start\":\"%s\"}\n' \"\$(cat $T/start)\" ;; 'control start '*) set -- \$CONVEYOR_CMD; echo \"\$3\" > $T/start ;; 'control adopt'*) echo '{\"held\":[41]}' ;; esac"
+  echo queue > "$T/start"
+}
+refused() {
+  local c='gh issue create -R example/alpha --title example --body example' in now
+  startstub; in=$XDG_CONFIG_HOME/conveyor/filing/in; now=$(date +%s)
+  out=$(CONVEYOR_NOW=$now run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x1"}')")
+  [ -z "$out" ] && [ "$(cat "$T/start")" = held ] || fail "the first filing did not set start held; command: $c; output: $out; calls: $(cat "$T/calls")"
+  # Bug: a line written with no time never ages out; the filing hook adds its line with the time it was added.
+  [ "$(cut -f3,4 "$in")" = "x1"$'\t'"$now" ] || fail "the filing hook did not add its line with its time $now; command: $c; in: $(cat "$in")"
+  [ "${2:-}" != legacy ] || { cut -f1-3 "$in" > "$in.new" && mv "$in.new" "$in" && touch -d "@$now" "$in"; } || fail "the older engine's line was not made"
+  out=$(CONVEYOR_NOW=$((now + $1)) run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x2"}')")
+  case $out in *permissionDecision*) fail "the second filing was refused; command: $c; output: $out" ;; esac
+  out+=$(CONVEYOR_NOW=$((now + $1)) run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse", tool_use_id: "x2"}')")
+}
+# D1: a refused filing 601 s old no longer holds start: the next filing's end sets it back to queue, and says so.
+t_refusedold() {
+CASE=refusedold; case_ refusedold; refused 601
+[ "$(cat "$T/start")" = queue ] || fail "a refused filing 601 s old kept start held after another filing ended; command: gh issue create; output: $out; in: $(cat "$XDG_CONFIG_HOME/conveyor/filing/in"); calls: $(cat "$T/calls")"
+case $out in *'session s1 had no filed hook'*) ;; *) fail "dropping the refused filing's line was not said with its session; output: $out" ;; esac
+[ ! -s "$XDG_CONFIG_HOME/conveyor/filing/in" ] || fail "the refused filing's line was not dropped: $(cat "$XDG_CONFIG_HOME/conveyor/filing/in")"
+}
+# A refused filing 599 s old may still be in flight: start stays held.
+t_refusednew() {
+CASE=refusednew; case_ refusednew; refused 599
+[ "$(cat "$T/start")" = held ] || fail "a filing 599 s old, maybe still in flight, did not keep start held; output: $out; calls: $(cat "$T/calls")"
+}
+# An older engine's line has no time: the file's mtime, 601 s ago, counts as its time.
+t_refusedlegacy() {
+CASE=refusedlegacy; case_ refusedlegacy; refused 601 legacy
+[ "$(cat "$T/start")" = queue ] || fail "an older engine's refused filing line, the file 601 s old, kept start held; output: $out; calls: $(cat "$T/calls")"
+}
+# Bug: ends gave an older engine's line, not yet 600 s old, a time, so that engine (which ends its own filing only by
+# its whole 3-field line) could no longer end it, and start stayed held. A line kept is kept whole.
+t_refusedlegacynew() {
+CASE=refusedlegacynew; case_ refusedlegacynew; refused 599 legacy
+local in=$XDG_CONFIG_HOME/conveyor/filing/in
+[ "$(cat "$T/start")" = held ] || fail "an older engine's filing 599 s old did not keep start held; output: $out; calls: $(cat "$T/calls")"
+[ "$(cat "$in")" = "s1"$'\t'"$T/fd"$'\t'"x1" ] || fail "another filing's end rewrote an older engine's 3-field line it kept; command: gh issue create; in: $(cat "$in")"
+}
+
+# A session no longer in the filing role still ends its own filing in flight: filed finds the call's line in $SF/in by
+# its first 3 fields, the 4th being its time; an exact match of the whole line would miss it and keep start held.
+t_filedmoved() {
+CASE=filedmoved; case_ filedmoved; startstub
+local c='gh issue create -R example/alpha --title example --body example'
+out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse"}')")
+[ "$(cat "$T/start")" = held ] || fail "the filing did not set start held; command: $c; output: $out"
+out=$(unset CONVEYOR_LANE; run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse"}')")
+[ "$(cat "$T/start")" = queue ] || fail "filed of a session no longer filing did not end its filing; command: $c; output: $out; calls: $(cat "$T/calls")"
+}
+
+cases=(quiet files testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
