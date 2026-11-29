@@ -1067,6 +1067,7 @@
 {"area": "pick", "file": "conveyor/lib/pick.sh"}
 {"area": "pick", "test": "machinerestart.test.sh"}
 {"area": "pick", "file": "conveyor/lib/cardlanes.sh"}
+{"area": "pick", "file": "conveyor/lib/relfix.sh"}
 {"area": "pick", "test": "cardlanes.test.sh"}
 {"area": "pick", "file": "conveyor/lib/benefit.sh"}
 {"area": "pick", "file": "conveyor/jq/upnext.jq"}

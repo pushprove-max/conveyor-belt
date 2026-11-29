@@ -279,7 +279,12 @@ fix card that was closed with no landed card stops this. Then run step 4 again y
 While `release-prep` or `release` runs, also while it makes the coverage map, the loop starts no new card, except the
 fix card for a red `main`. This is also true between `release-prep` and `release` when `release-run` runs the two.
 While a failed run has a fix card or fix issue that is open, the loop starts only the cards below. A fix issue that
-the control record holds, such as one that someone outside the project opened, does not turn this limit on. When each
+the control record holds, such as one that someone outside the project opened, does not turn this limit on. For an
+issue from someone else that you released, Conveyor reads the text you released. The issue is a fix only when that
+text has the `Release fix: <version>` line, whatever changed after. If Conveyor kept no copy of that text, the issue is
+not a fix. This occurs, for example, when you released the issue after it closed. If someone deletes such an issue on
+GitHub after Conveyor found it as a fix, it stays a closed fix. If Conveyor had not found it yet, it is not a fix, and
+the loop log says so. When each
 fix card of the failed run has landed or closed, the loop starts only the fix card for a red `main`. This is also true
 when you close your own fix issue before a card starts it. A closed fix issue that someone outside the project opened,
 and that no card started, does not keep this limit on. This continues until the run starts again, or until you stop

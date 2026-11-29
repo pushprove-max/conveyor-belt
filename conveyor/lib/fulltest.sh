@@ -729,8 +729,8 @@ relstopwaiting() { # [<version> | <since>]
 # A red run whose wait the owner stopped (waitStopped: relstopwaiting()) is not read, and never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
 # the fixes already read are still written, so the Board shows a fix that lands after the stop as landed.
-RELFIXJQ='def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed
-  | ("(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)") as $re | ($t | map(.filed | numbers)) as $filed
+RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
+  def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
   | ([.[] | select(.createdAt > $e and ((.body // "") | test($re)) and (.number | IN($filed[]) | not))
     | {issue: .number, state: (if .number | IN($landed[]) then "landed" elif .state == "OPEN" then "open" else "closed" end)}] | sort_by(.issue))
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
@@ -756,14 +756,14 @@ relfixes() { # [record]
   r=$(jq -ce 'select(.kind == "release" and ((.step | IN("release-prep", "release")) and .state == "failed" or (.step == "release-prep" and .state == "waiting" and (.notes.card | type) == "string"))
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") && nc=$(jq -r '.notes.card // ""' <<<"$r") || return 1
-  { [ -n "$nc" ] || is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null); } \
-    && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
+  { [ -n "$nc" ] || { is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")"); }; } \
+    && is=$(relfixtexts "$is") && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
     && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "$nc" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
       "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is") \
     && names && ct=$(ctl) && own=$(relfixown "$fx" "$ct") \
     && busy=$(printf '%s' "$cs" | jq -s 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
       | any(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not)') \
-    || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, or the card records)" >&2; return 1; }
+    || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, the control record, or the card records)" >&2; return 1; }
   # A landed fix whose commit the suite would not run on yet holds the run: busy. Asked only when nothing else holds
   # it, as relhead() fetches; a remote that cannot be read holds it too.
   if [ -z "$rec" ] && [ "$busy" = false ] && jq -e '.waitStopped == null' <<<"$r" > /dev/null && jq -e 'length > 0 and all(.[]; .state == "landed")' <<<"$fx" > /dev/null; then

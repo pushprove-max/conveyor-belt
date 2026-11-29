@@ -142,7 +142,7 @@ CONTROL=${STATE%/*}/control.json  # the control record; the snapshot reads its o
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
-# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue closes.
+# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 RELBODIES=${STATE%/*}/released-bodies
 # What the running loop makes of the control record: {pid, started (p_started: with pid, it names the loop's

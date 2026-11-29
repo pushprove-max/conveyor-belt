@@ -258,9 +258,11 @@ t_startoutedit() {
 }
 # The hold after an edit leaves a card on the belt alone: #5, released, has a card picked since; n9 then changes its
 # text, and pick() does not hold it; the card's issue (cardissueof(), lib/card.sh, as cardopen() reads it for the
-# brief) has the text the owner said yes to. Once #5 closes, the pick removes its kept text. Bugs: an issue already
-# being built held again; n9's change, made after the pick read the text (as while the same-file check runs), given to
-# the builder with no new release; the kept text of a closed issue left behind.
+# brief) has the text the owner said yes to. Once #5 closes, the pick keeps its kept text while the release keeps its
+# sum (the release limit reads a closed fix by it: relfixtexts(), lib/relfix.sh), and removes it once a hold takes the release
+# out. Bugs: an issue already being built held again; n9's change, made after the pick read the text (as while the
+# same-file check runs), given to the builder with no new release; the text of the yes of a closed fix removed, so a
+# landed fix with an edit since was no fix; the kept text of a closed issue with no release left behind.
 t_startoutpicked() {
   startsetup
   add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
@@ -274,7 +276,10 @@ t_startoutpicked() {
     || fail "cardissueof c1-5 5 (exit $RC) gave the builder the body n9 changed after the release: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
   jq -c 'map(select(.number != 5))' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
   fx_in 'locked pick "" "" "$(asked)"'
-  [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/5.md")" = 'body of 5' ] \
+    || fail "pick (exit $RC) removed the kept text of the closed #5, released with its sum: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
+  ctl hold 5 > /dev/null; fx_in 'locked pick "" "" "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5 after its hold: $(cat "$C"); $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }
 # #5 (opened outside by n5, released): its text becomes the last of <edits> (a JSON list of [login, text], oldest
 # first, the first as n5 opened it), with that edit history (the gh stub's edits), of [<total>] versions.

@@ -258,8 +258,8 @@ t_rellimitclosed() {
 
 # Bug: an outsider's issue #22 that says `Release fix: 1.1.0` closed before adopted() could hold it, so it reached the
 # record's fixes, and the wait to run again held the whole queue with no fix of the owner's. No card built #22: the
-# limit stays off, and the pick takes #5.
-t_rellimitoutsider() {
+# limit stays off, and the pick takes #5. (Its own name: under t_rellimitoutsider's, it hid the case of the open #21.)
+t_rellimitoutclosed() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 22 CLOSED | jq -c '.authorAssociation = "NONE"'))"
   rlrun .
   local got; got=$(rlpick) || exit 1
@@ -322,6 +322,170 @@ t_rellimitownbad() {
   fx_in 'IDLE=100000; cd "$R" && locked pick "" "" "$(jq -c "map(select(.state != \"CLOSED\"))" "$STUB/issues.json")"'
   [ "$RC" != 0 ] && grep -q 'fixesOwn is not a list of issue numbers' "$T/$CASE/run.out" && ! grep -q '^c[0-9]\{8\}T' "$T/$CASE/run.out" \
     || fail "with fixesOwn [\"20\"] in the record of release 1.1.0, the pick did not stop (exit $RC) or the log did not say why: $(cat "$T/$CASE/run.out")"
+}
+
+# rlyes <issue> <body>: the owner released the outsider's <issue> with the sum of <body>, and <body> kept (relsums(),
+# lib/control.sh). With <body> empty, the release kept the time alone (a closed issue, or an older copy of the engine).
+rlyes() {
+  local v='"2026-11-19T10:30:00Z"'
+  [ -z "$2" ] || { v=$(jq -cn --arg s "$(printf '%s' "$2" | p_sha256)" '{at: "2026-11-19T10:30:00Z", sum: $s}') \
+    && mkdir -p "$ST/released-bodies" && printf '%s' "$2" > "$ST/released-bodies/$1.md" || fail "the kept body could not be made"; }
+  jq -c --arg n "$1" --argjson v "$v" '.startSeen = (.startSeen + [$n | tonumber] | unique) | .released[$n] = $v' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
+}
+# Bug: after red release-prep 1.1.0 with no fix, the owner released an outsider's #23 ("Fix it.") for other work, and a
+# card of it closed with no landing. The author then added `Release fix: 1.1.0` to the closed issue: the read took it
+# as a closed fix the loop built, and the wait to run again held the queue until `release-run stop`. The text the owner
+# said yes to has no such line: #23 is no fix, and the pick takes #5. #24, released with the line in it, still counts.
+t_rellimitedited() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 23 CLOSED | jq -c '.authorAssociation = "NONE"'))"
+  rlyes 23 'Fix it.'; rlline 23 c20261119T113000-p-23 picked; rlline 23 c20261119T113000-p-23 closed
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ "${got%% *}" = 5 ] && jq -e '.fixes == []' "$RUN" > /dev/null \
+    || fail "with the owner's yes to #23 as 'Fix it.' and its closed body now saying Release fix: 1.1.0 ($(cat "$STUB/issues.json")), the pick took '$got', not #5: $(cat "$RUN" "$T/$CASE/run.out")"
+  jq -c '. + [.[1] | .number = 24]' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "the fixture could not be made"
+  rlyes 24 $'Fix it.\n\nRelease fix: 1.1.0'; rlline 24 c20261119T113100-p-24 picked; rlline 24 c20261119T113100-p-24 closed
+  rlrun .; got=$(rlpick) || exit 1
+  [ -z "$got" ] && jq -e '.fixes == [{issue: 24, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "with the owner's yes to #24 as it says Release fix: 1.1.0 and a card of it closed, the pick took '$got', not nothing: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# relfixtexts() on odd input. Bug it catches: a reader that judged a changed issue by its body now, not the text of the yes,
+# kept one whose text of the yes is not known, dropped the owner's own released with the time alone, or took a shape
+# it does not know. No issues give none. Of #23 (changed since its yes, its text then kept), #24 (as it was), #25 and
+# #5 (the owner's, the time alone; #5 with no authorAssociation, asked of GitHub), #27 (an outsider's, the time alone),
+# #28 (changed, its text then not kept), #30 (never released, no authorAssociation), and a sum for #26 (no longer
+# listed), it keeps #23 with its text then, #24, #25, #5 and #30, asking GitHub of #5 alone. An object, the text of no json, and an issue whose opener GitHub does not give (#29) fail.
+t_relfixtexts() {
+  setup "[$(issue 5 2026-01-01 P1)]"
+  rlyes 23 'old'; rlyes 24 'body of 24'; rlyes 26 'body of 26'; rlyes 28 'old 28'; rm -f "$ST/released-bodies/28.md"
+  local n; for n in 5 25 27 29; do rlyes "$n" ''; done
+  local is; is=$(jq -cs '.[:5] + [.[5] | .authorAssociation = "NONE"] + [.[6] | del(.authorAssociation)]' <(issue 23 2026-11-19T11:00:00Z) <(issue 24 2026-11-19T11:00:00Z) \
+    <(issue 25 2026-11-19T11:00:00Z) <(issue 5 2026-01-01 | jq -c 'del(.authorAssociation)') <(issue 28 2026-11-19T11:00:00Z) <(issue 27 2026-11-19T11:00:00Z) <(issue 30 2026-11-19T11:00:00Z))
+  fx_in 'relfixtexts "[]"'; [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[]' ] || fail "relfixtexts '[]' (exit $RC) printed: $(cat "$T/$CASE/run.out")"
+  fx_in "relfixtexts '$is' | jq -c 'map([.number, .body])'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[23,"old"],[24,"body of 24"],[25,"body of 25"],[5,"body of 5"],[30,"body of 30"]]' ] \
+    && grep -q 'issues/5$' "$STUB/issue-asked" && [ "$(wc -l < "$STUB/issue-asked")" = 1 ] \
+    || fail "relfixtexts '$is' (exit $RC) printed: $(cat "$T/$CASE/run.out"), not #23 as 'old', #24, #25, #5 and #30, or asked GitHub of other than #5: $(cat "$STUB/issue-asked" 2>&1)"
+  local bad; for bad in '{"number": 24}' 'not json' '[{"number": 29, "body": "x"}]'; do
+    fx_in "relfixtexts '$bad'"; [ "$RC" != 0 ] || fail "relfixtexts '$bad' did not fail: $(cat "$T/$CASE/run.out")"
+  done
+}
+
+# Bug (E1): the owner released an outsider's #23 when it was already closed (or with an older engine), so its entry is
+# the time alone. A card of it had closed with no landing; the author then added `Release fix: 1.1.0`, and the read
+# kept #23 as a released issue with no sum (taken for the owner's), so the wait to run again held the queue. GitHub
+# says an outsider opened #23 (gh issue list gives no authorAssociation): it is no fix, and the pick takes #5.
+t_rellimityestime() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 23 CLOSED | jq -c '.authorAssociation = "NONE"'))"
+  rlyes 23 ''; rlline 23 c20261119T113000-p-23 picked; rlline 23 c20261119T113000-p-23 closed
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ "${got%% *}" = 5 ] && jq -e '.fixes == []' "$RUN" > /dev/null && grep -q 'issues/23$' "$STUB/issue-asked" \
+    || fail "with an outsider's closed #23 released with the time alone and its body now saying Release fix: 1.1.0, the pick took '$got', not #5, or GitHub was not asked who opened it: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Bug (E2): the owner released an outsider's #24 with `Release fix: 1.1.0` in it; after its card started, the author
+# fixed a typo and kept the line. The card landed, but the read dropped #24 for its body's new sum, and once #24 closed
+# the pick removed its kept text: the release never ran again by itself. The text of the yes is kept, and #24 is read
+# landed on each pick: the pick takes nothing, as the release waits to run again.
+t_rellimityestypo() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 24 CLOSED | jq -c '.authorAssociation = "NONE" | .body = "Fix it, now.\n\nRelease fix: 1.1.0"'))"
+  rlyes 24 $'Fix it.\n\nRelease fix: 1.1.0'; rlline 24 c20261119T113000-p-24 picked; rlline 24 c20261119T113000-p-24 landed
+  rlrun .
+  local got i; for i in 1 2; do
+    got=$(rlpick) || exit 1
+    [ -z "$got" ] && jq -e '.fixes == [{issue: 24, state: "landed"}]' "$RUN" > /dev/null && [ -f "$ST/released-bodies/24.md" ] \
+      || fail "pick $i: with the owner's yes to #24 saying Release fix: 1.1.0, a typo fixed since and its card landed, the pick took '$got', or #24 is not a landed fix, or its kept text is gone: $(cat "$RUN" "$T/$CASE/run.out")"
+  done
+}
+
+# Bug (E3): the owner released an outsider's #24 with `Release fix: 1.1.0` in it; after its card started, the author
+# took the line out. The card landed, but GitHub's search for the line (it reads the body now) left #24 out, so the
+# red release had no fix and never ran again by itself. #24 is read from its kept text: a landed fix, and the pick
+# takes nothing, as the release waits to run again.
+t_rellimityesgone() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 24 CLOSED | jq -c '.authorAssociation = "NONE" | .body = "Fix it, now."'))"
+  rlyes 24 $'Fix it.\n\nRelease fix: 1.1.0'; rlline 24 c20261119T113000-p-24 picked; rlline 24 c20261119T113000-p-24 landed
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ -z "$got" ] && jq -e '.fixes == [{issue: 24, state: "landed"}]' "$RUN" > /dev/null && grep -q 'issues/24$' "$STUB/issue-asked" \
+    || fail "with the owner's yes to #24 saying Release fix: 1.1.0, the line taken out since and its card landed, the pick took '$got', or #24 is not a landed fix: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# relkept() on odd input. Bug it catches: a reader that asked GitHub of an issue the search already found, of one
+# released before the run ended (no fix), or of one whose kept text has no such line, or that added only one of two.
+# Of #31 and #32 (released after the run ended, the line in their kept text, not found), #33 (kept text with no line),
+# #34 (released before the end) and #35 (found already), it adds #31 and #32 as GitHub gives them, and asks of no
+# other. No issues found give #31, #32 and #35; issues that are not json, and a kept fix GitHub cannot give (#36), fail.
+t_relkept() {
+  local n; setup "$(for n in 31 32 33 34 35; do rlfix "$n" CLOSED; done | jq -cs 'map(.body = "now")')"
+  for n in 31 32 34 35; do rlyes "$n" $'Fix it.\n\nRelease fix: 1.1.0'; done; rlyes 33 'Fix it.'
+  jq -c '.released["34"].at = "2026-11-19T09:30:00Z"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
+  local found; found=$(jq -c '[.[] | select(.number == 35)]' "$STUB/issues.json")
+  fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '$found' | jq -c 'map([.number, .state, .body, .authorAssociation])'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[35,"CLOSED","now","OWNER"],[31,"CLOSED","now","OWNER"],[32,"CLOSED","now","OWNER"]]' ] \
+    && [ "$(sed 's/.*issues\///' "$STUB/issue-asked" | sort | tr '\n' ' ')" = '31 32 ' ] \
+    || fail "relkept 1.1.0 (exit $RC) of $found printed: $(cat "$T/$CASE/run.out"), not #35, #31 and #32, or asked GitHub of other than #31 and #32: $(cat "$STUB/issue-asked" 2>&1)"
+  fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '[]' | jq -c 'map(.number)'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[31,32,35]' ] || fail "relkept 1.1.0 (exit $RC) of [] printed: $(cat "$T/$CASE/run.out"), not [31,32,35]"
+  fx_in "relkept 1.1.0 2026-11-19T10:00:00Z 'not json'"; [ "$RC" != 0 ] || fail "relkept 1.1.0 of 'not json' did not fail: $(cat "$T/$CASE/run.out")"
+  rlyes 36 $'Fix it.\n\nRelease fix: 1.1.0'
+  fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '[]'"; [ "$RC" != 0 ] && grep -q '#36, released with the line Release fix: 1.1.0, cannot be read' "$T/$CASE/run.out" \
+    || fail "relkept 1.1.0 (exit $RC) with #36 kept and not on GitHub did not fail and say so: $(cat "$T/$CASE/run.out")"
+  # Bug (E5): a kept fix deleted on GitHub (HTTP 410) failed the read on every pass. #31 and #36 deleted: one the last
+  # read's fixes name is a closed fix with its kept text and its release time; one they do not name, or with no
+  # fixes given, is left out; fixes that are not a list of objects fail.
+  printf '31\n36\n' > "$STUB/deleted"
+  local fx want=$'[[31,"CLOSED","Fix it.\\n\\nRelease fix: 1.1.0","2026-11-19T10:30:00Z"],32,35,[36,"CLOSED","Fix it.\\n\\nRelease fix: 1.1.0","2026-11-19T10:30:00Z"]]'
+  fx='[{"issue":31,"state":"landed"},{"issue":36,"state":"closed"}]'
+  fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '[]' '$fx' | jq -c 'map(if .number | IN(31, 36) then [.number, .state, .body, .createdAt] else .number end)'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] || fail "relkept 1.1.0 (exit $RC) with #31 and #36 deleted and $fx printed: $(cat "$T/$CASE/run.out"), not $want"
+  for fx in '[{"issue":32,"state":"closed"}]' ''; do
+    fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '[]' '$fx' | jq -c 'map(.number)'"
+    [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[32,35]' ] && grep -q '#31, released with the line Release fix: 1.1.0, was deleted on GitHub before a read found it a fix' "$T/$CASE/run.out" || fail "relkept 1.1.0 (exit $RC) with #31 and #36 deleted and fixes '$fx' printed: $(cat "$T/$CASE/run.out"), not [32,35]"
+  done
+  for fx in '{"issue":31}' '[31]'; do
+    fx_in "relkept 1.1.0 2026-11-19T10:00:00Z '[]' '$fx'"; [ "$RC" != 0 ] && grep -q 'is not a list of fixes' "$T/$CASE/run.out" \
+      || fail "relkept 1.1.0 (exit $RC) with #31 deleted and fixes '$fx' did not fail and say so: $(cat "$T/$CASE/run.out")"
+  done
+}
+
+# Bug (E5): the owner released an outsider's #24 with `Release fix: 1.1.0` in it; its card landed, and a read of the
+# fixes found it landed. The author then deleted #24 on GitHub: the search left it out, its kept text made the read ask
+# GitHub of it, GitHub said it was deleted, and each read failed, so the pick took nothing and the release never ran
+# again by itself. #24 stays a landed fix: the pick takes nothing (the release waits to run again), and does not fail.
+t_rellimityesdeleted() {
+  setup "[$(issue 5 2026-01-01 P1)]"
+  rlyes 24 $'Fix it.\n\nRelease fix: 1.1.0'; rlline 24 c20261119T113000-p-24 picked; rlline 24 c20261119T113000-p-24 landed
+  echo 24 > "$STUB/deleted"; rlrun '.fixes = [{issue: 24, state: "landed"}] | .fixesRead = 0'
+  local got; got=$(rlpick) || exit 1
+  [ -z "$got" ] && jq -e '.fixes == [{issue: 24, state: "landed"}] and .fixesRead > 0' "$RUN" > /dev/null && grep -q 'issues/24$' "$STUB/issue-asked" \
+    || fail "with #24 a landed fix of the last read and deleted on GitHub since, the pick took '$got', or the read did not keep #24 a landed fix: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Bug (E4): relfixtexts() put each text of the yes it read back into one jq argument, and three of 50 KiB (shortened since)
+# were over Linux's 128 KiB for one argument: jq could not start, so the pick and the release's restart failed.
+# Each of the three comes back whole, with the text of the yes.
+t_relfixtextslong() {
+  local n; setup "$(for n in 41 42 43; do issue "$n" 2026-11-19T11:00:00Z; done | jq -cs 'map(.body = "short" | .authorAssociation = "NONE")')"
+  local long; long=$(printf 'x%.0s' $(seq 51200))
+  for n in 41 42 43; do rlyes "$n" "$long $n"; done
+  fx_in "relfixtexts \"\$(cat \"\$STUB/issues.json\")\" | jq -c 'map([.number, (.body | length)])'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[41,51203],[42,51203],[43,51203]]' ] \
+    || fail "relfixtexts of #41, #42 and #43, each shortened since a yes to 50 KiB, (exit $RC) printed: $(head -c 600 "$T/$CASE/run.out")"
+}
+
+# Bug: the same edit on an open #23 a card is building: the limit read it as an open fix, and let in only #23 and its
+# follow-ups, so the queue stopped behind it. It is no fix: the limit stays off, and the pick takes #5.
+t_rellimiteditopen() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 23 OPEN | jq -c '.authorAssociation = "NONE"'))"
+  rlyes 23 'Fix it.'; rlline 23 c20261119T113000-p-23 picked
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ "${got%% *}" = 5 ] && grep -q 'the release limit is off: release-prep 1.1.0 failed;' "$T/$CASE/run.out" \
+    || fail "with the owner's yes to the open #23 as 'Fix it.' and its body now saying Release fix: 1.1.0 ($(cat "$STUB/issues.json")), the pick took '$got', not #5: $(cat "$RUN" "$T/$CASE/run.out")"
 }
 
 # Bug: `release-run stop` refused a red release whose fix #21 was filed but not yet read into its record: "no release

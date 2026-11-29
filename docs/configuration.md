@@ -1260,7 +1260,8 @@ builds other issues. A held issue that you release stays released when a rule ch
 
 When you release an issue that is not yours, the control record keeps `released[<issue>]` as `{at, sum}`: the time
 of your release and the sha256 of the issue's text at that time. Conveyor keeps that text in
-`conveyor/state/released-bodies/<issue>.md`, and removes the file after the issue closes. For your own issues,
+`conveyor/state/released-bodies/<issue>.md`. It removes the file when the issue is closed and you have held it again.
+For your own issues,
 `released[<issue>]` is only the time.
 
 Before each pick, Conveyor compares the text of each such issue with the kept sum. If someone changed the text after

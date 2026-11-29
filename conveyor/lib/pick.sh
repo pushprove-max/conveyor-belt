@@ -239,7 +239,8 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # given, the Tests page's cards and the card records: a fix filed since relfixes() last wrote the record's fixes holds
 # the queue at once, and an open issue or a card that no longer says `Release fix: <version>` is no fix at once. An
 # issue the control record holds (held, with adopted()'s holds: one an outsider opened) cannot start, so it never turns
-# the limit on: else anyone could hold the whole queue by filing an issue that says `Release fix: <version>`. The
+# the limit on: else anyone could hold the whole queue by filing an issue that says `Release fix: <version>`. An
+# issue the owner released is read with the text of the yes (relfixtexts(), lib/relfix.sh). The
 # record's fixes add only the fixes not read now (a landed fix closed on GitHub), for their follow-ups; those not read in the last IDLE seconds (fixesRead) are read first (`relfixes record`), as `run` never
 # reads them, and read again when the limit would go off just after a pick that saw an open fix. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
 # in RELLIMITF). A card on the belt is never stopped. A dry pick (DRYPICK) reads only: no `relfixes record`, no log.
@@ -272,7 +273,7 @@ relgone() {
   exec {lk}>&-; return $rc
 }
 rellimit() { # <the open issues json, as the pick was given them>
-  local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd=''
+  local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd='' ys
   if [ -z "${DRYPICK:-}" ] && jq -e --argjson idle "${IDLE:-0}" 'objects | (.ended | type) == "string" and .restarted == null and .waitStopped == null and (.state | IN("failed", "waiting"))
     and (.fixesRead | numbers // 0) + $idle <= now' "$f" > /dev/null 2>&1; then
     rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
@@ -293,8 +294,8 @@ rellimit() { # <the open issues json, as the pick was given them>
       while :; do
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
       fc=$(endedrecs) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
-        && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") \
-        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$RELFIXJQ"'
+        && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
+        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile ys <(printf '%s' "$ys") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$RELFIXJQ"'
             $ta[0] as $ta | ($lines | map(select(.followups))) as $fc | def grow: . as $s
               | ($s.issues + [$fc[] | select((.issue | IN($s.issues[])) or (.card | IN($s.cards[]))) | .followups[] | numbers]
                   + [$is[0][] | select(.number | IN($s.issues[])) | (.parts // [])[] | .number | numbers]
@@ -308,7 +309,7 @@ rellimit() { # <the open issues json, as the pick was given them>
             | (.fixesOwn // [] | if type == "array" and all(.[]; type == "number") then . else error("its fixesOwn is not a list of issue numbers") end) as $own
             | (if .fixes | type == "array" then .fixes else [] end
               | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
-            | (if $n != "" then [] else $is[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
+            | (if $n != "" then [] else $ys[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
             | if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $old + $now
               | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
             elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and (($i | IN($own[])) or any($lines[]; .issue == $i)))) then "wait" else empty end' "$f") \
@@ -326,6 +327,8 @@ rellimit() { # <the open issues json, as the pick was given them>
       # the owner let start counts: a Tests page card, an issue a card record names, or one the record's fixesOwn lists
       # (relfixes(): the owner's, closed before a card took it), so an outsider's issue that says
       # `Release fix: <version>` and closed before adopted() held it holds nothing. A fixesOwn of another shape stops the pick.
+      # An issue the owner released whose body changed after the yes (relfixtexts(), lib/relfix.sh) is no fix, open or
+      # closed: a `Release fix: <version>` line added to it after a card built it holds nothing.
       case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
     fi
     case $k in
@@ -371,13 +374,15 @@ edited() { # <control record> <open issues json>
     '[$x[] | select(.n | IN($ch[])) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
     | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
 }
-# The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) of issues no longer open removed.
+# The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) removed of issues no longer open
+# whose released entry has no sum now (a hold took it out). A closed issue's is kept while its entry has the sum: the
+# release limit reads a closed fix with the text of the yes (relfixtexts(), lib/relfix.sh).
 rehold() { # <open issues json>
   local c new f n o
   c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
-    [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") " || return 1
+    [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
   done
 }
@@ -441,6 +446,8 @@ relyes() { # <issue> <the issue json>
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
 }
+# The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept().
+. "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
 # picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
