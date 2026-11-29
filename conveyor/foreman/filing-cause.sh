@@ -422,9 +422,9 @@ filing_cmd() {
   local G="(${p}gh(-write)?|[^[:space:]]*conveyor\\.sh[[:space:]]+gh-write)"
   local f="(${G}${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|([^[:space:]]*foreman\\.sh[[:space:]]+)?ask[[:space:]]+[^[:space:]]+[[:space:]]+testissue|[^[:space:]]*conveyor\\.sh[[:space:]]+testissue)([[:space:]]|\$)"
   local g="${G}${v}[[:space:]]+api([[:space:]]|\$)" ex=''
-  # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue,
-  # and the one that starts first of it and f's matches is taken; a written subcommand (`gh issue view 7`) files none.
-  local gi="${G}${v}[[:space:]]+issue${v}[[:space:]]+[^[:space:]]*\\\$"
+  # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue, and the one that starts first of it and f's matches is
+  # taken; a written subcommand (`gh issue view 7`) files none. Before it only gh's `issue` option is read: `-R <repo>`, `--repo <repo>`, `-R<repo>`, `--repo=<repo>`; any other option matches no gi.
+  local gi="${G}${v}[[:space:]]+issue([[:space:]]+(-R|--repo)${o}|[[:space:]]+(-R[^[:space:]]+|--repo=[^[:space:]]*))*[[:space:]]+([^-[:space:]][^[:space:]]*)?\\\$"
   local x="${G}${v}[[:space:]]+issue[[:space:]]" xb='(^|[[:space:]])(--body(-file)?|-b|-F)([[:space:]=]|$)'
   while read -r a l w; do
     if [[ $w =~ ${c}${f} || $w =~ ${c}${gi} ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi

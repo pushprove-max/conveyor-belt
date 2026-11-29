@@ -575,6 +575,15 @@ refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.
 refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
 refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
 filed "gh issue view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+# Bug caught: the `$repo` of a `--repo "$repo"` was taken for the subcommand, so the read before the filing was taken
+# in its place and the filing's good body was not read. An option's value or `--name=value` before `"$sub"` still files.
+filed "repo=example/alpha; gh issue --repo \"\$repo\" view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+refused "gh issue -R \"\$repo\" \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+refused "gh issue --repo=example/alpha \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+# Bug caught (E1): an option with its value attached (`--repo="$repo"`, `-Rexample/alpha`) was read as taking the next
+# word, so `view` was its value and `"$n"` the subcommand, and a `-R<repo>` before `"$sub"` hid that filing.
+filed "repo=example/alpha n=7; gh issue --repo=\"\$repo\" view \"\$n\"; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+refused "gh issue -Rexample/alpha \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
 filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""
 refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
 refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
