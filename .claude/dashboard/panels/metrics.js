@@ -188,8 +188,8 @@
             spark(col('landed'), 'Landed', String), change(w.landed, p.landed, 'up', String)),
           tile('cycle', 'Card picked to landed (median)', cyc ? ctx.dur(cyc.p50) : null, cyc ? `90th: ${ctx.dur(cyc.p90)}` : null,
             spark(col('cycleSec'), 'Cycle time', ctx.dur), change(cyc && cyc.p50, p.cycleSec && p.cycleSec.p50, 'down', ctx.dur)),
-          Object.assign(tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
-            spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)), { title: FIRST_TIP }),
+          ctx.tip(tile('go', 'Passed first review', num(w.firstReviewPass) ? pct(w.firstReviewPass) : null, null,
+            spark(col('firstReviewPass'), 'Passed first review', pct), change(w.firstReviewPass, p.firstReviewPass, 'up', pts)), FIRST_TIP),
           // An estimate is no exact cost either: it has `~`, and no change is drawn from it (as the days' perLandedUsd).
           tile('cost', 'Cost per landed card', usd ? ctx.money(usd.usd, usd.estimate > 0) : null, usd && usd.leftOut > 0 ? left(usd.leftOut).trim() : null,
             spark(col('perLandedUsd'), 'Cost per landed card', ctx.money), change(usd && !(usd.leftOut > 0) && !(usd.estimate > 0) ? usd.usd : null,
@@ -303,7 +303,7 @@
           const tr = h('tr');
           const a = f(r.today), b = f(r.week);
           const th = h('th', null, label);
-          if (tip) th.title = tip;
+          if (tip) ctx.tip(th, tip);
           tr.append(th, h('td', a === NONE ? 'unknown' : null, a), h('td', b === NONE ? 'unknown' : null, b));
           body.append(tr);
         });
@@ -331,7 +331,8 @@
         thead.append(top);
         rows.forEach((r) => {
           const tr = h('tr'), name = h('th');
-          tr.dataset.project = r.project === null ? '' : String(r.project);
+          // Keyed by its project (the machine's row by none): the panel is drawn in place (ctx.patch).
+          tr.dataset.project = r.project === null ? '' : String(r.project); tr.dataset.key = r.project === null ? 'machine' : `project:${r.project}`;
           if (r.project === null) name.textContent = ctx.machine === 'the build machine' ? 'Build machine' : 'This machine'; else name.append(ctx.tag(r.project));
           const cell = (v) => h('td', v === NONE ? 'unknown' : null, v);
           tr.append(name, cell(num(r.landed) ? String(r.landed) : NONE), cell(sec(r.leadSec)), cell(num(r.usd) ? `${money(r.usd, r.usdEstimate > 0)}${left(r.usdLeftOut)}` : NONE));
@@ -394,7 +395,9 @@
       }
       if (!mine) out.push(h('p', 'warn-note', `${ctx.machine === 'the build machine' ? 'The build machine' : 'Conveyor'} did not give measurements per card.`));
       else if (mine.length) {
-        const ul = h('ul', 'rows compact');
+        // The list and its Show more box stay in the panel (kept), and each row kept shows its card as drawn now
+        // (ctx.patchRow): its node, its title and an open step timeline stay.
+        const ul = el.querySelector(':scope > ul.recent-cards') || h('ul', 'rows compact recent-cards');
         const row = (c) => {
           const m = c.metrics || {}, key = `${c.repo}/${c.card}`;
           const li = h('li', 'row');
@@ -422,9 +425,13 @@
           }
           if (m.blockClass) meta.append(ctx.chip(`blocked: ${m.blockClass}`, 'warn'));
           if (num(m.unpriced) && m.unpriced > 0) meta.append(ctx.chip(`${m.unpriced} ${m.unpriced === 1 ? 'step' : 'steps'} not priced`, 'warn'));
-          const steps = h('ol', 'timeline');
+          // A step line is keyed by its step and its count among the steps of that name (review, review#1): the row is
+          // drawn in place (ctx.patchRow), so a line stays the node of its step.
+          const steps = h('ol', 'timeline'), seen = new Map();
           (Array.isArray(m.timeline) ? m.timeline : []).forEach((st) => {
-            const t = h('li', null);
+            const t = h('li', null), n = seen.get(st.step) || 0;
+            seen.set(st.step, n + 1);
+            t.dataset.key = n ? `step:${st.step}#${n}` : `step:${st.step}`;
             // A review's verdict in words ("review: changes asked"), never its code.
             const result = st.step === 'review' && /^(NO-)?GO$/.test(st.result) ? `: ${ctx.verdictSaid(st.result)}` : st.result && st.result !== 'ok' ? ` ${st.result}` : '';
             const parts = [st.step + result, sec(st.sec), `${tokens(st.tokens)} tokens`, num(st.usd) ? `${ctx.money(st.usd, Boolean(st.estimate))}${st.override === true ? ' (priced from your override)' : ''}${st.estimate ? ` (an estimate: ${st.estimate})` : ''}` : `not priced: ${st.unpriced || 'no reason given'}`];
@@ -459,9 +466,14 @@
         // The newest first, across every record (each record gives its own newest first). Each Conveyor's tab keeps
         // its own paging, so a tab opens at five whatever was asked of another.
         const newest = mine.slice().sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
-        out.push(h('h3', 'group-title', 'Recent cards'), ul, ctx.more(recs.length > 1 ? `cards:${rec.repo}` : 'cards', newest, (cs) => ul.replaceChildren(...cs.map(row))));
+        const listKey = recs.length > 1 ? `cards:${rec.repo}` : 'cards';
+        const fresh = (c) => Object.assign(row(c), { fresh: true });
+        const rows = (cs) => ctx.list(ul, cs, (c) => `${c.repo}/${c.card}`, fresh, (li, c) => { if (li.fresh) li.fresh = false; else ctx.patchRow(li, row(c)); });
+        out.push(h('h3', 'group-title', 'Recent cards'), ul, ctx.more(listKey, newest, rows, undefined, el.querySelector(`:scope > .show-more[data-list="metrics:${listKey}"]`)));
       }
-      el.replaceChildren(...out);
+      // Drawn in place (#1940, ctx.patch): the tiles, charts and tables show their new figures in the nodes they are, and
+      // All numbers and a card's open timeline stay open.
+      ctx.patch(el, out);
     },
   });
 }());

@@ -43,10 +43,14 @@ split_search_segments() {
 # a pattern plus a stray `bar` path. An unquoted `>` also ends a word unless an
 # fd number, `&`, `<` or `>` leads it: `foo>src/x` is `foo` plus a redirect.
 # An unquoted `$'...'` or `$"..."` loses its `$` as in bash, with the escapes of `$'...'` decoded.
+# A backslash before a line end, outside single quotes, joins the lines as bash does, and an unquoted line end ends a
+# word. Each word ends with NUL, never a line end: a word can hold one (`$'a\nb'`, a quoted multi-line text), and a
+# reader that cut at line ends read one word as several. Read the words with `mapfile -d '' -t`.
 seg_words() {
   local TEXT=$1 W="" QUOTE="" HAVE=0 CHAR NEXT I
   for ((I=0; I<${#TEXT}; I++)); do
     CHAR=${TEXT:I:1}; NEXT=${TEXT:I+1:1}
+    if [ "$CHAR" = '\' ] && [ "$QUOTE" != "'" ] && [ "$NEXT" = $'\n' ]; then I=$((I+1)); continue; fi
     if [ "$CHAR" = '\' ] && [ "$QUOTE" != "'" ]; then
       HAVE=1
       if [ "$QUOTE" = '"' ] && [[ $NEXT != [\"\\\$\`] ]]; then W+=$CHAR; else W+=$NEXT; I=$((I+1)); fi
@@ -69,18 +73,18 @@ seg_words() {
              if [ "$CHAR" = '\' ]; then RAW+=${TEXT:J:2}; J=$((J+1)); elif [ "$CHAR" = "'" ]; then break; else RAW+=$CHAR; fi
            done
            I=$J; W+=${RAW@E} ;;
-      ' '|$'\t') [ "$HAVE" = 1 ] && printf '%s\n' "$W"; W=""; HAVE=0 ;;
-      '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { printf '%s\n' "$W"; W=""; }; W+=$CHAR; HAVE=1 ;;
+      ' '|$'\t'|$'\n') [ "$HAVE" = 1 ] && printf '%s\0' "$W"; W=""; HAVE=0 ;;
+      '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { printf '%s\0' "$W"; W=""; }; W+=$CHAR; HAVE=1 ;;
       *) W+=$CHAR; HAVE=1 ;;
     esac
   done
-  [ "$HAVE" = 1 ] && printf '%s\n' "$W"
+  [ "$HAVE" = 1 ] && printf '%s\0' "$W"
 }
 
 # WORDS = the segment's words, minus a leading `(`/`{` and the shell keywords
 # that open a compound command, so `do rg x` and `(curl ...` read as the tool.
 load_words() {
-  mapfile -t WORDS < <(seg_words "$1")
+  mapfile -d '' -t WORDS < <(seg_words "$1")
   while [ ${#WORDS[@]} -gt 0 ]; do
     WORDS[0]=${WORDS[0]#"${WORDS[0]%%[!({]*}"}
     case "${WORDS[0]}" in

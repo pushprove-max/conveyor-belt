@@ -158,7 +158,7 @@
   const S = { el: null, ctx: null, d: null, read: null, repo: undefined, filter: 'all', open: new Set(), busy: false,
     sort: null,          // the column the table is sorted by, {key, dir: asc | desc}; null: rows that need a look first, then the highest CPU s
     edits: 'weakened',   // the filter of Test edits by cards: weakened (any count above zero) or all
-    query: '', search: null,  // the text of the search box, and the box: the same node from one draw to the next, so it keeps the caret
+    query: '',           // the text of the search box (its node is kept from one draw to the next: parts/tests-rows.js PLACE)
     held: false, late: false,  // the pointer is pressed in the panel; a snapshot came meanwhile, to draw on its release
     drafts: new Map(),   // the values typed and not yet saved, by dk(key)
     pending: new Map(),  // the values saved here, by dk(key): {key, v, was, at, read}, until a snapshot names them
@@ -263,7 +263,7 @@
   function button(text, cls, act, label, fn) {
     const b = S.ctx.h('button', `btn ${cls || ''}`.trim(), text);
     b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
-    b.addEventListener('click', fn);
+    b.onclick = fn;  // a property, not a listener: a button the draw keeps (parts/tests-rows.js PLACE) takes its new copy's
     return b;
   }
   function row(key, name, what, where, ...kids) {
@@ -648,6 +648,7 @@
     // A case shows on each file it counts for (the snapshot's files: a runner's case on its case file too).
     list(S.d.flaky).filter((c) => obj(c) && c.off === true && typeof c.case === 'string' && c.case.includes(': ') && list(c.files).includes(file)).forEach((c) => {
       const name = c.case.slice(c.case.indexOf(': ') + 2), line = h('p', 'tests-fact tests-flaky', `Kept off as flaky: ${name} `);
+      line.dataset.item = c.case;  // its key (parts/tests-rows.js PLACE)
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
       if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? 'It has no flaky issue to close. It stays off until its entries are 30 days old.' : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off until those entries are 30 days old.`; }
@@ -662,23 +663,23 @@
     return el.childNodes.length ? el : null;
   }
   const anyIssueUrl = (files) => files.flatMap((x) => list(x.runs)).map((r) => obj(r) && r.url).find((u) => typeof u === 'string' && ISSUE_URL.test(u)) || null;
-  // The action and file of the control that has the focus in one of the panels, or null.
+  // A control's key: the keys of it and each node above it (a chip, row or rule), or ''; the focused control's action, file, key and node.
+  const near = (n) => { const ks = []; for (let x = n; x && x.dataset; x = x.parentElement) ['item', 'rule', 'id', 'filter', 'limit', 'issue', 'figure', 'pane'].forEach((k) => { if (x.dataset[k] !== undefined) ks.push(`${k}=${x.dataset[k]}`); }); return ks.join(' '); };
   function focusedAction(els) {
     const a = document.activeElement && els.some((x) => x.contains(document.activeElement)) && document.activeElement.dataset ? document.activeElement : null;
-    return a && a.dataset.act ? { act: a.dataset.act, file: (a.closest('[data-file]') || { dataset: {} }).dataset.file } : null;
+    return a && a.dataset.act ? { act: a.dataset.act, file: (a.closest('[data-file]') || { dataset: {} }).dataset.file, near: near(a), node: a } : null;
   }
-  // Both panels, each that is drawn (only: tests or set, the one panel); then the control focused before, or the one
-  // asked for (S.keep), has the focus again.
+  // Both panels, each that is drawn (only: tests or set, the one panel); then the control focused before (that node if kept,
+  // else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
   function draw(only) {
     if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     const els = [S.el, S.setEl].filter(Boolean);
-    const keep = S.keep || focusedAction(els);
-    S.keep = null;
+    const keep = S.keep || focusedAction(els); S.keep = null;
     if (S.el && only !== 'set') drawTests();
     if (S.setEl && only !== 'tests') drawSet();
     if (!keep) return;
     const scope = keep.file ? els.flatMap((x) => Array.from(x.querySelectorAll('[data-file]'))).filter((x) => x.dataset.file === keep.file) : els;
-    const again = scope.map((x) => x.querySelector(`[data-act="${keep.act}"]`)).find(Boolean);
+    const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`))), again = all.find((x) => x === keep.node) || all.find((x) => keep.near && near(x) === keep.near) || all[0];
     if (again && !again.disabled) {
       again.focus({ preventScroll: true });
       // Asked (Optimize with this verdict, #130): the page scrolls to the preview, and the cursor is at the start of its body.
@@ -735,9 +736,8 @@
       S.stopping.forEach((id) => { if (!actions().some((a) => a.id === id && live(a))) S.stopping.delete(id); });
     }
   }
-  // The panel is drawn whole. A button drawn anew between its press and its release lost the click (the browser gives
-  // it to the element pressed, then gone): a row did not open, an action did not start. So a snapshot that comes while
-  // the pointer is pressed in the panel is drawn after the release, once its click has run.
+  // A control drawn anew (tests-rows.js PLACE) between its press and its release lost the click (the browser gives it to
+  // the element pressed, then gone). So a snapshot that comes while the pointer is pressed is drawn after the release.
   document.addEventListener('pointerdown', (e) => { S.held = [S.el, S.setEl].some((x) => x && x.contains(e.target)); }, true);
   const release = () => {
     if (!S.held) return;

@@ -14,9 +14,37 @@
 # approval; a `Benefit approved:` line under `Nothing visible changes.` puts the issue behind the visible-change gate;
 # a risk word in a denial frees the issue (`does not affect security`, #18's `unrelated to security`, #20's `without a
 # security risk`, #23's `review ended without finding any risk`, #25's denial of a list of risks with commas, #26's
-# `leaves security unchanged`); a risk next to a denial of something else is held (#19's `data loss without a
-# crash`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
-# #27's `not` in an `if` part); a `Benefit approved:` line put first in the
+# `leaves security unchanged`, #35's `without` before two risk words, #36's `security review` before a `without`
+# that denies a compliance risk: only a guarded risk before it stays named, #40's `prevents security review delays`, where the risk word is not
+# what is guarded), also when a later "or" or "when" cuts the risk from the denial before it (#41, #42,
+# #44's `unrelated to when`, #47's denied list of effects cut by commas and an "or", #48's `not` in a `because` part
+# carried into its `when` part); a risk next to a denial of something else is
+# held (#19's `data loss without a crash`, #34's `data loss without adding a new security risk`, where `without` denies
+# only the risk after it, #37's same sentence with a plain `new risk`, #38's qualifier `during writes` and #39's list
+# `data loss and compliance risks` before the `without`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
+# #27's `not` in an `if` part after the risk, #28's `Security is unchanged` before `and data loss is possible`, #29's `never` in a
+# `that` clause after the risk, #31's `does not affect security` before `and data loss is possible`, #43's `not` before a "but",
+# #45's `not` in an `if` part before the risk, #46's `no` before a comma and an "and", #49's `without` before an "and",
+# #54's `not` before a `because` part that names the risk); a `not` right before a `because` denies the reason
+# (#55's `not because security is at risk`), and so does a denial before a `that` clause the reason is part of
+# (#56's `does not alter the steps that run while security checks are active`), but a `won't` before a `because`
+# denies the act and not the reason (#57), and a `because` after a `that` clause says why the act is denied, so the
+# denial does not carry into it (#58 is a review's proof input; it fails when a `because` part after a `that` clause is
+# carried), while an `unless` after one is inside the denied thing (#59, a review's proof input, fails when the
+# exception reaches past `because`), and a `because` inside a quote that is open after a `that` clause is part of the
+# denied thing (#60 is a review's proof input with curly quotes, #61 the same with straight quotes; each fails when the
+# `because` exception ignores the open quote; #62 fails when a quote closed before the `because` still keeps it denied;
+# #63 to #65 are a review's proof inputs: #63 fails when a pair of ' is not read as a quote, #64 when a code span of
+# two backticks is not, and #65 when a quote mark alone in brackets is read as an open quote; #66 fails when a quote
+# mark of no known shape lets the `because` part count, and #67 when an apostrophe in a word is read as a quote); "caused by" describes the risk in a list, so the denial still covers it
+# (#50 is a review's proof input; #51 fails when "and" ends the denial of a split-off part); a "caused by" (or
+# "followed by", "led by") phrase after a guarded risk keeps the guard, so a "without" after it does not deny it
+# (#52 at the end of the list, #53 in the middle), even when a word of that phrase or of the last qualifier can be a
+# verb (#59's `caused by stale results after a write has failed`) or is `whether` (#60), but a claim that starts with
+# `whether` is a question, so the "without" denies the risk (#58 is a review's proof input); a denial before
+# a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
+# data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
+# risk at the start denies it (#33's `The security check that runs at startup is not affected`); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -28,14 +56,12 @@
 # The issue opened by the owner (issue()), with benefitYes true (the owner put its approval line there), or, with a
 # third argument, that value ("none": no field).
 benefitbody() { issue "$1" 2026-01-01 | jq -c --arg b "$2" --arg o "${3:-true}" '.body = $b | if $o == "none" then . else .benefitYes = ($o == "true") end'; }
-t_benefithold() {
-  local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
+# The issues of t_benefithold, set in its array cases. Each issue: its number, held (the benefit rule), free, before
+# (free, but waits for the visible-change approval) or deps (skipped by the rule of an unreadable Depends on: line), and
+# its body. Each issue's benefitYes is true but those of who in t_benefithold.
+benefitcases() {
   local see=$'## What customers or staff will see\nA faster page.\n\nVisible change approved: owner, 2026-11-20'
-  local deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
-  # Each issue: its number, held (the benefit rule), free, before (free, but waits for the visible-change approval) or
-  # deps (skipped by the rule of an unreadable Depends on: line), and its body. Each issue's benefitYes is true but
-  # those of who below.
-  local -a cases=(
+  cases=(
     1 held $'Speed up the cache.\n\nNo live case known.'
     2 held $'Speed up the cache.\n\nThe effect was not measured.\n\n'"$see"
     3 free $'Check the token.\n\nNo live case known; it guards a security risk.'
@@ -63,16 +89,63 @@ t_benefithold() {
     25 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, compliance, or data loss.'
     26 held $'Speed up the cache.\n\nNo live case known. This change leaves security unchanged and compliance is unaffected.'
     27 free $'Sync the file.\n\nNo live case known. Data loss can happen if the write is not synced.'
+    28 free $'Fix the write order.\n\nNo live case known. Security is unchanged and data loss is possible with the old write order.'
+    29 free $'Fix the write order.\n\nNo live case known. This fix prevents data loss on disks that never report write errors.'
+    30 held $'Speed up the cache.\n\nNo live case known. This change does not affect the cache, security or data loss.'
+    31 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss is possible with the old write order.'
+    32 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency or data loss in the importer.'
+    33 held $'Speed up the cache.\n\nNo live case known. The security check that runs at startup is not affected.'
+    34 free $'Write the file first.\n\nNo live case known. This fix prevents data loss without adding a new security risk.'
+    35 held $'Speed up the cache.\n\nNo live case known. The step ends without a security risk or any compliance risk.'
+    36 held $'Speed up the cache.\n\nNo live case known. The security review ended without finding any compliance risk.'
+    37 free $'Write the file first.\n\nNo live case known. This fix prevents data loss without adding a new risk.'
+    38 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during writes without adding a new security risk.'
+    39 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and compliance risks without adding a new security risk.'
+    40 held $'Speed up the cache.\n\nNo live case known. This fix prevents security review delays without adding a compliance risk.'
+    41 held $'Speed up the cache.\n\nNo live case known. This change does not affect security or introduce a compliance risk.'
+    42 held $'Speed up the cache.\n\nNo live case known. This change does not alter when security checks run.'
+    43 free $'Check the token.\n\nNo live case known. This change does not touch the API, but it guards security.'
+    44 held $'Speed up the cache.\n\nNo live case known. This change is unrelated to when security checks run.'
+    45 free $'Sync the file.\n\nBenefit: No live case known.\nGuards: If the write is not synced, this change prevents data loss.'
+    46 free $'Take the lock.\n\nNo live case known. This runs with no lock, and that can cause data loss.'
+    47 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, introduce a compliance risk, or delay the build.'
+    48 held $'Speed up the cache.\n\nNo live case known. Because this change does not alter when security checks run, it needs no new audit.'
+    49 free $'Take the lock.\n\nNo live case known. The old code runs without a lock and can cause data loss.'
+    50 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency or data loss caused by write errors.'
+    51 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss caused by write errors.'
+    52 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and compliance risks caused by write errors without adding a new security risk.'
+    53 free $'Write the file first.\n\nNo live case known. This fix prevents data loss followed by a crash and compliance risks without adding a new security risk.'
+    54 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss.'
+    55 held $'Rename the option.\n\nNo live case known. This change renames the option not because security is at risk but because the name is misleading.'
+    56 held $'Speed up the cache.\n\nNo live case known. This change does not alter the steps that run while security checks are active.'
+    57 free $'Stop the retry.\n\nNo live case known. The old worker retries failed writes. The new worker won\'t because retrying can cause data loss.'
+    58 held $'Write the file first.\n\nNo live case known. Whether this fix prevents data loss caused by write errors remains unclear without a compliance review.'
+    59 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by stale results after a write has failed without adding a new security risk.'
+    60 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during checks of whether writes succeeded without adding a new security risk.'
+    58 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss.'
+    59 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the rule that rejects writes unless the security check passes.'
+    60 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads “Write failed because the security check rejected it”.'
+    61 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Write failed because the security check rejected it".'
+    62 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log “failed” because retrying can cause data loss.'
+    63 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads \'Write failed because the security check rejected it\'.'
+    64 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads ``Write failed because the security check rejected it``.'
+    65 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log the Unicode character U+0022 (") because retrying can cause data loss.'
+    66 held $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log a 5" disk because retrying can cause data loss.'
+    67 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that the worker\'s queue holds because retrying can cause data loss.'
   )
+}
+t_benefithold() {
+  local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
+  local deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
+  local -a cases; benefitcases
   local -A who=([16]=false [17]=none)
-  local i list=()
+  local i n want got list=()
   for ((i = 0; i < ${#cases[@]}; i += 3)); do list+=("$(benefitbody "${cases[i]}" "${cases[i + 2]}" "${who[${cases[i]}]:-}")"); done
   setup "$(printf '%s\n' "${list[@]}" | jq -cs .)"
   # The visible-change gate on, so issue 11 shows whether a benefit approval line is read as part of its section.
   loop control rules visible=on >/dev/null || fail "control rules visible=on was refused"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule, .before])"'
   local out; out=$(cat "$T/$CASE/run.out")
-  local n want got
   for ((i = 0; i < ${#cases[@]}; i += 3)); do
     n=${cases[i]}
     case ${cases[i + 1]} in
@@ -101,7 +174,25 @@ t_benefithold() {
 # the owner took the line out after the issue list was read (#7); when the history that names who put it there is
 # not read whole (#9 to #12); when a collaborator rewrote the issue under the owner's line (#13), even after the owner
 # then fixed a typo in the rewrite with no new yes (#14), also when that fix trims a trailing space from a copy of the
-# approval line the collaborator added, which makes two exact copies of the owner's line (#16). And the owner's line does not release the issue: the line of
+# approval line the collaborator added, which makes two exact copies of the owner's line (#16), or a leading space
+# (#17), or a leading space and a double space inside the line (#19); when the owner adds a line under the
+# collaborator's line in the opened text and then takes out only their own (#18); when the owner quotes the
+# collaborator's line as `> Benefit approved: ...` (#22), or fixes a typo in the words of the collaborator's approval
+# line with no new line (#23), also when the same save trims a leading space from the collaborator's other approval
+# line (#24: the space fix raised the count of approval lines that let the typo fix through), or the same save trims
+# the leading space of that line itself, so the line before was no approval line (#27). And the owner's line
+# does not lose its yes when the owner puts a new date in place of the date of their only approval line (#25), nor
+# does the read of every open issue fail on a later owner save after that (#26: a typo fix of the title line); two
+# new lines the owner puts in place of a collaborator's line give a yes (#28), as does one in place of a
+# collaborator's `Benefit: No live case known.` (#30), and taking out one of two copies the owner and the account gh
+# is signed in as each added leaves the other its yes (#31); a fix of two typos in one save, one of them in the word
+# `Benefit` of a line that so was no approval line before, gives no yes (#29), nor does a fix of a typo in a line
+# whose first two words a collaborator wrote as one (#34); an approval line the owner puts in place of a
+# collaborator's `Benefit not approved:` line gives a yes, as a word taken out is no typo fix (#32), and a new line
+# the owner adds in the save that fixes a collaborator's line keeps its yes when the owner takes the fixed line out
+# (#33). And the owner's line does not
+# release the issue: when it takes the place of a collaborator's note that only names the approval (#20), or when the
+# owner takes out the collaborator's line and keeps their own (#21); the line of
 # the account gh is signed in
 # as, which is not the repository's owner (#2: an organization owns the repository, and its owner runs Conveyor), the
 # owner's line in a collaborator's issue as procedures.md says (#5), the owner's line put back after a collaborator
@@ -131,7 +222,41 @@ t_benefitowner() {
      {number: 15, held: false, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop the index."), v("m"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")],
       body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
      {number: 16, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\nBenefit approved: 2026-11-27 "),
-      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"}]
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 17, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\n Benefit approved: 2026-11-27"),
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 18, held: true, author: "c", edits: [v("c"; $b), v("o"; "\($b)\nBenefit approved: 2026-11-28"), v("o"; $b)]},
+     {number: 19, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\n Benefit  approved: 2026-11-27"),
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 20, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved? Waiting for the owner."), v("o"; "\($a)\n\nBenefit approved: 2026-11-28")],
+      body: "\($a)\n\nBenefit approved: 2026-11-28"},
+     {number: 21, held: false, author: "c", edits: [v("c"; $b), v("o"; "\($b)\nBenefit approved: 2026-11-28"), v("o"; "\($a)\n\nBenefit approved: 2026-11-28")],
+      body: "\($a)\n\nBenefit approved: 2026-11-28"},
+     {number: 22, held: true, author: "c", edits: [v("c"; $b), v("o"; "\($b)\n\n> Benefit approved: 2026-11-27\n\nThat line is not my yes.")],
+      body: "\($b)\n\n> Benefit approved: 2026-11-27\n\nThat line is not my yes."},
+     {number: 23, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 24, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27\n Benefit approved: 2026-11-28"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"},
+     {number: 25, held: false, author: "o", edits: [v("o"; $b), v("o"; "\($a)\n\nBenefit approved: 2026-11-28")], body: "\($a)\n\nBenefit approved: 2026-11-28"},
+     {number: 26, held: false, author: "o", edits: [v("o"; $b), v("o"; "\($a)\n\nBenefit approved: 2026-11-28"), v("o"; "Speed up teh cache.\n\nNot measured.\n\nBenefit approved: 2026-11-28")],
+      body: "Speed up teh cache.\n\nNot measured.\n\nBenefit approved: 2026-11-28"},
+     {number: 27, held: true, author: "c", edits: [v("c"; "\($a)\n\n Benefit approved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 28, held: false, author: "c", edits: [v("c"; $b), v("o"; "\($a)\n\nBenefit approved: 2026-11-28\nBenefit approved: 2026-11-29")],
+      body: "\($a)\n\nBenefit approved: 2026-11-28\nBenefit approved: 2026-11-29"},
+     {number: 29, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27\nBenfeit approved: 2026-11-28"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"},
+     {number: 30, held: false, author: "c", edits: [v("c"; "\($a)\nBenefit: No live case known."), v("o"; "\($a)\nBenefit approved: 2026-11-28")],
+      body: "\($a)\nBenefit approved: 2026-11-28"},
+     {number: 31, held: false, author: "c", edits: [v("c"; $a), v("o"; $b), v("m"; "\($b)\nBenefit approved: 2026-11-27"), v("o"; $b)]},
+     {number: 32, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit not approved: 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: 2026-11-27"},
+     {number: 33, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: Production measurements confirm the gain."),
+      v("o"; "\($a)\n\nBenefit approved: Production measurements confirm the gain.")], body: "\($a)\n\nBenefit approved: Production measurements confirm the gain."},
+     {number: 34, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefitapproved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'

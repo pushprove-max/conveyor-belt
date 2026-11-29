@@ -24,7 +24,7 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores',
-    'build', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'docsweeps', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible',
+    'build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'docsweeps', 'harmbatch', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible',
     'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld']);
   assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'Your issues start in: Queue, the default');
   assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /Your issues start in/);
@@ -91,8 +91,8 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
 });
 
 test('Rules: a new snapshot keeps where "What these rules produce" was scrolled to', () => {
-  // The box, its own panel, scrolls inside when taller than the window (app.css .rules-produce); a snapshot rebuilds it,
-  // and without carrying its place over every live update threw it back to its top.
+  // The box, its own panel, scrolls inside when taller than the window (app.css .rules-produce); a snapshot that drew
+  // it anew threw it back to its top at every live update. A snapshot now keeps it in place (parts/rules-place.js).
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   const was = produced(w);
@@ -102,7 +102,7 @@ test('Rules: a new snapshot keeps where "What these rules produce" was scrolled 
   const after = full(T0 + 60000);
   after.panels.rules.data.queue = after.panels.rules.data.queue.filter((x) => x.issue !== 20);
   next(w, after);
-  assert.notEqual(produced(w), was, 'the snapshot rebuilt the box');
+  assert.equal(produced(w), was, 'the snapshot keeps the box as the node it was');
   assert.equal(produced(w).scrollTop, 120);
 });
 

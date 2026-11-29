@@ -630,16 +630,16 @@ keptblocked() {
 # blocked as the line says, as `conveyor.sh health` reads it now (retried, landed or shut since the watcher put the
 # wake, or retried and blocked again: a line whose since, or whose reason, is not health's), and each card a wake names
 # as needing the owner's yes ("<repo>: <ref> needs the owner's yes since") that health no longer holds waiting as the line
-# says (the owner answered and the card was retried: #1752), is
-# taken out, its ref with it from the blocked parts of the wake's first line; a wake left with no other line is
-# removed. A record whose health does not read, or gives neither a blocked nor a waiting list, keeps its lines. A
-# question alert the owner answered since its wake was put is taken out first (watch-alerts.sh --fresh). PENDING_DROPPED grows by
-# one for each wake it removes whole, one put while it read health too (the waiter tells by it a watcher that put a wake
-# from one that died).
+# says (the owner answered and the card was retried: #1752), is taken out, its ref with it from the blocked parts of the
+# wake's first line; a wake left with no other line is removed. A record whose health does not read, or gives neither a
+# blocked nor a waiting list, keeps its lines. First a question alert the owner answered since its wake was put is taken
+# out (watch-alerts.sh --fresh), and a flaky push line's held issues are said as the control record holds them now (flaky-fresh.sh).
+# PENDING_DROPPED: +1 a wake it removes whole, one put while it read health too (tells a watcher that put one from one that died).
 PENDING_DROPPED=0
 pending_fresh() {
   local f repos now wnow t
   t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
+  bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
   repos=$(cat "$PENDING"/*.wake 2>/dev/null | sed -nE 's/^([A-Za-z0-9._-]+): (.+ is blocked since |.+ has been blocked for |.+ needs the owner'\''s yes since |not yet reported: blocked ).*/\1/p' | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")
@@ -703,11 +703,11 @@ refused_put() { # <key>
   { mkdir -p "$FD" && printf '%s\n' "$1" >> "$REFUSED" && tail -n 20 "$REFUSED" > "$REFUSED.$$" && mv -f "$REFUSED.$$" "$REFUSED"; } 2>/dev/null
 }
 # stdin_file <command>: the file the command's first `< file` redirect names, as the shell reads the name, printed; 1 when
-# there is none. A `<` inside quotes (a title) is no redirect, nor is `<<`, `<<<`, `<(`, `<&` or `<>`. The name is any run
-# of unquoted, quoted and backslash-escaped parts (`./'fix notes.md'`, `fix\ notes.md`), and ends at an unquoted space
-# or one of `<>|;&(`.
+# there is none. A `<` inside quotes (a title) is no redirect, nor is `<<`, `<<<`, `<(`, `<&`, `<>` or one after an fd
+# number that is not 0 (`3< x.md`: a word of digits alone, not `Fix\ 3< x.md`). The name is any run of unquoted, quoted
+# and backslash-escaped parts (`./'fix notes.md'`, `fix\ notes.md`), and ends at an unquoted space or one of `<>|;&(`.
 stdin_file() {
-  local s=$1 n=${#1} i=0 c d q='' w='' st=scan # st: scan (no redirect yet), gap (after `<`), word (the name is being read)
+  local s=$1 n=${#1} i=0 c d q='' w='' pw='' st=scan # st: scan (no redirect yet), gap (after `<`), word (the name is being read); pw: the word scan is in, a quoted or escaped part as x
   while ((i < n)); do
     c=${s:i:1}
     i=$((i + 1))
@@ -719,7 +719,7 @@ stdin_file() {
       d=${s:i:1}
       i=$((i + 1))
       [ "$d" != $'\n' ] || continue # a backslash and newline is a line continuation: bash removes both
-      if [ $st = word ]; then
+      pw+=x; if [ $st = word ]; then
         if [ "$q" = '"' ]; then case $d in '$' | '`' | '"' | '\') ;; *) w+=$c ;; esac; fi
         w+=$d
       fi
@@ -730,21 +730,21 @@ stdin_file() {
       continue
     fi
     case $c in "'" | '"')
-      q=$c
+      q=$c pw+=x
       [ $st != gap ] || st=word
       continue
       ;;
     esac
     case $st in
       scan)
-        [ "$c" = '<' ] || continue
+        case $c in '<') [[ $pw =~ ^[0-9]+$ && ! $pw =~ ^0+$ ]] && c=fd; pw='' ;; [[:space:]] | [\>\|\;\&\(\)]) pw=''; continue ;; *) pw+=$c; continue ;; esac
         d=${s:i:1}
         while [ "$d" = '<' ]; do # `<<` and `<<<` read no file
           i=$((i + 1))
           d=${s:i:1}
           c='<<'
         done
-        case $c$d in '<&' | '<>' | '<(' | '<<'*) ;; *) st=gap ;; esac
+        case $c$d in fd* | '<&' | '<>' | '<(' | '<<'*) ;; *) st=gap ;; esac
         continue
         ;;
       gap)

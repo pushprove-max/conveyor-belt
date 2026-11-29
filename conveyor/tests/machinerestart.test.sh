@@ -129,7 +129,7 @@ t_restartoldpin() {
   mrsetup 0 0
   mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
     restartbusy() { local b; b=$(realbusy) || return 1
-      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json; restarting() { return 1; }; mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" )
+      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json STATE=$B/conveyor/state/cards.jsonl; restarting() { return 1; }; mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" )
       printf "%s" "$b"; }
     sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
   [ -e "$T/$CASE/took" ] && [ ! -s "$T/$CASE/took" ] || fail "beta's older roomed() took no slot after the last look: $(cat "$T/$CASE/took" "$T/$CASE/run.out" 2>&1)"
@@ -144,7 +144,7 @@ t_restartoldidle() {
   mrsetup 0 0
   mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
     restartbusy() { local b; b=$(realbusy) || return 1
-      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json; restarting() { return 1; }
+      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json STATE=$B/conveyor/state/cards.jsonl; restarting() { return 1; }
         mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" && says "$B" 1 && mlocked slotput 0 false )
       printf "%s" "$b"; }
     sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
@@ -153,6 +153,63 @@ t_restartoldidle() {
   [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "machine-restart restarted, or did not fail, over the waiting card beta started after the last look (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
   grep -qF "beta (1 card running)" "$T/$CASE/run.out" || fail "the end does not name beta's waiting card: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: the count read only the slot files that the host file's records name, so after beta's record was
+# renamed (to gamma, on beta's main) or removed, and before machineloop() stopped beta's old loop, a card that loop
+# took a slot for was not seen and the restart stopped it. Here the records are alpha and gamma, both loops at 0,
+# and the machine's slot folder holds: beta, its loop alive with 1 card; delta, its loop alive at 0 and its run
+# not a state folder's (no loop.json to read: its cards are not known); eps, its loop gone and its run lock held;
+# old, its loop gone and its run lock gamma's own, held by gamma's loop (read by gamma's look); zeta, its loop gone
+# and no lock held; bad, not JSON; .hid, a hidden file (a name that starts with a dot), its loop alive with 1 card;
+# gamma, the slot of an older loop of another checkout, alive at 0 with 1 waiting card in its own loop.json, whose
+# name the new gamma record took (the look read only the new one's). Also caught: an idle `serve` started by hand
+# after its record was removed (idle: alive at 0, its loop.json at 0) held the restart as "cards not known"; lost
+# (no loop.json) and stale (a loop.json of a loop that ended) are still not known. machine-restart restarts
+# nothing and names beta, delta, eps, .hid, the old gamma, lost and stale alone.
+t_restartorphans() {
+  mrsetup 0 0
+  jq -n --arg a "$A" --arg b "$B" '{records: [{repo: "alpha", main: $a}, {repo: "gamma", main: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  local sl=$XDG_CONFIG_HOME/conveyor/machine/slots live dead; mkdir -p "$sl" "$T/$CASE/eps"
+  live=$(p_started $$); sh -c 'exit 0' & dead=$!; wait "$dead"
+  slot() { jq -cn --argjson p "$2" --arg t "$3" --argjson r "$4" --arg u "$5" '{pid: $p, started: $t, running: $r, wants: false, last: 1, run: $u}' > "$sl/$1.json"; }
+  slot beta $$ "$live" 1 "$B/conveyor/state/cards.jsonl.run"
+  slot delta $$ "$live" 0 "$T/$CASE/delta.run"
+  slot eps "$dead" gone 2 "$T/$CASE/eps/cards.jsonl.run"
+  slot old "$dead" gone 3 "$B/conveyor/state/cards.jsonl.run"
+  slot zeta "$dead" gone 4 "$T/$CASE/zeta.run"; : > "$T/$CASE/zeta.run"
+  slot .hid $$ "$live" 1 "$T/$CASE/hid.run"
+  slot gamma $$ "$live" 0 "$T/$CASE/oldgamma/cards.jsonl.run"
+  slot idle $$ "$live" 0 "$T/$CASE/idle/cards.jsonl.run"
+  slot lost $$ "$live" 0 "$T/$CASE/lost/cards.jsonl.run"
+  slot stale $$ "$live" 0 "$T/$CASE/stale/cards.jsonl.run"
+  mkdir -p "$T/$CASE/oldgamma" "$T/$CASE/idle" "$T/$CASE/stale" # each loop.json as turncount() writes it
+  jq -cn --argjson p "$$" --arg t "$live" '{pid: $p, started: $t, running: 1}' > "$T/$CASE/oldgamma/loop.json"
+  jq -cn --argjson p "$$" --arg t "$live" '{pid: $p, started: $t, running: 0}' > "$T/$CASE/idle/loop.json"
+  jq -cn --argjson p "$dead" '{pid: $p, started: "gone", running: 0}' > "$T/$CASE/stale/loop.json"
+  echo 'not json' > "$sl/bad.json"
+  mrrun 'exec 6>>"$T/$CASE/eps/cards.jsonl.run" 7>>"$B/conveyor/state/cards.jsonl.run"; flock -n 6 && flock -n 7 || exit 8
+    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "machine-restart with slot files of no record (beta 1 card, delta alive, eps run lock held) restarted or did not fail (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  grep -qF 'beta (1 card running, of a loop that no record' "$T/$CASE/run.out" || fail "the end does not name beta's card of its renamed record: $(cat "$T/$CASE/run.out")"
+  grep -qF 'delta (a loop that no record of the host file names: its cards are not known)' "$T/$CASE/run.out" || fail "the end does not name delta's live loop: $(cat "$T/$CASE/run.out")"
+  grep -qF 'eps (cards of a loop that ended, of no record' "$T/$CASE/run.out" || fail "the end does not name eps's cards, its run lock held: $(cat "$T/$CASE/run.out")"
+  grep -qF '.hid (1 card running, of a loop that no record' "$T/$CASE/run.out" || fail "the end does not name .hid's card, its slot file hidden: $(cat "$T/$CASE/run.out")"
+  grep -qF 'gamma (1 card running, of a loop that no record' "$T/$CASE/run.out" || fail "the end does not name the old gamma's waiting card, its name given to a new record: $(cat "$T/$CASE/run.out")"
+  grep -qF 'lost (a loop that no record of the host file names: its cards are not known)' "$T/$CASE/run.out" || fail "the end does not name lost's live loop, its loop.json missing: $(cat "$T/$CASE/run.out")"
+  grep -qF 'stale (a loop that no record of the host file names: its cards are not known)' "$T/$CASE/run.out" || fail "the end does not name stale's live loop, its loop.json another loop's: $(cat "$T/$CASE/run.out")"
+  ! grep -qE '(^|[ ,:])(old|zeta|bad|alpha|idle) \(' "$T/$CASE/run.out" || fail "the end names a project with no card running (old's lock is gamma's, zeta's is free, bad is not JSON, idle's loop.json says 0): $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a slot file of no record whose loop lives at 0 held the restart as "cards not known", so an idle
+# `serve` started by hand after beta's record was removed, which the restart does not stop, made it time out. Here
+# beta's slot and loop.json both say 0 for that live loop: machine-restart restarts the service once.
+t_restartidleserve() {
+  mrsetup 0 0
+  jq -n --arg a "$A" '{records: [{repo: "alpha", main: $a}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor/machine/slots"
+  jq -cn --argjson p "$$" --arg t "$(p_started $$)" --arg u "$B/conveyor/state/cards.jsonl.run" \
+    '{pid: $p, started: $t, running: 0, wants: false, last: 1, run: $u}' > "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json"
+  mrrun 'sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with only beta's idle loop of no record left did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: the go let the machine's lock open before the service was restarted, so a loop on an older pin,
 # which reads no marker, took a slot after the go's last count and the restart stopped that new card. Here beta's
 # older roomed() asks through the real lock while the service restarts (onkick), its wait for the lock cut to 1 s:
@@ -160,7 +217,7 @@ t_restartoldidle() {
 t_restartgolock() {
   mrsetup 0 0
   mrrun 'flock() { [ "$1" != -w ] || set -- -w 1 "${@:3}"; command flock "$@"; }
-    onkick() { ( RUNNING=0 MSLOT=$MACH/slots/beta.json; restarting() { return 1; }; mlocked roomed "{\"cap\":null,\"paused\":false}" ); echo $? > "$T/$CASE/took.rc"; }
+    onkick() { ( RUNNING=0 MSLOT=$MACH/slots/beta.json STATE=$B/conveyor/state/cards.jsonl; restarting() { return 1; }; mlocked roomed "{\"cap\":null,\"paused\":false}" ); echo $? > "$T/$CASE/took.rc"; }
     machinerestart'
   [ "$(cat "$T/$CASE/took.rc" 2>/dev/null)" = 1 ] && ! jq -e '.running > 0' "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" >/dev/null 2>&1 \
     || fail "beta's older roomed() took a slot while the service restarted (exit $(cat "$T/$CASE/took.rc" 2>&1)): $(cat "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" "$T/$CASE/run.out" 2>&1)"

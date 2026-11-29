@@ -498,8 +498,8 @@ test('the Board: Hold, Queue, Move and Pause act on one click, and the line that
   act(bcard(w, 22), 'up').click();
   await settle();
   const moved = w.posts.splice(0)[0].body;
-  assert.equal(moved.action, 'order');
-  await undo(was.length ? { action: 'order', args: was } : { action: 'unpin', args: moved.args });
+  assert.deepEqual([moved.action, moved.args.slice(0, 2)], ['order', ['--was', JSON.stringify(was)]], 'Move up of #22: an order that names the pins it was worked out from');
+  await undo(was.length ? { action: 'order', args: was } : { action: 'unpin', args: moved.args.slice(2) });
   act(loopP(w), 'pause').click();
   await settle();
   w.posts.splice(0);
@@ -546,9 +546,9 @@ test('the Board and Rules: Undo pressed after another project is picked goes to 
   await settle(); await settle();
   // Rules refuses it rather than sending it (issue 448): nothing goes to widgetshop, and the line says where to undo it.
   assert.deepEqual(r.posts.splice(0), [], 'nothing is sent to the project on screen');
-  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there.');
+  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo', 'the refused Undo stays on the line for when sample is picked again');
   assert.deepEqual(r.posts.splice(0), []);
-  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there.');
+  assert.equal(rulesP(r).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo', 'the refused Undo stays on the line for when sample is picked again');
   // With that project picked again, its last change's Undo goes to it.
   pickProject(r, 'sample');
   act(rulesP(r).querySelector('.rules-top .rules-last'), 'undo').click();

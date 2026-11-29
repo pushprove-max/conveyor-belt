@@ -70,7 +70,7 @@ t_giveway() {
   w=$(gweng claim c8-8 "$CARDS/c8-8" $$) && [ -z "$w" ] && [ "$(gwc 8 .held)" = true ] || fail "#8 did not claim a.txt once #7 gave way: $w $(cat "$CARDS/c8-8.claim")"
   [ "$(gwc 7 '[.held, .away, .gave, .to]')" = '[false,true,1,8]' ] || fail "#7's claim does not name #8, which took its turn: $(cat "$CARDS/c7-7.claim")"
   # What the snapshot's gaveWay is read from (aways(); t_givewayfix runs the whole snapshot on it).
-  out=$(gweng aways) && [ "$out" = '{"c7-7":{"to":8,"fixing":false}}' ] || fail "the Board's view does not say #7 gave way to #8: $out"
+  out=$(gweng aways) && [ "$out" = '{"c7-7":{"to":8,"toCard":"c8-8","fixing":false}}' ] || fail "the Board's view does not say #7 gave way to #8: $out"
 }
 
 # Bug (O188): claim() gave jq the list of the staged paths, and the other cards' claims, each as one argument
@@ -222,6 +222,30 @@ t_givewayfix() {
     || fail "the snapshot does not say #7 gave way to #8 while fixing, and #8 to none: $(jq -c .belt <<<"$out" 2>&1 | head -c 2000)"
 }
 
+# Bug: a card that gave way to a card with no issue (issue 0: a split slice, a main-red fix) showed "Waiting behind #0"
+# on the Board. #7 gives way and c0-0, a card with no issue, takes its turn: #7's claim keeps c0-0's card id, and the
+# snapshot's gaveWay is c0-0's name. Bug: #7 claiming again while it still waits could drop the card id. Bug: the
+# name was looked up in the live records alone, so a split part that retry gave back (its lines in the retried
+# records) lost its name: #9 gave way to c5-0, whose lines are only there. c6-6's claim, away to issue 0 from before
+# the card id was kept, names no card.
+t_givewaynoissue() {
+  gwcards 7 0 9 6; gwchg 7 8s/.*/seven-8/; gwchg 0 '1s/.*/zero/;8s/.*/zero-8/'
+  jq -c 'if .card == "c0-0" then .noIssue = "Split part of #5" else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl"
+  gwclaim 7 '"held":true,"gave":0'; gwclaim 0 '"held":false,"passed":false'
+  gweng giveway c7-7 "$CARDS/c7-7" || fail "#7 did not give way to c0-0: $(cat "$CARDS/c7-7.claim")"
+  w=$(gweng claim c0-0 "$CARDS/c0-0" $$) && [ -z "$w" ] || fail "c0-0 did not claim a.txt once #7 gave way: $w $(cat "$CARDS/c0-0.claim")"
+  [ "$(gwc 7 '[.to, .toCard]')" = '[0,"c0-0"]' ] || fail "#7's claim does not name c0-0, which took its turn: $(cat "$CARDS/c7-7.claim")"
+  w=$(gweng claim c7-7 "$CARDS/c7-7" $$) && [ "$(jq -r .on <<<"$w")" = c0-0 ] && [ "$(gwc 7 '[.away, .to, .toCard]')" = '[true,0,"c0-0"]' ] \
+    || fail "#7, claiming again while c0-0 holds a.txt, no longer names c0-0: $w $(cat "$CARDS/c7-7.claim")"
+  echo '{"card":"c5-0","issue":0,"step":"picked","time":"2026-01-01T00:00:05Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","repo":"main","title":"card 5","noIssue":"Split part of #6"}' >> "$ST/retried.jsonl"
+  echo "{\"pid\":$$,\"paths\":[\"y.txt\"],\"held\":false,\"away\":true,\"to\":0,\"toCard\":\"c5-0\"}" > "$CARDS/c9-9.claim"
+  echo "{\"pid\":$$,\"paths\":[\"z.txt\"],\"held\":false,\"away\":true,\"to\":0}" > "$CARDS/c6-6.claim"
+  # The one whole snapshot of this case (about 2 s): the name is read from the rows there, never from the claim.
+  out=$(loop snapshot --fresh 2>/dev/null)
+  [ "$(jq -c '[.belt[] | select(.card == "c7-7" or .card == "c9-9" or .card == "c6-6") | [.card, .gaveWay]] | sort' <<<"$out" 2>/dev/null)" = '[["c6-6",null],["c7-7","Split part of #5"],["c9-9","Split part of #6"]]' ] \
+    || fail "the snapshot does not say #7 gave way to c0-0 and #9 to the retried c5-0 by their names, and c6-6 to none: $(jq -c .belt <<<"$out" 2>&1 | head -c 2000)"
+}
+
 # With no card waiting, the fix of failed tests goes as it always did: #7 gives way for it, but no card takes its
 # turn, and its claim, its live record and the Board name none.
 t_givewayfixalone() {
@@ -278,8 +302,8 @@ t_stackonce() {
   # stackto() as the engine has it, and what it calls; the pack's landBatch at its default. #7's tests passed
   # (readysince(), which t_readyclaim runs) but where named.
   eval "$(sed -n '/^stackto() {/,/^}/p; /^merge3() {/,/^}/p' "$SRC/lib/claim.sh")"
-  # shellcheck disable=SC2034 # read by DEPS
-  local MAX_DEPTH=2 BRANCH=main b
+  # shellcheck disable=SC2034 # read by stackto()
+  local BRANCH=main b
   eval "$(sed -n '/^DEPS=/,/unique;'"'"'$/p' "$SRC/lib/prompts.sh")"
   packget() { printf -v "$2" 8; }
   readysince() { [ ! -e "$STUB/untested" ] && echo 1; }

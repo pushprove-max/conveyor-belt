@@ -117,8 +117,9 @@
         spark(col('perLandedUsd'), 's2', 'Cost per landed card', C.money, P), change(ex ? W.perLandedUsd : null, pv.perLandedUsd, 'down', C.money, P)),
       tile('cycle', 'Cycle time, median', or(cyc.p50, C.dur), `90th: ${dur(cyc.p90)}`, why,
         spark(col('cycleSec'), '', 'Cycle time', C.dur, P), change(cyc.p50, pcyc.p50, 'down', C.dur, P)),
-      Object.assign(tile('go', 'Passed first review', or(T.firstReviewPass, K.pct), null, why,
-        spark(col('firstReviewPass'), '', 'Passed first review', K.pct, P), change(T.firstReviewPass, PT.firstReviewPass, 'up', pts, P)), { title: K.FIRST_TIP }),
+      // ctx.tip() sets data-tip with the title, so a tap opens the tip on a phone too.
+      C.tip(tile('go', 'Passed first review', or(T.firstReviewPass, K.pct), null, why,
+        spark(col('firstReviewPass'), '', 'Passed first review', K.pct, P), change(T.firstReviewPass, PT.firstReviewPass, 'up', pts, P)), K.FIRST_TIP),
       tile('block', 'Block rate', or(T.blockRate, K.pct), or(T.blocked, (n) => `${n} cards blocked`), why,
         spark(col('blockRate'), '', 'Block rate', K.pct, P), change(T.blockRate, PT.blockRate, 'down', pts, P)));
     return box;

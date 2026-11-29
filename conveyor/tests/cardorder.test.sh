@@ -99,6 +99,34 @@ t_cardorderfirst() {
   [ "$RC" = 0 ] && [ "$(grep -v '^conveyor:' "$T/$CASE/run.out")" = "$p 0 false" ] || fail "with order [9, 5, $p], #9 held and $p a part of #9, the pick was not $p: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: the Board's Undo of a pin change sent a whole `control order` worked out from the pins its tab last
+# saw, so a pin another tab set since (a tab at another address of the Board, which hears no answer of this one) was
+# dropped. With --was, the order is saved only while the record holds those pins, checked under the lock.
+t_cardorderwas() {
+  setup '[]'
+  local c=c20261101T000002-x-0 before out rc
+  out=$(loop control order --was '[]' 7 2>&1) && [ "$(loop control | jq -c .order)" = '[7]' ] \
+    || fail "control order --was [] 7 on a record with no pins was not saved: $out $(loop control | jq -c .order)"
+  loop control order 7 "$c" > /dev/null || fail "control order 7 $c was refused"
+  out=$(loop control order --was "[\"7\",\"$c\"]" "$c" 7 2>&1) && [ "$(loop control | jq -c .order)" = "[\"$c\",7]" ] \
+    || fail "control order --was [7, $c] $c 7, sent while the record held [7, $c], was not saved: $out $(loop control | jq -c .order)"
+  # Another tab pinned 9 since: an Undo worked out from [$c, 7] would drop it.
+  loop control order "$c" 7 9 > /dev/null || fail "control order $c 7 9 was refused"
+  before=$(cat "$ST/control.json")
+  for w in "[\"$c\",\"7\"]" '[]' "[\"7\",\"$c\",\"9\"]"; do
+    rc=0; out=$(loop control order --was "$w" 7 2>&1) || rc=$?
+    [ "$rc" = 2 ] && [[ $out == *'the pins changed since this order was worked out; nothing changed'* ]] \
+      || fail "control order --was $w 7, sent while the record held [$c, 7, 9], was not refused (exit $rc): $out"
+  done
+  for w in '7' '{"order":[]}' '[7]' 'not json'; do
+    rc=0; out=$(loop control order --was "$w" 7 2>&1) || rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"--was: \"$w\" is not a JSON list of pins"* ]] || fail "control order --was '$w' 7 was not refused naming it (exit $rc): $out"
+  done
+  rc=0; out=$(loop control order --was "[\"$c\",\"7\",\"9\"]" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == usage:* ]] || fail "control order --was with no issue was not refused with the usage (exit $rc): $out"
+  [ "$(cat "$ST/control.json")" = "$before" ] || fail "a refused control order --was changed the control record: $(cat "$ST/control.json")"
+}
+
 # Bug it catches: `control order` took a word that is neither an issue number nor a card id, or stored part of the list
 # before it refused. `control order 12 cfoo` is refused naming cfoo, and the record keeps its order as it was.
 t_cardorderbad() {
@@ -108,4 +136,30 @@ t_cardorderbad() {
   out=$(loop control order 12 cfoo 2>&1) || rc=$?
   [ "$rc" != 0 ] && [[ $out == *'"cfoo" is not an issue number or a card id'* ]] || fail "control order 12 cfoo was not refused naming cfoo (exit $rc): $out"
   [ "$(cat "$ST/control.json")" = "$before" ] || fail "control order 12 cfoo changed the control record: $(cat "$ST/control.json")"
+}
+# Bug it catches: the Board's Undo of an Unpin sends a whole order worked out from the pins its tab last saw. Card A
+# and card B pinned; A unpinned, then #22 put first: [22, B]. Another tab pins #23, and the first tab, not seeing it
+# yet, sends the Undo as `control order --if 22,B 22 A B`: with no check, the order dropped #23. It is refused and the
+# record stays; with the pins it names, or none (-) on an empty list, it is set. --if with no issue, or on unpin, is
+# refused.
+t_cardorderif() {
+  setup '[]'
+  local a=c20261101T000001-alpha-0 b=c20261101T000002-alpha-0 before out rc=0
+  loop control order 22 "$b" 23 > /dev/null || fail "control order 22 B 23 was refused"
+  before=$(cat "$ST/control.json")
+  out=$(loop control order --if "22,$b" 22 "$a" "$b" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"they are 22,$b,23 now, not 22,$b; nothing changed"* ]] && [ "$(cat "$ST/control.json")" = "$before" ] \
+    || fail "control order --if 22,B 22 A B, with pins [22, B, 23]: exit $rc, said: $out; record $(jq -c .order "$ST/control.json")"
+  [ "$(loop control order --if "22,$b,23" 22 "$a" "$b" 23 | jq -c .order)" = "[22,\"$a\",\"$b\",23]" ] \
+    || fail "control order --if 22,B,23 22 A B 23, with those pins, did not set them: $(jq -c .order "$ST/control.json")"
+  for x in "--if 22,$a,$b,23" "--if - 22" "--if 22,$a,$b,23,24 22" "--if" "--if 22,$a,$b,23,"; do
+    before=$(cat "$ST/control.json"); rc=0
+    # shellcheck disable=SC2086 # each line is the words of one command
+    out=$(loop control order $x 2>&1) || rc=$?
+    [ "$rc" = 2 ] && [ "$(cat "$ST/control.json")" = "$before" ] || fail "control order $x was not refused (exit $rc), or changed the record: $out"
+  done
+  rc=0; out=$(loop control unpin --if "22,$a,$b,23" 22 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'"--if" is not an issue number or a card id'* ]] || fail "control unpin --if ... 22 was not refused naming --if (exit $rc): $out"
+  loop control unpin 22 "$a" "$b" 23 > /dev/null || fail "control unpin of every pin was refused"
+  [ "$(loop control order --if - 9 | jq -c .order)" = '[9]' ] || fail "control order --if - 9, with no pins, did not set [9]: $(jq -c .order "$ST/control.json")"
 }

@@ -141,6 +141,11 @@ CONTROL=${STATE%/*}/control.json  # the control record; the snapshot reads its o
 # Each hold of the control record dropped, one line each: {at, issue, by: who or what dropped it} (ctlput(), lib/control.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 HOLDLOG=${STATE%/*}/holds-dropped.jsonl
+# The slices a withdrawal held that no one held before it, {"<issue>": the time of the hold} (splitfence(),
+# lib/grow.sh): a later card that keeps one queues it again (splitplace(), lib/slices.sh); a hold of anyone else stays.
+# A `control hold` of one takes its note away, as the hold is then the holder's (splitunnote(), lib/control.sh).
+# shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
+SPLITHELD=${STATE%/*}/split-held.json
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
 # lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
@@ -422,5 +427,23 @@ PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVF
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh
 ENGSHUT='shut by the engine'
-# shellcheck disable=SC2034 # read by lib/card.sh, lib/followups.sh and lib/prompts.sh, which conveyor.sh sources beside this file
-MAX_DEPTH=2   # the follow-up depth cap (fudepth(), lib/followups.sh), so the longest chain a pick reads: parent, its follow-up, that one's follow-up
+# The follow-up depth cap (fudepth(), lib/followups.sh), MAX_DEPTH, the depth past which no follow-up is filed: the
+# rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
+# `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets
+# MAX_DEPTH and FUCAP (FUCAPAT with the cap), the reason of a finding put on the self-heals list at the cap (capheals(),
+# lib/followups.sh). It runs here, and the loop runs it at each turn (turnask(), lib/run.sh), so a changed rule holds
+# from the next turn's filing. The readers of a chain already filed do not read the rule: a chain filed under a higher
+# one stays that deep after the rule is lowered, so the pick's wait read (ups() of DEPS, lib/prompts.sh) reads the
+# whole chain and inherit() (lib/prompts.sh) up to FUDEPTHMAX levels.
+# shellcheck disable=SC2034 # read by inherit() (lib/prompts.sh)
+FUDEPTHMAX=5
+FUCAPAT='its issue is a follow-up at the depth cap of %s, so no deeper follow-up is filed'
+fudepthcap() {
+  local d
+  d=$(jq -r '.rules.followupdepth // 3 | numbers' "$CONTROL" 2>/dev/null) && [[ $d =~ ^[1-5]$ ]] || d=3 # a value ctlcheck() refuses (a text, 0, 6, 2.5) is 3 too
+  # shellcheck disable=SC2034 # read by lib/card.sh, lib/cardland.sh, lib/followups.sh and commands/retry.sh
+  MAX_DEPTH=$d
+  # shellcheck disable=SC2059,SC2034 # FUCAPAT is the format; FUCAP is read by lib/followups.sh and lib/heals.sh
+  printf -v FUCAP "$FUCAPAT" "$d"
+}
+fudepthcap

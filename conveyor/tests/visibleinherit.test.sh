@@ -194,3 +194,14 @@ t_inheritoff() {
   # The rule off asks the reviewer nothing about that yes.
   ! grep -q 'INHERITED' "$STUB/asked" || fail "with the rule off, the reviewer of the follow-up card was asked whether its change is part of #7's yes"
 }
+# Bug it catches: inherit() read up the chain only as far as the rule Follow-up depth in force, so with followupdepth=1
+# #100105, three levels below the approved #7 and filed under a higher rule, found no yes and stopped for one of its own.
+t_inheritlowdepth() {
+  inheritstart
+  jq -c --argjson f "$(fu 100105 100104 3)" '. + [$f]' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" \
+    || fail "the issue list with #100105 could not be written"
+  loop control rules followupdepth=1 >/dev/null || fail "control rules followupdepth=1 was refused"
+  fx_in 'inherit "$(gh issue view 100105 --json number,title,body,labels,milestone)" | jq -r "[.from, .line] | @tsv"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "7	$P" ] \
+    || fail "with followupdepth=1, inherit() of #100105 (#100104, #100101, #7 up its chain) did not find the yes of #7 (exit $RC): $(cat "$T/$CASE/run.out")"
+}

@@ -37,8 +37,14 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   # The case as the file defines it at sha, by its whole name (casenames() of a copy of the file, by its own name, in a
   # new folder): the name a runner takes, t_x() as x, test('x') or a Python def test_x as x. A part of a name is no
   # case: the runner would run none (casesgone() takes one as held). A tab or a line break would break the run list's line.
+  # Of a shell file only the shapes its runner selects are cases: of a bats file its @test cases, of a .sh or .bash file
+  # the t_ functions tadebugsh() reads; a helper (teststep(), testpaths()) or a t_ name the runner does not select names
+  # no case, so the runner would run none or the whole file. A file whose selection tadebugsh() cannot read is refused.
   [[ -n $c && $c != *[$'\t\n\r']* ]] && b=$(mktemp -d) \
-    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}") && p=$(casetemplates "$b" "${f##*/}"); x=$?; rm -rf "$b"; [ "$x" = 0 ]; } \
+    && { git -C "$MAIN" show "$sha:$f" > "$b/${f##*/}" && g=$(casenames "$b" "${f##*/}") && p=$(casetemplates "$b" "${f##*/}"); x=$?
+      if [ "$x" = 0 ] && [[ $f =~ \.bats$ ]]; then g=$(grep -E '^"' <<<"$g"; :)
+      elif [ "$x" = 0 ] && [[ $f =~ \.(sh|bash)$ ]]; then s=$(tadebugsh "$b/${f##*/}" "$f") && g=$(grep -xF -f <(grep . <<<"$s") <<<"$g"; :) || x=3; fi
+      rm -rf "$b"; [ "$x" != 3 ] || return 2; [ "$x" = 0 ]; } \
     || { echo "conveyor: the cases of $f on $BRANCH cannot be read; no session started" >&2; return 2; }
   # A name a template builds (test(`x (${n})`)) is a case when it is one of the names its loops build. One that fits a
   # template whose names cannot be read (a value its loops do not write: casetemplates()) is refused with that line.
@@ -71,29 +77,145 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
   for id in "${ids[@]}"; do taask "$id" || rc=1; done
   return "$rc"
 }
+# tadebugsh <file> <its path in the checkout>: the cases the runner selects of a shell test file, one a line, as
+# t_<name> (tadebug()). A file with no SEL=${CONVEYOR_SHELL_TEST_CASE line runs as an engine case file does
+# (conveyor/conveyor.test.sh): each t_<name>() { at the left edge, <name> of lower-case letters and digits only. A file
+# with one runs the names of its list, and stops at a name the list does not hold, so its cases are the names of the
+# list that have a t_<name>() { at the left edge, and a name may hold a _ (session_claims). The list is the one line
+# of the shape its SEL line reads: ALL="<names>" for $ALL, cases=(<names>) for ${cases[*]}, and
+# cases=$(declare -F | sed -n 's/^declare -f t_//p') for $cases, which is each t_ function. A second SEL line, any
+# other SEL line, or a list that is on no line or on more than one, is refused (exit 1), naming the SEL line.
+tadebugsh() { # <file> <path>
+  local f=$1 p=$2 s n l k=
+  s=$(grep -n '^SEL=\${CONVEYOR_SHELL_TEST_CASE' "$f")
+  if [ -z "$s" ]; then sed -n 's/^\(t_[a-z0-9][a-z0-9]*\)() {.*/\1/p' "$f"; return 0; fi
+  n=${s%%:*}
+  [[ $s != *$'\n'* ]] || { s=${s#*$'\n'}; n=${s%%:*}; s=; }
+  # shellcheck disable=SC2016 # each is the SEL line's text, not code to expand
+  case ${s#*:} in
+    'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }') l='ALL="\([a-z0-9_ ]*\)"' ;;
+    'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }') l='cases=(\([a-z0-9_ ]*\))' ;;
+    'SEL=${CONVEYOR_SHELL_TEST_CASE:-$cases}; SEL=${SEL//,/ }') l=all ;;
+    *) l= ;;
+  esac
+  if [ "$l" = all ]; then
+    [ "$(grep -cxF -- "cases=\$(declare -F | sed -n 's/^declare -f t_//p')" "$f")" = 1 ] && k=1 && l=$(sed -n 's/^t_\([a-z0-9_][a-z0-9_]*\)() {.*/\1/p' "$f")
+  elif [ -n "$l" ]; then
+    [ "$(grep -c "^$l\$" "$f")" = 1 ] && k=1 && l=$(sed -n "s/^$l\$/\\1/p" "$f" | tr ' ' '\n')
+  fi
+  [ -n "$k" ] || { echo "conveyor: the cases of $p cannot be read: $p:$n selects them in a way the debugger does not read; no session started" >&2; return 1; }
+  grep -xF -f <(grep . <<<"$l" | sed 's/^/t_/') <(sed -n 's/^\(t_[a-z0-9_][a-z0-9_]*\)() {.*/\1/p' "$f")
+  return 0
+}
 # The names of the cases a template builds in a JavaScript test file (test(`waits (${name})`, ...)), which casestarts()
 # (lib/speedproof.sh) leaves out, as no line holds such a name whole: one a line, plain (tadebug()), as =<tab><name>.
 # Each ${v} is a value the loops round the test give v, for (const v of [...]) or for (const [a, v] of [[...], ...]):
 # its loop heads are the nearest for lines further out, with no other code between at their indent but the ] that ends
 # a head's array. A value is one string or number of the array, written in the head; a regular expression in it (/it's/)
-# is read as one value, not as text. A template with any other ${...} (a value from a const, Object.entries(), A.name),
-# whose names cannot be read, is ?<tab><its line><tab><pattern> of jq: the name's text, with the values that can be
-# read, and .* for each other ${...}; tadebug() refuses a name that fits it, naming that line, as no name it builds is
-# known. None for another language.
+# is read as one value, not as text. A head may also loop over a name the file sets at its top as one const of an
+# array, or over Object.entries() of one const of an object, its rows then [key, value]: decl(). That const is read
+# only when its text holds no // past a comment line, its keys are plain names or strings, and no line of the file
+# changes it (a push(), a splice(), an assignment to a part, Object.assign()), as each would build names the text
+# does not hold. A ${v.k} is the member k of v's value, when that is one string or number: member() of TDCONST_JQ. A
+# template with any other ${...} (a const changed or set another way, an import, a member member() cannot read), whose
+# names cannot be read, is ?<tab><its line><tab><pattern> of jq: the name's text, with the values that can be read, and .*
+# for each other ${...}; tadebug() refuses a name that fits it, naming that line, as no name it builds is known. None
+# for another language.
+#
+# The jq definitions that read a value the file sets at its top (casetemplates(), after $ls, the file's lines; each gives
+# no output for a text it cannot read whole). toks: a text's tokens. changed($q): a line that changes the value of $q
+# or a part of it (a push(), an assignment to a part at any depth, delete, Object.assign()). decl($n): the tokens of the
+# value of `const <n> = ...;` at the top of the file, from its line to its first line with no indent, which ends with
+# a ;, read only when its text holds no // past a comment line and no line changes it. entries: the [key, tokens] of
+# each member of an object's tokens, its tokens null for a method or a get or set one; none for an object with a
+# member of any other shape (a ...spread, a [computed] key), as one could set any key. field($k): the tokens of the
+# one member $k. args: the tokens of each argument of a call's tokens, F(...), with nothing after its ); none with a
+# ...spread. ret($n): {p: its parameter names, o: the tokens of the object}, of a `function <n>(<names>) {` at the top
+# of the file whose first line is `return {` and whose second-last line closes that object at its indent: the one
+# declaration of that name, never assigned, whose text holds no // past a comment line and no change to a part of
+# this. member($k): the tokens of the member $k of a value's tokens: an object, or the name of a const that holds an
+# object, or one that holds a call of such a function, with a parameter's name read as the call's argument.
+TDCONST_JQ='def ident: test("^[A-Za-z_$][A-Za-z0-9_$]*$");
+  def lit: if test("^([\\x27\"`]).*\\1$") and (test("^`.*\\$\\{") | not) then .[1:-1]
+    elif test("^-?[0-9]+(\\.[0-9]+)?$") then . else null end;
+  def toks: [scan("(?<=[\\[({,=:!&|?;])\\s*/(?![/*])(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+/[a-z]*|\\x27(?:\\\\.|[^\\x27\\\\])*\\x27|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`|[\\[\\]{}(),]|[^\\s\\[\\]{}(),\\x27\"`]+")];
+  def changed($q): test("\\b" + $q + "\\s*((\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|\\[[^\\]]*\\])\\s*)*(\\.\\s*(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\s*\\(|(\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|\\[[^\\]]*\\])\\s*([-+*/%&|^]|\\*\\*|<<|>>>?|\\?\\?|&&|\\|\\|)?=([^=>]|$))|(\\bdelete\\s+|Object\\.(assign|defineProperty|defineProperties|setPrototypeOf)\\(\\s*)" + $q + "\\b");
+  def decl($n): ($n | gsub("\\$"; "\\$")) as $q
+    | first(range(0; $ls | length) as $k | select($ls[$k] | test("^const\\s+" + $q + "\\s*=")) | $k) as $k
+    | (if $ls[$k] | test(";\\s*$") then $k else first(range($k + 1; $ls | length) as $m | select($ls[$m] | test("^\\S")) | $m) end) as $m
+    | select($ls[$m] | test(";\\s*$"))
+    | [$ls[$k:$m + 1][] | select(test("^\\s*//") | not)] | select(all(.[]; test("//") | not))
+    | select(any($ls[]; changed($q)) | not)
+    | join(" ") | sub("^const\\s+[^=]*=\\s*"; "") | sub(";\\s*$"; "") | toks;
+  def entries: select(.[0] == "{" and .[-1] == "}")
+    | reduce .[1:-1][] as $x ({d: 0, es: [], e: []}; if .d == 0 and $x == "," then .es += [.e] | .e = []
+        else (if $x | IN("[", "{", "(") then .d += 1 elif $x | IN("]", "}", ")") then .d -= 1 else . end) | .e += [$x] end)
+    | select(.d == 0) | .es + (if .e == [] then [] else [.e] end)
+    | map(if length == 0 then null
+        elif .[0] | test("^[A-Za-z_$][A-Za-z0-9_$]*:$") then [.[0][:-1], .[1:]]
+        elif length > 1 and .[1] == ":" and (.[0] | test("^([A-Za-z_$][A-Za-z0-9_$]*|\\x27[^\\x27\\\\]*\\x27|\"[^\"\\\\]*\")$")) then [.[0] | if ident then . else .[1:-1] end, .[2:]]
+        elif length == 1 and (.[0] | ident) then [.[0], .]
+        elif length > 1 and (.[0] | ident) and .[1] == "(" then [.[0], null]
+        elif length > 2 and (.[0] | IN("async", "get", "set")) and (.[1] | ident) and .[2] == "(" then [.[1], null]
+        else null end)
+    | select(all(.[]; . != null));
+  def field($k): entries | map(select(.[0] == $k)) | select(length == 1) | .[0][1] | select(. != null);
+  def args: select(length > 2 and .[1] == "(")
+    | reduce .[2:][] as $x ({d: 0, a: [], e: [], end: false, bad: false};
+        if .end then .bad = true
+        elif .d == 0 and ($x == ")" or $x == ",") then .a += [.e] | .e = [] | .end = ($x == ")")
+        else (if $x | IN("[", "{", "(") then .d += 1 elif $x | IN("]", "}", ")") then .d -= 1 else . end) | .e += [$x] end)
+    | select(.end and (.bad | not)) | .a | if .[-1] == [] then .[:-1] else . end
+    | select(all(.[]; length > 0 and (.[0] | startswith("...") | not)));
+  def ret($n): ($n | gsub("\\$"; "\\$")) as $q
+    | [range(0; $ls | length) as $k | select($ls[$k] | test("^function\\s+" + $q + "\\s*\\([^)]*\\)\\s*\\{\\s*$")) | $k] as $ks
+    | select(($ks | length) == 1 and ([$ls[] | select(test("\\b(function|class|const|let|var)\\s+" + $q + "\\b"))] | length) == 1
+        and (any($ls[]; test("(^|[^.A-Za-z0-9_$])" + $q + "\\s*=([^=>]|$)")) | not))
+    | $ks[0] as $k | ($ls[$k] | capture("\\((?<p>[^)]*)\\)").p | if test("^\\s*$") then [] else [splits(",") | gsub("\\s"; "")] end) as $p
+    | select(all($p[]; ident) and ($ls[$k + 1] // "" | test("^\\s+return\\s*\\{\\s*$"))) | ($ls[$k + 1] | ind) as $w
+    | first(range($k + 2; $ls | length) as $m | select($ls[$m] | test("^\\s*\\}\\s*;?\\s*$") and ind == $w) | $m) as $m
+    | select($ls[$m + 1] // "" | test("^\\}\\s*$"))
+    | [$ls[$k + 1:$m + 1][] | select(test("^\\s*//") | not)] | select(all(.[]; (test("//") or changed("this")) | not))
+    | {p: $p, o: (join(" ") | sub("^\\s*return\\s*"; "") | sub(";\\s*$"; "") | toks)};
+  def member($k): if .[0] == "{" then field($k)
+    elif length == 1 and (.[0] | ident) then decl(.[0])
+      | if .[0] == "{" then field($k)
+        else args as $a | ret(.[0]) as $f | $f.o | field($k)
+          | if length == 1 and (.[0] | ident) then .[0] as $v | first(range(0; $f.p | length) | select($f.p[.] == $v)) as $i | $a[$i] // empty else . end end
+    else empty end;'
 casetemplates() { # <worktree> <test file>
   jq -Rsr --arg f "$2" "$TESTEDIT_TABLE$HOLLOW_JQ"'row($f) as $t | select($t != null and ($t.sh | not) and $t.close != null)
   | split("\n") as $ls
-  | def head($i; $w): first(range($i - 1; -1; -1) as $k | $ls[$k] | select(test("^\\s*(//.*)?$") | not)
+  | '"$TDCONST_JQ"'
+    def head($i; $w): first(range($i - 1; -1; -1) as $k | $ls[$k] | select(test("^\\s*(//.*)?$") | not)
       | select(ind < $w) | if test("^\\s*for\\s*\\(") then $k elif test("^\\s*\\]") then empty else -1 end) // -1;
     def heads($i; $w): head($i; $w) as $k | if $k < 0 then empty else $k, heads($k; $ls[$k] | ind) end;
-    def lit: if test("^([\\x27\"`]).*\\1$") and (test("^`.*\\$\\{") | not) then .[1:-1]
-      elif test("^-?[0-9]+(\\.[0-9]+)?$") then . else null end;
+    def val($c; $e): if $e | ident then $c[$e] | select(type == "array" and length == 1) | .[0] | lit
+      else $e | capture("^(?<v>[A-Za-z_$][A-Za-z0-9_$]*)\\s*\\.\\s*(?<k>[A-Za-z_$][A-Za-z0-9_$]*)$") as $m
+        | $c[$m.v] | select(type == "array") | member($m.k) | select(length == 1) | .[0] | lit end;
+    def pairs: select(.[-1] == "}") | .[1:-1] as $in
+      | reduce $in[] as $x ({d: 0, s: "k", o: ["["], bad: false};
+          if .bad then .
+          elif .s == "k" then
+            if $x | test("^[A-Za-z_$][A-Za-z0-9_$]*:$") then .o += ["[", "\"" + $x[:-1] + "\"", ","] | .s = "v"
+            elif $x | test("^[A-Za-z_$][A-Za-z0-9_$]*$") then .o += ["[", "\"" + $x + "\""] | .s = "c"
+            elif $x | test("^([\\x27\"]).*\\1$") then .o += ["[", $x] | .s = "c"
+            else .bad = true end
+          elif .s == "c" then if $x == ":" then .o += [","] | .s = "v" else .bad = true end
+          elif .d == 0 and $x == "," then .o += ["]", ","] | .s = "k"
+          elif $x | IN("[", "{", "(") then .d += 1 | .o += [$x]
+          elif $x | IN("]", "}", ")") then if .d == 0 then .bad = true else .d -= 1 | .o += [$x] end
+          else .o += [$x] end)
+      | select((.bad | not) and .d == 0 and .s != "c")
+      | if .s == "v" then .o + ["]"] elif .o[-1] == "," then .o[:-1] else .o end | . + ["]"];
     def rows($k): first(range($k; $ls | length) as $m | select($ls[$m] | test("\\)\\s*\\{\\s*$")) | $m) as $m
       | $ls[$k:$m + 1] | join(" ")
-      | capture("^\\s*for\\s*\\(\\s*(const|let|var)\\s+(?<b>\\[[^\\]]*\\]|[A-Za-z_$][A-Za-z0-9_$]*)\\s+of\\s+(?<e>.*)\\)\\s*\\{\\s*$")
+      | capture("^\\s*for\\s*\\(\\s*(const|let|var)\\s+(?<b>\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]|[A-Za-z_$][A-Za-z0-9_$]*)\\s+of\\s+(?<e>.*)\\)\\s*\\{\\s*$")
       | (if .b | startswith("[") then 2 else 1 end) as $d
-      | (if $d == 2 then .b[1:-1] | [splits(",") | gsub("\\s"; "")] else [.b] end) as $b
-      | [.e | scan("(?<=[\\[({,=:!&|?;])\\s*/(?![/*])(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+/[a-z]*|\\x27(?:\\\\.|[^\\x27\\\\])*\\x27|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`|[\\[\\]{}(),]|[^\\s\\[\\]{}(),\\x27\"`]+")] as $tk
+      | (if $d == 2 then .b[1:-1] | gsub("\\[[^\\[\\]]*\\]"; "") | [splits(",") | gsub("\\s"; "")] else [.b] end) as $b
+      | (.e | if test("^\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*$") then gsub("\\s"; "") as $n | decl($n) | select(.[0] == "[")
+          elif test("^\\s*Object\\.entries\\(\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\)\\s*$") then capture("\\(\\s*(?<n>[A-Za-z_$][A-Za-z0-9_$]*)").n as $n | decl($n) | select(.[0] == "{") | pairs
+          else toks end) as $tk
       | select($tk[0] == "[")
       | reduce $tk[] as $x ({d: 0, n: 0, rows: [], row: [], el: [], bad: false};
           .n += 1 | if .d == 0 and .n > 1 then .bad = true
@@ -105,12 +227,12 @@ casetemplates() { # <worktree> <test file>
           elif $x == "," and .d == $d then .row += [.el] | .el = [] | if $d == 1 then .rows += [.row[] | [.]] | .row = [] else . end
           elif .d >= $d then .el += [$x] else . end)
       | select(.bad | not) | .rows[]
-      | [range(0; $b | length) as $j | select($b[$j] != "") | {key: $b[$j], value: (.[$j] // [] | if length == 1 then .[0] | lit else null end)}]
+      | [range(0; $b | length) as $j | select($b[$j] != "") | {key: $b[$j], value: .[$j]}]
       | from_entries;
     range(0; $ls | length) as $i
     | $ls[$i] | (capture("^\\s*[xf]?(it|test)(\\.[A-Za-z]+)?\\s*\\(\\s*`(?<n>(\\\\.|[^`\\\\])*\\$\\{(\\\\.|[^`\\\\])*)`").n) as $n
     | reduce ([heads($i; $ls[$i] | ind)] | .[] | [rows(.)] | if . == [] then [{}] else . end) as $r ([{}]; [.[] as $c | $r[] | . + $c])
-    | .[] as $c | [$n | scan("\\$\\{[^}]*\\}|(?:[^$]|\\$(?!\\{))+") | if startswith("${") then $c[.[2:-1] | gsub("^\\s+|\\s+$"; "")] else . end] as $p
+    | .[] as $c | [$n | scan("\\$\\{[^}]*\\}|(?:[^$]|\\$(?!\\{))+") | if startswith("${") then (.[2:-1] | gsub("^\\s+|\\s+$"; "")) as $e | (first(val($c; $e)) // null) else . end] as $p
     | if all($p[]; . != null) then "=\t" + ($p | join("") | plain)
       else "?\t\($i + 1)\t" + ($p | map(if . == null then ".*" else plain | gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/])"; "\\\(.c)") end) | join("")) end' "$1/$2"
 }

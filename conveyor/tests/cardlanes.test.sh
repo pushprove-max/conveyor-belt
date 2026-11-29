@@ -89,6 +89,86 @@ t_lanesctl() {
   loop control cap 4 > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],["test","red"]]' ] || fail "cap 4 changed the lanes: $(jq -c .lanes "$ST/control.json")"
 }
 
+# Bug: the Board's setup Next checked the lanes of its snapshot, then sent cap off. A `control lanes` saved after that
+# snapshot gave Card 8 kinds, and cap off cut it to six lanes. Next now sends `cap off keep`: the host checks the
+# record it holds and changes nothing when the cap would cut a lane with kinds; open lanes past it are cut as before.
+t_capkeep() {
+  setup '[]'
+  local out x
+  loop control cap 8 > /dev/null && loop control lanes '[[],[],[],[],[],[],[],["test"]]' > /dev/null || fail "cap 8 and the lanes were refused"
+  for x in off 7; do
+    out=$(loop control cap "$x" keep 2>&1); [ $? = 2 ] && grep -q 'it would cut the kinds of Card 8 (control lanes); nothing changed' <<<"$out" \
+      || fail "control cap $x keep with Card 8 at test was not refused: $out"
+  done
+  [ "$(jq -c '[.cap, .lanes]' "$ST/control.json")" = '[8,[[],[],[],[],[],[],[],["test"]]]' ] || fail "a refused cap keep changed the record: $(jq -c '[.cap, .lanes]' "$ST/control.json")"
+  for x in 'off kept' 'off keep keep' 'keep off'; do
+    # shellcheck disable=SC2086 # each word is one argument
+    out=$(loop control cap $x 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "control cap $x was not refused with the usage: $out"
+  done
+  loop control cap 8 keep > /dev/null || fail "control cap 8 keep, which cuts nothing, was refused"
+  loop control lanes '[[],[],[],[],[],[],[],[]]' > /dev/null && loop control cap off keep > /dev/null || fail "control cap off keep with open lanes was refused"
+  [ "$(jq -c '[.cap, (.lanes | length)]' "$ST/control.json")" = '[null,6]' ] || fail "cap off keep with open lanes did not cut them to six: $(jq -c '[.cap, .lanes]' "$ST/control.json")"
+  loop control lanes '[]' > /dev/null && loop control cap 3 keep > /dev/null || fail "control cap 3 keep with no lanes listed was refused"
+}
+
+# Bug: the Rules tab's Undo of a Lanes change sent the lanes from before it, and the host wrote them whole, so a
+# `control lanes` saved after the change (Card 3 to red) was overwritten, even one the Board had not read yet. The Undo
+# now sends `lanes <list> from <the lanes its change left>`: the host checks the record it holds under the lock and
+# changes nothing when the lanes changed since.
+t_lanesfrom() {
+  setup '[]'
+  local out x
+  loop control cap 2 > /dev/null && loop control lanes '[["issue"],[],["test"]]' > /dev/null || fail "cap 2 and the lanes were refused"
+  loop control lanes '[["issue"],[],["red"]]' > /dev/null || fail "control lanes after the Board's change was refused"
+  out=$(loop control lanes '[[],[],["test"]]' from '[["issue"],[],["test"]]' 2>&1); [ $? = 2 ] && grep -q 'they changed since; nothing changed' <<<"$out" \
+    || fail "control lanes '[[],[],[\"test\"]]' from '[[\"issue\"],[],[\"test\"]]' over [[\"issue\"],[],[\"red\"]] was not refused: $out"
+  [ "$(jq -c .lanes "$ST/control.json")" = '[["issue"],[],["red"]]' ] || fail "a refused lanes from changed the lanes: $(jq -c .lanes "$ST/control.json")"
+  loop control lanes '[[],[],["red"]]' from '[["issue"],[],["red"]]' > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],[],["red"]]' ] \
+    || fail "control lanes '[[],[],[\"red\"]]' from the lanes held did not write them: $(jq -c .lanes "$ST/control.json")"
+  # A record that lists no lanes holds [] (all open).
+  jq 'del(.lanes)' "$ST/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$ST/control.json"
+  loop control lanes '[["test"]]' from '[]' > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[["test"]]' ] \
+    || fail "control lanes '[[\"test\"]]' from '[]' over a record with no lanes did not write them: $(jq -c .lanes "$ST/control.json")"
+  out=$(loop control lanes '[[]]' from '[["nope"]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from '[[\"nope\"]]' was not refused: $out"
+  out=$(loop control lanes '[[]]' from 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from was not refused: $out"
+  out=$(loop control lanes '[[]]' to '[["test"]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' to '[[\"test\"]]' was not refused: $out"
+  out=$(loop control lanes '[[]]' from '[["test"]]' '[[]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from '[[\"test\"]]' '[[]]' was not refused: $out"
+  [ "$(jq -c .lanes "$ST/control.json")" = '[["test"]]' ] || fail "a refused shape changed the lanes: $(jq -c .lanes "$ST/control.json")"
+}
+
+# Bug: a Board Lanes edit sent the whole list it drew, and `control lanes` replaced the saved list with it. At cap 2
+# with `[[],[],["test"]]` saved, GitHub issues on Card 1 sent two lanes and Card 3's Test fixes was lost; at cap 3, a
+# `control lanes` saved after the Board's snapshot was lost the same way. The Board now sends only the lanes it
+# changes (`control lanes edit`, null for each other lane): the host keeps each other lane as the record it holds has it.
+t_lanesedit() {
+  setup '[]'
+  local out x
+  # shellcheck disable=SC2329 # called below
+  lanes() { jq -c .lanes "$ST/control.json"; }
+  loop control cap 2 > /dev/null && loop control lanes '[[],[],["test"]]' > /dev/null || fail "cap 2 and the lanes were refused"
+  loop control lanes edit '[["issue"],null]' > /dev/null && [ "$(lanes)" = '[["issue"],[],["test"]]' ] \
+    || fail "at cap 2, control lanes edit '[[\"issue\"],null]' did not keep Card 3's Test fixes: $(lanes)"
+  loop control lanes edit '[[],null]' > /dev/null && [ "$(lanes)" = '[[],[],["test"]]' ] \
+    || fail "the Undo, control lanes edit '[[],null]', did not keep Card 3's Test fixes: $(lanes)"
+  # The snapshot the Board drew at cap 3 has three open lanes; Card 3 gets Test fixes after it, before the edit.
+  loop control cap 3 > /dev/null && loop control lanes '[[],[],[]]' > /dev/null && loop control lanes '[[],[],["test"]]' > /dev/null || fail "cap 3 and the lanes were refused"
+  loop control lanes edit '[["issue"],null,null]' > /dev/null && [ "$(lanes)" = '[["issue"],[],["test"]]' ] \
+    || fail "control lanes edit '[[\"issue\"],null,null]', from a snapshot older than Card 3's Test fixes, lost it: $(lanes)"
+  # A move changes both lanes; lanes past the record's are open, and the open ones sent past it are saved.
+  loop control lanes '[["red"],["issue"],["test"]]' > /dev/null
+  loop control lanes edit '[["issue"],["red"]]' > /dev/null && [ "$(lanes)" = '[["issue"],["red"],["test"]]' ] || fail "a move from Card 1 to Card 2 was not saved: $(lanes)"
+  loop control lanes '[]' > /dev/null && loop control lanes edit '[null,["heal"],[]]' > /dev/null && [ "$(lanes)" = '[[],["heal"],[]]' ] || fail "an edit with no lanes saved did not save it: $(lanes)"
+  loop control lanes '[["test"]]' > /dev/null
+  for x in '[]' '[["nope"]]' '[["test","test"]]' '[1]' '{"a":1}' 'null' 'not json' "[$(printf 'null,%.0s' {1..100})null]"; do
+    out=$(loop control lanes edit "$x" 2>&1); [ $? = 2 ] || fail "control lanes edit $x was not refused: $out"
+  done
+  for x in 'edit' 'edit [[]] [[]]' '[[]] [[]]'; do
+    # shellcheck disable=SC2086 # each word is one argument
+    out=$(loop control lanes $x 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "control lanes $x was not refused with the usage: $out"
+  done
+  [ "$(lanes)" = '[["test"]]' ] || fail "a refused control lanes edit changed the lanes: $(lanes)"
+}
+
 # Bug: every place on the belt took the next card of any kind. With Card 1 held, the free Card 2 runs test fixes, then
 # release fixes: the flaky-test issue #6 starts on it before the older #5 and the release fix #7. With the order
 # turned round, #7 starts there. Each picked line names its lane and kind, and passes the record check.

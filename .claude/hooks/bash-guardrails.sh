@@ -180,7 +180,8 @@ load_segments() { # $1 = a command text, $2 = the prefix of the four arrays to f
   local LINE TEXT NAME VAL
   local -a KEPT=() # one entry per open substitution: a nested one puts back the outer one's state, not the call's
   L_PIPE=(); L_TEXT=(); L_FOR=(); L_READ=()
-  while IFS= read -r LINE; do
+  # Each segment ends with NUL: a quoted line end stays inside its segment, as bash keeps it inside its word.
+  while IFS= read -r -d '' LINE; do
     TEXT=${LINE:1}
     subst_var "$TEXT" HOME "$HOME"; TEXT=$SUBST
     for NAME in "${!ALIAS[@]}"; do
@@ -215,7 +216,7 @@ load_segments() { # $1 = a command text, $2 = the prefix of the four arrays to f
     L_FOR+=("$(for NAME in "${!FORLIST[@]}"; do printf '%s\t%s\n' "$NAME" "${FORLIST[$NAME]}"; done)")
     L_READ+=(" ${!READVAR[*]} ")
     L_PIPE+=("${LINE:0:1}"); L_TEXT+=("$TEXT")
-  done < <(split_search_segments "$1")
+  done < <(split_search_segments "$1" '\0')
 }
 SEG_PIPE=(); SEG_TEXT=(); SEG_FOR=(); SEG_READ=()
 load_segments "$CMD" SEG
@@ -323,9 +324,12 @@ script_head() {
 }
 # WORDS = the words GNU env -S makes of its string. Outside single quotes `\_` ends a word (a space inside double
 # quotes) and `\c` ends the string; inside them only `\\` and `\'` are escapes, so `\'` does not close the quote.
-# A `#` where a word would start opens a comment.
+# A `#` where a word would start opens a comment. Fails (WORDS still filled) on text it cannot read as GNU env does:
+# a `\` escape env does not know or at the end, `\c` inside double quotes, or a quote left open. It also fails on a
+# word whose value holds a `$`, a backtick, a quote or a `\`: env expands `${NAME}` outside single quotes and passes
+# the rest as literal text, but the readers of WORDS take them as Bash text (`$P` as a shell-expanded variable).
 env_split() {
-  local t=$1 w='' q='' have=0 c n
+  local t=$1 w='' q='' have=0 bad=0 c n
   WORDS=()
   while [ -n "$t" ]; do
     c=${t:0:1} n=${t:1:1} t=${t:1}
@@ -333,9 +337,10 @@ env_split() {
       t=${t:1}
       case "$n" in
         _) if [ "$q" = '"' ]; then w+=' ' have=1; elif [ "$have" = 1 ]; then WORDS+=("$w"); w='' have=0; fi ;;
-        c) break ;;
+        c) [ "$q" != '"' ] || bad=1; break ;;
         f) w+=$'\f' have=1 ;; n) w+=$'\n' have=1 ;; r) w+=$'\r' have=1 ;; t) w+=$'\t' have=1 ;; v) w+=$'\v' have=1 ;;
-        *) w+=$n have=1 ;;
+        [\#\$\"\'\\]) w+=$n have=1 ;;
+        *) bad=1 w+=$n have=1 ;;
       esac
       continue
     fi
@@ -351,7 +356,57 @@ env_split() {
     esac
   done
   [ "$have" = 1 ] && WORDS+=("$w")
-  return 0
+  [ -z "$q" ] || bad=1
+  for w in "${WORDS[@]}"; do [[ $w != *[\$\`\"\'\\]* ]] || bad=1; done
+  [ "$bad" = 0 ]
+}
+# One option word of GNU or macOS env, read as getopt reads it: $1 = the word, $2 = the word after it. EO_N = the words
+# it takes (2 when its value is the next word); EO_I = 1 when it clears the environment (-i, or a bare `-`); EO_K = the
+# option that takes a value (u, C, S, a or P; a long name as its letter), '' for none; EO_V = that value. GNU takes a
+# unique start of a long name for the name (`--split` is --split-string) and joins short options (`-iS TEXT`). An
+# allowlist: it fails on any other word (an unknown or ambiguous option, a value on an option that takes none), as an
+# option the reader does not know can carry the command env runs.
+env_opt() {
+  local o=$1 n f m='' c
+  EO_N=1 EO_I=0 EO_K='' EO_V=''
+  case "$o" in
+    -) EO_I=1 ;;
+    --) ;;
+    --*)
+      o=${o#--} n=${o%%=*}
+      [ -n "$n" ] || return 1
+      for f in ignore-environment null unset chdir split-string argv0 block-signal default-signal ignore-signal \
+        list-signal-handling debug help version; do
+        if [ "$f" = "$n" ]; then m=$f; break; fi
+        [[ $f == "$n"* ]] && m+=" $f"
+      done
+      m=${m# }
+      [ -n "$m" ] && [[ $m != *' '* ]] || return 1
+      case "$m" in
+        unset|chdir|split-string|argv0)
+          case "$m" in unset) EO_K=u ;; chdir) EO_K=C ;; split-string) EO_K=S ;; argv0) EO_K=a ;; esac
+          if [[ $o == *=* ]]; then EO_V=${o#*=}; else EO_V=$2 EO_N=2; fi ;;
+        block-signal|default-signal|ignore-signal) ;;
+        *) [[ $o != *=* ]] || return 1; [ "$m" != ignore-environment ] || EO_I=1 ;;
+      esac ;;
+    -?*)
+      o=${o#-}
+      while [ -n "$o" ]; do
+        c=${o:0:1} o=${o:1}
+        case "$c" in
+          i) EO_I=1 ;;
+          0|v) ;;
+          u|C|S|a|P) EO_K=$c; if [ -n "$o" ]; then EO_V=$o; else EO_V=$2 EO_N=2; fi; return 0 ;;
+          *) return 1 ;;
+        esac
+      done ;;
+    *) return 1 ;;
+  esac
+}
+env_opt_refuse() { # $1 = the env option word env_opt refused
+  echo "BLOCKED: the guard does not know the env option \`$1\` (an unknown or ambiguous option, or a value on an option that takes none), so it cannot see the command env runs.
+Instead: write env's options as -i, -0, -v, -u NAME, -C DIR, -S TEXT, -a NAME or -P DIR, or a long name of one." >&2
+  exit 2
 }
 # WRAP = the words less the command-prefix wrappers in front that run the rest as a command: env (its NAME=value
 # words, and its -S string split into words), command, exec, nice, nohup, timeout and its duration, time, stdbuf,
@@ -423,6 +478,23 @@ stdin_runner() {
       *) return 1 ;;
     esac
   done
+}
+# xargs_feed <producer word>...: adds to TGT, each with a `/`, the producer's operands less rg/grep's patterns (each
+# -e/-f value, else the first operand unless `--files` or `--type-list` sits anywhere). Words stay whole, bytes as given.
+xargs_feed() {
+  local r=0 g=0 s=0 w; local -a o=()
+  [ $# -gt 0 ] || return 0
+  [[ $1 =~ (^|/)(rg|e?grep)$ ]] && r=1 g=1; shift
+  for w; do
+    if [ $s = 1 ]; then s=0; continue; fi
+    if [ $r = 1 ] && [[ $w =~ ^-[A-Za-dg-z]*[ef] || $w =~ ^--(regexp|file)(=|$) ]]; then
+      g=0; [[ $w =~ ^-[A-Za-dg-z]*[ef]$ || $w =~ ^--(regexp|file)$ ]] && s=1; continue
+    fi
+    [ $r = 1 ] && [[ $w == --files || $w == --type-list ]] && g=0
+    [[ $w == -* ]] && continue
+    o+=("$w/")
+  done
+  TGT+=("${o[@]:g}")
 }
 # The delimiter of an unquoted `<<` (never `<<<`); HQ carries the open quote
 # across calls, so `node -e "x('<<EOF')"` declares nothing, even over lines.
@@ -509,7 +581,7 @@ for i in "${!SH_SEGS[@]}"; do
   TGT=(); case "${1##*/}" in
     find) shift; while [ $# -gt 0 ] && [[ $1 != [-\!\(]* ]]; do TGT+=("$1/"); shift; done; while [ $# -gt 0 ] && [[ $1 != -exec* && $1 != -ok* ]]; do shift; done; shift ;;
     xargs) shift; while [[ ${1-} == -* ]]; do [[ $1 == -[IdEnPLsa] ]] && shift; shift; done
-           for ((J=i; J>0; J--)); do [ "${SH_SEGS[J]:0:1}" = 1 ] || break; mapfile -t -O ${#TGT[@]} TGT < <(seg_words "${SH_SEGS[J-1]:1}" | awk 'NR==1 { r = g = $0 ~ /(^|\/)(rg|e?grep)$/; next } s { s = 0; next } r && (match($0, /^-[A-Za-dg-z]*[ef]/) || /^--(regexp|file)(=|$)/) { g = 0; s = RLENGTH == length($0) || /^--(regexp|file)$/; next } r && /^--(files|type-list)$/ { g = 0 } /^-/ { next } { o[++n] = $0 } END { for (k = 1 + g; k <= n; k++) print o[k] "/" }'); done ;;
+           for ((J=i; J>0; J--)); do [ "${SH_SEGS[J]:0:1}" = 1 ] || break; mapfile -d '' -t XW < <(seg_words "${SH_SEGS[J-1]:1}"); xargs_feed "${XW[@]}"; done ;;
   esac
   unwrap "$@"; set -- "${WRAP[@]}" # find -exec env sed -i, xargs nice sed -i
   case "${1##*/}" in
@@ -758,8 +830,9 @@ search_text() {
     if [ "$MODE" = comment ]; then [ "$C" = "$NL" ] || continue; MODE=code; fi
     case "$MODE" in
       sq) OUT+=$C; [ "$C" = "'" ] && MODE=code ;;
-      # `$'...'`: a `\'` does not end it, so it goes on as a plain quoted span.
-      asq) if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=_; I=$((I+1))
+      # `$'...'`: a `\'` does not end it. The span is kept as written, escapes too, so the word readers decode it as
+      # bash does: `$'bash\nx'` is two words to env -S, never one `bash_x`.
+      asq) if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=$C$N; I=$((I+1))
            else OUT+=$C; [ "$C" = "'" ] && MODE=code; fi ;;
       dq)
         if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=$C$N; I=$((I+1))
@@ -783,7 +856,7 @@ search_text() {
           "'") MODE=sq; OUT+=$C ;;
           '"') MODE=dq; OUT+=$C ;;
           '#') if [ "$I" -gt 0 ] && [[ ${TEXT:I-1:1} != [[:space:]\;\&\|\(] ]]; then OUT+=$C; else MODE=comment; fi ;;
-          '$') if [ "$N" = "'" ]; then MODE=asq; OUT+=$N; I=$((I+1)); else _st_sub || OUT+=$C; fi ;;
+          '$') if [ "$N" = "'" ]; then MODE=asq; OUT+=$C$N; I=$((I+1)); else _st_sub || OUT+=$C; fi ;;
           '`') _st_sub ;;
           '(') D=$((D+1)); OUT+=$C ;;
           ')') if [ "$D" -gt 0 ]; then D=$((D-1)); OUT+=$C
@@ -976,22 +1049,35 @@ done
 # the first word: in `tail -f x.log | env LC_ALL=C grep -q DONE` the first word
 # of the consumer is `env`. Stripping repeats, because `env -i env -u LC_ALL cmd` is one prefix
 # written twice, and a segment left with no command at all starts no job.
+# STRIP_BAD = an env -S text env_split cannot read, '' for none; STRIP_OPT = an env option word env_opt refuses, ''
+# for none (the words from it on are left as they are). STRIP_CLEAR = 1 when an env option clears the environment;
+# STRIP_UNSET = the names env options unset, each with a space either side (' ' for none; `?` for an option value
+# the guard cannot read, as it can expand to any name or to more options). Both count the options
+# read from -S text and from every env of the prefix.
 strip_prefix() { # reduces WORDS to the real command word and its arguments
+  local rest
+  STRIP_BAD='' STRIP_OPT='' STRIP_CLEAR=0 STRIP_UNSET=' '
   while [ ${#WORDS[@]} -gt 0 ]; do
     case "${WORDS[0]}" in
       env|*/env)
         WORDS=("${WORDS[@]:1}")
-        while [ ${#WORDS[@]} -gt 0 ]; do
-          case "${WORDS[0]}" in
-            # `-u NAME` and `-C DIR` take the word after them; `-S` carries the
-            # whole command line inside one word, so it is split back out.
-            -u|-C|--unset|--chdir) WORDS=("${WORDS[@]:2}") ;;
-            -S|--split-string) WORDS=(${WORDS[1]-} "${WORDS[@]:2}") ;;
-            -S?*) WORDS=(${WORDS[0]#-S} "${WORDS[@]:1}") ;;
-            --split-string=*) WORDS=(${WORDS[0]#*=} "${WORDS[@]:1}") ;;
-            -*) WORDS=("${WORDS[@]:1}") ;;
-            *) break ;;
-          esac
+        # An option that takes a value takes the rest of its word or the word after it; `-S` carries the
+        # whole command line inside one word, so it is split back out as GNU env splits it.
+        while [[ ${WORDS[0]-} == -* ]]; do
+          env_opt "${WORDS[0]}" "${WORDS[1]-}" || { STRIP_OPT=${WORDS[0]}; return 0; }
+          [ "$EO_I" = 0 ] || STRIP_CLEAR=1
+          # Bash can split or expand an option value with a `$`, a backtick, a glob or a brace into more words (`-C $D`
+          # with D='/tmp -u AWS_PROFILE'), so the options env gets are unknown: kept as `?`. Of -u, only a plain
+          # name is known; any other value can name any variable, so it is kept as `?` too.
+          if [ -n "$EO_K" ] && [[ $EO_V =~ [\`\$*?[{] ]]; then STRIP_UNSET+="? "
+          elif [ "$EO_K" = u ]; then
+            if [[ $EO_V =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then STRIP_UNSET+="$EO_V "; else STRIP_UNSET+="? "; fi
+          fi
+          rest=("${WORDS[@]:EO_N}")
+          if [ "$EO_K" = S ]; then
+            env_split "$EO_V" || STRIP_BAD=$EO_V
+            WORDS=("${WORDS[@]}" "${rest[@]}")
+          else WORDS=("${rest[@]}"); fi
         done ;;
       bash|sh) WORDS=("${WORDS[@]:1}") ;;
       *=*)
@@ -1037,10 +1123,14 @@ aws_last() { # $1 = NAME; LAST_VAL (unquoted) and LAST_EXP of its last assignmen
   return 1
 }
 # search_text lifts each `$(...)` and backtick body out as segments of its own, so an aws call inside one is checked.
-mapfile -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD")
+mapfile -d '' -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
 for AWS_SEG in "${AWS_SEGS[@]}"; do
   AWS_SEG=${AWS_SEG:1}
   load_words "$AWS_SEG"; AWS_HEAD=("${WORDS[@]}"); strip_prefix; set -- "${WORDS[@]}"
+  [ -z "$STRIP_OPT" ] || env_opt_refuse "$STRIP_OPT"
+  # An env -S text the guard cannot split as GNU env does can hide an aws call, so it is refused.
+  [ -z "$STRIP_BAD" ] || { echo "BLOCKED: the guard cannot read the env -S text \`$STRIP_BAD\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
+Instead: write the command's words after env without -S." >&2; exit 2; }
   [ "${1-}" ] && [ "${1##*/}" = aws ] || continue
   shift
   case "${1-}" in --version|help) continue ;; esac
@@ -1061,21 +1151,34 @@ for AWS_SEG in "${AWS_SEGS[@]}"; do
   done
   [ "$BAD" = 0 ] && [ "$PROF" = 1 ] && continue
   [ "$BAD" = 1 ] && AWS_HEAD=() AWS_PRE_OK=0
-  # The call's own prefix: only `env` (no option) and NAME=VALUE words before `aws`. Its AWS_PROFILE word, empty
-  # or not, is the one the call runs with, so it alone decides.
-  AWS_PLAIN=1 AWS_OWN_SET=0 AWS_OWN=""
+  # The call's own prefix is read only when it holds words known to keep the environment: `env`, NAME=VALUE and
+  # `-C DIR` (`--chdir DIR`, `--chdir=DIR`). Any other word (`-i`, `-`, `-u`, an `-S` text that may hold either) can
+  # clear AWS_PROFILE, so the call then names no profile. Only a word that is not an option, an option's value or an
+  # assignment is the command, so a word such as `-S-i\_aws #/aws` or `-C /x/aws` does not end the prefix. A DIR or
+  # VALUE keeps the environment only when it is plain text (AWS_PLAIN_RE): the word reader drops quotes, and a `$D`,
+  # a glob or a brace can expand into more words, such as `--unset=AWS_PROFILE`. Its AWS_PROFILE word, empty or
+  # not, is the one the call runs with, so it alone decides.
+  AWS_PLAIN_RE='^[A-Za-z0-9_./:=@%+,~-]*$'
+  AWS_KEEP=1 AWS_ARG=0 AWS_OWN_SET=0 AWS_OWN=""
   for W in "${AWS_HEAD[@]}"; do
-    [ "${W##*/}" = aws ] && break
+    [ "$AWS_ARG" = 1 ] && { AWS_ARG=0; [[ $W =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0; continue; }
     case "$W" in
       env) ;;
+      --chdir=*) [[ ${W#--chdir=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
+      -C|--chdir) AWS_ARG=1 ;;
       AWS_PROFILE=*) AWS_OWN_SET=1; AWS_OWN=${W#AWS_PROFILE=}; AWS_OWN=${AWS_OWN//[\"\']/} ;;
-      [A-Za-z_]*=*) ;;
-      *) AWS_PLAIN=0 ;;
+      [A-Za-z_]*=*) [[ $W =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && [[ ${W#*=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
+      -*) AWS_KEEP=0 ;;
+      *) [ "${W##*/}" = aws ] && break; AWS_KEEP=0 ;;
     esac
   done
-  if [ "$AWS_PLAIN" = 1 ] && [ "$AWS_OWN_SET" = 1 ]; then
+  if [ "$AWS_KEEP" = 1 ] && [ "$AWS_OWN_SET" = 1 ]; then
     aws_profile_name "$AWS_OWN" && continue
-  elif [ "$AWS_PRE_OK" = 1 ] && ! [[ $AWS_SEG =~ (-u|--unset)[=[:space:]]+AWS_PROFILE|env[[:space:]]+(-[A-Za-z]*i|--ignore-environment) ]]; then
+  # An env option that clears the environment or unsets AWS_PROFILE, or a name the guard cannot read (`?`), as
+  # strip_prefix read it (in -S text, a long name's start or a short option group too), can drop the profile set
+  # before the call.
+  elif [ "$AWS_PRE_OK" = 1 ] && [ "$AWS_KEEP" = 1 ] && [ "$STRIP_CLEAR" = 0 ] \
+    && [[ $STRIP_UNSET != *" AWS_PROFILE "* ]] && [[ $STRIP_UNSET != *" ? "* ]]; then
     # The sequence's last AWS_PROFILE reaches aws when exported there or already in the session; with none, the
     # hook's own AWS_PROFILE does.
     if aws_last AWS_PROFILE; then
@@ -1147,7 +1250,7 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
     case "${WR_X##*/}" in env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) continue ;; esac
     [[ $WR_X =~ ^[0-9.]+[smhd]?$ ]] || { WR_PACKRUN+=("$WR_X"); break; }
   done
-  mapfile -t WR_SEGS < <(split_search_segments "$SEARCH_CMD")
+  mapfile -d '' -t WR_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
   WR_KEEP=$WR_CWD
   for WR_SEG in "${WR_SEGS[@]}"; do
     # Only cd and pushd move the directory of later segments; env -C moves its own segment's alone.
@@ -1164,16 +1267,19 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
       WR_X=${WR_W[WR_I]}; WR_V=${WR_W[WR_I + 1]:-}
       case "$WR_WRAP:$WR_X" in
         *:CONVEYOR_SHELL_TEST_CASE=*) WR_NAMED=${WR_X#*=} ;;
-        env:-i|env:--ignore-environment) WR_NAMED='' ;;
-        env:-u|env:--unset) [ "$WR_V" != CONVEYOR_SHELL_TEST_CASE ] || WR_NAMED=''; WR_I=$((WR_I + 1)) ;;
-        env:-uCONVEYOR_SHELL_TEST_CASE|env:--unset=CONVEYOR_SHELL_TEST_CASE) WR_NAMED='' ;;
-        env:-C|env:--chdir) WR_P=$(wr_real "$WR_CWD" "$WR_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P; WR_I=$((WR_I + 1)) ;;
-        env:-C?*|env:--chdir=*) WR_V=${WR_X#-C}; WR_V=${WR_V#--chdir=}
-          WR_P=$(wr_real "$WR_CWD" "$WR_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P ;;
-        env:-S|env:--split-string|env:-S?*|env:--split-string=*)
-          case "$WR_X" in -S|--split-string) WR_N=2 ;; *) WR_N=1; WR_V=${WR_X#-S}; WR_V=${WR_V#--split-string=} ;; esac
-          mapfile -t WR_SPLIT < <(seg_words "$WR_V")
-          WR_W=("${WR_W[@]:0:WR_I}" "${WR_SPLIT[@]}" "${WR_W[@]:WR_I+WR_N}"); continue ;;
+        # Each env option as env_opt reads it (an allowlist: an option it does not know is refused).
+        env:-*)
+          env_opt "$WR_X" "$WR_V" || env_opt_refuse "$WR_X"
+          [ "$EO_I" = 0 ] || WR_NAMED=''
+          case "$EO_K" in
+            u) [ "$EO_V" != CONVEYOR_SHELL_TEST_CASE ] || WR_NAMED='' ;;
+            C) WR_P=$(wr_real "$WR_CWD" "$EO_V") && [ -d "$WR_P" ] && WR_CWD=$WR_P ;;
+            S) env_split "$EO_V" || { echo "BLOCKED: the guard cannot read the env -S text \`$EO_V\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
+Instead: write the command's words after env without -S." >&2; exit 2; }
+              WR_SPLIT=("${WORDS[@]}")
+              WR_W=("${WR_W[@]:0:WR_I}" "${WR_SPLIT[@]}" "${WR_W[@]:WR_I+EO_N}"); continue ;;
+          esac
+          WR_I=$((WR_I + EO_N - 1)) ;;
         timeout:-k|timeout:--kill-after|timeout:-s|timeout:--signal|nice:-n|nice:--adjustment|exec:-a|time:-f|time:--format|time:-o|time:--output|bash:-o|bash:-O|bash:+o|bash:+O|bash:--rcfile|bash:--init-file|sh:-o|sh:+o|stdbuf:-i|stdbuf:-o|stdbuf:-e)
           WR_I=$((WR_I + 1)) ;;
         *:[A-Za-z_]*=*|*:-*|*:+*) ;;

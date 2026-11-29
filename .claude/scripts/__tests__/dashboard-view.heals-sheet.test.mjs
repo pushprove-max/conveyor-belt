@@ -4,7 +4,7 @@
 // card's title and level, and the filing (`heals batch|docs`) with the kept entries alone. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, settle, P, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, tick, full, settle, P, css, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -31,8 +31,9 @@ const DOC1 = entry(D1, { time: iso(T0 - 40 * DAY), area: 'area:docs', effect: 'd
 const heals = (docs = [DOC1], more = []) => [{ repo: 'sample', repoUrl: REPO, sorted: null, days: 30, areas: [], entries: ENTRIES, dropped: [], docs: { areas: [], entries: docs } }, ...more];
 // The build machine's answer to the sheet's card count (`heals batch <area> --count <id>...`): w.count(ids), a number,
 // null for a refusal, or a promise of one; 1 by default. Each ask's args go to w.counts, not to w.posts (the filings).
-function open(docs, more) {
-  const w = boot({ tab: 'selfheals' }), data = full(), post = w.fetch;
+// <feed>: the page draws from the live feed's snapshot (w.sources[0]) in place of data.js.
+function open(docs, more, feed = false) {
+  const w = boot({ tab: 'selfheals', feed }), data = full(), post = w.fetch;
   w.counts = []; w.count = () => 1;
   w.fetch = (url, opt) => {
     const b = url === 'control' && opt && opt.body ? JSON.parse(opt.body) : null;
@@ -42,7 +43,7 @@ function open(docs, more) {
       : { ok: true, status: 200, text: () => Promise.resolve(`${n}\n`) }));
   };
   data.panels.declined.data.heals = heals(docs, more);
-  deliver(w, data);
+  if (feed) { w.sources[0].readyState = 1; w.sources[0].emit('open'); w.sources[0].emit('snapshot', data); } else deliver(w, data);
   return w;
 }
 
@@ -167,6 +168,28 @@ test('Batch sheet: a new snapshot asks the card count again', async () => {
   late.shift()(1);
   await settle();
   assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue', 'the card landed: the entry no longer waits');
+});
+
+// Bug: the list holds no waiting state, so a source card that landed changed another part alone, and the live feed
+// sent no change of the list: its page was not drawn, and the open sheet kept saying 0 cards though the filing then
+// filed one. Each newer snapshot asks the count again, also one that leaves the list's part as it was.
+test('Batch sheet: a snapshot that leaves the list as it was asks the card count again', async () => {
+  const w = open(undefined, undefined, true);
+  w.count = () => 0;
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 0 batch cards and queue', 'the kept entries wait for their card');
+  const renders = page(w).dataset.renders;
+  w.count = () => 1;
+  w.sources[0].emit('panel', { id: 'landed', part: full().panels.landed, updatedAt: iso(T0 + 5000) });
+  tick(w, 1000);
+  await settle();
+  assert.equal(page(w).dataset.renders, renders, 'the feed sent no change of the list: its page is not drawn again');
+  assert.equal(w.counts.length, 2, `the newer snapshot asks the count again: ${JSON.stringify(w.counts)}`);
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue', 'the card landed: the entry no longer waits');
+  tick(w, 1000);
+  await settle();
+  assert.equal(w.counts.length, 2, 'a second with no newer snapshot asks nothing');
 });
 
 // Bug: the count's answer drew the sheet anew, so a filing button armed by its first click lost its arming and the
@@ -296,4 +319,68 @@ test('Batch sheet: File docs sweep card files a docs sweep card of the docs entr
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['docs', 'area:docs', '--queue', '--prio', 'P3', '--title', 'Docs sweep: docs (1 entry)', D1]]);
   assert.deepEqual(w.counts, [], 'a docs sweep is one card: no count is asked (the server refuses one for docs)');
+});
+
+// #1939: a refresh keeps an area card and a docs area, their buttons with them. Bug it catches: a kept button opened
+// the sheet with the entries of the snapshot it was first drawn from, so an entry that came to the area since was left
+// out of the batch card.
+const A5 = 'h0000000000a5', D2 = 'd0000000000d2';
+const later = (entries, docs) => { const d = full(); d.panels.declined.data.heals = heals(docs); d.panels.declined.data.heals[0].entries = entries; return d; };
+test('Batch sheet: Review batch on an area card kept through a refresh holds the entries of now', () => {
+  const w = open(), card = q(w, '.sh-area[data-area="area:engine/review"]');
+  next(w, later(ENTRIES.concat(entry(A5, { time: iso(T0 - DAY), area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] lib/b.sh:4 a late poll' }))));
+  assert.equal(q(w, '.sh-area[data-area="area:engine/review"]'), card, 'the refresh keeps the area card');
+  card.querySelector('[data-act="heals-batch"]').click();
+  assert.deepEqual(sheetIds(w).map(([id]) => id).sort(), [A1, A2, A5], 'the sheet holds the entry that came, by the kept card');
+});
+test('Batch sheet: File docs sweep card on a docs area kept through a refresh holds the entries of now', () => {
+  const w = open(), sec = q(w, '.sh-docs-area[data-area="area:docs"]');
+  next(w, later(ENTRIES, [DOC1, entry(D2, { time: iso(T0 - DAY), area: 'area:docs', effect: 'docs drift', why: 'the guide lags', finding: '[P3] docs/cards.md:4 lags' })]));
+  assert.equal(q(w, '.sh-docs-area[data-area="area:docs"]'), sec, 'the refresh keeps the docs area');
+  sec.querySelector('[data-act="heals-docs"]').click();
+  assert.deepEqual(sheetIds(w).map(([id]) => id), [D2, D1], 'the sheet holds the entry that came, newest first, by the kept area');
+});
+// #1939: a refresh writes an open sheet in place. Bug it catches: each refresh drew the sheet anew, so the title field
+// the owner was typing in was a new field, the caret moved to its end, and each row was a new node.
+test('Batch sheet: a refresh while the owner edits the title keeps the field, its caret and the rows, with the new text', async () => {
+  const w = open();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  const sheet = q(w, '.sh-sheet'), name = q(w, '.sh-sheet-name'), row = q(w, `.sh-sheet-row[data-key="sample:${A1}"]`);
+  name.focus(); name.value = 'Fix the poll'; name.dispatchEvent(new w.Event('input')); name.setSelectionRange(3, 3);
+  const own = w.Element.prototype.replaceChildren, calls = [];
+  w.Element.prototype.replaceChildren = function (...a) { if (this.isConnected) calls.push(this.className || this.tagName); return own.apply(this, a); };
+  const renamed = ENTRIES.map((e) => (e.id === A1 ? { ...e, finding: e.finding.replace('one turn', 'two turns') } : e));
+  next(w, later(renamed.concat(entry(A5, { time: iso(T0 - DAY), area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] lib/b.sh:4 a late poll' }))));
+  await settle();
+  assert.deepEqual(calls, [], 'no replaceChildren on the body or the sheet when A1 is renamed and A5 comes');
+  assert.equal(q(w, '.sh-sheet'), sheet, 'the sheet is the node it was');
+  assert.equal(q(w, '.sh-sheet-name'), name, 'the title field is the node it was');
+  assert.equal(w.document.activeElement, name, 'the title field keeps the focus');
+  assert.deepEqual([name.value, name.selectionStart, name.selectionEnd], ['Fix the poll', 3, 3], 'the typed title and its caret stay');
+  assert.equal(q(w, `.sh-sheet-row[data-key="sample:${A1}"]`), row, 'the row of A1 is the node it was');
+  assert.match(row.querySelector('.sh-row-title').textContent, /two turns/, 'the row shows its new text in place');
+});
+// Bug it catches: a refresh that takes a sheet row out (its entry expired) or puts a row in and takes one out of the
+// open "Add from other areas" list must change those rows alone: each other row stays the node it was, in its place.
+test('Batch sheet: a refresh in which a sheet entry expires and another area\'s entries come and go changes those rows alone', async () => {
+  const w = open();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  act(w, 'sheet-more').click();
+  const sheet = q(w, '.sh-sheet'), name = q(w, '.sh-sheet-name'), row = q(w, `.sh-sheet-row[data-key="sample:${A1}"]`);
+  const moreIds = () => qa(w, '.sh-sheet-more li').map((li) => li.dataset.key.split(':')[1]), other = q(w, `.sh-sheet-more li[data-key="sample:${A3}"]`);
+  assert.deepEqual([sheetIds(w), moreIds()], [[[A2, false], [A1, false]], [A3, A4]], 'the sheet before the refresh');
+  name.focus();
+  // A2 (this sheet's) and A4 (another area's) expire; A6 of area:board comes.
+  const A6 = 'h0000000000a6', a6 = entry(A6, { time: iso(T0 - DAY), area: 'area:board', effect: 'self-heals', why: 'a slower redraw', finding: '[P2] web/c.js:2 a late paint' });
+  next(w, later(ENTRIES.filter((e) => e.id !== A2 && e.id !== A4).concat(a6)));
+  await settle();
+  assert.equal(q(w, '.sh-sheet'), sheet, 'the sheet is the node it was');
+  assert.deepEqual(sheetIds(w), [[A1, false]], 'the row of the expired A2 left the sheet, and only it');
+  assert.equal(q(w, `.sh-sheet-row[data-key="sample:${A1}"]`), row, 'the row of A1 is the node it was');
+  assert.match(q(w, '.sh-sheet-n').textContent, /Entries in this card 1 of 1/, 'the count says the row that left');
+  assert.deepEqual(moreIds(), [A3, A6], 'A4 left the other areas\' list and A6 came');
+  assert.equal(q(w, `.sh-sheet-more li[data-key="sample:${A3}"]`), other, 'the row of A3 is the node it was');
+  assert.equal(w.document.activeElement, name, 'the title field keeps the focus');
 });

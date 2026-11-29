@@ -113,8 +113,11 @@ t_statedbappend() {
 # A power cut cannot be made here: the cases ask what the append synced, and when.
 fsyncappend() { # <state folder> <sync or ""> [fail] [folder]
   mkdir -p "$1"
-  printf '%s\n' '{"card":"c5","issue":5,"step":"picked","time":"2026-03-02T00:00:00Z"}' | python3 -c 'import errno, os, runpy, sys
+  printf '%s\n' '{"card":"c5","issue":5,"step":"picked","time":"2026-03-02T00:00:00Z"}' | python3 -c 'import errno, fcntl, os, runpy, sys
 p, s, y, f, d = sys.argv[1:6]
+# These cases watch os.fsync: on macOS, the sync tries F_FULLFSYNC first (syncwatch() asks that).
+if hasattr(fcntl, "F_FULLFSYNC"):
+    del fcntl.F_FULLFSYNC
 path, seen, dirs, real = os.path.join(s, "cards.jsonl"), [], [], os.fsync
 def fsync(fd):
     a, b, c = os.fstat(fd), os.stat(path), os.stat(s)
@@ -169,6 +172,110 @@ t_statedbnosync() {
   local out; out=$(fsyncappend "$T/$CASE/st" '' fail)
   [ "$out" = 'not synced 0' ] && [ "$(grep -c '"card":"c5"' "$T/$CASE/st/cards.jsonl")" = 1 ] \
     || fail "state.py append cards of c5's picked line, with each sync failing (EIO), synced it or did not write it once and exit 0: $out"
+}
+
+# state.py <command word>... on <state folder>, the lines on stdin, with each sync watched: prints one entry for each,
+# in order, then the exit. An entry is "fsync" (os.fsync) or "full" (fcntl's F_FULLFSYNC, given as macOS has it when
+# <how> is full or refused), then "folder" for the state folder, or "file c5=<n>" for <table>'s file, with the count
+# of c5's lines it held at that sync. <how> fail: os.fsync fails as a failing disk's does (EIO); refused: F_FULLFSYNC
+# fails as on a file system that has none (ENOTSUP). A power cut cannot be made here: the cases ask what was synced.
+syncwatch() { # <state folder> <table> <how> <command word>...
+  mkdir -p "$1"
+  python3 -c 'import errno, fcntl, os, runpy, sys
+p, s, t, how = sys.argv[1:5]
+path, out, real, realf = os.path.join(s, t + ".jsonl"), [], os.fsync, fcntl.fcntl
+def what(fd):
+    a = os.fstat(fd)
+    for name, b in (("folder", os.stat(s)), ("file", os.stat(path))):
+        if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino):
+            return name if name == "folder" else "file c5=%d" % open(path, "rb").read().count(b"\"card\":\"c5\"")
+    return "other"
+def fsync(fd):
+    out.append("fsync " + what(fd))
+    if how == "fail":
+        raise OSError(errno.EIO, "Input/output error")
+    real(fd)
+def fc(fd, op, *a):
+    if op != fcntl.F_FULLFSYNC:
+        return realf(fd, op, *a)
+    out.append("full " + what(fd))
+    if how == "refused":
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+    return 0
+os.fsync, fcntl.fcntl = fsync, fc
+if how in ("full", "refused"):
+    fcntl.F_FULLFSYNC = getattr(fcntl, "F_FULLFSYNC", 51)
+elif hasattr(fcntl, "F_FULLFSYNC"):
+    del fcntl.F_FULLFSYNC
+sys.argv = [p, s] + sys.argv[5:]
+try:
+    runpy.run_path(p, run_name="__main__")
+    rc = 0
+except SystemExit as e:
+    rc = e.code or 0
+print(", ".join(out + [str(rc)]))' "$SRC/state.py" "$@" 2>/dev/null
+}
+
+SYNC_C4='{"card":"c4","issue":4,"step":"blocked","time":"2026-03-02T00:00:00Z"}'
+SYNC_C5='{"card":"c5","issue":5,"step":"blocked","time":"2026-03-02T00:00:00Z","retriedAt":"2026-03-02T00:01:00Z"}'
+
+# Bug caught: a retry whose append to the retried file failed its sync rolled that file back with an unsynced
+# truncation (moveout(), lib/issues.sh), so a power cut could keep c5's tagged line there and review-retry saw the
+# blocked card as given back. The rewrite asked on disk syncs the file after its truncation, then the folder.
+t_statedbrewritesync() {
+  local s=$T/$CASE/st out; mkdir -p "$s"; printf '%s\n' "$SYNC_C4" "$SYNC_C5" > "$s/retried.jsonl"
+  out=$(printf '%s\n' "$SYNC_C4" | syncwatch "$s" retried '' rewrite retried sync)
+  [ "$out" = 'fsync file c5=0, fsync folder, 0' ] && [ "$(cat "$s/retried.jsonl")" = "$SYNC_C4" ] \
+    || fail "state.py rewrite retried sync of c4's line alone over c4's and c5's did not sync the file without c5 and then the folder before it returned 0: $out; file: $(cat "$s/retried.jsonl")"
+}
+
+# Bug caught: the rollback's rewrite returned 0 whatever its sync did, so a retry said the moved lines were taken out
+# of the retried file while a power cut could still bring them back. A sync that fails fails the rewrite with 3.
+t_statedbrewritesyncfail() {
+  local s=$T/$CASE/st out; mkdir -p "$s"; printf '%s\n' "$SYNC_C4" "$SYNC_C5" > "$s/retried.jsonl"
+  out=$(printf '%s\n' "$SYNC_C4" | syncwatch "$s" retried fail rewrite retried sync)
+  [ "$out" = 'fsync file c5=0, 3' ] && [ "$(cat "$s/retried.jsonl")" = "$SYNC_C4" ] \
+    || fail "state.py rewrite retried sync of c4's line alone, with each sync failing (EIO), did not write it and exit 3: $out; file: $(cat "$s/retried.jsonl")"
+}
+
+# Bug caught: the split's umbrella hold in control.json was renamed into place with no sync, so a power cut could keep
+# the split line and lose the hold (ctlput(), lib/control.sh). state.py sync syncs the file, then its folder, before
+# it returns 0; a sync that fails (EIO) fails it with 3, so the card names the hold as not held.
+t_statedbsyncfile() {
+  local s=$T/$CASE/st out; mkdir -p "$s"; printf '%s\n' "$SYNC_C5" > "$s/hold.jsonl"
+  out=$(syncwatch "$s" hold '' sync "$s/hold.jsonl")
+  [ "$out" = 'fsync file c5=1, fsync folder, 0' ] \
+    || fail "state.py $s sync $s/hold.jsonl did not sync the file with c5's line and then its folder before it returned 0: $out"
+  out=$(syncwatch "$s" hold fail sync "$s/hold.jsonl")
+  [ "$out" = 'fsync file c5=1, 3' ] \
+    || fail "state.py $s sync $s/hold.jsonl, with each sync failing (EIO), did not exit 3 after the file's sync: $out"
+}
+
+# Bug caught: on macOS os.fsync leaves the data in the drive's own cache, so after `retry 7` a power cut could keep the
+# records' rewrite and lose the synced append to the retried file, the split's plan with it. Where F_FULLFSYNC is
+# there (here given as macOS has it), the file with c5's line and then the folder are synced with it, not os.fsync.
+t_statedbfullfsync() {
+  local out; out=$(printf '%s\n' "$SYNC_C5" | syncwatch "$T/$CASE/st" retried full append retried sync)
+  [ "$out" = 'full file c5=1, full folder, 0' ] \
+    || fail "state.py append retried sync of c5's line, with F_FULLFSYNC there, did not sync the file and folder with F_FULLFSYNC alone: $out"
+}
+
+# Bug caught: a refused F_FULLFSYNC fell back to os.fsync, which macOS lets the drive keep in its cache, and the append
+# returned 0: `retry 7` then took the split's plan out of the records while a power cut could still lose its only copy
+# in the retried file. A refused F_FULLFSYNC (ENOTSUP) fails the sync with 3, with no os.fsync counted in its place.
+t_statedbfullrefused() {
+  local out; out=$(printf '%s\n' "$SYNC_C5" | syncwatch "$T/$CASE/st" retried refused append retried sync)
+  [ "$out" = 'full file c5=1, 3' ] \
+    || fail "state.py append retried sync of c5's line, with F_FULLFSYNC refused (ENOTSUP), did not fail its sync with 3 and no os.fsync: $out"
+}
+
+# Bug caught: the rollback's rewrite (moveout(), lib/issues.sh) used the same fallback, so a refused F_FULLFSYNC there
+# said c5's tagged line was out of the retried file while the drive's cache could still lose that truncation.
+t_statedbfullrefusedrewrite() {
+  local s=$T/$CASE/st out; mkdir -p "$s"; printf '%s\n' "$SYNC_C4" "$SYNC_C5" > "$s/retried.jsonl"
+  out=$(printf '%s\n' "$SYNC_C4" | syncwatch "$s" retried refused rewrite retried sync)
+  [ "$out" = 'full file c5=0, 3' ] \
+    || fail "state.py rewrite retried sync of c4's line alone over c4's and c5's, with F_FULLFSYNC refused (ENOTSUP), did not fail its sync with 3 and no os.fsync: $out"
 }
 
 # Bug caught (review of #1684): record() wrote a line again a second after an append that wrote it and could not sync

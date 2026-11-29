@@ -19,7 +19,7 @@
 # goes to <worktree>.withdrawn, in the order filed (the review's finding lines, as followups() reads them), and from
 # the kept folder into the brief of the issue's next card; the comment names that issue.
 # Each follow-up's body holds its depth, "Follow-up depth: N": its parent's depth (fudepth()) plus 1. A card whose
-# issue is at the cap, MAX_DEPTH (lib/paths.sh), files none, so no chain goes deeper: when it lands, its last review's P2
+# issue is at the cap, MAX_DEPTH (the rule Follow-up depth, 3 at first: fudepthcap(), lib/paths.sh), files none, so no chain goes deeper: when it lands, its last review's P2
 # and P3 findings go on the self-heals list with FUCAP as the reason, and each P0 or P1 gets its own card (capheals(),
 # healscap(); issue 1670); when one cannot be written or filed the card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
 # files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes the same way. One not written or filed lands nothing.
@@ -170,8 +170,7 @@ fudepth() {
   jq -r --arg fu "$FOLLOWUP" '[([.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0),
     (if (.labels // []) | any(.name == $fu) then 1 else 0 end)] | max' <<<"$1"
 }
-# shellcheck disable=SC2034 # read by card() (lib/card.sh)
-FUCAP="its issue is a follow-up at the depth cap of $MAX_DEPTH, so no deeper follow-up is filed" # the reason of a finding put on the self-heals list at the cap (capheals())
+# FUCAP, the reason of a finding put on the self-heals list at the cap (capheals()), is set with the cap it names (fudepthcap(), lib/paths.sh).
 FUMAX=8 # the most findings one follow-up holds (fufile()): a group of more is filed as cards of FUMAX, in the review's order
 FULOW="its issue is a follow-up, so a P2 or P3 harm finding of it goes on the self-heals list, not to a follow-up of its own" # the reason of such a finding (followups())
 leftovers() { { grep -Ev "$NOTFINDING" "$1" 2>/dev/null || [ $? = 1 ]; } | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++'; } # <review file>: its finding lines, each once; none (a GO) is no failure, a file not read is

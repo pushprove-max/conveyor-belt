@@ -57,7 +57,8 @@
 #   its step is push or issue, and it takes no builder slot; with the rule "Push when a card lands" off, a card whose
 #   commit is not pushed is not among them: landed lists it, its track labelled "Landed, waiting for Push landed"): step (brief, build, review, fix, tests, landing: the one in progress, the one its live record names while that runs; proof while a bug card's new tests run on main's code without its fix, proofs(); waiting while it waits
 #   on a same-file card, never the landing it waits to begin), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict and a wait for a release run too: offcaps(), lib/views.sh), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
-#   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); else null),
+#   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
+#   with no issue, issue 0, that card's name, else its title, from its live or retried records; else null),
 #   gaveWayFixing (it gave that turn up for the fix of its failed tests), review (the number of
 #   the review in progress, else null; it can pass `of`, the 3 of the review rule, after a landing conflict or a test
 #   fix), stepAt (when the step began: its live record's at while it runs), model (the one running the step: a session's or a review's, else null), effort (the effort that model runs at, from the step's live record; null when it names none),
@@ -70,7 +71,9 @@
 #   card waiting for main to change, mainred.sh mainwait(), when that wait began), or null. beyond: why it took a slot beyond the
 #   project's cap ("main is red": a main-red fix, redfix() or pick.sh redtests()), null once it has landed or when it took none. lane: the
 #   lane (card at once) its picked line names, 1 for Card 1 (lib/cardlanes.sh), null once it has landed or when it took none;
-#   cardKind: its kind as that line names it (cardkind()), else null. reviews and track are as below.
+#   cardKind: its kind as that line names it (cardkind()), else null. testSkipped: true when its last test line has
+#   result skipped (no test ran: the rule Skip the Test step, or Test step at Off with 1 card (teststep=solo), testskip(), lib/testrun.sh),
+#   else false; a Test run started after that line leaves it true until its own line. reviews and track are as below.
 # reviews (of a belt card and of a landed one): its finished reviews in order: round, verdict (GO, NO-GO, or none),
 #   counts (the findings by level; null for a review recorded before they were counted), sec, fixed (a fix round
 #   followed it), and judge, what the judge (judged()) made of it: {ran: true, accepted, declined, outside (how many findings of
@@ -992,8 +995,8 @@ snapshot() (
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
   archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
   allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs "$ARCHJOIN" "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
-  jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
-      | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
+  jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | ($old[0] + . | map(select(.card | type == "string") | {key: .card, value: (.name // .title | strings | select(. != ""))}) | from_entries) as $named | (map($live[.card] as $v | $proof[.card] as $p
+      | .title = ($red[.card] // .title) | .gaveWay = ($away[.card] | if .to == 0 then $named[.toCard // ""] // null else .to // null end) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
       | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before, cli, waitFor} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
       | if ($p | type) == "object" and .result == "" and (.x.log | last | .step != "start") then .proof = ($p | {at, files, tests, list, action}) else . end)
     + ($old[0] | map(.x.retried = true)) | map(.models = $m))[]' "$allrows" > "$d/all" || exit 1
@@ -1243,14 +1246,15 @@ snapshot() (
     $hs[0] as $h
     # Every stretch waiting on the owner, and each card with its metrics and the sums of its runs: CARDRUNS says what
     # they hold. Here the runs of the issue of each card, to it ($runsOf, as CARDRUNS finds them), name the earlier
-    # runs that the times of a card count; $later: the cards a later run of their issue follows (the cost rows show
+    # runs that the times of a card count; $laterk: the cards a later run of their issue follows (the cost rows show
     # that run, with their dollars in it).
     | $all[1] as $waits | ($h.time | fromdate) as $nowt
     | ($all[0] | map(select(.issue != 0)) | group_by(.issue)
         | map(sort_by(.startedAt, .card) | reduce .[] as $k ({run: [], out: []}; .run += [$k] | .out += [{key: $k.card, value: .run}]
             | if ($k.step | IN("landed", "closed")) and $k.x.blockedAt == null then .run = [] else . end) | .out[])
         | from_entries) as $runsOf
-    | ([$runsOf[] | .[:-1][] | .card] | unique) as $later
+    # Keyed by card, so each lookup is one step, not a scan of the list for each card.
+    | ([$runsOf[] | .[:-1][] | .card] | map({key: tostring, value: true}) | from_entries) as $laterk
     | ($h.unpushed | map(.sha)) as $un
     # A card that has landed is not done: its commit is pushed, then GitHub closes its issue. Until both are, it stays
     # on the belt (x.after: push, pushfail when a push that carried it failed, pushheld when it failed its check and
@@ -1459,7 +1463,7 @@ snapshot() (
     # owner has not promoted or dropped the challenger; else null. over: in a group promoted now (also while its next
     # challenger is on trial), promoted cards of the choice promoted now cost more per landed card than default cards (modelpick() then sets the rule to shadow, with back, the Needs you line, as its reason).
     def dollars: if . == null then "not known" else (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length == 1 then "0" + . else . end)" end;
-    ([$all[0][] | select(.card | IN($later[]) | not) | ($runsOf[.card] // [.]) as $rs | ($rs | map(.x.pick | objects)) as $ps
+    ([$all[0][] | select($laterk[.card | tostring] | not) | ($runsOf[.card] // [.]) as $rs | ($rs | map(.x.pick | objects)) as $ps
         | select(any($ps[]; .by == "auto"))
         | ($ps | map(select(.trial == true or .promoted == true)) | last | .choice) as $chc
         | {group: ($ps | last | .group), trial: any($ps[]; .trial == true), promoted: ($ps | last | .promoted == true), by: ($ps | last | .by),
@@ -1590,7 +1594,8 @@ snapshot() (
          done: ({tokens: .x.tokens, usd} + gap + {reading: (.steps | any(.step != "test")), step: (.x.log | last | if .step == "start" then .of else null end)}),
          # The step that runs now after a stall (stalled, in the live record) has no line yet: its stall is counted here.
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
-         beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind} + umbrella + byof + times],
+         beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind,
+         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped")} + umbrella + byof + times],
        queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
@@ -1634,7 +1639,7 @@ snapshot() (
          unpricedSteps: ($steps | leftout),
          unpriced: [$all[0][] | . as $k | .steps[] | select((.time | day) >= $since and .usd == null)
            | {card: $k.card, issue: $k.issue, step, time, why: (.unpriced // "the price table could not be run")}],
-         cards: ([$all[0][] | select(.card | IN($later[]) | not) | [.runSteps[] | select((.time | day) >= $since)] as $s | select($s | length > 0)
+         cards: ([$all[0][] | select($laterk[.card | tostring] | not) | [.runSteps[] | select((.time | day) >= $since)] as $s | select($s | length > 0)
              | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), runs: .metrics.runs,
                 today: ($s | map(select((.time | day) == $day)) | usd), week: ($s | usd), last: ($s | map(.time) | max),
                 todayEstimate: ($s | map(select((.time | day) == $day)) | estimated), weekEstimate: ($s | estimated)}]
@@ -1645,7 +1650,7 @@ snapshot() (
          # their runs, blocked, stopped and retried ones too; null when one step has no price), firstTry (landed ones
          # with no earlier run), reviews (the review rounds of the runs of the landed ones) and open (on the belt, or
          # blocked, and not retried: a card that `control stop` or `retry` moved out is not open).
-         picks: ([$all[0][] | select(.card | IN($later[]) | not) | (($runsOf[.card] // [.]) | map(.x.pick | objects) | last) as $p
+         picks: ([$all[0][] | select($laterk[.card | tostring] | not) | (($runsOf[.card] // [.]) | map(.x.pick | objects) | last) as $p
              | select($p != null) | .pick = $p] | group_by(.pick | [.group, .choice.model, .choice.effort])
            | map(.[0].pick as $p | map(select((.step | IN("landed", "closed")) and .x.blockedAt == null)) as $l
              | {group: $p.group, model: $p.choice.model, effort: $p.choice.effort, cards: length, landed: ($l | length), usd: ([.[].runSteps[]] | usd),
@@ -1675,7 +1680,7 @@ snapshot() (
          cards: ([$all[0][] | select((.x.endAt // .stepAt | day) >= $since)
            | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), at: (.x.endAt // .stepAt), sha, metrics}]
            | sort_by(.at) | reverse)}
-         | .rates = rates($all[0]; $later; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
+         | .rates = rates($all[0]; $laterk; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
          # The projection, at the rates of h24: every hour ahead counts as a running hour.
          | .rates.h24 as $r | ($q.order | if type == "array" then length else null end) as $qn
          | (if $r.cardsPerHour == null or $qn == null then null elif $qn == 0 then 0 elif $r.cardsPerHour == 0 then null else $qn / $r.cardsPerHour | r3 end) as $qh

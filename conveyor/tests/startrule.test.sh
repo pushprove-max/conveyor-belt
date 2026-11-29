@@ -260,7 +260,8 @@ t_startoutedit() {
 # text, and pick() does not hold it; the card's issue (cardissueof(), lib/card.sh, as cardopen() reads it for the
 # brief) has the text the owner said yes to. Once #5 closes, the pick keeps its kept text while the release keeps its
 # sum (the release limit reads a closed fix by it: relfixtexts(), lib/relfix.sh), and removes it once a hold takes the release
-# out. Bugs: an issue already being built held again; n9's change, made after the pick read the text (as while the
+# out and the card has ended (while it is open, its split check and brief need the kept text: slicesrelbody.test.sh).
+# Bugs: an issue already being built held again; n9's change, made after the pick read the text (as while the
 # same-file check runs), given to the builder with no new release; the text of the yes of a closed fix removed, so a
 # landed fix with an edit since was no fix; the kept text of a closed issue with no release left behind.
 t_startoutpicked() {
@@ -278,14 +279,16 @@ t_startoutpicked() {
   fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/5.md")" = 'body of 5' ] \
     || fail "pick (exit $RC) removed the kept text of the closed #5, released with its sum: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
+  jq -cn --arg t "$(date -u +%FT%TZ)" '{card: "c1-5", issue: 5, step: "closed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
   ctl hold 5 > /dev/null; fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5 after its hold: $(cat "$C"); $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }
 # #5 (opened outside by n5, released): its text becomes the last of <edits> (a JSON list of [login, text], oldest
-# first, the first as n5 opened it), with that edit history (the gh stub's edits), of [<total>] versions.
+# first, the first as n5 opened it; a third item true: that version deleted from the history, as GitHub then gives it
+# with no text), with that edit history (the gh stub's edits), of [<total>] versions.
 edits5() { # <edits> [<total>]
   jq -c --argjson e "$1" --argjson n "${2:-null}" 'map(if .number == 5 then .body = $e[-1][1] | .editTotal = $n
-    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1]}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1], deleted: (.value[2] == true)}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
 }
 # The card's issue (cardissueof(), as cardopen() gives it to visplan() and lintyes()) of #5, released and then edited
 # as <edits> (edits5()), is the released text 'body of 5' and then <the lines> it should count.
@@ -297,8 +300,12 @@ yes5() { # <edits> <the lines, as a JSON string> <what the edits are> [<total>] 
 # The owner's yes after the release of #5. Bugs: the kept body replaced the owner's approval lines, so the card stopped
 # again for the same yes at every retry (the two same lines, CRLF as GitHub's editor saves); an approval line the
 # outside author n5 wrote counted as the owner's yes, alone or under the Board's; the owner's yes on the Board (as m,
-# the account gh is signed in as) after n5 changed the text was lost, as the released text came back without it; a
-# history that cannot be read whole, or gh failing, counted a line.
+# the account gh is signed in as) after n5 changed the text was lost, as the released text came back without it; n5's
+# copy of a line counted as the owner's once the owner took out their own same line (the last version that added one
+# was the owner's), in either order of the two copies, and when the owner's edit made n5's copy the first; the owner's
+# line was lost once n5 took out n5's own copy of it, or changed the text on both sides of it; a copy n5 wrote in the
+# released text cancelled the owner's same line after the release; a history that cannot be
+# read whole, or gh failing, counted a line.
 t_startoutyes() {
   local o y='"\n\nVisible change approved: o, 2026-01-03 (Board user o)"'
   startsetup
@@ -309,9 +316,49 @@ t_startoutyes() {
   yes5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"]]' '""' "n5 added an approval line"
   yes5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: n5"],["m","body of 5\nVisible change approved: n5\n\nVisible change approved: o, 2026-01-03 (Board user o)"]]' \
     "$y" "n5 added an approval line, then the Board's yes"
+  local l='\nVisible change approved: yes'
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"],[\"o\",\"body of 5$l\"]]" '""' \
+    "n5 added an approval line, o the same line, then o took out one copy (n5's is the one left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l$l\"],[\"o\",\"body of 5$l$l\"]]" "\"\\n$l\"" \
+    "n5 added an approval line, o two of the same, then o took out one copy (one of o's is left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"body of 5$l$l\"],[\"o\",\"body of 5$l\"]]" '""' \
+    "o added an approval line, n5 the same line under it, then o took out one copy (either can be the one left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"Visible change approved: yes\nbody of 5$l\"],[\"n5\",\"body of 5$l\"]]" "\"\\n$l\"" \
+    "o added an approval line, n5 the same line above the text, then n5 took out that top copy (o's is left)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"Visible change approved: yes\nbody of 5\"],[\"n5\",\"Visible change approved: yes\nbody of 5$l\"],[\"o\",\"Visible change approved: yes\nnew body\"]]" '""' \
+    "o added an approval line above the text, n5 the same line below it, then o changed the text and took out the top copy (n5's is left, now first)"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\nend\"],[\"n5\",\"body of five$l\nthe end\"]]" "\"\\n$l\"" \
+    "o added an approval line between two parts of the text, then n5 changed both parts in one save (o's is left)"
   yes5 "$o" '""' "the owner's lines, in a history of 101 versions GitHub gives 2 of" 101
   yes5 "$o" '""' "the owner's lines, with gh api graphql failing" '' 'gh() { [ "$2" != graphql ] || return 1; command gh "$@"; };'
   grep -q 'could not be read (gh api graphql); none is counted' "$T/$CASE/run.out" || fail "gh failing was not said: $(cat "$T/$CASE/run.out")"
+  edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null
+  edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
+  [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
+    || fail "cardissueof c1-5 5 (exit $RC), released with n5's approval line and then o's same line, did not give o's line after the released text: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
+}
+# The owner's yes after the release of #5, with a version deleted from its history. Bug: n5's old edit deleted after
+# the pick (GitHub keeps it with no text) made the whole history unread, so the Board's later yes was lost and the
+# card stopped again for the same yes at every retry. A deleted version that may have added the line (n5 took the
+# owner's line out and wrote it again, and deleted that version; or a deleted version just before the Board's save,
+# which may have held n5's line) still counts no line, nor does a version with no text that is not deleted.
+t_startoutyesdeleted() {
+  local y='"\n\nVisible change approved: o, 2026-01-04 (Board user o)"' l='Visible change approved: o, 2026-01-04 (Board user o)'
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"n5\",\"new text\"],[\"m\",\"new text\\n\\n$l\"]]" "$y" "n5's deleted edit, then n5's change, then the Board's yes"
+  # Bug: n5's older deleted edit was still checked, though n5's version with no line came after it and only o and m
+  # saved after that.
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"n5\",\"new text\"],[\"o\",null,true],[\"m\",\"new text\\n\\n$l\"]]" "$y" "n5's deleted edit, n5's change, o's deleted edit, then the Board's yes"
+  # Only the last version to add the line is checked, so n5's line that the Board took out and wrote again keeps the
+  # yes (no deleted version here: this keeps the rule for deleted versions from checking every earlier add).
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5\\n\\n$l\"],[\"m\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"]]" "$y" "n5's line, the Board took it out, then the Board's yes"
+  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"n5\",null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, then n5's deleted edit, then n5's text with the line"
+  # Bug: only the versions up to the last add seen and the deleted ones were checked, so n5 writing the line again
+  # after o's deleted edit (which took it out) kept the yes o had taken back.
+  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"o\",null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, o's deleted edit, then n5's text with the line"
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"m\",\"body of 5\\n\\n$l\"]]" '""' "n5's deleted edit right before the line"
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null],[\"m\",\"body of 5\\n\\n$l\"]]" '""' "a version with no text that is not deleted"
 }
 # approved() (lib/issues.sh) at the loop's turn: #5's card stopped for the owner's yes, keeping the released text. A
 # line n5 adds to #5 does not give the card back; the Board's yes then does. Bug: approved() counted the open list's
@@ -349,11 +396,12 @@ t_startoutovl() {
 }
 # The loop's turn (turnpick(), lib/run.sh, as run() calls it): #4's card on the belt, the cap 4, so three free slots;
 # cardrun() is stubbed to say what it was given, as the card's run is not under test. The turn's start is <commands>;
-# <cards being built> (1 when not given) takes slots of the cap.
-ovlturn() { # <commands> [<cards being built>]
+# <cards being built> (1 when not given) takes slots of the cap; <urgent> (none when not given) is the issues a card on
+# the belt waits on, as a JSON array, which turnpick() picks first and again once the regular pick takes nothing.
+ovlturn() { # <commands> [<cards being built>] [<the issue a card on the belt waits on (urgent)>]
   fx_in "$1"'; cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
-    asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
-    waits= picked=; turnpick; echo "turnpick $?"; wait'
+    asking=1 urgent='"${3:-}"' red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
+    waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
 }
 # The same-file check's own Depends on line keeps the owner's yes (relkeep(), lib/pick.sh): #4's card is on the belt;
 # #6 and #8 (P0, opened by n6 and n8, released) come before #7 (P1); the dependency guard is off and #6 forced. The
@@ -414,4 +462,77 @@ t_startoutovlnew() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && grep -qx 'started 7' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 7 " ] \
     && [ "$(jq -c .held "$C")" = '[6]' ] && [ "$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")" = $'body of 6\nDepends on: #9, #4' ] \
     || fail "the turn with two free slots (exit $RC), n6 adding Depends on: #9 to #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovlnew, but after n6's edit the owner holds and releases #6 again while the check runs (`control hold 6`,
+# `control release 6`), so the yes is for the new text. Bugs: relkeep() moved the sum to the new text with the line the
+# check wrote, but the pick hashed the old text with that line and held #6 again after the owner's yes; or the turn
+# started unjudged #9, which the new text names, or #7, beside a text the check did not judge; or the urgent fallback
+# (a card on the belt waits on retried #8, which no lane takes) picks from the issues with #6's old text and holds it.
+t_startoutovlrel() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1),$(issue 9 2000-01-03T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 6 then .body = \"body of 6\nDepends on: #9\" | .editor = \"n6\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    "bash '$SRC/conveyor.sh' control hold 6 >/dev/null 2>&1 && bash '$SRC/conveyor.sh' control release 6 >/dev/null 2>&1 || echo 'the release failed' >> \"\$STUB/judged\"" \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn : 2 '[8]'
+  b6=$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")
+  # waits=1: a `run` with no card of its own would else end at this turn (runends()), before the next turn's check.
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && [ "$b6" = $'body of 6\nDepends on: #9, #4' ] && [ "$(picks)" = "4 5 " ] \
+    && grep -qx 'turnpick 1 waits=1' "$T/$CASE/run.out" \
+    && [ "$(jq -c '[.held, .released["6"].sum == $s6, .released["6"].changed]' --arg s6 "$(printf '%s' "$b6" | sha256sum | cut -d' ' -f1)" "$C")" = '[[],true,null]' ] \
+    || fail "the turn with two free slots (exit $RC), the owner releasing n6's edit of #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$b6', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovlrel, but the check answers NONE, and two turns run (the turn's stub cardrun() says what it starts).
+# The owner released #6 ("body of 6", at 2000-01-01); n6 sets its text to <text read> before the first turn reads it,
+# and to <text released> while that turn's check runs, and the owner holds and releases it again then (`control hold
+# 6`, `control release 6`, at <now>, empty for the real time). Each check's queued issues and texts are kept, one line a
+# check. Bugs: the check's NONE left #6's old text in the issues the pick reads, so the pick (or the urgent fallback: a
+# card on the belt waits on retried #8, which no lane takes) held #6 again after the owner's yes and started #7; or the
+# first turn started #6's released text unjudged; or set no waits, so a `run` with no card of its own ended there
+# (runends()); or the second turn judged #6's old text.
+ovlnone() { # <text read> <text released> <now> <what the two checks judged> [<the check's answer command>, echo NONE when not given]
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1)"
+  readopen; CONVEYOR_NOW=946684800 ctl release 6 >/dev/null
+  jq -c --arg b "$1" 'map(if .number == 6 then .body = $b | .editor = "n6" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  printf '%s' "$2" > "$STUB/text6"; printf '%s' "$3" > "$STUB/now6"
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -vE "^(# |$)" | tr "\n" "|" >> "$STUB/judged"; echo >> "$STUB/judged"' \
+    '[ -e "$STUB/released" ] || { touch "$STUB/released"' \
+    '  jq -c --rawfile b "$STUB/text6" '\''map(if .number == 6 then .body = $b | .editor = "n6" else . end)'\'' "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    "  ( [ ! -s \"\$STUB/now6\" ] || export CONVEYOR_NOW=\$(cat \"\$STUB/now6\"); bash '$SRC/conveyor.sh' control hold 6 >/dev/null 2>&1 && bash '$SRC/conveyor.sh' control release 6 >/dev/null 2>&1 ) || echo 'the release failed' >> \"\$STUB/judged\"; }" \
+    "${5:-echo NONE}" > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+    asking=1 urgent="[8]" red= building=2 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
+    for t in 1 2; do ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turnpick $t: $? waits=$waits"; done; wait'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = "$4" ] && [ "$(grep -c '^started' "$T/$CASE/run.out")" = 1 ] \
+    && grep -qx 'turnpick 1: 1 waits=1' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 6 " ] \
+    && [ "$(jq -c '[.held, .released["6"].sum == $s6, .released["6"].changed]' --arg s6 "$(printf '%s' "$2" | sha256sum | cut -d' ' -f1)" "$C")" = '[[],true,null]' ] \
+    || fail "two turns with two free slots (exit $RC), the check's answer '${5:-echo NONE}', #6 read as '$1' and the owner releasing '$2' (now '$3') while the first one ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# A new text released in the same second as the first release: only its sum is new.
+t_startoutovlnone() {
+  ovlnone 'body of 6' 'new text of 6' 946684800 $'#6 title 6|body of 6|#7 title 7|body of 7|\n#6 title 6|new text of 6|#7 title 7|body of 7|'
+}
+# As t_startoutovlnone, but each check fails as at its timeout (exit 124, OVERLAP_TIMEOUT) after the owner's release.
+# Bug: overlap() returned before ovlrel(), so the pick held #6 again for its old text and started #7.
+t_startoutovltimeout() {
+  ovlnone 'body of 6' 'new text of 6' 946684800 $'#6 title 6|body of 6|#7 title 7|body of 7|\n#6 title 6|new text of 6|#7 title 7|body of 7|' 'exit 124'
+}
+# The text of the first release released again after n6's edit, which the first turn reads (and holds, so #7 alone is
+# queued): only the release's time is new.
+t_startoutovlback() {
+  ovlnone 'edited text of 6' 'body of 6' '' $'#7 title 7|body of 7|\n#6 title 6|body of 6|#7 title 7|body of 7|'
+}
+# n6's edit itself released while the first check (of #7 alone) ran: the text the pick reads is the released one
+# already. Bug: the pick started #6 in the first turn, a text no check judged.
+t_startoutovlsame() {
+  ovlnone 'edited text of 6' 'edited text of 6' '' $'#7 title 7|body of 7|\n#6 title 6|edited text of 6|#7 title 7|body of 7|'
 }

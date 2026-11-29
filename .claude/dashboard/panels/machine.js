@@ -28,7 +28,7 @@
 
   function project(p, ctx) {
     const h = ctx.h, li = h('li', 'project');
-    li.dataset.project = p.repo; li.dataset.state = String(p.state);
+    li.dataset.project = p.repo; li.dataset.state = String(p.state); li.dataset.key = `project:${p.repo}`;
     const head = h('div', 'project-head'), name = h('h3', 'project-name');
     name.append(ctx.tag(p.repo));
     const slots = h('span', 'project-slots', `${num(p.used) ? p.used : '—'}${num(p.cap) ? ` of ${p.cap}` : ''} cards at once`);
@@ -58,7 +58,7 @@
 
   function foreman(f, ctx) {
     const h = ctx.h, li = h('li', 'foreman row'), names = (Array.isArray(f.projects) ? f.projects : []).map(String);
-    li.dataset.projects = names.join(' '); li.dataset.held = String(f.held === true);
+    li.dataset.projects = names.join(' '); li.dataset.held = String(f.held === true); li.dataset.key = `foreman:${names.join(' ')}`;
     const head = h('div', 'row-main');
     head.append(h('span', 'title', f.group ? `Foreman of the group ${names.join(', ')}` : `Foreman of ${names[0]}`));
     names.forEach((r) => head.append(ctx.tag(r)));
@@ -76,7 +76,14 @@
     li.append(head, meta);
     if (waiting.length) {
       const ul = h('ul', 'foreman-waiting');
-      waiting.forEach((t) => ul.append(h('li', null, t)));
+      // A line is keyed by its text (a second one the same by its count): the row is drawn in place (ctx.patch).
+      const seen = new Map();
+      waiting.forEach((t) => {
+        const li = h('li', null, t), n = seen.get(t) || 0;
+        seen.set(t, n + 1);
+        li.dataset.key = n ? `wait:${t}#${n}` : `wait:${t}`;
+        ul.append(li);
+      });
       li.append(ul);
     }
     return li;
@@ -99,7 +106,9 @@
       if (mine.length) fhead.dataset.shown = '';
       out.push(mine.length ? ul : h('p', 'foot',`Nobody set up a project on ${ctx.machine}, so there is no Foreman to show.`));
     }
-    el.replaceChildren(...out);
+    // Drawn in place (#1940): each project's section and each Foreman's row (by its projects) stays the node it is,
+    // with its new text; a button drawn otherwise comes anew, with the focus it had.
+    ctx.patch(el, out);
     if (held) { const again = el.querySelector(`.project[data-project="${String(held[0]).replace(/["\\]/g, '\\$&')}"] [data-act="${held[1]}"]`); if (again) again.focus({ preventScroll: true }); }
   }
 

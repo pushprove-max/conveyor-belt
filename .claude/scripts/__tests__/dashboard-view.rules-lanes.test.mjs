@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules tab's lanes, under Cards at once (parts/rules-lanes.js): the control record's lanes and laneLend, sent as
-// `control lanes <json>` and `control lanes lend on|off`, and the queue now through them. Shared setup:
+// `control lanes edit <json>` and `control lanes lend on|off`, and the queue now through them. Shared setup:
 // dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
 
 // The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
 // #21 pinned, a review follow-up #20, #22, and a ready Tests page card; more(part), when given, changes it further.
@@ -29,8 +29,8 @@ function shownWith(cap, lanes, lend, more) {
 const row = (w) => ruled(w).querySelector('[data-rule="lanes"]');
 const lane = (w, n) => act(row(w), `lane-${n}`);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
-// A change sends every lane of the cards at once, Card 1 first.
-const lanesSent = (lanes) => [{ action: 'lanes', args: [JSON.stringify(lanes)], repo: 'sample' }];
+// A change sends a lane for each card at once, Card 1 first: the lanes it changes, null for each other (`lanes edit`).
+const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
 // Each lane's kinds as shown, in order, with their numbers: ["1 Test fixes", ...] a lane.
 const shown = (w) => Array.from(row(w).querySelectorAll('.lanes-lane'), (l) => Array.from(l.querySelectorAll('.lanes-body .lanes-tok'),
   (t) => `${t.querySelector('.lanes-rank').textContent} ${t.children[1].textContent}`));
@@ -62,9 +62,9 @@ test('Rules lanes: the lanes in order with their numbers, and a kind picked then
   act(row(w), 'lanes-kind-release').click();
   assert.equal(act(row(w), 'lanes-kind-release').getAttribute('aria-pressed'), 'true', 'the kind picked is pressed');
   assert.equal(lane(w, 2).getAttribute('role'), 'button', 'a lane takes the kind picked');
-  assert.deepEqual(await sent(w, () => lane(w, 2).click()), lanesSent([[], ['test', 'red', 'release'], []]), 'the kind goes last on the lane');
+  assert.deepEqual(await sent(w, () => lane(w, 2).click()), lanesSent([null, ['test', 'red', 'release'], null]), 'the kind goes last on the lane');
   act(row(w), 'lanes-kind-issue').click();
-  assert.deepEqual(await sent(w, () => key(w, lane(w, 3), 'Enter')), lanesSent([[], ['test', 'red'], ['issue']]), 'Enter on a lane gives it the kind');
+  assert.deepEqual(await sent(w, () => key(w, lane(w, 3), 'Enter')), lanesSent([null, null, ['issue']]), 'Enter on a lane gives it the kind');
   act(row(w), 'lanes-kind-issue').click();
   key(w, row(w), 'Escape');
   assert.equal(act(row(w), 'lanes-kind-issue').getAttribute('aria-pressed'), 'false', 'Escape drops the kind picked');
@@ -72,18 +72,18 @@ test('Rules lanes: the lanes in order with their numbers, and a kind picked then
 });
 
 // Bugs this guards: the order of a lane's kinds could not be changed, × took off another kind, and a drag from the
-// tray or from a lane put the kind in the wrong place.
+// tray or from a lane put the kind in the wrong place; and each of them erased Card 4, saved past the 3 cards at once.
 test('Rules lanes: up, down, × and drops change a lane\'s kinds and their order', async () => {
-  const w = shownWith(3, [[], ['test', 'red'], []]);
+  const w = shownWith(3, [[], ['test', 'red'], [], ['issue']]);
   const tok = (k) => row(w).querySelector(`.lanes-lane:nth-child(2) .lanes-tok[data-kind="${k}"]`);
   assert.equal(act(row(w), 'lane-2-test-up').disabled, true, 'the first kind has no up');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-down').click()), lanesSent([[], ['red', 'test'], []]), 'down moves the kind after the next');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-red-up').click()), lanesSent([[], ['red', 'test'], []]), 'up moves the kind before the one above');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-off').click()), lanesSent([[], ['red'], []]), '× takes only that kind off');
-  assert.deepEqual(await sent(w, () => drop(w, lane(w, 2), 'heal')), lanesSent([[], ['test', 'red', 'heal'], []]), 'a kind dropped on a lane from the tray goes last');
-  assert.deepEqual(await sent(w, () => drop(w, tok('red'), 'release')), lanesSent([[], ['test', 'release', 'red'], []]), 'a kind dropped on a token goes before it');
-  assert.deepEqual(await sent(w, () => drop(w, tok('test'), '1:red')), lanesSent([[], ['red', 'test'], []]), 'a token dragged above another in its lane goes before it');
-  assert.deepEqual(await sent(w, () => drop(w, lane(w, 3), '1:test')), lanesSent([[], ['red'], ['test']]), 'a token dragged to another lane leaves its own');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-down').click()), lanesSent([null, ['red', 'test'], null]), 'down moves the kind after the next');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-red-up').click()), lanesSent([null, ['red', 'test'], null]), 'up moves the kind before the one above');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-2-test-off').click()), lanesSent([null, ['red'], null]), '× takes only that kind off');
+  assert.deepEqual(await sent(w, () => drop(w, lane(w, 2), 'heal')), lanesSent([null, ['test', 'red', 'heal'], null]), 'a kind dropped on a lane from the tray goes last');
+  assert.deepEqual(await sent(w, () => drop(w, tok('red'), 'release')), lanesSent([null, ['test', 'release', 'red'], null]), 'a kind dropped on a token goes before it');
+  assert.deepEqual(await sent(w, () => drop(w, tok('test'), '1:red')), lanesSent([null, ['red', 'test'], null]), 'a token dragged above another in its lane goes before it');
+  assert.deepEqual(await sent(w, () => drop(w, lane(w, 3), '1:test')), lanesSent([null, ['red'], ['test']]), 'a token dragged to another lane leaves its own, and both are sent');
   // jsdom gives a key on a button no click, so the button's own action sends nothing here: only the lane's could.
   act(row(w), 'lanes-kind-release').click();
   assert.deepEqual(await sent(w, () => key(w, act(row(w), 'lane-2-test-down'), 'Enter')), [], 'Enter on a token\'s down button, Release fixes picked, gives the lane no Release fixes');
@@ -95,7 +95,38 @@ test('Rules lanes: Undo of a lower cap puts back the lanes it dropped', async ()
   const w = shownWith(3, [[], [], ['test', 'red']]);
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: [JSON.stringify([[], [], ['test', 'red']])], repo: 'sample' }], 'Undo sends the cap, then the lanes as they were');
+    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: [JSON.stringify([[], [], ['test', 'red']]), 'from', JSON.stringify([[], [], ['test', 'red']])], repo: 'sample' }],
+    'Undo sends the cap, then the lanes as they were, from the lanes the host answered with');
+});
+
+// Bug this guards: at cap 2 with more lanes saved (`control lanes`), an edit sent only the two lanes drawn, and
+// `control lanes` replaced the saved list, so the others were lost with their kinds; Undo put back only the two. The
+// edit and its Undo each send only the lanes they change, so the host keeps the rest (t_lanesedit).
+test('Rules lanes: an edit and its Undo send only the lanes they change', async () => {
+  const w = shownWith(2, [['issue'], [], ['test'], [], ['red']]);
+  assert.deepEqual(await sent(w, () => act(row(w), 'lane-1-issue-off').click()), lanesSent([[], null]), 'Taking GitHub issues off Card 1 at cap 2 sends Card 1 open and keeps the rest');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), lanesSent([['issue'], null]),
+    'Undo of it sends Card 1 as it was and keeps the rest');
+});
+
+// Bug this guards: a starting shape sent only the lanes that differ from the snapshot, null for the rest. Drawn at cap 2
+// with `[["issue"],[]]`, All open sent `[[],null]`; a `control lanes '[["issue"],["test"]]'` saved before the Board's
+// refresh kept Card 2 for Test fixes, and the shape showed as done. A shape sends every lane drawn; its Undo sends only
+// the lanes it changed, and the host keeps each lane past those drawn (t_lanesedit).
+test('Rules lanes: a starting shape sends every lane drawn, and its Undo only the lanes it changed', async () => {
+  const w = shownWith(2, [['issue'], []]);
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], []]), 'All open at cap 2 sends both lanes open, Card 2 too');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), lanesSent([['issue'], null]),
+    'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it');
+});
+
+// Bug this guards: an edit that sent two whole lists went over the Board's control body limit (MAX_CONTROL_BODY,
+// dashboard_server_base.py: 8192 bytes) at 100 lanes of every kind, and the server answered 413.
+test('Rules lanes: at 100 lanes of every kind, a move on Card 1 sends Card 1 alone, within the body limit', async () => {
+  const all = ['issue', 'followup', 'test', 'red', 'release', 'hand', 'heal'], w = shownWith(100, Array.from({ length: 100 }, () => all.slice()));
+  const posts = await sent(w, () => act(row(w), 'lane-1-issue-down').click());
+  assert.deepEqual(posts, lanesSent([['followup', 'issue', ...all.slice(2)], ...Array(99).fill(null)]), 'the move sends Card 1 and null for the 99 others');
+  assert.ok(Buffer.byteLength(JSON.stringify(posts[0])) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(posts[0]))}`);
 });
 
 // Bug this guards: the three starting shapes sent other lanes than the mockup's, and the lend choice sent nothing.
@@ -117,7 +148,69 @@ test('Rules lanes: at 9 cards at once, 9 lanes, Card 9 with its kinds, and a cha
   assert.match(lane(w, 9).textContent, /^Card 9/, 'the 9th lane is Card 9');
   assert.deepEqual(shown(w)[8], ['1 Test fixes'], 'Card 9 shows its kind');
   act(row(w), 'lanes-kind-issue').click();
-  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], ...nine.slice(1)]), 'the change keeps Card 9');
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], ...Array(8).fill(null)]), 'the change keeps Card 9');
+});
+
+// Bug this guards: at 2 cards at once with lanes saved past them (`control lanes` keeps them, and raising Cards at once
+// brings them back), a change sent only the 2 lanes shown, and its Undo the same 2: Card 3's Test fixes were erased.
+// The lanes past those shown are sent as the record holds them, with only known kinds, each once, and no open lanes
+// after the last with kinds.
+test('Rules lanes: at 2 cards at once, a change and its Undo keep the lanes saved past them', async () => {
+  const w = shownWith(2, [[], [], ['test', 'nope', 'test'], ['red'], []]);
+  assert.equal(row(w).querySelectorAll('.lanes-lane').length, 2, 'a lane for each card at once');
+  act(row(w), 'lanes-kind-issue').click();
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test'], ['red']]), 'GitHub issues on Card 1 keeps Card 3 and Card 4');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
+    [{ action: 'lanes', args: [JSON.stringify([[], [], ['test'], ['red']]), 'from', JSON.stringify([[], [], ['test', 'nope', 'test'], ['red'], []])], repo: 'sample' }],
+    'Undo puts back the lanes as they were, Card 3 and Card 4 with them, from the lanes the host answered with');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], [], ['test'], ['red']]), 'All open opens the 2 lanes shown alone');
+});
+
+// Bug this guards: both Undos of a Lanes change sent the lanes kept when the change was made, so after `control lanes`
+// changed them (Card 3 to Main-red fixes) and the Board read that, Undo put Card 3's Test fixes back over them.
+test('Rules lanes: Undo of a Lanes change sends nothing once the lanes changed after it', async () => {
+  const w = shownWith(2, [[], [], ['test']]);
+  const left = data(2, [['issue'], [], ['test']]).panels.rules.data.control;
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(left)) };
+  act(row(w), 'lanes-kind-issue').click();
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test']]), 'GitHub issues on Card 1 at cap 2');
+  const last = () => rulesP(w).querySelector('.rules-last [data-act="undo"]');
+  assert.ok(last(), 'Last change here has its Undo while the lanes are those the change left');
+  next(w, data(2, [['issue'], [], ['red']]));
+  await settle();
+  const note = rulesP(w).querySelector('.rules-note');
+  assert.deepEqual(await sent(w, () => act(note, 'undo').click()), [], 'the note\'s Undo after `control lanes [["issue"],[],["red"]]` sends nothing');
+  assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not undone: the lanes changed since that change/, 'and says why');
+  assert.equal(last(), null, 'Last change here shows no Undo over the lanes changed since');
+  assert.deepEqual(shown(w), [['1 GitHub issues'], []], 'the lanes shown are the record\'s');
+});
+
+// Bug this guards: the Board had not read the `control lanes` saved after the change yet, so its own check passed and
+// Undo sent `[[],[],["test"]]` whole. It now sends them `from` the lanes the change left, which the host checks under
+// its lock (t_lanesfrom), and shows the host's refusal.
+test('Rules lanes: Undo of a Lanes change before the Board reads a later change sends the lanes it left', async () => {
+  const w = shownWith(2, [[], [], ['test']]);
+  const left = data(2, [['issue'], [], ['test']]).panels.rules.data.control;
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(left)) };
+  act(row(w), 'lanes-kind-issue').click();
+  await sent(w, () => lane(w, 1).click());
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control lanes from: the lanes are [["issue"],[],["red"]] now, not [["issue"],[],["test"]]: they changed since; nothing changed') };
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
+    [{ action: 'lanes', args: ['[[],[],["test"]]', 'from', '[["issue"],[],["test"]]'], repo: 'sample' }], 'the note\'s Undo names the lanes the change left');
+  assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not done: .*they changed since/, 'and shows the host\'s refusal');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-last'), 'undo').click()),
+    [{ action: 'lanes', args: ['[[],[],["test"]]', 'from', '[["issue"],[],["test"]]'], repo: 'sample' }], 'so does the Undo in Last change here');
+});
+
+// Bug this guards: with no record in the host's answer, the lanes the change left are not known, so an Undo could
+// overwrite lanes changed since; it is not offered as one that stands.
+test('Rules lanes: Undo of a Lanes change answered with no record sends nothing', async () => {
+  const w = shownWith(2, [[], [], ['test']]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('saved') };
+  act(row(w), 'lanes-kind-issue').click();
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test']]), 'GitHub issues on Card 1 at cap 2');
+  assert.equal(rulesP(w).querySelector('.rules-last [data-act="undo"]'), null, 'Last change here shows no Undo');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [], 'the note\'s Undo sends nothing');
 });
 
 // Bugs this guards: the preview said a card starts on a lane that does not run its kind, or kept the queue's order

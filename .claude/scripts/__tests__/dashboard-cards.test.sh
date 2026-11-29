@@ -262,6 +262,10 @@ q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.d
 # taken as read by a snapshot made before it.
 q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null] and .panels.rules.data.readAt == "2026-11-05T00:00:02Z"' \
   "the kept snapshot's time reaches Health and dates the Rules part's read; a snapshot that does not say has none"
+# The Board part is dated the same way: dated by data.js, a pin was dropped by a live update that still carried the
+# record read before it (Held and queued issues showed the old order, and the next move sent it).
+q '.panels.board.data.readAt == "2026-11-05T00:00:02Z" and ([.panels.board.data.others[] | .readAt] == [null])' \
+  "the kept snapshot's time dates the Board part's read, and each other record's; a snapshot that does not say has none"
 # Issue 346: the machine room is removed; a snapshot of an older engine that still names the pressure (the first
 # record's) does not bring it into the health part.
 q '[.panels.health.data.records[] | has("pressure")] == [false, false]' "the machine's pressure no longer reaches the health part"

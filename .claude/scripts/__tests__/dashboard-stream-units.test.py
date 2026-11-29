@@ -3,10 +3,12 @@
 draws. Bug (issue 1287): /units read stream.json whole, so the Tests page's history (tests, testActions) in each
 snapshot grew the file past the 4 MiB cap /units reads under, and the pane showed no board."""
 import importlib.util
+import io
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'dashboard_stream.py')
 spec = importlib.util.spec_from_file_location('dashboard_stream', SCRIPT)
@@ -124,6 +126,231 @@ class ReadAt(unittest.TestCase):
     def test_a_snapshot_with_no_usable_snapshotAt_is_dated_by_arrival_less_took(self):
         for snap in ({}, {'snapshotAt': 'x'}, {'snapshotAt': ds.iso(self.T + 60)}):
             self.assertAlmostEqual(self.take(snap, 0.15, self.T + 0.25), self.T + 0.10, msg=f'snap {snap!r} was not dated by took')
+
+
+class Pipe(io.BytesIO):
+    """A stream's stdin that keeps what was written to it once it is closed."""
+    def close(self):
+        self.sent = self.getvalue()
+        super().close()
+
+    def getvalue(self):
+        return self.sent if self.closed else super().getvalue()
+
+
+class Broken(io.BytesIO):
+    """A stream's stdin whose far end has gone."""
+    def write(self, b):
+        raise BrokenPipeError('the stream ended')
+
+
+class HostClock(unittest.TestCase):
+    """Bug: the feed dated a snapshot by the host's snapshotAt as it was, while a control's X-Answered-At is the Board's
+    clock. With the build machine 2 s ahead, a snapshot of the old order begun before a pin was dated at or after the
+    pin's answer, and the Board and Rules parts dropped the pin. Now each ssh stream starts with the host's clock
+    (CLOCK), and snapshotAt is moved by the most the host can be ahead (clock_ahead()), whatever the line's delay.
+    Bug: that most was counted from the ssh start, so a slow start dated fresh snapshots before a pin. It is now counted
+    from the feed's answer to the stream's hello line."""
+    T = 1700000000  # a whole second: the pin's change, by the Board's clock
+    ASKED = T - 100  # the feed answered the stream's hello then, by the Board's clock; the host read its clock 0.3 s later
+
+    def answer(self, feed, at, stdin):
+        """Feed.answer() to the stream's hello or last clock line at `at` (the Board's clock), on `stdin`."""
+        real = ds.time.time
+        ds.time.time = lambda: at
+        try:
+            feed.answer(feed.recs[0], stdin)
+        finally:
+            ds.time.time = real
+        return stdin
+
+    def clock(self, feed, at, arrives):
+        """Feed.take() of the host's clock line {at}, come at `arrives` (the Board's clock)."""
+        real = ds.time.time
+        ds.time.time = lambda: arrives
+        try:
+            feed.take(feed.recs[0], {'type': 'clock', 'at': at})
+        finally:
+            ds.time.time = real
+
+    def bare(self):
+        """A feed of one ssh stream that has answered nothing yet."""
+        out = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(out, True))
+        return ds.Feed(out, '/nonexistent/dashboard.sh', out, 'h', '/h', [('r', '/m')], 'user@h')
+
+    def feed(self, skew, clock_lines, asked=ASKED, read_after=0.3):
+        """A feed of one ssh stream whose hello was answered at `asked`, given the host's clock line(s) for a host `skew`
+        seconds ahead, read `read_after` s after the answer."""
+        feed = self.bare()
+        self.answer(feed, asked, io.BytesIO())
+        for ev in clock_lines(int(asked + read_after + skew)):
+            feed.take(feed.recs[0], ev)
+        return feed
+
+    def read(self, feed, snapshot_at, took, arrives):
+        real = ds.time.time
+        ds.time.time = lambda: arrives
+        try:
+            feed.take(feed.recs[0], {'type': 'snapshot', 'snap': {'snapshotAt': ds.iso(snapshot_at)}, 'took': took})
+        finally:
+            ds.time.time = real
+        return feed.recs[0]['readAt']
+
+    def test_proof_an_old_snapshot_from_a_host_2s_ahead_is_dated_before_the_pin(self):
+        # The finding's proof: the snapshot of the old order began at T - 0.5 here, T + 1.5 on the host (snapshotAt
+        # T + 1); the pin's answer is T + 1 (this clock rounded up). It comes late, 3.05 s after, with took 1.
+        feed = self.feed(2, lambda at: [{'type': 'clock', 'at': at}])
+        answered = self.T + 1
+        for arrives in (self.T + 1.05, self.T + 4.05, self.T + 60):
+            read = self.read(feed, self.T + 1, 1, arrives)
+            self.assertLess(read, answered, f'host 2 s ahead, snapshotAt T + 1, took 1, came at T + {arrives - self.T}: readAt T + {read - self.T}, answer T + 1')
+
+    def test_a_fresh_snapshot_from_a_host_30s_ahead_is_dated_after_the_pin(self):
+        # Bug the move must not bring: a snapshot begun 8.5 s after the pin (snapshotAt T + 38) dated before its answer
+        # (T + 1) would keep the pinned order over a newer one that snapshot shows.
+        feed = self.feed(30, lambda at: [{'type': 'clock', 'at': at}])
+        read = self.read(feed, self.T + 38, 1, self.T + 9.6)
+        self.assertGreaterEqual(read, self.T + 1, f'host 30 s ahead, snapshotAt T + 38: readAt T + {read - self.T}, before the answer at T + 1')
+        self.assertGreater(read, self.T + 8.5 - 2.5, 'the snapshot was dated more than 2.5 s before it began')
+
+    def test_a_host_behind_is_moved_forward(self):
+        # A host 30 s behind dated a snapshot begun after the pin 30 s before it: the pin stayed for the whole hold.
+        feed = self.feed(-30, lambda at: [{'type': 'clock', 'at': at}])
+        read = self.read(feed, self.T - 22, 1, self.T + 9.6)
+        self.assertGreaterEqual(read, self.T + 1, f'host 30 s behind, snapshotAt T - 22: readAt T + {read - self.T}')
+
+    def test_a_second_clock_line_for_one_answer_counts_nothing(self):
+        # Bug this guards: a second line for the same answer, a day ahead, taken as a clock read after that answer.
+        feed = self.feed(2, lambda at: [{'type': 'clock', 'at': at}, {'type': 'clock', 'at': at + 86400}])
+        self.assertEqual(feed.recs[0]['ahead'], int(self.ASKED + 2.3) + 1 - self.ASKED)
+
+    def test_a_clock_line_that_is_not_whole_seconds_moves_nothing(self):
+        for bad in ({'type': 'clock'}, {'type': 'clock', 'at': 'x'}, {'type': 'clock', 'at': 1.5e9}, {'type': 'clock', 'at': True},
+                    {'type': 'clock', 'at': -5}, {'type': 'clock', 'at': 10 ** 12}, {'type': 'clock', 'at': None}):
+            feed = self.feed(2, lambda at, bad=bad: [bad])
+            self.assertIsNone(feed.recs[0]['ahead'], f'clock line {bad!r} was taken')
+            self.assertEqual(self.read(feed, self.T + 1, 1, self.T + 4), self.T + 1, f'clock line {bad!r} moved the snapshot')
+
+    def test_with_no_ssh_start_nothing_is_moved(self):
+        # One machine: no ssh, no hello answered, one clock.
+        self.assertIsNone(ds.clock_ahead({'type': 'clock', 'at': self.T}, None))
+
+    def test_proof_a_slow_ssh_start_does_not_date_a_fresh_snapshot_before_the_pin(self):
+        # The finding's proof, clocks in sync: ssh started at T - 11 (11:59:50) and took 3.1 s, so the hello came and was
+        # answered at T - 7.9; the host read its clock at T - 7.8 (11:59:53.200). The pin's answer is T (12:00:01). A
+        # snapshot begun at T + 2.5 (snapshotAt T + 2) holds the other tab's move. Bug: the bound counted from the ssh
+        # start, `ahead` was 4 and that snapshot was dated T - 2, before the pin, so the pin hid the newer order.
+        feed = self.feed(0, lambda at: [{'type': 'clock', 'at': at}], asked=self.T - 7.9, read_after=0.1)
+        self.assertAlmostEqual(feed.recs[0]['ahead'], 0.9, places=3, msg='a host in sync, read 0.1 s after the answer')
+        read = self.read(feed, self.T + 2, 1, self.T + 3.6)
+        self.assertGreaterEqual(read, self.T, f'ssh start 3.1 s, snapshot begun T + 2.5: readAt T + {read - self.T}, before the answer at T')
+
+    def test_proof_a_slow_answer_does_not_date_a_fresh_snapshot_before_the_pin(self):
+        # The finding's proof, clocks in sync: the Board answered the hello at T - 9.1 (11:59:51.900) and the host read
+        # its clock at T - 7.8 (11:59:53.200), its line here at T - 7.75. The pin's answer is T (12:00:01); a snapshot
+        # begun at T + 2.5 (snapshotAt T + 2) holds the other tab's move. Bug: that one reading gave `ahead` 2.1 and the
+        # snapshot was dated T - 0.1, before the pin. Now a round trip over CLOCK_TRIP asks again; the next reading
+        # (answered T - 7.75, read T - 7.65, here T - 7.6) gives `ahead` 0.75, and stdin ends.
+        stdin = Pipe()
+        feed = self.bare()
+        self.answer(feed, self.T - 9.1, stdin)
+        self.clock(feed, int(self.T - 7.8), self.T - 7.75)
+        self.answer(feed, self.T - 7.75, stdin)
+        self.assertEqual((stdin.getvalue(), stdin.closed), (b'\n\n', False), 'a reading 1.35 s after its answer was not asked again')
+        self.clock(feed, int(self.T - 7.65), self.T - 7.6)
+        self.answer(feed, self.T - 7.6, stdin)
+        self.assertEqual((stdin.getvalue(), stdin.closed), (b'\n\n', True), 'a reading 0.15 s after its answer did not end the clock')
+        self.assertAlmostEqual(feed.recs[0]['ahead'], 0.75, places=3, msg='the least bound of the two readings')
+        read = self.read(feed, self.T + 2, 1, self.T + 3.6)
+        self.assertGreaterEqual(read, self.T, f'answer 1.3 s late, snapshot begun T + 2.5: readAt T + {read - self.T}, before the answer at T')
+
+    def test_every_slow_reading_is_asked_at_most_clock_tries_times_and_the_least_bound_stands(self):
+        # Bug this guards: a host whose every reading comes back late kept the stream from starting (stdin never ended),
+        # or a later, looser bound took the place of a tighter one, dating fresh snapshots earlier.
+        stdin = Pipe()
+        feed = self.bare()
+        self.answer(feed, self.ASKED, stdin)
+        bounds = []
+        for i, late in enumerate((3.0, 1.2, 2.0, 4.0, 1.5)):  # s from each answer to the host's read; here 0.05 s later
+            asked = feed.recs[0]['asked']
+            self.clock(feed, int(asked + late), asked + late + 0.05)
+            bounds.append(int(asked + late) + 1 - asked)
+            self.answer(feed, asked + late + 0.05, stdin)
+            self.assertEqual(stdin.closed, i == ds.CLOCK_TRIES - 1, f'reading {i + 1} of {ds.CLOCK_TRIES}, {late} s late: stdin closed {stdin.closed}')
+        self.assertEqual(stdin.getvalue(), b'\n' * ds.CLOCK_TRIES, 'the feed did not answer exactly CLOCK_TRIES times')
+        self.assertAlmostEqual(feed.recs[0]['ahead'], min(bounds), places=6, msg=f'readings {bounds}: not the least')
+
+    def test_only_one_answer_waits_and_a_failed_answer_moves_nothing(self):
+        # Bug this guards: a second hello, or an answer that never reached the host, moving the time the clock is read
+        # after, so the bound would no longer hold.
+        stdin = Pipe()
+        feed = self.bare()
+        self.answer(feed, self.ASKED + 50, stdin)
+        self.assertEqual((stdin.getvalue(), feed.recs[0]['asked']), (b'\n', self.ASKED + 50), 'the hello was not answered')
+        self.answer(feed, self.ASKED + 60, stdin)
+        self.assertEqual((stdin.getvalue(), feed.recs[0]['asked']), (b'\n', self.ASKED + 50),
+                         'a second hello before the clock line moved the time the clock is read after')
+        for stdin, why in ((None, 'a hello with no stdin (one machine)'), (Broken(), 'an answer that could not be written')):
+            feed = self.bare()
+            self.answer(feed, self.ASKED, stdin)
+            if stdin is not None:
+                self.assertTrue(stdin.closed, f'after {why}, stdin was not ended')
+            self.assertIsNone(feed.recs[0]['asked'], f'{why} was taken as answered')
+            feed.take(feed.recs[0], {'type': 'clock', 'at': int(self.ASKED)})
+            self.assertIsNone(feed.recs[0]['ahead'], f'after {why}, a clock line moved the snapshots')
+
+    def test_follow_answers_the_hello_on_the_ssh_stdin_before_the_host_reads_its_clock(self):
+        # Runs one real stream of Feed.follow() through an ssh stub that runs the host's command in a real shell with
+        # the stream's own stdin: only the real pipes show that follow() opens ssh's stdin for the answer and read()
+        # sends it. Bug: with stdin from /dev/null the host read no answer, `asked` stayed unset and nothing was moved.
+        class Stop(Exception):
+            pass
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'date'), 'w') as f:
+                f.write('#!/bin/sh\n[ "$1" = +%s ] && echo 1700000123\n')
+            # stub: ssh runs its last argument, the host's command, here, with the stdin follow() gave it
+            with open(os.path.join(d, 'ssh'), 'w') as f:
+                f.write('#!/usr/bin/env bash\nexec bash -c "${@: -1}"\n')
+            for name in ('date', 'ssh'):
+                os.chmod(os.path.join(d, name), 0o755)
+            feed = self.feed(0, lambda at: [])
+            # Stop: the stream ended (no engine at /h) and follow() waits to open it again.
+            with mock.patch.dict(os.environ, PATH=d + os.pathsep + os.environ['PATH']), \
+                    mock.patch.object(ds, 'DEAD', 10), mock.patch.object(ds.time, 'sleep', side_effect=Stop), \
+                    self.assertRaises(Stop):
+                feed.follow(feed.recs[0])
+        rec = feed.recs[0]
+        self.assertIsNotNone(rec['asked'], f'follow() with ssh target {feed.target!r} did not answer the hello on its stdin')
+        self.assertEqual(rec['ahead'], 1700000123 + 1 - rec['asked'], 'the clock line was not taken after the answer')
+
+    def test_read_answers_again_after_a_slow_clock_line(self):
+        # Bug this guards: read() answered the hello only, not a clock line, so after a slow reading the host waited on
+        # stdin for a second answer until the feed ended the stream as quiet. The lines come through a real pipe into
+        # read(); the Board's clock moves 2 s at each reading of it, so each round trip is over CLOCK_TRIP.
+        r, w = os.pipe()
+        stdin, now = Pipe(), iter(range(self.T, self.T + 1000, 2))
+        p = mock.Mock(stdout=os.fdopen(r, 'rb'), stdin=stdin)
+        self.addCleanup(p.stdout.close)
+        with os.fdopen(w, 'wb') as f:
+            f.write(b'{"type":"hello"}\n{"type":"clock","at":%d}\n' % self.T)
+        feed = self.bare()
+        with mock.patch.object(ds.time, 'time', lambda: next(now)):
+            feed.read(feed.recs[0], p)
+        sent = stdin.getvalue()
+        self.assertEqual((sent, feed.recs[0]['asks']), (b'\n\n', 2), f'lines hello, clock at T: read() sent {sent!r} to stdin')
+
+    def test_the_clock_line_is_one_json_line_of_the_host_s_date(self):
+        # The text the host runs: its `date +%s`, as the one line take() reads, once for each answer (two here), and
+        # the watch once stdin ends.
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'date'), 'w') as f:
+                f.write('#!/bin/sh\n[ "$1" = +%s ] && echo 1700000123\n')
+            os.chmod(os.path.join(d, 'date'), 0o755)
+            run = __import__('subprocess').run(['bash', '-c', ds.CLOCK + 'echo next'], capture_output=True, text=True, input='\n\n',
+                                               env=dict(os.environ, PATH=d + os.pathsep + os.environ['PATH']))
+        self.assertEqual(run.stdout.splitlines(), ['{"type":"hello"}'] + ['{"type":"clock","at":1700000123}'] * 2 + ['next'],
+                         f'CLOCK {ds.CLOCK!r} printed {run.stdout!r}')
 
 
 SNAP_LINE = {'type': 'snapshot', 'snap': {'snapshotAt': 'x'}, 'took': 0}  # a line of the host's stream (watch.py)

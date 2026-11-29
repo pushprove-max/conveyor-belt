@@ -30,14 +30,14 @@ def setup_at_ok(x):
 LANE_KINDS = ('issue', 'followup', 'test', 'red', 'release', 'hand', 'heal')  # LANEKINDS, conveyor/lib/control.sh
 
 
-def lanes_ok(x):
-    """Whether x is the JSON text of control lanes: at most 100 lanes (LANESMAX, conveyor/lib/control.sh), each a list of kinds with none twice."""
+def lanes_ok(x, edit=False):
+    """Whether x is the JSON text of control lanes: at most 100 lanes (LANESMAX, conveyor/lib/control.sh), each a list of kinds with none twice; with edit, of control lanes edit: 1 to 100 items, each such a lane or None (a lane kept)."""
     try:
         lanes = globals()['json'].loads(x)  # the server's import: this part runs in its namespace
     except ValueError:
         return False
-    return (isinstance(lanes, list) and len(lanes) <= 100
-            and all(isinstance(lane, list) and all(isinstance(k, str) and k in LANE_KINDS for k in lane) and len(set(lane)) == len(lane) for lane in lanes))
+    return (isinstance(lanes, list) and (1 if edit else 0) <= len(lanes) <= 100 and all((edit and lane is None) or (
+        isinstance(lane, list) and all(isinstance(k, str) and k in LANE_KINDS for k in lane) and len(set(lane)) == len(lane)) for lane in lanes))
 
 
 def preset_text(x, most):
@@ -96,10 +96,10 @@ def control_ok(body):
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
     if a in ('pause', 'resume', 'stop'):
         return n == 0
-    if a == 'cap':
-        return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
-    if a == 'lanes':  # what kinds each card at once may run (control lanes <json array>), or a lane's lend (control lanes lend on|off)
-        return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0]))
+    if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
+        return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
+    if a == 'lanes':  # control lanes <json array> [from <the lanes held>], lanes edit <json array, null for a lane kept> (a Board edit), or lanes lend on|off
+        return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0])) or (n == 3 and v[1] == 'from' and lanes_ok(v[0]) and lanes_ok(v[2])) or (n == 2 and v[0] == 'edit' and lanes_ok(v[1], edit=True))
     if a == 'guard':
         return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'atonce':  # the test files a parallel release suite runs at once
@@ -123,7 +123,7 @@ def control_ok(body):
         return issues(1, 50)
     # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
     if a in ('order', 'unpin'):
-        return (0 if a == 'order' else 1) <= n <= (500 if a == 'order' else 50) and all(globals()['ISSUE'].fullmatch(x) or globals()['CARD'].fullmatch(x) for x in v)  # the base part's
+        return globals()['order_ok'](a, v)  # the base part's
     if a == 'rules':
         # Self-heals expiry (the days before an unfixed, unseen entry leaves the Self-heals list) goes alone: a whole
         # number from 1 to 3650, as conveyor.sh's control rules takes it.

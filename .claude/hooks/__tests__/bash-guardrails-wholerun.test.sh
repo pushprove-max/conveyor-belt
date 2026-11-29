@@ -29,6 +29,26 @@ check 2 s1 c1 'CONVEYOR_SHELL_TEST_CASE=rerun env -u CONVEYOR_SHELL_TEST_CASE ba
 check 2 s1 c1 'CONVEYOR_SHELL_TEST_CASE=rerun env -i bash tools/all.test.sh' 'env -i clears the cases named before it' 'name the cases'
 check 2 s1 c1 'bash -o pipefail tools/all.test.sh' 'bash -o OPTION left OPTION read as the command' 'name the cases'
 check 2 s1 c1 "env -S 'bash tools/all.test.sh'" 'env -S runs its text as the command' 'name the cases'
+# Bug: the search text turned the \n of $'...' into _, so env -S was read as one word bash_tools/all.test.sh and the
+# whole suite ran.
+check 2 s1 c1 "env -S \$'bash\\ntools/all.test.sh'" 'env -S splits its $'"'...'"' text at a decoded line end' 'name the cases'
+# Bug: env -S text was split by Bash word rules, so GNU env's \_ word break read as `_` and bash_tools/all.test.sh
+# was one word: the whole suite ran.
+check 2 s1 c1 "env -S \$'bash\\\\_tools/all.test.sh'" 'GNU env -S ends a word at \_' 'name the cases'
+check 0 s1 c1 "env -S 'bash\\_tools/all.test.sh\\_rerun'" 'a case named after a \_ word break is a named case'
+# Bug: text the reader cannot split as GNU env does was read anyway: refused, never guessed.
+check 2 s1 c1 "env -S 'bash \${X}tools/all.test.sh'" 'GNU env expands ${NAME} in -S text' 'without -S'
+check 2 s1 c1 "env -S 'bash\\qtools/all.test.sh'" 'GNU env refuses an unknown \ escape' 'without -S'
+check 2 s1 c1 "env -S 'bash \"tools/all.test.sh'" 'a quote left open in -S text' 'without -S'
+# Bug: -S was known only by its exact spellings, so GNU env's `--split` and a joined `-iS` hid the whole run.
+check 2 s1 c1 "env --split 'bash\\_tools/all.test.sh'" 'GNU env reads --split as --split-string' 'name the cases'
+check 2 s1 c1 "env -v -iS'bash\\_tools/all.test.sh'" 'GNU env reads -iS as -i -S' 'name the cases'
+check 0 s1 c1 "env -0 --spl='bash\\_tools/all.test.sh\\_rerun'" 'a case named in --spl= text is a named case'
+check 2 s1 c1 "env -X 'bash tools/all.test.sh'" 'an env option the reader does not know may hide the run' 'does not know the env option'
+check 2 s1 c1 'env --d bash tools/all.test.sh' 'an ambiguous start of a long option is not guessed' 'does not know the env option'
+check 2 s1 c1 'CONVEYOR_SHELL_TEST_CASE=rerun env -iu X bash tools/all.test.sh' 'a joined -i clears the named cases' 'name the cases'
+# Bug: the reader cut a segment at a line end inside quotes, so the second line of an echo's text was read as a run.
+check 0 s1 c1 "echo 'a"$'\n'"Xbash tools/all.test.sh'" 'a quoted line of an echo is data, not a whole run'
 check 2 s1 c1 'env -C tools bash all.test.sh' 'env -C moves the directory the command is read from' 'name the cases'
 check 0 s1 c1 'env -C tools true && bash all.test.sh' 'env -C moves only its own segment: all.test.sh after it is not tools/all.test.sh'
 check 0 s7 c1 'env -u CONVEYOR_SHELL_TEST_CASE bash ci/run-changed.sh' 'a run behind env -u is the session'"'"'s one run'

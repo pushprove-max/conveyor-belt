@@ -129,13 +129,13 @@ t_newp2p1() {
     || fail "review 2 with a new P1 did not go to a fix round: $AFTER"
 }
 
-# Issue 1578: a card whose issue is a follow-up at the depth cap (Follow-up depth: 2) files no follow-up, so a new P2
+# Issue 1578: a card whose issue is a follow-up at the depth cap (Follow-up depth: 3, the default cap) files no follow-up, so a new P2
 # at review 2 gets a fix round there. Bug: the card landed and the P2 went to the declined list, fixed nowhere.
 t_newp2cap() {
   backsetup 12
   printf '%s\n' '[P2] a.txt:1 the nit stays here' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   printf '%s\n' '[P2] a.txt:2 the fix counts one line short. Proof: line 3 reads fix2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  afterrun "$(issue 12 2026-01-01 | jq -c '.body += "\nFollow-up depth: 2"')" 'told 1 "echo fix2 >> a.txt" && cp "$STUB/review.2" "$wt.review" && pass=2'
+  afterrun "$(issue 12 2026-01-01 | jq -c '.body += "\nFollow-up depth: 3"')" 'told 1 "echo fix2 >> a.txt" && cp "$STUB/review.2" "$wt.review" && pass=2'
   [ "$AFTER" = '{"res":"NO-GO","after":"fix","last":"","stop":"","hard":"","last0":"","isfu":"","priv":"","why":""}' ] \
     || fail "review 2 with a new P2 on a follow-up at the depth cap did not go to a fix round: $AFTER"
 }

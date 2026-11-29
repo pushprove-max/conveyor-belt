@@ -128,6 +128,28 @@ t_slicesdonebranch() {
   ! grep -q "^conveyor: slice 1 of #7" <<<"$out" && [ -z "$(jq -c --arg a "$SDA" '.cards[] | select(.id == $a)' "$ST/testactions/cards.json")" ] \
     || fail "retry 7 gave back slice A, landed by land-branch card $l: $out $(cat "$ST/testactions/cards.json")"
 }
+# Review F1 of #1920's follow-up. Bug it catches: the link from a land-branch card to the slice took one step only, so
+# when `land-branch <slice id>` left card L1 blocked and `land-branch L1` (a branch named as that card) landed the
+# slice as L2, nothing linked L2 to the slice once the trim dropped its entry: `retry <umbrella>` gave L1 back
+# (umbrellaback()) and `retry <slice>` rebuilt the slice's entry (partrestore()). Here A was picked and blocked (its
+# lines given back), then L1 (branch A) was blocked and L2 (branch L1) landed.
+t_slicesdonebranchchain() {
+  local h out l1=c20261101T000008-main-0 l2=c20261101T000009-main-0
+  sdback; h=$(git -C "$R" rev-parse HEAD)
+  jq -c --arg a "$SDA" 'select(.card != $a)' "$ST/cards.jsonl" > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/cards.jsonl"
+  { sdline "$SDA" picked '{"noIssue": "Split part of #7"}'; sdline "$SDA" blocked '{"reason": "the build failed", "retriedAt": "2026-11-01T00:02:00Z"}'; } >> "$ST/retried.jsonl"
+  { sdline "$l1" picked "$(jq -cn --arg a "$SDA" '{branch: $a, title: "Part 1", base: "x"}')"; sdline "$l1" blocked '{"reason": "the review found a fault"}'
+    sdline "$l2" picked "$(jq -cn --arg b "$l1" '{branch: $b, title: "Part 1", base: "x"}')"
+    sdline "$l2" landed "$(jq -cn --arg h "$h" '{sha: $h, product: false}')"; } >> "$ST/cards.jsonl"
+  out=$(loop retry "$SDA" 2>&1) && fail "retry $SDA of the slice landed by land-branch card $l2 (branch $l1) did not refuse: $out"
+  grep -qF "its part was done already, as card $l2" <<<"$out" && [ -z "$(jq -c --arg a "$SDA" '.cards[] | select(.id == $a)' "$ST/testactions/cards.json")" ] \
+    || fail "retry $SDA did not refuse, naming land-branch card $l2 (branch $l1), or put A's entry back: $out $(cat "$ST/testactions/cards.json")"
+  # #7 not held: this case is about which slices the retry gives back, not about the release of the umbrella's hold.
+  jq -c '.held = []' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  out=$(loop retry 7 2>&1) || fail "retry 7 of the umbrella failed: $out"
+  ! grep -q "^conveyor: slice 1 of #7" <<<"$out" && [ -n "$(jq -c --arg c "$l1" 'select(.card == $c)' "$ST/cards.jsonl")" ] \
+    || fail "retry 7 gave back slice A, landed by land-branch card $l2 (branch $l1), as its blocked card $l1: $out"
+}
 # Review E3. Bug it catches: C, blocked waiting on its shut sibling B (partshut()), is given back with B by B's retry
 # (partback()), but `retry <umbrella>` dropped that retry's lines, so C's line was never printed. Now it is.
 t_slicesdonesibling() {

@@ -69,6 +69,13 @@ test('metrics: Passed first review says, as its tip, that a review the judge acc
   const row = Array.from(panel(w, 'metrics').querySelectorAll('details.metrics-all th')).find((th) => th.textContent === 'Passed first review');
   assert.ok(row, 'All numbers has its Passed first review row');
   assert.equal(row.title, tip);
+  // Bug caught: these tips set only title, and the Board opens a tip on a tap only for data-tip, so a phone never saw them.
+  const shown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
+  tileOf(w, 'go').querySelector('.figure-label').click();
+  assert.equal(shown(), tip, 'a tap on the Passed first review tile label opens its tip');
+  w.document.body.click();
+  row.click();
+  assert.equal(shown(), tip, 'a tap on the All numbers row Passed first review opens its tip');
 });
 
 test('metrics: a cost with unpriced steps in either period shows no change, so a partial cost never reads as cheaper', () => {
@@ -127,10 +134,12 @@ test('metrics: each chart draws from the totals, inline SVG and no library', () 
   assert.ok(all.querySelector('table.metrics-table'));
   all.open = true; all.dispatchEvent(new w.Event('toggle'));
   // A snapshot that differs, so the panel is drawn again (an equal one leaves it untouched).
-  const again = clone(data);
+  const again = clone(data), renders = panel(w, 'metrics').dataset.renders;
   again.panels.metrics.data.records[0].today.cards += 1;
   next(w, again);
-  assert.notEqual(panel(w, 'metrics').querySelector('details.metrics-all'), all, 'the panel was drawn again');
+  assert.notEqual(panel(w, 'metrics').dataset.renders, renders, 'the panel was drawn again');
+  // Drawn in place (#1940): All numbers is the fold it was.
+  assert.equal(panel(w, 'metrics').querySelector('details.metrics-all'), all, 'All numbers is the node it was');
   assert.equal(panel(w, 'metrics').querySelector('details.metrics-all').open, true);
   assert.deepEqual(Array.from(w.document.querySelectorAll('script'), (s) => s.getAttribute('src')).filter((s) => !/^(data|alive)\.js(\?|$)/.test(s)),
     ['app.js', 'head.js', 'panels/index.js', 'boot.js'], 'no script was added');
@@ -202,9 +211,10 @@ test('metrics: a tab a Conveyor, each with its own tiles, charts and cards', () 
   // A snapshot that differs, so the panel is drawn again (an equal one leaves it untouched).
   const again = clone(data);
   again.panels.metrics.data.cards.find((c) => c.repo === 'widgetshop').title = 'Widget card, renamed';
-  const tile = tileOf(w, 'landed');
+  const tile = tileOf(w, 'landed'), renders = panel(w, 'metrics').dataset.renders;
   next(w, again);
-  assert.notEqual(tileOf(w, 'landed'), tile, 'the panel was drawn again');
+  assert.notEqual(panel(w, 'metrics').dataset.renders, renders, 'the panel was drawn again');
+  assert.equal(tileOf(w, 'landed'), tile, 'the tile is the node it was (drawn in place, #1940)');
   assert.equal(tileOf(w, 'landed').querySelector('.num').textContent, '2 / 3', 'the tab picked stays through a redraw');
   assert.deepEqual(titles(), ['Widget card, renamed']);
 });

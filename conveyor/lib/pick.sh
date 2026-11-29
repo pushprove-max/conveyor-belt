@@ -4,7 +4,7 @@
 # flight or stopped mid-card, a blocked one waits on the owner, who gives it back with `retry`. An issue named in the
 # retried file is a retried one: `pick retried` takes only those, and the answer says whether the pick is one
 # ("<card> <issue> <true|false>"), because a retried card does not count toward a run's max-cards. A run limited by --only also takes the follow-ups
-# filed from the issues it lists, and theirs: the landed lines name them, and a chain is at most MAX_DEPTH long.
+# filed from the issues it lists, and theirs: the landed lines name them, the whole chain (ups() of DEPS, lib/prompts.sh).
 # A follow-up Conveyor filed (its body opens "Follow-up to #N (Conveyor card ...") is taken only once a landed line
 # names it. It is filed before its parent lands, and until that landed line is written (or if the parent never
 # lands and the follow-up could not be withdrawn) main does not hold the change it is to be built on. Any other
@@ -39,25 +39,82 @@
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
 # names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end,
 # "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
-# a comma, "and" or "or" not followed by a risk word, so a list of risks stays one part) that has a risk word
-# (benefitrisk) and does not deny it (benefitdenies): a plain denial (no, not, never, none, nothing, nor, neither,
-# cannot, n't) anywhere in the part; "without", "unrelated", "irrelevant", "independent" or "regardless" with a risk
-# word or "risk" after it; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
-# itself (`Security is unaffected.`, `leaves security unchanged`). So `This change is unrelated to security.` and
-# `The security review ended without finding any risk.` name none, and `data loss without a crash`, `Without a crash,
-# the old write order can still cause data loss.` and `prevents data loss and leaves the public API unchanged` name one.
-# Such an issue gets the rule
-# NOBENEFIT, as the run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
+# a comma, "and" or "or", except one before a risk word that has no verb (benefitverb) after it outside a "that",
+# "which", "who", "whom", "whose" or "where" clause ("caused by", "followed by" and "led by" are no verb), so a list
+# such as `latency or data loss in the importer` or `latency and data loss caused by write errors` stays one part and
+# `Security is unchanged and data loss is possible` is two) that has a risk word (benefitrisk), is not under a denial
+# from an earlier part (benefitnamed) and does not deny it. A denial (benefitcarries: a plain one, "without",
+# "unrelated", "irrelevant", "independent", "regardless") goes on past "when", "if" and an "or", and past a comma only
+# in a list that ends in "or"; an "and", a "but", a semicolon or a reason word (unless, because, while, whereas,
+# although, though) ends it (benefitkind). The denial goes on into a reason part only when the part before it
+# (benefitinside) ends in a "not" or "never" with no verb (benefitverb) before it, which denies the reason, or, for a
+# part that does not start with "because", has a "that", "which", "who", "whom", "whose" or "where" with no denial
+# after it, so the reason is inside the denied thing; a "because" part after such a clause says why the act is denied,
+# unless the sentence has a quote the "because" may be part of (benefitquoted), which keeps it inside the denied thing.
+# benefitquoted reads only these shapes: a Markdown code span (a run of backticks closed by a run of the same length),
+# a pair of “ ”, of " ", of ‘ ’ or of ' ', an apostrophe between two letters or digits (`won't`) and a quote mark alone
+# in brackets (`(")`). A "because" inside one of these pairs, or any other quote mark in the sentence, keeps the denial.
+# benefitnamed marks the start of the "because" part with \u0002 (benefitparts turns \u0001 to \u0003 in the text into spaces).
+# So `does not affect security or introduce a compliance risk`, `does not alter when security checks run`, `renames
+# the option not because security is at risk` and `does not alter the steps that run while security checks are active`
+# name none; `runs without a lock and can cause data loss`, `does not retry failed writes because retrying can cause
+# data loss`, `does not retry writes that fail because retrying can cause data loss` and `won't because retrying can cause data loss` name one. A part denies its risk (benefitdenies) with: a plain denial (benefitdeny:
+# no, not, never, none, nothing, nor, neither, cannot, n't) before the risk word; after it with no "that", "which",
+# "who", "whom", "whose" or "where" between (`prevents data loss on disks that never report write errors` names one);
+# after such a clause on a risk that starts the part, with at most two words between (`The security check that runs at
+# startup is not affected` names none); "without", "unrelated", "irrelevant", "independent" or "regardless" with a risk
+# word or "risk" after it, unless the words before it end in a guard of a risk: prevents, guards against, stops,
+# avoids, blocks or fixes, then a risk word or a list of them (`data loss and compliance risks`), each with at most one
+# "caused by", "followed by" or "led by" phrase of one to five words after it (`data loss caused by write errors`),
+# then at most one
+# phrase that starts with during, in, on, for, from, at, across, after, before, under, within or through and has one to
+# five words (`during writes`), and the words before it do not start with "whether": in `Whether this fix prevents data loss
+# caused by write errors remains unclear without a compliance review` the guard is a question, not a claim. The word denies what follows it, so that guarded risk stays named, and any other risk
+# word before it (`security review`, `prevents security review delays`) names none; or "unaffected", "untouched",
+# "unchanged", "unrelated" or "irrelevant" said of the risk itself (`Security is unaffected.`, `leaves security
+# unchanged`). So `This change is unrelated to security.`, `The security review ended without finding any risk.` and
+# `The security review ended without finding any compliance risk.` name none, and `data loss without a crash`, `Without
+# a crash, the old write order can still cause data loss.`, `prevents data loss without adding a new security risk`,
+# `prevents data loss without adding a new risk`, `prevents data loss during writes without adding a new security risk`
+# and `prevents data loss and leaves the public API unchanged` name one. Such an issue gets the rule NOBENEFIT, as the
+# run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
 BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
-def benefitparts: splits("[.;!?\n]|\\b(but|when|if|unless|because|while|whereas|although|though)\\b|(,|\\b(and|or)\\b)(?!\\s*((and|or|nor)\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk)))"; "i");
-def benefitdenies: test("\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b"; "i")
-    or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b.*(\(benefitrisk)|\\brisks?\\b)"; "i")
+def benefitverb: "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came";
+def benefitcond: "when|if|unless|because|while|whereas|although|though";
+def benefitparts: gsub("[\u0001-\u0003]"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
+    | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
+        if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\b(caused|followed|led)\\s+by\\b|(?!\\b(\(benefitverb))\\b|n[^[:alnum:][:space:]]t\\b).)*(\\b(that|which|who|whom|whose|where)\\b.*)?$"; "i"))
+        then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);
+def benefitdeny: "\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b";
+def benefitcarries: test(benefitdeny; "i") or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i");
+def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
+    or test("(\(benefitrisk))((?!\\b(that|which|who|whom|whose|where)\\b).)*(\(benefitdeny))"; "i")
+    or test("^\\s*((,|\\b(and|or|\(benefitcond))\\b)\\s*)?((a|an|any|the|its|this|that)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,2}\\s+(that|which|who|whom|whose|where)\\b.*(\(benefitdeny))"; "i")
+    or ([splits("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i")] as $w | ($w[1:] | join(" ")) as $after
+      | ($after | test("(\(benefitrisk))|\\brisks?\\b"; "i"))
+        and ($w[0] | test("^\\s*whether\\b"; "i") or (test("\\b(prevents?|guards?(\\s+against)?|stops?|avoids?|blocks?|fix(es)?)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?)*(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+[a-z0-9-]+){1,5})?\\s*$"; "i") | not)))
     or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
     or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
+def benefitkind: sub("^\\s+"; "") | if startswith(",") then "comma" elif test("^and\\b"; "i") then "and" elif test("^or\\b"; "i") then "or" elif test("^(unless|because|while|whereas|although|though)\\b"; "i") then "reason" else "other" end;
+def benefitquoted: gsub("(?<c>(?<!`)(?<t>`+)(?!`).*?(?<!`)\\k<t>(?!`))"; if (.c | contains("\u0002")) then "\u0003" else "" end)
+    | gsub("[\\(\\[][\"\u0027\u201c\u201d\u2018\u2019][\\)\\]]"; "") | gsub("(?<=[[:alnum:]])[\u0027\u2019](?=[[:alnum:]])"; "")
+    | reduce ("\u201c[^\u201c\u201d]*\u201d", "\"[^\"]*\"", "\u2018[^\u2018\u2019]*\u2019", "\u0027[^\u0027]*\u0027") as $q (.;
+        gsub("(?<c>\($q))"; if (.c | contains("\u0002")) then "\u0003" else "" end))
+    | contains("\u0003") or test("[`\"\u0027\u201c\u201d\u2018\u2019]");
+def benefitinside($r; $s): (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(benefitverb))\\s+(not|never)\\s*$"; "i") | not))
+    or ((($r | test("^\\s*because\\b"; "i") | not) or ($s | benefitquoted)) and test("\\b(that|which|who|whom|whose|where)\\b((?!(\(benefitdeny))).)*$"; "i"));
+def benefitnamed: [.[] | {t: ., k: benefitkind}] as $p
+    | reduce range($p | length) as $i ({carry: false, named: false};
+        (.carry and $p[$i].k != "and"
+          and ($p[$i].k != "reason" or ($p[$i - 1].t | benefitinside($p[$i].t; ($p[:$i] | map(.t) | join("")) + "\u0002" + ($p[$i:] | map(.t) | join("")))))
+          and ($p[$i].k != "comma" or ([$p[$i + 1:][] | .k | select(. != "comma")] | .[0]) == "or")) as $c
+        | .named = (.named or (($c | not) and ($p[$i].t | test(benefitrisk; "i") and (benefitdenies | not))))
+        | .carry = ($c or ($p[$i].t | benefitcarries)))
+    | .named;
 def benefitwait: [.body // "" | splits("\r?\n")] as $l
     | ($l | map(select(test("^(Visible change|Benefit) approved:") | not)) | join("\n")) as $b
     | ($b | test("no live cases? (is |are |was |were )?known|\\b(not|never) (been )?measured"; "i"))
-    and ([$b | benefitparts] | any(test(benefitrisk; "i") and (benefitdenies | not)) | not)
+    and ([$b | benefitparts | benefitnamed] | any | not)
     and ((.benefitYes == true and ($l | any(.[]; startswith("Benefit approved:")))) | not);'
 NOBENEFIT='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
 # A run limited by --only that finds nothing to pick hears `wait` when an issue of its list is held, waits or
@@ -375,15 +432,22 @@ edited() { # <control record> <open issues json>
     | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
 }
 # The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) removed of issues no longer open
-# whose released entry has no sum now (a hold took it out). A closed issue's is kept while its entry has the sum: the
-# release limit reads a closed fix with the text of the yes (relfixtexts(), lib/relfix.sh).
+# whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
+# or blocked line). A closed issue's is kept while its entry has the sum: the release limit reads a closed fix with the
+# text of the yes (relfixtexts(), lib/relfix.sh). It is kept while a card of it is open: that card's split check and
+# brief (relbody()) refuse the issue's text while the body is kept with no sum, and would read the edited text as
+# approved once the body is gone.
 rehold() { # <open issues json>
-  local c new f n o
+  local c new f n o r
   c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
-    n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
+    n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f"; continue; }
+    r=$(stdb ask issue cards "$n") || return 1
+    jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
+    case $? in 0) ;; 1) rm -f "$f" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
   done
 }
 # The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
@@ -419,34 +483,8 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
   [ "$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null)" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
   relyes "$1" "$2"
 }
-# relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
-# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
-# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
-# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). History that cannot be read whole (more
-# than 100 versions, a version deleted, a newest version that is not the text, a first not saved by the author) adds
-# no line, nor does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
-relyes() { # <issue> <the issue json>
-  local q
-  [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
-  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
-    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
-    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
-  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
-    | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
-    def times($a): [yes[] | select(. == $a)] | length;
-    ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
-    | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
-    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
-      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, text: (if .deletedAt == null then .diff else null end)}) end) as $v
-    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; .text | type == "string")
-        and $v[-1].text == $now and $v[0].by == $i.author.login?
-      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
-        | select([range($v | length) | select(. as $j | ($v[$j].text | times($a)) > (if $j == 0 then 0 else $v[$j - 1].text | times($a) end))] | last as $j | $v[$j].by | IN($who[]))
-        | range($more) as $_ | $a]
-      else [] end) as $add
-    | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
-}
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept().
+# relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
@@ -623,8 +661,9 @@ Answer with one line for each queued issue that must wait, and nothing else:
 #<the queued issue> DEPENDS #<the number of the card'"'"'s issue, or of a queued issue before it>: <the file both change>
 When no queued issue must wait, answer with exactly one line:
 NONE'
+# shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL and OVLN
-  local all n belt ans d f r ln c q k=${4:-1} todo='' w b l=()
+  local all n belt ans d f r ln c q k=${4:-1} todo='' w b m l=() o=$3
   OVL=$1 OVLREL=- OVLN=''
   [ -n "$1" ] && all=$(turncards 2>/dev/null) || return 0
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
@@ -650,7 +689,9 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   [ "$belt" != '[]' ] || [ "$OVLN" -gt 1 ] || return 0
   for n in $(jq -r '.[]' <<<"$q"); do [ -n "${OVL_SEEN[$n]+1}" ] || [ -n "${OVL_SEEN[$n $belt]+1}" ] || todo=1; OVL_SEEN[$n $belt]=1; done
   [ -n "$todo" ] || return 0
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of $(jq -r 'map("#\(.)") | join(", ")' <<<"$q") failed ($ans); they are picked without it" >&2; OVLN=''; return 0; }
+  # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text.
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3") || { echo "conveyor: the same-file check of $(jq -r 'map("#\(.)") | join(", ")' <<<"$q") failed ($ans); they are picked without it" >&2; OVLN=''; ovlrel "$o" "$belt" '[]'; return 0; }
+  ovlrel "$o" "$belt" "$q"
   [ "$ans" != NONE ] || return 0
   # One "<issue> TAB <#N> TAB <file>" line for each issue that waits, in queue order. Read from a list, not stdin:
   # depends() and gh_write ask GitHub.
@@ -665,16 +706,16 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
     gh_write issue comment "$n" --body "Conveyor: this issue now waits on #$d, which $w and changes the same part of $f. If that is wrong, remove it with the Board's Depends on… ×." >/dev/null 2>&1 \
       || echo "conveyor: #$n now waits on #$d; no comment could be added to it" >&2
     # The body written (depends(): DEPSBODY; the body read when the line was there already), which the pick reads: a
-    # released issue's kept sum follows it (relkeep()), else the pick holds the issue again for this edit and takes the
-    # next one unjudged. It is that body only when the body depends() read is the one the check judged: an edit made
-    # while the check ran (a Depends on line of its own puts the issue it names first, upnext's named) is not read by
-    # this turn, so the pick takes only issues the check judged. Else, or with no file (it could not be made or
-    # written), the line is added to the issue the pick reads.
+    # released issue's kept sum follows it (relkeep()), else the pick holds it again for this edit and takes the next one
+    # unjudged. The pick reads it only when depends() read the body the check judged: an edit made while the check ran is
+    # not read by this turn (nor with no file): the line is added to the issue the pick reads. Unless the owner released
+    # that edit meanwhile: relkeep() moved its sum to the body written, so the pick reads it, and waits (ovlrel(), lib/relfix.sh).
     if [ -n "$b" ] && [ -s "$b" ]; then
       if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else locked relkeep "$n" "$b"; fi \
         || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
-      OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" \
-        'map(if .number == $n then .body = (if (.body // "") == $b[0].was then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
+      m=''; jq -e --argjson n "$n" --slurpfile b "$b" 'any(.[]; .number == $n and (.body // "") != $b[0].was)' <<<"$OVL" >/dev/null && m=$(jq -j .now "$b" | p_sha256) && [ -n "$m" ] && ctl 2>/dev/null | jq -e --arg k "$n" --arg s "$m" '.released[$k] | objects | .sum == $s and .changed == null' >/dev/null && OVLN=0 waits=1 || m=''
+      OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" --arg m "$m" \
+        'map(if .number == $n then .body = (if (.body // "") == $b[0].was or $m != "" then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
     else OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL")
     fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
   done

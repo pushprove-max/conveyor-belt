@@ -138,6 +138,30 @@ check "after the answers no open row is left for either question" "0 0" \
 check "each answer closes its own row" "No (q-|Yes (q-" \
   "$(row_of chat-vendor | cut -d'|' -f2 | cut -c1-6)|$(row_of "region-$DAY" | cut -d'|' -f2 | cut -c1-7)"
 
+# Bug: a picker the owner declined by writing a message got no answer, so its open decision stayed open for ever and
+# woke the Foreman as a question waiting. The message closes each open picker decision asked before it, a picker asked
+# again (--reask's source) too; a decision of another source, or one asked after the message, stays open.
+for r in 'd-day|Pick the launch day?|AskUserQuestion|2026-01-01T00:00:00Z' 'd-city|Pick the launch city?|AskUserQuestion|2026-01-02T00:00:00Z' \
+  'd-host|Pick the launch host?|AskUserQuestion; re-ask: picker host-2026-01-01 repeats it|2026-01-01T00:00:00Z' \
+  'd-domain|Keep the old domain?|main|2026-01-01T00:00:00Z' 'd-later|Pick the next vendor?|AskUserQuestion|2999-01-01T00:00:00Z'; do
+  IFS='|' read -r i q s a <<<"$r"
+  jq -cn --arg i "$i" --arg q "$q" --arg s "$s" --arg a "$a" \
+    '{id:$i, askedAt:$a, question:$q, proposedDefault:"none", source:$s, answeredAt:null, answer:null}' >> "$LEDGER"
+done
+prompt_rows "$CARD" "use the old plan" >/dev/null
+check "a card session's message closes no picker decision" "Pick the launch day?|null" "$(row_of d-day)"
+prompt_rows "$MAIN" "use the old plan" >/dev/null
+check "a message closes each open picker decision asked before it" \
+  "declined: the owner wrote a message instead|declined: the owner wrote a message instead|declined: the owner wrote a message instead" \
+  "$(row_of d-day | cut -d'|' -f2)|$(row_of d-city | cut -d'|' -f2)|$(row_of d-host | cut -d'|' -f2)"
+check "a decision of another source, or asked after the message, stays open" "null|null" \
+  "$(row_of d-domain | cut -d'|' -f2)|$(row_of d-later | cut -d'|' -f2)"
+# The Foreman's alert watcher reads the same ledger: the declined questions no longer wake it, the other one does.
+CONVEYOR_MAIN=$MAIN CONVEYOR_FOREMAN_DIR=$T/fd command bash "$PLUG/conveyor/foreman/watch-alerts.sh" --once
+wake=$(cat "$T"/fd/pending/*.wake 2>/dev/null)
+check "watch-alerts.sh sends no Question waiting alert for a declined picker" "yes|no" \
+  "$(grep -qF 'Keep the old domain?' <<<"$wake" && echo yes || echo no)|$(grep -qE 'launch (day|city|host)' <<<"$wake" && echo yes || echo no)"
+
 # A log that cannot be written gives no id: the picker is told so.
 rm -rf "$T/state"; : > "$T/state"
 out=$(ask "No, wait")

@@ -12,18 +12,6 @@
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once File on GitHub filed an issue from it.
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
-// Draws a row's parts anew. A lint command's name that has the keyboard keeps it (its tip is open on the new name only
-// if it was open). The card's own lines (.board-foot: DASH_APP.cardFoot, drawn after) stay in the row as they are, so a
-// control in them keeps the keyboard focus until they are drawn again.
-function redrawKeeping(li, parts, ctx) {
-  const at = Array.from(li.querySelectorAll('.lint-cmd-word')).indexOf(li.ownerDocument.activeElement);
-  const keep = ctx.focusKeeper();
-  const foot = li.querySelector(':scope > .board-foot');
-  Array.from(li.childNodes).forEach((n) => { if (n !== foot) n.remove(); });
-  li.prepend(...parts);
-  const back = at >= 0 ? li.querySelectorAll('.lint-cmd-word')[at] : null;
-  if (back) keep(back);
-}
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -150,10 +138,11 @@ window.DASH_APP.panel({
       });
       const line = reviewsLine(c);
       if (line) parts.push(line);
-      // A changed card's row is drawn anew: its "Every step" drawn before (still in the panel) keeps it open.
-      const was = Array.from(el.querySelectorAll('details.track-detail')).find((x) => x.dataset.card === c.card);
-      if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) parts.push(ctx.trackDetail(c.track, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo));
-      redrawKeeping(li, parts, ctx);
+      // A changed card's row is drawn in place (#1940, ctx.patch): its parts drawn the same stay the nodes they are, so
+      // its "Every step", the folds in it and a lint command's name that has the keyboard stay as they are. The card's
+      // own lines (.board-foot: DASH_APP.cardFoot, drawn after) stay in the row as they are.
+      if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) parts.push(ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip));
+      ctx.patch(li, [...parts, li.querySelector(':scope > .board-foot')]);
       // The card's own lines from the Board: its Done-when check, stalls, split and the seats the Judge picked
       // (panels/board.js, cardFoot).
       window.DASH_APP.cardFoot?.(li, 'landed', c, ctx.redraw);
@@ -179,10 +168,9 @@ window.DASH_APP.panel({
       return li;
     };
     const show = (ls) => ctx.list(ul, ls, landingKey, landing, (li, cs) => (alone(cs) ? fill(li, cs[0]) : rows(li.lastChild, cs)));
-    const box = ctx.more('cards', landings, show);
-    // The list stays in the panel while what is around it is drawn again, so a row in it keeps its focus.
-    const out = [sum, totals, ul, box];
-    Array.from(el.childNodes).forEach((n) => { if (!out.includes(n)) n.remove(); });
-    out.forEach((n, i) => { if (el.children[i] !== n) el.insertBefore(n, el.children[i] || null); });
+    // The list and its Show more box stay in the panel (kept: the box's buttons show this draw's landings), and what is
+    // around them is drawn in place (ctx.patch), so a row keeps its focus.
+    const box = ctx.more('cards', landings, show, undefined, el.querySelector(':scope > .show-more'));
+    ctx.patch(el, [sum, totals, ul, box]);
   },
 });

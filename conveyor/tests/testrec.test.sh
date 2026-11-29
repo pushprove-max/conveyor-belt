@@ -247,17 +247,24 @@ t_testrecreusedkept() {
 # runs whole too. a.test.sh's list kept no case of it, so it ran whole; b.test.sh's list kept case two (an `ok` line),
 # and it ran one alone. Bug it catches: any file with `TESTRUN case` lines kept the old commit too, so a reuse of the
 # pass named 0123abc for a.test.sh, though no case of it was kept from that run.
+# c.test.sh and d.test.sh passed whole before (a `pass` line, no `ok` line): this run ran c.test.sh's case one alone,
+# and each case d.test.sh holds. Bug it catches: a file whose whole pass the list kept, run in part, kept only the new
+# commit, so a reuse of the pass named only h for c.test.sh, though its case two passed at 0123abc alone.
 t_testreckeptpart() {
   local w=$T/$CASE/wt h l
   setup '[]'; git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w.testlog" || fail "the worktree"
-  h=$(git -C "$w" rev-parse HEAD); : > "$w.test"; printf 'ok\tb.test.sh\ttwo\n' > "$w.rerun"
-  echo '{"a.test.sh": ["kept from the run at 0123abc"], "b.test.sh": ["kept from the run at 0123abc"]}' > "$w.keptat"
+  printf 't_one() {\n}\nt_two() {\n}\n' > "$w/c.test.sh"; cp "$w/c.test.sh" "$w/d.test.sh"
+  h=$(git -C "$w" rev-parse HEAD); : > "$w.test"; printf 'ok\tb.test.sh\ttwo\npass\tc.test.sh\npass\td.test.sh\n' > "$w.rerun"
+  echo '{"a.test.sh": ["kept from the run at 0123abc"], "b.test.sh": ["kept from the run at 0123abc"], "c.test.sh": ["kept from the run at 0123abc"], "d.test.sh": ["kept from the run at 0123abc"]}' > "$w.keptat"
   printf '%s\n' '== a.test.sh' $'TESTRUN case\ta.test.sh\tone' $'TESTRUN case\ta.test.sh\ttwo' 'ok one' 'ok two' '-- ok a.test.sh' \
-    '== b.test.sh' $'TESTRUN case\tb.test.sh\tone' 'ok one' '-- ok b.test.sh' > "$w.testlog/r.log"
+    '== b.test.sh' $'TESTRUN case\tb.test.sh\tone' 'ok one' '-- ok b.test.sh' \
+    '== c.test.sh' $'TESTRUN case\tc.test.sh\tone' 'ok one' '-- ok c.test.sh' \
+    '== d.test.sh' $'TESTRUN case\td.test.sh\tone' $'TESTRUN case\td.test.sh\ttwo' 'ok one' 'ok two' '-- ok d.test.sh' > "$w.testlog/r.log"
   l=$( (cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" \
     && keptadd "$w" 0 "$h") && jq -c . "$w.keptat")
-  jq -e --arg h "$h" '. == {"a.test.sh": ["kept from the run at \($h)"], "b.test.sh": (["kept from the run at 0123abc", "kept from the run at \($h)"] | sort)}' <<<"$l" >/dev/null \
-    || fail "after a run at $h of a.test.sh whole and b.test.sh's case one, its case two kept, both passed at 0123abc before: the commits kept are not $h for a.test.sh, 0123abc and $h for b.test.sh: $l"
+  jq -e --arg h "$h" '(["kept from the run at 0123abc", "kept from the run at \($h)"] | sort) as $both
+    | . == {"a.test.sh": ["kept from the run at \($h)"], "b.test.sh": $both, "c.test.sh": $both, "d.test.sh": ["kept from the run at \($h)"]}' <<<"$l" >/dev/null \
+    || fail "after a run at $h of a.test.sh whole, b.test.sh's case one (its case two kept), c.test.sh's case one (its whole pass kept) and each case of d.test.sh (its whole pass kept), all passed at 0123abc before: the commits kept are not $h for a.test.sh and d.test.sh, 0123abc and $h for b.test.sh and c.test.sh: $l"
 }
 
 # #1698 D4: a run again's step line names each file it did not run that an earlier run of the card passed

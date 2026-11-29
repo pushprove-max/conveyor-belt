@@ -175,7 +175,9 @@
   }
   // A card of the page: its heading (a text, or a text and a chip), the line under it, then what is appended to it.
   function box(title, sub, cls) {
-    const s = h('section', `bench-box${cls ? ` ${cls}` : ''}`);
+    const s = h('section', `bench-box${cls ? ` ${cls}` : ''}`), name = [].concat(title)[0];
+    // Keyed by its title: a page drawn in place (draw) keeps each box when a box before it comes or leaves.
+    if (typeof name === 'string' && name) s.dataset.key = `box:${name}`;
     if (title) s.append(add(h('h3', 'bench-h'), title));
     if (sub) s.append(add(h('p', 'bench-hsub'), sub));
     return s;
@@ -196,10 +198,20 @@
     const t = h('table', `bench-t${cls ? ` ${cls}` : ''}`), hr = h('tr'), body = h('tbody'), head = h('thead');
     heads.forEach((x) => { const [text, c, title] = [].concat(x); const th = h('th', c || null, text); if (title) th.title = title; hr.append(th); });
     head.append(hr); t.append(head, body);
+    const seen = new Map();
     rows.forEach((r, i) => {
       const tr = h('tr');
       r.forEach((x) => { const o = obj(x) && !(x instanceof window.Node) ? x : { v: x }; tr.append(add(h('td', o.c || null), o.v)); });
       if (on) on(tr, i);
+      // A row of a run, an arm or a task is keyed by it, another by its first cell (the arm or task it names; a second
+      // one the same by its count): the page is drawn in place (draw), each row the node it is.
+      const id = ['run', 'arm', 'cmp', 'task'].find((k) => tr.dataset[k] !== undefined);
+      if (id) tr.dataset.key = `${id}:${tr.dataset[id]}`;
+      else {
+        const name = tr.firstElementChild ? tr.firstElementChild.textContent : '', n = seen.get(name) || 0;
+        seen.set(name, n + 1);
+        tr.dataset.key = n ? `row:${name}#${n}` : `row:${name}`;
+      }
       body.append(tr);
     });
     return t;
@@ -208,7 +220,7 @@
   function fold(key, summary, cls) {
     const d = h('details', cls || null), s = h('summary');
     add(s, summary);
-    d.dataset.fold = key; d.open = B.folds.has(key); d.append(s);
+    d.dataset.fold = key; d.dataset.key = `fold:${key}`; d.open = B.folds.has(key); d.append(s);
     d.addEventListener('toggle', () => { if (d.open) B.folds.add(key); else B.folds.delete(key); });
     return d;
   }
@@ -498,9 +510,12 @@
     const a = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.act : null;
     const root = h('div', 'bench'), page = h('div', 'bench-page');
     page.dataset.page = B.page;
+    // Drawn in place (#1940, B.ctx.patch): the page shown stays the node it is, each row of a run, an arm or a task too
+    // (table), with its new figures; another page picked is drawn anew (its key).
+    page.dataset.key = B.page;
     page.append(...P[B.page]());
     root.append(pages(), page);
-    el.replaceChildren(root);
+    B.ctx.patch(el, [root]);
     // A control that is off while an answer is out (Start, Check the arms first: K.B.busy) cannot take the focus: its key
     // is kept until the answer's draw turns it on again.
     const keep = B.keep || a;
@@ -548,7 +563,7 @@
     if (!was || was.repo !== B.repo || was.busy || !(B.checks || armsOf().some((x) => x.state === 'checking'))) return;
     if (B.ctx.now() - (was.read || 0) >= CHECK_MS) readHist(true);
   }
-  // The panel is drawn whole. A control drawn anew between its press and its release lost the click, so a part that
+  // Each draw puts in its controls anew (ctx.patch). A control drawn anew between its press and its release lost the click, so a part that
   // comes while the pointer is pressed in the panel is drawn after the release (as on the Tests page).
   document.addEventListener('pointerdown', (e) => { B.held = Boolean(B.el && B.el.contains(e.target)); }, true);
   const release = () => { if (!B.held) return; B.held = false; if (B.late) { B.late = false; setTimeout(draw, 0); } };

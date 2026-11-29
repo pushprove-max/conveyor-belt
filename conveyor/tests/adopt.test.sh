@@ -117,6 +117,92 @@ t_adopt() {
     || fail "a push started beside another or with the restart due, or the new loop did not push #5: $out $(cat "$STUB/pushcalls")"
 }
 
+# Bugs (#1945): while the loop's code is stale and its push still runs, it picks nothing until it restarts, so with a
+# stream of engine landings the free slots stay empty; a card picked then does not carry on on the commit it started
+# with after the restart (it is dropped, or handed on with the new commit). Here the loop on $A, with #7 in flight and
+# #6's push running (a stand-in): its first turn, at cap 1, picks nothing; at that turn's wait the pin moves to $B and
+# the cap to 2. The next turn, stale with the push still running, must pick the ready #9 into the free slot; the wait
+# after the turn that picks nothing more ends the push, and the turn after it restarts on $B, with the push gone,
+# handing on #7 and #9, each with $A, both still running. The real new loop on $B, given that list, then keeps #9 on $A.
+t_adoptstale() {
+  local out p7 p9 c9 turns handed lk
+  adoptsetup "[$(issue 9 2026-01-04)]"
+  standin & p7=$!; kids=$p7; adoptcard c-7 7 "$p7" review
+  # One open of the run file for both loops, as the restart's exec keeps the loop's fd 8: #9's stand-in holds its
+  # lock, and a new open of the file beside it is refused.
+  exec {lk}>>"$ST/cards.jsonl.run"
+  echo 6 > "$R/f6.txt"; git -C "$R" add f6.txt && git -C "$R" commit -qm 6 || fail "#6 did not land"
+  adoptrec c-6 6 picked; adoptrec c-6 6 landed "$(jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" '{sha: $s, product: false}')"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  # The wait that ends a turn is a job of the loop's (sleep "$t" &), so the turns are counted in a file. A card the
+  # loop starts is a stand-in that writes "<card> <issue> <its pid> <stale or fresh> <pushing or idle>" as it starts.
+  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) echo "${pusher:-}" > "$STUB/pusher"; tune --arg c "$B" ".plugin.commit = \$c"; loop control cap 2 >/dev/null ;; 2) kill -KILL "$pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
+  # The restart's exec runs $STUB/adoptstale, which writes whether #6's push (its pid saved at the first wait) still
+  # runs (a zombie, killed and not yet reaped, has ended) to $STUB/new.push, then is the stub new loop.
+  printf '%s\n' '#!/usr/bin/env bash' "p=\$(cat '$STUB/pusher' 2>/dev/null); s=\$([ -z \"\$p\" ] || ps -o stat= -p \"\$p\" 2>/dev/null)" \
+    "if [ -z \"\$p\" ]; then echo unknown; elif [ -z \"\$s\" ] || [[ \$s == *Z* ]]; then echo gone; else echo running; fi > '$STUB/new.push'" \
+    "exec '$STUB/adoptloop' \"\$@\"" > "$STUB/adoptstale" && chmod +x "$STUB/adoptstale" || fail "no restart stub"
+  # The output goes to a file: #9's stand-in outlives the loop and would hold a $(...) open until it ends.
+  CONVEYOR_ADOPT="$p7 c-7 7 $A" adoptrun "$V/$A/conveyor" 'me=$BASHPID; BASH=$STUB/adoptstale; push() { standin; }
+    cardrun() { echo "$1 $2 $BASHPID $(stale && echo stale || echo fresh) $(kill -0 "${pusher:-0}" 2>/dev/null && echo pushing || echo idle)" >> "$STUB/cardruns"; standin; }; '"$turns"'; run "" serve' 8>&"$lk" > "$STUB/run.out" 2>&1
+  out=$(cat "$STUB/run.out")
+  read -r c9 _ p9 _ < "$STUB/cardruns" 2>/dev/null; kids+=" ${p9:-}"
+  [ "$(cut -d' ' -f2,4,5 "$STUB/cardruns" 2>&1)" = '9 stale pushing' ] \
+    && grep -qxF "conveyor: the pack pins another Conveyor commit than this loop's $A; cards are still picked until the restart, and the loop restarts on the pinned commit once its push is done" <<<"$out" \
+    || fail "the loop on $A, stale on the pin $B with its push running, did not pick the ready #9 into its free slot, or did not say it goes on picking: $(cat "$STUB/cardruns" 2>&1) $out"
+  grep -qxF "conveyor: restarting on the new code; 2 cards in flight carry on on $A; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them" <<<"$out" \
+    && [ "$(cut -d' ' -f2- "$STUB/new.args" 2>&1)" = "$V/$B/conveyor/conveyor.sh serve" ] && [ "$(cat "$STUB/new.push" 2>&1)" = gone ] \
+    || fail "the loop did not restart on $B once its push ended (push at the restart: $(cat "$STUB/new.push" 2>&1)), with #7 and #9 in flight on $A: $(cat "$STUB/new.args" 2>&1) $out"
+  handed=$(sort "$STUB/new.adopt")
+  [ "$handed" = "$(printf '%s\n' "$p7 c-7 7 $A" "$p9 $c9 9 $A" | sort)" ] && kill -0 "$p9" \
+    || fail "#9, picked on $A before the restart, was not handed to the new loop on the commit it started with, or the restart ended it: $handed"
+  # The real new loop on $B, given that list: it adopts #9 as on $A. Its first wait moves the pin back to $A, and the
+  # restart it makes then (once its push, a stub's, has ended) hands #7 and #9 on again, each with the commit it started on.
+  rm -f "$STUB/new.adopt" "$STUB/new.args"; : > "$STUB/turns"
+  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) tune --arg c "$A" ".plugin.commit = \$c" ;; [2-5]) ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
+  CONVEYOR_ADOPT=$handed adoptrun "$V/$B/conveyor" 'me=$BASHPID; push() { :; }; '"$turns"'; run "" serve' 8>&"$lk" > "$STUB/run2.out" 2>&1
+  exec {lk}>&-; out=$(cat "$STUB/run2.out")
+  grep -qxF "conveyor: restarting on the new code; 2 cards in flight carry on on $A; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them" <<<"$out" \
+    && [ "$(sort "$STUB/new.adopt" 2>&1)" = "$handed" ] && kill -0 "$p9" \
+    || fail "the new loop on $B, handed #9 picked on $A, did not keep it in flight on $A: $(cat "$STUB/new.adopt" 2>&1) $out"
+}
+
+# Bugs (#1945), for a `serve` run from a checkout: a card it picks once the checkout has moved on to new engine code
+# ran the old code's functions with the new code's files (the new card settings, the old lint brief), and its records
+# and the restart named the old commit; and a turn that found the code stale after it read whether the restart is due
+# said "nothing new is picked", and no line said so once picks went on. Here the loop on $A, with #7 in flight and #6's
+# push running: at cap 1 its first turn picks nothing; the cap goes to 2, and $B lands in the checkout in the next turn,
+# just after that turn read the restart as not due (packturn(), which turnopen() calls next). The turn after must say
+# that cards are still picked and pick #9, which runs $B's code (its ctlcheck takes cap 9, which $A's refuses) as $B
+# (RAN); once the push ends the restart hands #9 on with $B and #7 with $A.
+t_adoptfollow() {
+  local out p7 p9 j9 c9 turns
+  adoptsetup "[$(issue 9 2026-01-04)]"; git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"
+  standin & p7=$!; kids=$p7; adoptcard c-7 7 "$p7" review
+  echo 6 > "$R/f6.txt"; git -C "$R" add f6.txt && git -C "$R" commit -qm 6 || fail "#6 did not land"
+  adoptrec c-6 6 picked; adoptrec c-6 6 landed "$(jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" '{sha: $s, product: false}')"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) : > "$STUB/landnow"; loop control cap 2 >/dev/null ;; 2) ;; 3) kill -KILL "$pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
+  # A card the loop starts writes "<card> <issue> <its pid> <RAN> <takes or refuses cap 9>" and runs until killed.
+  CONVEYOR_ADOPT="$p7 c-7 7 $A" adoptrun "$D/conveyor" 'me=$BASHPID; FOLLOW=serve; push() { standin; }
+    eval "$(declare -f packturn | sed "1s/^packturn/realpackturn/")"; packturn() { [ ! -e "$STUB/landnow" ] || { rm -f "$STUB/landnow"; git -C "$D" merge -q --ff-only "$B"; }; realpackturn; }
+    card() { echo "$1 $2 $BASHPID $RAN $(ctlcheck <<<"{\"cap\":9}" >/dev/null 2>&1 && echo takes || echo refuses)" >> "$STUB/cardruns"; standin; }; '"$turns"'; run "" serve' 8>>"$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1
+  out=$(cat "$STUB/run.out")
+  read -r j9 c9 _ < <(awk '$3 == 9' "$STUB/new.adopt" 2>/dev/null); kids+=" ${j9:-}"
+  # #9 loads $B's code in its own process, which the restart does not wait for: no direct check can tell when that
+  # load ends, so the case waits for its line, or for its exit status (cardrun()) when the load failed.
+  wait_until "[ -s '$STUB/cardruns' ] || [ -e '$T/$CASE/cards/${c9:-none}.exit' ]" || fail "#9 neither started nor ended: $out"
+  read -r _ _ p9 _ < "$STUB/cardruns" 2>/dev/null; kids+=" ${p9:-}"
+  grep -qxF "conveyor: the checkout has moved on from this loop's $A; nothing new is picked, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
+    && grep -qxF "conveyor: the checkout has moved on from this loop's $A; cards are still picked until the restart, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
+    || fail "the loop that found its checkout moved on after it read the restart as not due did not say so, then that it picks again: $out"
+  [ "$(cut -d' ' -f2,4,5 "$STUB/cardruns" 2>&1)" = "9 $B takes" ] \
+    || fail "#9, picked by the loop on $A from a checkout on $B, did not run $B's code as $B: $(cat "$STUB/cardruns" 2>&1) $out"
+  grep -qxF "conveyor: restarting on the new code; 2 cards in flight carry on on $(printf '%s\n' "$A" "$B" | sort | paste -sd' ' - | sed 's/ /, /g'); a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them" <<<"$out" \
+    && [ "$(sort "$STUB/new.adopt" 2>&1)" = "$(printf '%s\n' "$p7 c-7 7 $A" "$j9 $c9 9 $B" | sort)" ] \
+    || fail "the restart did not hand on #9 with $B, the commit it runs, and #7 with $A: $(cat "$STUB/new.adopt" 2>&1) $out"
+}
+
 # Bug (#1610): after a restart on new code with cards in flight, the loop pushed the landing owed at the restart, and
 # then no landing for 36 minutes. No condition of the push turn (pushturn()) held it: the loop made no turn, as one step
 # of its turn (turnended(): endcard() and gonewt() read a stuck card's 1.88 GB test log with testfails(), #1609) ran all

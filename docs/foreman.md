@@ -83,6 +83,8 @@ The same second output starts with the rules on working with the owner. Every pr
 12. A hold that you took off (on the Board, or with `control release`) is your release, not a fault. The Foreman does
     not hold that issue again unless you order it, and does not report it as a plugin problem.
 13. An issue with a `## What to build` section needs a `## Design` section that settles what that section leaves open.
+    When a `## Done when` line asks the docs or the brief for a flat rule, the `## Design` section has an `Exceptions:`
+    line that names each case the rule does not cover.
 
 The Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of
@@ -213,7 +215,9 @@ it up:
 - A fix card of a failed release suite was closed with no landed card: the wake names the issue. The release then
   waits for the Foreman, because release-prep does not start again by itself.
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
-  `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. For another card,
+  `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. A wait on another
+  card wakes only when the card it waits on has stopped moving: it is blocked, it is no longer on the belt, or it has
+  had no new action for those minutes (10 minutes when the pack sets none). For another card,
   it gives that card's step and last action. For main, it gives each main-red fix card that is open, with its step
   and last action, or blocked, with its reason. It also names each fix card for those failures that is held for your
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
@@ -265,18 +269,51 @@ limit as a number with its unit, the one place that reads it, and each choice ma
 "A or B". A fix issue with neither `## Cause` nor `## Design` is refused for the missing `## Cause` first. The text of
 the section is not judged.
 
+A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
+`docs/`, `README`, `.md`, `brief`, `guide`, `help text` or `says`, and has a word such as `no`, `never`, `only`, `every`,
+`all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
+the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, the filing command does
+not run, and the Foreman is told which `## Done when` line needs it. A line with such a word and no doc, such as "no
+card starts while paused", is a test of behaviour and needs no `Exceptions:` line.
+
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
-again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`.
+again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. In the JSON
+`body` of a curl or wget post to an issues list, the line must be at the start of the body or after a line break: a
+quoted `"Benefit: ..."` in a sentence does not count. A body that uses a shell variable or `$(...)` is refused, because
+the hook cannot read the text it sends.
 
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
 fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
 a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
-`--json`, `--post-data`). It reads each such post as its own issue. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
-files only that one. It cannot read a body that another command pipes in, so it refuses that issue. If the
+`--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
+curl part after `--next` that goes to one issue, not to the list, files no issue. The value of a curl option is only a
+value: in `--user-agent '--next'`, the `--next` does not start a new part. A redirection such as `>/dev/null` is not
+the value of the option before it. The hook also finds the issues list in the value of `--request-target`, and in an
+`--expand-url` or `--expand-request-target` that curl fills from `--variable` values, also when the path is split over
+two of them (`{{a}}{{b}}`). A redirection such as `&>/dev/null` or `2>&1` does not end the command, and a `curl` that
+is the value of an option (`--user-agent 'curl'`) does not start a new post. A here-document or here-string is part of the body
+only when it is in the filing command's own body text (`--body "$(cat <<'EOF' ...)"`), when it is the only stdin
+redirection of a filing command with `--body-file -` (`gh issue create --body-file - <<EOF`), or when it is in a plain `cat` that pipes straight into a filing command with
+`--body-file -`, with no redirection of its output other than `2>file`, `2>>file` or `2>&1`
+(`cat <<EOF | gh issue create --body-file -`). Bash gives stdin only the last here-document or here-string, so a piped
+one counts only when it is the only one on the `cat` and the filing command has no stdin redirection of its own (`<`, `<<`
+or `<<<`). A `< file` is the body only when it is the only stdin redirection of a filing command with `--body-file -`.
+When that command has two or more (`< good.md <<EOF`, also after a `2>&1`), or one the hook cannot read (`<&3`), the hook reads no body from stdin and refuses the issue. The refusal names those redirections. One in an earlier command (`cat <<EOF; gh issue create ...`), two steps
+back in the pipe, in a command that sends its output away (`>file`, `&>file`, `>&2`), in a command other than a plain
+`cat` (`wc -l <<EOF |`, `cat notes.md <<EOF |`), or piped into a filing command that has its own `--body` is not part
+of the body. A filing command with `--body-file -` and two or more stdin redirections (`< good.md <<EOF`,
+`<<<'...' <<EOF`, `< a.md 2>&1 < b.md`, `< a.md 3< b.md 0>&3`) gets only the last one, so the hook reads none of them and refuses that issue. A
+redirection with another fd number before it (`3< a.md`, `3<<<'...'`) is not stdin, so the hook does not read it as the body. The
+refusal names those redirections, and the Foreman is told to keep one of them or name the body file in `--body-file`. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
+files only that one. The `Benefit:` and heading checks read that same last body. A value joined to `-b` is a body
+too (`-b'<text>'`, `-bText`). An option's value is no body option: in `--title -b'<text>'`, the text is the title. When the last one is a `"$(cat <file>)"` body, the hook reads only that file for this section. A body
+option with a quote or a backslash in it (`'-b<text>'`, `"--body"`, `\-b`), or with a `cat` that is not one whole word of one plain file name
+(`-b "$(cat a.md b.md)"`, `-b "$(cat $f)"`, `-b "$(cat a.md)"x`), is refused, and the Foreman is told that option: write it as `--body <text>`, `-b <text>`
+or `--body "$(cat <file>)"`. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
 `foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends

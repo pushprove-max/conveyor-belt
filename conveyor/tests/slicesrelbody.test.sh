@@ -15,15 +15,18 @@ SPLIT4='{"verdict":"split","why":"two parts","slices":[{"title":"part one","done
 # Issue 7, the rule On, the judge splitting it (SPLIT4). The owner released #7 with one Done-when item (its released
 # entry has that body's sum); GitHub now shows four, an edit made after the release. <mode>: kept, the released body
 # is kept (RELBODIES), as `control release` keeps it; lost, it is not kept; held, it is kept and the owner then runs
-# `control hold 7` (the real command), which takes the released entry out while the picked card stays on the belt.
-# The card's split check then runs as card() calls it.
-relsplit() { # <mode: kept, lost or held>
+# `control hold 7` (the real command), which takes the released entry out while the picked card stays on the belt;
+# closed, as held, and then #7 closes and a later pick's cleanup of the kept bodies (rehold(), lib/pick.sh) runs with
+# #7 no longer open, before the card's split check. The card's split check then runs as card() calls it.
+relsplit() { # <mode: kept, lost, held or closed>
   local b=$'Change src/app.sh.\n\nDone when:\n- only'
   slices on "$SPLIT4" "[$(big 7 | jq -c '.body += "\n- fourth"')]"
   jq -c --arg s "$(printf '%s' "$b" | sha256sum | cut -d' ' -f1)" '.released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
     "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   mkdir -p "$ST/released-bodies"; [ "$1" = lost ] || printf '%s' "$b" > "$ST/released-bodies/7.md"
-  [ "$1" != held ] || loop control hold 7 > /dev/null || fail "control hold 7 was refused"
+  [ "$1" = kept ] || [ "$1" = lost ] || loop control hold 7 > /dev/null || fail "control hold 7 was refused"
+  [ "$1" != closed ] || { jq -cn --arg t "$(date -u +%FT%TZ)" '{card: "c1-7", issue: 7, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+    fx_in 'rehold "[]" && splitcheck c1-7 7'; return; }
   fx_in 'splitcheck c1-7 7'
 }
 # Nothing went to the judge and nothing was filed, the card goes on (0), and run.out has the refusal <why>.
@@ -56,4 +59,12 @@ t_slicesrelbodylost() {
 t_slicesrelbodyheld() {
   relsplit held
   unsplit "edited after its release, then held" "was held after your yes"
+}
+
+# Bug caught (review of the held case's follow-up): after the hold, #7 closed and a later pick removed its kept body
+# (rehold()), as its entry had no sum, while its card was still on the belt; the split check then found neither the sum
+# nor the body and split the edited text of four items. The body is kept while a card of #7 is open, so it is refused.
+t_slicesrelbodyclosed() {
+  relsplit closed
+  unsplit "edited after its release, held, then closed and cleaned up by a later pick" "was held after your yes"
 }

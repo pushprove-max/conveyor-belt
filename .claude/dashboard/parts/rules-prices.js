@@ -144,10 +144,12 @@
     const aliasTo = new Map(), packed = new Set();
     Object.entries(p.aliases && typeof p.aliases === 'object' ? p.aliases : {}).forEach(([x, m]) => { if (typeof m === 'string' && !Object.hasOwn(over, x)) aliasTo.set(x, m); });
     Object.keys(over).sort().forEach((m) => list(over[m] && over[m].aliases).forEach((x) => { if (typeof x === 'string' && !packed.has(x)) { packed.add(x); aliasTo.set(x, m); } }));
+    // Each form is tried in known()'s order, through the aliases: the ID as it is (an alias opus[1m] is its own model,
+    // not the one opus names), with no [1m], with no [1m] and no date, the agy slug; the first that is a model wins.
     const canon = (id) => {
-      const b = String(id).replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, ''), c = aliasTo.get(b) || b;
-      const a = String(id).replace(/^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$/, '$1'), s = aliasTo.get(a) || a;
-      return isModel(c) || !isModel(s) ? c : s;
+      const s = String(id), b = s.replace(/\[[^\]]*\]$/, '');
+      const to = [s, b, b.replace(/-\d{8}$/, ''), s.replace(/^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$/, '$1')].map((x) => aliasTo.get(x) || x);
+      return to.find(isModel) || to[2];
     };
     // The models: each built-in one (its fast mode is its second line) and each the pack prices or adds; a fast mode
     // whose model has no price of its own is a row of its own, as no row has it as its second line.
@@ -408,9 +410,11 @@
     li.dataset.model = id; li.dataset.group = `price:${id}`;
     b.type = 'button'; b.dataset.act = 'price-line'; b.setAttribute('aria-expanded', String(open));
     b.append(h('span', 'rules-price-linename', nameIn(P, id, kind)), h('span', 'rules-price-lineprice', `${usd(r && r.input)} / ${usd(r && r.output)}`), source(from));
+    // Read at the press: its edit may have opened since the line was drawn.
     b.addEventListener('click', () => {
-      if (!open) S.priceOpen.add(key);
-      else { S.priceOpen.delete(key); if (ed) S.priceEdit = null; }
+      const now = editIn('line', id);
+      if (!now && !S.priceOpen.has(key)) S.priceOpen.add(key);
+      else { S.priceOpen.delete(key); if (now) S.priceEdit = null; }
       draw();
     });
     li.append(b);
@@ -531,10 +535,10 @@
       out.replaceChildren(...hit.slice(0, n).map((x) => line(P, ...x)));
       hint.textContent = q && !hit.length ? 'No model matches.' : hit.length > n ? (q ? `The first ${n} of ${hit.length} that match show.` : `The first ${n} show. Type to find one of the others.`) : '';
       hint.hidden = !hint.textContent;
-      // Drawn after the panel's draw: while a change is out, its controls are off as the panel's are (lock in rules.js).
-      if (S.busy) out.querySelectorAll('button, input, select').forEach((b) => { b.disabled = true; });
     };
-    find.addEventListener('input', () => { S.priceFind = find.value; fill(); });
+    // The panel is drawn again in place (parts/rules-place.js), from the prices now: not this draw's list, which a
+    // later draw leaves off the page, and whose rows the next draw could not match.
+    find.addEventListener('input', () => { S.priceFind = find.value; draw(); });
     top.append(find, button('+ Add model', 'btn-quiet', 'price-add', 'Add a model the table has not got', () => { S.priceAdd = S.priceAdd || addDraft(''); S.priceOpen.add('rest'); draw(); }));
     d.append(h('summary', null, `${plural(rest.length, 'other model', 'other models')}, not in use`), top, ...(S.priceAdd ? [addForm(P)] : []), out, hint);
     fill();

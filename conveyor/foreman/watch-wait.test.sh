@@ -82,5 +82,39 @@ check 'a wait under the pack'"'"'s waitWake gives no wake' nope poll card 4
 check 'a card waiting the pack'"'"'s waitWake on another card wakes' poll card 5
 check 'its line names that card, its step and its last action' has card 'card: #50 has waited 5 minutes on #51 (at review, last action: codex review round 2)'
 
+# Bug (#1946): a card waiting on a card that still moved (a long review, a build with new actions each minute) woke the
+# Foreman after waitWake minutes all the same, and it had nothing to fix. Now a wait on another card wakes only when that
+# card stopped moving: its last action (the newer of its belt live.at, when the step began, and live.lastOutputAt, its
+# last output) waitWake minutes old (the default 10 here), blocked (health blocked, off the belt) or gone from the belt.
+# c70 is a review that began 12 minutes ago and took a new action 2 minutes ago (bug: reading live.at alone woke on it).
+# One with no readable time cannot be shown to have stopped, and does not wake. Each card here has waited 12 minutes at the poll.
+fixture moving "$(jq -cn --arg at "$AT" --arg new 2026-11-17T08:10:00Z '{queue: {next: []}, health: ('"$HEALTH"' | .waitingOnCard = [
+    {card: "c60", issue: 60, since: $at, waitsOn: {card: "c70", issue: 70, state: "review"}},
+    {card: "c61", issue: 61, since: $at, waitsOn: {card: "c71", issue: 71, state: "build"}},
+    {card: "c62", issue: 62, since: $at, waitsOn: {card: "c72", issue: 72, state: "blocked"}},
+    {card: "c63", issue: 63, since: $at, waitsOn: {card: "c73", issue: 73, state: "build"}},
+    {card: "c64", issue: 64, since: $at, waitsOn: {card: "c74", issue: 74, state: "build"}},
+    {card: "c65", issue: 65, since: $at, waitsOn: {card: "c75", issue: 75, state: "gone"}},
+    {card: "c66", issue: 66, since: $at, waitsOn: {card: "c76", issue: 76, state: "landing"}},
+    {card: "c67", issue: 67, since: $at, waitsOn: {card: "c77", issue: 77, state: "landing"}}]
+  | .blocked = [{card: "c72", issue: 72, reason: "review failed", since: $at}]), belt: [
+  {card: "c70", issue: 70, step: "review", live: {action: "codex review round 3", at: $at, lastOutputAt: $new}},
+  {card: "c71", issue: 71, step: "build", live: {action: "Bash: npm test", at: $at, lastOutputAt: $at}},
+  {card: "c73", issue: 73, step: "build", live: null},
+  {card: "c74", issue: 74, step: "build", live: {action: "Bash: make", at: "not a time"}},
+  {card: "c76", issue: 76, step: "landing", live: {action: "waiting for the release of 1.2.0: no card lands on main until it ends", at: $at, lastOutputAt: $new}},
+  {card: "c77", issue: 77, step: "landing", live: {action: "queued for the next batch: card c78 has the landing turn", at: $at, lastOutputAt: $new}}]}')" '{}'
+check 'a 12-minute wait beside cards that moved and stopped wakes' poll moving 12
+check 'no wake for the wait on a card whose last action is 2 minutes old' nope grep -qF '#60 ' "$T/moving.wake"
+check 'the wait on a card whose last action is 12 minutes old wakes' has moving 'moving: #61 has waited 12 minutes on #71 (at build, last action: Bash: npm test)'
+check 'the wait on a blocked card wakes' has moving 'moving: #62 has waited 12 minutes on #72 (blocked: review failed)'
+check 'no wake for the wait on a card with no last action' nope grep -qF '#63 ' "$T/moving.wake"
+check 'no wake for the wait on a card whose last action time does not read' nope grep -qF '#64 ' "$T/moving.wake"
+check 'the wait on a card gone from the belt wakes' has moving 'moving: #65 has waited 12 minutes on #75 (gone)'
+# Bug (E3): an engine wait (push.sh releasewait(), claim.sh's landing turn) rewrites its live record each poll, so its
+# lastOutputAt is 2 minutes old while it has taken no new action for 12: reading that heartbeat held these wakes.
+check 'the wait on a card held 12 minutes in an engine wait with a fresh heartbeat wakes' has moving 'moving: #66 has waited 12 minutes on #76 (at landing, last action: waiting for the release of 1.2.0'
+check 'the wait on a card queued 12 minutes for the next batch with a fresh heartbeat wakes' has moving 'moving: #67 has waited 12 minutes on #77 (at landing, last action: queued for the next batch'
+
 [ "$fails" = 0 ] || { cat "$T"/*.err >&2; exit 1; }
 echo "ok watch-wait" # the pass of the case its FAIL lines name, as the main-red proof reads it

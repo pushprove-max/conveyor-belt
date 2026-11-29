@@ -63,7 +63,7 @@
 #   command holding `issue create` or `issue new`: gh's, or the engine's gh-write) starts held, so nothing it files is
 #   built before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. A fix
 #   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused first (no_cause); an
-#   issue with a `## What to build` section and no `## Design` section is refused next (no_design), and after that an issue filed by `issue create` (or `new`), `ask <project> testissue`, `conveyor.sh testissue` or another filing command that carries a body or posts fields, or a curl or wget body written in the command, to an issues list, with no line `Benefit: <text>` or `Guards: <text>` (no_benefit), and last such an issue with no `## Done when` section that holds a `- <text>` bullet (no_donewhen).
+#   issue with a `## What to build` section and no `## Design` section is refused next (no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never, only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section (no_exceptions), and after that an issue filed by `issue create` (or `new`), `ask <project> testissue`, `conveyor.sh testissue` or another filing command that carries a body or posts fields, or a curl or wget body written in the command, to an issues list, with no line `Benefit: <text>` or `Guards: <text>` (no_benefit), and last such an issue with no `## Done when` section that holds a `- <text>` bullet (no_donewhen).
 #   filing, before the command runs, marks every record (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to start them held
 #   (another project's too, as the command may file there) (conveyor.sh control start held), so an issue is held from its first sight, however long the command runs on;
 #   when a record cannot be set, or the command is to run in the background, the command is refused. filed holds every
@@ -614,15 +614,15 @@ context_state() {
 # repository's issues list or the GraphQL endpoint (`curl https://api.github.com/repos/example/alpha/issues`,
 # `.../graphql`) counts as filing; one issue (`.../issues/7`) does not. \uXXXX, \xXX and %XX escapes are decoded first,
 # so `\u0069ssues` is seen too. A curl or wget whose request is read from a file (`curl --config file`, `wget -i file`)
-# or that writes with an expansion in it cannot be read, so it counts as filing. A read taken for filing only holds new
-# issues until `filed` starts them in the queue again.
+# or that writes with an expansion in it cannot be read, so it counts as filing, as does a curl that writes to an `--expand-url` or
+# `--expand-request-target` with a `{{name}}` (`{{a}}{{b}}` can name the list). A read taken for filing only holds new issues until `filed` starts them in the queue again.
 # Its limit, accepted: it reads the command as written, in the forms above. It does not try to see through deliberate
 # shell indirection beyond them (a command run through eval or a script, a gh or gh-write named through a variable,
 # other quoting tricks), which is out of scope: it checks agents' own commands and is not a security boundary.
 # The program is files.jq, which the plugin's hook lines (filing-hook.sh) read too, so a command that files no issue
 # ends there, before the shim looks for the engine.
 files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
-# filing_read, no_cause, no_design, no_benefit and no_donewhen, and their refusals NO_CAUSE, NO_DESIGN, benefit_refusal and donewhen_refusal: filing-cause.sh (no_donewhen and donewhen_refusal in filing-donewhen.sh, which it sources).
+# filing_read, no_cause, no_design, no_exceptions, no_benefit and no_donewhen, and their refusals NO_CAUSE, NO_DESIGN, NO_EXCEPTIONS, benefit_refusal and donewhen_refusal: filing-cause.sh (no_donewhen and donewhen_refusal in filing-donewhen.sh, no_exceptions and NO_EXCEPTIONS in filing-exceptions.sh, which it sources).
 . "$FHERE/filing-cause.sh" || exit 1
 # Every Foreman of the host file, and every lane's filer, files against the same records, so what filing set held is
 # kept in one list for all ($SF/held, beside the host file), and each filing in flight adds a line to $SF/in (the
@@ -635,7 +635,7 @@ filing() {
   in=$IN
   if foreman "$SID" && filing_read "$in"; then
     if no_cause; then deny "$(cause_refusal)"; return 0; fi
-    if no_design; then deny "$NO_DESIGN"; return 0; elif no_benefit; then deny "$(benefit_refusal)"; return 0; elif no_donewhen; then deny "$(donewhen_refusal)"; return 0; fi
+    if no_design; then deny "$NO_DESIGN"; return 0; elif no_exceptions; then deny "$NO_EXCEPTIONS"; return 0; elif no_benefit; then deny "$(benefit_refusal)"; return 0; elif no_donewhen; then deny "$(donewhen_refusal)"; return 0; fi
   fi
   files "$in" || return 0
   # A command run in the background has its filed hook as soon as it starts: the records would start new issues in

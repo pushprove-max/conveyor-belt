@@ -8,6 +8,7 @@ import { clone, boot, deliver, next, full, settle, act, rulesP, cases } from './
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
+const PRESETS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8'));
 const box = (w) => w.document.getElementById('onboard');
 const steps = (w) => Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
 const step = (w) => box(w).querySelector('[aria-current="step"]').textContent;
@@ -113,12 +114,81 @@ test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut t
   const drop = new w.Event('drop', { bubbles: true, cancelable: true });
   drop.dataTransfer = { getData: () => 'issue' };
   const posts = await sent(w, () => act(box(w), 'lane-1').dispatchEvent(drop));
-  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', [JSON.stringify([['issue'], [], [], [], [], [], [], ['test']])]]],
-    'the drop of GitHub issues on Card 1 sends all eight lanes, Card 8\'s Test fixes kept');
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null, null, null, null, null, null, null])]]],
+    'the drop of GitHub issues on Card 1 sends Card 1 of the eight lanes, Card 8\'s Test fixes kept');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'true', 'the saved drop sets Lanes');
   assert.equal(rowOf(w, 'cap').dataset.set, 'true', 'the saved drop sets Cards at once, at the 8 the lanes were drawn for');
   const nexts = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.deepEqual(nexts.filter((p) => p.action === 'cap'), [], `Next after the lanes drop sends no cap change: ${JSON.stringify(nexts)}`);
+});
+
+// Bug: with a preset of Cards at once 2 picked, in a project at cap 3 with Card 3 at Test fixes, Setup drew Lanes for
+// the preset's 2 cards: GitHub issues given to Card 1 sent two lanes and the host dropped Card 3's Test fixes, with an
+// Undo that put back only the two. Lanes is now drawn at the cap in force when the preset's cap would cut a lane with
+// kinds; with no such lane it is still drawn at the preset's cap.
+for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']], [['issue'], null, null]], ['three open lanes', [[], [], []], [['issue'], null]]]) {
+  test(`Setup: a preset's Cards at once 2 and a Lanes edit at cap 3 with ${shape}`, async () => {
+    const d = snap(null);
+    Object.assign(d.panels.rules.data.control, { cap: 3, lanes });
+    d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null,
+      presets: [{ id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2 } }] };
+    const w = boot({ tab: 'rules' });
+    deliver(w, d);
+    const pick = act(box(w), 'onboard-copy');
+    pick.value = 'preset:careful';
+    pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await settle();
+    await toLimits(w);
+    act(box(w), 'lanes-kind-issue').click();
+    const posts = await sent(w, () => act(box(w), 'lane-1').click());
+    assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify(want)]]],
+      `Careful (cap 2), lanes ${JSON.stringify(lanes)}: GitHub issues on Card 1 sends the edit ${JSON.stringify(want)}`);
+  });
+}
+
+// Bug: at cap 2 with Card 3 at Test fixes (`control cap 2`, then `control lanes '[[],[],["test"]]'`), Setup on its
+// Factory default picked drew Lanes at the cap in force, and GitHub issues given to Card 1 sent
+// `lanes '[["issue"],[]]'`: raising Cards at once to 3 then no longer brought back Card 3's Test fixes.
+test('Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved past it', async () => {
+  const d = snap(null);
+  Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [[], [], ['test']] });
+  // Factory default as the plugin ships it (conveyor/lib/presets.json), so its own cap and rules are the ones picked.
+  const factory = PRESETS.presets.find((p) => p.id === 'factory-default');
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [factory] };
+  const w = boot({ tab: 'rules' });
+  deliver(w, d);
+  const pick = act(box(w), 'onboard-copy');
+  pick.value = 'preset:factory-default';
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(pick.value, 'preset:factory-default', 'Start from a preset or a project holds Factory default');
+  await toLimits(w);
+  act(box(w), 'lanes-kind-issue').click();
+  const posts = await sent(w, () => act(box(w), 'lane-1').click());
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null])]]],
+    `cap 2, lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone, and the host keeps Card 3: ${JSON.stringify(posts)}`);
+});
+
+// Bug: at cap 2 with three saved lanes (`control lanes '[[],[],["test"]]'`), Setup drew Lanes for the two cards in
+// force, and GitHub issues given to Card 1 sent only two lanes: `control lanes` replaced the list and Card 3's Test
+// fixes was lost, with no Undo. A Lanes edit now sends only the lanes it changes, null for each other, and the host
+// keeps the rest (t_lanesedit, conveyor/tests/cardlanes.test.sh, runs this input on the host and keeps Card 3).
+test('Setup: a preset\'s Cards at once 2 and a Lanes edit at cap 2 keep Card 3\'s Test fixes saved past the cap', async () => {
+  const d = snap(null);
+  Object.assign(d.panels.rules.data.control, { cap: 2, lanes: [[], [], ['test']] });
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null,
+    presets: [{ id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2 } }] };
+  const w = boot({ tab: 'rules' });
+  deliver(w, d);
+  const pick = act(box(w), 'onboard-copy');
+  pick.value = 'preset:careful';
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  await toLimits(w);
+  act(box(w), 'lanes-kind-issue').click();
+  const posts = await sent(w, () => act(box(w), 'lane-1').click());
+  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null])]]],
+    'Careful (cap 2), cap 2 and lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone of the two lanes drawn');
 });
 
 // Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap).
@@ -157,9 +227,21 @@ test('Setup: Next on Limits does not cut a lane with kinds past the default cap'
 for (const [shape, lanes] of [['no lanes listed', []], ['eight open lanes', [[], [], [], [], [], [], [], []]], ['two lanes', [['test'], []]]]) {
   test(`Setup: Next on Limits sends the default cap with ${shape} at cap 8`, async () => {
     const w = await limits(8, lanes);
-    assert.deepEqual(capSent(await clickNext(w)), [['off']], `onboard-next with cap 8 and lanes ${JSON.stringify(lanes)} sends cap off`);
+    assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], `onboard-next with cap 8 and lanes ${JSON.stringify(lanes)} sends cap off keep`);
   });
 }
+
+// Bug: Next checked the lanes of the snapshot only. A `control lanes` saved after it (Card 8 at Test fixes) was not in
+// the eight open lanes shown, so Next sent cap off, the host cut Card 8, and Next set Lanes. Next now sends
+// `cap off keep`, which the host refuses on the record it holds (t_capkeep): refused, the step stays and Lanes is not set.
+test('Setup: Next on Limits stays when the host refuses a cap that cuts lanes saved after the snapshot', async () => {
+  const w = await limits(8, [[], [], [], [], [], [], [], []]);
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap off keep: it would cut the kinds of Card 8 (control lanes); nothing changed') };
+  assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], 'onboard-next with cap 8 and eight open lanes shown sends cap off keep');
+  assert.match(step(w), /Limits/, 'onboard-next refused by the host stays on Limits');
+  assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next refused by the host does not set Lanes');
+  assert.match(box(w).querySelector('.rules-note').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
+});
 
 // Bugs: Keep as shown on a row with a change not saved (an ssh box for the Release suite, a model added in Pick
 // settings) set the rule with the saved value, and Next did the same; Keep as shown on Lanes left Cards at once unset,

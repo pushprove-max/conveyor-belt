@@ -46,7 +46,9 @@ Some pack settings that this site names:
   `bin/ast-grep` and `bin/cb-ast` wrappers, and the scripts in `.claude/scripts/` that the loop runs (`decision.sh` and the `dashboard_limit*.py` files). The engine's
   tests, the files in `conveyor/state/` and `conveyor/README.md` are not engine code. After a commit that changes no
   engine code, the loop goes on picking cards with no restart, and its log says "Conveyor commit <sha> changes no
-  engine code; the loop goes on without a restart". While a release run is in progress, the loop does not restart:
+  engine code; the loop goes on without a restart". Until a `serve` loop restarts on a new commit, it goes on picking
+  cards into its free slots. Each of these cards goes on with the code it started with, and the restarted loop keeps
+  it. A loop that runs from a checkout starts each of these cards on the checkout's new code. While a release run is in progress, the loop does not restart:
   it goes on with its current code and restarts on the new commit when the run ends. A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
@@ -321,7 +323,9 @@ The rule **Skip the Test step** is off in a new project. When it is on, a card's
 the card's tests before its first review is part of the Test step: it does not run, and the card has no test line
 before that review. After the review, and after each fix round, the card goes on to land with no test run. The check
 of a bug card does not run its tests on main's code. The card's test line has the result `skipped`, and its reason is
-`the rule Skip the Test step is on: no test ran`. The Board leaves the Test step out of the card's track. The lint check, the
+`the rule Skip the Test step is on: no test ran`. The Board leaves the Test step out of the card's track, out of
+**Show the time of every step** and out of the card's details in the 3D view. A Test step that failed or is in progress
+stays. The lint check, the
 product checks, the project's checks, the reviews, the landing and the push run as usual. The run before a push and a
 release's suite do not change. The rule leaves the test runs of the build and fix sessions as they are: a session
 runs the tests of its change while it works, unless the rule **Only the Test step runs tests** is on. Two checks
@@ -556,18 +560,27 @@ records the verdict, the slices and the reason.
   were sub-issues closes when the last slice lands, or closes because main already does what it asks. Conveyor files
   no slice, and builds the issue whole, when a slice that an earlier card filed for the issue's grown change is still
   open ([A change that grows while it is built](#a-change-that-grows-while-it-is-built)), or when it cannot read the
-  open follow-ups of the issue. The `split` line tells why.
+  open follow-ups of the issue. The `split` line tells why. If a card stops after it records the split and before it
+  holds the issue, the loop holds the issue and blocks the card. The issue stays held as the umbrella of its slices,
+  and Conveyor closes it when the last slice lands. Do not retry it.
 
 A card can stop while it files the slices of a split. Then the next card of the issue files the slices that are
 missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also
 gets `Depends on:` the new slice. Conveyor does not pick a slice that the stopped card filed until the next card of
-the issue records the split or withdraws that slice. It does not pick a kept slice until its `Depends on:` lines name
-each new slice that it depends on. The Board and a run with `--only` show the split as the reason. An issue that
+the issue records the split or withdraws that slice. It does not pick a slice that the recorded split does not keep.
+It does not pick a kept slice until its `Depends on:` lines name each new slice that
+it depends on. When Conveyor reads the issues again after the split is recorded, the slice's own `Depends on:`
+lines count, so a change made after the split stays, for example `conveyor.sh control depends <slice> remove
+<issue>`. The Board and a run with `--only` show the split as the reason. An issue that
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
-already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
-confirm that it closed the slices filed before it. GitHub can save a slice although its create fails, for example
+already took one of them. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
+filed or kept from the stopped card, and then withdraws them. It blocks the card when a card already took one of
+them, or when GitHub does not confirm that it closed one of them. If GitHub does not confirm a close, the slice can
+stay held. When a later card files the split whole and the issue is queued, that card queues such a slice again. A
+kept slice that you held stays held until you release it.
+GitHub can save a slice although its create fails, for example
 when it times out. Conveyor then looks for that slice in the open issues and withdraws it with the others. If Conveyor
 cannot read the open issues, or the slice is not in them yet, it blocks the card, because GitHub can still save it.
 When the privacy check stops a slice before Conveyor sends it, Conveyor does not block the card for that slice.
@@ -618,9 +631,13 @@ example a fix card of a red main, are not counted.
 
 A card can start after an earlier card of the issue stopped while it filed slices. If a slice that the stopped card
 filed is still open and takes files of the change, and the card files no slices of its own, Conveyor blocks the card
-before its review. This is true with each setting of Split large issues, also when the judge keeps the change. A slice
-whose text no longer names the card that filed it counts too. The blocked line names the slice and its files. Close
-the slice, and then retry the card.
+before its review. This is true with each setting of Split large issues, also when the judge keeps the change. If you
+rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. If
+Conveyor cannot find the files of such a slice, it counts all the same, and the blocked line tells you that its files
+cannot be read. A slice
+whose text no longer names the card that filed it also counts, with the files it lists now. When the stopped card
+recorded its plan, such a slice counts only if a line of its text still gives its place, such as "slice 1 of 2", and
+the stopped card planned that many slices. The blocked line names the slice and its files. Close the slice, and then retry the card.
 
 Conveyor does not count the files of a follow-up or of a fix card that has no issue.
 
@@ -1154,6 +1171,13 @@ accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Ev
   has entries and no open docs sweep card, at most one card for each area in 24 hours. When it is off, only
   `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
   `conveyor.sh control rules docsweeps=on|off` sets it
+  ([Harm or self-heals](cards.md#harm-or-self-heals)),
+- `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
+  `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
+  list that has parked `harm` entries and no open harm batch card. The card holds up to 10 of those entries and goes
+  to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
+  only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)).
 
 Every card on the belt counts against the cards at once, in any step. A card that waits counts too: for example, a
@@ -1191,14 +1215,27 @@ A card keeps its lane until it ends. A change of the lanes applies to the next c
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
 on that lane. A queued card that a card on the belt waits for starts on a free lane of its kind. When no free lane runs
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
-at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. The control record
+at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. A lane that
+`conveyor.sh control lanes` saves past the cards at once stays in the record, and comes back with its kinds when you
+raise the cards at once. A change on Lanes on the Rules tab, and its Undo, keep that lane too. When the lanes change
+after a change on the Rules tab, for example with `conveyor.sh control lanes`, its Undo changes no lanes and says why,
+and **Last change here** shows no Undo for it. This is also true when the Board does not show the new lanes yet,
+because the host refuses the Undo. A lower cards at once that cut lanes gets the same check on the lanes its Undo puts
+back. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
 lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
 wide or less, the lanes stack, one lane to a row.
 
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for
-test fixes and main-red fixes, test fixes first. The Rules tab shows the queue as it goes through the lanes, and each
+test fixes and main-red fixes, test fixes first. `conveyor.sh control lanes '<lanes>' from '<was>'` sets them only
+while the record holds the lanes `<was>` (`[]` when it lists none), and else changes nothing.
+`conveyor.sh control lanes edit '<lanes>'` changes only some lanes:
+Card 1 first, each item a lane's kinds, or `null` to keep that lane. Each lane past the list stays as saved too. For
+example, `conveyor.sh control lanes edit '[["issue"], null]'` gives Card 1 GitHub issues and keeps every other lane. A change on Lanes on the
+Rules tab, and its Undo, is sent this way, so it does not remove a lane that it does not show, or one that was given kinds
+after the Board last read the project. A starting shape is different: it sets each lane shown, and keeps only the lanes
+past those. The Rules tab shows the queue as it goes through the lanes, and each
 card on the belt shows its lane ("Card 2") in the colour of its kind.
 
 Setup writes the control record of a new project. In it, new issues start held, and each issue that is open at setup
@@ -1305,13 +1342,18 @@ Before each pick, Conveyor compares the text of each such issue with the kept su
 your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
 after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
+new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card in
+that turn. When the issue is ready to start on a later turn, the same-file check judges the new text first, unless
+the check that ran during your release made the issue wait on another issue: the issue then keeps that `Depends on:
+#N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
 check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
 as the text you released, and does not hold the issue again. A card that is on the belt already is not
 stopped, but its builder gets the text that you released, not the changed text. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count, and nor does a line when GitHub does not give the whole edit
-history of the issue. Split large issues also reads the text that you released, so it does not file parts from the
+history of the issue. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
+each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
+removes a copy of your line, your copies still count while the text has that many copies. Split large issues also reads the text that you released, so it does not file parts from the
 changed text. If you hold the issue after its card was picked, Split large issues does not split that card.
 `foreman status` shows the held
 issue as "changed by @<login> after your yes".

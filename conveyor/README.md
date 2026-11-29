@@ -6,7 +6,8 @@
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
-tab). The cap counts every card of the project on the belt, in any step: its brief, build, fix, review (with the
+tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
+changes nothing and names that lane. The cap counts every card of the project on the belt, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
 card that waits at its landing claim on another card still counts. A card whose landing fails (main moved, a conflict)
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
@@ -28,7 +29,9 @@ each project that builds, reviews, tests or lands, and leaves out the waiting ca
 
 `conveyor.sh control lanes '<lanes>'` sets the kinds of card that each card at once can start (Lanes on the Rules tab;
 docs/configuration.md, Lanes): a JSON array with Card 1 first, each lane an array of kinds in their order, `[]` for an
-open lane. `conveyor.sh control lanes lend on|off` sets what a lane with kinds does while the queue has none of its
+open lane. With `from '<was>'` after the lanes, it sets them only while the record holds the lanes `<was>`.
+`conveyor.sh control lanes edit '<lanes>'` changes only some lanes: Card 1 first, each item a lane's kinds, or
+`null` to keep that lane. Each lane past the list stays as saved too. The Rules tab sends its Lanes changes this way. `conveyor.sh control lanes lend on|off` sets what a lane with kinds does while the queue has none of its
 kinds: it starts the next card of any kind (on), or it stays free for them (off, the default). A card that starts on a
 lane names its lane and its kind on its picked line.
 
@@ -148,16 +151,21 @@ its own, and the Board's Rules tab sets them in its Judge row.
   ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
+- `followupdepth`: the follow-up depth cap, a whole number from 1 to 5. The card of a follow-up at this depth files no
+  new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
   (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)).
 
-Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `followupdepth`, which is a depth, 3 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
 replaces the list, so give every issue that is to stay on it. It takes issue numbers and card IDs. With no issue, it
-is refused and the list stays as it was; `conveyor.sh control` prints the list. `conveyor.sh control unpin <issue>...`
+is refused and the list stays as it was; `conveyor.sh control` prints the list. With `--was <json list>` before the
+issues, the list changes only when it now holds the pins in that JSON list (each a string), and the command is
+refused otherwise and the list stays as it was; each order the Board sends, and its Undo of a pin change, sends it,
+so it does not drop a pin that another browser set. `conveyor.sh control unpin <issue>...`
 takes issues out of the list and leaves the others in their order.
 
 `conveyor.sh control land-as main|pr|default` sets Land as (`landAs` in the record; null, the default, is the pack's
@@ -208,7 +216,9 @@ goes turn after turn. Each turn calls these functions in this order:
 - `turncount` counts the cards that build against the cap, the cards that wait, and the cards in their review or
   Test step, and writes `loop.json`.
 - `turnrestart` runs only when the loop's code is stale and a new script is known. It restarts the loop on the new
-  code, and the new loop adopts the cards in flight. A new commit of the loop's checkout, or a commit taken while the
+  code, and the new loop adopts the cards in flight. Until the push that runs has ended, the loop of a `serve` that
+  knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
+  on the checkout's new code). A new commit of the loop's checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
@@ -269,6 +279,7 @@ part of a split issue, which that issue waits for: hold it instead. A split part
 release` take issue numbers and card ids in one list and act on each. If one argument does not fit (a card id that is
 not waiting to be picked, or a word that is neither an issue number nor a card id), they name it and change nothing.
 A release that names the umbrella of a split, while the split holds it, changes nothing too: queue its slices instead.
+A `retry` of an umbrella whose slices are GitHub issues also changes nothing.
 A card the loop has picked is stopped with `conveyor.sh shut <card id>` as before.
 
 ## The judge
@@ -961,8 +972,9 @@ and a file with no such case run whole. The command gets those cases in `CONVEYO
 line each; a command that does not read it runs each file whole. The list then has `cases`, `[{"file", "case"}]`, and
 a `why`, `the card ran <n> changed cases of <m> test files`, which the output and the Board's step show. The test
 files that the test map and the links give the change's other files also run, at most 5 of them, as for a change with
-no test file, and the `why` says how many. A change with
-none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
+no test file, and the `why` says how many. The list that `test.command` (below) gets also holds the card's own test
+files that the test map gives and no link gives, so a file that it lists for the change runs also when the test map
+gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each test file that `.conveyor/test-links.json` links to a changed file also runs, whole, and the note says how
 many of them ran past the 5. A link to a test file that has a pass on record with the files it read is not used:
 that test file runs when its last pass read a file that the change touches. A link between two engine files is always
@@ -1987,8 +1999,17 @@ runs for 45 minutes at most. A debugger runs on `claude` or `codex`. The command
 case the file does not have by its whole name, a path that is not a test file of main, an effort
 that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
 debugger, one on a line. A case name in fixture text, such as a heredoc or a quoted string, is not a case of the
-file. A JavaScript case name made by a template string is a case when the loops round the test can make it. When
-the code holds a value of a loop in a place that is not the loop head, such as a const or `Object.entries()`, a name
+file. In a bats file, only a `@test` is a case. In a shell test file, a case is a `t_<name>() {` function at the left
+edge, with a name of lower-case letters and digits only. When the file has a `SEL=${CONVEYOR_SHELL_TEST_CASE:-<list>}`
+line, a case is a name of that list (`ALL="..."`, `cases=(...)`, or every `t_` function through `declare -F`) with a
+`t_<name>() {` function at the left edge, and the name can have a `_`. A helper function, a `t_` function that the
+list does not name, or a function inside another function is not a case. When the command cannot read the list, it
+refuses the file and gives the line of `SEL=`. A JavaScript case name made by a template string is a case when the loops round the test can make it. When
+the loop goes over a const that the file sets at its top, an array or `Object.entries()` of an object, the names
+come from the rows of that const. A part of a row, such as `${p.id}`, is read when the row is an object with that
+key, or the name of a const that holds such an object. That const can also be a call of a function of the file that
+returns the object at once, such as `${A.name}` of `const claude = adapter('claude')`. When the file changes that
+const (for example with `push()`), or the code holds a value of a loop in another place, such as an import, a name
 that fits the template is refused, and the message names the line of the template.
 
 `conveyor.sh testissue <test file> <title> <body>` is the Board's File an issue about one test file: it files the
@@ -2199,9 +2220,9 @@ its own, as does a card whose Test step reuses its pass from before the review. 
 The turn goes to a card that is ready to land. A card that holds its files and has to be brought onto main, reviewed,
 fixed or tested again first gives way for that time: it holds nothing, the cards behind it that are ready land
 meanwhile, and it claims again once it is ready (its review and tests passed and its change applies to main), after
-the cards that were waiting for its files when it gave way. The Board shows it as "fitting onto main (gave way to
-#N)", N being the card that took its turn, or as "gave way to #N while fixing" when its tests failed and it gave way
-for their fix; its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
+the cards that were waiting for its files when it gave way. On the belt, the Board shows it as "Waiting behind #N", N
+being the card that took its turn, or that card's name when it has no issue; hover over it to see if the card fits its
+change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
 but not while it waits for main to change when main is red.
 
 With batches on (`landBatch` over 1), a card that would wait on a card that holds its files, and that it does not go
@@ -2382,7 +2403,8 @@ checkout that session is in, never in the plugin install: on the host that is th
 host is another) it is that checkout's own `conveyor/state/foreman/rulings.jsonl`, made on the first answer. Its open decisions are its project's own ledger (`.claude/metrics/decisions.jsonl` in that project's
 main checkout): every question its picker asks becomes a row there. No picker is refused: there is no check for a
 question that repeats an open decision, or one answered in the last 24 hours. It reaches you like any other; a repeat of an
-open decision is that decision asked again, so your answer closes it and leaves no open row for the question. Its rules are `rules.md` in that folder, loaded at its start. Claude Code's own auto-memory is kept per checkout path, so a Foreman in a project's main checkout has
+open decision is that decision asked again, so your answer closes it and leaves no open row for the question. When you write a message in place of an answer, each
+picker question still open is closed with the answer "declined: the owner wrote a message instead". Its rules are `rules.md` in that folder, loaded at its start. Claude Code's own auto-memory is kept per checkout path, so a Foreman in a project's main checkout has
 that project's memory; never point a Foreman at another project's memory or state. The Board still shows every
 project on the machine: it is a view, not a Foreman.
 

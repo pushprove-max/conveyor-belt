@@ -34,6 +34,15 @@ HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
   def again: .seen = $t | .sightings = (.sightings // 0) + 1 | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
     | (if (.area // "") == "" and ($l.area // "") != "" then .area = $l.area else . end)
     | (if $l.effect then .effect = $l.effect | .why = $l.why | (if .from == "sort" and $l.from != "sort" then . else .finding = $l.finding end) else . end) else . end;'
+# jq: a row of HEALSDROPPED that a listing takes back to the self-heals list keeps its dropped mark as expired, with the
+# fields again sets from the sighting as they were (was: only those it had); a row that goes back to the record as it
+# expired (healsharm(), healsdrop(), lib/heals.sh; healsunput(), lib/review.sh) takes its dropped mark and those fields back,
+# so the Board shows the source of the earlier move or drop, not the later sighting's issue and reason. A row with
+# no was (taken back by healstake(), lib/followups.sh, which sets no field) keeps its fields.
+HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "finding"];
+  def healskeep: .expired = (.dropped + {was: with_entries(select(.key | IN(healswas[])))}) | del(.dropped);
+  def healsback: (.expired.was // null) as $w | .dropped = (.expired | del(.was)) | del(.expired)
+    | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
 # The id of the first entry of <list> that a sighting names (HEALSSAME; <dropped> true for the record of expired entries)
 # and that is of <tier> or nearer: 2, its finding text as the sighting has it (its Proof and How aside, its line numbers
 # kept: exk), 1, the same but for the level marks (lkey), 0, the same but for the line numbers too (key). Fails when none.
@@ -47,7 +56,8 @@ healspick() { # <list> <id | ""> <the sighting: JSON> <dropped: true | false> <t
 # other entry changes). A sighting that is no listing (<restore> 0, the logs showed the finding) starts the days over of
 # every entry of the list that it names in that tier, and so does not touch an entry of the same finding at another line
 # while one at its own line is named. On the self-heals list, an entry of HEALSDROPPED that a listing names takes its line
-# back to the list and leaves the record; it keeps when it expired (expired), so healsdrop() can put it back. A sighting
+# back to the list and leaves the record; it keeps when it expired and the fields the sighting sets (expired, HEALSBACK),
+# so healsdrop() can put it back as it was. A sighting
 # that is no listing leaves an expired entry in the record, with its seen set to the sighting (the record shows the
 # finding came back), whether or not a live entry of the list is named too: its finding is filed another way. Prints the
 # id of the entry. Returns 3 when no entry is named, and fails when a file cannot be written.
@@ -68,7 +78,7 @@ healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0>
       jq -c --arg id "$2" --argjson l "$3" --arg t "$4" --argjson x "$x" "$HEALSSAME"'if same(true) and tier($x) then .seen = $t | .sightings = (.sightings // 0) + 1 else . end' "$HEALSDROPPED" > "$HEALSDROPPED.new" \
         && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" || { rm -f "$HEALSDROPPED.new"; return 1; }
     else
-      jq -ce --arg id "$2" --arg rid "$drid" --argjson l "$3" --arg t "$4" "$HEALSSAME"'first(select(type == "object" and .id == $rid) | .expired = .dropped | del(.dropped) | again)' "$HEALSDROPPED" >> "$f" \
+      jq -ce --arg id "$2" --arg rid "$drid" --argjson l "$3" --arg t "$4" "$HEALSSAME$HEALSBACK"'first(select(type == "object" and .id == $rid) | healskeep | again)' "$HEALSDROPPED" >> "$f" \
         && jq -c --arg rid "$drid" 'select(type != "object" or .id != $rid)' "$HEALSDROPPED" > "$HEALSDROPPED.new" && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" || { rm -f "$HEALSDROPPED.new"; return 1; }
     fi
     [ -n "$rid" ] || rid=$drid

@@ -27,7 +27,7 @@ const spansAll = (w, cols, layout) => {
 // draws the save line first, so a user read the two lines in the wrong order. The page's Rules section must name its
 // two top lines in the order they are drawn.
 // The 1440 px default layout of #1038 (below) and the docs check read this same first draw, so they share its page.
-test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists five groups and no Issue order; Which issues to build shows only its ten rules; "push" shows only the matching rules of Landing and push', () => {
+test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists five groups and no Issue order; Which issues to build shows only its twelve rules; "push" shows only the matching rules of Landing and push', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   spansAll(w, 3, 'the default layout at 1440 px');
@@ -45,7 +45,7 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
   assert.deepEqual(shownSets(w), ['models'], 'no search text: the group picked alone');
   act(rulesP(w), 'rules-set-picking').click();
   assert.equal(act(rulesP(w), 'rules-set-picking').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(shownRules(w), ['build', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'docsweeps']);
+  assert.deepEqual(shownRules(w), ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'docsweeps', 'harmbatch']);
   typeFind(w, 'push');
   assert.deepEqual(shownSets(w), ['landing'], 'a group with no match hides');
   assert.ok(['push', 'push-check'].every((k) => shownRules(w).includes(k)), shownRules(w).join());

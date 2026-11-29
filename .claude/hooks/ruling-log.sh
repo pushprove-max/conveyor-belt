@@ -11,7 +11,8 @@
 # several), "typed" (the owner's own words in a picker) or "prompt" (a typed message). The id is lib/rulings.sh's: two
 # answers can land in one second from one session or from two, so the second alone is not an id.
 # A picker answer prints one short line with its id(s) and closes the Board's open decision ask-records-decision.sh
-# opened for it. A typed message prints nothing once logged. Either says so when it could not be logged.
+# opened for it. A typed message closes each open picker decision asked before it, answered "declined: the owner
+# wrote a message instead", and prints nothing once logged. Either says so when it could not be logged.
 set -uo pipefail
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
@@ -91,6 +92,15 @@ if [ "$EVENT" = UserPromptSubmit ]; then
        header:null, question:null, answer:.prompt, annotations:null, pick:"prompt"}' 2>/dev/null) \
     || notlogged "this message could not be read"
   [ -n "$PROW" ] || exit 0
+  # A message typed while a picker was open declines it: the picker gets no answer, so its open decision would wait
+  # for ever and wake the Foreman as a question left over an hour. Each open AskUserQuestion decision asked before
+  # this message is closed: source AskUserQuestion, or "AskUserQuestion; re-ask: <what is new>" for a picker asked again
+  # (ask-records-decision.sh's --reask). An askedAt that is not decision.sh's UTC form is left open: it cannot be compared.
+  answer_decisions --arg utc "$UTC" '$open[]
+    | select((.source | type == "string" and (. == "AskUserQuestion" or startswith("AskUserQuestion; re-ask: ")))
+             and (.askedAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+             and .askedAt < $utc)
+    | [.id, "declined: the owner wrote a message instead", true]'
   append_log "$PROW" || notlogged "could not write $LOG"
   exit 0
 fi

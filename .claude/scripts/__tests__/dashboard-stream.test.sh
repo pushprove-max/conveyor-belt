@@ -198,7 +198,7 @@ wait_until '! pgrep -f "$HELD"' || :
 # Started again, as dashboard.sh --loop starts an ended feed, the feed streams from the new host.
 feed
 until_is "the_feed_streams_from_the_new_host" stream '.host == "otherbox" and .stream.live == true and (.records | length) == 1' .
-tail -n 1 "$T/ssh-calls" | grep -q ' max@otherbox CONVEYOR_MAIN=/srv/other ' || fail "the restarted feed did not ask the new host: $(tail -n 1 "$T/ssh-calls")"
+last=$(tail -n 1 "$T/ssh-calls"); grep -q ' max@otherbox printf .*; CONVEYOR_MAIN=/srv/other ' <<< "$last" || fail "the restarted feed did not ask the new host: $(tail -n 1 "$T/ssh-calls")"
 # Bug caught (#134): a feed started again on a host file it could not read waited in silence, so stream.json kept
 # "the stream restarts on it" for hours. Now it logs why and stream.json says why, with no record.
 echo '{"host":"far","ssh":"max@far"}' > "$MAIN/conveyor/host.json"

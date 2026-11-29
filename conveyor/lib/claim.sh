@@ -37,7 +37,8 @@
 # again: a card that is ready (ready()) goes past it, and one that is not waits for it as for a holder until it is
 # back at its claim (back), unless it gave way to wait for main to change (red). Back there and waiting, it waits too
 # for the cards it gave way to (for) that are ready and have not yet claimed the files, and stays away. Its claims keep its count of give-ways (gave). The card that
-# claims the files of one that gave way is named on it (to: its issue), for the Board and its live record (watch()).
+# claims the files of one that gave way is named on it (to: its issue; toCard: its card id, as a card with no issue has
+# issue 0), for the Board and its live record (watch()).
 # A card a batch took (<worktree>.batch: by) waits on the card whose batch it is, which holds its files (gather()),
 # even when it became ready first: going past that card would make land() refuse the batch (PASSED).
 # The lists of files and the claims go to jq by file, never as arguments: one argument over 128 KiB fails to start jq on Linux.
@@ -53,7 +54,7 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # From one jq (#595): its change's files, its claim's give-way (away; none when it did not give way), what claimline() keeps of it (kh held, kn not) and af.
   t=$(git -C "$2" diff --cached --name-only --no-renames -z | jq -rRsc --rawfile cl <(printf '%s' "$cl") '(split("\u0000") | map(select(. != "" and (endswith(".md") | not)))),
     (([$cl | try fromjson catch null | objects] | first // {}) as $c | ($c.passed == true) as $was | ($was and $c.fit == true) as $f | ([$c.gave // 0 | numbers] | first // 0) as $g
-      | ({gave: $g, was: ($was and ($f | not))} | tojson | .[1:-1]), ({gave: $g, passed: $was} + (if $f then {fit: true} else {} end) | tojson | .[1:-1]), ([$c | select(.away == true) | {away, for: (.for // [] | arrays), to: (.to // null), fixing: (.fixing == true)}] | first // ""), ([$c | select(.held != true) | .after | strings | select(test("^[A-Za-z0-9._-]+$"))] | first // ""))') || return 1
+      | ({gave: $g, was: ($was and ($f | not))} | tojson | .[1:-1]), ({gave: $g, passed: $was} + (if $f then {fit: true} else {} end) | tojson | .[1:-1]), ([$c | select(.away == true) | {away, for: (.for // [] | arrays), to: (.to // null), toCard: (.toCard // null), fixing: (.fixing == true)}] | first // ""), ([$c | select(.held != true) | .after | strings | select(test("^[A-Za-z0-9._-]+$"))] | first // ""))') || return 1
   { IFS= read -r mine; IFS= read -r kh; IFS= read -r kn; IFS= read -r away; IFS= read -r af; } <<<"$t"; [ -n "$away" ] || away='{"for": []}'
   # This runs every turn of a wait (settle()), so it starts no program whose answer is known (#532): a card not away
   # waits for no card it gave way to (for), and with no other card's live claim nothing below changes what it waits on.
@@ -142,7 +143,7 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
       c=${o##*/}
       [ -e "$o" ] && [ "$o" != "$2.claim" ] && { [ "$apart" = '[]' ] || ! jq -e --arg c "${c%.claim}" 'index($c)' <<<"$apart" >/dev/null; } || continue
       { jq -e --slurpfile m <(printf '%s' "$mine") '$m[0] as $m | .away == true and .to == null and (.paths | type) == "array" and (.paths - (.paths - $m)) != []' "$o" >/dev/null \
-        && jq -c --argjson to $((10#${1##*-})) '.to = $to' "$o" > "$o.new" && mv -f "$o.new" "$o"; } 2>/dev/null || :
+        && jq -c --argjson to $((10#${1##*-})) --arg c "$1" '.to = $to | .toCard = $c' "$o" > "$o.new" && mv -f "$o.new" "$o"; } 2>/dev/null || :
     done
   fi
   printf '%s' "$w"

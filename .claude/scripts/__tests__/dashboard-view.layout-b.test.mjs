@@ -153,7 +153,7 @@ test('Held and queued issues: a pinned card with no GitHub issue has Move up, Mo
   for (const b of pin('cA').querySelectorAll('button')) assert.ok(shown(w, b), `${b.dataset.act} of pin cA shows at desktop width`);
   pin('cA').querySelector('[data-act="pin-down"]').click();
   await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['21', 'cB', 'cA'], repo: 'sample' }], 'Move down swaps the two card ids; the issue keeps its place');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '["21","cA","cB"]', '21', 'cB', 'cA'], repo: 'sample' }], 'Move down swaps the two card ids; the issue keeps its place');
   pin('cB').querySelector('[data-act="unpin"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'unpin', args: ['cB'], repo: 'sample' }], 'Unpin takes that one id out of the order');

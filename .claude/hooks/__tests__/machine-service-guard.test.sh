@@ -119,6 +119,80 @@ check "a restart of another service with an input redirect passes" rc=0 \
 check "a restart of another service passes" rc=0 "$(run "systemctl --user restart conveyor-machine-2.service")"
 check "a restart after an is-active in one command is refused" rc=2 \
   "$(run "systemctl --user is-active conveyor-machine.service && systemctl --user restart conveyor-machine.service" | tail -n 1)"
+# Bug: the quick check read the raw text, so a name bash builds from $'...' escapes, quotes or a line join never had
+# its words read, and the restart got through.
+check "a restart with the verb and unit in \$'...' escapes is refused" rc=2 \
+  "$(run "systemctl --user \$'restart' \$'conveyor\\x2dmachine.service'" | tail -n 1)"
+check "a restart with systemctl in \$'...' escapes is refused" rc=2 \
+  "$(run "\$'sys\\x74emctl' --user restart conveyor-machine.service" | tail -n 1)"
+check "a stop with both names cut by quotes is refused" rc=2 \
+  "$(run "system'ctl' --user stop conveyor\"-\"machine" | tail -n 1)"
+check "a stop with the unit cut by \$\"...\" is refused" rc=2 \
+  "$(run "systemctl --user stop conveyor\$\"-machine\"" | tail -n 1)"
+check "an is-active with the unit in \$'...' escapes passes" rc=0 \
+  "$(run "systemctl --user is-active \$'conveyor\\x2dmachine.service'" | tail -n 1)"
+check "a restart of another service in \$'...' escapes passes" rc=0 \
+  "$(run "systemctl --user restart \$'conveyor\\x2dmachine-2.service'" | tail -n 1)"
+# Bug: the quick check decoded only the $'...' of this shell, so one sent over ssh (\$'...', decoded by the remote
+# shell) was read as conveyorx2dmachine, and a name cut by \ and a line end was read with its line end: both passed.
+check "a restart over ssh with the unit in \$'...' escapes is refused" rc=2 \
+  "$(run "ssh devhost \"systemctl --user restart \\\$'conveyor\\\\x2dmachine.service'\"" | tail -n 1)"
+check "a restart over ssh with systemctl in \$'...' escapes is refused" rc=2 \
+  "$(run "ssh devhost \"\\\$'sys\\\\x74emctl' --user restart conveyor-machine.service\"" | tail -n 1)"
+check "a stop over ssh with the unit cut by \$\"...\" is refused" rc=2 \
+  "$(run "ssh devhost \"systemctl --user stop conveyor\\\$\\\"-machine\\\"\"" | tail -n 1)"
+check "a restart with the unit cut by \\ and a line end is refused" rc=2 \
+  "$(run $'systemctl --user restart conveyor-\\\nmachine.service' | tail -n 1)"
+check "a restart with systemctl cut by \\ and a line end is refused" rc=2 \
+  "$(run $'sys\\\ntemctl --user restart conveyor-machine.service' | tail -n 1)"
+check "a restart over ssh with systemctl cut by \\ and a line end is refused" rc=2 \
+  "$(run $'ssh devhost "sys\\\\\ntemctl --user restart conveyor-machine.service"' | tail -n 1)"
+# Bug: ssh and eval join their words with spaces and a shell decodes that text again, but only a word with a space in
+# it was read again, so a $'...' unit given as a word of its own got through.
+check "a restart over ssh with the \$'...' unit as a word of its own is refused" rc=2 \
+  "$(run "ssh devhost systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+check "a restart by eval with the \$'...' unit as a word of its own is refused" rc=2 \
+  "$(run "eval systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+check "an is-active over ssh with the \$'...' unit as a word of its own passes" rc=0 \
+  "$(run "ssh devhost systemctl --user is-active \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: ssh keeps its options (an -i path with an apostrophe) and sends only the words after the host, but the guard
+# read them joined into the sent text, so the apostrophe hid systemctl and the \$'...' unit got through.
+check "a restart over ssh after an -i path with an apostrophe is refused" rc=2 \
+  "$(run "ssh -i \"/tmp/o'k\" devhost systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Each shape of ssh's options: flags and a value in one word (-tp 22), a value joined to its option, and --.
+check "a stop over ssh after -tp 22, -i joined to a path with an apostrophe and -- is refused" rc=2 \
+  "$(run "ssh -tp 22 -i\"/tmp/o'k\" -- devhost systemctl --user stop \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: OpenSSH reads options again after the host, but the guard read an -i after the host as sent text, so the
+# apostrophe in its path hid the restart.
+check "a restart over ssh with an -i path with an apostrophe after the host is refused" rc=2 \
+  "$(run "ssh devhost -i \"/tmp/o'k\" systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# A -- before the host ends ssh's options, so a -i after the host is sent: here it is sent before systemctl.
+check "a restart over ssh with -- before the host and a -i word sent before systemctl is refused" rc=2 \
+  "$(run "ssh -- devhost -i systemctl restart --user \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: a -- given as an option's value just before the host ends ssh's options too, but the guard read the -l after
+# the host as ssh's, so it skipped the sent `x;systemctl --user` and the restart after it got through.
+check "a restart over ssh with -- as the -i value before the host and a sent -l word is refused" rc=2 \
+  "$(run "ssh -i -- devhost -l \"x;systemctl --user\" restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# A -- after the host is ssh's own and is not sent, so the word after it is the first word sent.
+check "a restart over ssh with -- after the host is refused" rc=2 \
+  "$(run "ssh devhost -- systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# An option the guard does not know may or may not take the next word, so each text from a word after ssh is read.
+check "a restart over ssh after an unknown option and a word with an apostrophe is refused" rc=2 \
+  "$(run "ssh -Z \"/tmp/o'k\" devhost systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+check "an is-active over ssh after an -i path with an apostrophe passes" rc=0 \
+  "$(run "ssh -i \"/tmp/o'k\" devhost systemctl --user is-active \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: a word that held a line end (a decoded $'\n', or a quoted multi-line text) was read as several words, so the
+# command given to bash -c lost its verb, and a line that ends in \ was not joined to the next as bash joins it.
+check "a restart in bash -c with a decoded \\ and line end before the verb is refused" rc=2 \
+  "$(run "bash -c \$'systemctl --user \\x5c\\nrestart conveyor-machine.service'" | tail -n 1)"
+# Bug: the quick check needed the text conveyor-machine in the raw command, so a decoded \ and line end inside the
+# name (joined again by bash) made the guard exit before it read the words.
+check "a restart in bash -c with a decoded \\ and line end inside the unit name is refused" rc=2 \
+  "$(run "bash -c \$'systemctl --user \\x5c\\nrestart conveyor-mach\\x5c\\nine.service'" | tail -n 1)"
+check "a restart in bash -c with a quoted \\ and line end before the verb is refused" rc=2 \
+  "$(run "bash -c 'systemctl --user \\"$'\n'"restart conveyor-machine.service'" | tail -n 1)"
+check "is-active in bash -c with a quoted \\ and line end passes" rc=0 \
+  "$(run "bash -c 'systemctl --user \\"$'\n'"is-active conveyor-machine.service'" | tail -n 1)"
 
 # Bug: a guard not registered, or registered with a command that cannot run it, refuses nothing in that session. Each
 # registered command is run as Claude Code runs it (bash -c, in a project): the plugin's through shim.sh, in a

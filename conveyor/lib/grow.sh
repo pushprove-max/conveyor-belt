@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The growth check's helpers (growcheck(), lib/slices.sh, which sources this file): the earlier slices of an issue's
 # grown change (growprior(), growgone()) and a split part's side of the check (growpart(), growparts(), SPLITGROWN;
-# lib/snapshot.sh sources this file for SPLITGROWN too); and splitlost(), the slice a failed create may have filed.
+# lib/snapshot.sh sources this file for SPLITGROWN too); splitlost(), the slice a failed create may have filed; and the
+# withdrawal of a split's slices (splitbusy(), splitfence(), splitwithdraw(), splitback()).
 # The slice cards of a split, in jq: splitgrown($ids; $grown; f) is the entry ids $ids (a split line's cards) with the
 # cards each one's grown change was cut into (growparts(): a grown line's cards), and theirs in turn, in order. $grown
 # is the grown lines as [{card, cards}]; f gives an entry id's card ids (itself among them). Bug: the umbrella of a
@@ -69,19 +70,29 @@ growresume() { # <card> <issue>
 # stopped before its grown line named them as filed (it has a start line of the filing, replaces, and no grown line
 # with filed slices): it dropped their files from its change only after that, so its kept patch can still hold them.
 # A slice whose note names no card now (by null: the owner edited it) and that no grown line names as filed counts as
-# one of them. Prints those that take a file of the change in <worktree> as a JSON list of {n, files}, [] when none
-# (the change is read only when such a card is on record); fails when the records, the open follow-ups or the change
-# cannot be read. Bugs: a card built the kept patch whole beside the open slices that build the same files, under Off,
-# or under On when the judge kept the change; an edited note hid such a slice.
+# one of them when such a card's start line records no plan of its slices (slices: null, a line written before the
+# plan was recorded, or of a split part), or when it is slice i of k (at, growopen()) and such a card planned k slices
+# on that start line (slices); its file list is not matched to the plan, as the owner may have edited it. Prints those
+# that take a file of the change in <worktree>, and those whose files growopen() cannot read (files [], as a slice
+# filed before its start line recorded a plan, its file heading renamed and no grown line), as a JSON list of {n,
+# files}, [] when none (the change is read only when such a card is on record); fails when the records, the open
+# follow-ups or the change cannot be read. Bugs: a slice with no files known let the retry build beside it; a card
+# built the kept patch whole beside the open slices that build the same files, under Off, or under On when the judge
+# kept the change; an edited note hid such a slice; an unrelated open issue that copied a slice's first line and file
+# heading, its note naming no card, blocked it; a start line with no plan, or a slice whose file list the owner
+# changed, let the retry build beside a real slice.
 growleft() { # <issue> <card> <worktree>
   local r l f
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" --arg me "$2" '[.[] | objects | select(.issue == $n)] as $l
     | [$l[] | select(.step == "grown" and (.grown.filed | type) == "array")] as $g | ($g | map(.card)) as $done
-    | {cards: ([$l[] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not)) | .card] | unique),
-       filed: [$g[].grown.filed[]]}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
+    | [$l[] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not))] as $s
+    | {cards: ($s | map(.card) | unique), filed: [$g[].grown.filed[]],
+       plans: [$s[] | .slices | if type == "array" and all(.[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string")) then . else null end]}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
   [ "$(jq -c .cards <<<"$r")" != '[]' ] || { echo '[]'; return 0; }
   l=$(growopen "$1") && f=$(growfiles "$3") && jq -c --argjson r "$r" --argjson f "$f" \
-    'map(select(((.by | IN($r.cards[])) or (.by == null and (.n | IN($r.filed[]) | not))) and any(.files[]; IN($f[]))) | {n, files: [.files[] | select(IN($f[]))]})' <<<"$l" 2>/dev/null
+    'map(. as $o | select(((.by | IN($r.cards[])) or (.by == null and (.n | IN($r.filed[]) | not)
+      and any($r.plans[]; . == null or ($o.at != null and length == $o.at[1] and $o.at[0] <= length))))
+      and (.files == [] or any(.files[]; IN($f[])))) | {n, files: [.files[] | select(IN($f[]))]})' <<<"$l" 2>/dev/null
 }
 # For card <card> of <issue>, whose change in <worktree> goes on with no slice filed: blocks it when growleft() finds
 # open slices of a stopped filing that take files of the change (no card closes them), or cannot read them; fails then.
@@ -89,7 +100,7 @@ growbeside() { # <card> <issue> <worktree>
   local x
   x=$(growleft "$2" "$1" "$3") && [ -n "$x" ] \
     || { block "$1" "$2" "$3" "grown: the records, the open follow-ups of #$2 or the files of the change could not be read, so the slices that an earlier card filed for its grown change are not known"; return 1; }
-  [ "$x" = '[]' ] || { block "$1" "$2" "$3" "grown: an earlier card stopped as it filed slices of #$2 for its grown change, and this change builds their files too: $(jq -r 'map("#\(.n) (\(.files | join(", ")))") | join(", ")' <<<"$x"); no card closes them, so close them and retry the card"; return 1; }
+  [ "$x" = '[]' ] || { block "$1" "$2" "$3" "grown: an earlier card stopped as it filed slices of #$2 for its grown change, and this change builds their files too: $(jq -r 'map("#\(.n) (\(if .files == [] then "its files cannot be read" else .files | join(", ") end))") | join(", ")' <<<"$x"); no card closes them, so close them and retry the card"; return 1; }
 }
 # The parent issue of split part <card> (a card of issue 0 whose picked line has noIssue "Split part of #<n>":
 # splitcards(), growparts()); nothing for any other card of issue 0, or when its lines cannot be read.
@@ -133,4 +144,70 @@ splitlost() { # <card> <issue> <place>
     [ "$(jq length <<<"$l")" -ge "$lim" ] || break; lim=$((lim * 10))
   done
   jq -r --arg re "$re" --arg c "$1" "$BODYLINES"'.[] | select(any(.body | bodylines[] | capture($re)?; .c == $c)) | .number' <<<"$l"
+}
+# The issues <slice> that a card took (a card of its own, in the card records or endedrecs(), not blocked): prints
+# "a card took #N, #M already", nothing when none; fails when the records cannot be read.
+splitbusy() { # <slice>...
+  local x l b=()
+  for x; do
+    l=$({ endedrecs && stdb ask issue cards "$x"; } 2>/dev/null) && l=$(jq -Rn --argjson n "$x" '[inputs | fromjson? | objects | select(.issue == $n)] | group_by(.card) | any(all(.step != "blocked"))' <<<"$l") || return 1
+    [ "$l" != true ] || b+=("#$x")
+  done
+  [ ${#b[@]} = 0 ] || { printf -v x '%s, ' "${b[@]}"; echo "a card took ${x%, } already"; }
+}
+# Under the pick's lock (locked()): when no card took one of the slices <slice> (splitbusy()), they are held and give
+# <issue> back their place in the pick order (splitslot(), lib/slices.sh), before they close. A pick after it, also
+# from an open list asked before the close (turnask(), lib/run.sh), takes no held issue; a Board refresh after the
+# closes (adopt()) drops their pins, and the place with them. The slices it held that no one held before it are noted
+# in SPLITHELD (lib/paths.sh), so a later card that keeps one queues it again, and leaves a hold of anyone else
+# (splitplace(), lib/slices.sh). Prints the why's end (the place not given back, the note not written, or nothing);
+# fails with why.
+splitfence() { # <issue> <slice>...
+  local n=$1 x f m; shift
+  x=$(splitbusy "$@") && [ -z "$x" ] || { echo "${x:-the card records could not be read, so whether a card took one of its slices is not known}"; return 1; }
+  f=$(jq -c '.held as $h | $ARGS.positional | map(tonumber | select(IN($h[]) | not))' --args "$@" <<<"$(ctl 2>/dev/null)") || f=''
+  # Its own hold keeps the notes of an earlier withdrawal of them (control()). Bug: a slice two withdrawals held stayed held.
+  x=$(CONVEYOR_HOLDBY=withdrawal control hold "$@" 2>&1 >/dev/null) || { echo "they could not be held back from the pick: ${x:0:300}"; return 1; }
+  # A note that cannot be read is written again with these alone: a slice left out of it stays held, as the owner can release it.
+  m=$(jq -ce 'objects' "$SPLITHELD" 2>/dev/null) || m='{}'
+  [ "$f" = '[]' ] || { [ -n "$f" ] && m=$(jq -c --argjson f "$f" --arg t "$(clock)" '. + ($f | map({key: tostring, value: $t}) | from_entries)' <<<"$m") \
+    && { printf '%s\n' "$m" > "$SPLITHELD.new" && mv -f "$SPLITHELD.new" "$SPLITHELD"; } 2>/dev/null; } \
+    || echo "; $SPLITHELD could not be read or written, so a later card that keeps one of them leaves it held"
+  splitslot "$n" "$@" || echo "; the control record could not be read or written, so #$n did not get back their place in the pick order"
+}
+# Under the lock: the kept slices <made> (splitmade(): numbers and nulls by place) among <slice> whose hold is still a
+# withdrawal's: noted in SPLITHELD (splitfence()), with no drop of their hold in HOLDLOG at or after the note's time. A
+# hold the owner set before the withdrawal, while it held them (`control hold` takes the note away: splitunnote(),
+# lib/control.sh) or after a release is not one of them. Prints them as a JSON list; [] when
+# the note or HOLDLOG cannot be read, or HOLDLOG holds a line that is not {at, issue} (the holds stay, and the owner can
+# release them). Fails when <made> is not a list of numbers and nulls.
+splitmine() { # <made json> <slice>...
+  local k m l='[]'
+  k=$(jq -cn '$ARGS.positional | map(tonumber)' --args "${@:2}") \
+    && k=$(jq -c --argjson s "$k" 'if type == "array" and all(type == "number" or . == null) then [.[] | numbers | select(IN($s[]))] else error("made is not a list of numbers") end' <<<"$1") \
+    && [ -n "$k" ] || return 1
+  [ "$k" != '[]' ] && [ -e "$SPLITHELD" ] && m=$(jq -ce 'objects' "$SPLITHELD" 2>/dev/null) || { echo '[]'; return 0; }
+  [ ! -e "$HOLDLOG" ] || l=$(jq -cn --argjson k "$k" '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
+    then select(.issue | IN($k[])) else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null) || { echo '[]'; return 0; }
+  jq -cn --argjson k "$k" --argjson m "$m" --argjson l "$l" '[$k[] | . as $x | ($m[tostring] | strings) as $t | select(all($l[]; .issue != $x or .at < $t))]'
+}
+# Closes each <slice> as not planned. When the close of one or more fails, prints each of them (#N, #M) and fails: a
+# failed close is not known to have closed the issue, so it may still be open.
+splitwithdraw() { # <issue> <slice>...
+  local n=$1 x f=(); shift
+  for x; do gh_write issue close "$x" --reason "not planned" --comment "Conveyor: the split of #$n could not be filed whole, so this slice is withdrawn and is not built." >/dev/null 2>&1 || f+=("#$x"); done
+  [ ${#f[@]} = 0 ] || { printf -v x '%s, ' "${f[@]}"; echo "${x%, }"; return 1; }
+}
+# The slices <slice> of <issue> that splitfile() (lib/slices.sh) filed or kept for a split it cannot file whole: held
+# and given back their place first (splitfence(), as splitend() does), then withdrawn (splitwithdraw()). Prints the
+# why's end: the place not given back, or nothing. When one may still be open (a card took one, and none is withdrawn;
+# they could not be held; GitHub did not confirm a close), prints why, naming them as the slices <what>, and fails.
+# Bug: a pick from an open list asked before the close (turnask(), lib/run.sh) took a withdrawn slice, as the split
+# line ended the plan's hold, and the issue was built whole beside it.
+splitback() { # <issue> <what: "filed", say> <slice>...
+  local n=$1 s=$2 f x; shift 2
+  [ $# != 0 ] || return 0
+  f=$(locked splitfence "$n" "$@") || { echo "; ${f:-the lock of the card records could not be taken, so whether a card took one of them is not known}, so none of the slices $s is withdrawn: they may still be open"; return 1; }
+  x=$(splitwithdraw "$n" "$@") || { echo "; Conveyor could not confirm that GitHub closed the slices $s ($x): they may still be open"; return 1; }
+  echo "$f"
 }

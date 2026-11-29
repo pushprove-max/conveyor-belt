@@ -283,6 +283,10 @@ check_try "aws whose AWS_PROFILE prefix is empty blocks" "AWS_PROFILE='' aws s3 
 [ -z "$SAVED_AWS_PROFILE" ] || export AWS_PROFILE=$SAVED_AWS_PROFILE
 check "aws in a worker worktree with no profile blocks too" 2 "$(aws_hook '' 'aws s3 ls' "$WORKER_TMP/wt")"
 check "aws --profile X passes" 0 "$(aws_hook '' 'aws --profile sample-dev sts get-caller-identity')"
+# Bug: the aws reader cut a segment at a line end inside quotes, so the second line of an echo's text was read as an
+# aws call with no profile and refused.
+check "an echo whose quoted second line starts with aws passes: echo 'a<line end>Xaws s3 ls'" 0 \
+  "$(aws_hook '' "echo 'a"$'\n'"Xaws s3 ls'")"
 check "aws --profile=X after the subcommand passes" 0 "$(aws_hook '' 'aws s3 ls --profile=sample-dev')"
 check "an AWS_PROFILE=X prefix passes" 0 "$(aws_hook '' 'AWS_PROFILE=sample-dev aws s3 ls')"
 check "an exported AWS_PROFILE before aws passes" 0 "$(aws_hook '' 'export AWS_PROFILE=sample-dev && aws s3 ls')"
@@ -291,6 +295,46 @@ check "env -u AWS_PROFILE aws blocks even with AWS_PROFILE set" 2 "$(aws_hook sa
 check "env -i aws blocks even with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -i aws s3 ls')"
 check "aws --version passes" 0 "$(aws_hook '' 'aws --version')"
 check "aws later in a pipeline is still checked" 2 "$(aws_hook '' 'echo x | aws s3 cp - s3://b/k')"
+# Bug: env -S text was split by Bash word rules, so `aws\_s3` read as one word, not aws, and the call passed.
+check "env -S 'aws\\_s3 ls' with no profile blocks" 2 "$(aws_hook '' "env -S 'aws\\_s3 ls'")"
+check "env -S 'aws\\_--profile\\_sample-dev s3 ls' passes" 0 "$(aws_hook '' "env -S 'aws\\_--profile\\_sample-dev s3 ls'")"
+# Bug: env -S text GNU env expands was read as plain words, so `${A}` hid the aws it runs.
+check "env -S '\${A}' s3 ls blocks" 2 "$(aws_hook sample-dev "env -S '\${A}' s3 ls")"
+# Bug: env -S passes `\$P` (and `$P` in single quotes) to aws as the literal text `$P`, but the guard read it as a
+# shell-expanded $P naming --profile, and the call passed with no profile.
+check "P='--profile sample-dev'; env -S 'aws ... --key \\\$P' blocks" 2 \
+  "$(aws_hook '' "P='--profile sample-dev'; env -S 'aws s3api head-object --bucket example-bucket --key \\\$P'")"
+check "P='--profile sample-dev'; env -S \"aws ... --key '\$P'\" blocks" 2 \
+  "$(aws_hook '' "P='--profile sample-dev'; env -S \"aws s3api head-object --bucket example-bucket --key '\$P'\"")"
+# Bug: the reader knew -S only by its exact spellings, so GNU env's `--split` (a unique start of --split-string) and a
+# joined `-iS` were skipped as options: their text was never split and the aws call in it passed with no profile.
+check "env --split 'aws\\_s3 ls' with no profile blocks" 2 "$(aws_hook '' "env --split 'aws\\_s3 ls'")"
+check "env -v -iS'aws\\_s3 ls' with no profile blocks" 2 "$(aws_hook '' "env -v -iS'aws\\_s3 ls'")"
+check "env -u A --spl='aws\\_--profile\\_sample-dev s3 ls' passes" 0 "$(aws_hook '' "env -u A --spl='aws\\_--profile\\_sample-dev s3 ls'")"
+# Bug: the profile check read env's removals from the raw text, so a -i after another option, a long name's start
+# or a joined -u value let the hook's AWS_PROFILE vouch for a call that env runs without it. The -S case keeps a -u
+# inside split text refused now that the parsed options, not the text, decide.
+check "env -v -iS'aws\\_s3 ls' blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev "env -v -iS'aws\\_s3 ls'")"
+check "env --ignore-e aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env --ignore-e aws s3 ls')"
+check "env -uAWS_PROFILE aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -uAWS_PROFILE aws s3 ls')"
+check "env -S'-u AWS_PROFILE aws s3 ls' blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev "env -S'-u AWS_PROFILE aws s3 ls'")"
+check "env -v -u A -u B aws s3 ls passes with AWS_PROFILE set" 0 "$(aws_hook sample-dev 'env -v -u A -u B aws s3 ls')"
+# Bug: a -u name from a variable was kept as the text `$P`, yet env gets the name it expands to, here AWS_PROFILE.
+check "P=AWS_PROFILE; env -u \"\$P\" aws s3 ls blocks with AWS_PROFILE set" 2 \
+  "$(aws_hook sample-dev 'export AWS_PROFILE=sample-dev; P=AWS_PROFILE; env -u "$P" aws s3 ls')"
+check "env -u A -u \"\$P\" aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -u A -u "$P" aws s3 ls')"
+# Bug: the value of any env option was taken as one word, yet Bash splits `$D` or a brace into more words, here a
+# `-u AWS_PROFILE` env gets. A literal value still lets the hook's AWS_PROFILE vouch.
+check "D='/tmp -u AWS_PROFILE'; env -C \$D aws s3 ls blocks with AWS_PROFILE set" 2 \
+  "$(aws_hook sample-dev "D='/tmp -u AWS_PROFILE'; env -C \$D aws s3 ls")"
+check "env --argv0 \$A aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env --argv0 $A aws s3 ls')"
+check "env -C {/tmp,-u,AWS_PROFILE} aws s3 ls blocks with AWS_PROFILE set" 2 \
+  "$(aws_hook sample-dev 'env -C {/tmp,-u,AWS_PROFILE} aws s3 ls')"
+check "env -C /tmp -P /usr/bin aws s3 ls passes with AWS_PROFILE set" 0 "$(aws_hook sample-dev 'env -C /tmp -P /usr/bin aws s3 ls')"
+# The reader is an allowlist: an env option it does not know, or an ambiguous start of one, may hide the command.
+check "env -X 'aws s3 ls' blocks" 2 "$(aws_hook sample-dev "env -X 'aws s3 ls'")"
+check "env --d aws s3 ls (debug or default-signal) blocks" 2 "$(aws_hook sample-dev 'env --d aws s3 ls')"
+check "env --null=x aws s3 ls (a value on a flag) blocks" 2 "$(aws_hook sample-dev 'env --null=x aws s3 ls')"
 
 [ "$ON" = 1 ] && rm -rf "$WORKER_TMP"
 
@@ -440,8 +484,24 @@ AWS_ROWS+=(sample-dev 'unset AWS_PROFILE; aws s3 ls' 2  sample-dev 'AWS_PROFILE=
   '' 'P=--profile=sample-dev; aws s3 ls $P' 0  '' 'P="--profile sample-dev"; aws sts get-caller-identity $P' 0
   '' 'X=1; export AWS_PROFILE=sample-dev && aws s3 ls' 0  sample-dev 'X=1; aws s3 ls' 0
   sample-dev 'AWS_PROFILE=sample-dev; aws s3 ls' 0  '' 'AWS_PROFILE="sample-dev" aws s3 ls' 0)
+# Bug: the inherited profile was trusted unless the raw text showed `env -i` or `-u AWS_PROFILE`, so an env -S text,
+# `env -` or `-uAWS_PROFILE` that clears it passed; only a prefix known to keep the environment vouches now.
+AWS_ROWS+=(sample-dev "env -S '-i\\_aws s3 ls'" 2  sample-dev 'env - aws s3 ls' 2
+  sample-dev 'env -uAWS_PROFILE aws s3 ls' 2  sample-dev "env -S 'aws s3 ls'" 2
+  sample-dev 'env -C /tmp X=1 aws s3 ls' 0)
+# Bug: a word ending in `/aws` (an attached -S text, a -C folder, an assignment) ended the prefix early, and -C made
+# the guard skip the call's own empty AWS_PROFILE, so the inherited profile vouched for a call that runs without one.
+AWS_ROWS+=(sample-dev "env '-S-i\\_aws #/aws' s3 ls" 2  sample-dev 'env -C /tmp AWS_PROFILE= aws s3 ls' 2
+  sample-dev 'env --chdir /tmp AWS_PROFILE= aws s3 ls' 2  sample-dev 'env --chdir=/tmp AWS_PROFILE= aws s3 ls' 2
+  sample-dev 'env -C /x/aws AWS_PROFILE= aws s3 ls' 2  sample-dev 'X=/x/aws AWS_PROFILE= aws s3 ls' 2
+  '' 'env -C /tmp AWS_PROFILE=sample-dev aws s3 ls' 0)
+# Bug: a -C or --chdir DIR or a NAME=VALUE value such as `$D` was read as one word, but it can expand into more, so
+# `D='/tmp --unset=AWS_PROFILE'` cleared the profile while the inherited one vouched; only plain text keeps it now.
+AWS_ROWS+=(sample-dev "D='/tmp --unset=AWS_PROFILE'; env --chdir \$D aws s3 ls" 2
+  sample-dev "D='/tmp --unset=AWS_PROFILE'; env -C \$D aws s3 ls" 2
+  sample-dev "D='/tmp -i'; env --chdir=\$D aws s3 ls" 2  sample-dev "V='1 AWS_PROFILE='; env X=\$V aws s3 ls" 2)
 for ((i = 0; i < ${#AWS_ROWS[@]}; i += 3)); do
-  check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
+  check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' \`${AWS_ROWS[i+1]}\` exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
     "$(aws_hook "${AWS_ROWS[i]}" "${AWS_ROWS[i+1]}")"
 done
 

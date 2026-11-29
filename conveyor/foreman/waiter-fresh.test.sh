@@ -174,7 +174,80 @@ CONVEYOR_MAIN=$T/beta fresh
 [ "$(wake)" = "$before" ] || fail "for a wake of beta's question and beta's ledger '{broken', pending_fresh changed the wake: '$(wake)'"
 }
 
-cases=(freshnolist freshretrynote freshreminder freshown freshnoissue freshfollowups freshcount freshwaiting freshwaitingasof freshquestion freshquestionunread)
+# Bug caught: a flaky push wake that waited through a /restart was relayed with "held for the owner: #102" after the
+# owner released #102, and the watcher's key (the push time) stopped any later correction. pending_fresh says the
+# line's issues as the control record (`conveyor.sh control`) holds them now: #102 released is a flaky issue, #103
+# still held stays held. A wake of an older push (#90), which health's pushFlaky no longer gives (a newer push, or a
+# day old), is said again too: #90 released. A line whose issues are not its first line's (#90 against #91) keeps it.
+t_freshflaky() {
+fixture freshflaky alpha
+local fl='alpha: push went on: the pre-push hook failed naming lib/a.test.sh, flaky: passed alone' old=$FD/pending/20261119T090000Z-1-a.wake odd=$FD/pending/20261119T080000Z-1-a.wake
+printf '%s\n' 'Conveyor: alpha: push flaky: #101 #102 #103' "$fl; flaky issue: #101; held for the owner: #102, #103" > "$FD/pending/$WAKE"
+printf '%s\n' 'Conveyor: alpha: push flaky: #90' "$fl; held for the owner: #90" > "$old"
+printf '%s\n' 'Conveyor: alpha: push flaky: #91' "$fl; held for the owner: #90" > "$odd"
+CONVEYOR_FOREMAN_ASK='[ "$CONVEYOR_CMD" = control ] || exit 3; echo "{\"mode\": \"run\", \"held\": [103, 500]}"' fresh
+[ "$(wake)" = "$(printf '%s\n' 'Conveyor: alpha: push flaky: #101 #102 #103' "$fl; flaky issue: #101, #102; held for the owner: #103")" ] \
+  || fail "for a wake of #102 and #103 held and a control record holding [103, 500], pending_fresh left: $(wake)"
+[ "$(cat "$old")" = "$(printf '%s\n' 'Conveyor: alpha: push flaky: #90' "$fl; flaky issue: #90")" ] \
+  || fail "for a wake of an older push (#90 held) and a control record holding [103, 500], pending_fresh left: $(cat "$old")"
+[ "$(cat "$odd")" = "$(printf '%s\n' 'Conveyor: alpha: push flaky: #91' "$fl; held for the owner: #90")" ] \
+  || fail "for a wake whose first line names #91 and whose line holds #90, pending_fresh changed it: $(cat "$odd")"
+}
+
+# Bug caught: a release of the last held issue must be said too (a control record holding none, []). And the watcher
+# cuts the line to 240 characters, which clips "#2001" to "#200": the issues are read from the first line, so the
+# released #2001 is said as a flaky issue, not compared as #200 and kept held.
+t_freshflakylast() {
+fixture freshflakylast alpha
+local fl='alpha: push went on: the pre-push hook failed naming lib/a.test.sh, flaky: passed alone' long cut
+printf '%s\n' 'Conveyor: alpha: push flaky: #101 #102 #103' "$fl; flaky issue: #101; held for the owner: #102, #103" > "$FD/pending/$WAKE"
+long="push went on: the pre-push hook failed naming lib/$(printf 'a%.0s' {1..135}).test.sh, flaky: passed alone"
+cut="alpha: $long; held for the owner: #2001"; cut=${cut:0:247}
+[ "${cut: -4}" = '#200' ] || fail "the setup's cut line does not end in #200: $cut"
+printf '%s\n' 'Conveyor: alpha: push flaky: #2001' "$cut" > "$FD/pending/20261119T090000Z-1-a.wake"
+CONVEYOR_FOREMAN_ASK='[ "$CONVEYOR_CMD" = control ] || exit 3; echo "{\"mode\": \"run\", \"held\": []}"' fresh
+[ "$(wake)" = "$(printf '%s\n' 'Conveyor: alpha: push flaky: #101 #102 #103' "$fl; flaky issue: #101, #102, #103")" ] \
+  || fail "for a wake of #102 and #103 held and a control record holding [], pending_fresh left: $(wake)"
+[ "$(cat "$FD/pending/20261119T090000Z-1-a.wake")" = "$(printf '%s\n' 'Conveyor: alpha: push flaky: #2001' "alpha: $long; flaky issue: #2001")" ] \
+  || fail "for a wake of #2001 whose line is cut to 'held for the owner: #200' and a control record holding [], pending_fresh left: $(cat "$FD/pending/20261119T090000Z-1-a.wake")"
+}
+
+# Bug caught: the line said again was cut to 240 characters, so a release of #2001 that adds "; flaky issue: #2001"
+# moved #2002, still held, past the cut: "held for the owner: #200". The line is said whole, and that longer line is said
+# again at a later stop, once #2002 is released too.
+t_freshflakylong() {
+fixture freshflakylong alpha
+local head a
+head="alpha: push went on: the pre-push hook failed naming lib/$(printf 'a%.0s' {1..126}).test.sh, flaky: passed alone"
+printf '%s\n' 'Conveyor: alpha: push flaky: #2001 #2002' "$head; held for the owner: #2001, #2002" > "$FD/pending/$WAKE"
+[ "$(sed -n 2p "$FD/pending/$WAKE" | wc -c)" = 247 ] || fail "the setup's line is not the watcher's 239 characters after 'alpha: ': $(wake)"
+for a in '[2002]:flaky issue: #2001; held for the owner: #2002' '[]:flaky issue: #2001, #2002'; do
+  CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" = control ] || exit 3; echo '{\"held\": ${a%%:*}}'" fresh
+  [ "$(wake)" = "$(printf '%s\n' 'Conveyor: alpha: push flaky: #2001 #2002' "$head; ${a#*:}")" ] \
+    || fail "for a wake of #2001 and #2002 and a control record holding ${a%%:*}, pending_fresh left: $(wake)"
+done
+}
+
+# Bug caught: a control record it cannot fully read, or a first line of another shape, must not change the line, as
+# said held is the safe side. Each of these keeps "held for the owner: #102": a command that fails, a record of no held
+# list, a held of strings, a record that is no object, one that is no JSON; and, with a record holding none, a first
+# line that names no push flaky issues or names them in another form.
+t_freshflakyodd() {
+fixture freshflakyodd alpha
+local w h l=$'\nalpha: push went on: the pre-push hook failed naming lib/a.test.sh, flaky: passed alone; held for the owner: #102'
+for h in 'exit 3' 'echo "{\"mode\": \"run\"}"' 'echo "{\"held\": [\"102\"]}"' 'echo "[]"' 'echo "{broken"'; do
+  w="Conveyor: alpha: push flaky: #102$l"; printf '%s\n' "$w" > "$FD/pending/$WAKE"
+  CONVEYOR_FOREMAN_ASK=$h fresh
+  [ "$(wake)" = "$w" ] || fail "for a wake of #102 held and the control command '$h', pending_fresh changed the wake: $(wake)"
+done
+for w in "Conveyor: alpha: blocked: #7$l" "Conveyor: alpha: push flaky: #102, x$l" "Conveyor: beta: push flaky: #102$l"; do
+  printf '%s\n' "$w" > "$FD/pending/$WAKE"
+  CONVEYOR_FOREMAN_ASK='echo "{\"held\": []}"' fresh
+  [ "$(wake)" = "$w" ] || fail "for the wake '$w' and a control record holding [], pending_fresh changed the wake: $(wake)"
+done
+}
+
+cases=(freshnolist freshretrynote freshreminder freshown freshnoissue freshfollowups freshcount freshwaiting freshwaitingasof freshquestion freshquestionunread freshflaky freshflakylast freshflakylong freshflakyodd)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

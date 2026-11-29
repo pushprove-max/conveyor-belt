@@ -464,7 +464,9 @@ error. Setup then writes no new field in the pack.
 To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
 card, and the cards in flight go on to their end. When no project has a card running, the command restarts the
 service once (`systemctl --user restart` on Linux, `launchctl kickstart` on macOS), and each project picks cards
-again. If cards still run after 120 minutes, the command does not restart the service. It names each project that
+again. A loop with cards counts until it stops, under its old name, also after you remove its project's record from
+the host file, rename the record, or give its name to a different checkout. A loop with no cards does not hold the
+restart. If cards still run after 120 minutes, the command does not restart the service. It names each project that
 has cards, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
 --cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
 cannot stop it, and it says so. `conveyor.sh machine-restart --now`

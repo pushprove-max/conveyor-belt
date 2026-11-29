@@ -180,12 +180,13 @@ t_mainchangeddeleted() {
 # a.test, tie1 and tie2 each change lib/x.sh alone: since alone, as either may be the cause. After landing l2 ran
 # a.test, a commit pushed by hand changed lib/x.sh and landing after lib/y.sh: since alone, as that commit may be the
 # cause. After landing l3 ran a.test, landing one, brought to main by a merge commit: one is named, as the merge is no
-# second change. brokeby() itself is called.
+# second change. After landing l7 ran a.test, own changes a.test itself and lib/x.sh and late docs/t.md alone: since
+# alone, as a change to the test's own text is no cause over a change to a file it reads. brokeby() itself is called.
 # Review E3: of several changes, a document a.test does not read is no cause (t_mainredcontrolchanged). Bug it catches
 # here: a document a.test reads dropped with those, so the landing before it is named though the document may be the
 # cause: docs/m.md (the map links it to a.test), docs/l.md (main's test links do) and docs/t.md (a.test names it).
 t_brokebyonlychange() {
-  local s l1 l2 l3 l4 l5 l6 m got want d p
+  local s l1 l2 l3 l4 l5 l6 l7 m got want d p
   mrshared; tune '.test.map = "areas.json"'
   mkdir -p "$R/lib" "$R/docs" "$R/.conveyor" && echo '{"lib/x.sh": ["a.test"], "docs/m.md": ["a.test"]}' > "$R/areas.json" \
     && echo '{"docs/l.md": ["a.test"]}' > "$R/.conveyor/test-links.json" && echo '# reads t.md and lib/v.*.js, not each *.sh' >> "$R/a.test" \
@@ -225,6 +226,13 @@ t_brokebyonlychange() {
   got=$(eng "brokeby a.test $m a.test one | jq -c '[.card, .since]'" 2>&1)
   [ "$got" = "[\"one\",\"$l3\"]" ] \
     || fail "brokeby a.test $m a.test one, after l3 ran a.test and a merge commit brought landing one to main: did not name one with since $l3: $got"
+  # Bug it catches (fail.test.sh on main): naming the landing that changed the test file itself, when a later landing
+  # changed another input the test reads (there, the code that wrote the leftover file the failing case refused).
+  mrland l7 19 '{"a.test": 1}' && l7=$(git -C "$R" rev-parse HEAD) && echo '# own' >> "$R/a.test" && git -C "$R" add a.test \
+    && land own 20 lib/x.sh && land late 21 docs/t.md || fail "landings l7, own and late could not be made"
+  got=$(eng "brokeby a.test $s a.test one" 2>&1)
+  [ "$got" = "{\"since\":\"$l7\"}" ] \
+    || fail "brokeby a.test $s a.test one, after l7 ran a.test, own changed a.test and lib/x.sh and then late docs/t.md (read by a.test): not since $l7 alone: $got"
   for d in m l t; do
     mrland "p$d" 8 '{"a.test": 1}' && p=$(git -C "$R" rev-parse HEAD) && land "q$d" 9 lib/x.sh && put "$d" "docs/$d.md" \
       || fail "landings p$d and q$d and the change of docs/$d.md could not be made"

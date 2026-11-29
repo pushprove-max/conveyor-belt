@@ -427,7 +427,8 @@ passlist() { # <worktree>
 # Of each file the run ran (testrec()'s ran): ran whole, the run's HEAD when it passed or passed some cases (the list
 # keeps them: rerunlist()), else no entry; ran in part, its HEAD added to what the entry held, the cases it did not
 # run being kept from those runs: only when the run's list kept cases of it (`ok` lines) that the run did not select
-# (testrec()'s ranCases), as a runner logs `TESTRUN case` for each case it runs, of a file it ran whole too. Each file its list kept off from the cache (testrec()'s why,
+# (testrec()'s ranCases), or kept the whole file's pass (a `pass` line) and the run did not run each case the file holds
+# (testrec()'s ranWhole), as a runner logs `TESTRUN case` for each case it runs, of a file it ran whole too. Each file its list kept off from the cache (testrec()'s why,
 # cacheoff(): only the files the card selected) gets the run that passed it. tests() drops the file with the list
 # (testkeep()). A file that passed nothing (nopass()) is no pass. No HEAD, no list (rerunlist()): no run's entry.
 keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
@@ -435,11 +436,15 @@ keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
   f=$(testfails "$1.test" "$2") && f=$(nopass "$1" "$f") || { rm -f "$1.keptat"; return 0; }
   # The run's record goes to jq as a file: as an argument, a big project's passes Linux's 128 KiB limit of one.
   jq -cn --slurpfile o <(jq -c objects "$1.keptat" 2>/dev/null) --slurpfile x <(testrec "$1" 0 0) --slurpfile f <(printf '%s' "$f") --arg h "$3" \
-    --rawfile ok <(awk -F'\t' '$1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null) '
+    --rawfile ok <(awk -F'\t' '$1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null) \
+    --rawfile pass <(awk -F'\t' '$1 == "pass" {print $2}' "$1.rerun" 2>/dev/null) '
     $x[0] as $x | $f[0] as $f | ["kept from the run at \($h)"] as $at | [$ok | split("\n")[] | select(. != "") | split("\t")] as $ok
+    | ($pass | split("\n") | map(select(. != ""))) as $pass
     | reduce ($x.ran // [])[] as $r ($o[0] // {};
         ($h != "" and (IN($f.passed[]?; $r) or any($f.okcases[]?; .file == $r))) as $p
-        | if $x.ranCases[$r] == null or ([$ok[] | select(.[0] == $r) | .[1]] - $x.ranCases[$r]) == [] then (if $p then .[$r] = $at else del(.[$r]) end)
+        | if $x.ranCases[$r] == null
+          or (if IN($pass[]; $r) then IN($x.ranWhole[]?; $r) else ([$ok[] | select(.[0] == $r) | .[1]] - $x.ranCases[$r]) == [] end)
+        then (if $p then .[$r] = $at else del(.[$r]) end)
           elif $p then .[$r] = ((.[$r] // []) + $at | unique) else . end)
     + ($x.why // {} | map_values(map(select(startswith("kept from the run at ")))) | with_entries(select(.value != [])))' > "$1.keptat.new" \
     && mv -f "$1.keptat.new" "$1.keptat" || rm -f "$1.keptat.new" "$1.keptat"
@@ -525,13 +530,16 @@ selfirst() { # <worktree>
   # area): the cap keeps CARDLINKED of it, and a file it adds that is not linked does not run.
   # off: the test files only a link the last passes rule out gives the change (linkslive()). The command reads the links
   # file itself, so it lists them: none is added here (readersin() adds one whose last pass read a changed file).
-  ! grep -q $'^r\t' <<<"$(printf '%s\n' "${o[@]}")" || r=1
+  # A card's own file (own, below) the command leaves out narrows no file of the map's.
+  # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
+  ! grep -qvxF -f <(printf '%s\n' "${own[@]}") < <(printf '%s\n' "${o[@]}" | sed -n $'s/^r\t//p') || r=1
   off=$(LC_ALL=C comm -23 <(changelinks "$1" all | LC_ALL=C sort -u) <(changelinks "$1" | LC_ALL=C sort -u))
   for l in "${o[@]}"; do
-    # Nor one of the card's own test files (own, listcmd()), which the list holds already: bug, it was listed twice.
+    # Nor one of the card's own test files (own, listcmd()), which the list holds already, of any kind: bug, it was
+    # listed twice; and listown() gives them in fs too, so the command sees the whole mapped list, and SELN counts none.
     # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
-    [[ $l != x$'\t'* ]] || { [ "$r" = 1 ] && [ -f "$1/${l#x$'\t'}" ] && ! grep -qxF -- "${l#x$'\t'}" <<<"$off" \
-      && ! grep -qxF -- "${l#x$'\t'}" <<<"$(printf '%s\n' "${own[@]}")"; } || continue
+    ! grep -qxF -- "${l#?$'\t'}" <<<"$(printf '%s\n' "${own[@]}")" || continue
+    [[ $l != x$'\t'* ]] || { [ "$r" = 1 ] && [ -f "$1/${l#x$'\t'}" ] && ! grep -qxF -- "${l#x$'\t'}" <<<"$off"; } || continue
     ks+=("${l#?$'\t'}"); [[ $l == r$'\t'* ]] || SELN=$((SELN + 1))
   done
   fs=("${ks[@]}"); SELALL=$r

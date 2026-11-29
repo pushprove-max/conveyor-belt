@@ -499,7 +499,8 @@ test('Setup B: choosing a preset sets each row that the preset holds to the pres
   // Lint check, a row with no default the setup sends, is kept as shown: nothing to send.
   assert.ok(['P3=off', 'P2=on', 'push=on'].every((x) => rules.includes(x)) && !rules.some((x) => x.startsWith('lint=')), `Next sends the rows as shown: ${JSON.stringify(rules)}`);
   assert.deepEqual(sends.filter((p) => p.action === 'land-as').map((p) => p.args), [['pr']], 'Land as: Pull request');
-  assert.deepEqual(sends.filter((p) => p.action === 'cap').map((p) => p.args), [['2']], 'Cards at once: 2');
+  // keep: Careful holds no lanes, so the host refuses the cap if it would cut a lane with kinds (t_capkeep).
+  assert.deepEqual(sends.filter((p) => p.action === 'cap').map((p) => p.args), [['2', 'keep']], 'Cards at once: 2, keeping the lanes with kinds');
   assert.ok(sends.some((p) => p.action === 'judge' && p.args[0] === 'off'), `the Judge: off (${JSON.stringify(sends.filter((p) => p.action === 'judge'))})`);
 });
 

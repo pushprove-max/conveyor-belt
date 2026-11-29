@@ -49,7 +49,7 @@
   // A rule the project's engine has: one whose switch is drawn disabled for an older engine (rules()) is not asked.
   function onbHas(k, c) {
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return typeof r[k] === 'boolean';
+    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps' || k === 'harmbatch') return typeof r[k] === 'boolean';
     if (k === 'split') return ['off', 'shadow', 'on'].includes(r.split);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
@@ -100,7 +100,7 @@
     return onbRuleDefault(k, r, at) || onbSettingDefault(k, at, role);
   }
   // onbDefault of a rule of the record's rules (r): What to build, Never build, Push on landing, Approve visible
-  // changes, Flaky-test issues start held, Automatic docs sweeps, Split large issues; null for another. at: the record with that rule at its default.
+  // changes, Flaky-test issues start held, Automatic docs sweeps, Harm batches, Split large issues; null for another. at: the record with that rule at its default.
   function onbRuleDefault(k, r, at) {
     if (k === 'build') return [BUILDS.map(([, n]) => n).join(', '), [['rules', BUILDS.map(([b]) => `${b}=on`)]], at({}, Object.fromEntries(BUILDS.map(([b]) => [b, true])))];
     if (k === 'never') {
@@ -108,9 +108,11 @@
       for (let i = 0; i < n.length; i += 10) steps.push(['rules', n.slice(i, i + 10).map((a) => `${a}=on`)]);
       return ['none', steps, at({}, { never: [] })];
     }
-    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
+    if (k === 'push' || k === 'visible' || k === 'flakyheld' || k === 'docsweeps' || k === 'harmbatch') return ['Off', [['rules', [`${k}=off`]]], at({}, { [k]: false })];
     // Split large issues: on, as control-defaults.json has it.
     if (k === 'split') return ['On', [['rules', ['split=on']]], at({}, { split: 'on' })];
+    // Follow-up depth: 3, as control-defaults.json has it.
+    if (k === 'followupdepth') return ['3', [['rules', ['followupdepth=3']]], at({}, { followupdepth: 3 })];
     return null;
   }
   // onbDefault of a setting that is not one of the record's rules. role(key): a seat's default model, in words.
@@ -351,8 +353,11 @@
   // shown when that is Off: the engine refuses solo while it is on (onbOrder). In the same way, Skip the Test step On
   // leads with Only the Test step runs tests as shown when that is Off, and Only the Test step runs tests On leads with
   // Skip the Test step as shown when that is Off and The Test step as shown when that is On (ONB_PAIR). Lanes leads
-  // with Cards at once only when Lanes is copied too (a project's lanes): a copied Cards at once alone (a preset's,
-  // which holds no lanes) would cut the lanes shown, so Lanes keeps Cards at once at its value now. The copied
+  // with Cards at once only when Lanes is copied too (a project's lanes) and drawn at the copied count (onbLaneCap): a
+  // copied Cards at once alone (a preset's, which holds no lanes), or one that cuts a lane with kinds (a project's 2
+  // with Card 3 at Test fixes), would cut the lanes shown, so Lanes keeps Cards at once at its value now. With no whole
+  // list of lanes sent after it, the lead is `cap <n> keep`: the host refuses it if a lane saved since the snapshot
+  // has kinds it would cut (onbNext does the same). The copied
   // changes themselves (onbConfirm) are not sent twice, and a default button (OB.plain) sends its default alone. A rule
   // the box does not ask (confirmed before) leads with nothing.
   // Of the test rules: whether rule k is at its value the engine takes with any other (ONB_OFF), and the rules a sent
@@ -371,7 +376,10 @@
       if (!cp || same(cp[1], steps)) return [];
       return cp[1].map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
     };
-    const out = (k === 'lanes' && onbCopy('lanes', c) ? lead('cap') : []).concat(lead(k), steps);
+    const ln = k === 'lanes' ? onbCopy('lanes', c) : null, its = lead(k);
+    const whole = its.some(([a, as]) => a === 'lanes' && !['lend', 'edit'].includes(list(as)[0]));
+    const cap = ln && onbLaneCap(['lanes'], (x) => OB.set.has(x), c, ln, ln[2]) ? lead('cap') : [];
+    const out = cap.map(([a, as]) => (a === 'cap' && !whole ? [a, list(as).concat('keep')] : [a, as])).concat(its, steps);
     const sent = out.flatMap(([a, as]) => (a === 'rules' ? list(as) : []));
     const pre = [...new Set(sent.flatMap((s) => ONB_PAIR[s] || []))].filter((x) => x !== k && !mine.has(x) && OB.keys.includes(x) && !OB.set.has(x));
     return pre.flatMap((x) => { const cp = onbCopy(x, c); return cp && ONB_OFF[x](cp[2].rules) ? cp[1] : []; }).concat(out);
@@ -477,11 +485,16 @@
   }
   // Next (Finish on the last step): each rule of the step not set yet is first set to the value shown, the one copied
   // from a project or its default (onbValue), in one batch; the step moves on only once the host saved them all, and
-  // not while a row of it shows a draft (onbDrafted) nor while Next would cut the lanes shown (onbCut).
+  // not while a row of it shows a draft (onbDrafted) nor while Next would cut the lanes shown (onbCut). onbCut reads
+  // the lanes of the snapshot, which can be older than the record: a `control lanes` saved since is not in it. So a
+  // Cards at once sent with no list of lanes beside it goes as `cap <n> keep`, which the host refuses, on the record
+  // it holds, when it would cut a lane with kinds; refused, the step stays and Lanes is not set.
   function onbNext() {
     if (onbDrafted(null) || onbCut()) return;
     const steps = onbSteps(), [name, ks] = steps[OB.step], repo = S.d.repo;
-    const todo = ks.filter((k) => !OB.set.has(k)), sends = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
+    const todo = ks.filter((k) => !OB.set.has(k)), all = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
+    const keep = !all.some(([a, v]) => a === 'lanes' && list(v)[0] !== 'lend');
+    const sends = all.map((x) => (x[0] === 'cap' && keep ? [x[0], list(x[1]).concat('keep')].concat(x.slice(2)) : x));
     const copied = todo.some((k) => onbCopy(k, ctl()));
     const go = () => {
       todo.forEach((k) => OB.set.add(k));
@@ -494,6 +507,16 @@
     if (!sends.length) { go(); return; }
     S.from = ONB; OB.rule = null;
     run(sends, copied ? `${name}: the values shown` : `${name}: the defaults`).then((ok) => { if (ok && repo === OB.repo && repo === S.d.repo) go(); });
+  }
+  // The copied Cards at once the Lanes row is drawn at, or null for the cap in force. A copied cap that would cut a lane
+  // with kinds of the lanes drawn (a preset's 2 with Card 3 given Test fixes) is not drawn: a change on Lanes would send
+  // only its lanes and drop the others. Lanes is then drawn at the cap in force, and Next still stays until the lanes
+  // are kept (onbCut).
+  function onbLaneCap(keys, set, c, lanes, base) {
+    const cap = keys.includes('lanes') && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes ? lanes[2] : c) : null;
+    if (!cap) return null;
+    const n = num(cap[2].cap);
+    return list(base && base.lanes).slice(n === null ? Number(onbDefault('cap', c)[0]) : n).some((l) => list(l).length > 0) ? null : cap;
   }
   // The step shown: each rule's row as the Rules tab draws it, with its default; the steps, the count and the buttons.
   function onbDraw() {
@@ -514,13 +537,15 @@
     // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
-    const cap = keys.includes('lanes') && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes ? lanes[2] : c) : null;
+    // A copied Cards at once with no copied lanes (a preset's) is not drawn in: a click there keeps Cards at once at
+    // its value now (onbLead), so lanes drawn for the copied count would send a list that drops the cards past it.
+    const base = lanes ? lanes[2] : keep, cap = lanes ? onbLaneCap(keys, set, c, lanes, base) : null;
     let rows, real;
     S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
     try {
       S.ctl = drawn; S.d = shown;
       rows = new Map(Array.from(rules().querySelectorAll('.rules-row'), (r) => [r.dataset.rule, r]));
-      S.ctl = cap ? cap[2] : lanes ? lanes[2] : keep; S.d = keepD;
+      S.ctl = cap ? cap[2] : base; S.d = keepD;
       if (keys.includes('lanes')) real = rules().querySelector('.rules-row[data-rule="lanes"]');
     } finally { S.ctl = keep; S.d = keepD; S.probe = false; }
     if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }

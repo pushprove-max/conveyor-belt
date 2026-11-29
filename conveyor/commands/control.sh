@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh control [<action>]`: the control record's actions (control(), lib/control.sh), sourced by conveyor.sh.
 # depends changes an issue's body on GitHub, not the control record: it takes no lock (depends(), lib/control.sh).
+# `control` with no action reads the record and changes nothing: no lock either (below).
 # A seat set to a CLI has that CLI's models read first (hostclis()), outside the lock: a CLI may take seconds to list them.
 # `card <issue> pick` (Pick for me) asks the judge and changes nothing: no lock either (cardpick(), lib/control.sh).
 . "$HERE/lib/prompts.sh" || exit 1
@@ -57,4 +58,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:*) [[ " $CLINA
     locked control "$tcact" "${tcnums[@]}" && exit 0
     tcrc=$?; wakeloop; exit "$tcrc"
   fi
-  locked control "$@"; fi
+  # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved
+  # in place): no lock, so a reader such as the Foreman's (foreman/flaky-fresh.sh, a 10 s limit) is not held up by a
+  # command that holds the lock while GitHub answers (control start).
+  if [ $# = 0 ]; then control; else locked control "$@"; fi; fi

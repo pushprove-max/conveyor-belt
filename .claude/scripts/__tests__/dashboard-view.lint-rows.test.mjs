@@ -304,7 +304,7 @@ test('in the Landed panel, a tip closed with Escape stays shut when the row is d
 });
 
 // Bug it guards (#1367): a landed card's row is drawn again when its push state changes, and the keyboard fell off the
-// command name, which closed its tip.
+// command name, which closed its tip. The row is drawn in place (#1940): the name is the node it was.
 test('keyboard focus stays on a command name in the Landed panel when the row is drawn again', () => {
   const w = boot();
   const data = full();
@@ -319,9 +319,11 @@ test('keyboard focus stays on a command name in the Landed panel when the row is
   const old = d.querySelectorAll('.lint-cmd-word')[1];
   old.focus();
   card.pushed = true;
+  const renders = panel(w, 'landed').dataset.renders;
   next(w, data);
+  assert.notEqual(panel(w, 'landed').dataset.renders, renders, 'the panel was drawn again');
   const word = row().querySelectorAll('.lint-cmd-word')[1];
-  assert.notEqual(word, old, 'the name was drawn again');
+  assert.equal(word, old, 'the name is the node it was');
   assert.equal(w.document.activeElement, word, 'the keyboard is on the same name');
   const box = w.document.getElementById('tip');
   assert.ok(!box.hidden && box.textContent === RUFF, 'its tip is open');

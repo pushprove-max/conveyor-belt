@@ -290,6 +290,7 @@
       line.append(h('span', 'board-from', S.ctx.when(t)), h('span', 'board-label', name), ref);
       if (o) {
         li.dataset.issue = String(o.issue);
+        li.dataset.item = `optimize|${o.issue ?? o.name}|${file}`;  // its key (tests-rows.js PLACE): a card of no issue by its name
         line.append(S.ctx.issueLink(o), h('span', null, [stateSaid(o), o.state === 'landed' ? fixSaid(o) : null, numbersSaid(o)].filter(Boolean).join(' · ')));
       } else {
         li.dataset.id = a.id;
@@ -340,6 +341,8 @@
   function editLine(e, withFile, any) {
     const h = S.ctx.h, li = h('li', 'tests-edit');
     li.dataset.file = e.file;
+    // Its key (tests-rows.js PLACE): its card and file, as two cards can edit one file.
+    li.dataset.item = `${e.card ?? e.issue ?? e.time}|${e.file}`;
     li.append(editIssue(e, any));
     if (withFile) li.append(h('span', null, ' · '), h('span', 'board-label', e.file));
     li.append(h('span', 'board-from', ` · ${S.ctx.when(e.time)}`), h('span', 'tests-edit-counts', ` · ${editSaid(e)}`));
@@ -392,6 +395,7 @@
     ['Rule', 'File', 'Measured', 'Result'].forEach((x) => { const th = h('th', null, x); th.scope = 'col'; head.append(th); });
     matches.forEach((m) => {
       const tr = h('tr', 'tests-auto-match');
+      tr.dataset.item = `${m.rule}|${m.file}`;  // its key (tests-rows.js PLACE)
       [m.rule, m.file, matchSaid(m), resultSaid(m)].forEach((x) => tr.append(h('td', null, String(x))));
       body.append(tr);
     });
@@ -464,7 +468,11 @@
   function autoLog(r) {
     const h = S.ctx.h;
     const log = list(r.log).filter(obj), ul = h('ul', 'tests-auto-log');
-    log.forEach((l) => ul.append(h('li', 'tests-auto-line', `${S.ctx.when(l.time)} · ${l.event === 'filed' ? `Filed #${l.issue}` : `Stopped by ${l.guard}`} · rule ${l.rule} · ${l.file}${l.why ? ` · ${l.why}` : ''}`)));
+    log.forEach((l) => {
+      const li = h('li', 'tests-auto-line', `${S.ctx.when(l.time)} · ${l.event === 'filed' ? `Filed #${l.issue}` : `Stopped by ${l.guard}`} · rule ${l.rule} · ${l.file}${l.why ? ` · ${l.why}` : ''}`);
+      li.dataset.item = `${l.time}|${l.event}|${l.rule}|${l.file}`;  // its key (tests-rows.js PLACE)
+      ul.append(li);
+    });
     if (!log.length) ul.append(h('li', 'board-from', 'Auto-file filed nothing and stopped nothing yet.'));
     // The preview and the log are boxes of their own (app.css), apart from the settings rows.
     const did = h('div', 'tests-set-box tests-auto-did');

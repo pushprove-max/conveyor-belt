@@ -147,13 +147,18 @@
     said.hidden = true;
     const refs = [];
     // A button or link that opens what it names under the reason, on click; on hover its title says it.
+    // The explanation and the openers it acts on are those on the page: the row is drawn in place (ctx.patchRow), so it
+    // keeps its explanation node while a button comes anew each draw, and a kept link is an earlier draw's.
     const opener = (el, tell) => {
       el.title = tell;
       el.setAttribute('aria-expanded', 'false');
+      el.dataset.opens = '';
       el.addEventListener('click', () => {
-        const shut = !said.hidden && said.textContent === tell;
-        said.textContent = tell; said.hidden = shut;
-        refs.forEach((r) => r.setAttribute('aria-expanded', String(r === el && !shut)));
+        const at = el.closest('.why-block'), next = at && at.nextElementSibling, t = el.title || tell;
+        const s = next && next.matches('.finding-said') ? next : said;
+        const shut = !s.hidden && s.textContent === t;
+        s.textContent = t; s.hidden = shut;
+        (at ? Array.from(at.querySelectorAll('[data-opens]')) : refs).forEach((r) => r.setAttribute('aria-expanded', String(r === el && !shut)));
       });
       refs.push(el);
     };
@@ -217,7 +222,9 @@
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the declined findings', message)); },
     render(el, d, ctx) {
       const h = ctx.h;
-      const ul = h('ul', 'rows');
+      // The list and its Show more box stay in the panel; what is around them, and each row kept, is drawn in place
+      // (#1940, ctx.patch): a row keeps its node and an open F-number explanation, and shows its new text.
+      const ul = el.querySelector(':scope > ul.rows') || h('ul', 'rows');
       // Every line, for a reason that names a finding of another card: indexed once a render, read by each row (near).
       const ix = indexOf(d.lines.concat(d.rest || []));
       // Marks lines dismissed on the host, one request a project of at most DISMISS_MAX lines (more lines, more
@@ -271,12 +278,14 @@
         const b = h('button', 'btn', 'Build this finding (costs a build)'), off = h('button', 'btn btn-quiet', 'Dismiss (do not build)');
         b.type = 'button'; off.type = 'button';
         b.dataset.act = 'build'; off.dataset.act = 'dismiss';
+        // The row and its note on the page: the row drawn in place keeps its own, and these buttons may be a later draw's.
         const draw = () => {
+          const at = b.closest('li') || li, n = at.querySelector(':scope > .answer-note') || note;
           b.disabled = busy.has(k); off.disabled = busy.has(k);
           // Filed, the line is greyed in place and its buttons go, until the list no longer shows it.
-          li.classList.toggle('is-pending', filed.has(k));
+          at.classList.toggle('is-pending', filed.has(k));
           b.hidden = filed.has(k); off.hidden = filed.has(k);
-          note.textContent = said.get(k) || '';
+          n.textContent = said.get(k) || '';
         };
         ctx.twice(b, 'spend', 'Click again to file it as an issue', () => {
           if (busy.has(k)) return;
@@ -307,7 +316,13 @@
       const bar = h('p', 'foot');
       const btn = (text, act, quiet) => { const b = h('button', quiet ? 'btn btn-quiet' : 'btn', text); b.type = 'button'; b.dataset.act = act; return b; };
       const go = (v) => { ctx.params({ declined: v }); this.render(el, d, ctx); ctx.relength(); };
-      const said0 = h('span', 'answer-note');
+      // The bar's note on the page: the bar is drawn in place, so the note of this draw may not be the one shown.
+      // A text goes to both: the note on the page shows it now, and this draw's (patch copies it onto the page) keeps it.
+      const said0 = h('span', 'answer-note'), note0 = (s) => {
+        said0.textContent = s;
+        const live = el.querySelector(':scope > p.foot > .answer-note');
+        if (live && live !== said0) live.textContent = s;
+      };
       said0.setAttribute('aria-live', 'polite');
       if (view === 'all') bar.append(h('span', null, 'Every line: dismissed, filed and older ones too. '));
       else if (view) bar.append(h('span', null, lines.length ? `Showing the ${lines.length === 1 ? 'line' : `${lines.length} lines`} of ${typeof lines[0].name === 'string' && lines[0].name ? lines[0].name : `#${lines[0].issue}`} only. ` : 'No line of that card is in the list. '));
@@ -334,7 +349,7 @@
           u.b.toggleAttribute('data-armed', on);
           if (on) ask = `Click again to dismiss ${n} ${u.where}: they leave the panel, and the reviewer still does not raise them again.`;
         });
-        said0.textContent = ask || allSaid;
+        note0(ask || allSaid);
         ctx.headActs(...bulks.filter((u) => u.xs.length).map((u) => u.b));
       };
       bulks.forEach((u) => {
@@ -346,7 +361,7 @@
           // One button armed at a time, so the note says what the next click sends.
           if (allArmed[u.act] !== ids(xs)) { bulks.forEach((o) => { allArmed[o.act] = null; }); allArmed[u.act] = ids(xs); drawAll(); return; }
           bulks.forEach((o) => { allArmed[o.act] = null; o.b.disabled = true; });
-          allSaid = 'Sending…'; said0.textContent = allSaid;
+          allSaid = 'Sending…'; note0(allSaid);
           dismiss(xs, (bad) => { allSaid = bad.length ? `Not dismissed: ${bad.join('; ')}` : ''; });
         });
       });
@@ -356,8 +371,18 @@
       bar.append(' ', said0);
       // The collector gives them newest first. A row is kept by its line (repo:id): "Show 5 more" adds the new rows
       // under the ones shown, which stay the same nodes and keep an open F-number explanation; the focus moves to the
-      // first new row.
-      el.replaceChildren(bar, ul, ctx.more(view ? `declined:${view}` : 'declined', lines, (ls) => { drawn = ls; ctx.list(ul, ls, key, row); drawAll(); }));
+      // first new row. A row kept whose line, the lines its reason may name, its answer or its "Expires in" note (tick)
+      // changed shows it as drawn now (ctx.patchRow); an unchanged one is left as it is, so the F-number explanation the
+      // owner opened stays open.
+      const soon = (x) => { const left = Date.parse(x.time) + KEEP - ctx.now(); return left > 0 && left <= WARN; };
+      const sig = (x) => { const k = key(x); return JSON.stringify([x, near(x, ix).kin.map((y) => [key(y), y.finding, y.why]), busy.has(k), filed.has(k), said.get(k) || '', soon(x)]); };
+      const rows = (ls) => ctx.list(ul, ls, key, (x) => Object.assign(row(x), { sig: sig(x) }), (li, x) => {
+        const s = sig(x);
+        if (li.sig !== s) { li.sig = s; ctx.patchRow(li, row(x)); }
+      });
+      const listKey = view ? `declined:${view}` : 'declined';
+      const kept = el.querySelector(`:scope > .show-more[data-list="declined:${listKey}"]`);
+      ctx.patch(el, [bar, ul, ctx.more(listKey, lines, (ls) => { drawn = ls; rows(ls); drawAll(); }, undefined, kept)]);
     },
     // Each second: an unchanged snapshot does not draw the panel again, so the clock moves "Expires in" on. A line that
     // comes within 2 days of leaving, or past it, has the panel drawn again (its note comes or goes); else the text counts.

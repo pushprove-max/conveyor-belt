@@ -34,7 +34,7 @@ t_control() {
   # with nobody asked: push is off). Each seat names a
   # model this pack does not list, so it runs on the seed: the first model the pack allows it, at medium.
   rm "$C"; [ "$(ctl | jq -c '[.mode, .cap, .guard, .held, .order, .model, .reviewer, .judge, .judgeOn, .judgeAlways, .rules, .depGuard, .start]')" \
-    = '["run",6,98,[],[],{"model":"claude-opus-5-5","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-5","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"serena":[],"never":[]},true,"queue"]' ] \
+    = '["run",6,98,[],[],{"model":"claude-opus-5-5","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-5","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"serena":[],"never":[]},true,"queue"]' ] \
     && [ ! -e "$C" ] || fail "no record does not read as the plugin project's settings: $(ctl)"
   h=$(loop health)
   [ "$(jq -c '[.models, .efforts, .builderCap]' <<<"$h")" = '[{"claude":"m","codex":"x"},{"claude":"medium","codex":"medium"},6]' ] || fail "no record does not have the seed's seats and the defaults' cap: $h"
@@ -57,8 +57,11 @@ t_control() {
   out=$(ctl rules docsweeps=maybe); [ $? = 2 ] && [ ! -e "$C" ] && grep -qF '|flakyheld|docsweeps|' <<<"$out" \
     || fail "control rules docsweeps=maybe was not refused with the usage line naming docsweeps: $out"
   echo '{"rules": {"P1": false}}' > "$C"
-  [ "$(ctl | jq -c '[.rules.docsweeps, .rules.P1]')" = '[false,false]' ] || fail "the record {\"rules\": {\"P1\": false}}, with no docsweeps, does not read as docsweeps false: $(ctl)"
+  [ "$(ctl | jq -c '[.rules.docsweeps, .rules.harmbatch, .rules.P1]')" = '[false,false,false]' ] || fail "the record {\"rules\": {\"P1\": false}}, with no docsweeps or harmbatch, does not read as both false: $(ctl)"
   rm "$C"
+  # Bug: a word other than on or off set the rule Harm batches, or the refusal did not name it.
+  out=$(ctl rules harmbatch=maybe); [ $? = 2 ] && [ ! -e "$C" ] && grep -qF '|docsweeps|harmbatch|' <<<"$out" \
+    || fail "control rules harmbatch=maybe was not refused with the usage line naming harmbatch: $out"
   # A default clears the setting, so the seed is in force again.
   [ "$(ctl cap 9 | jq .cap)" = 9 ] && [ "$(ctl cap off | jq .cap)" = null ] && [ "$(ctl model claude m2 high | jq -c .model)" = '{"cli":"claude","model":"m2","effort":"high"}' ] \
     && [ "$(ctl model default | jq -c .model)" = null ] && [ "$(ctl reviewer codex x2 low | jq -c .reviewer)" = '{"cli":"codex","model":"x2","effort":"low"}' ] \
@@ -66,7 +69,7 @@ t_control() {
   [ "$(ctl cap 9 | jq .cap)" = 9 ] && [ "$(ctl cap 100 | jq .cap)" = 100 ] && [ "$(ctl | jq .cap)" = 100 ] \
     && [ "$(ctl cap 1 | jq .cap)" = 1 ] && [ "$(ctl guard 50 | jq .guard)" = 50 ] && [ "$(ctl hold 8 6 | jq -c .held)" = '[6,8]' ] && [ "$(ctl release 6 | jq -c .held)" = '[8]' ] \
     && [ "$(ctl order 9 5 9 | jq -c .order)" = '[9,5]' ] && [ "$(ctl order 9 5 8 | jq -c .order)" = '[9,5,8]' ] && [ "$(ctl unpin 5 6 | jq -c .order)" = '[9,8]' ] \
-    && [ "$(ctl order 9 5 | jq -c .order)" = '[9,5]' ] &&[ "$(ctl rules P1=off area:billing=off followups=off | jq -c .rules)" = '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"serena":[],"never":["area:billing"]}' ] \
+    && [ "$(ctl order 9 5 | jq -c .order)" = '[9,5]' ] &&[ "$(ctl rules P1=off area:billing=off followups=off | jq -c .rules)" = '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"cardusd":10,"issueusd":25,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"serena":[],"never":["area:billing"]}' ] \
     && [ "$(ctl rules area:billing=on followups=on | jq -c '[.rules.never, .rules.followups]')" = '[[],true]' ] \
     && [ "$(ctl rules pushbatchwhen=02:30 pushbatchtests=all | jq -c '[.rules.pushbatchwhen, .rules.pushbatchtests]')" = '["02:30","all"]' ] \
     && [ "$(ctl rules pushbatchwhen=5 | jq -c .rules.pushbatchwhen)" = 5 ] \
@@ -77,6 +80,7 @@ t_control() {
     && [ "$(ctl flakyheld on | jq -c '[.rules.flakyheld, .rules.never]')" = '[true,[]]' ] && [ "$(ctl flakyheld off | jq .rules.flakyheld)" = false ] \
     && [ "$(ctl rules flakyheld=on | jq .rules.flakyheld)" = true ] && [ "$(ctl rules flakyheld=off | jq .rules.flakyheld)" = false ] \
     && [ "$(ctl rules docsweeps=on | jq -c '[.rules.docsweeps, .rules.never]')" = '[true,[]]' ] && [ "$(ctl rules docsweeps=off | jq .rules.docsweeps)" = false ] \
+    && [ "$(ctl rules harmbatch=on | jq -c '[.rules.harmbatch, .rules.never]')" = '[true,[]]' ] && [ "$(ctl rules harmbatch=off | jq .rules.harmbatch)" = false ] \
     && [ "$(ctl rules lint=off | jq -c '[.rules.lint, .rules.never]')" = '[false,[]]' ] && [ "$(ctl rules lint=on | jq .rules.lint)" = true ] \
     && [ "$(ctl rules visible=off | jq -c '[.rules.visible, .rules.never]')" = '[false,[]]' ] && [ "$(ctl | jq .rules.visible)" = false ] && [ "$(ctl rules visible=on | jq .rules.visible)" = true ] \
     && [ "$(ctl rules split=on | jq -c '[.rules.split, .rules.never]')" = '["on",[]]' ] && [ "$(ctl | jq -r .rules.split)" = on ] && [ "$(ctl rules split=off | jq -r .rules.split)" = off ] && [ "$(ctl rules split=shadow | jq -r .rules.split)" = shadow ] \
@@ -577,4 +581,17 @@ t_controlreleasesplit() {
   spl 7 c3-7 '{"verdict":"split","cards":"c3-7-s1"}' >> "$ST/cards.jsonl"; before=$(cat "$C"); rc=0; err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 1 ] && [ "$err" = 'conveyor: the split line of card c3-7 at 2026-11-01T00:00:07Z for #7 is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed' ] \
     && [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7]' ] || fail "control release 7, its last split line's cards a string, exited $rc: $err; the control record $before -> $(cat "$C")"
+}
+# Bug: `control` with no action (the Foreman's read of the held list, foreman/flaky-fresh.sh, 10 s) waited for the lock
+# that `control start held` holds while GitHub answers, so the read timed out and released #5 was said held. Here
+# start's ask of the newest issue waits on a fifo, under the lock, until the read has ended.
+t_controlreadlock() {
+  controlsetup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01))"
+  loop control hold 5 6 >/dev/null && loop control release 5 >/dev/null || fail "hold 5 6, then release 5, was refused"
+  mkfifo "$STUB/go"; echo ': > "$STUB/listing"; read -r _ < "$STUB/go"' > "$STUB/list-cmd"
+  loop control start held > /dev/null 2>&1 & sp=$!
+  wait_until '[ -e "$STUB/listing" ]' || fail "control start held did not ask GitHub for the newest issue"
+  rc=0; c=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout "$(loadlimit 10)" bash "$SRC/conveyor.sh" control 2>&1) || rc=$?
+  timeout "$(loadlimit 10)" bash -c 'echo go > "$0"' "$STUB/go"; wait "$sp"; rm -f "$STUB/list-cmd"
+  [ "$rc" = 0 ] && [ "$(jq -c .held <<<"$c")" = '[6]' ] || fail "control, read while control start held held the lock, exited $rc (124: it waited for the lock): $c"
 }

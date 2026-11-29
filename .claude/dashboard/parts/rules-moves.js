@@ -66,7 +66,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', docsweeps: 'Automatic docs sweeps', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Automatic docs sweeps', harmbatch: 'Harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
   // The five switches of Cards with no GitHub issue (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -99,6 +99,7 @@
     unlabel: (a) => `removed ${a.slice(1).join(', ')} from #${a[0]} and queued it`,
     unpin: (a) => `unpinned #${a[0]}`,
     order: (a) => (a.length ? `pinned order ${a.map((n) => `#${n}`).join(', ')}` : 'no pinned order'),
+    'order-back': () => 'pinned order as it was, with the pins set since',
     start: (a) => `new issues start in ${a[0] === 'held' ? 'Held' : 'the Queue'}`,
     'dep-guard': (a) => `dependency guard ${a[0]}`,
     'land-as': (a) => (a[0] === 'pr' ? 'land as one pull request' : 'land on main'),
@@ -127,8 +128,14 @@
   const GUESS = {
     rules: (r, action, a) => rulesGuess(r, a),
     cap: limitGuess,
-    // The lanes (parts/rules-lanes.js): `lanes <json>` or `lanes lend on|off`.
-    lanes: (r, action, a) => { if (a[0] === 'lend') r.laneLend = a[1] === 'on'; else r.lanes = JSON.parse(a[0]); return [r, 'lanes']; },
+    // The lanes (parts/rules-lanes.js): `lanes <json>`, `lanes edit <json>` (null: a lane kept, as is each past it) or
+    // `lanes lend on|off`.
+    lanes: (r, action, a) => {
+      if (a[0] === 'lend') r.laneLend = a[1] === 'on';
+      else if (a[0] === 'edit') { const e = JSON.parse(a[1]), got = list(r.lanes); r.lanes = Array.from({ length: Math.max(e.length, got.length) }, (_, i) => (i < e.length && e[i] !== null ? e[i] : got[i] || [])); }
+      else r.lanes = JSON.parse(a[0]);
+      return [r, 'lanes'];
+    },
     guard: limitGuess,
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },
@@ -164,7 +171,7 @@
     a.forEach((x) => {
       const [key, o] = String(x).split('=');
       if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Settings by card group keep their word: off, shadow or on
-      if (key === 'healsdays') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen
+      if (key === 'healsdays' || key === 'followupdepth') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; the follow-up depth cap
       if (key === 'cardusd' || key === 'issueusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
       if (key === 'pushbatchtests' || key === 'teststep') { r.rules[key] = o; return; } // linked or all; on or solo
@@ -173,7 +180,7 @@
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'docsweeps', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -224,7 +231,7 @@
   // would skip and gives an Undo naming the count, and only a second within ARM_MS sends. repo, the project the steps
   // go to: what they would skip is read from the project shown, so one meant for another project is not sent.
   function undoAsk(steps, go, repo = S.d.repo) {
-    if (repo !== S.d.repo) { say(`Not done: that Undo is for ${repo}; pick it to undo the change there.`); return Promise.resolve(false); }
+    if (repo !== S.d.repo) { say(`Not done: that Undo is for ${repo}; pick it to undo the change there.`, () => undoAsk(steps, go, repo)); return Promise.resolve(false); }
     const skips = undoSkips(steps), key = `undo:${JSON.stringify(steps)}`;
     if (!skips.length || S.armed === key) { if (skips.length) S.armed = null; return go(); }
     arm(key);
@@ -302,7 +309,7 @@
     teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
-    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), docsweeps: R('docsweeps'), cardusd: R('cardusd'), issueusd: R('issueusd'),
+    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), cardusd: R('cardusd'), issueusd: R('issueusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
@@ -400,7 +407,23 @@
   // with the command), the days in force pressed. Clicking them sends nothing. A record without it is drawn disabled and
   // is sent none. Undo sends the days it had (undoOf). Under it, Automatic docs sweeps (the record's rules.docsweeps):
   // On, the loop files a docs sweep card for an area of the Docs list (healssweep(), lib/heals.sh); Off, the default,
-  // leaves that to File docs sweep card. A record without the rule is drawn disabled and is sent neither choice.
+  // leaves that to File docs sweep card. A record without the rule is drawn disabled and is sent neither choice. Under
+  // that, Harm batches (the record's rules.harmbatch), drawn the same way: On, the loop files a harm batch card for an
+  // area of the Self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh); Off, the default, files none.
+  // Follow-up depth: the follow-up depth cap (the record's rules.followupdepth, 1 to 5; fudepthcap(), lib/paths.sh):
+  // the card of an issue at that depth files no deeper follow-up. Buttons 1 to 5, the cap in force pressed; clicking it
+  // sends nothing. A record without the rule (an older engine) is drawn at 3, the engine's default, disabled, and is
+  // sent none. Undo sends the cap it had (undoOf).
+  function rulesFollowupDepth(el, r) {
+    const d = num(r.followupdepth), known = Number.isInteger(d) && d >= 1 && d <= 5, now = known ? d : 3;
+    const name = 'Follow-up depth';
+    el.append(row('followupdepth', name, 'levels of follow-up an issue can have: the card of a follow-up at this level files no new follow-up',
+      seg(name, ...[1, 2, 3, 4, 5].map((n) => {
+        const b = choice(String(n), `followupdepth-${n}`, `${name}: ${n}`, now === n, () => { if (known && d !== n) send('rules', [`followupdepth=${n}`]); });
+        b.disabled = !known;
+        return b;
+      })), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
+  }
   function rulesHeals(el, r) {
     const days = num(r.healsdays), known = days !== null;
     const all = [7, 14, 30, 60, 90].concat(known && ![7, 14, 30, 60, 90].includes(days) ? [days] : []).sort((a, b) => a - b);
@@ -419,6 +442,14 @@
       : swOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File docs sweep card on the Self-heals tab still files one');
     el.append(row('docsweeps', sw, 'the loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area',
       seg(sw, wOn, wOff), swLine));
+    const hb = 'Harm batches', hbOn = r.harmbatch === true, hbKnown = typeof r.harmbatch === 'boolean';
+    const hOn = choice('On', 'harmbatch-on', `${hb}: on`, hbOn, () => { if (hbKnown && !hbOn) send('rules', ['harmbatch=on'], null, ['rules', ['harmbatch=off']]); });
+    const hOff = choice('Off', 'harmbatch-off', `${hb}: off`, hbKnown && !hbOn, () => { if (hbOn) send('rules', ['harmbatch=off'], null, ['rules', ['harmbatch=on']]); });
+    hOn.disabled = hOff.disabled = !hbKnown;
+    const hbLine = !hbKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
+      : hbOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File a batch card on the Self-heals tab still files one');
+    el.append(row('harmbatch', hb, 'the loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card',
+      seg(hb, hOn, hOff), hbLine));
   }
   // The dollar limits of a card and of an issue (the record's rules.cardusd and rules.issueusd, 0 for off): Off, $5 to
   // $100, and the limit in force when it is another (set with the command). A record without one gets no row for it.
@@ -466,6 +497,6 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesHeals, rulesDollars, rulesSplitLimits };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits };
   });
 })();

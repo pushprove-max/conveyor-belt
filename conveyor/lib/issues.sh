@@ -59,7 +59,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     # A card whose process is gone or stopped was ended before the lock (unstick(), lib/run.sh): one still open runs.
     open) echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry" >&2; return 1 ;;
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
-  esac
+  esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its
   # change as a patch from its worktree. Its lines moved out and its worktree taken before that, its change was lost
   # (#585). The card's process is the pid (with its start time) of its last worktree line.
@@ -234,8 +234,8 @@ moveout() { # <jq test> <jq arguments>...
     && jq -Rr "$@" "select(fromjson | $t | not)" "$STATE.all" > "$STATE.rest" && { [ "$e" = /dev/null ] || jq -Rr "$@" "select(fromjson | $t | not)" "$e" > "$ENDED.rest"; } \
     || { rm -f "$STATE.all" "$STATE.moved" "$STATE.rest" "$ENDED.rest"; echo "conveyor: cannot read the card records; nothing changed" >&2; return 1; }
   rm -f "$STATE.all"
-  # The files change under the one lock a snapshot's copy takes (snapcopy), so it never holds a moved line twice. The moved lines are on disk (append ... sync) before the records lose them: one can be a synced line (a split's plan, a grown filing's record), which a power cut that kept the rewrite and lost the append would leave in neither file. An append that fails (1, or 3: a sync that fails) leaves the records unchanged, and the retried file goes back to what it held before it ($STATE.was): a moved line left there marks the blocked card as given back (review-retry), and a later retry would move its history again, counted twice (spent()). Exit 4: that rewrite failed too.
-  ( flock 5 || exit 1; stdb ask -o "$STATE.was" lines retried || exit 1; stdb append retried sync < "$STATE.moved" || { w=$?; stdb rewrite retried < "$STATE.was" || exit 4; [ "$w" = 3 ] && exit 3; exit 1; }; stdb rewrite cards < "$STATE.rest" || exit 2; [ "$e" = /dev/null ] || mv -f -- "$ENDED.rest" "$ENDED" || exit 2 ) 5>>"$STATE.checked.lock"
+  # The files change under the one lock a snapshot's copy takes (snapcopy), so it never holds a moved line twice. The moved lines are on disk (append ... sync) before the records lose them: one can be a synced line (a split's plan, a grown filing's record), which a power cut that kept the rewrite and lost the append would leave in neither file. An append that fails (1, or 3: a sync that fails) leaves the records unchanged, and the retried file goes back to what it held before it ($STATE.was): a moved line left there marks the blocked card as given back (review-retry), and a later retry would move its history again, counted twice (spent()). That rewrite is synced too (rewrite ... sync): a moved line can reach the disk despite the failed sync, and a power cut that lost an unsynced rollback would keep it. Exit 4: that rewrite or its sync failed too.
+  ( flock 5 || exit 1; stdb ask -o "$STATE.was" lines retried || exit 1; stdb append retried sync < "$STATE.moved" || { w=$?; stdb rewrite retried sync < "$STATE.was" || exit 4; [ "$w" = 3 ] && exit 3; exit 1; }; stdb rewrite cards < "$STATE.rest" || exit 2; [ "$e" = /dev/null ] || mv -f -- "$ENDED.rest" "$ENDED" || exit 2 ) 5>>"$STATE.checked.lock"
   w=$?; rm -f "$STATE.was"; [ "$w" != 3 ] || set -- "the moved lines could not be synced to disk and were taken out of $RETRIED again"; [ "$w" != 1 ] || set -- "cannot write $RETRIED"; [ "$w" != 4 ] || set -- "the moved lines could not be written to $RETRIED whole and synced, nor taken out of it again: take them out of $RETRIED by hand"; case $w in 0) ;; 1|3|4) rm -f "$STATE.moved" "$STATE.rest" "$ENDED.rest"; echo "conveyor: $1; the card records are unchanged" >&2; return 1 ;; *) false ;; esac || { echo "conveyor: the card records or the ended list were not rewritten whole; what they held is in $STATE.rest and $ENDED.rest, and the moved lines are in $RETRIED" >&2; return 1; }
   rm -f "$STATE.moved" "$STATE.rest"
 }
@@ -726,14 +726,14 @@ labelled() {
 # issue that is a part gets umbrella (its parent's number, when the parent is an issue of this repository), and a
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
 # repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (jq/upnext.jq), and umbrellas()
-# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues then get benefitYes (lib/benefit.sh).
+# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one.
 . "$HERE/lib/benefit.sh" || exit 1
 openissues() { # <json fields> [gh issue list arguments]
-  local out f=$1 lim=1000 a; shift
+  local out f=$1 lim=1000 a t; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
-  while :; do # a full page means there may be more: ask again for ten times as many until the answer is short
+  t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; while :; do # a full page means there may be more: ask again for ten times as many until the answer is short; t: when the read began
     out=$(gh issue list --state open --limit "$lim" --json "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; }
     [ "$(jq length <<<"$out")" -ge "$lim" ] || break; lim=$((lim * 10))
   done
@@ -750,7 +750,7 @@ openissues() { # <json fields> [gh issue list arguments]
     out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null then .editor = $x.editor else . end | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
   fi
-  farstates "$out"
+  out=$(farstates "$out") && jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out"
 }
 # The open issues given, each whose `Depends on:` lines name an issue of another repository (owner/repo#N, farneeds
 # in DEPS) with far: {"owner/repo#N": {open}}, its state asked with `gh issue view --repo`. One that cannot be read (no

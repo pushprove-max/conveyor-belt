@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The release limit's readers of the issues the owner released (sourced by lib/pick.sh): the fix list reads each one
-# with the text the owner said yes to.
+# with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release; ovlrel() gives the pick the text of a release made during the same-file check.
 # The input of the release limit's fix list (relfixlist(), lib/fulltest.sh: relfixes() and rellimit()), each issue the
 # owner released (released, lib/control.sh) read with the text the owner said yes to, as relbody() gives it to the
 # card: a `Release fix: <version>` line added after the yes makes no fix, open or closed (else an outsider could hold
@@ -74,4 +74,68 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
   done
   [ -n "$add" ] || { printf '%s\n' "$is"; return 0; }
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
+}
+# relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
+# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
+# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
+# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). A version deleted from the history has no
+# text, so the line was last added somewhere after the last version with text that has fewer of it than the next
+# version with text. Each version after the first of the two that may have added it (a deleted version, a version with
+# the line right after a deleted one, a version with more of it than the one before) must be saved by one of the two; a
+# deleted version before it (an outsider's old edit, with a version of fewer lines after it) leaves the yes. History
+# that cannot be read (more than 100 versions, a version with no text that is not deleted, a newest version that is
+# not the text, a first not saved by the author) adds no line, nor does gh failing (said on stderr): the card then
+# waits for the yes, and the next turn reads again.
+relyes() { # <issue> <the issue json>
+  local q
+  [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
+  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
+    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
+    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
+  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
+    | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
+    def times($a): [yes[] | select(. == $a)] | length;
+    ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
+    | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
+    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
+      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end) as $v
+    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; if .gone == true then .text == null else .text | type == "string" end)
+        and $v[-1].text == $now and $v[0].by == $i.author.login?
+      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        | select(def c($j): if $j < 0 then 0 elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
+            [-1, (range($v | length) | select(c(.) != null))] as $k
+            | ([range(1; $k | length) | select(c($k[.]) > c($k[. - 1]))] | last) as $r
+            | $r != null and ([range($k[$r - 1] + 1; $v | length)
+                | select(c(.) == null or (c(. - 1) == null and c(.) > 0) or (c(. - 1) != null and c(.) > c(. - 1)))]
+              | all(.[]; $v[.].by | IN($who[]))))
+        | range($more) as $_ | $a]
+      else [] end) as $add
+    | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
+}
+# After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
+# not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL
+# its old text, which the pick holds (edited()), or a text the check did not judge. It gets the text kept at that
+# release (RELBODIES); unless the check judged that text, the turn starts no
+# card (OVLN 0) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
+# unless this check's answer made it wait (overlap(): OVL_SEEN[<issue>]).
+# shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
+ovlrel() { # <the control record overlap() was given> <the cards on the belt json> <the issues judged json>
+  local c x n s f
+  c=$(ctl 2>/dev/null) && [ -n "$c" ] || return 0
+  x=$(jq -r --argjson c "$c" --argjson o "${1:-null}" '.[] | .number as $n | ($n | tostring) as $k
+      | ($c.released[$k] // null) as $r | ($o.released[$k]? // null) as $p
+      | select(($r | type) == "object" and $r.changed == null and ($r.sum | type) == "string"
+        and ($n | IN(($c.held // [])[]) | not)
+        and (($p | type) != "object" or $p.changed != null or $p.sum != $r.sum or $p.at != $r.at or ($n | IN(($o.held? // [])[]))))
+      | "\($n)\t\($r.sum)"' <<<"$OVL" 2>/dev/null) || return 0
+  while IFS=$'\t' read -r n s; do
+    f=$RELBODIES/$n.md; [ -n "$n" ] && [ "$(p_sha256 < "$f" 2>/dev/null)" = "$s" ] || continue
+    # OVL has that text already: the check judged it when it queued the issue (<the issues judged>); else (held in the
+    # check's record, so not queued) the pick would start it unjudged.
+    if [ "$(jq -j --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$OVL" | p_sha256)" = "$s" ]; then
+      ! jq -e --argjson n "$n" 'index($n) != null' <<<"${3:-[]}" >/dev/null 2>&1 || continue
+    else OVL=$(jq -c --argjson n "$n" --rawfile b "$f" 'map(if .number == $n then .body = $b else . end)' <<<"$OVL") || return 0; fi
+    OVLN=0 waits=1; unset 'OVL_SEEN[$n $2]'
+    echo "conveyor: you released a new text of #$n while the same-file check ran; no card starts in this turn, and the next turn picks from that text" >&2
+  done <<<"$x"
 }

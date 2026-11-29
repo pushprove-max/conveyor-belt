@@ -355,12 +355,15 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   // page's room for the floor following a phone's address bar as the reader scrolls, issue 1929): that keeps the canvas
   // and its buffer, as one resized mid-scroll shows black until its next frame. A new height with the window's as it was
   // (a lane more or less, drawn taller or shorter) is fitted, and so is a new width. resize(), called by the panel going
-  // full screen or back, fits both.
-  let winH = window.innerHeight;
+  // full screen or back, fits both. A new window height that leaves the host's height as it was (lane depth sets the
+  // stage's height) is taken at once, so a lane added later is not read as that window change (issue 1929, review E1).
+  let winH = window.innerHeight, hostH = host.clientHeight;
   if (typeof window.ResizeObserver === 'function') {
+    window.addEventListener('resize', () => { if (host.clientHeight === hostH) winH = window.innerHeight; });
     new window.ResizeObserver(() => {
       const barMoved = window.innerHeight !== winH;
       winH = window.innerHeight;
+      hostH = host.clientHeight;
       if (host.clientWidth !== W || !barMoved) resize();
     }).observe(host);
   }

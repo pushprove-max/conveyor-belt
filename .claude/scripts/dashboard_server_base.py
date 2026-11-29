@@ -2,7 +2,8 @@
 # A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the limits of what a
 # request sends, the login's settings, the checks of a benchmark's arguments, the live feed, the compressed files and
 # the kept history.
-import re  # already in the namespace run_part() gives; named here so ruff finds the name the patterns below use
+import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+import re
 
 # An answer is {id, answer, askedAt, repo}, each checked before decision.sh sees it; repo is the host file's record
 # whose ledger holds the decision.
@@ -137,6 +138,23 @@ REPO = re.compile(r'[A-Za-z0-9._-]+')  # a record's repo, as dashboard.sh checks
 ISSUE = re.compile(r'[1-9][0-9]{0,8}')
 REDCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0')  # a main-red fix card, which has no issue, as conveyor.sh's retry and shut take it
 CARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]{1,200}')  # any card id, as the engine makes it
+
+
+def order_ok(a, v):
+    """`control order` (at most 500) and `unpin` (1 to 50) take issue numbers and card ids. Each order the Board sends,
+    and its Undo, is `order --was <pins> <issue>...`: pins is the list it was worked out from, a JSON list of at most 500 issue numbers
+    and card ids, each a string, and the host saves the order only while its record holds those pins."""
+    def pin(x):
+        return isinstance(x, str) and (ISSUE.fullmatch(x) or CARD.fullmatch(x)) is not None
+    w = 2 if a == 'order' and v[:1] == ['--was'] else 0
+    if w:
+        try:
+            was = json.loads(v[1]) if len(v) > 1 else None
+        except ValueError:
+            return False
+        if not (isinstance(was, list) and len(was) <= 500 and all(pin(x) for x in was)):
+            return False
+    return (0 if a == 'order' and not w else 1) <= len(v) - w <= (500 if a == 'order' else 50) and all(pin(x) for x in v[w:])
 # A seat: the CLI that runs it, then a model as that CLI names it (OpenCode's <provider>/<model> may hold / and :; a
 # Claude alias may hold [1m]), one word that starts with a letter or a digit, as conveyor.sh's control takes it.
 CLIS = frozenset({'claude', 'codex', 'opencode'})
@@ -156,8 +174,8 @@ SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars)=(default|[1-9][0-9]{0,8}
 # The rules Split large issues (split) and Pick settings (pick) take off, shadow or on. The run of Push after a combined
 # test run starts after 1 to 100 landings or at a UTC time HH:MM (pushbatchwhen), on the linked or all test files (pushbatchtests).
 # The rule Serena (serena) names the card sessions that start with Serena, or is off. The rule Test step (teststep) is
-# on, or solo: no Test step while Cards at once is 1.
-RULE = re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|([01][0-9]|2[0-3]):[0-5][0-9])|pushbatchtests=(linked|all)|teststep=(on|solo)'
+# on, or solo: no Test step while Cards at once is 1. The rule Follow-up depth (followupdepth) is a whole number from 1 to 5.
+RULE =re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|([01][0-9]|2[0-3]):[0-5][0-9])|pushbatchtests=(linked|all)|teststep=(on|solo)|followupdepth=[1-5]'
                   r'|serena=(off|(build|fix|testfix|review|judge)(,(build|fix|testfix|review|judge)){0,4})'
                   r'|(P[0-3]|followups|(?!P[0-9]+=)[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})=(on|off)')
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}')

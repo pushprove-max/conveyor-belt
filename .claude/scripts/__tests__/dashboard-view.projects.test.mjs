@@ -208,7 +208,7 @@ test('every project: a change in several requests names the project it began in,
   pickRepo(w, 'sample');
   await settle(); open();
   await settle(); await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['44', '46'], repo: 'widgetshop' }, { action: 'release', args: ['44'], repo: 'widgetshop' }]);
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '["46"]', '44', '46'], repo: 'widgetshop' }, { action: 'release', args: ['44'], repo: 'widgetshop' }]);
   // Rules: two retries, one a request.
   const r = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
   deliver(r, two());
@@ -230,7 +230,7 @@ test('every project: Order first pins the picked issues in that project\'s order
   assert.equal(act(listP(w), 'bulk-order').textContent, 'Order first 1');
   act(listP(w), 'bulk-order').click();
   await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['49', '46'], repo: 'widgetshop' } }], 'first, ahead of the pin already there');
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['--was', '["46"]', '49', '46'], repo: 'widgetshop' } }], 'first, ahead of the pin already there');
 });
 
 // Bug it catches (#1798): with no pins before, Undo of Order first sent `control order` with no issues, which the
@@ -244,7 +244,7 @@ test('every project: Undo of Order first, with no pins before, unpins the issues
   b.checked = true; b.dispatchEvent(new w.Event('change'));
   act(listP(w), 'bulk-order').click();
   await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['49'], repo: 'widgetshop' }], 'saved order [], #49 pinned first');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '[]', '49'], repo: 'widgetshop' }], 'saved order [], #49 pinned first');
   w.document.querySelector('[data-act="undo"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'unpin', args: ['49'], repo: 'widgetshop' }], 'Undo of order [49] over saved order []');

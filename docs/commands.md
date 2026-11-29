@@ -35,7 +35,10 @@
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
   the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
   free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
-  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. To remove a wrong
+  If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
+  #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
+  the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
+  issue that a card on the belt waits on. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
 - `conveyor.sh retry <issue>` gives a blocked card back: the loop picks its issue again and starts from the card's kept
   work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
@@ -48,6 +51,8 @@
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
   it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first.
+  `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
+  held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
 - `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
   did not land: a part that is blocked, a part that you shut, and a part that is gone from the queue. A part that is
   gone gets its entry back from the split, with its title, its Done-when items and its `Depends on:` lines. Each part
@@ -104,7 +109,9 @@
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control.
   `control order <issue>...` sets the whole order list, in the order given: it replaces the list, so give every
-  issue that is to stay on it. With no issue, it is refused. `control unpin <issue>...` takes issues out of the list.
+  issue that is to stay on it. With no issue, it is refused. `control order --was <json list> <issue>...` changes
+  the list only when it holds the pins in the JSON list (each a string) now; else it is refused and the list stays as
+  it was. Each order the Board sends, and its Undo, sends it. `control unpin <issue>...` takes issues out of the list.
   `control order` takes issue numbers and card IDs. Ready issues and ready cards in the list start first, in the
   order given. A card also takes the place of its parent issue, or of the umbrella of that parent: an umbrella issue in
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
@@ -164,7 +171,8 @@ Cards:
   next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
   later commit's `Depends on:` line does not hold it. When `land-branch` landed the card before it kept that tip, or git
   no longer has that tip, `retry <card id>` and Approve refuse the card and name `retry <card id> --fresh`, which lands
-  the branch's tip now. With no kept patch, the card starts from the branch's tip. A card that lands
+  the branch's tip now. When the branch is gone too, they still refuse the card: put the branch back before `--fresh`,
+  or shut the card. With no kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
   change is already on main, Needs you says so.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
@@ -234,7 +242,7 @@ Tests:
   card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
   shuts it (Decline). For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
   refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
-  takes the commit messages of the branch's tip now.
+  takes the commit messages of the branch's tip now. When the branch is gone, the card's text takes no commit messages.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up

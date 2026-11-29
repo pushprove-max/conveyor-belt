@@ -92,7 +92,8 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
-    Split check row of Health counts its first-review GO rate the same way.
+    Split check row of Health counts its first-review GO rate the same way. To see this rule, put the pointer on or tap
+    the **Passed first review** tile, its row in **All numbers** or the Split check row.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
     hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
     trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
@@ -113,7 +114,8 @@ the note under **Pause all projects** say what the button does, at each width.
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. With every project shown, these lines do not
-    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". Hover
+    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
+    #N. Hover
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
     "beyond the cap" and why. These two show with every project shown too. Above the
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
@@ -124,7 +126,16 @@ the note under **Pause all projects** say what the button does, at each width.
   **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
-  says what an action did, with its Undo, shows in the panel where you did it.
+  says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
+  on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the
+  Board, in the same browser or another. It uses the pins as they are when you click it. An Undo that must pin an
+  issue again sends the whole order, with the pins it started from. The build machine refuses an Undo that puts back
+  pins if its pins are not the pins that the Undo was made from, for example after a change in another browser that
+  the Board does not show yet, or from a tab open at another address of the Board, such as `127.0.0.1` in place of
+  `localhost`. The line then says "Not done" and why, and no pin changes; the line keeps the Undo: click it again when
+  the Board shows the new pins. If the change only pinned issues, its Undo only unpins them, so a pin set after it
+  stays, even one from another browser that the Board does not show yet. If you click such an Undo while another
+  project is on screen, it sends nothing and stays on the line: pick its project, then click it.
 - **Tests**: the project's test files.
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
   tab shows the count of entries on the list, "Self-heals · 5".
@@ -209,7 +220,7 @@ this page** row in Health says `units: the <repo> snapshot is rebuilding (<n>m b
 more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
 snapshot.
 
-The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too. While you scroll (a touch, a swipe or the mouse wheel), a refresh does not move the page: the page stays where you scroll it. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor. In Needs you, On the belt and the 3D View, a refresh changes the words and figures in the rows you see: each row stays, with the text you typed, the folds you opened and the link or button you are on, and only the rows of cards that came or left are added or removed. A new Foreman note, a new step or a new review shows in the row that is there. A card you retry is shown again as **Retried**.
+The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too. While you scroll (a touch, a swipe or the mouse wheel), a refresh does not move the page: the page stays where you scroll it. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor. In Needs you, On the belt, the 3D View, **Pause and stop**, **Push and tests** and **Held and queued issues**, a refresh changes the words and figures in the rows you see: each row stays, with the text you typed, the folds you opened and the link or button you are on, and only the rows of cards that came or left are added or removed. On Tests and Test settings, a refresh keeps you on the chip, button or field you are on, and does not move you to the first one of its kind. A new Foreman note, a new step or a new review shows in the row that is there. A card you retry is shown again as **Retried**. In **Held and queued issues** this is true for each card in Held and Queue, each group of Held, each parent issue and its parts, and the filter row. In **Push and tests** it is true for each push action, each check run, each lane of a check run and each failed case of the last full run: a lane or a case keeps its own row by its name. When two buttons do the same thing, such as **Show more** in Held and in Queue or **Move up** on two pins, the focus stays on the one you are on. On the Rules tab, **Presets**, **Rules** and **Model prices** keep their rows in the same way: each preset, each rule, each tile of a seat and each line of a model stays, and only the presets, rules and models that came or left are added or removed. A changed setting shows in its row. The buttons, lists and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed. A list you opened stays open while its choices stay the same. The fold of the other models stays open with each of its lines, and each lane of **Lanes** stays, with its new forecast. On the Tests tab, **Tests** and **Test settings** keep their rows in the same way: each row of a test file and each setting stays, and only the files and settings that came or left are added or removed. New figures show in the cells of the row that is there. **Recent actions**, the list of test files not mapped, the details of a file you opened, and the Auto-file guards and rules stay open and keep their rows. Each action, test edit, failure, Timeline event, hollow case, file slow on purpose, Preview match and Auto-file log line keeps its own row, also when a new one comes above it. An Optimize keeps its row when its issue lands. The buttons, the tabs of a file you opened, the search box, the check boxes and the filter chips stay, and show their new counts. A tab keeps its scroll. The field of a setting with its **Save** and **Cancel**, the lists you pick from and the **Debug a case** box are drawn again at each refresh: the one you are on keeps the focus. On the Self-heals tab, each entry, area card, tile, kind chip and Docs entry keeps its row in the same way, and only the entries and areas that came or left are added or removed. New counts and days left show in the row that is there. The entry you picked stays in the detail panel, and its new facts show in place: the link or button you are on stays. The bar of the entries you checked, the dropped entries you opened and a batch sheet you have open stay in the same way. In a batch sheet, the title you type keeps its text and the place of the cursor. In Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, Projects and Foremen and on the Benchmarks tab, a refresh changes the words and figures in the rows that are there in the same way: each check, lane, card, project, change, line, Foreman, run and arm keeps its row, and only the rows that came or left are added or removed. A Health check that starts or stops failing keeps its row when it moves into or out of **checks fine**. A field you are on shows the new value unless you typed in it, and it keeps the text you typed. A fold you opened stays open: **checks fine**, **Show output**, **Work now**, the time of every step of a card, **All numbers**, the steps of a recent card, the changes of a release and each fold of a Benchmarks page. The buttons and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed.
 
 **Restart the Board's feed** is in each place that tells you to press it:
 
@@ -427,7 +438,7 @@ Rules tab shows no setup: pick a project first. The setup asks every project rul
 project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
 the Rules tab, with the same name and the rules of that group:
 
-1. **Which issues to build**: Build issues, Never build, Your issues start in, Collaborators' issues start in, Wait
+1. **Which issues to build**: Build issues, Follow-up depth, Never build, Your issues start in, Collaborators' issues start in, Wait
    for the issues it depends on, Split large issues and its limits, Settings by card group, Self-heals expiry,
    Automatic docs sweeps and the dollar limits.
 2. **Landing and push**: Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined
@@ -469,13 +480,19 @@ a preset or a project**, else its default, else its value now. Then it shows the
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
-now or at the value copied from a project, so that **Next** does not cut the lanes you set.
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. If the copied
+value would remove a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that
+lane. When you set Lanes, Cards at once is set too, at its value
+now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
+remove a lane with kinds is not copied: Cards at once stays at its value now.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
 them. This occurs when Cards at once shows its default, or a value from a preset, which holds no lanes. That value
 would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
+The build machine makes the same check on the lanes it holds, so a lane given kinds after the Board last read the project
+is not removed either: **Next**, or the change on Lanes that sets the copied Cards at once, says that it was not done
+and names the lane.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
 first.
@@ -530,7 +547,10 @@ one control, and the value in force is the selected part.
    waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
    tests. The **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
    100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes fill a row and go on to a new row
-   when they do not fit. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
+   when they do not fit. A change on Lanes, and its Undo, changes only the lanes it changes on the screen. Each other
+   lane keeps the kinds the project holds for it: a lane past those shown, if the project holds more lanes than Cards
+   at once (`conveyor.sh control lanes`), and a lane given kinds after the Board last read the project. A starting
+   shape sets each lane shown, so a lane that had kinds before the Board read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude use reaches this percent. The use now is beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
    it. If the number is above the machine's test slots, the row says the suite runs at the slots
@@ -566,7 +586,9 @@ one control, and the value in force is the selected part.
    sessions' own tests run". It is On by default, and On is the rule Skip the Test step off: a card's Test step runs the
    tests of the change. Off is the rule on: a card's Test step runs no test, and the run of its tests before its first
    review does not run either. The card lands after its review, and its test line says that no test ran. The track of
-   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. The build and
+   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. On the
+   belt, a card whose Test step ran no test (this rule, or **Test step** at **Off with 1 card**) shows the Test step as
+   skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and
    fix sessions still run their own tests. Conveyor refuses Skip the Test step on while Only the Test step runs tests is
    on. So while **Only the Test step runs tests** is On, the **Off** button of **Run the Test step** is off, and while
    **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a
@@ -576,11 +598,16 @@ one control, and the value in force is the selected part.
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.
-3. **Which issues to build**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels), **Your issues
+3. **Which issues to build**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5,
+   3 at first: the card of a follow-up at this depth files no new follow-up; `conveyor.sh control rules
+   followupdepth=<1-5>`; a project whose Conveyor does not have the rule shows 3 and the note "needs a newer
+   Conveyor", and its buttons do not work), **Never build** (area labels), **Your issues
    start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
    collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Wait for the issues it depends on**, **Split large issues**, **Settings by card group**, **Self-heals expiry** (the days an
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
-   Off: `conveyor.sh control rules docsweeps=on|off`), **Card dollar limit** and **Issue
+   Off: `conveyor.sh control rules docsweeps=on|off`), **Harm batches** (On or Off: `conveyor.sh control rules
+   harmbatch=on|off`; On, the loop files a harm batch card of up to 10 parked harm entries for each area of the
+   Self-heals list with no open harm batch card), **Card dollar limit** and **Issue
    dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
    $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
    whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
@@ -592,6 +619,12 @@ one control, and the value in force is the selected part.
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
+Each of these moves, and **Order first** in **All open issues**, sends the pins that the Board shows with the new
+order. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
+refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue
+again once the Board shows the new pins. **Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
+pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
+**Order first** of an issue that is already first changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
 
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.
@@ -1785,8 +1818,8 @@ the bar says to check the entries of one project only.
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
-  each time they change, and again each time the Board reads the list, because an entry's card can land while the
-  sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
+  each time they change, and again each time the Board gets new data, also when the list did not change, because an
+  entry's card can land while the sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,

@@ -763,6 +763,9 @@ done_part
 control_actions 'pause' 'resume' 'stop' 'cap 3' 'cap 9' 'cap 100' 'cap off' 'guard 90' 'guard off' 'atonce 3' 'atonce 999' 'hold 12 13' 'release 12' 'order 13 12' 'order' 'unpin 13'
 # Bug: a card id in the pinned order (`control order` takes them) was refused, so the Board could not move or unpin it.
 control_actions 'order 13 c20261101T000001-x-0' 'unpin c20261101T000001-x-0'
+# Bug: the Board's Undo of a pin change could not send the pins it was worked out from (`control order --was`), so the
+# host saved it over a pin another tab set since. Its malformed shapes are refused below.
+control_actions 'order --was ["13","c20261101T000001-x-0"] 12 13' 'order --was [] 13'
 # The release suite machine's rule: each form of `control suite-machine` reaches it as sent. Check the box answers the
 # check's JSON line, with 200, though the check exits 1 for a missing tool; a check with no output answers its error.
 # Bug: a form the Rules row sends was refused with a Bad Request; a missing tool's check answered as a failed action,
@@ -1284,6 +1287,8 @@ for b in "$(act frob)" "$(act 'pause;rm')" "$(act pause now)" "$(act cap 101)" "
   "$(act suite-machine devbox --size 4x8 x)" "$(act suite-machine devbox --size 4x8 --setup-at)" "$(act suite-machine devbox --size 4x8 --setup-at yesterday)" "$(act suite-machine devbox --size 4x8 --setup-at '2026-11-20T15:04:00Z;id')" "$(act suite-machine devbox --size 4x8 --since 2026-11-20T15:04:00Z)" "$(act suite-machine ssh)" "$(act suite-machine ssh -oProxyCommand=id)" "$(act suite-machine ssh 'a b')" "$(act suite-machine ssh box --dir)" \
   "$(act suite-machine ssh box dir /x)" "$(act suite-machine ssh box --dir rel/x)" "$(act suite-machine ssh box --dir '~other')" "$(act suite-machine ssh box --dir '/x;id')" "$(act suite-machine ssh box --dir "$(printf '/a\nb')")" \
   "$(act suite-machine-check now)" "$(act suite-mode)" "$(act suite-mode frob)" "$(act suite-mode Parallel)" "$(act suite-mode serial parallel)" \
+  "$(act order --was)" "$(act order --was '["13"]')" "$(act order --was 'not json' 13)" "$(act order --was '[13]' 13)" "$(act order --was '["x"]' 13)" \
+  "$(act order --was '{"order":[]}' 13)" "$(act order --was '["13"]' x)" "$(act order 13 --was '["13"]')" "$(act order --was "$(jq -cn '[range(1;502) | tostring]')" 13)" \
   '{"action":"hold","args":[12]}' '{"action":"pause"}' '{"action":"pause","args":[],"extra":1}' '{"action":["pause"],"args":[]}' '[]' 'not json'; do
   got=$(ctl "$b")
   [ "$got" = 400 ] || fail "control_bad_value_refused: '$b' answered $got '$(cat "$M/ctl.out")'"

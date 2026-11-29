@@ -245,6 +245,16 @@ check "rg --files /tmp | xargs sed -i passes" 0 \
 # With any -e, every operand is a path, even one written before the -e.
 check "an operand before a later -e is a path" 2 \
   "$(run_hook "$(json "rg -l src -e foo | xargs sed -i 's/a/b/'")")"
+# Bug: a decoded line end cut the -e pattern into two words, and its second half `-e` took `src` as its pattern, so
+# no path was left and the sed -i over src got through.
+check "a -e pattern with a decoded line end in it stays one word" 2 \
+  "$(run_hook "$(json "rg -l -e \$'a\\n-e' src | xargs sed -i 's/a/b/'")")"
+# Bug: the xargs reader carried a line end through awk as byte 0x01 and turned every 0x01 back into a line end, so a
+# link to src whose name holds 0x01 was checked as a path that does not exist and the sed -i got through.
+# The link sits in the checkout, untracked: the fixture checkout is itself under /tmp, where every write is allowed.
+ln -s src "$MAIN_TMP/l"$'\001'x
+check "rg --files over a link to src with 0x01 in its name | xargs sed -i is refused" 2 \
+  "$(run_hook "$(json "rg --files 'l"$'\001'"x' | xargs sed -i 's/a/b/'")")"
 # The search guard reads operands the same way. Refusing these two as "no path"
 # was also what kept the two xargs cases above from reaching the write check.
 check "rg src --files is a bounded listing" 0 "$(run_hook "$(json "rg src --files")")"

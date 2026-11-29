@@ -9,10 +9,19 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, and a t_three() only in
-# the text of a heredoc, its tests/y.test.mjs with the case "Queue: one", the cases "Queue: a waits" and "Queue: b
+# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, a t_three() only in
+# the text of a heredoc, a helper teststep(), a t_keep_one() and a t_inner() inside a function, its tests/z.test.sh
+# with no t_ case, only a function testalone(), its tests/w.test.bats with the case "bats one" and a helper t_bats(),
+# its tests/f, a and d.test.sh that select their cases from a list of their own, tests/u, m, v and s.test.sh whose
+# selection cannot be read (its SEL line names another list, it has no list, its list is on two lines, it has two SEL lines), its tests/y.test.mjs with the case "Queue: one", the cases "Queue: a waits" and "Queue: b
 # waits" of one template, "Release: a ends" and "Release: b ends" of a loop whose rows hold a regular expression with
-# an apostrophe, and "Plan: ${k} works", whose k comes from Object.entries() of a PLANS it never defines, and the pack's test.fileCommand $STUB/td-file, a runner that runs the cases its run list
+# an apostrophe, "Plan: ${k} works", whose k comes from Object.entries() of a PLANS it never defines, "Row: ${words}
+# shows" of a loop over a const ROW of two rows and a comment line, "Kind: ${kind} plan" of Object.entries() of a
+# const KINDS, "More: ${m} runs" of a const MORE that a push() changes, "${A.name}: partial_line_waits" of a loop over
+# ADAPTERS, two consts that adapter() makes, "${p.id}: refresh" of a const PANELS of objects, and three templates of
+# objects whose member cannot be read: "${o.id}: spread" (a ...spread), "${s.id}: set" (SET[0].id is set) and
+# "${M.name}: made" (a method of maker()'s object sets this.name); and the pack's test.fileCommand $STUB/td-file, a
+# runner that runs the cases its run list
 # (CONVEYOR_TEST_RERUN) names of the file, or every case when it names none, each case writing its name to
 # $STUB/td-ran.<the worktree's name> (of y.test.mjs, the names the list gives). claude and codex
 # are one debugger, $STUB/td-cli: it keeps its CLI and arguments ($STUB/td-args.<id>), its prompt ($STUB/td-prompt.<id>),
@@ -20,11 +29,36 @@
 # alone; writes fix.txt; waits for $STUB/td-go; and ends with a report in its CLI's output form.
 tdsetup() {
   tasetup
-  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' 'fixture() {' "  cat <<'EOF'" 't_three() { echo three; }' 'EOF' '}' > "$R/tests/x.test.sh" \
+  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' 'fixture() {' "  cat <<'EOF'" 't_three() { echo three; }' 'EOF' '}' \
+    'teststep() { :; }' 't_keep_one() { :; }' 'stand() {' '  t_inner() { :; }' '}' > "$R/tests/x.test.sh" \
+    && printf '%s\n' 'testalone() { :; }' > "$R/tests/z.test.sh" && printf '%s\n' '@test "bats one" {' '  :' '}' 't_bats() { :; }' > "$R/tests/w.test.bats" \
+    && printf '%s\n' 't_keep_one() { :; }' 't_two() { :; }' 't_extra_one() { :; }' 'cases=(keep_one two)' \
+      'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' > "$R/tests/f.test.sh" \
+    && printf '%s\n' 't_one_a() { :; }' 'ALL="one_a"' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' > "$R/tests/a.test.sh" \
+    && printf '%s\n' 't_all_of() { :; }' 'teststep() { :; }' "cases=\$(declare -F | sed -n 's/^declare -f t_//p')" \
+      'SEL=${CONVEYOR_SHELL_TEST_CASE:-$cases}; SEL=${SEL//,/ }' > "$R/tests/d.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-${*:-$ALL}}; SEL=${SEL//,/ }' > "$R/tests/u.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' > "$R/tests/m.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'ALL="one"' 'ALL="one"' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' > "$R/tests/v.test.sh" \
+    && printf '%s\n' 't_one() { :; }' 'ALL="one"' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' 'SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }' > "$R/tests/s.test.sh" \
     && printf '%s\n' "test('Queue: one', () => {});" "for (const n of ['a', 'b']) {" '  test(`Queue: ${n} waits`, () => {});' '}' \
       "for (const [n, want] of [['a', /it's/], ['b', /x/]]) {" '  test(`Release: ${n} ends`, () => {});' '}' \
-      'for (const [k] of Object.entries(PLANS)) {' '  test(`Plan: ${k} works`, () => {});' '}' > "$R/tests/y.test.mjs" \
-    && git -C "$R" add tests/y.test.mjs && git -C "$R" commit -qam 'two cases' \
+      'for (const [k] of Object.entries(PLANS)) {' '  test(`Plan: ${k} works`, () => {});' '}' \
+      'const ROW = [' "  ['judge', 'Judge this test']," "  // a row's comment" "  ['run', 'Run it']," '];' \
+      'for (const [how, words] of ROW) {' '  test(`Row: ${words} shows`, () => {});' '}' \
+      "const KINDS = { report: [1, /x/], 'wrap all': [2, /it's/] };" 'for (const [kind, [n, re]] of Object.entries(KINDS)) {' \
+      '  test(`Kind: ${kind} plan`, () => {});' '}' \
+      "const MORE = ['a'];" "MORE.push('b');" 'for (const m of MORE) {' '  test(`More: ${m} runs`, () => {});' '}' \
+      'function adapter(name, dir) {' '  return {' '    name, dir: dir,' '    setup(t) { return this.dir + t; },' '  };' '}' \
+      "const claude = adapter('claude', 'p');" "const codex = adapter('codex', 'q');" 'const ADAPTERS = [claude, codex];' \
+      'for (const A of ADAPTERS) {' '  test(`${A.name}: partial_line_waits`, () => {});' '}' \
+      "const PANELS = [" "  { id: 'belt', rows: (b) => b.x }," "  { id: 'needs', opts: {} }," '];' \
+      'for (const p of PANELS) {' '  test(`${p.id}: refresh`, () => {});' '}' \
+      "const SPREAD = [{ id: 'one', ...base }];" 'for (const o of SPREAD) {' '  test(`${o.id}: spread`, () => {});' '}' \
+      "const SET = [{ id: 'a' }];" "SET[0].id = 'b';" 'for (const s of SET) {' '  test(`${s.id}: set`, () => {});' '}' \
+      'function maker(name) {' '  return {' "    name, rename() { this.name = 'z'; }," '  };' '}' \
+      "const made = maker('made');" 'for (const M of [made]) {' '  test(`${M.name}: made`, () => {});' '}' > "$R/tests/y.test.mjs" \
+    && git -C "$R" add tests/y.test.mjs tests/[zfadumvs].test.sh tests/w.test.bats && git -C "$R" commit -qam 'two cases' \
     || fail "the test files' cases could not be committed"
   # A pass-through timeout that keeps the limit a CLI is started under ($STUB/td-limit.<the worktree's name>).
   local real; real=$(type -P timeout) || fail "no timeout command"
@@ -112,18 +146,49 @@ t_tadebug() {
 }
 
 # Bugs it catches: a 4th debugger started past the limit of 3; a case the file does not define (three, whose t_three()
-# is the text of a heredoc the file does not run), or the first word of one ("Queue" of "Queue: one", "Queue: a" of
+# is the text of a heredoc the file does not run; a shell function the runner does not select), or the first word of one ("Queue" of "Queue: one", "Queue: a" of
 # the template "Queue: ${n} waits"; a runner runs either as no case), or a name that fits the template but that its
 # loop never builds ("Queue: c waits": n is only a or b), sent to debuggers, who would each spend their time on nothing.
 # Each is refused, saying why, before any record, worktree or session. A name the template builds ("Queue: b waits")
 # is a case: the CLI check after the case check is what refuses it. So is "Release: b ends", whose row followed /it's/,
-# once read as the start of a string. "Plan: report works" fits a template whose values Object.entries() of a PLANS
-# the file never defines gives: no name of it is known, so it was taken although the file may build no such case; it
-# is refused, naming the template's line ("Plan works", which fits no template, has no case).
+# once read as the start of a string. Bug: a case whose loop takes its rows from a const of the file (ROW, or
+# Object.entries() of KINDS, as real test files build cases) was refused, so it could not be debugged; each name the
+# const builds is a case now ("Row: Run it shows", past the comment line; "Kind: report plan", "Kind: wrap all plan"),
+# and a name it does not build has none ("Row: Stop shows", "Kind: missing plan"). Bug: a case named by a member of
+# its loop's value (A.name of a const a function's returned object sets from its argument, p.id of a const's object,
+# as real Board test files build cases) was refused; each name they build is a case now ("claude:
+# partial_line_waits", "needs: refresh"), and one they do not build has none ("gemini: ...", "side: refresh"). A name
+# that fits a template whose values cannot be read (PLANS, never defined; MORE, which a push() changes; an object with
+# a ...spread, one whose member is set, one whose method sets this.name) is refused, naming the template's line: no
+# name of it is known, and a debugger of a case the file does not build has nothing to run.
 t_tadebugrefuse() {
   tdsetup
   tdrefused '1 to 3 debuggers, not 4' tests/x.test.sh one claude:m:low claude:m:low claude:m:low claude:m:low
   tdrefused 'has no case "three"' tests/x.test.sh three claude:m:low
+  # Of a shell file the runner selects only a bats @test or a left-edge t_ function of lower-case letters and digits;
+  # a helper (teststep(), testalone() of a file with no t_ case, which runs whole), a t_ name with an underscore
+  # (keep_one) or a function inside another (inner) were each taken, so a debugger ran nothing or the whole file.
+  tdrefused 'has no case "teststep"' tests/x.test.sh teststep claude:m:low
+  tdrefused 'has no case "keep_one"' tests/x.test.sh keep_one claude:m:low
+  tdrefused 'has no case "inner"' tests/x.test.sh inner claude:m:low
+  tdrefused 'has no case "testalone"' tests/z.test.sh testalone claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/x.test.sh two opencode:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/w.test.bats 'bats one' opencode:m:low
+  tdrefused 'has no case "bats"' tests/w.test.bats bats claude:m:low
+  # A file that selects its cases from its own list (SEL=${CONVEYOR_SHELL_TEST_CASE:-<list>}, as the Foreman's do)
+  # runs each name of the list, an _ in it too: keep_one of cases=(...), one_a of ALL="...", all_of of every t_
+  # function were refused as cases with an _. A t_ function its list leaves out (extra_one) or a helper stops the run.
+  tdrefused 'runs on claude or codex, not opencode' tests/f.test.sh keep_one opencode:m:low
+  tdrefused 'has no case "extra_one"' tests/f.test.sh extra_one claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/a.test.sh one_a opencode:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/d.test.sh all_of opencode:m:low
+  tdrefused 'has no case "teststep"' tests/d.test.sh teststep claude:m:low
+  # A selection it cannot read (another default, no list, a list on two lines, a second SEL line) is refused, naming
+  # the SEL line.
+  tdrefused 'cannot be read: tests/u.test.sh:2 selects them in a way the debugger does not read' tests/u.test.sh one claude:m:low
+  tdrefused 'cannot be read: tests/m.test.sh:2 selects them' tests/m.test.sh one claude:m:low
+  tdrefused 'cannot be read: tests/v.test.sh:4 selects them' tests/v.test.sh one claude:m:low
+  tdrefused 'cannot be read: tests/s.test.sh:4 selects them' tests/s.test.sh one claude:m:low
   tdrefused 'has no case "Queue"' tests/y.test.mjs Queue claude:m:low
   tdrefused 'has no case "Queue: a"' tests/y.test.mjs 'Queue: a' claude:m:low
   tdrefused 'has no case "Queue: c waits"' tests/y.test.mjs 'Queue: c waits' claude:m:low
@@ -131,6 +196,19 @@ t_tadebugrefuse() {
   tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Release: b ends' opencode:m:low
   tdrefused 'fits the case template at tests/y.test.mjs:9, whose names cannot be read' tests/y.test.mjs 'Plan: report works' claude:m:low
   tdrefused 'has no case "Plan works"' tests/y.test.mjs 'Plan works' claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Row: Run it shows' opencode:m:low
+  tdrefused 'has no case "Row: Stop shows"' tests/y.test.mjs 'Row: Stop shows' claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Kind: report plan' opencode:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Kind: wrap all plan' opencode:m:low
+  tdrefused 'has no case "Kind: missing plan"' tests/y.test.mjs 'Kind: missing plan' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:26, whose names cannot be read' tests/y.test.mjs 'More: b runs' claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'claude: partial_line_waits' opencode:m:low
+  tdrefused 'has no case "gemini: partial_line_waits"' tests/y.test.mjs 'gemini: partial_line_waits' claude:m:low
+  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'needs: refresh' opencode:m:low
+  tdrefused 'has no case "side: refresh"' tests/y.test.mjs 'side: refresh' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:49, whose names cannot be read' tests/y.test.mjs 'one: spread' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:54, whose names cannot be read' tests/y.test.mjs 'a: set' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:63, whose names cannot be read' tests/y.test.mjs 'made: made' claude:m:low
 }
 
 # Bug it catches: a debugger whose diff could not be written (a full disk) marked done and its worktree, the one copy

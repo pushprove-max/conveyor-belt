@@ -103,16 +103,16 @@ test('the Board: a card dragged between Held and Queue, or onto a queued card, s
   assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'hold', args: ['21'], repo: 'sample' } });
   dragTo(w, bcard(w, 22), bcard(w, 20));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['22'], repo: 'sample' } }, 'dropped on #20, #22 goes first');
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', '[]', '22'], repo: 'sample' } }, 'dropped on #20, #22 goes first');
   // Released onto a queued card: put before it while still held, then released, so the loop never picks it out of
   // place between the two; the issues the record already put first keep their place.
   dragTo(w, bcard(w, 76), bcard(w, 21));
   await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['20', '76'], repo: 'sample' } }, { url: 'control', body: { action: 'release', args: ['76'], repo: 'sample' } }]);
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['--was', '[]', '20', '76'], repo: 'sample' } }, { url: 'control', body: { action: 'release', args: ['76'], repo: 'sample' } }]);
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('bad issue') };
   dragTo(w, bcard(w, 76), bcard(w, 21));
   await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['20', '76'], repo: 'sample' } }], 'an order the host refused releases nothing');
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'order', args: ['--was', '[]', '20', '76'], repo: 'sample' } }], 'an order the host refused releases nothing');
   w.reply = null;
   dragTo(w, bcard(w, 76), column(w, 'queue'));
   await settle();
@@ -144,7 +144,7 @@ test('the Board: Undo of a move in the queue, with no pins before, unpins the is
   deliver(w, full());
   dragTo(w, bcard(w, 22), bcard(w, 20));
   await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['22'], repo: 'sample' }], 'saved order [], #22 dragged onto #20');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '[]', '22'], repo: 'sample' }], 'saved order [], #22 dragged onto #20');
   w.document.querySelector('[data-act="undo"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'unpin', args: ['22'], repo: 'sample' }], 'Undo of order [22] over saved order []');
@@ -160,7 +160,7 @@ test('the Board: a move in the queue keeps the pin of an issue newer than the op
   deliver(w, d);
   dragTo(w, bcard(w, 22), bcard(w, 20));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['90', '22', '20', '21'], repo: 'sample' } }, 'the order sent keeps #90 first');
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', '["90","21"]', '90', '22', '20', '21'], repo: 'sample' } }, 'the order sent keeps #90 first');
 });
 
 // Bug it catches: a pinned card id (`control order` takes card ids) is in no issue queue, so a move in the queue sent
@@ -173,7 +173,7 @@ test('the Board: a move in the queue keeps a pinned card id', async () => {
   deliver(w, d);
   dragTo(w, bcard(w, 22), bcard(w, 20));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: [id, '22', '20', '21'], repo: 'sample' } }, `saved order [${id}, 21], #22 dragged onto #20: the card id stays first`);
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', JSON.stringify([id, '21']), id, '22', '20', '21'], repo: 'sample' } }, `saved order [${id}, 21], #22 dragged onto #20: the card id stays first`);
 });
 
 // Bug it catches: the Queue drew only issue rows, so a card pinned by its id (`control order`) showed nowhere on the
@@ -198,7 +198,7 @@ test('the Board: a move in the queue keeps a newer pin behind the pins that were
   deliver(w, d);
   dragTo(w, bcard(w, 22), bcard(w, 21));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['20', '90', '22', '21'], repo: 'sample' } }, 'saved order [20, 90, 21], #22 dragged onto #21: #90 stays after #20');
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', '["20","90","21"]', '20', '90', '22', '21'], repo: 'sample' } }, 'saved order [20, 90, 21], #22 dragged onto #21: #90 stays after #20');
 });
 
 // Bug: the newer pin went just after the pin the record had above it even when that pin was the issue moved, so with
@@ -211,7 +211,7 @@ test('the Board: a move in the queue keeps a newer pin behind a pin the moved is
   deliver(w, d);
   dragTo(w, bcard(w, 21), bcard(w, 20));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['21', '20', '90'], repo: 'sample' } }, 'saved order [20, 21, 90], #21 dragged onto #20: #90 stays after #20');
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', '["20","21","90"]', '21', '20', '90'], repo: 'sample' } }, 'saved order [20, 21, 90], #21 dragged onto #20: #90 stays after #20');
 });
 
 // Bug: the issue moved was never taken as a pin above the newer one, so with saved order [20, 90, 21] a drag of #20
@@ -224,7 +224,7 @@ test('the Board: a move in the queue that keeps the moved issue in place keeps a
   deliver(w, d);
   dragTo(w, bcard(w, 20), bcard(w, 21));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['20', '90', '21'], repo: 'sample' } }, 'saved order [20, 90, 21], #20 dragged onto #21: #90 stays after #20');
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', '["20","90","21"]', '20', '90', '21'], repo: 'sample' } }, 'saved order [20, 90, 21], #20 dragged onto #21: #90 stays after #20');
 });
 
 // Bug: the newer pin followed the issue moved even when it moved down past a pin the record had below the newer pin,
@@ -237,7 +237,7 @@ test('the Board: a move down in the queue keeps a newer pin above a pin that was
   deliver(w, d);
   dragTo(w, bcard(w, 20), bcard(w, 22));
   await settle();
-  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['90', '21', '20', '22'], repo: 'sample' } }, 'saved order [20, 90, 21, 22], #20 dragged onto #22: #90 stays above #21');
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', '["20","90","21","22"]', '90', '21', '20', '22'], repo: 'sample' } }, 'saved order [20, 90, 21, 22], #20 dragged onto #22: #90 stays above #21');
 });
 
 test('the Board at phone width: Hold, Release, Move up and Move down on each card, and the arrow keys', async () => {
@@ -246,9 +246,9 @@ test('the Board at phone width: Hold, Release, Move up and Move down on each car
   const cases = [
     [() => act(bcard(w, 20), 'hold').click(), { action: 'hold', args: ['20'] }],
     [() => act(bcard(w, 76), 'release').click(), { action: 'release', args: ['76'] }],
-    [() => act(bcard(w, 21), 'up').click(), { action: 'order', args: ['21'] }],
-    [() => act(bcard(w, 20), 'down').click(), { action: 'order', args: ['21', '20'] }],
-    [() => key(w, bcard(w, 22), 'ArrowUp'), { action: 'order', args: ['20', '22'] }],
+    [() => act(bcard(w, 21), 'up').click(), { action: 'order', args: ['--was', '[]', '21'] }],
+    [() => act(bcard(w, 20), 'down').click(), { action: 'order', args: ['--was', '[]', '21', '20'] }],
+    [() => key(w, bcard(w, 22), 'ArrowUp'), { action: 'order', args: ['--was', '[]', '20', '22'] }],
     [() => key(w, bcard(w, 21), 'ArrowLeft'), { action: 'hold', args: ['21'] }],
     [() => key(w, bcard(w, 76), 'ArrowRight'), { action: 'release', args: ['76'] }],
   ];

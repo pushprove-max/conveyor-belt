@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the rule Harm batches (rules.harmbatch, off at first). With it on, the loop files the parked harm
+# entries of the self-heals list (effect harm, no batch card holds them) as one queued harm batch card an area
+# (healsharmbatch(), lib/healsharmbatch.sh, which run() calls after the pick at a turn with a free slot, lib/run.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Three parked harm entries of area:engine and one self-heals entry of that area, each of the ended card c5, on the list.
+harmlist() {
+  jq -cn '(range(1; 4) as $i | {id: "h00000000b\($i)", time: "2026-11-2\($i)T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P2] lib/a\($i).sh:\($i) a lost write. Proof: lib/a\($i).sh:\($i)", why: "parked at the cap", effect: "harm", from: "review"}),
+    {id: "h00000000b9", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P3] lib/z.sh:1 a slow poll", why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
+}
+hbatched() { jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl"; } # each entry's id and its batch card
+
+# Bugs: parked P2/P3 harm entries stayed on the list until the owner filed a batch by hand; a second card of the area
+# was filed while the first was open, so two cards fixed one fault; the open check never let go, so a new harm entry
+# was never filed once that card closed; a self-heals entry rode along in the harm card.
+t_harmbatch() {
+  local out
+  setup '[]'; harmlist
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  fx_in 'healsharmbatch'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/filed")" = 1 ] && [ "$(jq -r .title "$STUB/filed")" = 'Harm batch: area:engine' ] \
+    && [ "$(jq -r .body "$STUB/filed" | grep -c '^- \[P2\] lib/a[123]\.sh')" = 3 ] && ! jq -r .body "$STUB/filed" | grep -qF 'lib/z.sh' \
+    && [ "$(hbatched)" = 'h00000000b1=100101 h00000000b2=100101 h00000000b3=100101 h00000000b9=null' ] && [ "$(loop control | jq -c .held)" = '[]' ] \
+    || fail "healsharmbatch with harmbatch on and 3 parked harm entries of area:engine did not file one queued card of the 3 alone (rc $RC): $out $(cat "$STUB/filed" 2>&1) $(hbatched)"
+  # A new harm entry of the area: the open card #100101 files none; within the minute of the last ask none either, even
+  # once #100101 is closed; a minute on, the closed card no longer holds the area back.
+  jq -cn '{id: "h00000000b4", time: "2026-11-25T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P2] lib/a4.sh:4 a lost write", why: "parked at the cap", effect: "harm", from: "review"}' >> "$ST/selfheals.jsonl"
+  fx_in 'healsharmbatch; echo "[{\"number\": 100101}]" > "$STUB/closed-issues.json"; healsharmbatch; echo second; HEALSHARMED=$((SECONDS - 60)); healsharmbatch'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ "$(head -n 1 <<<"$out")" = second ] && [ "$(sed -n 2p "$STUB/filed" | jq -r .title)" = 'Harm batch: area:engine' ] \
+    && [ "$(hbatched)" = 'h00000000b1=100101 h00000000b2=100101 h00000000b3=100101 h00000000b9=null h00000000b4=100102' ] \
+    || fail "healsharmbatch filed a second card of area:engine while #100101 was open or within the minute, or none once it closed (rc $RC): $out $(cat "$STUB/filed" 2>&1) $(hbatched)"
+  # Bug: a batch card that landed with Push on landing off keeps its issue open on GitHub, and held the area back until
+  # someone closed it. #100102's card has landed in the card records; GitHub still has it open.
+  jq -cn '{id: "h00000000b5", time: "2026-11-26T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P2] lib/a5.sh:5 a lost write", why: "parked at the cap", effect: "harm", from: "review"}' >> "$ST/selfheals.jsonl"
+  jq -cn '("picked", "landed") as $s | {card: "c100102", issue: 100102, step: $s, time: "2026-11-27T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}' >> "$ST/cards.jsonl"
+  fx_in 'HEALSHARMED=$((SECONDS - 60)); healsharmbatch'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/filed")" = 3 ] && [ "$(jq -r 'select(.id == "h00000000b5") | .batched' "$ST/selfheals.jsonl")" = 100103 ] \
+    || fail "healsharmbatch filed no card of area:engine while the only card holding it, #100102, had landed in the card records but was open on GitHub (rc $RC): $(cat "$T/$CASE/run.out") $(hbatched)"
+}
+
+# Bug: the area's first HEALSBATCHMAX (10) entries were the only ones offered, so ten entries waiting for a card not
+# yet landed hid the ready eleventh, and no card was filed.
+t_harmbatchwait() {
+  setup '[]'
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  jq -cn '(range(1; 11) as $i | {id: "h000000000\(100 + $i)", time: "2026-11-01T00:00:00Z", card: "c6", issue: 6, repo: "main", area: "area:engine", finding: "[P3] lib/w\($i).sh:\($i) a lost write", why: "parked at the cap", effect: "harm", from: "review"}),
+    {id: "h00000000r1", time: "2026-11-02T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P2] lib/r.sh:1 a lost write", why: "parked at the cap", effect: "harm", from: "review"}' > "$ST/selfheals.jsonl"
+  jq -cn '{card: "c6", issue: 6, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}' >> "$ST/cards.jsonl"
+  fx_in 'healsharmbatch'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/filed" 2>/dev/null)" = 1 ] \
+    && [ "$(jq -rs 'map(objects | select(.batched != null) | .id) | join(" ")' "$ST/selfheals.jsonl")" = h00000000r1 ] \
+    || fail "healsharmbatch with 10 harm entries of the in-flight card c6 ahead of 1 ready one did not file one card of the ready one (rc $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1) $(hbatched)"
+}
+
+# Bugs: the loop filed harm batches only at a turn whose pick started nothing, so a turn that started a card with a slot
+# still free filed none (a serve that picks at each turn never filed one); a `run` filed the batch and ended at once,
+# so its card was never built.
+t_harmbatchloop() {
+  setup "[$(issue 4 2000-01-01T00:00:00Z P2)]"; harmlist; touch "$STUB/list-filed"
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  tune '.tunables.idle = 100 | .tunables.poll = 100'
+  # Each card writes a file of its own, so the cards land side by side.
+  echo 'n=$(grep -o "Issue #[0-9]*" "$STUB/brief" | head -n 1 | tr -dc 0-9); echo "$n" > "f$n.txt"' > "$STUB/build"
+  # Issue #6 is opened once #4 is picked, so the turn after that pick starts a card too: a loop that files only at a
+  # turn that picked nothing files after #6 is picked. Each filing notes the issues picked by then.
+  issue 6 2000-01-02T00:00:00Z P2 > "$STUB/six.json"
+  echo '[ ! -e "$STUB/six.json" ] || ! jq -e "select(.issue == 4 and .step == \"picked\")" "$ST/cards.jsonl" > /dev/null 2>&1 || { jq -c ". + \$s" --slurpfile s "$STUB/six.json" "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json" && rm -f "$STUB/six.json"; }' > "$STUB/list-cmd"
+  echo 'jq -r "select(.step == \"picked\") | .issue" "$ST/cards.jsonl" | tr "\n" " " >> "$STUB/picked-at-filing"; echo >> "$STUB/picked-at-filing"' > "$STUB/create-cmd"
+  loop run > "$T/$CASE/loop.out" 2>&1 || fail "run exited non-zero: $(tail -n 20 "$T/$CASE/loop.out")" # loop: only run()'s own turns show where the filing sits beside the pick, and that a `run` takes the turn that picks the card it filed
+  [ "$(cat "$STUB/picked-at-filing" 2>&1)" = '4 ' ] && [ "$(st 'select(.step == "picked") | .issue' | sort -n | tr '\n' ' ')" = '4 6 100101 ' ] \
+    || fail "with harmbatch on, the run did not file the harm batch in the turn that picked #4, or did not pick it before it ended: picked at the filing: $(cat "$STUB/picked-at-filing" 2>&1), picked: $(st 'select(.step == "picked") | .issue' | tr '\n' ' '), $(tail -n 20 "$T/$CASE/loop.out")"
+  # Nothing else open (#4 and #6 blocked, #100101 closed): the run's turn picks nothing and files the batch of a new harm
+  # entry; it must not end there.
+  echo '[{"number": 100101}]' > "$STUB/closed-issues.json"
+  jq -cn '{id: "h00000000b4", time: "2026-11-25T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P2] lib/a4.sh:4 a lost write", why: "parked at the cap", effect: "harm", from: "review"}' >> "$ST/selfheals.jsonl"
+  loop run > "$T/$CASE/loop.out" 2>&1 || fail "the second run exited non-zero: $(tail -n 20 "$T/$CASE/loop.out")" # loop: only run()'s own turns show that a `run` whose turn filed a batch takes one more turn before it ends
+  [ "$(jq -r 'select(.id == "h00000000b4") | .batched' "$ST/selfheals.jsonl")" = 100102 ] && st 'select(.step == "picked") | .issue' | grep -qx 100102 \
+    || fail "with harmbatch on and no other work, the run filed no batch of h00000000b4 or ended before it picked #100102: picked: $(st 'select(.step == "picked") | .issue' | tr '\n' ' '), $(tail -n 20 "$T/$CASE/loop.out")"
+}
+
+# Bugs: the loop filed harm batch cards nobody turned on (the rule is off at first), or a control record written before
+# the rule existed (no rules.harmbatch) read as on.
+t_harmbatchoff() {
+  setup '[]'; harmlist
+  [ "$(loop control | jq .rules.harmbatch)" = false ] || fail "rules.harmbatch is not false at first: $(loop control)"
+  fx_in 'healsharmbatch'
+  [ "$RC" = 1 ] && [ ! -e "$STUB/filed" ] || fail "healsharmbatch with harmbatch off (the default) filed a card, or did not exit 1 for none (rc $RC): $(cat "$STUB/filed" "$T/$CASE/run.out" 2>&1)"
+  echo '{"rules": {"P1": false}}' > "$ST/control.json"
+  fx_in 'healsharmbatch'
+  [ "$RC" = 1 ] && [ ! -e "$STUB/filed" ] && [ "$(hbatched)" = 'h00000000b1=null h00000000b2=null h00000000b3=null h00000000b9=null' ] \
+    || fail "healsharmbatch with the control record {\"rules\": {\"P1\": false}} (no harmbatch) filed a card (rc $RC): $(cat "$STUB/filed" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bugs: a harm card held more than HEALSBATCHMAX (10) entries; the entries with no area were read as an area named by
+# their ids (an empty first field lost to a whitespace separator), so they got no card; a missing list failed the turn.
+t_harmbatchareas() {
+  setup '[]'
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  fx_in 'healsharmbatch'
+  [ "$RC" = 1 ] && [ ! -e "$STUB/filed" ] || fail "healsharmbatch with no self-heals list did not exit 1 (filed none) or filed a card (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -cn '(range(1; 12) as $i | {id: "h000000000\(100 + $i)", time: "2026-11-01T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P3] lib/e\($i).sh:\($i) a lost write", why: "parked at the cap", effect: "harm", from: "review"}),
+    {id: "h00000000n1", time: "2026-11-01T00:00:00Z", card: "c5", issue: 5, repo: "main", finding: "[P2] lib/n.sh:1 a lost write", why: "parked at the cap", effect: "harm", from: "review"}' > "$ST/selfheals.jsonl"
+  fx_in 'healsharmbatch'
+  [ "$RC" = 0 ] && [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["Harm batch: no area","Harm batch: area:engine"]' ] \
+    && [ "$(jq -rsc 'map(objects | select(.batched != null)) | group_by(.batched) | map([.[0].batched, length])' "$ST/selfheals.jsonl")" = '[[100101,1],[100102,10]]' ] \
+    && [ "$(jq -r 'select(.id == "h000000000111") | .batched' "$ST/selfheals.jsonl")" = null ] \
+    || fail "healsharmbatch with 11 harm entries of area:engine and 1 of no area did not file one card of no area and one of the first 10 (rc $RC): $(cat "$T/$CASE/run.out") $(jq -sc 'map(.title)' "$STUB/filed" 2>&1) $(hbatched)"
+}

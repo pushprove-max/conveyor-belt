@@ -71,11 +71,12 @@
   }
   // Each run of text in root drawn as its parts, as said above; a run already drawn so is left, so a second pass over
   // the same rows changes nothing. Metrics' cells and step lines and Cost's cells only in those panels.
-  function textParts(root) {
+  // at: the panel root is in, for a root not on the page yet (patch draws its fresh nodes as parts before it compares them).
+  function textParts(root, at) {
     if (!root || typeof root.querySelectorAll !== 'function') return root;
     root.querySelectorAll(SAID).forEach(sentenceList);
-    root.querySelectorAll('.row-main > .title, .board-title').forEach(findingTitle);
-    const panel = typeof root.closest === 'function' ? root.closest('#panel-metrics, #panel-cost') : null;
+    root.querySelectorAll(TITLES).forEach(findingTitle);
+    const panel = at || (typeof root.closest === 'function' ? root.closest('#panel-metrics, #panel-cost') : null);
     if (panel) root.querySelectorAll(panel.id === 'panel-metrics' ? 'td, ol.timeline > li' : 'td').forEach(joinedParts);
     return root;
   }
@@ -107,6 +108,22 @@
     return n;
   }
   function marked(box) { Array.from(box.children).forEach(mark); return box; }
+  // The kept part o of text alone shows the text of f. A card's title (TITLES) is drawn as a finding on f first (f is
+  // not on the page), and o takes f's parts node by node: a chip or place drawn the same stays, a text has its new
+  // words, and another part is put in its place. So a kept title that is a finding is never drawn anew (#1936).
+  const TITLES = '.row-main > .title, .board-title';
+  function retext(o, f) {
+    if (o.matches(TITLES)) findingTitle(f);
+    if (!f.children.length && !o.children.length) { if (o.textContent !== f.textContent) o.textContent = f.textContent; return; }
+    const xs = Array.from(f.childNodes);
+    xs.forEach((x, i) => {
+      const y = o.childNodes[i];
+      if (!y) o.append(x);
+      else if (y.nodeType === 3 && x.nodeType === 3) { if (y.data !== x.data) y.data = x.data; }
+      else if (y.nodeType !== 1 || x.nodeType !== 1 || y.outerHTML !== x.outerHTML) y.replaceWith(x);
+    });
+    while (o.childNodes.length > xs.length) o.lastChild.remove();
+  }
   function renew(box, fresh) {
     const old = Array.from(box.children).filter((n) => n.made !== undefined), used = new Set();
     let prev = null;
@@ -114,7 +131,7 @@
       mark(f);
       let o = old.find((n) => !used.has(n) && n.partKind === f.partKind);
       if (o && o.made !== f.made) {
-        if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { if (o.textContent !== f.textContent) o.textContent = f.textContent; o.made = f.made; }
+        if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
         else if (o.shell === f.shell && o.matches('.row-main')) { renew(o, f); o.made = f.made; }
         else { o.replaceWith(f); o = f; }
       } else if (!o) {
@@ -125,10 +142,130 @@
     });
     old.forEach((n) => { if (!used.has(n)) n.remove(); });
   }
+  // A panel drawn in place (#1940, part 6 of #1930; ctx.patch): box, a node on the page, shows the nodes fresh (nodes
+  // and strings its draw made anew, as it made them for replaceChildren) and keeps its own nodes. A child of fresh with
+  // a data-key (a row: the id its data carries) takes the child of box with that key; another takes the next child of
+  // box of its kind (tag, first class and data-act) that is not keyed. A child kept is made like its copy (morph), a
+  // child that came is put in, and one that left is taken out: so a row, its title and an open fold stay the nodes they
+  // are. A keyed child whose key is once in box and once in fresh is that node wherever fresh puts it: a Health check
+  // that turns failing moves from the fold to the list, the same node. A node of fresh that is already in box (a list a
+  // panel fills itself, ctx.list, and its Show more box kept) stays as it is. The fresh nodes are drawn as parts first
+  // (textParts), as the page draws the box after the draw.
+  const CONTROLS_NOW = 'button, input, select, textarea';
+  // A field the owner types in: one a key was typed into since the focus came to it (typed) is kept through a refresh.
+  const TYPED = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"]';
+  document.addEventListener('input', (e) => { const t = e.target; if (t && typeof t.matches === 'function' && t.matches(TYPED)) t.typed = true; }, true);
+  document.addEventListener('focusout', (e) => { if (e.target) e.target.typed = false; }, true);
+  // A kept node's own, when its copy has none: its key and the list it holds was filled (ctx.list), the keyboard
+  // reached it (Show more), its tip is open.
+  const OWN = ['data-key', 'data-filled', 'tabindex', 'aria-describedby'];
+  const keyOf = (n) => (n.nodeType === 1 && n.dataset && n.dataset.key !== undefined ? n.dataset.key : null);
+  const kindOf = (n) => (n.nodeType === 1 ? `${n.tagName}|${n.classList[0] || ''}|${(n.dataset && n.dataset.act) || ''}` : String(n.nodeType));
+  function patch(box, fresh) {
+    const nodes = fresh.filter((x) => x !== null && x !== undefined && x !== false && x !== '').map((x) => (typeof x === 'string' ? document.createTextNode(x) : x));
+    const loose = nodes.filter((n) => n.nodeType === 1 && !n.isConnected);
+    if (loose.length) { const at = h('div'); at.append(...loose); textParts(at, box.closest('#panel-metrics, #panel-cost')); }
+    place(box, nodes, movable(box, nodes));
+    return box;
+  }
+  // The row n (kept by ctx.list) shows its fresh copy f: its attributes, then its parts (patch).
+  function patchRow(n, f) { attrs(n, f); return patch(n, Array.from(f.childNodes)); }
+  // The keyed nodes of box that may move to another parent (key -> node): each key once in box and once in nodes. A key
+  // twice on either side is matched only among its own siblings, so a key two lists share never takes a row of the other.
+  function movable(box, nodes) {
+    const once = (ns) => {
+      const m = new Map();
+      ns.forEach((n) => { if (n.nodeType === 1) [n, ...n.querySelectorAll('[data-key]')].forEach((x) => { const k = keyOf(x); if (k !== null) m.set(k, m.has(k) ? null : x); }); });
+      return m;
+    };
+    const was = once(Array.from(box.childNodes)), now = once(nodes), pool = new Map();
+    was.forEach((n, k) => { if (n && now.get(k)) pool.set(k, n); });
+    return pool;
+  }
+  // f, a node put in anew (a list that was not there), takes for each keyed node in it the node of that key elsewhere in
+  // the box (pool), made like it: the first check that fails moves into the new list as the node it was.
+  function adopt(f, pool) {
+    if (!pool.size || f.nodeType !== 1) return;
+    Array.from(f.querySelectorAll('[data-key]')).forEach((x) => {
+      const k = keyOf(x), o = pool.get(k);
+      if (!o || !f.contains(x) || kindOf(o) !== kindOf(x) || o.contains(f)) return;
+      pool.delete(k);
+      if (morph(o, x, pool)) x.replaceWith(o);
+    });
+  }
+  // The place in rest (box's children with no key, not taken yet) of the node f takes: of those of its kind, the first
+  // drawn the same as f, else the first. So a line that stays as it was keeps its node when a line before it leaves.
+  // seen: each old node's drawn form, made once a place.
+  const drawn = (n) => (n.nodeType === 1 ? n.outerHTML : n.nodeValue);
+  function unkeyed(rest, f, seen) {
+    const of = [];
+    rest.forEach((n, i) => { if (kindOf(n) === kindOf(f)) of.push(i); });
+    if (of.length < 2) return of.length ? of[0] : -1;
+    const want = drawn(f), same = of.find((i) => { const n = rest[i]; if (!seen.has(n)) seen.set(n, drawn(n)); return seen.get(n) === want; });
+    return same === undefined ? of[0] : same;
+  }
+  function place(box, nodes, pool) {
+    const old = Array.from(box.childNodes), own = new Set(nodes.filter((n) => n.parentNode === box)), byKey = new Map(), rest = [], put = new Map(), seen = new Map();
+    old.forEach((n) => { if (own.has(n)) return; const k = keyOf(n); if (k !== null) byKey.set(k, n); else rest.push(n); });
+    const out = nodes.map((f) => {
+      if (own.has(f)) return f;
+      const k = keyOf(f), at = k === null ? unkeyed(rest, f, seen) : -1;
+      // A key not among box's children: its node elsewhere in the patched box, when the key is once on each side.
+      const there = k !== null && !byKey.has(k) ? pool.get(k) : null;
+      const o = k !== null ? byKey.get(k) || (there && !there.contains(box) ? there : null) : at >= 0 ? rest.splice(at, 1)[0] : null;
+      if (k !== null) { byKey.delete(k); pool.delete(k); }
+      if (o && kindOf(o) === kindOf(f) && morph(o, f, pool)) return o;
+      if (o) put.set(o, f);
+      adopt(f, pool);
+      return f;
+    });
+    const kept = new Set(out), a = document.activeElement;
+    // A node put out for its copy gives the focus it held to the node at its place in the copy, and a field its caret.
+    const focus = old.find((n) => put.has(n) && n.nodeType === 1 && a && n.contains(a));
+    const where = focus ? [focus, ...focus.querySelectorAll('*')].indexOf(a) : -1, to = focus ? put.get(focus) : null;
+    const caret = focus && a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
+    // A node that moved into another parent of the box (pool) is no longer box's to take out.
+    old.forEach((n) => { if (!kept.has(n) && n.parentNode === box) n.remove(); });
+    out.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
+    const b = to && to.nodeType === 1 && where >= 0 ? [to, ...to.querySelectorAll('*')][where] : null;
+    if (b && b.tagName === a.tagName && !b.disabled && typeof b.focus === 'function') {
+      b.focus({ preventScroll: true });
+      if (caret && b.matches(TYPED) && b.value === caret[0] && caret[1] !== null) b.setSelectionRange(caret[1], caret[2]);
+    }
+  }
+  // o is made like f; false when f is to be put in its place. Kept as it is: a button its first click armed (ctx.twice:
+  // the second click acts), and the field that has the focus and that the owner typed in (typed: a key typed stays; its
+  // handler reads the panel's state, never its own draw's). Put in: every other control (a button, a checkbox, a field
+  // not typed in, with the focus too: its handler acts on the draw it was made in and it shows that draw's value, so
+  // each draw's control is the one on the page; the focus and the caret go to it), a figure that counts to its new value
+  // (ctx.number: it counts on f), a Show more box made anew (ctx.more: its buttons page the items of its own draw, into
+  // the list beside it; a box a panel keeps is passed to ctx.more as kept, and is the node itself), and an output box
+  // with another text (ctx.output: the box stays while its text is the same; the new box is open when the old one of
+  // the same card was). A fold's open state is the owner's.
+  function morph(o, f, pool) {
+    if (o === f) return true;
+    if (o.nodeType !== 1) { if (o.nodeValue !== f.nodeValue) o.nodeValue = f.nodeValue; return true; }
+    if (o.hasAttribute('data-armed')) { if (o.disabled !== f.disabled) o.disabled = f.disabled; return true; }
+    if (o.matches(CONTROLS_NOW)) return o.matches(TYPED) && o.typed === true && o === document.activeElement;
+    if (f.tweening || typeof f.go === 'function') return false;
+    if (o.outputText !== undefined || f.outputText !== undefined) {
+      if (o.outputText === f.outputText) return true;
+      f.open = o.open && o.dataset.card === f.dataset.card;
+      return false;
+    }
+    attrs(o, f);
+    place(o, Array.from(f.childNodes), pool);
+    return true;
+  }
+  function attrs(o, f) {
+    const fold = o.tagName === 'DETAILS', mine = (name) => (fold && name === 'open') || (OWN.includes(name) && !f.hasAttribute(name));
+    Array.from(o.attributes).forEach(({ name }) => { if (!mine(name) && !f.hasAttribute(name)) o.removeAttribute(name); });
+    Array.from(f.attributes).forEach(({ name, value }) => { if (!(fold && name === 'open') && o.getAttribute(name) !== value) o.setAttribute(name, value); });
+  }
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, earlierLine, marked, renew };
+    return { textParts, earlierLine, marked, renew, patch, patchRow };
   });
 })();

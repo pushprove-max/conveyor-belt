@@ -105,14 +105,39 @@ skipped by the rule `no live benefit`, a rule of Conveyor's own: you cannot queu
 Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the repository's owner, or with the
 GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
 line releases the issue only when one of these two accounts added it. A line that another person added does not
-release the issue, also when the owner saves the text later. If another person edits the text after the line is
+release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
+new line counts as a correction of a line that another person wrote when each word differs by at most one letter
+or digit, or by two letters that changed places. A word that is added or removed makes a new line, so a
+`Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
+edits the text after the line is
 added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
 release it again, one of these two accounts adds a new `Benefit approved:` line. The old line can stay. If the edit history is not
 complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
 condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
-not affect security.` or `This change is unrelated to security.`, does not count either. A word that denies something
-else in the sentence does not cancel the risk: `The old write order can cause data loss without a crash.` names a
-risk. An issue that does not use those words is not held.
+not affect security.` or `This change is unrelated to security.`, does not count either. A `not`, `no`, `without`
+or `unrelated` before the risk in the same sentence also cancels it across an `or`, a `when` and an `if`. So `This
+change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
+run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. An
+`and`, a `but`, a semicolon or a word that gives a reason (`because`, `unless`, `while`, `whereas`, `although`,
+`though`) stops the denial. So `This fix does not retry failed writes because retrying can cause data loss.` and `The
+new worker won't because retrying can cause data loss.` name a risk. The denial does not stop in two cases. A `not`
+or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
+option not because security is at risk but because the name is misleading.` And a reason inside a `that`, `which` or
+`where` part of what is denied is denied with it: `This change does not alter the steps that run while security
+checks are active.` and `This cache fix does not change the rule that rejects writes unless the security check
+passes.` name no risk. A `because` after such a part still stops the denial: `This fix does not retry writes that
+fail because retrying can cause data loss.` names a risk. A `because` inside a quote does not stop it: `This cache fix
+does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
+is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
+(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. When any other quote mark is in the sentence, the `because`
+does not stop the denial, and the issue waits for `Benefit approved:`. An `and` in a list of the things the sentence denies does not stop it: `This
+change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
+the comma is
+part of a list that ends in `or`: `This change does not affect security, introduce a compliance risk, or delay the
+build.` names no risk. A word after the risk that denies something else does not cancel it either. So `The old write
+order can cause data loss without a crash.`, `The old code runs without a lock and can cause data loss.` and `If the
+write is not synced, this change prevents data loss.` name a risk. So does `This fix prevents data loss and compliance
+risks caused by write errors without adding a new security risk.` An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions start with each MCP server in your
@@ -651,8 +676,13 @@ finding on a later card (its Proof aside), or rules it `harm` because its Proof 
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
 that a shut batch card gave back counts its days from that day, like any other. The docs list has no expiry.
-Nothing on the list needs you until you file the card. The Foreman's status gives the count and does not report the
-list as something to do.
+Nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
+the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
+With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
+entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
+and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
+do not have to release it. When that card lands or closes, the next `harm` entries of the area get a new card. The
+rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
@@ -727,11 +757,14 @@ It gets no fix round when another reason above ends the loop at that review, suc
 review or `test-fix` after a fix of failed tests. A finding that the
 judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's
 body says how deep it is, as the line `Follow-up depth: N`: 1 for a follow-up of a first card, 2 for a follow-up of
-a follow-up. Follow-ups go two levels deep. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
+a follow-up, and so on. Follow-ups go as deep as the rule Follow-up depth, 3 at first (1 to 5:
+`conveyor.sh control rules followupdepth=<1-5>`, or the row **Follow-up depth** on the Board's Rules page, in
+**Which issues to build**). When you lower the rule, a chain that is already deeper stays: an issue that depends on its
+first issue still waits for each follow-up in the chain that is open and has not landed. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
 for a `harm` P0 or P1. Its `harm` P2 and P3 findings go on the self-heals list, under the area of its issue, and the
 reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names one of the pack's `pipelineFiles` is
 the exception: it gets a follow-up, filed held unless the standing kind `review-followup` lets it through, as below. If a finding cannot be written to the list, the card does not land. If the depth of the
-issue cannot be read, the card counts as at the cap. A card whose issue is at depth 2 files no
+issue cannot be read, the card counts as at the cap. A card whose issue is at the cap (depth 3 at first) files no
 follow-ups. Each `harm` P0 or P1 that is left gets a card of its own, at once: it has the follow-up label, the type
 label and its priority, and it goes in the queue. It is not on the self-heals list, and the card's filed line does not name it. A finding that names one of the pack's `pipelineFiles` is filed held,
 with its `Cost to every card:` line, as **Move up to harm** files one ([Harm or self-heals](#harm-or-self-heals)).
@@ -961,7 +994,8 @@ alone, Conveyor pushes the same commit again without the hook. The files go on t
 that issue. The rule is off at first, so the loop can pick the issue. When it is on, the issue is held
 (`conveyor.sh control flakyheld on|off`). The Foreman's wake and the card's Push step on the Board say
 "flaky: passed alone". The Foreman's wake also names the issue. It says "held for the owner" only for an issue that
-Conveyor held. When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
+the control record holds when the Foreman reads it. After `conveyor.sh control release`, the issue is not held.
+`conveyor.sh foreman status` reads the hold the same way. When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
 blocked when the hook prints `FAILED <name>` for a check that is not one of those files, or names no test file.
 
 A file whose flaky issue is still open gets a comment on that issue, not a new issue. A file recorded flaky from two

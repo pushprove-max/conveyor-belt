@@ -4,7 +4,8 @@
 # Engine cases: the count of the test files a card's list leaves out by the cap, when the changed-tests command names
 # one of them for the change (listcmd(), lib/cardlist.sh; alsoin(), lib/testlist.sh), and the note of a cap whose
 # files the links all brought back (linkskept(), lib/testlist.sh) or that ran past it as their last pass read a
-# changed file (MAPREAD). Its own file, with the fixture of
+# changed file (MAPREAD), and the files the command selects when the card's own test file is the only mapped one
+# (listown()). Its own file, with the fixture of
 # testcache.test.sh (cachelistsetup, cachelistrun), which is near the size limit of a case file.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -95,4 +96,32 @@ t_capleftmapread() {
     && jq -e '(has("left") | not) and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches, and 2 more of them past the cap of 5, because their last pass read a file that the change touches"' \
       "$T/$CASE/cards/c7.testlist" > /dev/null \
     || fail "o.test.sh's t_one and src.txt changed, the map gives m0 to m6 and the last pass of m5 and m6 read src.txt: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh and m0 to m6, and .testlist is $(cat "$T/$CASE/cards/c7.testlist" 2>&1), want no left and a note of 5 by the cap and 2 past it: $(head -c 600 "$T/$CASE/run.out")"
+}
+# Card c7 changes the case t_one of its own o.test.sh and src.txt, to which the test map gives o.test.sh alone; the
+# command is given the mapped list, keeps it, adds x.test.sh (a case file its coverage map selects) and says it
+# narrowed the list. x.test.sh runs once, and o.test.sh once with only t_one. Bug it catches: with the card's own file
+# the only mapped one, listown() asked no command, so a change to priceset() and t_pricesset never ran
+# dashboard-server-prices.test.sh, which the coverage map selects.
+t_alsoleftownonly() {
+  setup '[]'
+  printf 't_one() {\n  :\n}\nt_two() {\n  :\n}\n' > "$R/o.test.sh"; echo s > "$R/src.txt"; echo x > "$R/x.test.sh"
+  printf '%s\n' '{ cat "$CONVEYOR_TEST_FILELIST"; echo x.test.sh; } > "$CONVEYOR_TEST_LIST"' \
+    '[ -z "${CONVEYOR_TEST_NARROWED:-}" ] || : > "$CONVEYOR_TEST_NARROWED"' > "$R/sel.sh"
+  tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh"'; cachelistsetup o.test.sh src.txt x.test.sh sel.sh
+  printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$T/$CASE/cards/c7/o.test.sh" && echo two >> "$T/$CASE/cards/c7/src.txt" \
+    && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
+  LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh; }
+    listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got"'
+  [ "$(cat "$T/$CASE/got" 2>&1)" = $'o.test.sh x.test.sh|o.test.sh\tone' ] \
+    || fail "o.test.sh's t_one and src.txt changed, the map gives o.test.sh alone and the command adds x.test.sh, narrowed: the list is '$(cat "$T/$CASE/got" 2>&1)', want 'o.test.sh x.test.sh|o.test.sh<TAB>one': $(head -c 600 "$T/$CASE/run.out")"
+  # selfirst() given the card's own file keeps it off its list and its count (SELN, listown()'s cap of map files).
+  LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'fs=(o.test.sh) own=(o.test.sh); selfirst "$wt" && echo "${fs[*]}|$SELN|$SELALL" > "$T/$CASE/sel"'
+  [ "$(cat "$T/$CASE/sel" 2>&1)" = 'x.test.sh|1|1' ] \
+    || fail "selfirst with fs and own both o.test.sh and the command adding x.test.sh, narrowed: fs|SELN|SELALL is '$(cat "$T/$CASE/sel" 2>&1)', want 'x.test.sh|1|1': $(head -c 600 "$T/$CASE/run.out")"
+  # A command that lists only x.test.sh, with no narrowed file, left out the card's own file alone: no map file was
+  # narrowed, so x.test.sh stays off (bug: the own file's absence read as a narrowed list).
+  LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'echo "echo x.test.sh > \"\$CONVEYOR_TEST_LIST\"" > "$wt/sel.sh"
+    fs=(o.test.sh) own=(o.test.sh); selfirst "$wt" && echo "${fs[*]}|$SELN|$SELALL" > "$T/$CASE/drop"'
+  [ "$(cat "$T/$CASE/drop" 2>&1)" = '|0|0' ] \
+    || fail "selfirst with fs and own both o.test.sh and the command listing only x.test.sh, not narrowed: fs|SELN|SELALL is '$(cat "$T/$CASE/drop" 2>&1)', want '|0|0': $(head -c 600 "$T/$CASE/run.out")"
 }

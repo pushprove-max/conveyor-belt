@@ -6,6 +6,7 @@
 # Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope (the
 # self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
 . "${BASH_SOURCE[0]%/*}/healspos.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups())
+. "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" || return 1 # healsharmbatch(): the loop's harm batch cards
 
 # The locks a card is filed under from a list (healsbatch(), healsharm()), in the subshell that holds the list's lock
 # file open as fd 9. A card with no GitHub issue is added to the Tests page's record (tcput()): that lock is taken before
@@ -337,7 +338,7 @@ healsharm() { # <id>...
       if [ -n "${harmcap:-}" ]; then # no new dropped record: the Board would count it under Moved up to harm and list it in Dropped entries
         # One that healsagain() took back from the dropped record (expired) goes back there with its mark as it was, so an
         # earlier move up to harm stays counted. The dropped line is written first, as healsgone() writes it.
-        jq -c --arg id "$id" 'select(type == "object" and .id == $id and .batched == null and .expired != null) | .dropped = .expired | del(.expired, .freed)' "$SELFHEALS" >> "$HEALSDROPPED" \
+        jq -c --arg id "$id" "$HEALSBACK"'select(type == "object" and .id == $id and .batched == null and .expired != null) | healsback | del(.freed)' "$SELFHEALS" >> "$HEALSDROPPED" \
           && jq -c --arg id "$id" 'select(type != "object" or .id != $id or .batched != null)' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" \
           || { rm -f "$SELFHEALS.new"; echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }
       else healsgone "$(jq -cn '[$ARGS.positional[0]]' --args "$id")" harm "$num" || { echo "conveyor: entry $id is filed as $num, but it could not leave the self-heals list" >&2; exit 1; }; fi
@@ -393,7 +394,7 @@ healsholdnow() { # <n>...
 # The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
-declare -gA HEALSENDED=() # the docs sweep cards seen ended (closed, or landed or closed in the card records), not asked again
+declare -gA HEALSENDED=() # the docs sweep and harm batch cards seen ended (closed, or landed or closed in the card records), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || return 0
   HEALSSWEPT=$SECONDS
@@ -425,24 +426,31 @@ healssweptnow() {
       | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
-# issue GitHub does not say is closed, or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
+# issue GitHub does not say is closed and with a card in the card records that has no landed or closed line (or with no
+# card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
 # whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
 # no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
-# lib/followups.sh), so it holds none.
-healssweepopen() { # <area>
-  local b st c
+# lib/followups.sh), so it holds none. With <list> the self-heals list (healsharmbatch()), the same for a card that
+# holds a harm entry of <area> (a harm batch card).
+healssweepopen() { # <area> [<list>]
+  local b st c lf=${2:-$DOCSDRIFT} h=''; [ "$lf" != "$SELFHEALS" ] || h=harm
   while IFS= read -r b; do
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
-      st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
-      [ "$st" = true ] || return 0
+      # An issue whose every card has landed or closed in the card records has ended, though GitHub still has it
+      # open: with Push on landing off a landed card's issue stays open until a push.
+      if ! stdb ask issue cards "$b" 2>/dev/null | jq -es --argjson n "$b" 'map(objects | select(.issue == $n)) | group_by(.card)
+        | length > 0 and all(any(.step | IN("landed", "closed")))' >/dev/null 2>&1; then
+        st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
+        [ "$st" = true ] || return 0
+      fi
     elif [ -e "$TACARDS" ]; then
       c=$(jq -r --arg b "$b" 'first(.cards[]? | select(.id == $b)) | .card // "queued"' "$TACARDS" 2>/dev/null) || return 0
       [ "$c" != queued ] || return 0
       [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
     fi
     HEALSENDED[$b]=1
-  done < <(jq -r --arg a "$1" 'objects | select(.batched != null and (.area // "") == $a) | .batched | tostring' "$DOCSDRIFT" 2>/dev/null | sort -u)
+  done < <(jq -r --arg a "$1" --arg h "$h" 'objects | select(.batched != null and (.area // "") == $a and ($h == "" or .effect == $h)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
   return 1
 }
 # release-prep (commands/release-prep.sh): the docs list's open entries by area, one line ("area:board 2, no area 1"),
@@ -634,7 +642,7 @@ healsdrop() { # <entry id>
   ( flock 9 || exit 1
     # An entry that came back from the dropped record (healsagain(), lib/followups.sh) goes back to it as it expired, written
     # before the list is, so a failure between the two leaves it in both, never in neither.
-    [ "$f" != "$SELFHEALS" ] || jq -c --arg id "$1" 'select(type == "object" and .id == $id and .from == "sort" and .batched == null and .expired != null) | .dropped = .expired | del(.expired)' "$f" >> "$HEALSDROPPED" || exit 1
+    [ "$f" != "$SELFHEALS" ] || jq -c --arg id "$1" "$HEALSBACK"'select(type == "object" and .id == $id and .from == "sort" and .batched == null and .expired != null) | healsback' "$f" >> "$HEALSDROPPED" || exit 1
     jq -c --arg id "$1" 'select(type != "object" or .id != $id or .from != "sort" or .batched != null)' "$f" > "$f.new" \
       && mv -f "$f.new" "$f" || { rm -f "$f.new"; exit 1; } ) 9>>"$f.lock"
 }
@@ -737,9 +745,12 @@ healsparked() { # <old cards>
   [ ! -e "$HEALSPARKED" ] && [ "$1" = 0 ] || return 0
   ( flock -n 9 || exit 0
     [ ! -e "$HEALSPARKED" ] || exit 0
-    q='def parked: type == "object" and .batched == null and (.why == $a or .why == $b) and .effect == "self-heals";'
-    n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$FUCAP" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
-    [ "$n" = 0 ] || { jq -c --arg a "$FUCAP" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
+    # FUCAP at any cap ($a, the number, $c): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
+    q='def parked: type == "object" and .batched == null and .effect == "self-heals"
+      and (.why == $b or (.why | type == "string" and startswith($a) and endswith($c) and (ltrimstr($a) | rtrimstr($c) | test("^[0-9]+$"))));'
+    set -- "${FUCAPAT%%"%s"*}" "${FUCAPAT#*"%s"}"
+    n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
+    [ "$n" = 0 ] || { jq -c --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
     : > "$HEALSPARKED" || exit 1
     echo "conveyor: marked $n parked findings on the self-heals list as harm" >&2 ) 9>>"$f.lock" \
