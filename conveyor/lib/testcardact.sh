@@ -5,18 +5,22 @@
 # after, and a card shut here is not there for it to take. Also the Board's answer to a card with no GitHub issue that
 # waits for the owner's yes (cardyes()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
 # after lib/testaction.sh.
-# One lock, one write, all or nothing: with any card id of the list not fit for the action, nothing changes. hold: an entry
-# not picked yet (card null); release: an entry that is held; shut: an entry not picked yet, which is taken off the
-# record, and its list entries given back to their list (healsfree(), lib/followups.sh). Exit 2 and a line
+# One lock, one write, all or nothing: with any card id of the list not fit for the action, nothing changes. A card id
+# names an entry by its id or by its card. hold: an entry that waits to be picked; release: an entry that is held; shut:
+# an entry that waits to be picked, which is taken off the record, and its list entries given back to their list
+# (healsfree(), lib/followups.sh). An entry waits to be picked when it has no card yet (card null), or when its card was
+# given back (`retry <card id>`, or the loop's own retry of a card blocked the first time, testpick()): its card has no
+# line in the card records or the ended list, its lines being in the retried file, and the pick takes the entry again
+# (bug #1863: such a card could be neither held nor shut). Exit 2 and a line
 # that names the card id, or exit 3 and no line (shut: the card is of another kind, which shut() reads), when one is not
 # fit; 2 too for a shut of a part of a split issue (slices.sh) that is open, which still waits for it, or whose state
 # GitHub did not give (a part of a closed issue is shut); 1 when the record could
-# not be locked or written. The line also says how a blocked main-red fix card is stopped, as control() did for any card id of issue 0.
+# not be locked or written, or the card records not read. The line also says how a blocked main-red fix card is stopped, as control() did for any card id of issue 0.
 tcrefuse() { # <hold | release | shut> <card id>
   echo "conveyor: $2 is not $([ "$1" = hold ] && echo "a card with no GitHub issue that is waiting to be picked" || echo "a held card with no GitHub issue") (a blocked main-red fix card is given back with \`conveyor.sh retry <card id>\` or closed with \`conveyor.sh shut <card id>\`); nothing changed" >&2
 }
 testcardact() { # <hold | release | shut> <card id>...
-  local act=$1 lock rec ids bad x n st; shift
+  local act=$1 lock rec ids bad x n st eid given='[]' again='[]'; shift
   ids=$(jq -cn '$ARGS.positional' --args "$@")
   if [ ! -s "$TACARDS" ]; then
     [ "$act" != shut ] || return 3
@@ -24,19 +28,31 @@ testcardact() { # <hold | release | shut> <card id>...
   fi
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; nothing changed" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
-  bad=$(jq -r --arg a "$act" --argjson ids "$ids" '. as $r | first($ids[] | select(. as $c | any($r[]; .id == $c and (if $a == "release" then .held == true else .card == null end)) | not)) // empty' <<<"$rec")
+  # The entries' cards given back: no line of the card in the card records or the ended list, as testpick() reads them.
+  # Read under this lock, which a pick holds too: no card of an entry starts meanwhile.
+  if [ "$act" != release ]; then
+    { x=$(stdb ask issue cards 0 && echo && endedrecs) && given=$(printf '%s\n%s\n' "$rec" "$x" | jq -Rcn 'input | fromjson as $r
+      | ([inputs | fromjson? | objects | .card | strings] | INDEX(.)) as $h | [$r[] | .card | strings | select($h[.] == null)]'); } \
+      || { exec {lock}>&-; echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+  fi
+  bad=$(jq -r --arg a "$act" --argjson ids "$ids" --argjson g "$given" '. as $r | first($ids[] | select(. as $c | any($r[]; (.id == $c or .card == $c)
+    and (if $a == "release" then .held == true else .card == null or (.card | IN($g[])) end)) | not)) // empty' <<<"$rec")
   if [ -n "$bad" ]; then
     exec {lock}>&-
     [ "$act" != shut ] || return 3
     tcrefuse "$act" "$bad"; return 2
   fi
+  # Each card id's entry id, {"<card id>": "<entry id>"}: the split line, the entry's parent and the list entries a
+  # card holds (healsids(), read after the entry is gone) name the entry by its id, not by the card a later pick gave it.
+  eid=$(jq -c --argjson ids "$ids" '. as $r | [$ids[] as $c | {($c): (first($r[] | select(.id == $c or .card == $c)) | .id)}] | add // {}' <<<"$rec") \
+    || { exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be read; nothing changed" >&2; return 1; }
   if [ "$act" = shut ]; then
-    # Each card id's split issue, "<card id> <issue>" a line: the last split line that names the card id, else, for a
+    # Each card id's split issue, "<card id> <issue>" a line: the last split line that names its entry id, else, for a
     # part that splitcards() (lib/slices.sh) saved before splitcheck() wrote the split line, the entry's own parent.
     # The record is read from a file: as one argument, a big record is over the system's argument limit (#1809).
-    bad=$(stdb ask lines cards | jq -rs --argjson ids "$ids" --slurpfile rec <(printf '%s' "$rec") 'map(select(.step == "split")) as $s | $ids[] as $c
-      | ([$s[] | select(any((.split.cards // [])[]; . == $c)) | .issue] | last)
-        // first($rec[0][] | select(.id == $c and ((.label // "") | startswith("Split part of #"))) | .parent) // empty | "\($c) \(.)"') \
+    bad=$(stdb ask lines cards | jq -rs --argjson ids "$ids" --argjson eid "$eid" --slurpfile rec <(printf '%s' "$rec") 'map(select(.step == "split")) as $s | $ids[] as $c | $eid[$c] as $e
+      | ([$s[] | select(any((.split.cards // [])[]; . == $e)) | .issue] | last)
+        // first($rec[0][] | select(.id == $e and ((.label // "") | startswith("Split part of #"))) | .parent) // empty | "\($c) \(.)"') \
       || { exec {lock}>&-; echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
     # A part of a split whose issue is closed (an orphaned part: its issue closed by another route, as a split again
     # into new issues) has no issue that waits for it, so it is shut. A part of an open issue, or of one whose state
@@ -51,17 +67,20 @@ testcardact() { # <hold | release | shut> <card id>...
       return 2
     done <<<"$bad"
   fi
-  jq -c --argjson ids "$ids" --arg a "$act" '{cards: (if $a == "shut" then map(select(((.id | IN($ids[])) and .card == null) | not))
-      else map(if .id | IN($ids[]) then (if $a == "hold" then .held = true else del(.held) end) else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
+  again=$(jq -c --argjson ids "$ids" --argjson g "$given" '[$ids[] as $c | select(any(.[]; (.id == $c or .card == $c) and (.card | IN($g[])))) | $c]' <<<"$rec") || again='[]'
+  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
+    {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
+      else map(if named then (if $a == "hold" then .held = true else del(.held) end) else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-
   for x; do
     # A card shut before it lands gives the list entries it holds back to their list (healsfree(), lib/followups.sh), as shut() does.
-    [ "$act" != shut ] || healsfree "$x" 0 || echo "conveyor: card $x was shut, but the list entries it holds could not be given back to their list" >&2
+    [ "$act" != shut ] || healsfree "$(jq -r --arg x "$x" '.[$x]' <<<"$eid")" 0 || echo "conveyor: card $x was shut, but the list entries it holds could not be given back to their list" >&2
     case $act in
       hold) echo "conveyor: card $x is held: it is not picked until \`control release $x\`" ;;
       release) echo "conveyor: card $x is released: it is picked in its turn" ;;
-      shut) echo "conveyor: card $x was shut before it was picked; it is taken off the record and never picked" ;;
+      shut) if jq -e --arg x "$x" 'any(.[]; . == $x)' <<<"$again" > /dev/null; then echo "conveyor: card $x was shut while it waited to be picked again; it is taken off the record and never picked"
+        else echo "conveyor: card $x was shut before it was picked; it is taken off the record and never picked"; fi ;;
     esac
   done
 }

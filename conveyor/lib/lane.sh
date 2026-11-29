@@ -142,7 +142,7 @@ landbranch() { # <branch>
 # (a split's slice landed by hand: slicetake(); or one that joined it with the owner's yes: cardyes(),
 # lib/testcardact.sh) gets the same patch but no new entry: its entry picks it again.
 # Sets BACKID to the entry it added, for branchdrop() if the move fails.
-branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to]
+branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to] [non-empty: given back already]
   local br k tip held='' mt from to
   br=$(jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$2") || return 1
   [ -n "$br" ] || return 0
@@ -151,7 +151,9 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
   names || return 1
   tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
   ! laneheld "$br" "$tip" || owneronly land || return 1
-  ! jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1 || held=1
+  # A card given back already (the fourth argument, from retry(), which found its entry) never joins: that entry was read
+  # once there, and a shut (testcardact(), not under this command's lock) can take it off before this read (#1863).
+  if [ -n "${4:-}" ] || jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then held=1; fi
   k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
   if [ -n "${3:-}" ] || [ -z "$k" ] || [ ! -s "$ST/$k/$1.patch" ]; then
     [ -n "$tip" ] || { echo "conveyor: card $1 has no kept patch${3:+ left after --fresh}, and its branch $br is gone: nothing to land; nothing changed" >&2; return 1; }

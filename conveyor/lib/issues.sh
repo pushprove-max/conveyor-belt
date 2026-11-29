@@ -19,10 +19,10 @@ strays() {
 # the same file when its turn comes.
 # A main-red fix card (issue 0, mainred.sh redpick()) is given back by its card id: its lines move out the same way, and the loop
 # picks its main commit's entry again, a new card built from nothing. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
-# lib/testaction.sh): the loop picks its action again, a new card that starts from its kept work (resumeplan()). So is a land-branch card of issue 0 (branchback(), lib/lane.sh). The ended list's lines (endedrecs(), lib/records.sh) count as the card's: an archived card that landed is refused, and one shut is given back, its lines moving from the list (moveout()).
+# lib/testaction.sh): the loop picks its action again, a new card that starts from its kept work (resumeplan()). So is a land-branch card of issue 0 (branchback(), lib/lane.sh). A card of no issue with no lines that its entry of TACARDS still names was given back already (by retry, or by testpick()'s own retry): it is refused, and the refusal says so and how to hold or shut it (#1863), but with fresh its kept work (and that of the cards given back before it) moves out as below, so its next card builds from nothing, or, of a land-branch card, from its branch's tip (branchback() reads the card's lines in the retried file, and is told the card was given back, so it adds no entry: a shut that took the entry off meanwhile stays done); a held one stays held. Named by its entry's id after a later pick gave the entry a new card, the retry is of that card. The ended list's lines (endedrecs(), lib/records.sh) count as the card's: an archived card that landed is refused, and one shut is given back, its lines moving from the list (moveout()).
 # RETRYWHY, when set, is why the loop retried the card itself (speedretry()): its blocked line keeps it as retriedWhy. RETRYBY, who gave it back (commands/retry.sh), as retriedBy (reviewretried(), lib/views.sh), which the Board does not show. HELDSTAYS, when set: the issue is held and this retry leaves it held (again(), commands/retry.sh), so it is said to be given back, not picked again (bug: both were said).
 retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the next card builds from nothing]
-  local n=$1 ends l what k='.issue == $n' a p f d='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to
+  local n=$1 ends l what k='.issue == $n' a p f c d='' g='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to; g: the card was given back already
   check || return 1
   # No issue is #0: every main-red fix card is of issue 0, so a retry of it would give back each of them. Said: how to
   # name one, and the blocked ones by card id beside the name they are shown by.
@@ -49,12 +49,13 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
         | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" else .step end end)
     | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" else "blocked" end' <<<"$l") || return 1
   case $ends in
-    none) [ "$k" = '.issue == $n' ] || { echo "conveyor: $what has no card; nothing to retry" >&2; return 1; }
-      # The state folder read is named, and any other folder (strays) that holds a card of the issue: two commands that
-      # disagree on a card have read two folders.
-      p=$(strays | while IFS= read -r f; do jq -Rne --argjson n "$n" 'any(inputs | fromjson? | objects; .issue == $n)' "$f/cards.jsonl" >/dev/null 2>&1 && printf ' %s' "$f"; done)
-      echo "conveyor: $what has no card in the state folder $ST; nothing to retry.${p:+ A card of it is in another state folder, which an older engine wrote to and this belt does not read:$p (doctor names it).} If the issue is held, release it with \`conveyor.sh control release $n\`, which starts a new card" >&2
-      return 1 ;;
+    none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
+        f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
+        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again in its turn unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; to have its next card $(jq -se 'any(.step == "picked" and .issue == 0 and (.branch | type) == "string")' <<<"$l" >/dev/null && echo "start from its branch's tip" || echo 'build from nothing'), run \`conveyor.sh retry $1 --fresh\`; nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
+      else [ "$k" = '.issue == $n' ] || { echo "conveyor: $what has no card; nothing to retry" >&2; return 1; }
+        # The state folder read is named, and any other folder (strays) that holds a card of the issue: two commands that disagree on a card have read two folders.
+        p=$(strays | while IFS= read -r f; do jq -Rne --argjson n "$n" 'any(inputs | fromjson? | objects; .issue == $n)' "$f/cards.jsonl" >/dev/null 2>&1 && printf ' %s' "$f"; done)
+        echo "conveyor: $what has no card in the state folder $ST; nothing to retry.${p:+ A card of it is in another state folder, which an older engine wrote to and this belt does not read:$p (doctor names it).} If the issue is held, release it with \`conveyor.sh control release $n\`, which starts a new card" >&2; return 1; fi ;;
     # A card whose process is gone or stopped was ended before the lock (unstick(), lib/run.sh): one still open runs.
     open) echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry" >&2; return 1 ;;
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
@@ -67,13 +68,12 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   [ -z "$ends" ] || { echo "conveyor: $what has a blocked card whose process is still ending (pid$ends); nothing changed: retry once it has ended" >&2; return 1; }
   [ -z "${2:-}" ] || d=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$n
   # A shut self-heals batch card or docs sweep card takes its entries back, or is refused if another card has one (healstake()).
-  if [ "$k" = '.issue == $n' ]; then healstake "" "$1"; else healstake "$1" 0 && branchback "$1" "$l" "$d"; fi || return 1
+  if [ "$k" = '.issue == $n' ]; then healstake "" "$1"; else healstake "$1" 0 && branchback "$1" "$l" "$d" "$g"; fi || return 1
   # fresh (`retry <issue | card id> --fresh`): the kept work (kept folder, review beside the worktree) of every blocked card of
   # the issue, or of the card and those given back before it (testcardwas(), read by resumeplan()), moves to a dated folder
   # under the state folder, not deleted. Done after branchback()'s refusals, before the lines move out (a failed move leaves
   # it blocked). A card with a branch had its own kept folder moved by branchback(), which put the branch's patch in its place.
   if [ -n "${2:-}" ]; then
-    local c
     ends=$({ printf '%s\n' "$l"; stdb ask lines retried; } | jq -r --arg n "$n" --arg was "$([ "$k" = '.issue == $n' ] || testcardwas "$n")" \
       'select(.step == "blocked" and ((.issue | tostring) == $n or .card == $n or (.card | IN($was | split("\n")[])))) | .card' | sort -u) || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
     for c in $ends; do

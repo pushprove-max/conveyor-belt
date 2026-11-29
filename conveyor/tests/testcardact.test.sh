@@ -228,3 +228,80 @@ t_tcshutorphan() {
   out=$(loop snapshot --fresh | jq -c --arg b "$b" '.queue.cards | arrays | [.[] | select(.id == $b or .card == $b)]')
   [ "$out" = '[]' ] || fail "after shut $b, the Board's queue still lists it: $out"
 }
+
+# tkback <entry id>: the pick takes the entry's card, which blocks and is given back by the real retry(); the card id in
+# $TKC.
+tkback() {
+  local out
+  fx_in 'locked pick "" "" "[]"'
+  TKC=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$TKC" ] && [ "$(jq -r --arg e "$1" '.cards[] | select(.id == $e) | .card' "$ST/testactions/cards.json")" = "$TKC" ] \
+    || fail "the pick did not take the card of $1: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg c "$TKC" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "the file fails with the change (exit 1)"}' >> "$ST/cards.jsonl"
+  out=$(loop retry "$TKC" 2>&1) || fail "retry $TKC of its blocked card failed: $out"
+}
+
+# Bug it catches (#1863): a card with no GitHub issue given back (its lines moved to the retried file, by `retry` or
+# the loop's own retry of a first block, testpick()) keeps its card on its entry until the next pick, and hold and
+# shut took only an entry with no card: both refused it, and retry said it had no card, so the owner could not stop a
+# card the loop was to pick again. Card f is picked and given back twice, so its card id is not its entry's id: retry
+# says it was given back, hold by that card id keeps the pick off it (the pick takes g), and shut by it takes the entry
+# off the record and gives back the self-heals entries its batch holds by the entry id (healsfree()).
+t_tcgivenback() {
+  tkcards; local out c
+  tkback "$TKF"; tkback "$TKF"; c=$TKC
+  [ "$c" != "$TKF" ] && [ -z "$(st "select(.card == \"$c\")")" ] && [ "$(jq -c --arg e "$TKF" '.cards[] | select(.id == $e) | [.card, .was]' "$ST/testactions/cards.json")" = "[\"$c\",[\"$TKF\"]]" ] \
+    || fail "after the second retry $c, its lines are still in the card records, or its entry does not keep it and $TKF: $(st "select(.card == \"$c\")") $(cat "$ST/testactions/cards.json")"
+  if out=$(loop retry "$c" 2>&1); then fail "retry $c of a card given back already was accepted: $out"; fi
+  [[ $out == *"card $c was given back already"*"control hold $c"*"shut $c"*"build from nothing, run \`conveyor.sh retry $c --fresh\`"*"nothing changed" ]] || fail "retry $c of a card given back already did not say so: $out"
+  # Review E5: by the entry's id, as the queue names it, retry said the card did not exist and gave no way out.
+  if out=$(loop retry "$TKF" 2>&1); then fail "retry $TKF, the entry of card $c given back already, was accepted: $out"; fi
+  [[ $out == *"card $c was given back already"*"control hold $c"*"retry $c --fresh"* ]] || fail "retry $TKF, the entry of card $c given back already, did not say so: $out"
+  out=$(loop control hold "$c" 2>&1) || fail "control hold $c of a card given back was refused: $out"
+  [ "$(tkheld)" = '[["f.test.sh",true],["g.test.sh",false]]' ] || fail "control hold $c of a card given back did not hold only its entry: $(tkheld)"
+  fx_in 'locked pick "" "" "[]"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$TKG 0 false" ] || fail "after control hold $c of a card given back, the pick did not take $TKG: $(cat "$T/$CASE/run.out")"
+  # Review E6: release by the card id, not the entry's id, of the held card given back.
+  out=$(loop control release "$c" 2>&1) && [ "$(tkheld)" = '[["f.test.sh",false],["g.test.sh",false]]' ] || fail "control release $c of a held card given back did not release its entry: $out $(tkheld)"
+  jq -cn --arg e "$TKF" '{id: "h-a", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F-a", why: "w", effect: "self-heals", from: "review", batched: $e}' > "$ST/selfheals.jsonl"
+  out=$(loop shut "$c" 2>&1) || fail "shut $c of a card given back was refused: $out"
+  [ "$out" = "conveyor: card $c was shut while it waited to be picked again; it is taken off the record and never picked" ] \
+    && [ "$(jq -c '[.cards[].file]' "$ST/testactions/cards.json")" = '["g.test.sh"]' ] || fail "shut $c of a card given back did not take only its entry off the record: $out $(cat "$ST/testactions/cards.json")"
+  [ "$(jq -c '[.batched, .freed]' "$ST/selfheals.jsonl")" = "[null,[\"$TKF\"]]" ] || fail "shut $c did not give back the list entry its entry $TKF holds: $(cat "$ST/selfheals.jsonl")"
+}
+
+# Bug it catches (#1863): `retry <card id> --fresh` of a card given back refused it, so its kept patch stayed and its
+# next card applied it again. The kept work moves to the dated folder, and the card waits to be picked. The card is
+# given back twice and held, and named by its entry's id $TKF, as the queue names it: review E5, that id was said to
+# have no card, and its kept work stayed; review E7, the held card was said to be picked again, though it stays held.
+t_tcgivenbackfresh() {
+  tkcards; local out c
+  tkback "$TKF"; tkback "$TKF"; c=$TKC
+  mkdir -p "$ST/kept/$c" && echo patch > "$ST/kept/$c/$c.patch"
+  loop control hold "$c" > /dev/null || fail "control hold $c of a card given back failed"
+  out=$(loop retry "$TKF" --fresh 2>&1) || fail "retry $TKF --fresh, the entry of card $c given back, was refused: $out"
+  [ ! -e "$ST/kept/$c" ] && compgen -G "$ST/kept-dropped/*/$c/$c.patch" > /dev/null && [[ $out == *"card $c is given back, and stays held"*"builds from nothing"* ]] \
+    || fail "retry $TKF --fresh, the entry of held card $c given back, did not move its kept work or say it stays held: $out $(find "$ST/kept" "$ST/kept-dropped" 2>&1)"
+  [ "$(jq -c --arg e "$TKF" '.cards[] | select(.id == $e) | [.card, .held]' "$ST/testactions/cards.json")" = "[\"$c\",true]" ] || fail "retry $TKF --fresh changed its entry: $(cat "$ST/testactions/cards.json")"
+}
+
+# Bug it catches (#1863): shut by the card id of a split part given back twice read the split line and the entry's
+# parent by that card id, not by the entry id they name: it took the part off the record while its open issue waited
+# for it. It is refused, naming the issue, and the entry stays.
+t_tcshutsplitagain() {
+  nisetup splitissues; local a c out
+  fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" '"'"'[{"title":"First part","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"Second part","doneWhen":["b"],"covers":[2],"dependsOn":[1]}]'"'"' 1'
+  a=$(jq -r '.cards[0].id' "$(nicards)")
+  jq -cn --arg a "$a" '{card: "c1-7", issue: 7, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {mode: "on", hash: "h", size: {doneWhen: 2, files: 4, areas: 1, chars: 900}, verdict: "split", why: "over the thresholds", cards: [$a]}}' >> "$ST/cards.jsonl"
+  for c in 1 2; do
+    c=$(nipick); c=${c%% *}
+    jq -cn --arg c "$c" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "the slice is too big"}' >> "$ST/cards.jsonl"
+    out=$(loop retry "$c" 2>&1) || fail "retry $c failed: $out"
+  done
+  [ "$c" != "$a" ] && [ "$(jq -r --arg a "$a" '.cards[] | select(.id == $a) | .card' "$(nicards)")" = "$c" ] || fail "the second pick of part $a did not give it a new card: $c $(cat "$(nicards)")"
+  echo OPEN > "$STUB/state.7"
+  if out=$(loop shut "$c" 2>&1); then fail "shut $c, a part of the open issue 7, was accepted: $out"; fi
+  [[ $out == *"$c is a part of the split of issue #7, which waits for it"*"nothing changed" ]] && jq -e --arg a "$a" 'any(.cards[]; .id == $a)' "$(nicards)" > /dev/null \
+    || fail "shut $c of a part of the open issue 7 did not refuse naming #7, or took it off the record: $out $(cat "$(nicards)")"
+}

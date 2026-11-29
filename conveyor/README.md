@@ -252,7 +252,11 @@ is left (`runends`).
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
 control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn
-pick it. `conveyor.sh shut <card id>` takes it off the record, and it is never picked. It refuses a card that is a
+pick it. `conveyor.sh shut <card id>` takes it off the record, and it is never picked. These two commands also work on
+a card that was given back (by `conveyor.sh retry <card id>`, or by the loop after its first block) and waits for the
+loop to pick it again. `conveyor.sh retry` refuses such a card and tells you this. `conveyor.sh retry <card id>
+--fresh` moves its kept work out, so its next card builds from nothing (a land-branch card's next card starts from
+its branch's tip). A held card stays held. `shut` refuses a card that is a
 part of a split issue, which that issue waits for: hold it instead. `control hold` and `control
 release` take issue numbers and card ids in one list and act on each. If one argument does not fit (a card id that is
 not waiting to be picked, or a word that is neither an issue number nor a card id), they name it and change nothing.

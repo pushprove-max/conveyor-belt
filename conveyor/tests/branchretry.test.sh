@@ -175,6 +175,55 @@ t_branchretryfreshgone() {
     || fail "the refused retry $BRC --fresh (branch $PART gone) moved the kept patch away or gave the card back: $out $(find "$ST" -name "$BRC*" 2>&1)"
 }
 
+# #1863, review E4. Bug it catches: `retry <card id> --fresh` of a land-branch card given back already (its lines in
+# the retried file) gave branchback() no lines, so it made no patch from the branch: the kept patch was dropped and the
+# next card was built from nothing. Now the kept patch moves out and the next card starts from the branch's tip.
+t_branchretryfreshback() {
+  local out
+  brsetup keep
+  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
+  # Review E9. Bug it catches: the refusal of a second plain retry said --fresh builds the next card from nothing.
+  if out=$(loop retry "$BRC" 2>&1); then fail "retry $BRC of the land-branch card given back already was accepted: $out"; fi
+  [[ $out == *"to have its next card start from its branch's tip, run \`conveyor.sh retry $BRC --fresh\`"* ]] \
+    || fail "retry $BRC of the land-branch card given back already did not say --fresh starts its next card from the branch's tip: $out"
+  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the land-branch card given back was refused: $out"
+  [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] && [[ $out == *"starts from its branch's tip"* ]] \
+    || fail "retry $BRC --fresh of the land-branch card given back did not drop its kept patch for the branch's tip: $out $(find "$ST" -name "$BRC*" 2>&1)"
+  brnext
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
+    || fail "the next card of $BRC after retry $BRC, then retry $BRC --fresh, did not start from branch lb's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
+}
+
+# #1863, review E4. Bug it catches: `retry <card id> --fresh` of a land-branch card given back already whose branch is
+# gone was accepted and dropped its kept patch, the only change it had. It is refused, and the kept patch stays.
+t_branchretryfreshbackgone() {
+  local out
+  brsetup keep
+  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
+  git -C "$R" worktree remove --force "$T/$CASE/lane-lb" && git -C "$R" branch -D lb > /dev/null || fail "branch lb could not be removed"
+  out=$(loop retry "$BRC" --fresh 2>&1); [ $? != 0 ] && grep -qF "its branch lb is gone" <<<"$out" \
+    || fail "retry $BRC --fresh of a land-branch card given back, its branch lb gone, was not refused as having nothing to land: $out"
+  [ -s "$ST/kept/$BRC/$BRC.patch" ] && [ -z "$(find "$ST/kept-dropped" -name "$BRC*" 2>/dev/null)" ] \
+    || fail "the refused retry $BRC --fresh (branch lb gone) moved the kept patch away: $out $(find "$ST" -name "$BRC*" 2>&1)"
+}
+
+# #1863, review E8. What must stay true: a card given back already that `shut` takes off the record stays off it. The
+# other writer is `shut <card id>` (testcardact()), which takes only the record's lock, not the lock `retry` runs
+# under, so it can act between retry()'s read of the card's entry and branchback()'s. Bug it catches: branchback() read
+# the record again, found no entry, and joined the card as a new one, so the loop picked the shut card again. The
+# git stand-in runs the real shut at branchback()'s branch lookup, which comes between the two reads.
+t_branchretryfreshshut() {
+  local out g
+  brsetup keep
+  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
+  g=$(command -v git) && mkdir -p "$T/$CASE/gitbin" && touch "$T/$CASE/shut.at" || fail "the git stand-in could not be made"
+  printf '#!/usr/bin/env bash\nif [ "$*" = "rev-parse -q --verify refs/heads/lb^{commit}" ] && rm "%s" 2>/dev/null; then bash "%s" shut "%s" > "%s" 2>&1; fi\nexec "%s" "$@"\n' \
+    "$T/$CASE/shut.at" "$SRC/conveyor.sh" "$BRC" "$T/$CASE/shut.out" "$g" > "$T/$CASE/gitbin/git" && chmod +x "$T/$CASE/gitbin/git" || fail "the git stand-in could not be written"
+  out=$(PATH=$T/$CASE/gitbin:$PATH loop retry "$BRC" --fresh 2>&1)
+  [ ! -e "$T/$CASE/shut.at" ] && ! jq -e --arg c "$BRC" 'any(.cards[]?; .card == $c)' "$ST/testactions/cards.json" >/dev/null \
+    || fail "retry $BRC --fresh, with shut $BRC run between its read of the card's entry and branchback()'s, left the shut card on the record of the cards with no GitHub issue: retry: $out shut: $(cat "$T/$CASE/shut.out" 2>&1) record: $(cat "$ST/testactions/cards.json")"
+}
+
 # #1754, review E2. Bug it catches: a refused `retry <card id> --fresh` (a Foreman session may not give back a landing
 # of the fast lane's branch: owneronly()) had already moved the card's kept patch away, so the card stayed blocked
 # without its work.
