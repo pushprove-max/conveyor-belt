@@ -523,6 +523,38 @@ test('the Board: the bar pauses and starts the loop and shows the weekly limit a
   for (const a of SETTINGS) assert.equal(onTab(a), null, `with no guard set either, the Control tab draws no ${a}`);
 });
 
+// #1865: the live feed dates a read after the pause while the record in it was read before, so the bar showed
+// Running and offered Pause again seconds after Pause after current.
+const paused = async (w) => {
+  w.reply = record({ mode: 'pause' }, T0);
+  act(loopP(w), 'pause').click();
+  await settle();
+  w.reply = undefined;
+};
+const stateOf = (w) => loopP(w).querySelector('.board-state').textContent;
+test('the Board: after a pause, a later read whose record still says run keeps the bar paused until one says pause', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, full());
+  await paused(w);
+  next(w, full(T0 + 60000));
+  assert.ok(stateOf(w).includes('Paused') && act(loopP(w), 'resume') && !act(loopP(w), 'pause'), `a read dated after the pause with mode run: ${stateOf(w)}`);
+  const caught = full(T0 + 90000);
+  Object.assign(caught.panels.board.data, { state: 'paused', control: { ...CONTROL, mode: 'pause' } });
+  next(w, caught);
+  assert.ok(stateOf(w).includes('Paused') && act(loopP(w), 'resume'), `the read with mode pause: ${stateOf(w)}`);
+  next(w, full(T0 + 120000));
+  assert.ok(stateOf(w).includes('Running') && act(loopP(w), 'pause'), 'once a read had the pause, the next read is shown as it is');
+});
+
+test('the Board: after a pause that no read shows for 3 minutes, a read with mode run shows Running', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, full());
+  await paused(w);
+  w.clock = T0 + 180000;
+  next(w, full(T0 + 200000));
+  assert.ok(stateOf(w).includes('Running') && act(loopP(w), 'pause'), `a read with mode run 3 minutes after the pause: ${stateOf(w)}`);
+});
+
 test('the Board: while a change is out its controls are off, and a second click sends nothing', async () => {
   const w = boot({ tab: 'control' });
   deliver(w, full());

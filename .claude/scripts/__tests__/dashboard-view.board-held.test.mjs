@@ -24,7 +24,8 @@ test('the Board: a snapshot collected before the host answered does not take the
   next(w, older);
   assert.equal(loopShown(w), 'paused', 'the snapshot from before the answer does not erase it');
   assert.ok(act(loopP(w), 'resume'), 'so the bar offers Start, not a second Pause');
-  w.reply = record({ mode: 'run' }, w.clock);
+  const answered = w.clock;
+  w.reply = record({ mode: 'run' }, answered);
   act(loopP(w), 'resume').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'resume', args: [], repo: 'sample' } }]);
@@ -32,12 +33,14 @@ test('the Board: a snapshot collected before the host answered does not take the
   const before = pausedAt(w.clock - 1000 + 20000); before.panels.board.data.landed.pop();
   next(w, before);
   assert.equal(loopShown(w), 'running');
-  // One begun at or after the answer is the loop as it stands, whatever it shows: a change made elsewhere rules.
+  // One begun at or after the answer, once the answer has shown for 3 minutes, is the loop as it stands, whatever it
+  // shows: a change made elsewhere rules.
+  w.clock += 180000;
   next(w, pausedAt(w.clock + 20000));
   assert.equal(loopShown(w), 'paused', 'a change made elsewhere after the answer shows');
   // The answer is gone from the overlay now, but a snapshot begun before it that arrives after still cannot bring
   // the old record back.
-  const stale = full(w.clock - 5000 + 20000); stale.panels.board.data.landed.pop();
+  const stale = full(answered - 5000 + 20000); stale.panels.board.data.landed.pop();
   next(w, stale);
   assert.equal(loopShown(w), 'paused', 'a snapshot older than the answer is turned away even after the overlay cleared');
   w.clock += 60000;
@@ -62,8 +65,9 @@ test('the Board: a fresh snapshot whose part equals one it turned away still set
   await settle();
   w.posts.splice(0);
   // Pause answered; a running snapshot begun before the answer arrives, then one begun after it, its board part the
-  // same (the loop was started again elsewhere). app.js does not draw an equal part again; the Board still weighs it.
-  w.clock += 60000;
+  // same (the loop was started again elsewhere, 3 minutes ago: a read with the other mode settles the answer only
+  // after that long). app.js does not draw an equal part again; the Board still weighs it.
+  w.clock += 180000;
   next(w, at(T0 - 5000));
   assert.equal(loopShown(w), 'paused', 'the older snapshot does not take the answer back');
   next(w, at(T0 - 5000));

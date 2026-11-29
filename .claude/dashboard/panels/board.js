@@ -77,6 +77,7 @@
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set() };  // the parents whose row of parts is open
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
+  const CTL_HOLD_MS = 180000;  // an answer shows at most this long while no snapshot has its mode
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   // A card waiting on a same-file card: that card's issue and where it is (blocked, queued, its step on the belt).
@@ -699,7 +700,12 @@
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
     if (S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor) { S.turned = true; draw(undefined, true); return; }
-    if (S.ctl && (S.ctlAt === null || (read !== null && read >= S.ctlAt))) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); S.unlabeled.clear(); }
+    // An answer shows until a snapshot begun at or after it has its mode, or, after CTL_HOLD_MS, until one begun at or
+    // after it (a change made elsewhere). The page's read time is when this machine's collector began, which the live
+    // feed can date after a record snapshot begun before the change: such a read, with the old mode, does not bring
+    // that mode back (#1865).
+    const after = S.ctlAt !== null && read !== null && read >= S.ctlAt;
+    if (S.ctl && (S.ctlAt === null || (after && ((d.control || {}).mode === S.ctl.mode || Date.now() - S.ctlAt >= CTL_HOLD_MS)))) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); S.unlabeled.clear(); }
     S.d = d; S.turned = false;
     draw(undefined, true);
   };
