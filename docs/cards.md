@@ -40,11 +40,14 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   `Release fix: <version>`, which Conveyor reads as it reads the line of an issue. Once each fix card has landed
   and its change is in the commit the suite tests, the release suite starts again ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)). The Board
   shows the card as "Release fix".
-- **Split parts**: the parts of an issue that Split large issues cuts into 2 or 3. Each part is a card with no GitHub
+- **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
   `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". Conveyor closes the umbrella when each
   part card has landed or is already done on main. A part inherits the yes that the owner gave to the umbrella for a
-  visible change. The parts of a change that grew past `split.growFiles` are still issues.
+  visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
+  past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge
+  answers keep, the part stays whole. In On, when the judge splits it, its slices are part cards too, each
+  "Split part of #<umbrella>" with `Depends on:` the part's card, and the umbrella also waits for them.
   The hold on the umbrella is the split's, not yours: `conveyor.sh foreman status` and the Board show it as "held as
   the umbrella of a split: waits for <part card ids>". The list has the parts that are not landed, and a shut part
   has "(shut)" after its id. A part that depends on a part that was shut and did not land does not wait with no end.

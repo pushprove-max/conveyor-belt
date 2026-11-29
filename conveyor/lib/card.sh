@@ -533,7 +533,7 @@ cardreview() {
     # Same-file cards review in parallel: no claim and no wait before a review. They line up only to land (at
     # settle() below), and a card is reviewed again there only when an earlier landing changed the lines it changed,
     # or when an ordered card went past it and main moved meanwhile (then even when its patch still applies).
-    # A change grown past the pack's split.growFiles (growcheck(), lib/slices.sh): asked once a card; split, its one
+    # A change grown past the pack's split.growFiles, or a split part's past split.partFiles (growcheck(), lib/slices.sh): asked once a card; split, its one
     # fix session dropped the slices' parts, so this review reads the whole change, not that fix alone, and the
     # review gate runs again on what that fix left; a change it left empty goes to nochange(), and a trial card's pipeline files are those it left, on the gate's lines too.
     if [ -z "$grown" ] && [ -z "$br" ]; then growcheck "$c" "$n" "$wt" "$issue" "$sprompt"; case $? in 1) return ;; 2) refix=''; git -C "$wt" add -A 2>/dev/null; trialflag "$wt"

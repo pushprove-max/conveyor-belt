@@ -501,7 +501,10 @@ all of them, Conveyor keeps it whole and asks no model, except for the check of 
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
 When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab) one time. The judge gets the issue
-and the files that it names, as they are on main. It answers keep, or split into 2 or 3 slices:
+and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
+files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
+answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
+The judge answers keep, or split into 2 to 6 slices:
 
 - Each slice has a title, Done-when items of its own and the Done-when items of the issue that it covers.
 - Each Done-when item of the issue is in exactly one slice.
@@ -541,8 +544,15 @@ would split, and the first-review GO rate and the fix rounds of each group.
 A card's change can grow large while it is built and fixed. Before each review, Conveyor counts the files of the
 card's change, with documentation (`*.md`) left out. When the count is more than `split.growFiles` in
 `.conveyor/project.json`, the next review also asks the judge one time. The judge gets the issue and the change. It
-answers keep, or it keeps the core change of the issue on the card and names 1 to 3 slices. Each slice has a title,
+answers keep, or it keeps the core change of the issue on the card and names 1 to 5 slices. Each slice has a title,
 Done-when items of its own and the files of the change that it takes. Each file is in the core or in one slice.
+
+A split part is a card too. Its limit is `split.partFiles` in `.conveyor/project.json`, not `split.growFiles`. On, the
+slices of a split part are cards with no GitHub issue, as the parts of a split are. Each one shows as "Split part of
+#N", with N the umbrella issue. It has `Depends on:` the part's card. The slices of a held part are held. The
+umbrella stays open until these slices land too. A slice is
+a split part too, so Conveyor counts its files again before its review. Other cards with no GitHub issue, for
+example a fix card of a red main, are not counted.
 
 - **Off**: Conveyor does not count the files.
 - **Shadow**: the card's `grown` line records the answer, and the change stays as it is.

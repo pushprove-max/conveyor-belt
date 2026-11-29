@@ -245,10 +245,11 @@ def ok: . as $r | (keys - known) == need
             and (.reported == null or (.reported | type == "array" and all(type == "object" and keys == ["file", "line", "text"] and (.line | type == "number") and ([.file, .text] | all(type == "string"))))))))))
         # A grown line (growcheck(), lib/slices.sh): a change past split.growFiles files, the judge's verdict on it, the
         # slices of a split, the issues filed for them and the files left (On), the open slices of earlier cards
-        # closed in place of its slices (withdrawn, On), the answer that broke the rules.
+        # closed in place of its slices (withdrawn, On), the cards made for a split part's slices (cards, On), the answer that broke the rules.
         and ((.step == "grown") == (.grown != null))
         and (.grown == null or ((.result | IN("kept", "split")) and (.grown | type == "object"
-          and (keys - ["core", "slices", "filed", "withdrawn", "after", "answer"]) == ["files", "limit", "mode", "verdict", "why"]
+          and (keys - ["core", "slices", "filed", "cards", "withdrawn", "after", "answer"]) == ["files", "limit", "mode", "verdict", "why"]
+          and (.cards // [] | type == "array" and all(type == "string"))
           and (.mode | IN("shadow", "on")) and ([.why, .answer // ""] | all(type == "string")) and ([.files, .limit, .after // 0] | all(type == "number"))
           and (.verdict | IN("keep", "split", "invalid", "failed")) and ((.verdict == "split") == ($r.result == "split"))
           and (.core // [] | type == "array" and all(type == "string"))

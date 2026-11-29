@@ -119,11 +119,12 @@ its own, and the Board's Rules tab sets them in its Judge row.
   serena is not installed`.
 - `split`: the rule Split large issues, `off`, `shadow` or `on`. It is on by default (`conveyor.sh control rules split=<off|shadow|on>`).
   Before a card builds, code measures its issue against the pack's `split` limits; an issue that reaches
-  one goes to the judge one time, which answers keep or 2 or 3 slices. Shadow records the verdict on the card's
+  one goes to the judge one time, which answers keep or 2 to 6 slices. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. Shadow records the verdict on the card's
   `split` line, and the card builds the issue whole. On files the slices as follow-ups (`Follow-up of #N`) and as
   sub-issues of the issue, and holds the issue as their umbrella; Conveyor closes it when all its slices are closed. Off checks no issue.
-  A card whose change grows past `split.growFiles` files (`*.md` left out) asks the judge one time before its next
-  review: keep, or keep the core change and move the rest into follow-up slices. Shadow records the answer on the
+  A card whose change grows past `split.growFiles` files (`*.md` left out), or a split part's past `split.partFiles`,
+  asks the judge one time before its next review: keep, or keep the core change and move the rest into 1 to 5
+  follow-up slices (a split part's slices are part cards). Shadow records the answer on the
   card's `grown` line. On files the slices, drops their files from the change in one fix session, and goes on
   ([Split large issues](../docs/configuration.md#split-large-issues)).
 - `pick`: the rule Pick settings, `off`, `shadow` or `on` (`conveyor.sh control rules pick=<off|shadow|on>`). After

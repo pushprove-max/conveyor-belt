@@ -409,7 +409,8 @@
         "files": { "description": "The different file paths the issue names.", "type": "integer", "minimum": 1, "default": 6 },
         "areas": { "description": "The different area labels the issue has or names (labels.areaPrefix and a name).", "type": "integer", "minimum": 1, "default": 3 },
         "chars": { "description": "The characters of the issue's title and body.", "type": "integer", "minimum": 1, "default": 3000 },
-        "growFiles": { "description": "The files a card's change may hold (documentation, *.md, left out) before its next review asks the judge to keep the core change and move the rest into follow-up slices (growcheck(), lib/slices.sh).", "type": "integer", "minimum": 1, "default": 25 }
+        "growFiles": { "description": "The files a card's change may hold (documentation, *.md, left out) before its next review asks the judge to keep the core change and move the rest into follow-up slices (growcheck(), lib/slices.sh).", "type": "integer", "minimum": 1, "default": 25 },
+        "partFiles": { "description": "The files a split part may change (documentation, *.md, left out): the judge is told each slice of a split changes at most this many, and a split part's change past it asks the judge before its next review, as split.growFiles does for other cards (growcheck(), lib/slices.sh).", "type": "integer", "minimum": 1, "default": 10 }
       }
     },
     "auto": {

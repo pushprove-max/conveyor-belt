@@ -137,7 +137,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                loopEnd: (if (.step == "review" or .step == "filed") and (.stop | type) == "string" then {stop, own: .pass, rounds} else null end),
                # A grown line (growcheck(), lib/slices.sh): the files of the change before, and after the split (On); its rule
                # (mode), the slices filed and the judge's why: the track names an On split with none filed "kept whole", with its why.
-               grown: (if .step == "grown" then {files: .grown.files, after: (.grown.after // null), mode: .grown.mode, filed: .grown.filed, why: .grown.why} else null end),
+               # A split part's slice cards (cards): the snapshot's sliceCards of its umbrella waits for them too (SPLITGROWN, lib/grow.sh).
+               grown: (if .step == "grown" then {files: .grown.files, after: (.grown.after // null), mode: .grown.mode, filed: .grown.filed, why: .grown.why}
+                 + (if (.grown.cards | type) == "array" then {cards: .grown.cards} else {} end) else null end),
                # A judge line takes no time between lines: the judge's seconds are part of its review line's (see fold()); its
                # own seconds are its sec (reviewlines(), lib/card.sh), which its record on the track shows.
                took: (if $i == 0 or .step == "judge" then null else (.time | fromdate) - ($pt | fromdate) end)} | with_entries(select(.value != null));
