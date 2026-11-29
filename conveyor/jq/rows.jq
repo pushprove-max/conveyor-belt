@@ -97,12 +97,14 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                # A test line that reused the pass before it (card()): it keeps that pass's rerun on the track.
                reused: (if .step == "test" and .reused == true then true else null end),
                # again: a pass on re-run before the first review (pretest(), lib/cardland.sh), what had not passed on its first run
-               # (firstrun(): rerun), [{file, cases: the case names}] (cases [] for a whole file: one that ran out of time, or failed with no case named);
+               # (firstrun(): rerun), [{file, cases: the case names}] (cases [] for a whole file: one that failed with no case named, or ran out of time and its
+               # line names no cases of it (ranCases); one that ran out of time with cases on that line has those, as a runner logs each case it runs);
                # ranFiles and ranCases: a later pass that went first time, the files it ran and the cases of those it ran only in part
                # (testrec(): ran, ranCases). That pass kept the passes on re-run of what it did not run (tests(): <worktree>.rerun):
                # the track keeps the badge.
                again: (if .step == "test" and .result == "pass" and .before == "review" and .rerun != null
-                 then .rerun | [((.failures.files // [])[] | {file, cases: [(.cases // [])[].name]}), ((.failures.ownLimit // [])[], (.failures.timeout.file // empty) | {file: ., cases: []})]
+                 then (.ranCases | objects // {}) as $rc
+                 | .rerun | [((.failures.files // [])[] | {file, cases: [(.cases // [])[].name]}), ((.failures.ownLimit // [])[], (.failures.timeout.file // empty) | {file: ., cases: ($rc[.] | arrays // [])})]
                    | group_by(.file) | map({file: .[0].file, cases: (if any(.[]; .cases == []) then [] else map(.cases[]) | unique end)}) else null end),
                ranFiles: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ran // [] else null end),
                ranCases: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranCases // {} else null end),
