@@ -106,8 +106,9 @@ Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the
 GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
 line releases the issue only when one of these two accounts added it. A line that another person added does not
 release the issue, also when the owner saves the text later. If another person edits the text after the line is
-added, the issue is held again until one of these two accounts edits the text. If the edit history is not complete, for example when
-someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
+added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
+release it again, one of these two accounts adds a new `Benefit approved:` line. The old line can stay. If the edit history is not
+complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
 condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
 not affect security.` or `This change is unrelated to security.`, does not count either. A word that denies something
 else in the sentence does not cancel the risk: `The old write order can cause data loss without a crash.` names a

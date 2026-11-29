@@ -33,7 +33,7 @@
 # is known or the gain was not (or never) measured, names no risk it guards against (security, compliance, data loss,
 # a silent fallback, fail-loud) and has no yes: a line starting `Benefit approved:` (the approval-line pattern of a
 # visible change) with benefitYes (benefityes(), lib/benefit.sh): the account gh is signed in as, or the repository's
-# owner, put such a line in the text and last saved it. A collaborator or member (OPENEDBY's collaborator) can
+# owner, put such a line in the text and saved every version since. A collaborator or member (OPENEDBY's collaborator) can
 # write or edit an issue's text, so the line alone is no yes; an issue with no benefitYes stays held. A `Visible change approved:` line is no
 # yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
