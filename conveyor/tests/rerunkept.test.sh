@@ -207,3 +207,22 @@ t_rerunfixtimeoutpass() {
     || fail "the run again after the timeout was not told a.test passed but for one: $(cat "$STUB/rerun.4" 2>&1)"
   [ "$(ran 4)" = "one flaky" ] || fail "the run again after the timeout did not run just what had not passed: $(ran 4)"
 }
+
+# Bug it catches: the changed-tests command (test.command, with test.changed set) left b.test and c.test out after a
+# fix and logged their two kept cases (b.test's flaky, c.test's three); a.test then failed `one`, and the run again
+# deleted that log with the first run's, so the card's test line and its passes (passlist()) counted the run again's
+# one case and one kept, not the card's four cases. The stub command lists a.test alone and logs `TESTRUN kept=2`.
+t_rerunkeptselect() {
+  rerunwt 'echo two >> a.txt' '2 fail one'
+  echo 'echo a.test > "$CONVEYOR_TEST_LIST"; [ -z "${CONVEYOR_TEST_LOG:-}" ] || echo "TESTRUN kept=2" >> "$CONVEYOR_TEST_LOG/select.log"' > "$STUB/select"
+  tune --arg s "$STUB/select" '.test.changed = "select" | .test.command = "bash \($s)"'
+  rerunstep || fail "the first test step failed: $(ran 1)"
+  rerunedit 'echo fix >> a.txt'; rerunstep || fail "the step after the fix did not pass on its run again: $(ran 2) / $(ran 3)"
+  [ "$(ran 2)" = "one two" ] && [ "$(ran 3)" = one ] \
+    || fail "the step after the fix did not run a.test, then a.test's failed case alone: run 2 '$(ran 2)', run 3 '$(ran 3)'"
+  local w=$T/$CASE/cards/c7
+  [ "$(jq -c '[.selected.cases, .selected.kept]' "$w.testrec")" = '[1,3]' ] \
+    || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run again's test line did not count them as kept: $(jq -c .selected "$w.testrec")"
+  [ "$(jq -c .cases "$w.passed")" = 4 ] \
+    || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run's passes do not count the card's four cases: $(cat "$w.passed" 2>&1)"
+}

@@ -447,17 +447,23 @@ failsleft() { # <worktree>
 # Only a pack that sets test.changed (the command reads `changed` and `main` lines) is asked; with none, or when the command
 # fails or writes no list, every file is started; a list that names none of them starts none of those the list kept something of.
 # A file the list holds no line of is always started, so a file the command cannot select (an engine case file with no case) fails in its own run.
+# The command logs in a folder of its own; its lines go in <worktree>.testlog/runfiles and in rl (tests()'s), so the run again
+# (testagain()), which starts a new log folder and does not ask the command again, still has them. Bug: the run again
+# deleted that log, and the cases kept of a file the command left out were counted neither as run nor as kept.
+# shellcheck disable=SC2034 # rl is tests()'s (lib/testrun.sh), read by testagain()
 runfiles() { # <worktree>
   local cmd tc
+  rl=''
   grep -qE $'^(changed|main)\t' "$1.rerun" 2>/dev/null && [ -n "${TEST_FILES:-}" ] && packget test.changed tc && [ -n "$tc" ] \
     && packget test.command cmd && [ -n "$cmd" ] || return 0
-  rm -f "$1.runsel"; printf '%s\n' "$TEST_FILES" > "$1.runfiles" \
-    && (cd "$1" && CONVEYOR_TEST_LIST=$1.runsel CONVEYOR_TEST_RERUN=$1.rerun CONVEYOR_TEST_FILELIST=$1.runfiles CONVEYOR_TEST_CASES=${TEST_CASES:-} CONVEYOR_TEST_LOG=$1.testlog \
+  rm -rf "$1.runsel" "$1.runlog"; mkdir "$1.runlog" && printf '%s\n' "$TEST_FILES" > "$1.runfiles" \
+    && (cd "$1" && CONVEYOR_TEST_LIST=$1.runsel CONVEYOR_TEST_RERUN=$1.rerun CONVEYOR_TEST_FILELIST=$1.runfiles CONVEYOR_TEST_CASES=${TEST_CASES:-} CONVEYOR_TEST_LOG=$1.runlog \
       timeout 300 bash -c "$cmd" > "$1.runsel.out" 2>&1 < /dev/null 8>&-) \
     && [ -f "$1.runsel" ] && TEST_FILES=$(awk -F'\t' 'FILENAME == ARGV[1] { sel[$0] = 1; next }
       FILENAME == ARGV[2] { if ($1 == "pass" || $1 == "ok" || $1 == "off") p[$2] = 1; else if ($1 == "fail") f[$2] = 1; next }
       !(($0 in p) && !($0 in f) && !($0 in sel))' "$1.runsel" "$1.rerun" "$1.runfiles")
-  rm -f "$1.runsel" "$1.runsel.out" "$1.runfiles"; return 0
+  rl=$(find "$1.runlog" -maxdepth 1 -type f -exec cat {} + 2>/dev/null); [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
+  rm -rf "$1.runsel" "$1.runsel.out" "$1.runfiles" "$1.runlog"; return 0
 }
 # Of more test files linked to a card's change (fs, listcmd()) than the cap keeps (<max>: testcap()), those the
 # changed-tests command (test.command) selects a case of go first, in the order of its list, then the rest, in theirs
