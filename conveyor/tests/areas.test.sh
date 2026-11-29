@@ -170,7 +170,7 @@ t_areacardroot() {
 # ## Cause (lib/a.sh), as fileof() chose a path by its kind before its place in the text: the card got area:engine.
 rootfirst() { # <how the body names README.md>
   amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'
-  printf '%s\n' "Update $1." '' '## Cause' 'The examples use old defaults. The current defaults are in lib/a.sh.' > "$STUB/body"
+  printf '%s\n' "Update $1." '' '## Cause' 'The examples use old defaults. The current defaults are in lib/a.sh.' "$AREADW" > "$STUB/body"
   fx_in 'cardnew "Fix the page" "$(cat "$STUB/body")"'
   [ "$RC" = 0 ] && [ "$(labels 1 | jq -c 'map(select(startswith("area:")))')" = '["area:docs"]' ] \
     || fail "cardnew 'Fix the page' with a body '$(tr '\n' ' ' < "$STUB/body")' (README.md mapped to area:docs, lib/ to area:engine) filed the labels $(labels 1) (exit $RC): $(cat "$T/$CASE/run.out")"
