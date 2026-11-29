@@ -13,7 +13,7 @@
 const queueHeld = (d) => (d && typeof d.held === 'number' && d.held >= 0 ? d.held : null);
 // The issues listed under "Waiting on another card": one forced past its wait is in next, so not here.
 const queueWaits = (d) => (d.waiting || []).filter((w) => Array.isArray(w.waitsFor) && w.waitsFor.length && w.forced !== true);
-// Opened by: the queued and waiting rows of one group of who opened them (the snapshot's by.role; '' is all of them),
+// Opened by: the queued, waiting and built rows of one group of who opened them (the snapshot's by.role; '' is all of them),
 // chosen with the seg above the rows, each choice with its count. It is kept while the page is open (queueBy), and a
 // click draws the last part again (queueLast).
 const QUEUE_BY = [['', 'All'], ['you', 'You'], ['collaborator', 'Collaborators'], ['outside', 'Outside']];
@@ -28,7 +28,7 @@ function queueWho(ctx, x) {
   if (typeof x.from === 'string' && x.from) out.push(ctx.chip(`from @${x.from}`, 'info'));
   return out;
 }
-// The Opened by seg (kept through a new part), each choice with its count of all (the queued and waiting rows).
+// The Opened by seg (kept through a new part), each choice with its count of all (the queued, waiting and built rows).
 function queueSeg(el, ctx, all) {
   const h = ctx.h;
   let seg = el.querySelector(':scope > div.queue-by');
@@ -78,7 +78,7 @@ const QUEUE = {
       li.replaceChildren(head, meta);
     };
     queueLast = [el, d, ctx];
-    const all = d.next.concat(queueWaits(d)), bySeg = queueSeg(el, ctx, all), shown = queueOf(d.next);
+    const all = d.next.concat(queueWaits(d), d.awaitingDeploy || []), bySeg = queueSeg(el, ctx, all), shown = queueOf(d.next);
     ctx.list(ol, shown, rowKey, newRow, (li, q) => {
       const chips = [ctx.chip(q.priority || 'P3', q.priority === 'P0' || q.priority === 'P1' ? 'warn' : 'quiet'), ...queueWho(ctx, q)];
       if (q.followup) chips.push(ctx.chip('Follow-up', 'info'));
@@ -131,7 +131,7 @@ const QUEUE = {
       return `${ctx.depRef(n)}${w && typeof w.state === 'string' && w.state ? ` (${w.state})` : ''}`;
     }).join(', ')}`;
     group('waiting', 'Waiting on another card', queueOf(queueWaits(d)), (w) => [ctx.chip(waitsFor(w.waitsFor, w.waitsOn), 'quiet'), ...queueWho(ctx, w)]);
-    group('built', 'Built, waiting for your PROD deploy', d.awaitingDeploy || [], (b) => (b.since ? [ctx.since(b.since, ' waiting')] : []));
+    group('built', 'Built, waiting for your PROD deploy', queueOf(d.awaitingDeploy || []), (b) => (b.since ? [ctx.since(b.since, ' waiting')] : []).concat(queueWho(ctx, b)));
     if (parts.length !== el.children.length || parts.some((x, i) => el.children[i] !== x)) el.replaceChildren(...parts);
   },
 };

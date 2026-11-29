@@ -183,7 +183,7 @@
 #   before the Foreman's watcher wakes it; read here, on the belt's host, as the Foreman's machine may hold no pack.
 # awaitingDeploy: the open issues labelled awaiting-deploy (built, waiting for the owner's deploy), apart from next and
 #   from held, which never count them: issue, title, since (when the label was last added; null when GitHub did not
-#   say), lowest number first. null when gh cannot list the issues.
+#   say), by (who opened it, as on an issue of the queue), lowest number first. null when gh cannot list the issues.
 # landed: the cards that landed today, or closed their issue as already fixed (step says which), newest first: usd
 #   (with usdKnown, notPriced and estimate, as a belt card's), reviews, the
 #   follow-up issues filed, rounds (the reviews list above; reviews is their number), fixes (its fix rounds: every fix line,
@@ -1548,7 +1548,7 @@ snapshot() (
        packSplit: $psp,
        waitWake: $ww,
        forecast: forecast,
-       awaitingDeploy: $built,
+       awaitingDeploy: ($built | if . == null then null else map(. + byof) end),
        landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
          parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
          + (if .issue == 0 then $tac[0][.card] // {} else {} end)],

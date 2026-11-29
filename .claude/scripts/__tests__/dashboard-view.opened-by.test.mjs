@@ -12,7 +12,7 @@ const YOU = { login: 'owner', role: 'you', pastContributor: false };
 const PAT = { login: 'pat', role: 'collaborator', pastContributor: false };
 const SAM = { login: 'sam', role: 'outside', pastContributor: true };
 // One snapshot of every view: queued #20 (yours, a follow-up of pat's issue), #21 (pat's), #22 (sam's, released);
-// held #76 (sam's), #35 (pat's, by a label), #77 (yours); open #90 with no by; Needs you's held #50 (pat's), #51 (sam's,
+// built, waiting for the deploy, #60 (sam's) and #61 (yours); held #76 (sam's), #35 (pat's, by a label), #77 (yours); open #90 with no by; Needs you's held #50 (pat's), #51 (sam's,
 // a label also holds it).
 function opened() {
   const d = full();
@@ -23,6 +23,10 @@ function opened() {
     { repo: 'sample', issue: 22, title: 'Stranger', url: `${P}/22`, priority: 'P2', by: SAM },
   ];
   q.waiting = [];
+  q.awaitingDeploy = [
+    { repo: 'sample', issue: 60, title: 'Built for a stranger', url: `${P}/60`, since: null, by: SAM },
+    { repo: 'sample', issue: 61, title: 'Built for me', url: `${P}/61`, since: null, by: YOU },
+  ];
   const r = d.panels.rules.data;
   r.control = { ...r.control, held: [76, 77] };
   const [h76, h35] = r.open.held;
@@ -55,12 +59,26 @@ test('Queue: each row has the submitter chip in its tone, released by you and fr
   assert.deepEqual(chipsOf(row(2)).slice(1), [['@pat · collaborator', 'info']], 'pat\'s issue (#21)');
   assert.deepEqual(chipsOf(row(3)).slice(1), [['@sam · outside · past contributor', 'bad'], ['released by you', 'quiet']], 'sam\'s issue (#22), queued only by your release');
   const seg = Array.from(panel(w, 'queue').querySelectorAll('.queue-by button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]);
-  assert.deepEqual(seg, [['All (3)', 'true'], ['You (1)', 'false'], ['Collaborators (1)', 'false'], ['Outside (1)', 'false']]);
+  assert.deepEqual(seg, [['All (5)', 'true'], ['You (2)', 'false'], ['Collaborators (1)', 'false'], ['Outside (2)', 'false']]);
   act(panel(w, 'queue'), 'queue-by-outside').click();
   assert.deepEqual(queueRows(w), ['#22'], 'Outside shows sam\'s issue alone');
   assert.equal(act(panel(w, 'queue'), 'queue-by-outside').getAttribute('aria-pressed'), 'true');
   act(panel(w, 'queue'), 'queue-by-you').click();
   assert.deepEqual(queueRows(w), ['#20'], 'You shows your issue alone');
+});
+
+// Bug it catches: the Built, waiting for your PROD deploy group ignored Opened by, so sam's built issue stayed listed
+// under You, and its rows had no submitter chip.
+test('Queue: the Built group has the submitter chip on each row and Opened by shows only its group', () => {
+  const w = boot();
+  deliver(w, opened());
+  const built = () => panel(w, 'queue').querySelector('details.queue-group[data-group="built"]');
+  const rows = () => Array.from(built().querySelectorAll('ul > li'), (li) => [li.querySelector('.issue').textContent, chipsOf(li)]);
+  assert.deepEqual(rows(), [['#60', [['@sam · outside · past contributor', 'bad'], ['released by you', 'quiet']]], ['#61', [['You', 'quiet']]]]);
+  act(panel(w, 'queue'), 'queue-by-you').click();
+  assert.deepEqual(rows(), [['#61', [['You', 'quiet']]]], 'You shows your built issue alone');
+  act(panel(w, 'queue'), 'queue-by-collaborator').click();
+  assert.equal(built(), null, 'Collaborators has no built issue, so no Built group');
 });
 
 // Bug it catches: the held list mixed outside issues with the owner's, so one could be queued unread; Opened by is the
