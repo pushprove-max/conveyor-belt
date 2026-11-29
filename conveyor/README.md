@@ -1495,7 +1495,19 @@ worktree must match the index with no file that git does not track or ignore; el
 put back. After them, also after a time-out, the index tree must be the kept one and the worktree must match it again;
 else the index is read back from the kept tree, the tracked files are written from it and each file that git does not
 track or ignore is deleted. Both are execution errors. The build and fix brief gets a `# Lint` section (`lintbrief`)
-that names the commands and the engine's own `conveyor.sh lint`.
+that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the section's
+exact lint command line to `<worktree>.briefs/lint.cmd`; the file is removed when the brief has no `# Lint` section,
+and goes with the card's briefs folder.
+
+`card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh` as
+the blocking PreToolUse hooks are. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
+the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
+names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
+output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has
+`stop_hook_active: true` (it kept the session going once already), when there is no `lint.cmd`, when the command
+passes, and when the command ends in an execution error or does not end in time. The review gate's lint check then
+runs as its own rules say. OpenCode and Codex sessions run only the PreToolUse hooks, so this hook does not run
+for them.
 
 ## Flaky tests
 

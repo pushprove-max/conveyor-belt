@@ -341,6 +341,70 @@ t_lintgateoff() {
     || fail "a lint command, lint line or # Lint section with the rule off: $(cat "$T/$CASE/run.out" "$STUB/lint-args" 2>&1)"
 }
 
+# lsrun <worktree> <input json>: the card's Stop hook (lintstop.sh) on <input>, as Claude Code runs it in the worktree;
+# prints its stderr, then rc=<exit>.
+lsrun() { (cd "$1" && CLAUDE_PROJECT_DIR=$1 bash "$SRC/lintstop.sh" <<<"$2" 2>&1 >/dev/null); echo "rc=$?"; }
+# Bugs: a Claude session ends with lint findings on its own lines, which the review gate then sends to one more fix
+# session; the brief's lint command is not where the Stop hook reads it, or is left there once the brief has no # Lint
+# section; the hook runs the lint again after it kept the session going once (stop_hook_active), so a finding the
+# session cannot fix never lets it end. The brief writes its exact command to <worktree>.briefs/lint.cmd; the hook
+# runs no lint on stop_hook_active, else runs it and keeps the session going (exit 2) with the finding; with the rule
+# Lint check off the file is gone.
+t_lintstopfind() {
+  local out
+  gatesetup '[]'
+  fx_wt 'echo BAD >> a.txt' a.txt good
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintbrief "$FXWT" > "$T/$CASE/brief"'
+  [ "$RC" = 0 ] && [ -s "$FXWT.briefs/lint.cmd" ] && grep -qF "run \`$(cat "$FXWT.briefs/lint.cmd")\` in this worktree" "$T/$CASE/brief" \
+    || fail "the brief's lint command was not written to $FXWT.briefs/lint.cmd as the brief names it (exit $RC): $(cat "$FXWT.briefs/lint.cmd" "$T/$CASE/brief" 2>&1)"
+  out=$(lsrun "$FXWT" '{"hook_event_name":"Stop","stop_hook_active":true}')
+  [ "$out" = rc=0 ] && [ ! -e "$STUB/lint-args" ] || fail "the Stop hook on input {stop_hook_active: true} ran the lint or kept the session going: $out $(cat "$STUB/lint-args" 2>&1)"
+  out=$(lsrun "$FXWT" '{"hook_event_name":"Stop","stop_hook_active":false}')
+  [ "${out##*$'\n'}" = rc=2 ] && grep -qF 'a.txt:2: E1 a bad word' <<<"$out" \
+    || fail "the Stop hook on input {stop_hook_active: false}, with a finding on the change's line a.txt:2, did not keep the session going with it: $out"
+  jq '.rules.lint = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the rule off"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintbrief "$FXWT"'
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.briefs/lint.cmd" ] || fail "with the rule Lint check off, the brief left its lint command in $FXWT.briefs/lint.cmd (exit $RC)"
+}
+# Bugs: the Stop hook keeps a session going for a lint that fails to run (no finding of the change), or for one that
+# runs out of its time: without the hook's own limit, a slow lint reaches the guard runner's time-out and counts as a
+# guard failure. Each lets the session end, exit 0, before the slow lint's finding comes.
+t_lintstoperror() {
+  local out at
+  gatesetup '[]'
+  fx_wt 'echo BAD >> a.txt' a.txt good
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintbrief "$FXWT"'
+  printf '%s\n' 'echo "lint: cannot start" >&2; exit 3' > "$STUB/lint"
+  out=$(lsrun "$FXWT" '{"stop_hook_active":false}')
+  [ "$out" = rc=0 ] || fail "the Stop hook on input {stop_hook_active: false}, its lint command ending in an execution error (exit 3), kept the session going: $out"
+  printf '%s\n' 'sleep 8; echo "a.txt:2: E1 a bad word"; exit 1' > "$STUB/lint" # sleep: the slow lint the hook's limit must cut; no check waits on it
+  at=$SECONDS; out=$(LINTSTOP_LIMIT=1 lsrun "$FXWT" '{"stop_hook_active":false}')
+  [ "$out" = rc=0 ] && [ $((SECONDS - at)) -lt 8 ] \
+    || fail "the Stop hook on input {stop_hook_active: false} with LINTSTOP_LIMIT=1, its lint running 8 s, kept the session going or waited for it ($((SECONDS - at)) s): $out"
+}
+# Bug: the Stop hook runs shell code from lint.cmd, a file the session can write, with no PreToolUse check. It runs
+# only the line the brief writes, this engine's conveyor.sh lint, and refuses any other, naming the line; with no
+# lint.cmd it lets the session end.
+t_lintstoppass() {
+  local w=$T/$CASE/wt out ok
+  ok="bash $(cd "$SRC" && pwd -P)/conveyor.sh lint"
+  mkdir -p "$w" "$w.briefs"
+  printf '%s\n' "echo ran >> '$T/$CASE/ran'; echo 'a.txt:1: E1 a bad word'; exit 1" > "$w.briefs/lint.cmd"
+  out=$(lsrun "$w" '{"stop_hook_active":false}')
+  [ "${out##*$'\n'}" = rc=0 ] && [ ! -e "$T/$CASE/ran" ] && grep -qF "lint.cmd line 1 is not \`$ok\`" <<<"$out" \
+    || fail "the Stop hook on input {stop_hook_active: false} ran a lint.cmd of other code, or did not name its line 1: $out"
+  printf '%s\n' "$ok" "echo ran >> '$T/$CASE/ran'" > "$w.briefs/lint.cmd"
+  out=$(lsrun "$w" '{"stop_hook_active":false}')
+  [ "${out##*$'\n'}" = rc=0 ] && [ ! -e "$T/$CASE/ran" ] && grep -qF 'lint.cmd line 2 is not' <<<"$out" \
+    || fail "the Stop hook on input {stop_hook_active: false} took a lint.cmd with a second line, or did not name its line 2: $out"
+  rm "$w.briefs/lint.cmd"
+  out=$(lsrun "$w" '{"stop_hook_active":false}')
+  [ "$out" = rc=0 ] || fail "the Stop hook on input {stop_hook_active: false}, with no lint.cmd, kept the session going: $out"
+}
+
 # The cases below run card #7 whole (loop run): what they check is where the gate sits in card()'s review loop, which
 # sessions and reviews follow it and what lands, which no call of lintgate() alone shows.
 
@@ -350,7 +414,8 @@ t_lintgateoff() {
 t_lintgatefix() {
   gatesetup "[$(issue 7 2026-01-01)]"
   for i in 1 2 3; do moved $i "${NOGO/\[P1\]/[P2]}" | p1at2 "$i" > "$STUB/review.$i"; done
-  gatesessions 'echo BAD >> a.txt' "sed -i '/BAD/d' a.txt; echo good >> a.txt" 'echo "BAD again" >> a.txt'
+  # The build keeps the lint.cmd the card wrote with its brief, for the Stop hook (lintstop.sh) to read.
+  gatesessions 'echo BAD >> a.txt; cp "$PWD.briefs/lint.cmd" "$STUB/lint.cmd"' "sed -i '/BAD/d' a.txt; echo good >> a.txt" 'echo "BAD again" >> a.txt'
   # loop: only card()'s review loop shows a lint fix before each pass's review and the count of reviews kept at three
   loop run > /dev/null || fail "run exited non-zero"
   # The last lint line is the landing gate's, on the change the last review read.
@@ -364,6 +429,8 @@ t_lintgatefix() {
   # The sessions' brief has the # Lint section: the command and the engine's own conveyor.sh lint.
   grep -qx '# Lint' "$STUB/brief" && grep -qF "run \`bash $SRC/conveyor.sh lint\` in this worktree" "$STUB/brief" && grep -qF -e "- lint command 1: \`bash $STUB/lint {files}\`" "$STUB/brief" \
     || fail "the brief has no # Lint section naming the command and conveyor.sh lint: $(grep -A3 '^# Lint$' "$STUB/brief")"
+  # Bug: the card writes its brief's # Lint section but no lint.cmd, so the Stop hook runs no lint.
+  [ "$(cat "$STUB/lint.cmd" 2>&1)" = "bash $SRC/conveyor.sh lint" ] || fail "the card's build found no lint.cmd naming the brief's command: $(cat "$STUB/lint.cmd" 2>&1)"
   recok "$ST/cards.jsonl" "the card with lint lines"
 }
 

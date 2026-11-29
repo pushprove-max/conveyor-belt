@@ -402,7 +402,7 @@ cardopen() {
   [ "$old" = '[]' ] || rv+=$'\n\n'${KINDS//'<kinds>'/"$(jq -r 'join(", ")' <<<"$old")"}
   more=$(trailerbrief "$wt") || { block "$c" "$n" "$wt" "brief: the engine could not read the commit trailers of the project pack"; return; }
   b+=$'\n\n'"$more"$'\n\n'"$(precheckbrief)"
-  more=$(lintbrief) || { block "$c" "$n" "$wt" "brief: the engine could not read the lint field of the project pack"; return; }
+  more=$(lintbrief "$wt") || { block "$c" "$n" "$wt" "brief: the engine could not read the lint field of the project pack, or write its lint command to $wt.briefs/lint.cmd"; return; }
   [ -z "$more" ] || b+=$'\n\n'"$more"
   sprompt=$(cardprompt "$c" "$hdr" "$rules" "$b")
   d=$(jq -r '.body // ""' <<<"$issue" | sed -nE 's/^Follow-up depth: ([0-9]+)[[:space:]]*$/\1/p' | head -n 1)

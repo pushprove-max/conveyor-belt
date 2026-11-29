@@ -42,6 +42,18 @@ t_guardrun() {
     && [ "$(wc -l < "$w.guardfail")" = 3 ] || fail "a guard's answer was changed or counted as a failure: $(grcall "$w" 30 "'$d'/no.sh") $(cat "$w.guardfail")"
 }
 
+# Bug: a Stop hook's second failure (lintstop.sh, run behind the runner) answers with a PreToolUse deny, an answer of
+# another event, so Claude Code may not take its "continue": false and the session goes on. It stops the session with
+# no deny; the guard gets the Stop input as it came.
+t_guardstop() {
+  local d=$T/$CASE in='{"hook_event_name":"Stop","stop_hook_active":false}' out
+  mkdir -p "$d/wt"; printf '%s\n' "cat > '$d/got'; exit 1" > "$d/crash.sh"; chmod +x "$d/crash.sh"
+  for _ in 1 2; do out=$(CLAUDE_PROJECT_DIR=$d/wt bash "$SRC/guardrun.sh" 30 "'$d'/crash.sh" <<<"$in" 2>&1); echo "rc=$?" >> "$d/rcs"; done
+  [ "$(paste -sd' ' "$d/rcs")" = 'rc=2 rc=0' ] && [ "$(cat "$d/got")" = "$in" ] \
+    && jq -e '.continue == false and (.stopReason | test("the session stops")) and has("hookSpecificOutput") == false' <<<"$out" >/dev/null \
+    || fail "a Stop hook's second failure on input $in did not stop the session with no PreToolUse answer, or the hook did not get the input ($(cat "$d/got" 2>&1)): $(cat "$d/rcs") $out"
+}
+
 # Bug: a guard that hangs is ended by Claude Code with no word of which guard it was; the runner ends it at its own
 # time-out and says so.
 t_guardtimeout() {

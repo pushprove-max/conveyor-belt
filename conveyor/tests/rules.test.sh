@@ -84,10 +84,12 @@ t_packrules() {
   # is given 10 s more of; the pack's, not marked blocking, run as written. $u: the settings with those unwrapped,
   # a hook not wrapped so left out of them.
   u=$T/$CASE/unwrapped
-  jq --arg run "$SRC/guardrun.sh" --arg q "'" '.hooks.PreToolUse |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
+  # The Stop hook (lintstop.sh) too: a Stop hook that fails to run names itself, as a PreToolUse guard does.
+  jq --arg run "$SRC/guardrun.sh" --arg q "'" '(.hooks.PreToolUse, .hooks.Stop) |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
       | select(.command | startswith($p)) | .command |= (ltrimstr($p) | .[1:-1] | gsub($q + "\\\\" + $q + $q; $q)) | .timeout -= 10 else . end))' "$s" > "$u" \
     && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,30,60,30,30,null,null,null]' ] \
-    || fail "a blocking hook of the card's settings does not run behind the guard runner at its own timeout: $(jq -c '.hooks.PreToolUse' "$s")"
+    && [ "$(jq -c '[.hooks.Stop[].hooks[].timeout]' "$u")" = '[180]' ] \
+    || fail "a blocking hook of the card's settings does not run behind the guard runner at its own timeout: $(jq -c '[.hooks.PreToolUse, .hooks.Stop]' "$s")"
   s=$u
   [ "$(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | "\($m) \(.command | split("/")[-1])"]' "$s")" \
     = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Bash machine-service-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
@@ -104,7 +106,8 @@ t_packrules() {
     || fail "the card's settings carry a SessionStart hook or the Board opener: $(jq -c .hooks "$s")"
   # The generic hooks by their pinned path (the engine's checkout, quoted), each a file there; the pack's as written.
   r=$(cd "$SRC/.." && pwd -P)
-  [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cvF -e "'$r'/.claude/hooks/" -e '"$CLAUDE_PROJECT_DIR"/.claude/hooks/')" = 0 ] \
+  [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cvF -e "'$r'/.claude/hooks/" -e '"$CLAUDE_PROJECT_DIR"/.claude/hooks/' -e "'$r'/conveyor/lintstop.sh")" = 0 ] \
+    && [ "$(jq -r '.hooks.Stop[] | .hooks[].command' "$s")" = "'$r'/conveyor/lintstop.sh" ] \
     && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 8 ] \
     && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -F '"$CLAUDE_PROJECT_DIR"' | sed 's|.*/||' | tr '\n' ' ')" = "pack-bash-guard.sh pack-test-guard.sh pack-edit-guard.sh " ] \
     || fail "the generic hooks are not named by their pinned path, or the pack's not as written: $(jq -c '[.hooks[][] | .hooks[].command]' "$s")"

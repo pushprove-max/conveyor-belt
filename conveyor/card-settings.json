@@ -77,6 +77,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/conveyor/lintstop.sh",
+            "timeout": 180,
+            "onFailure": "block"
+          }
+        ]
+      }
     ]
   },
   "env": {

@@ -811,6 +811,10 @@ review and before it lands ([Lint](cards.md#lint)). The exception is a review of
 findings at the landing gate left: while no other session changes it, no lint command runs before that review, because
 the landing gate checks it. Without a `lint` field, or with the rule off, no lint command runs in a card.
 
+With the rule on and a `lint` field, a Claude card session also runs `conveyor.sh lint` before it ends, from a `Stop`
+hook in `card-settings.json`. Findings that fail the check keep the session going one time, so that it can fix
+them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
+
 `lint.commands` is a list. Each entry has these keys:
 
 - `files`: git pathspecs of the source files that the command reads.

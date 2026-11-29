@@ -1822,6 +1822,7 @@
 {"area": "lint", "file": "conveyor/commands/lint.sh"}
 {"area": "lint", "file": "conveyor/commands/precheck.sh"}
 {"area": "lint", "file": "conveyor/commands/size.sh"}
+{"area": "lint", "file": "conveyor/lintstop.sh"}
 {"area": "lint", "test": "lint.test.sh"}
 {"area": "lint", "test": "lintgate.test.sh"}
 {"area": "lint", "test": "lintwait.test.sh"}

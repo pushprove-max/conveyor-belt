@@ -244,7 +244,7 @@ cardrules() { # <issue json>
 # file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from their pinned path, the
 # engine's own checkout: a generic command starting "$CLAUDE_PROJECT_DIR" starts with that checkout instead, so a
 # project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
-# Then each PreToolUse command hook marked `onFailure: block`, the generic ones and the pack's, runs behind the guard
+# Then each PreToolUse and Stop command hook marked `onFailure: block`, the generic ones and the pack's, runs behind the guard
 # runner, the engine's guardrun.sh: `bash <runner> <its timeout> <its command, quoted>`, so a hook that fails to run
 # refuses the call naming itself and why, and a second failure blocks the card. The runner keeps the hook's timeout (Claude Code's 60 s
 # when it sets none); the hook's own timeout is 10 s longer, so the runner, not Claude Code, ends a hook that hangs.
@@ -256,9 +256,9 @@ cardsettings() { # <file>
           then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
           else . end))))
       | .hooks = reduce ($p.hooks | to_entries[]) as $e (.hooks; .[$e.key] = (.[$e.key] // []) + $e.value)
-      | if .hooks.PreToolUse == null then . else .hooks.PreToolUse |= map(.hooks |= map(
+      | reduce ("PreToolUse", "Stop") as $e (.; if .hooks[$e] == null then . else .hooks[$e] |= map(.hooks |= map(
           if .type == "command" and .onFailure == "block" and (.command | type) == "string"
-          then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end
+          then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end)
     else error("\($h) is not {\"hooks\": {<event>: [...]}}") end' --arg h "$h" "$CARD_SETTINGS" > "$1"
 }
 # STE is the reviewer's writing rule (REVIEWT, and so FIXREVIEW's review too), so the findings and the issue bodies
