@@ -750,6 +750,32 @@ test('belt3d: a settled scene asks for no frame in 2 s; an update, a camera move
   }
 });
 
+// Issue 1929: a phone shows its address bar again on a scroll up, which resizes the window's height alone. Bug it
+// catches: the floor fitted again (its canvas resized, black until its next frame) or measured and drawn again for it,
+// in its place or filling the window. A new width still fits and draws it.
+test('belt3d: a resize of the window\'s height alone neither refits the floor nor draws it again; a new width does', async () => {
+  const w = await open3d(full(), { reducedMotion: true });
+  const btn = b3(w).querySelector('.tool.full'), resized = () => [...w.scene3d.resized];
+  const resizeTo = (width, height) => {
+    Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
+    Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
+    w.dispatchEvent(new w.Event('resize'));
+  };
+  const W0 = w.innerWidth, H0 = w.innerHeight;
+  w.scene3d.still = true;
+  frames(w);
+  assert.equal(w.frames.length, 0, 'settled: no frame asked for');
+  resizeTo(W0, H0 - 60);
+  assert.equal(w.frames.length, 0, `in its place, resize ${W0}x${H0} -> ${W0}x${H0 - 60}: no frame asked for, so nothing measured or drawn`);
+  btn.click();
+  await settle();
+  assert.deepEqual(resized(), ['window'], 'the floor is fitted to the window it fills');
+  resizeTo(W0, H0);
+  assert.deepEqual(resized(), ['window'], `filling the window, resize ${W0}x${H0 - 60} -> ${W0}x${H0}: the floor is not fitted again`);
+  resizeTo(W0 - 100, H0);
+  assert.deepEqual(resized(), ['window', 'window'], `filling the window, resize ${W0}x${H0} -> ${W0 - 100}x${H0}: a new width fits it again`);
+});
+
 test('belt3d: a kept layout from when Belt 3D was on Overview loads Overview without it, and Belt 3D on its own tab', () => {
   const store = { [STORE]: JSON.stringify({ tabs: { overview: { order: ['belt3d', 'needs', 'belt'], sizes: { belt3d: 'full' }, lengths: { belt3d: 'all' }, collapsed: ['belt3d'], hidden: [] } }, density: 'comfortable', theme: 'system' }) };
   const w = boot({ store });

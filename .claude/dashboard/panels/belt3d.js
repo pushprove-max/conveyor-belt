@@ -226,7 +226,8 @@
   // depth's height follows its width, so a window taller for its width than a desktop's (an iPad's) was left empty below
   // the floor with fewer than 4 lanes. The room is the window's height less the page above the stage, the panel below
   // the floor, and the grid's bottom padding, gap and one of its rows (app.js rounds a panel up to whole rows), so the
-  // page never scrolls for it. Measured at each draw, and at the floor's next frame after a resize of the window, so the
+  // page never scrolls for it. Measured at each draw, and at the floor's next frame after a resize of the window (one
+  // that changed more than its height), so the
   // page above settling after the first draw is followed at the next refresh, and a turn of the tablet or a resized
   // window at once. Full screen or filling the window the
   // stage fills the panel anyway, and the room is left as it was, to be measured again in the page.
@@ -555,7 +556,15 @@
   // from the header to the header strip's right end (issue 421), and back on leaving.
   // Where that API is missing or refuses, the same button makes the panel fill the browser window instead (app.css
   // .b3-fill), the page behind it held still. The button, Esc or the browser's own way out bring it back; on the way
-  // in and out, and on each resize of the window (a turn of the phone) while it fills it, the floor is fitted anew.
+  // in and out, and on each resize of the window (a turn of the phone; not one of the height alone) while it fills it,
+  // the floor is fitted anew.
+  // A watch of the window's size for one resize listener: true when this resize changed the height alone (a phone's
+  // address bar shown or hidden as the reader scrolls, issue 1929). The floor is not fitted again for it: a canvas
+  // resized mid-scroll shows black until its next frame.
+  function heightOnlyWatch() {
+    let w = window.innerWidth, h = window.innerHeight;
+    return () => { const only = window.innerWidth === w && window.innerHeight !== h; w = window.innerWidth; h = window.innerHeight; return only; };
+  }
   function fullTool(ctx, el) {
     const panel = el.closest('.panel'), bar = panel && panel.querySelector('.panel-tools');
     if (!bar) return;
@@ -610,7 +619,8 @@
       if (p && typeof p.catch === 'function') p.catch(() => fill(true));
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && view.filled === panel) fill(false); });
-    window.addEventListener('resize', () => { if (view.filled === panel && view.scene) view.scene.resize(); });
+    const heightOnly = heightOnlyWatch();
+    window.addEventListener('resize', () => { if (!heightOnly() && view.filled === panel && view.scene) view.scene.resize(); });
     if (api) document.addEventListener('fullscreenchange', refit);
     show();
   }
@@ -674,7 +684,8 @@
       new window.IntersectionObserver((es) => { view.inView = es.some((e) => e.isIntersecting); wake(); }).observe(root);
     }
     document.addEventListener('visibilitychange', wake);
-    window.addEventListener('resize', () => { view.resized = true; run(); });
+    const heightOnly = heightOnlyWatch();
+    window.addEventListener('resize', () => { if (heightOnly()) return; view.resized = true; run(); });
   }
 
   window.DASH_APP.panel({

@@ -218,6 +218,33 @@ test('belt3d scene: resize() fits the floor to the host\'s new size, going full 
   assert.equal(u(), before, 'the floor as it was');
 });
 
+// Issue 1929: the page's room for the floor follows the window's height, which a phone's address bar changes as the
+// reader scrolls. Bugs it catches: the host's ResizeObserver resized the canvas (its buffer cleared, black until the
+// next frame) for a new height that came with the window's; and (review E1) a fix that kept the canvas for every new
+// height alone left a stage drawn taller for a lane more, with the window as it was, part blank. A new width fits it.
+test('belt3d scene: the host\'s ResizeObserver keeps the canvas for a window-height change alone and fits it for a lane change or a new width', () => {
+  const seen = [], winH = window.innerHeight;
+  window.ResizeObserver = class { constructor(fn) { this.fn = fn; seen.push(this); } observe() {} };
+  let s;
+  try { s = open(1200, 700); } finally { delete window.ResizeObserver; }
+  const observed = () => seen.forEach((o) => o.fn([]));
+  try {
+    s.frame(state([row('sample:c1-1', false)], []), 0.016);
+    assert.deepEqual(globalThis.sized, [1200, 700], 'drawn at the host\'s size');
+    globalThis.sized = null;
+    window.innerHeight = winH - 60;
+    s.host.size = { clientWidth: 1200, clientHeight: 640 };
+    observed();
+    assert.equal(globalThis.sized, null, 'window height -60, host 1200x700 -> 1200x640: the canvas is not resized');
+    s.host.size = { clientWidth: 1200, clientHeight: 760 };
+    observed();
+    assert.deepEqual(globalThis.sized, [1200, 760], 'window as it was, host 1200x640 -> 1200x760 (a lane more): the canvas is fitted');
+    s.host.size = { clientWidth: 1100, clientHeight: 760 };
+    observed();
+    assert.deepEqual(globalThis.sized, [1100, 760], 'host 1200x760 -> 1100x760: the canvas is fitted to the new size');
+  } finally { window.innerHeight = winH; }
+});
+
 // Bug it catches (issue 381): on an iPad, lanes' card labels and statuses blank while the column and bay heads stayed.
 // A lanes' rebuild takes every lane's words off the page and only the label step puts them back; that step ran after
 // the WebGL draw, so a draw that threw (three.js on a context Safari lost while the page was in the background) left

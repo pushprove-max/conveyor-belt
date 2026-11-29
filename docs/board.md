@@ -197,7 +197,7 @@ The status mark in the head tells you how new the data is:
 When the mark says **Stale**, **No data** or **Feed stopped**, a line under the head tells you what to do. When it
 says **Live** or **Polling**, there is no line.
 
-The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too.
+The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too. While you scroll (a touch, a swipe or the mouse wheel), a refresh does not move the page: the page stays where you scroll it. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor.
 
 **Restart the Board's feed** is in each place that tells you to press it:
 

@@ -664,6 +664,17 @@
       if (r && (r.ok || r.status === 409)) try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
     }).catch(() => {});
   }
+  // A resize that changed the window's height alone (a phone's address bar shown or hidden as the reader scrolls,
+  // issue 1929) changes nothing the page lays out by: it is left alone, so it does not move the page mid-scroll.
+  function watchResize() {
+    let seenW = window.innerWidth, seenH = window.innerHeight;
+    window.addEventListener('resize', () => {
+      const heightOnly = window.innerWidth === seenW && window.innerHeight !== seenH;
+      seenW = window.innerWidth; seenH = window.innerHeight;
+      if (heightOnly) return;
+      app.refit(true); showTab(); arrangeSoon();
+    });
+  }
   function start() {
     if (!byId('grid')) { startHead(); return; }
     watchMotion();
@@ -700,7 +711,7 @@
       if (tab === was && last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); }
       drawHead();
     });
-    window.addEventListener('resize', () => { app.refit(true); showTab(); arrangeSoon(); });
+    watchResize();
     // A restart costs the collector's time: it asks for a second click.
     twice(byId('restart'), 'spend', 'Click again to restart the Board\'s feed', restart);
     tick();
