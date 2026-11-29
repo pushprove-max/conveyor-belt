@@ -563,7 +563,8 @@ issue in these conditions: it cannot read the records that tell if a card stoppe
 already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
 confirm that it closed the slices filed before it. GitHub can save a slice although its create fails, for example
 when it times out. Conveyor then looks for that slice in the open issues and withdraws it with the others. If Conveyor
-cannot read the open issues, it blocks the card.
+cannot read the open issues, or the slice is not in them yet, it blocks the card, because GitHub can still save it.
+When the privacy check stops a slice before Conveyor sends it, Conveyor does not block the card for that slice.
 
 The Health panel shows the cards that Conveyor checked while the rule was Shadow or On: how many it kept and how many
 would split, and the first-review GO rate and the fix rounds of each group. A first review whose findings the judge

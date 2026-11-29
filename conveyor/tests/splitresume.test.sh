@@ -161,17 +161,18 @@ t_splitresumeedited() {
   [ "$(splitline)" = '[[100102,100103],null,"c6"]' ] || fail "c7-7's split line does not end c6's plan with the new slices: $(cat "$ST/cards.jsonl")"
 }
 
-# Card c6 files slice 1 of #7, GitHub refuses slice 2, so c6 withdraws #100101 (closed as not planned) and is killed as
-# it writes its split line. Bug caught: c7-7 took the closed #100101 for slice 1 and filed slice 2 alone, so the
-# umbrella could close once slice 2 landed, with slice 1's work never built. c7-7 files both slices anew.
+# Card c6 files slice 1 of #7; GitHub saves slice 2 as #100102 but its answer is lost, so c6 withdraws #100101 and
+# #100102 (closed as not planned; a failed create no open issue shows blocks the card instead) and is killed as it
+# writes its split line. Bug caught: c7-7 took the closed #100101 for slice 1 and filed slice 2 alone, so the umbrella
+# could close once slice 2 landed, with slice 1's work never built. c7-7 files both slices anew.
 t_splitresumewithdrawn() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
-  # stub: GitHub refuses the second slice once, as c6 files it.
-  printf '%s\n' '[ -e "$STUB/refused" ] || [ "$(cat "$STUB/filed" 2>/dev/null | wc -l | tr -d " ")" != 1 ] || { touch "$STUB/refused"; exit 1; }' > "$STUB/create-cmd"
+  # stub: GitHub saves the second slice once, as c6 files it, and gh fails with no URL.
+  printf '%s\n' '[ -e "$STUB/refused" ] || [ "$(cat "$STUB/filed" 2>/dev/null | wc -l | tr -d " ")" != 1 ] || { touch "$STUB/refused"; "$0" issue create "$@" > /dev/null; exit 1; }' > "$STUB/create-cmd"
   stopline
-  [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] || fail "card c6 did not withdraw #100101 when slice 2 was refused: $(cat "$T/$CASE/run.out")"
+  [ "$(sort "$STUB/closed" 2>/dev/null | tr '\n' ' ')" = '100101 100102 ' ] || fail "card c6 did not withdraw #100101 and the saved #100102 when slice 2's answer was lost: $(cat "$T/$CASE/run.out")"
   fx_in 'splitcheck c7-7 7'
-  [ "$RC" = 1 ] && [ "$(splitline)" = '[[100102,100103],null,"c6"]' ] \
+  [ "$RC" = 1 ] && [ "$(splitline)" = '[[100103,100104],null,"c6"]' ] \
     || fail "splitcheck c7-7 7 did not file both slices anew in place of the withdrawn #100101 (exit $RC): $(jq -sc 'map(.number)' "$STUB/filed") $(cat "$ST/cards.jsonl")"
 }
 
@@ -323,18 +324,20 @@ t_splitresumeoffrefused() {
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
 }
 
-# Card c6 splits #7; GitHub refuses slice 2, then the close of #100101 that withdraws slice 1. Bug caught (review of
-# #1684): c6 recorded a split not filed and built #7 whole beside the open #100101. c6 is blocked (1) with no split
-# line, so the next card reads its plan again.
+# Card c6 splits #7; GitHub saves slice 2 as #100102 but its answer is lost, so the lookup finds it and #100102 closes,
+# then GitHub refuses the close of #100101 that withdraws slice 1: only that failed close can block the card. Bug
+# caught (review of #1684): c6 recorded a split not filed and built #7 whole beside the open #100101. c6 is blocked (1)
+# with no split line, so the next card reads its plan again.
 t_splitresumestuck() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
-  # stub: GitHub refuses the second slice, as c6 files it.
-  printf '%s\n' '[ "$(cat "$STUB/filed" 2>/dev/null | wc -l | tr -d " ")" != 1 ] || exit 1' > "$STUB/create-cmd"
+  # stub: GitHub saves the second slice once, as c6 files it, and gh fails with no URL.
+  printf '%s\n' '[ -e "$STUB/refused" ] || [ "$(cat "$STUB/filed" 2>/dev/null | wc -l | tr -d " ")" != 1 ] || { touch "$STUB/refused"; "$0" issue create "$@" > /dev/null; exit 1; }' > "$STUB/create-cmd"
   fx_in 'eval "real_$(declare -f gh_write)"; gh_write() { [ "$1 $2 $3" != "issue close 100101" ] || return 1; real_gh_write "$@"; }; splitcheck c6 7'
   [ "$RC" = 1 ] && [ "$(st 'select(.card == "c6") | .step' | tail -n 1)" = blocked ] && [ -z "$(st 'select(.step == "split") | .card')" ] \
     || fail "splitcheck c6 7, with slice 2 and the close of #100101 refused, did not block with no split line (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   st 'select(.step == "blocked") | .reason' | grep -q 'could not be filed whole: slice 2 was not filed.*(#100101): they may still be open; built whole beside them' \
     || fail "c6's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 100102 ] || fail "c6 did not find and withdraw the saved #100102, so its block may not come from the refused close of #100101: closed $(cat "$STUB/closed" 2>/dev/null)"
 }
 
 # Card c6 is killed after its first slice; the owner takes the follow-up label off #100101 and writes a heading above

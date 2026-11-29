@@ -40,7 +40,8 @@
 # its Done-when items, and the card ends with a closed line whose followups are the slices (so a run limited by --only
 # to the issue takes its slices too, ups() in DEPS); the issue stays open. umbrellas() closes it once each of its sub-issues
 # is closed or landed, push on or off (or, when they could not be attached, once each slice has a card that landed or closed it as done). A slice that cannot be filed withdraws the
-# ones filed before it, and the issue is built whole. So is an issue with a slice open that an earlier card of it filed
+# ones filed before it, and the issue is built whole, unless it was sent to GitHub and no open issue shows it (GitHub
+# may still save it), so the card is blocked (splitfile()). So is an issue with a slice open that an earlier card of it filed
 # for its grown change (growopen()), or whose open follow-ups cannot be read: nothing is filed, as a slice of this
 # split could build that slice's work a second time.
 SPLIT_TIMEOUT=300 SPLIT_FILE=6000 SPLIT_FILES=10
@@ -253,13 +254,20 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   record "$1" "$2" closed ok "$(jq -c '{followups: .filed, reason: "split into \((.cards // (.filed | map("#\(.)"))) | join(", ")) under the rule Split large issues: this issue is their umbrella, held, and Conveyor closes it when each of them lands or is already done on main"}' <<<"$split")"
   return 1
 }
+# splitfile()'s GHGATE for gh_write() (lib/issues.sh): it runs after the privacy check, just before gh, so the line it
+# prints shows that a slice's create was sent and GitHub may have saved it, though gh failed.
+SPLITSENT='conveyor: the slice was sent to GitHub'
+splitsent() { echo "$SPLITSENT"; }
 # The slices of a split, filed as follow-ups of <issue>: its priority, area and type labels and milestone, the follow-up
 # label, a body opening "Follow-up of #<issue>", its Done-when items, the items of the parent it covers, and a `Depends
 # on: #N` line for each slice it depends on. A slice of a grown change (growcheck()) names the files it builds again in
 # place of the items it covers, and depends on <issue> too, as it builds on its change. They start held when the control
 # record holds the parent (splitplace()), else queued. Prints {filed: their numbers, held: whether held}; when one
 # cannot be filed or they cannot be placed, prints why and fails, the ones filed before it withdrawn, and one GitHub
-# saved though its create failed (splitlost()): the exit is 2, the reason naming each that may still be open. <made>
+# saved though its create failed (splitlost()): the exit is 2, the reason naming each that may still be open. A failed
+# create sent to gh (splitsent()) that no open issue shows is not known to be unsaved (GitHub may still be saving it),
+# so its exit is 2 as well; one found and withdrawn, or one never sent (refused by the privacy check, say), gives 1.
+# Bug: a lookup run before the slice showed let the parent be built whole. <made>
 # (splitmade()) gives the slices <card> filed before it stopped: they are kept, only the others filed. A kept open one
 # waits on each slice now in a place it depends on that its `Depends on:` does not name (`control depends`: filed for a
 # withdrawn one, by this card or one that stopped first); else it prints why, nothing withdrawn, and the exit is 2. Bug:
@@ -286,7 +294,7 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
     fi
     # A parent with no area label: each slice has the area of the first file it builds again, else of the file its body
     # names, else the map's other (filearea(), lib/areas.sh).
-    sa='' t=$(jq -r --argjson i "$i" '.[$i].files[0]? // empty' <<<"$3")
+    out='' sa='' t=$(jq -r --argjson i "$i" '.[$i].files[0]? // empty' <<<"$3")
     body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson nums "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" --arg from "$(fromtext "$n")" \
       '. as $iss | ('"$SPLITSIZE"' | .doneWhen) as $dw | $iss | .number as $n | $sl[$i] as $s | (if $from == "" then "" else $from + "\n\n" end) as $from
       | if $s.files == null then
@@ -300,9 +308,12 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
         end
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \
       && { [ -n "$pa" ] || sa=$(filearea "" "${t:-$body}") || sa=''; } \
-      && out=$(gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body "$body" 2>&1) \
+      && out=$(GHGATE=splitsent gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body "$body" 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
-      || { lost=$(splitlost "$1" "$n" "$((i + 1))") && w='' || lost='' w="; whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2
+      || { if [[ $out != *"$SPLITSENT"* ]]; then lost='' w=''
+           elif ! lost=$(splitlost "$1" "$n" "$((i + 1))"); then lost='' w="; whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2
+           elif [ -z "$lost" ]; then w="; no open issue shows slice $((i + 1)) yet, but GitHub may still save it: it may be open" r=2; else w=''; fi
+           out=${out//"$SPLITSENT"$'\n'/}
            # shellcheck disable=SC2086 # one issue number a word
            t=$(splitwithdraw "$n" "${nums[@]}" $lost) || w+="; Conveyor could not confirm that GitHub closed the slices filed before it ($t): they may still be open" r=2; echo "slice $((i + 1)) was not filed: ${out:0:300}$w"; return "$r"; }
     nums+=("$num")
@@ -503,7 +514,8 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
 # their files are put back to what HEAD has (a file the change added is removed), and one fix session (GROWFIX) makes
 # what is left work alone; the card then goes on to its review. Slices that cannot be filed, earlier slices that cannot
 # be read or closed, or a hold or `Depends on:` that cannot be put on the new slices (they are withdrawn), leave the
-# change whole, and the line says why. When GitHub does not confirm the close of a slice it filed, the card is blocked
+# change whole, and the line says why. When GitHub does not confirm the close of a slice it filed, or a slice sent to
+# GitHub whose create failed is not in the open issues (GitHub may still save it, splitfile()), the card is blocked
 # (growstop()).
 GROW_DIFF=60000
 GROWASK='A coding session built the change below for the issue below. The change has grown to <files> files (documentation
