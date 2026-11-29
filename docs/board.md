@@ -1762,8 +1762,17 @@ the bar says to check the entries of one project only.
 also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
 `followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than 10 entries files cards of
-at most 10 entries. The entries of one file go in one card when they fit. Each card gets the title with "(1 of 2)" and the
-next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
+at most 10 entries. Each card holds entries that touch the same code:
+
+- Entries close together in one file go in one card. A run of entries, each within 40 lines of the one before, is cut
+  only when it has more than 10 entries, in line order.
+- The entries of a source file go in one card with the entries of the test files that the pack's `test.map` gives it,
+  the source file's entries first.
+- A card then takes the entries in the same folder first, then the entries that leave the list soonest.
+- An entry with no file and line, or in a file that the test map does not name, goes with the other entries of its file.
+
+**File N batch cards and queue** counts the cards by these rules, for the entries you keep. Each card gets the title with
+"(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 

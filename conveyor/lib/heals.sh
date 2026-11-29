@@ -5,6 +5,7 @@
 # guarded one goes to the self-heals list, and a docs drift one to the docs list (healsadd(), lib/followups.sh).
 # Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope (the
 # self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
+. "${BASH_SOURCE[0]%/*}/healspos.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups())
 
 # The locks a card is filed under from a list (healsbatch(), healsharm()), in the subshell that holds the list's lock
 # file open as fd 9. A card with no GitHub issue is added to the Tests page's record (tcput()): that lock is taken before
@@ -30,7 +31,7 @@ healslocks() {
 # `conveyor.sh heals batch <area | ->` (the Board's Self-heals panel, "File a batch card"): one audit card for the
 # entries of the self-heals list in <area> (an area label; - for the entries with none) that no batch card holds yet
 # and whose card has ended (below), with them as its scope; more than HEALSBATCHMAX of them go to several cards of at
-# most HEALSBATCHMAX each, grouped by file (healsgroups()), each filed as below with its own entries, its title
+# most HEALSBATCHMAX each, grouped by file, line and test file (healsgroups()), each filed as below with its own entries, its title
 # "<kind>: <area> (<i> of <n>, <k> findings)" (or --title's text and " (<i> of <n>)"), a line each, then a line of
 # them all. With docs (`conveyor.sh heals docs <area | ->`, the
 # Board's "File a docs sweep card", and the loop: healssweep()), one docs sweep card for the entries of the docs
@@ -121,20 +122,55 @@ healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <t
   return $rc
 }
 HEALSBATCHMAX=10 # entries: the most one batch card of the self-heals list holds
-# The cards of a batch (healsbatch()), a JSON list of lists of the entries <entries json>: grouped by the file each
-# finding names (fileof, lib/areas.sh), the groups and the entries in each ordered soonest to leave the list first
-# (healsexpiry(): oldest seen, else time; one with neither last), packed in that order into cards of at most
-# HEALSBATCHMAX entries. A group that does not fit in the card being filled starts the next card, and a group of more
-# than HEALSBATCHMAX is cut into cards of HEALSBATCHMAX, its last part the card being filled. Fails when the map cannot be read.
+# The cards of a batch (healsbatch()), a JSON list of lists of the entries <entries json>, of at most HEALSBATCHMAX
+# entries each. "Soonest to leave" is healsexpiry()'s order: oldest seen, else time; an entry with neither last.
+# - Clusters: the entries of a file the test map names (healsmap(), lib/healspos.sh: a source, a test file or a shared
+#   source of the pack's test.map, such as .conveyor/engine-areas.json) sorted by the line of the file's first
+#   file:line in the finding; a run of entries each within 40 lines of the one before is one cluster. The file's
+#   entries with no file:line are one more cluster. An entry with no file (fileof, lib/areas.sh), or in a file the map
+#   does not name, is grouped by its file alone, soonest to leave first, as before the map was read. A cluster of more
+#   than HEALSBATCHMAX is cut in its order (line, else soonest to leave) into parts of HEALSBATCHMAX.
+# - Groups: each cluster of a source file the map maps to test files, soonest to leave first, takes the clusters of
+#   those test files that no group took yet, after it; before any other cluster is a group of its own, so a test
+#   file's cluster that leaves first still goes with its source. A group of more than HEALSBATCHMAX is cut between its
+#   clusters: each cluster in turn goes to the first part it fits in, so a test file's cluster that fits beside its
+#   source's goes there even when one before it did not.
+# - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
+#   leading path segments with the files of its first group, the soonest to leave of those that share as many.
+# The Board counts the cards of a batch by this same rule (.claude/dashboard/parts/heals-cards.js), from the line and
+# tests healssnap() (lib/snapshot.sh) gives each entry: a change here changes it there too.
+# A test map that is off, not made or cannot be read pairs no file and clusters no line. Fails when the area map
+# cannot be read.
 healsgroups() { # <entries json>
   local m
   m=$(areamap) || return 1
-  jq -c --argjson m "$m" --arg c "${CARDS:-}" --argjson max "$HEALSBATCHMAX" "$AREAJQ"'
+  # The map goes to jq as a file, not an argument: a project's map can be over the 128 KiB Linux takes in one.
+  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$HEALSBATCHMAX" "$AREAJQ$HEALSPOSJQ"'
     def leave: try ((.seen // .time) | fromdateiso8601) catch 1e18;
-    map(. + {"(file)": ((.finding // "") | tostring | fileof($m; $c))}) | group_by(."(file)") | map(sort_by(leave) | map(del(."(file)")))
-    | sort_by(.[0] | leave)
-    | reduce .[] as $g ([]; if ($g | length) > $max then . + [range(0; $g | length; $max) as $i | $g[$i:$i + $max]]
-        elif length > 0 and (.[-1] | length) + ($g | length) <= $max then .[-1] += $g else . + [$g] end)' <<<"$1"
+    def segs($a; $b): if $a == null or $b == null then 0 else ($a | split("/")) as $x | ($b | split("/")) as $y
+      | ([$x, $y] | map(length) | min) as $n | first((range(0; $n) | select($x[.] != $y[.])), $n) end;
+    def near($f; $g): [$f[] as $a | $g[] as $b | segs($a; $b)] | max // 0;
+    def pack: if . == [] then [] else .[0].fs as $fs | {es: .[0].es, left: .[1:]}
+      | until(. as $s | all($s.left[]; (.es | length) + ($s.es | length) > $max); . as $s
+          | ([$s.left | to_entries[] | select((.value.es | length) + ($s.es | length) <= $max) | {k: .key, n: -near($fs; .value.fs)}] | sort_by(.n) | .[0].k) as $p
+          | .es += $s.left[$p].es | .left = $s.left[:$p] + $s.left[$p + 1:])
+      | [.es] + (.left | pack) end;
+    $tm[0] as $tm | ($tm | healsnamed) as $named
+    | map(healspos($m; $c; $tm; $named) as $p | . + {"(file)": $p.file, "(line)": $p.line, "(tests)": $p.tests})
+    | group_by(."(file)")
+    | map((map(select(."(line)" != null)) | sort_by(."(line)", leave)
+            | reduce .[] as $e ([]; if length > 0 and $e."(line)" - .[-1][-1]."(line)" <= 40 then .[-1] += [$e] else . + [[$e]] end))
+          + (map(select(."(line)" == null)) | sort_by(leave) | if . == [] then [] else [.] end)
+        | .[] | . as $k | range(0; length; $max) as $i | {f: $k[0]."(file)", ts: $k[0]."(tests)", es: $k[$i:$i + $max]})
+    | sort_by([.es[] | leave] | min)
+    | . as $u | reduce ([range(0; length)] | sort_by($u[.].ts == []))[] as $i ({t: {}, gs: []}; if .t["\($i)"] then . else .t as $t
+        | $u[$i].ts as $ts
+        | [range(0; $u | length) | select(. != $i and ($t["\(.)"] | not) and ($u[.].f | IN($ts[])))] as $js
+        | .t += ([$i, $js[]] | map({key: "\(.)", value: true}) | from_entries) | .gs += [[$u[$i]] + [$js[] | $u[.]]] end)
+    | [.gs[] | reduce .[] as $k ([]; (first(range(0; length) as $p | select((.[$p] | map(.es | length) | add) + ($k.es | length) <= $max) | $p) // null) as $p
+          | if $p == null then . + [[$k]] else .[$p] += [$k] end)
+        | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
+    | sort_by([.es[] | leave] | min) | pack' <<<"$1"
 }
 # One card of a batch (healsbatch(), in its subshell, which holds the list's lock): the entries es (k of them), card i
 # of n, filed and its entries marked with it; then its line, with <said> after it. Exits the subshell on a failure.

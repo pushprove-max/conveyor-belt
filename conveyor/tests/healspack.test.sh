@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: how `conveyor.sh heals batch` packs the entries of the self-heals list into cards of at most
+# HEALSBATCHMAX (healsgroups(), lib/heals.sh): entries close together in one file, and an entry of a source file with
+# those of the test files the pack's test map gives it, share a card.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# A case's main whose pack's test map (test.map, as .conveyor/engine-areas.json's lines) maps lib/a.sh to
+# tests/a.test.sh and tests/b.test.sh, and has lib/shared.sh in an area of tests all (a shared source, which the map
+# gives no test of its own), then the entries <jq> writes, each of area:engine from the ended card c5, on the
+# self-heals list. The map has 3000 more areas, so the sources it gives are over the 128 KiB Linux takes in one
+# argument: given to jq as an argument, the batch lost every pair and line cluster on a project's real map.
+packlist() { # <jq that writes {id, time, finding} objects>
+  setup '[]'
+  { printf '%s\n' '{"area": "a", "file": "lib/a.sh"}' '{"area": "a", "test": "tests/a.test.sh"}' '{"area": "a", "test": "tests/b.test.sh"}' \
+      '{"area": "s", "file": "lib/shared.sh"}' '{"area": "s", "tests": "all"}'
+    jq -cn 'range(3000) | ({area: "b\(.)", file: "lib/filler/b\(.)/source.sh"}, {area: "b\(.)", test: "tests/filler/b\(.).test.sh"})'; } > "$R/areas.json"
+  [ "$(wc -c < "$R/areas.json")" -gt 131072 ] || fail "the case's test map is not over 128 KiB: $(wc -c < "$R/areas.json") bytes"
+  tune '.test.map = "areas.json"'
+  jq -cn "$1"' | . + {card: "c5", issue: 5, repo: "r", area: "area:engine", why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
+}
+batchof() { jq -rs --arg i "$1" 'map(objects | select(.id == $i) | .batched) | .[0] // "none"' "$ST/selfheals.jsonl"; } # <id>: the card it went into
+
+# Bug (issue 1922): a batch cut a file's entries by the order they leave the list alone, so two findings 20 lines apart
+# in one function went to two cards. Here <file> holds findings at lines 10, 30 and 60 and 9 others far from them
+# (lines 200 to 1000); line 30 leaves the list last, so a cut by that order put it on the second card and line 10 on
+# the first. Lines 10, 30 and 60 are one run (each within 40 lines of the one before), so they share the first card.
+linecase() { # <file>
+  local out
+  packlist '({id: "h-l10", time: "2026-11-01T00:00:00Z", finding: "[P2] '"$1"':10 a late poll"},
+    {id: "h-l30", time: "2026-11-28T00:00:00Z", finding: "[P2] '"$1"':30 a late poll"},
+    {id: "h-l60", time: "2026-11-02T00:00:00Z", finding: "[P2] '"$1"':60 a late poll"},
+    (range(1; 10) | {id: "h-f\(.)", time: "2026-11-0\(. + 2 | if . > 9 then 9 else . end)T0\(.):00:00Z", finding: "[P2] '"$1"':\(. * 100 + 100) a slow redraw"}))'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of 12 entries of $1 failed: $out"
+  [ "$(batchof h-l10)" != none ] && [ "$(batchof h-l10)" = "$(batchof h-l30)" ] && [ "$(batchof h-l30)" = "$(batchof h-l60)" ] \
+    || fail "heals batch of $1:10, :30 and :60 with 9 entries at lines 200 to 1000 did not put lines 10, 30 and 60 on one card: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+}
+t_healspackline() { linecase lib/a.sh; }
+# Bug (review of issue 1922): the map's sources alone were read as the files it names, so a shared source (an area of
+# tests all, which mapread() lists in shared, not in sources) had its lines cut by leave order as before.
+t_healspackshared() { linecase lib/shared.sh; }
+
+# Bug (issue 1922): a finding in a source file and one in its mapped test file went to their own groups, so when 9
+# entries of other files leave the list between them, the source file's entry went to the second card and its test
+# file's to the first. They are one group, the source file's entry first, and share the first card. The test file's
+# entry leaves first, so a pairing that let it be a group of its own before its source took it fails here too.
+t_healspackpair() {
+  local out
+  packlist '{id: "h-tst", time: "2026-11-01T00:00:00Z", finding: "[P2] tests/a.test.sh:7 the poll case waits too long"},
+    {id: "h-src", time: "2026-11-28T00:00:00Z", finding: "[P2] lib/a.sh:5 a late poll"},
+    (range(1; 10) | {id: "h-o\(.)", time: "2026-11-0\(.)T12:00:00Z", finding: "[P2] other/o\(.).sh:1 a slow redraw"})'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of lib/a.sh:5, tests/a.test.sh:7 and 9 entries of other/ failed: $out"
+  [ "$(batchof h-src)" != none ] && [ "$(batchof h-src)" = "$(batchof h-tst)" ] \
+    || fail "heals batch with the test map lib/a.sh -> tests/a.test.sh did not put h-src (lib/a.sh:5) and h-tst (tests/a.test.sh:7) on one card: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+  jq -rs 'map(select(.title | contains("(1 of 2,"))) | .[0].body' "$STUB/filed" | grep -oE 'list entry h-(src|tst)' | tr '\n' ' ' | grep -qxF 'list entry h-src list entry h-tst ' \
+    || fail "heals batch: the first card's body does not list the source file's entry h-src before its test file's h-tst: $(jq -rs 'map(.body)' "$STUB/filed" | head -c 2000)"
+}
+
+# Bug (review of issue 1922): a group of more than HEALSBATCHMAX was cut between its clusters in order, so with 9 close
+# entries of lib/a.sh, 2 of tests/a.test.sh (leaving first) and 1 of tests/b.test.sh, the 2 did not fit beside the 9
+# and the 1 went with the 2: cards of 9 and 3. Each cluster goes to the first part it fits in: the 1 joins the 9.
+t_healspackfit() {
+  local out
+  packlist '(range(1; 10) | {id: "h-s\(.)", time: "2026-11-1\(.)T00:00:00Z", finding: "[P2] lib/a.sh:\(.) a late poll"}),
+    {id: "h-a1", time: "2026-11-01T00:00:00Z", finding: "[P2] tests/a.test.sh:1 a slow case"},
+    {id: "h-a2", time: "2026-11-02T00:00:00Z", finding: "[P2] tests/a.test.sh:2 a slow case"},
+    {id: "h-b1", time: "2026-11-03T00:00:00Z", finding: "[P2] tests/b.test.sh:1 a slow case"}'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of lib/a.sh:1 to :9, tests/a.test.sh:1, :2 and tests/b.test.sh:1 failed: $out"
+  [ "$(batchof h-s1)" != none ] && [ "$(batchof h-s1)" = "$(batchof h-b1)" ] && [ "$(batchof h-a1)" != "$(batchof h-s1)" ] \
+    || fail "heals batch of lib/a.sh:1 to :9 (mapped to tests/a.test.sh and tests/b.test.sh), tests/a.test.sh:1, :2 and tests/b.test.sh:1 did not put tests/b.test.sh's entry on lib/a.sh's card of 10: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+}
+
+# Bug (review of issue 1922): no case showed that a card fills with the group of the nearest folder, not the next to
+# leave. x/p/one.sh 6, then y/q.sh 3, then x/p/two.sh 3, none in the map: the card of x/p/one.sh takes x/p/two.sh,
+# which shares x/p; a fill by leave order alone took y/q.sh.
+t_healspackfolder() {
+  local out
+  packlist '(range(1; 7) | {id: "h-o\(.)", time: "2026-11-0\(.)T00:00:00Z", finding: "[P2] x/p/one.sh:\(.) a late poll"}),
+    (range(1; 4) | {id: "h-q\(.)", time: "2026-11-1\(.)T00:00:00Z", finding: "[P2] y/q.sh:\(.) a late poll"}),
+    (range(1; 4) | {id: "h-t\(.)", time: "2026-11-2\(.)T00:00:00Z", finding: "[P2] x/p/two.sh:\(.) a late poll"})'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of x/p/one.sh 6, y/q.sh 3 and x/p/two.sh 3 failed: $out"
+  [ "$(batchof h-o1)" != none ] && [ "$(batchof h-o1)" = "$(batchof h-t1)" ] && [ "$(batchof h-q1)" != "$(batchof h-o1)" ] \
+    || fail "heals batch of x/p/one.sh 6, y/q.sh 3 and x/p/two.sh 3 in that leave order did not fill x/p/one.sh's card with x/p/two.sh: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+}
+
+# Bug (review of issue 1922): the Board counted a batch's cards with no line or test file of an entry, so its button
+# named 3 cards where the batch filed 2. The snapshot gives each entry the line and the test files healsgroups() packs
+# it by: a line only in a file the map names (a source, a test file, a shared source), the tests of a source only.
+t_healspacksnap() {
+  packlist '{id: "h-1", time: "2026-11-01T00:00:00Z", finding: "[P2] lib/a.sh:5 a late poll. Proof: tests/a.test.sh:9"},
+    {id: "h-2", time: "2026-11-02T00:00:00Z", finding: "[P2] tests/a.test.sh:7 a slow case"},
+    {id: "h-3", time: "2026-11-03T00:00:00Z", finding: "[P2] lib/shared.sh:12 a late poll"},
+    {id: "h-4", time: "2026-11-04T00:00:00Z", finding: "[P2] other/o.sh:3 a slow redraw"},
+    {id: "h-5", time: "2026-11-05T00:00:00Z", finding: "[P3] `lib/a.sh` names an old default"},
+    {id: "h-6", time: "2026-11-06T00:00:00Z", finding: "a wrong word"}'
+  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  [ "$RC" = 0 ] && [ "$(jq -c '.entries | map([.id, .file, .line, .tests])' "$T/$CASE/run.out")" \
+    = '[["h-6",null,null,[]],["h-5","lib/a.sh",null,["tests/a.test.sh","tests/b.test.sh"]],["h-4","other/o.sh",null,[]],["h-3","lib/shared.sh",12,[]],["h-2","tests/a.test.sh",7,[]],["h-1","lib/a.sh",5,["tests/a.test.sh","tests/b.test.sh"]]]' ] \
+    || fail "healssnap of lib/a.sh:5, tests/a.test.sh:7, lib/shared.sh:12, other/o.sh:3, \`lib/a.sh\` and no file gave (exit $RC): $(head -c 2000 "$T/$CASE/run.out")"
+}
