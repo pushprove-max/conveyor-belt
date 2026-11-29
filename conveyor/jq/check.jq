@@ -13,7 +13,7 @@ def fails: type == "object" and (keys - ["stopped", "notRun", "ownLimit"]) == ["
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "answers",
-  "wait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "handed", "tip"];
+  "wait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "handed", "tip"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -115,6 +115,8 @@ def ok: . as $r | (keys - known) == need
         and (.answers // [] | type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.answer | type == "string") and (.first | type == "object")))
         and ([.wait, .run, .slotsFree] | all(. == null or type == "number"))
         and (.selected // {files: null, filesOf: null, cases: null, casesOf: null} | type == "object" and keys - ["kept"] == ["cases", "casesOf", "files", "filesOf"] and all(. == null or type == "number"))
+        # The cases the run counted as it ran them (testrec()): a whole number above 0, or no field.
+        and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
         and (.ended // "passed" | IN("passed", "failed", "killed", "timed out", "nothing selected"))
         # How a test step's first run picked its files (testlist(), testrun.sh): the whole suite and why, or the
         # changed tests, how many and by what (the test map or names), with the map's age when known.

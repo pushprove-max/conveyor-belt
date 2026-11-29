@@ -186,7 +186,10 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 # not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
 # its log lines `TESTRUN files=<n> of=<m>` and `TESTRUN cases=<n> of=<m>`, and the cases that passed in the last run
 # and were kept as passed, not run (`TESTRUN kept=<n>`), summed over its logs; files is testcounts()'s
-# when no log names it; a count nothing gives is null) and ended: "passed", "failed" (a case failed), "killed" (by a
+# when no log names it; a count nothing gives is null); caseTotal, the cases the run counted as it ran them: the sum of
+# its output's `TESTRUN cases=<n>` lines (the reporters under tools/reporters print them to the output, never to a log,
+# Jest's and node:test's only as a file ends), left out when they sum to 0 or there are none, so the Tests bar shows
+# the run's total once its live record is gone (jq/track.jq), never a log's count of the cases it selected; and ended: "passed", "failed" (a case failed), "killed" (by a
 # signal: an exit over 128), "timed out" (124) or "nothing selected" (a run that passed and selected no file); and
 # why, why each file ran, {file: [reasons]}, from its log lines `TESTRUN why<TAB><file><TAB><reason>`, when it gives
 # any (a first run and a run again alike); wholeSuite (true), when a log says the runner ran every case file of the
@@ -198,9 +201,10 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 # test reached ({uncovered: [{file, lines}], count, checked} or {unknown: why}: testlist.sh uncovered()), when the pack sets
 # test.coverage.
 testrec() { # <worktree> <exit> <seconds>
-  local k l logs=()
+  local k l logs=() oc
   k=$(testcounts "$1.test"); mapfile -t logs < <(testlogs "$1")
-  for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" \
+  oc=$(sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null | awk '/^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); n += $1 } END { print (n > 0 ? n + 0 : "null") }') || oc=null
+  for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" \
     --arg w "${TEST_WAIT:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" '
     [inputs] as $in
     | [$in[] | capture("^TESTRUN why\t(?<f>[^\t]+)\t(?<w>.+)$")] as $why
@@ -213,6 +217,7 @@ testrec() { # <worktree> <exit> <seconds>
        wait: ($w | tonumber? // null), run: ($r | tonumber? // null), slotsFree: ($f | tonumber? // null), selected: $sel,
        ended: (if $rc == 0 then (if $sel.files == 0 then "nothing selected" else "passed" end) elif $rc == 124 then "timed out"
          elif $rc > 128 then "killed" else "failed" end)}
+    + if $oc == null then {} else {caseTotal: $oc} end
     + if $why == [] then {} else {why: ($why | group_by(.f) | map({key: .[0].f, value: (map(.w) | unique)}) | from_entries)} end
     + if any($in[]; . == "TESTRUN whole-suite") then {wholeSuite: true} else {} end
     + ([$in[] | capture("^== (?<f>.*\\S.*)$") | .f] | unique | if . == [] then {} else {ran: .} end)

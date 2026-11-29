@@ -115,6 +115,52 @@ t_testrecwhy() {
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
 }
 
+# The case total of a finished run (testrec() caseTotal). Jest and node:test print `TESTRUN cases=` to the output only
+# as a file ends, so a one-file run could end before its live record showed the total, and the Board never showed it
+# (E1); and a run's log count of the cases it selected (`TESTRUN cases=8 of=8`, a count of its source's test lines) is
+# not the cases it ran, so the Tests bar must never show it as the total (E3). The log of each run below selects
+# a.test.js and says it ran; the output varies, one fixture a case.
+# cased <the output's lines> [<the log's case count>]: [selected.cases, caseTotal ("none" when left out), the cases of
+# the Tests bar's record in the track (jq/track.jq)], of the run's test line, which the record check must take.
+cased() {
+  local l e
+  printf '%s\n' "printf 'TESTRUN files=1\n${2:+TESTRUN cases=$2 of=$2\n}== a.test.js\n-- ok a.test.js\n' > \"\$CONVEYOR_TEST_LOG/files\"; printf '$1'" > "$T/$CASE/cmd"
+  l=$(recline pass) || fail "the test line could not be made for the output: $1"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+  printf '%s\n' "$l" > "$T/$CASE/line"
+  jq -c --argjson l "$l" -n "$(<"$SRC/jq/track.jq") {x: {log: [\$l]}}
+    | [\$l.selected.cases, (\$l | if has(\"caseTotal\") then .caseTotal else \"none\" end), (track(null; null) | .records[] | select(.name == \"tests passed\") | .cases)]"
+}
+# Bug it catches (E1, E3): the reporters' lines (3 and 2) add up to the total on the line and on the Tests bar, beside
+# a log that says it selected 8 (the bar showed 8 when it read selected.cases); the record check refuses a caseTotal
+# that is no whole number above 0.
+t_testreccasessum() {
+  local got l bad; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\nTESTRUN cases=3\nTESTRUN cases=2\n' 8)
+  [ "$got" = '[8,5,5]' ] || fail "an output that says cases=3 and cases=2 beside a log that selected 8: [selected, total, bar] is $got, not [8,5,5]"
+  l=$(<"$T/$CASE/line")
+  for bad in 0 2.5 '"5"' null; do
+    [ -n "$(refused "$(jq -c --argjson b "$bad" '.caseTotal = $b' <<<"$l")")" ] || fail "the record check takes a test line with caseTotal $bad"
+  done
+}
+# Bug it catches: an output whose counts sum to 0 (a runner that ran whole files, #385) gave a "0 tests" total.
+t_testreccaseszero() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\nTESTRUN cases=0\n'); [ "$got" = '[null,"none",null]' ] || fail "an output that says cases=0: [selected, total, bar] is $got, not [null,\"none\",null]"
+}
+# Bug it catches: an empty output (a runner that printed nothing) gave a total.
+t_testreccasesempty() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased ''); [ "$got" = '[null,"none",null]' ] || fail "an empty output: [selected, total, bar] is $got, not [null,\"none\",null]"
+}
+# Bug it catches: a run with no output file (a step that ended before its command wrote one) failed its record or gave a total.
+t_testreccasesgone() {
+  local got; mkdir -p "$T/$CASE/wt.testlog"; printf 'TESTRUN files=1\n' > "$T/$CASE/wt.testlog/files"
+  got=$( ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+    set -o pipefail; testrec "$T/$CASE/wt" 0 1 ) | jq -c '[.selected.cases, has("caseTotal")]')
+  [ "$got" = '[null,false]' ] || fail "a run with no output file and a files log with no count: [selected, has caseTotal] is $got, not [null,false]"
+}
+
 # A pass reused, not run again, has a test line that says so and passes the record check: batch.test.sh t_batchmask
 # (#7's tests pass after its fix and are reused on main as #8 left it), where t_testrecreused ran two cards here for it.
 

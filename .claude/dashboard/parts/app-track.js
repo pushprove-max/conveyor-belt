@@ -440,7 +440,7 @@
     li.dataset.state = b.state;
     li.tabIndex = 0;
     if (b.state === 'now') li.setAttribute('aria-current', 'step');
-    if (b.parts.some((s) => s.rerun === true)) label.append(chip('passed on re-run', 'warn'));
+    if (b.parts.some((s) => s.rerun === true)) label.append(chip('passed on re-run', 'warn')); const cs = b.parts.map((s) => s.cases).filter((n) => num(n) && n > 0).pop(); if (cs) label.append(chip(`${cs} ${cs === 1 ? 'test' : 'tests'}`, 'quiet')); // a test run's case total (track.jq cases), its last run's: kept once the run's live record goes
     lane.setAttribute('aria-hidden', 'true');
     lane.append(bar);
     state.classList.add('tl-state');

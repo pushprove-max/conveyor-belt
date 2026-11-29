@@ -508,6 +508,21 @@ test('a card whose tests passed on re-run is drawn with "passed on re-run", neve
   assert.doesNotMatch(row.textContent, /re-run/);
 });
 
+// Bug it catches (E1): a one-file Jest or node:test run prints its case total only as it ends, so the total was in no
+// live record the Board read and never shown. Each run's Tests bar in "Every step" shows its total (the track's
+// record's cases) as a chip, "1 test" for one; a run that gave no total, or 0, has no such chip.
+test('a Tests bar shows its run\'s case total, kept once the run ended', () => {
+  // One Board, five runs a minute apart with these totals (undefined: none given), each its own Tests bar.
+  const cases = [7, 4, 1, undefined, 0], w = boot(), data = full();
+  const rec = (n, i) => ({ name: 'tests passed', state: 'done', sec: 60, at: iso(T0 - (cases.length - i) * 60000), ...(n === undefined ? {} : { cases: n }) });
+  data.panels.belt.data.cards[0].track = trackOf('++++>.', 'landing', { records: cases.map(rec) });
+  deliver(w, data);
+  const bars = openEvery(w, panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.track-detail')).querySelectorAll('.timeline > li.tl-item .tl-label');
+  const chips = Array.from(bars, (b) => Array.from(b.querySelectorAll('.chip'), (c) => c.textContent).filter((t) => /\btests?$/.test(t)));
+  assert.deepEqual(chips, [['7 tests'], ['4 tests'], ['1 test'], [], []],
+    'runs of 7, 4 and 1 cases each show their own total ("1 test" for one); a run with no total and a run of 0 show none');
+});
+
 // #349: no test file has a CPU budget, so a passing test run flags no file. Bug caught: a Tests bar in "Every step"
 // still shows an "N slow files" chip, and its list of files over the budget, from a step that holds an old slow list.
 test('a passing test run flags no slow file, though its step holds an old slow list', () => {

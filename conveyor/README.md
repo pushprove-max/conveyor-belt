@@ -636,6 +636,9 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   many, and how many cases that passed in the last run it kept as passed and did not run. A runner says so in its log
   (`CONVEYOR_TEST_LOG`) with the lines `TESTRUN files=<n> of=<m>`, `TESTRUN cases=<n> of=<m>` and
   `TESTRUN kept=<n>`; a count no line gives is null.
+- `caseTotal`: how many cases the run counted as it ran them, the sum of the `TESTRUN cases=<n>` lines in its output
+  (each reporter above prints them there). It is absent when there are none or they add up to 0. The card's Tests bar
+  shows it after the run ends.
 - `ended`: `passed`, `failed` (a case failed), `killed` (by a signal), `timed out`, or `nothing selected` (it passed
   having selected no test file).
 - `why`: why each file ran, `{"<file>": [reasons]}`, on a first run and a run again alike, when the runner says (below).

@@ -1031,6 +1031,8 @@ issue number, as a link, and the issue title.
   card shows its test files, "3 of 6 test files". Each test file counts once. If the run ran more test files than it
   selected, the card shows the extra files after the count, "86 of 86 test files · 15 more files than selected". The
   text starts with the list that the run got: "changed: 7 files" ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
+  After the run ends, the card's Tests bar in its track shows a chip with the number of cases that its last run ran,
+  "205 tests". A run whose runner did not count its cases has no chip.
 - A bug card shows "Proof run" on the Build step while its new tests run on main without its fix, with its test files
   run, "297 of 1161 test files". While all the test slots are in use, it shows "waiting for a test slot". No review
   runs then.
