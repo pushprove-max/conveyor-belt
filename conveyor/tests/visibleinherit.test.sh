@@ -169,6 +169,31 @@ t_inheritno() {
   grep -q 'as its review said: the new Pay button$' "$STUB/asked" || fail "the reviewer was given an older review's sentence: $(grep 'as its review said' "$STUB/asked")"
   loop check || fail "the record check refuses the lines of a retried follow-up that landed on an inherited yes"
 }
+# Bug it catches: a review follow-up card with no GitHub issue lost its parent's visible-change yes (card() read an inherited
+# yes only for a card with an issue number), so a change that is part of the parent's approved one stopped for the owner's yes
+# again, and the review was never given the parent's approval line or its condition. A split part reads its parent the same way.
+t_niyes() {
+  local P='Visible change approved: yes, 2026-01-02; condition: only for admins'
+  setup "[$(issue 7 2026-01-01 | jq -c --arg l "$P" '.body += "\n\n" + $l')]"
+  loop control rules followupissues=off > /dev/null || fail "control rules followupissues=off failed"
+  echo 'echo two >> a.txt; mkdir -p web; echo pay >> web/pay.ts' > "$STUB/build"
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  mkdir -p "$ST"
+  { jq -cn '{card:"c20261101T000000-main-7",issue:7,step:"review",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"GO",sha:"",reason:"",visible:"yes: admins see a Pay button"}'
+    landed 7 | jq -c '.card = "c20261101T000000-main-7"'; } > "$ST/cards.jsonl"
+  # A [cleanup] finding: its card is no bug card, so the build need not add a test file.
+  printf '%s\n' '[P2][cleanup] a.txt:1 the word is wrong. Proof: a.txt line 1 reads "one"' 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'followups c20261101T000000-main-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" > /dev/null'
+  printf '%s\n' 'INHERITED: part' 'USER-VISIBLE: yes: admins see the Pay button in red' 'VERDICT: GO' > "$STUB/review.1"
+  # The follow-up has a Done-when section (its one item): the build's reply answers it, as a builder's must.
+  jq -cn '{type: "result", is_error: false, result: "Done.\n\n## Done when\nD1 met: a.txt:2 holds the word", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
+  # loop: only a card's own run reads the inherited yes (card()), gives it to its review and lands on it
+  loop run > "$STUB/run1.out" || fail "run exited non-zero: $(st 'select(.step | IN("blocked", "landed"))')"
+  [ "$(st 'select(.step == "landed") | [.issue, .yesFrom] | @json' | tail -n 1)" = '[0,7]' ] && grep -q 'yes is inherited' "$STUB/run1.out" \
+    || fail "the follow-up card of no issue did not land on its parent's yes: $(st 'select(.step | IN("picked", "blocked", "landed")) | [.step, .issue, .result, .reason[0:300]] | @json' | tail -n 4)"
+  grep -qx "$P" "$STUB/asked" && grep -q '^# The yes of #7$' "$STUB/asked" && grep -q 'That yes gives a condition' "$STUB/asked" \
+    || fail "the review of the follow-up card of no issue lacks the parent's yes or its condition: $(cat "$STUB/asked")"
+}
 # Bug it catches (issue 1855): with the rule "visible changes need the owner's yes" off, card() read no inherited yes, so the
 # build brief of a review follow-up card with no GitHub issue held only its finding, not its parent's approval line. A host
 # project whose own rules ask the session for that line then stopped the card twice for a yes its parent issue had.
@@ -184,6 +209,8 @@ t_inheritoff() {
   printf '%s\n' '[P2][cleanup] a.txt:1 the word is wrong. Proof: a.txt line 1 reads "one"' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c20261101T000000-main-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" > /dev/null'
   printf '%s\n' 'USER-VISIBLE: yes: admins see the word in red' 'VERDICT: GO' > "$STUB/review.1"
+  # The follow-up has a Done-when section (its one item): the build's reply answers it, as a builder's must.
+  jq -cn '{type: "result", is_error: false, result: "Done.\n\n## Done when\nD1 met: a.txt:2 holds the word", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
   # loop: the brief is made inside card() (cardopen()) from the stand-in issue of a card with no GitHub issue, which only a card's run reads
   loop run > "$STUB/run1.out" || fail "run exited non-zero: $(st 'select(.step | IN("blocked", "landed"))')"
   [ "$(st 'select(.step == "landed") | .issue' | tail -n 1)" = 0 ] \

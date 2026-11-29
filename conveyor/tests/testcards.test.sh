@@ -386,18 +386,22 @@ t_nisplit() {
 }
 
 # Bugs it catches: a part whose card ended closed because main already does it (ALREADY-DONE) kept its umbrella open and
-# its dependent part queued, as only a landed line counted; a part shut by hand is not done, so it must still hold both.
+# its dependent part queued, as only a landed line counted; a part shut by hand is not done, so it must still hold both:
+# the dependent part is blocked for the owner (partshut()), and given back, under a new card, once the first is done.
 t_nidone() {
-  nisetup splitissues; local a b
+  nisetup splitissues; local a b n
   fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" '"'"'[{"title":"First part","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"Second part","doneWhen":["b"],"covers":[2],"dependsOn":[1]}]'"'"' 1'
   a=$(jq -r '.cards[0].id' "$(nicards)"); b=$(jq -r '.cards[1].id' "$(nicards)")
   [ "$(nipick)" = "$a 0 false" ] || fail "the pick did not take the first part $a: $(cat "$T/$CASE/run.out")"
   fx_in 'append "$(line c1-7 7 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":3,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"'"$a"'\",\"'"$b"'\"],\"filed\":[]}}")"
     append "$(line '"$a"' 0 closed ok "$(jq -cn --arg r "$OWNSHUT" "{reason: \$r}")")"; umbrellas "$(asked)"'
-  [ -z "$(nipick)" ] && [ ! -e "$STUB/closed" ] || fail "a part shut by the owner counted as done: its dependent part was picked, or the umbrella closed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$(nipick)" = "conveyor: card $b waits on $a (First part), which was shut without landing: retry the sibling, or shut this part" ] && [ ! -e "$STUB/closed" ] \
+    || fail "a part shut by the owner counted as done: its dependent part was picked, or not blocked on it, or the umbrella closed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
   fx_in 'append "$(line '"$a"' 0 closed ok "{\"reason\":\"ALREADY-DONE: src/app.sh:1 does it\"}")"'
-  [ "$(nipick)" = "$b 0 false" ] || fail "the part $b did not start once the card of the part before it ended already done on main: $(cat "$T/$CASE/run.out")"
-  fx_in 'append "$(line '"$b"' 0 landed ok "{\"sha\":\"abd\",\"product\":false}")"; umbrellas "$(asked)"'
+  nipick > /dev/null; n=$(jq -r '.cards[1].card' "$(nicards)")
+  [ "$n" != "$b" ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: card $b waited on a shut sibling, which has landed since: it is given back"$'\n'"$n 0 false" ] \
+    || fail "the part $b did not start once the card of the part before it ended already done on main: $(cat "$T/$CASE/run.out")"
+  fx_in 'append "$(line '"$n"' 0 landed ok "{\"sha\":\"abd\",\"product\":false}")"; umbrellas "$(asked)"'
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "the umbrella #7 stayed open though one part is already done on main and the other landed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
@@ -546,30 +550,6 @@ t_nichain() {
   fx_in 'inherit "$(jq -c "{body: .cards[1].body}" "'"$(nicards)"'")"'
   [ "$(jq -r .from "$T/$CASE/run.out")" = 7 ] && jq -e --arg l "$P" '.line == $l' "$T/$CASE/run.out" > /dev/null \
     || fail "the follow-up of split part $part did not reach the yes of #7: $(cat "$T/$CASE/run.out")"
-}
-
-# Bug it catches: a review follow-up card with no GitHub issue lost its parent's visible-change yes (card() read an inherited
-# yes only for a card with an issue number), so a change that is part of the parent's approved one stopped for the owner's yes
-# again, and the review was never given the parent's approval line or its condition. A split part reads its parent the same way.
-t_niyes() {
-  local P='Visible change approved: yes, 2026-01-02; condition: only for admins'
-  setup "[$(issue 7 2026-01-01 | jq -c --arg l "$P" '.body += "\n\n" + $l')]"
-  loop control rules followupissues=off > /dev/null || fail "control rules followupissues=off failed"
-  echo 'echo two >> a.txt; mkdir -p web; echo pay >> web/pay.ts' > "$STUB/build"
-  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
-  mkdir -p "$ST"
-  { jq -cn '{card:"c20261101T000000-main-7",issue:7,step:"review",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"GO",sha:"",reason:"",visible:"yes: admins see a Pay button"}'
-    landed 7 | jq -c '.card = "c20261101T000000-main-7"'; } > "$ST/cards.jsonl"
-  # A [cleanup] finding: its card is no bug card, so the build need not add a test file.
-  printf '%s\n' '[P2][cleanup] a.txt:1 the word is wrong. Proof: a.txt line 1 reads "one"' 'VERDICT: NO-GO' > "$STUB/r.review"
-  fx_in 'followups c20261101T000000-main-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" > /dev/null'
-  printf '%s\n' 'INHERITED: part' 'USER-VISIBLE: yes: admins see the Pay button in red' 'VERDICT: GO' > "$STUB/review.1"
-  # loop: only a card's own run reads the inherited yes (card()), gives it to its review and lands on it
-  loop run > "$STUB/run1.out" || fail "run exited non-zero: $(st 'select(.step | IN("blocked", "landed"))')"
-  [ "$(st 'select(.step == "landed") | [.issue, .yesFrom] | @json' | tail -n 1)" = '[0,7]' ] && grep -q 'yes is inherited' "$STUB/run1.out" \
-    || fail "the follow-up card of no issue did not land on its parent's yes: $(st 'select(.step | IN("picked", "blocked", "landed")) | [.step, .issue, .result, .reason[0:300]] | @json' | tail -n 4)"
-  grep -qx "$P" "$STUB/asked" && grep -q '^# The yes of #7$' "$STUB/asked" && grep -q 'That yes gives a condition' "$STUB/asked" \
-    || fail "the review of the follow-up card of no issue lacks the parent's yes or its condition: $(cat "$STUB/asked")"
 }
 
 # Bug it catches (R130): a card given back by `retry` (picked, blocked, its lines gone, its card id kept) was picked again
