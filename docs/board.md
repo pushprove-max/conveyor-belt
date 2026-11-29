@@ -1286,11 +1286,13 @@ file or more selected, a bar at the bottom of the screen shows how many, with Ju
 Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
 you can edit, and "File N issues" files them. Cancel files nothing. When you click an action, the bar shows a bar and
-"sent to the build machine" until the build machine answers. Then it shows the answer for each file, and each file
+"sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
 running with its time bar, and then its result (the verdict, or passed or failed). Open "Its text" to read the text.
 For each Mutation check, the bar shows the state of the check of that file. One action takes at most 20 files.
+When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
+the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
 An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
 not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
