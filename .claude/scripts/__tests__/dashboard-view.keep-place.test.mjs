@@ -3,7 +3,7 @@
 // down every refresh, and a panel's own inner scroll was lost with its body drawn anew.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { clone, boot, panel, deliver, next, full, tick, seen, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, panel, deliver, next, full, tick, seen, cases, STORE } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const GROWN = 'Grown card for the place test';
@@ -193,4 +193,110 @@ test('the page shown again after a live update in the background keeps the panel
   frames(w);
   assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new data shows');
   assert.equal(topOf(anchor), before, `${anchor.dataset.panel} stays at the same height on screen (scrolls: ${JSON.stringify(w.scrolls)})`);
+});
+
+const HEAD_PX = 40;  // the sticky head (header.top): it covers the top 40 px of the screen
+// The Overview in the given panel order, laid out as laidOut() does, with Health's checks fine fold open and, with
+// warned, a warning already (Last push: 1 not pushed) above the fold. Health's rows: each shown check row is 20 px
+// high, one under the other from 20 px down the panel; a row in a closed fold is not shown (0 px), and Health is as
+// tall as its rows. With beside, On the belt is in the second column at Health's height (300 px to 600 px across).
+function healthLaidOut(order, { beside = false, warned = true } = {}) {
+  const store = { [STORE]: JSON.stringify({ tabs: { overview: { order, sizes: {}, lengths: {}, collapsed: [], hidden: [] } }, density: 'comfortable', theme: 'system' }) };
+  const w = boot({ feed: true, width: 600, store });
+  const es = w.sources[0];
+  const snap = full(), rec = snap.panels.health.data.records[0];
+  if (warned) rec.unpushed = [{ card: 'c1-1', issue: 1, since: rec.lastPushAt }];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', snap);
+  frames(w);
+  laidOut(w);
+  const laid = w.Element.prototype.getBoundingClientRect;
+  const rowsOf = (p) => Array.from(p.querySelectorAll('[data-check]')).filter((el) => !el.closest('details:not([open])'));
+  w.Element.prototype.getBoundingClientRect = function () {
+    if (this.matches('header.top')) return { left: 0, right: 600, width: 600, top: 0, bottom: HEAD_PX, height: HEAD_PX };
+    const r = laid.call(this), p = this.closest('#grid > .panel');
+    if (!p) return r;
+    if (beside && this === p && p.dataset.panel === 'belt') {
+      const top = laid.call(panel(w, 'health')).top;
+      return { ...r, top, bottom: top + r.height, left: 300, right: 600 };
+    }
+    if (p.dataset.panel !== 'health') return r;
+    if (this === p) { const height = 100 + 20 * rowsOf(p).length; return { ...r, bottom: r.top + height, height }; }
+    const i = rowsOf(p).indexOf(this);
+    if (!this.matches('[data-check]') || i < 0) return { ...r, bottom: r.top, height: 0 };
+    const top = laid.call(p).top + 20 + 20 * i;
+    return { ...r, top, bottom: top + 20, height: 20 };
+  };
+  panel(w, 'health').querySelector('details.checks-fine').open = true;
+  // Laid out again at the heights the rows give, so the round under test moves only what its own data moves.
+  es.emit('snapshot', snap);
+  frames(w);
+  // Health's part with a plugin problem noted: a second warning row, drawn after Last push and above the fold.
+  const noted = () => {
+    const part = clone(snap.panels.health);
+    part.data.pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 1, file: '$HOME/.conveyor/plugin-bugs.md', url: 'plugin-bugs/sample.md' }];
+    return { id: 'health', part, updatedAt: snap.updatedAt };
+  };
+  return { w, es, noted };
+}
+const check = (w, label) => panel(w, 'health').querySelector(`[data-check="${label}"]`);
+
+// Bug: the place held was the whole panel, so a new warning row Health put in above the check being read moved that
+// check down the screen while the panel's top stayed put; and the row held was the first one below the top of the
+// viewport, so a warning label covered by the sticky head was held in place of the fine check read under it. Here On
+// the belt is above Health (a phone's one column) and the reader reads the first check under the open fold, with the
+// Last push warning just under the head.
+test('the page shown again after Belt grows and Health adds a warning keeps the check being read under the head', () => {
+  const { w, es, noted } = healthLaidOut(['board-loop', 'needs', 'belt', 'health']);
+  const read = () => check(w, 'buildhost');
+  assert.ok(read().closest('details.checks-fine'), 'the check read is under the checks fine fold');
+  assert.ok(!check(w, 'Last push').closest('details.checks-fine'), 'Last push is a warning above the fold');
+  assert.ok(shown(w).indexOf(panel(w, 'belt')) < shown(w).indexOf(panel(w, 'health')), 'Belt is above Health');
+  w.y += topOf(read()) - HEAD_PX;  // buildhost just under the head, the Last push row (20 px above it) under the head
+  assert.equal(check(w, 'Last push').getBoundingClientRect().bottom, HEAD_PX, 'the head covers the Last push row');
+  const before = topOf(read());
+  seen(w, false);
+  es.emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  es.emit('panel', noted());
+  seen(w, true);
+  frames(w);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new Belt card shows');
+  assert.ok(check(w, 'Plugin problems'), 'the new warning shows');
+  assert.ok(read().closest('details.checks-fine[open]'), 'the fold stays open');
+  assert.equal(topOf(read()), before, `buildhost stays at the same height on screen (scrolls: ${JSON.stringify(w.scrolls)})`);
+});
+
+// Bug: a row was held only while the panel's top was above the line under the head, so with Health's top just under
+// the head the panel was held and the first fine check, under the new warning, moved down the screen.
+test('the page shown again after Belt grows and Health adds a warning keeps the check read with Health\'s top on screen', () => {
+  const { w, es, noted } = healthLaidOut(['board-loop', 'needs', 'belt', 'health'], { warned: false });
+  const health = panel(w, 'health'), read = () => check(w, 'buildhost');
+  assert.ok(shown(w).indexOf(panel(w, 'belt')) < shown(w).indexOf(health), 'Belt is above Health');
+  w.y += topOf(health) - HEAD_PX - 5;  // Health's top 5 px under the head, its first fine check on screen below it
+  assert.equal(topOf(health), HEAD_PX + 5, 'Health starts just under the head');
+  assert.ok(read().closest('details.checks-fine[open]') && topOf(read()) > HEAD_PX, 'the first fine check is on screen');
+  const before = topOf(read());
+  seen(w, false);
+  es.emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  es.emit('panel', noted());
+  seen(w, true);
+  frames(w);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the new Belt card shows');
+  assert.ok(check(w, 'Plugin problems'), 'the new warning shows');
+  assert.equal(topOf(read()), before, `buildhost stays at the same height on screen (scrolls: ${JSON.stringify(w.scrolls)})`);
+});
+
+// Bug: with Health and On the belt side by side, a new Health warning above the Health check at the top of the
+// screen scrolled the page by that check's move, so the Belt card the reader read beside it moved up the screen.
+test('a Health warning with On the belt beside Health leaves the page where it was', () => {
+  const { w, es, noted } = healthLaidOut(['board-loop', 'needs', 'health', 'belt'], { beside: true });
+  const belt = panel(w, 'belt');
+  w.y += topOf(check(w, 'buildhost')) - HEAD_PX + 5;  // the fine buildhost row crosses the line under the head
+  assert.ok(topOf(belt) < HEAD_PX && belt.getBoundingClientRect().bottom > HEAD_PX, 'Belt is on screen beside Health');
+  const before = topOf(belt);
+  es.emit('panel', noted());
+  frames(w);
+  assert.ok(check(w, 'Plugin problems'), 'the new warning shows');
+  assert.deepEqual(w.scrolls, [], 'the page is not scrolled');
+  assert.equal(topOf(belt), before, 'On the belt stays at the same height on screen');
 });

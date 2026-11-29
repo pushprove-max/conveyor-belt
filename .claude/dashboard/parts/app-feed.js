@@ -434,18 +434,45 @@
   }
   // The reader's place through a refresh round: a panel above it drawn taller or shorter moved all below it, and the
   // browser's own scroll anchoring lost its anchor with the body drawn anew. holdPlace(), before the round's draws,
-  // keeps the first shown panel whose bottom is below the top of the viewport, with its place in the page (its top on
+  // keeps the first shown panel whose bottom is below the line the reader sees from (the bottom of the sticky head,
+  // which covers the top of the viewport; the top of the viewport with no head), with its place in the page (its top on
   // screen plus the page scroll); putPlace(), once arrange() laid the round out and the head and the banner above the
   // grid are drawn, scrolls the page by what that panel moved in the page. What the reader scrolled in between is
   // theirs, and stays. A page at the top when the place is put back stays at the top, also one the reader scrolled to
   // the top in between. One place is held at a time: a round that starts before the last one was put back keeps the
-  // place from before both.
+  // place from before both. In that panel, the first shown row with a key of its own (a Health check, by its label)
+  // whose bottom is below the line and whose top is on screen is the place instead, with the panel's top above the
+  // line or below it: it is found again by its key in the panel drawn anew, as a row put in above it (a new warning)
+  // moves it and not the panel's top. A row no longer shown, or gone, leaves the panel as the place. So does another panel on screen in another column: the
+  // reader can be reading that one, which a row of this panel that moved did not move.
   let held = null;
+  const ROW_KEY = 'data-check';
   const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
+  const pageTop = (el) => el.getBoundingClientRect().top + window.scrollY;
+  const shownRow = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 ? r : null; };
+  const readLine = () => { const top = doc.querySelector('header.top'); return top ? Math.max(0, top.getBoundingClientRect().bottom) : 0; };
+  function heldRow(p, line) {
+    const box = p.el.getBoundingClientRect();
+    const beside = shownPanels().some((o) => {
+      if (o === p) return false;
+      const r = o.el.getBoundingClientRect();
+      return r.bottom > line && r.top < window.innerHeight && (r.right <= box.left || r.left >= box.right);
+    });
+    if (beside) return null;
+    const row = Array.from(p.el.querySelectorAll(`[${ROW_KEY}]`)).find((el) => { const r = shownRow(el); return r && r.bottom > line && r.top < window.innerHeight; });
+    return row ? { key: row.getAttribute(ROW_KEY), at: pageTop(row) } : null;
+  }
   function holdPlace() {
     if (held || !app.grid) return;
-    const anchor = shownPanels().find((p) => p.el.getBoundingClientRect().bottom > 0);
-    held = { anchor, at: anchor ? anchor.el.getBoundingClientRect().top + window.scrollY : 0, inner: [] };
+    const line = readLine();
+    const anchor = shownPanels().find((p) => p.el.getBoundingClientRect().bottom > line);
+    held = { anchor, at: anchor ? pageTop(anchor.el) : 0, row: anchor ? heldRow(anchor, line) : null, inner: [] };
+  }
+  // The held row's move in the page, or null when that row is not shown now.
+  function rowMoved(p, row) {
+    if (!row) return null;
+    const now = Array.from(p.el.querySelectorAll(`[${ROW_KEY}]`)).find((el) => el.getAttribute(ROW_KEY) === row.key);
+    return now && shownRow(now) ? pageTop(now) - row.at : null;
   }
   function putPlace() {
     const was = held;
@@ -456,7 +483,8 @@
     was.inner.forEach((e) => { if (e.p.el.isConnected && e.p.body.scrollTop === e.got) e.p.body.scrollTop = e.y; });
     const p = was.anchor;
     if (!p || !p.el.isConnected || p.el.hidden || window.scrollY <= 0) return;
-    const by = p.el.getBoundingClientRect().top + window.scrollY - was.at;
+    const moved = rowMoved(p, was.row);
+    const by = moved === null ? pageTop(p.el) - was.at : moved;
     if (by) window.scrollBy({ top: by, left: 0, behavior: 'instant' });
   }
   // After the arrange() that arrangeSoon() and the head draw that headSoon() queued: a frame asked for later runs after
