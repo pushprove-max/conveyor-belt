@@ -70,6 +70,35 @@ t_fidreplaced() {
   [ -z "$(fid_eng 'repeats "$W"')" ] && [ "$(fid_eng 'numbered "$W"' | jq -r .id)" = E2 ] || fail "a finding on the replaced line was joined to the earlier one"
 }
 
+# Bug: a fix that moved the finding's line unchanged (the diff removes it and adds it again) marked its location as
+# needing review, as if the line were replaced, so the finding at its new place came back as new.
+t_fidmovedline() {
+  fid_round '[P1] a.txt:10 bad value. Proof: line 10' '{ sed 10d a.txt; sed -n 10p a.txt; } > a.new && mv a.new a.txt' '[P1] a.txt:20 bad value. Proof: line 20'
+  grep -qx -- '-line 10' "$W.rounds/1.diff" && grep -qx -- '+line 10' "$W.rounds/1.diff" || fail "the fix (line 10 put last) did not show line 10 removed and added: $(cat "$W.rounds/1.diff")"
+  [ "$(jq -c '[.id, .location, .moved]' "$W.rounds/findings.jsonl")" = '["E1",null,"a.txt:20"]' ] \
+    || fail "a finding whose line 10 moved unchanged to line 20 was not followed there: $(cat "$W.rounds/findings.jsonl")"
+}
+
+# Bug (review of the move fix): moveto() looked for the moved line in its own file's diff alone, so a line moved
+# unchanged to another file read as removed, and a GO took its open entry off the list (fixedheals()).
+t_fidmovedfile() {
+  fid_round '[P1] a.txt:10 bad value. Proof: line 10' 'sed 10d a.txt > a.new && mv a.new a.txt && echo "line 10" > b.txt' '[P1] b.txt:1 bad value. Proof: line 1'
+  [ "$(jq -c '[.id, .location, .moved]' "$W.rounds/findings.jsonl")" = '["E1",null,"b.txt:1"]' ] \
+    || fail "a finding whose a.txt:10 moved unchanged to b.txt:1 was not followed there: $(cat "$W.rounds/findings.jsonl")"
+}
+
+# Bug (review of the move fix): one added line with the text of two removed ones made both look moved, so the one the
+# fix replaced was followed to the other's new place. a.txt:10 and a.txt:15 both read "line 10"; the fix moves 10 to
+# the end and replaces 15: which one moved is not known, so a.txt:15 needs review.
+t_fidmovedtwin() {
+  fid_round '[P1] a.txt:15 bad value. Proof: line 15' "{ sed -e 10d -e '15s/.*/line 10 fixed/' a.txt; echo 'line 10'; } > a.new && mv a.new a.txt" \
+    '[P1] a.txt:14 bad value. Proof: line 14' "sed 's/^line 15\$/line 10/' a.txt > a.new && mv a.new a.txt"
+  [ "$(grep -cx -- '-line 10' "$W.rounds/1.diff")$(grep -cx -- '+line 10' "$W.rounds/1.diff")" = 21 ] \
+    || fail "the fix (a.txt:10 put last, a.txt:15 replaced) did not show line 10 removed twice and added once: $(cat "$W.rounds/1.diff")"
+  [ "$(jq -c '[.id, .location, .moved]' "$W.rounds/findings.jsonl")" = '["E1","needs review",null]' ] \
+    || fail "a finding whose a.txt:15 the fix replaced was followed to the line its twin a.txt:10 moved to: $(cat "$W.rounds/findings.jsonl")"
+}
+
 # Bug: findings() read the id mark from the whole line, so a new finding whose text or proof quoted [E1] took E1's
 # id: repeats() listed it as one that came back, and the fix session was told so (again(), FIXBACK). The id mark is
 # only the one in the marks the line starts with.

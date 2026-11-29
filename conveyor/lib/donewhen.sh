@@ -388,9 +388,11 @@ numbered() { # <worktree>
 }
 # Where a diff puts line <n> of the file <p> (a path, or its end after a /, as a finding names it): "<path>:<line>",
 # the same file:line when the diff does not change that file or the lines above it, the new path when it renames the
-# file, or null when it removes or replaces that line or deletes the file. The file is the path <p> names exactly, in
-# the worktree's files ($ls) or the diff; else the one file whose path ends in "/<p>"; when more than one does, which
-# file it names is not known, so null too.
+# file, or null when it removes or replaces that line or deletes the file. A line the diff removes and adds again with
+# the same text, in that file or another, moved: the k-th removed line with that text in the diff is at the k-th added
+# one (marked()). When the diff removes that text more or fewer times than it adds it, which line moved is not known,
+# so null too. The file is the path <p> names exactly, in the worktree's files ($ls) or the diff; else the one file
+# whose path ends in "/<p>"; when more than one does, which file it names is not known, so null too.
 # shellcheck disable=SC2016 # jq's $ names, not the shell's
 MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     if $l | startswith("diff --git ") then . + [{old: null, new: null, hunks: []}]
@@ -401,24 +403,31 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     elif .[-1].hunks == [] and ($l | startswith("rename to ")) then .[-1].new = $l[10:]
     elif $l | test("^@@ -[0-9]+(,[0-9]+)? \\+[0-9]+(,[0-9]+)? @@") then ($l | capture("^@@ -(?<a>[0-9]+)(,(?<b>[0-9]+))? \\+(?<c>[0-9]+)(,(?<d>[0-9]+))? @@")) as $m
       | .[-1].hunks += [{a: ($m.a | tonumber), b: ($m.b // "1" | tonumber), c: ($m.c | tonumber), d: ($m.d // "1" | tonumber), m: []}]
-    elif .[-1].hunks != [] and ($l | test("^[ +-]")) then .[-1].hunks[-1].m += [$l[:1]]
+    elif .[-1].hunks != [] and ($l | test("^[ +-]")) then .[-1].hunks[-1].m += [$l]
     else . end);
+  def marked($fs; $k): [$fs[] as $f | $f.hunks[] as $h | foreach $h.m[] as $m ({o: ($h.a - 1), w: ($h.c - 1)};
+      if $m[:1] == "-" then .o += 1 elif $m[:1] == "+" then .w += 1 else .o += 1 | .w += 1 end;
+      select($m == $k) | {old: $f.old, new: $f.new, o, w})];
   def moveto($fs; $ls; $p; $n): ($p | ltrimstr("./")) as $q
     | ($ls + [$fs[].old | strings] | unique) as $all
     | (if any($all[]; . == $q) then [$q] else [$all[] | select(endswith("/" + $q))] end) as $c
     | ([$fs[] | select(.old == $c[0])] | first) as $f
     | if ($c | length) > 1 then null elif $f == null then "\($p):\($n)" elif $f.new == null then null
-      else reduce $f.hunks[] as $h ({off: 0, at: null, gone: false};
-          if .at != null or .gone then .
+      else reduce $f.hunks[] as $h ({off: 0, at: null, gone: null};
+          if .at != null or .gone != null then .
           elif ($h.b > 0 and $n < $h.a) or ($h.b == 0 and $n <= $h.a) then .at = $n + .off
           elif $h.b == 0 or $n >= $h.a + $h.b then .off += $h.d - $h.b
           else reduce $h.m[] as $k (. + {o: $h.a, w: $h.c};
-              if .at != null or .gone then .
-              elif $k == "+" then .w += 1
-              elif .o == $n then if $k == " " then .at = .w else .gone = true end
-              elif $k == "-" then .o += 1
+              if .at != null or .gone != null then .
+              elif $k[:1] == "+" then .w += 1
+              elif .o == $n then if $k[:1] == " " then .at = .w else .gone = $k[1:] end
+              elif $k[:1] == "-" then .o += 1
               else .o += 1 | .w += 1 end) end)
-        | if .gone then null else "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))" end end;'
+        | if .gone == null then "\(if $f.new == $f.old then $p else $f.new end):\(.at // ($n + .off))"
+          else marked($fs; "-" + .gone) as $rm | marked($fs; "+" + .gone) as $ad
+          | if ($rm | length) != ($ad | length) then null
+            else $ad[$rm | map(.old == $f.old and .o == $n) | index(true)]
+              | "\(if .new == $f.new and $f.new == $f.old then $p else .new end):\(.w)" end end end;'
 # Records the findings fix round <round> was told to fix, with the ids numbered() gave them, in findings.jsonl: each
 # {round, id, line, level, at, words, key} with, after the round's diff (<round>.diff), moved (the file:line its
 # location is at now, moveto()) and mkey (moved and its words), or location "needs review" when the diff removed or

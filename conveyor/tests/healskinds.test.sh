@@ -543,6 +543,17 @@ t_kindsgoaftershiftfix() {
   [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
     || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced a.txt:3 and b.txt:1 and the GO review, an entry of c0 stayed on its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
+# Bug (review of 1686): moveto() read a line a diff removes and adds again unchanged as a removed line, so a GO took
+# off an entry whose line still stands. Round 1 puts a.txt:2 above a.txt:1 (git's diff shows one removed at 1 and
+# added at 2), round 2 changes only c.txt: the cleanup entry at a.txt:1 must stay.
+t_kindsgoaftermove() {
+  local KCLEAN='[P3] a.txt:1 the name tmp says nothing. Proof: a.txt:2' d
+  kgoafterfix "printf 'two\none\n' > a.txt" 'echo c > c.txt'
+  d=$(cat "$T/$CASE/cards/c0.rounds/1.diff")
+  grep -qx -- '-one' <<<"$d" && grep -qx -- '+one' <<<"$d" || fail "round 1 of c0 (two above one) did not show a.txt:1 as removed and added again: $d"
+  [ "$(heals .finding)" = "$KCLEAN" ] \
+    || fail "after fix round 1 moved a.txt:1 (one) unchanged to a.txt:2, round 2 changed only c.txt and the GO review, the entry $KCLEAN left its list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
 # Bug (review of card 0): fixedheals() followed the line through the rounds' diffs alone, so a lint fix between them
 # was lost. Round 1 puts zero above a.txt:2 and three below it, the lint fix takes zero off again (a.txt:2 is back at
 # 2), round 2 replaces a.txt:3: the replay put the line at 3 and took off both entries whose line still stands.
