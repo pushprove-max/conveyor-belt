@@ -59,21 +59,6 @@ test('Setup: a record with every rule is asked each row the Rules tab draws, but
 const NEW = "el.append(row('newrule', 'New rule', 'a rule drawn after the setup was written', seg('New rule', choice('On', 'newrule-on', 'New rule: on', true, () => send('rules', ['newrule=on'])))));";
 const NEWROW = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`) };
 
-// Bug: a rule row added to the Rules tab went unasked until someone added it to the setup's own list too. The box
-// asks it in a last step, Other rules, and Finish records it.
-test('Setup: a new rule row on the Rules tab is asked in Other rules, with no change to rules-setup.js', async () => {
-  const w = boot({ tab: 'rules', patch: NEWROW });
-  deliver(w, snap(null));
-  const named = steps(w);
-  assert.equal(named.at(-1), `${named.length}. Other rules`, `the last step is Other rules: ${named}`);
-  assert.ok(named.length <= 7, `at most 7 steps: ${named}`);
-  await walk(w);
-  assert.deepEqual(asked(w), ['newrule'], 'Other rules asks the new row');
-  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-newrule').click()), [], 'kept as shown, it sends nothing');
-  const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
-  assert.ok(fin.action === 'onboarded' && fin.args.includes('newrule'), `Finish records the new rule: ${JSON.stringify(fin)}`);
-});
-
 // Bug: a record onboarded before a rule row was added was never asked it (onbTodo read the setup's own list). A record
 // that confirmed every other row the Rules tab draws is asked the new rule alone.
 test('Setup: a record onboarded before a new rule row is asked that row alone', () => {
@@ -193,7 +178,7 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   assert.equal(rowOf(w, 'pick').dataset.set, 'false', 'onboard-keep-pick with a model added does not set Pick settings');
   assert.match(note(), /Settings by card group: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with a model added sends nothing');
-  assert.equal(step(w), '1. What to build', 'onboard-next with a model added stays on the step');
+  assert.equal(step(w), '1. Which issues to build', 'onboard-next with a model added stays on the step');
   act(box(w), 'pick-cancel').click();
   await toLimits(w);
   // A real click: the box's redraw on a click took the radio out before its change fired, and the pick was lost.

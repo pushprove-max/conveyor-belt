@@ -101,15 +101,15 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
   deliver(w, d);
   const box = w.document.getElementById('onboard');
   assert.ok(box && !box.hidden, 'a project with no onboarded opens the setup');
-  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-step'), own), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. What needs your yes']);
+  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-step'), own), ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits']);
   assert.equal(own(act(box, 'onboard-later')), 'Set up later');
   const seen = { label: new Set(), what: new Set(), from: new Set(), keep: new Set() };
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 4; i += 1) {
     owns(box, '.board-label').forEach((x) => seen.label.add(x));
     owns(box, '.rules-what').forEach((x) => seen.what.add(x));
     owns(box, '.board-from').forEach((x) => seen.from.add(x));
     owns(box, '.onboard-default').forEach((x) => seen.keep.add(x));
-    if (i < 4) { act(box, 'onboard-next').click(); await settle(); }
+    if (i < 3) { act(box, 'onboard-next').click(); await settle(); }
   }
   for (const [now, was] of [['Pause at the weekly Claude limit', 'Weekly pause'], ['Findings the Judge always accepts', 'Always accept'],
     ['Settings by card group', 'Pick settings'], ['Wait for the issues it depends on', 'Dependency guard'], ['Send landed cards to', 'Land as'],

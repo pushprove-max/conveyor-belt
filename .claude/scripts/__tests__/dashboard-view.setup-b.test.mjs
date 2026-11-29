@@ -134,6 +134,121 @@ test('Setup B: with All projects chosen, the Rules tab draws no setup and no lin
   assert.ok(!line(w) || line(w).hidden, 'no line');
 });
 
+// The step shown (its name, without its number) and the rules of its rows (Always accept is part of the Judge's).
+const stepName = (w) => box(w).querySelector('[aria-current="step"]').textContent.replace(/^\d+\. /, '');
+const stepRows = (w) => Array.from(box(w).querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule).filter((k) => k !== 'judge-always');
+// Each group of the Rules panel's index, by its name: the rules of the rows the panel shows for it, read from the one
+// group not hidden once its index button is clicked (the hidden groups' rows are in #grid too).
+function groups(w) {
+  const out = {};
+  for (const b of Array.from(w.document.querySelectorAll('#grid [data-act^="rules-set-"]'), (x) => x.dataset.act)) {
+    const btn = act(w.document.getElementById('grid'), b);
+    btn.click();
+    const open = w.document.querySelectorAll('#grid .rules-set:not([hidden])');
+    assert.equal(open.length, 1, `${b} shows one group: ${Array.from(open, (s) => s.dataset.set)}`);
+    out[btn.textContent] = Array.from(open[0].querySelectorAll('.rules-row'), (r) => r.dataset.rule);
+  }
+  return out;
+}
+
+// #1887 D2. Bug it catches: the setup kept its own list of steps and rules (ONBOARD), apart from the Rules groups, so
+// its steps had other names and a rule sat in a step of another group (Approve visible changes in "What needs your
+// yes", Start in Landing). The steps are the Rules groups, in this order, each with rows of its group only.
+test('Setup B: the steps are the Rules groups in order, each drawing rows of its group only', async () => {
+  const w = boot({ tab: 'rules' });
+  // With a rule of each group: Push on landing, Approve visible changes and Land as (Landing and push), a standing
+  // kind (Done without asking).
+  const d = snap(null), r = d.panels.rules.data;
+  r.control = { ...r.control, rules: { ...r.control.rules, push: false, visible: false }, landAs: null, pushCheck: null };
+  Object.assign(r, { standing: ['asked-fix'], pushCheck: true });
+  deliver(w, d);
+  const names = Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
+  assert.deepEqual(names, ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits', '5. Done without asking'],
+    'the steps of a project with no onboarded and a standing kind on');
+  const seen = [];
+  for (let i = 0; i < names.length; i += 1) {
+    seen.push([stepName(w), stepRows(w)]);
+    if (i < names.length - 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  }
+  const of = groups(w);
+  for (const [name, rows] of seen) {
+    assert.ok(of[name], `the step ${name} is a group of the Rules panel: ${Object.keys(of).join(' | ')}`);
+    const out = rows.filter((k) => !of[name].includes(k));
+    assert.ok(rows.length && !out.length, `the step ${name} draws rows of its group only; not in it: ${out.join(', ')}; the group: ${of[name].join(', ')}`);
+  }
+  assert.ok(seen.find(([n]) => n === 'Landing and push')[1].includes('visible'), 'Approve visible changes is in Landing and push, its group');
+  assert.ok(seen.find(([n]) => n === 'Which issues to build')[1].includes('start'), 'Your issues start in is in Which issues to build, its group');
+});
+
+// #1887 D3. Bug it catches: a rule added to a Rules group (SETS of panels/rules.js) was not in that group's step: the
+// setup's own list did not name it, so it went to Other rules. The test adds a row, newrule, to the Models group.
+const NEW = "el.append(row('newrule', 'New rule', 'a rule in the Models group', seg('New rule', choice('On', 'newrule-on', 'New rule: on', true, () => send('rules', ['newrule=on'])))));";
+const IN_MODELS = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`)
+  .replace('return { rules, index, pickModels };', "SETS.find(([k]) => k === 'models')[3].push('newrule'); return { rules, index, pickModels };") };
+test('Setup B: a rule key added to a group of SETS shows in that group\'s step', async () => {
+  const w = boot({ tab: 'rules', patch: IN_MODELS });
+  deliver(w, snap(null));
+  const seen = {};
+  for (let i = 0; i < 10; i += 1) {
+    seen[stepName(w)] = stepRows(w);
+    const nx = act(box(w), 'onboard-next');
+    if (nx.textContent === 'Finish') break;
+    nx.click(); await settle(); await settle();
+  }
+  assert.ok(seen.Models && seen.Models.includes('newrule'), `newrule, added to the Models group, is in the Models step: ${JSON.stringify(seen)}`);
+  assert.ok(!seen['Other rules'], `no Other rules step: ${JSON.stringify(seen)}`);
+});
+
+// #1887 D2. Bug it catches: a row that no group of SETS has went unasked, or into a step of a group it is not in, or
+// unrecorded. The test adds the row newrule to the Rules tab and to no group: it is asked in a last step, Other rules,
+// alone, and Finish records it.
+const UNGROUPED = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`) };
+test('Setup B: a row no group of SETS has is in a last step, Other rules', async () => {
+  const w = boot({ tab: 'rules', patch: UNGROUPED });
+  // With a rule of each group, as in the D2 case above.
+  const d = snap(null), r = d.panels.rules.data;
+  r.control = { ...r.control, rules: { ...r.control.rules, push: false, visible: false }, landAs: null, pushCheck: null };
+  Object.assign(r, { standing: ['asked-fix'], pushCheck: true });
+  deliver(w, d);
+  const names = Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
+  assert.deepEqual(names, ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits', '5. Done without asking', '6. Other rules'],
+    'the Rules groups in order, then Other rules');
+  const seen = {};
+  for (let i = 0; i < names.length; i += 1) {
+    seen[stepName(w)] = stepRows(w);
+    if (i < names.length - 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  }
+  assert.deepEqual(seen['Other rules'], ['newrule'], `Other rules asks newrule alone: ${JSON.stringify(seen)}`);
+  assert.ok(Object.entries(seen).every(([n, rows]) => n === 'Other rules' || !rows.includes('newrule')), `no group's step asks newrule: ${JSON.stringify(seen)}`);
+  w.posts.splice(0);
+  act(box(w), 'onboard-keep-newrule').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0), [], 'newrule kept as shown sends nothing');
+  act(box(w), 'onboard-next').click(); await settle(); await settle();
+  const fin = w.posts.splice(0).map((p) => p.body).at(-1);
+  assert.ok(fin && fin.action === 'onboarded' && fin.args.includes('newrule'), `Finish records newrule: ${JSON.stringify(fin)}`);
+});
+
+// #1887 D6. Bug it catches: with one rule not confirmed, Review opened a step that was not that rule's group, or left
+// the focus on its button. Your issues start in (start) is the rule left out: its group is Which issues to build,
+// where the setup's own list had it in Landing.
+test('Setup B: with onboarded listing each rule but one, the line reads "1 new rule to review." and Review opens that rule\'s step, the focus on the title', async () => {
+  const all = boot({ tab: 'rules' });
+  deliver(all, snap(null));
+  const asked = await walk(all);
+  assert.ok(asked.includes('start') && asked.length > 1, `the setup asks start and more: ${asked}`);
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: asked.filter((k) => k !== 'start') }));
+  assert.ok(!shown(w), 'a project set up before gets no setup by itself');
+  assert.equal(line(w).querySelector('span').textContent, '1 new rule to review.');
+  const open = act(line(w), 'onboard-open');
+  assert.equal(open.textContent, 'Review');
+  open.click();
+  assert.ok(shown(w), 'Review shows the setup');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Which issues to build'], 'the one step, the group of start');
+  assert.deepEqual(stepRows(w), ['start']);
+  assert.equal(w.document.activeElement, box(w).querySelector('.onboard-title'), 'Review: the focus is on the setup\'s title');
+});
+
 // Bug it catches: a step's output drawn as a raw text block (a <pre> or a text area) in place of the Board's parts.
 test('Setup B: no step of the setup draws a raw text block', async () => {
   const w = boot({ tab: 'rules' });

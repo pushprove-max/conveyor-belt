@@ -4,21 +4,19 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
+  let BUILDS, SETS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
     lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
 
   // ---- the setup of a repository not yet onboarded ----
-  // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names, each in its step here by its rule; a
-  // row no step names (a rule added to the Rules tab later) is asked in a last step, Other rules. At most 7 steps.
-  const ONBOARD = [
-    ['What to build', ['build', 'never', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps']],
-    ['Landing', ['land-as', 'push', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'dep-guard', 'start', 'start-collaborator']],
-    ['Models', ['builder', 'reviewer', 'judge', 'account', 'review-account', 'serena']],
-    ['Limits', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststep', 'teststeponly', 'testskip', 'cardusd', 'issueusd']],
-    ['What needs your yes', ['visible', 'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block',
-      'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld']],
-  ];
+  // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names. Its steps are the Rules groups (SETS of
+  // panels/rules.js), in the order STEP_SETS gives by their key, each with the rows of its group by their rule (a group
+  // of rows, NOISSUE, gives its rows); a row no group has (a rule added to the Rules tab later) is asked in a last
+  // step, Other rules. At most 6 steps.
+  const STEP_SETS = ['picking', 'landing', 'models', 'capacity', 'standing'];
   const OTHER_STEP = 'Other rules';
+  // The steps as [name, its rules], from SETS, in STEP_SETS's order.
+  const onbGroups = () => STEP_SETS.map((key) => SETS.find(([k]) => k === key)).filter(Boolean)
+    .map(([, name, , rows]) => [name, rows.flatMap((x) => (Array.isArray(x) ? x.slice(2) : [x]))]);
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
   // and the row not asked: cores. The pack's own setup
   // answers stay with /conveyor-belt:setup.
@@ -73,17 +71,17 @@
       return !own(NOT_ASKED, k) && k !== 'judge-always' && onbHas(k, c)
         && (ks.length ? ks.some((x) => hasKey(c, x)) : !ctls.length || ctls.some((x) => !x.disabled));
     }).map((row) => row.dataset.rule);
-    // In the steps' order (ONBOARD's), then the rows of Other rules as the Rules tab draws them.
-    const named = ONBOARD.flatMap(([, ks]) => ks), at = (k) => (named.includes(k) ? named.indexOf(k) : named.length);
+    // In the steps' order (onbGroups'), then the rows of Other rules as the Rules tab draws them.
+    const named = onbGroups().flatMap(([, ks]) => ks), at = (k) => (named.includes(k) ? named.indexOf(k) : named.length);
     return asked.filter((k, i) => asked.indexOf(k) === i).sort((a, b) => at(a) - at(b));
   }
   // The rules the record c does not say were confirmed. An engine whose record has no onboarded key cannot save the
   // setup: it is never asked there.
   const onbTodo = (c) => (own(c, 'onboarded') ? onbAsked(c).filter((k) => !list(c.onboarded && c.onboarded.rules).includes(k)) : []);
-  // The steps of the rules asked (OB.keys): each of ONBOARD with a rule asked, then Other rules with the rest.
+  // The steps of the rules asked (OB.keys): each of onbGroups with a rule asked, then Other rules with the rest.
   function onbSteps() {
-    const named = ONBOARD.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));
-    return ONBOARD.map(([name, ks]) => [name, ks.filter((k) => OB.keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
+    const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));
+    return groups.map(([name, ks]) => [name, ks.filter((k) => OB.keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
   }
   // The repository as owner/repo, from its GitHub address (repoUrl); else the project's name.
   function onbSlug() {
@@ -361,12 +359,24 @@
     const first = OB.box.querySelector('.onboard-body button:not([disabled]), .onboard-body select:not([disabled]), .onboard-body input:not([disabled])');
     if (first) first.focus({ preventScroll: true });
   }
-  // The rules ks in the order Next sends them: Only the Test step runs tests goes before The Test step when it turns
-  // off, and after it (as ONBOARD has them) when it turns on. The engine refuses teststep=solo with teststeponly=on
-  // after each change: a copy of solo and off into a project with teststeponly on is refused when solo goes first.
+  // The rules ks in the order Next sends them. The rules that start work (STARTS: Push on landing, Your issues start
+  // in, Collaborators' issues start in) go last, so the rules that govern that work (Send landed cards to, the
+  // dependency guard, Push after a combined test run, the split rules) are saved before it can start: Push on landing
+  // saved on before Send landed cards to saved as Pull request could push to the default branch. Push on landing goes
+  // first when it turns off: Send landed cards to saved as Main, or Push after a combined test run saved off, while
+  // it is still on could push a landing held for a combined test run to the default branch. The two start rules go
+  // last at Held too: each start command wakes the loop (control(), lib/control.sh), so sent before the dependency
+  // guard is saved on, the woken pick could take an issue with an open dependency. Only the Test step runs tests goes before The
+  // Test step when it turns off, and after it when it turns on, in whichever order the step has them. The engine
+  // refuses teststep=solo with teststeponly=on after each change: a copy of solo and off into a project at on and on
+  // is refused when solo goes first, and a copy of on and on into a project at solo and off when teststeponly goes first.
+  const STARTS = ['push', 'start', 'start-collaborator'];
   function onbOrder(ks) {
-    const only = ks.includes('teststeponly') && ks.includes('teststep') ? onbValue('teststeponly', ctl())[2].rules.teststeponly : true;
-    return only !== false ? ks : ks.filter((k) => k !== 'teststeponly').flatMap((k) => (k === 'teststep' ? ['teststeponly', k] : [k]));
+    const v = ks.includes('push') && onbValue('push', ctl()), first = v && v[2].rules.push === false ? ['push'] : [];
+    ks = first.concat(ks.filter((k) => !STARTS.includes(k)), ks.filter((k) => STARTS.includes(k) && !first.includes(k)));
+    if (!ks.includes('teststeponly') || !ks.includes('teststep')) return ks;
+    const off = onbValue('teststeponly', ctl())[2].rules.teststeponly === false;
+    return ks.filter((k) => k !== 'teststeponly').flatMap((k) => (k !== 'teststep' ? [k] : off ? ['teststeponly', k] : [k, 'teststeponly']));
   }
   // Next on a step with Lanes and Cards at once both not set, and no Cards at once copied, sends the default of Cards
   // at once (cap off), which cuts the lanes past the default's count, while the Lanes row shows them at the value now.
@@ -520,7 +530,7 @@
     onbDraw();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
-    ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
+    ({ BUILDS, SETS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
     return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };

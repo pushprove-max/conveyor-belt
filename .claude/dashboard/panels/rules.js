@@ -67,7 +67,7 @@
 // Open issues: every open issue of the project, each with its state, filtered, sorted, picked and managed (issuesSection).
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
-// The setup (onboard: ONBOARD, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
+// The setup (onboard: its steps the groups of SETS, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends

@@ -413,19 +413,21 @@ is.
 Until you set up a repository, the **Rules** tab shows its setup above the panels, and the tab's mark shows 1. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
 Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
-project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step:
+project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
+the Rules tab, with the same name and the rules of that group:
 
-1. **What to build**: Build issues, Never build, Split large issues and its limits, Settings by card group, Self-heals
-   expiry and Automatic docs sweeps.
-2. **Landing**: Send landed cards to, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
-   Wait for the issues it depends on, Your issues start in and Collaborators' issues start in.
+1. **Which issues to build**: Build issues, Never build, Your issues start in, Collaborators' issues start in, Wait
+   for the issues it depends on, Split large issues and its limits, Settings by card group, Self-heals expiry,
+   Automatic docs sweeps and the dollar limits.
+2. **Landing and push**: Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined
+   test run, Lint check and Approve visible changes.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
-4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release suite runs on,
-   Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
-   dollar limits.
-5. **What needs your yes**: Approve visible changes, the rules of Done without asking, the switches of Cards with no GitHub
-   issue and Flaky-test issues start held.
-6. **Other rules**: a rule of the Rules tab that no step above names. This step shows only when there is such a rule.
+4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release
+   suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Skip the Test step and Test
+   step.
+5. **Done without asking**: the rules of Done without asking, the switches of Cards with no GitHub issue and
+   Flaky-test issues start held.
+6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
