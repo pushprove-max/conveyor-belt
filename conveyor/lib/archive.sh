@@ -20,11 +20,24 @@ ARCHLAST=$ARCHIVE/last
 ARCHEVERY=3600
 # The selection, of the card records' text (jq -n -R, each line an input; $off: the landed commits origin's default
 # branch does not hold, one a line; read only for a card pushed to a pull request): {left, cards: {<card>: <month>}, landed: [the landed list's lines]}. A line that is no
-# object with a card stays live.
+# object with a card stays live. A card whose lines name a follow-up issue (followups) that has not ended stays live
+# too: the readers of the live records alone (the dependency checks of onlyreport(), lib/run.sh, of control's deps and
+# of the views) find a follow-up through its parent's lines, and its own follow-ups through its lines (ups(), DEPS in
+# lib/prompts.sh). A follow-up has ended once a card of it landed or was pushed, in the records or in $gone (the
+# issues of the landed list and of the ended list's landed and pushed lines, one a line), and none of its own
+# follow-ups holds ($hold: the follow-ups not ended, and the issues whose lines name one held, through the chain). One
+# with no such card (open, building, blocked, a card shut, or closed on GitHub with no card) holds its parent live.
 # shellcheck disable=SC2016 # jq's own variables
 ARCHPICK='(now - $days * 86400 | todate) as $cut | ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $off
-  | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")] | group_by(.card)
-  | map((map(.time) | max) as $t | select($t < $cut and (if any(.step == "landed") then any(.step == "pushed") and (.[0].issue == 0 or any(.step == "issue"))
+  | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")]
+  | ([.[] | select(.step | IN("landed", "pushed")) | .issue | numbers | tostring] + ($gone | split("\n")) | map(select(. != "")) | INDEX(.)) as $fin
+  | [.[] | {i: (.issue | numbers | tostring), f: [.followups | arrays | .[] | numbers | tostring]} | select(.f != [])] as $fl
+  | ([$fl[].f[] | select($fin[.] == null)] | INDEX(.)
+     | until(. as $h | [$fl[] | select($h[.i] == null and any(.f[]; $h[.] != null))] == [];
+         . as $h | . + ([$fl[] | select($h[.i] == null and any(.f[]; $h[.] != null)) | .i] | INDEX(.)))) as $hold
+  | group_by(.card)
+  | map((map(.time) | max) as $t | select($t < $cut and all(.[] | .followups | arrays | .[] | numbers; $hold[tostring] == null)
+      and (if any(.step == "landed") then any(.step == "pushed") and (.[0].issue == 0 or any(.step == "issue"))
           and ((any(.[]; .step == "pushed" and (.pr | numbers)) | not) or all(.[] | select(.step == "landed"); $off[.sha | tostring] == null))
         else ([.[] | select(.step | IN("landed", "closed", "blocked"))] | last | .step) == "closed" end))
       | {card: .[0].card, t: $t, l: (map(select(.step == "landed")) | last)}) | sort_by(.t)
@@ -58,7 +71,8 @@ archiverun() {
     && sum=$(tail -c 4096 "$d/read" | cksum) \
     && { b=$(git rev-parse -q --verify "refs/remotes/${REMOTE-}/${BRANCH-}^{commit}") || b=''; } \
     && jq -rR 'fromjson? | objects | select(.step == "landed") | .sha | strings' "$d/read" | if [ -n "$b" ]; then offmain "$b"; else cat; fi > "$d/off" \
-    && jq -cnR --argjson days "$ARCHIVE_DAYS" --argjson batch "$ARCHIVE_BATCH" --rawfile off "$d/off" "$ARCHPICK" < "$d/read" > "$d/pick" \
+    && { landedall | cut -f2 && endedrecs | jq -r 'select(.step | IN("landed", "pushed")) | .issue | numbers'; } > "$d/gone" \
+    && jq -cnR --argjson days "$ARCHIVE_DAYS" --argjson batch "$ARCHIVE_BATCH" --rawfile off "$d/off" --rawfile gone "$d/gone" "$ARCHPICK" < "$d/read" > "$d/pick" \
     && left=$(jq -r '.left' "$d/pick") || { echo "conveyor: the archive run could not read the card records; nothing moved" >&2; rm -rf "$d"; return 0; }
   if jq -e '.cards == {}' "$d/pick" > /dev/null; then
     if [ "$(cat "$ARCHLAST" 2>/dev/null)" = 0 ]; then touch "$ARCHLAST"; else echo 0 > "$ARCHLAST"; fi

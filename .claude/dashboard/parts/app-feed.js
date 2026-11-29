@@ -10,13 +10,13 @@
     faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject, setProjectSort, setTab,
-    pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, undoLine, unread, when, withOlder;
+    pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject,
-    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, undoLine, unread, when,
+    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   function drawnFrom(p, part) {
@@ -142,11 +142,13 @@
   }
   // Open at start: whether a Claude Code session's start opens the Board in the browser (board_open). It is kept on the
   // server, in open.json beside time.json (POST /open-at-start), so every browser shows the same choice; it is read
-  // once, at the page's first draw of Customize as it loads. On until then, and when the server keeps none.
+  // once, at the page's first draw of Customize as it loads. On until then, and when the server keeps none. The read
+  // does not hold a reload to a new copy (uncounted): the new page reads it again, and an answer that is late or never
+  // comes would keep the page on the old copy.
   let openAtStart = true, openRead = false;
   function readOpenAtStart() {
     openRead = true;
-    window.fetch('open.json').then((r) => (r && r.ok ? r.json() : null)).then((o) => {
+    uncounted('open.json').then((r) => (r && r.ok ? r.json() : null)).then((o) => {
       if (o && typeof o.openAtStart === 'boolean' && o.openAtStart !== openAtStart) { openAtStart = o.openAtStart; drawCustomize(); }
     }).catch(() => {});
   }
@@ -546,8 +548,9 @@
   }
   // A page left open picks up a newer copy of itself, but only when the owner loses nothing by it: no focused field,
   // no field with text the owner typed, no two-click button or question that waits for its second click, no request
-  // in flight. Until then the head says "New version. Reload" beside the status mark; the page reloads once it is idle
-  // (looked at on each tick and each keystroke) or hidden.
+  // in flight (but for the uncounted open.json read, which the new copy does again). Until then the head says "New
+  // version. Reload" beside the status mark; the page reloads once it is idle (looked at on each tick and each
+  // keystroke) or hidden.
   let newer = false, reloading = false;
   // A field the owner typed in, by its panel, label and place among the panel's fields of that label (each project's
   // version in Release has the same label): a panel draws a field again (with the draft it keeps) as a new element in

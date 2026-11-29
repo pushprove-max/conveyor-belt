@@ -123,10 +123,13 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    in its step 2.
 
    When the suite fails, this step runs each failed case alone three times on the same commit, as **Run full test
-   suite** does. When more than one case failed, all of them first run again together, in one run. A case that passes
+   suite** does. Before each of these runs, Conveyor waits until the load of the machine that runs the tests is below
+   its CPU count, for at most ten minutes. When more than one case failed, all of them first run again together, in one run. A case that passes
    there is flaky, and only the cases that fail again run alone. Only an engine case or a case of a node test file runs by itself: a Python or other shell test file
    runs whole, and after a suite that timed out the whole suite runs. A case that passes each time alone is flaky. It
-   goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. When
+   goes on the flaky-test record with the source "release <version> <commit>", and it does not stop the release. A
+   file that the suite stopped at its time limit and that then passes does not stop the release either, and it does
+   not go on the flaky-test record: it hung only because the machine was busy. When
    the flaky-test record has this case from enough runs, Conveyor files an issue to make it stable, as it does after a
    full test run. When each failed case is flaky, the suite passes. The status then names the flaky cases, and the
    Release panel lists them in its step 2. A case that fails alone too stops the release, and the output gives the
@@ -273,7 +276,9 @@ fix card that was closed with no landed card stops this. Then run step 4 again y
 While `release-prep` or `release` runs, also while it makes the coverage map, the loop starts no new card, except the
 fix card for a red `main`. This is also true between `release-prep` and `release` when `release-run` runs the two.
 While a failed run has a fix card or fix issue that is open, the loop starts only the cards below. A fix issue that
-the control record holds, such as one that someone outside the project opened, does not turn this limit on.
+the control record holds, such as one that someone outside the project opened, does not turn this limit on. When each
+fix card of the failed run has landed or closed, the loop starts only the fix card for a red `main`. This continues
+until the run starts again, or until you stop its wait with `conveyor.sh release-run stop`.
 
 While the limit is on, the loop starts only these cards:
 

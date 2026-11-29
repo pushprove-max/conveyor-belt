@@ -230,7 +230,11 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
 push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
-must also be merged, whatever Land as is set to now. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
+must also be merged, whatever Land as is set to now. A finished card whose follow-up issue has not ended stays live
+after the 2 days. A follow-up has ended when a card of it landed or was pushed and each of its own follow-ups has
+ended too. The state of its GitHub issue does not count. A follow-up with no card yet, one that is building or blocked,
+one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up whose card landed, and
+whose own follow-ups have ended, has ended even when its issue is still open. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
 start from its kept work.
 Before the pick, the turn moves the lines of these older cards to `archive/`
 in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
@@ -252,7 +256,11 @@ is left (`runends`).
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
 control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn
-pick it. `conveyor.sh shut <card id>` takes it off the record, and it is never picked. It refuses a card that is a
+pick it. `conveyor.sh shut <card id>` takes it off the record, and it is never picked. These two commands also work on
+a card that was given back (by `conveyor.sh retry <card id>`, or by the loop after its first block) and waits for the
+loop to pick it again. `conveyor.sh retry` refuses such a card and tells you this. `conveyor.sh retry <card id>
+--fresh` moves its kept work out, so its next card builds from nothing (a land-branch card's next card starts from
+its branch's tip). A held card stays held. `shut` refuses a card that is a
 part of a split issue, which that issue waits for: hold it instead. `control hold` and `control
 release` take issue numbers and card ids in one list and act on each. If one argument does not fit (a card id that is
 not waiting to be picked, or a word that is neither an issue number nor a card id), they name it and change nothing.
@@ -270,7 +278,8 @@ runs, its claim is wrong, its defect is already fixed on main, or, at a level th
 declined for that: the judge marks it outside. It becomes an `OUTSIDE:` line of the review, with no fix round for
 this card, and a review with no accepted finding is a GO. When the card lands, each outside finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is; a card
-at the follow-up depth cap puts it on the self-heals list instead. The card's filed line names the follow-up of each
+at the follow-up depth cap puts it on the self-heals list instead, as does a card whose issue is a follow-up when the
+outside finding is of level P2 or P3 and names no pipeline file. The card's filed line names the follow-up of each
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. A line the reviewer
 itself starts with `OUTSIDE:` is a finding. From the first review on, a NO-GO whose findings are all new and all P2
 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
@@ -278,11 +287,11 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up, and for a docs sweep card whose review holds a `docs drift` finding
+follow-up depth cap, as it files no follow-up, and for a card whose review holds a `docs drift` finding
 on a line that the card changed (the finding's first `file:line`). This does not occur if another reason ends the loop at that review: `max-reviews` at
-its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. Such a finding is the one finding that
-blocks a card: if it is still open after the last review, the card blocks, and no follow-up and no docs list entry is
-filed for it. One scope rule holds at every level, P0 to P3: a finding is accepted
+its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. Such a finding of P0, P1 or P2 is the one finding that
+blocks a card: if it is still open after the last review, the card blocks. When each such finding is P3, the card
+lands and drops them. No follow-up and no docs list entry is filed for it. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
@@ -323,13 +332,14 @@ code. The record line keeps the kind of each finding as `effect`. A `harm` findi
 follow-up as before, and the follow-up's body names its kind and the judge's reason in a `Kind:` line. A finding of
 another kind outside the change, and on a follow-up card such a finding in the change, goes to the self-heals list
 (`selfheals.jsonl` of the state folder), or to the docs list for `docs drift` (`docsdrift.jsonl`, whose entries never
-expire): it becomes a `SELFHEALS:` line of the review, with no fix round and no
+expire), except `docs drift` on a line that the card changed, which the card's fix rounds fix (above): it becomes a `SELFHEALS:` line of the review, with no fix round and no
 follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, a finding
 in the change that is not `harm` never blocks a review: at any review whose accepted findings in the change are each
 of another kind, the findings go to their lists in the same way and the review gives GO. When a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
 list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
-list, and at that review no finding blocks the card: a `harm` one (or one with no kind) is filed as a follow-up as
+list, and at that review no finding blocks the card, except `docs drift` of P0, P1 or P2 on a line that the card
+changed (above): a `harm` one (or one with no kind) is filed as a follow-up as
 the card lands, at any level. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
 card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
@@ -575,7 +585,8 @@ Both take `--json`.
 
 The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 
-- `lib/testlist.sh`: the times a run records, the test results cache, and what the next run need not run again.
+- `lib/testlist.sh`: the times a run records, and what the next run need not run again.
+- `lib/testcache.sh`: the test results cache.
 - `lib/testlines.sh`: the lines that a test file ran of a file it read, and the test files that a change reaches by
   them.
 - `lib/mainred.sh`: the run on main of the tests that did not pass, the machine hold, and the fix cards of a red main.
@@ -1595,7 +1606,7 @@ the title's next word. Such a change keeps what the file tests, so its tests pas
 there. The file runs alone, with the change, on a test slot, through the pack's `test.fileCommand`. When that command
 also runs other test files, a failure of one of them is named as another test file the change selects, apart from the
 file's own failure. Before the change is applied, the file runs alone in the same way on main's code, in the same
-step, so both runs have the same load. The file must pass, and its CPU seconds with the change must be lower than on
+step. Other cards can start or end between the two runs, so the load on the machine can be different for each run. The file must pass, and its CPU seconds with the change must be lower than on
 main's code. When they are not, the card is blocked with "the file costs <after> CPU s with the change against
 <before> CPU s on main in the same step", with no review. When the run on main's code fails or gives no CPU seconds,
 the file is held to the median of its recent runs: the runs on the issue's "Last runs, newest first" line, as
@@ -1633,7 +1644,7 @@ Then the check depends on what the change does:
 
 - The change keeps the file and adds no test file: the check is the speed-up check above, with main's cost of the file
   in the same step (for stabilise, and for a merge that removes no test file, the file may cost up to 1.10 times its
-  cost on main's code, or as much as its recent runs when that run gives no CPU seconds; for a merge that removes test
+  cost on main's code, or as much as its recent runs when that run fails or gives no CPU seconds; for a merge that removes test
   files, the limit is the one given for merge above).
 - The change adds test files (a split): the new files run alone, with the change, on a test slot, and so does the rest
   of the old file when the change keeps it. When the command also runs other test files, a failure of one of them is
@@ -1646,8 +1657,8 @@ Then the check depends on what the change does:
   name, for each case, the test that still covers it, one line each: `COVERED-BY: <test file>: <case>`. Such a line is
   not a finding, and it stays in the review's record. A case with no test named is a finding.
 - For a merge that removes the file, the test files that the change modifies also run alone on main's code, without the change and with it.
-  They must pass both times. With the change, they may take their CPU seconds without it plus the figure of the removed
-  file. Otherwise the check fails and names the cause.
+  They must pass both times. With the change, they may take their CPU seconds without it plus the CPU seconds of the removed
+  file in its run alone on main's code (its figure when that run fails or gives no CPU seconds). Otherwise the check fails and names the cause.
 
 The card's `bugproof` line names the file and both numbers, as for a speed-up: `after` is the CPU seconds summed of a
 split, or of the files that a merge modifies, with the change, and null for a delete. For a merge, `before` is the
@@ -1657,9 +1668,11 @@ removes the file and changes another test file is a merge into that file; one th
 delete.
 
 The build of a speed-up or Optimize card is told the target. Before the build, the file runs alone on main's code to
-count its cases. The brief gives the CPU seconds that the check holds the file to (the median of its recent runs, or
-its median on record), its count of cases and their average CPU seconds. It also says how the check above takes a
-split, and what the issue's verdict asks.
+count its cases. The brief gives the CPU seconds of the file's recent runs (their median, or its median on record),
+its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
+each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists
+above give for its verdict. That limit comes from runs on main's code in the same step. The check uses the figure in
+the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks.
 
 The loop retries a blocked card by itself when the check above has changed since the card was blocked. When the loop
 starts, it looks at each issue whose last card is blocked by an older version of this check. It retries the card one
@@ -1887,6 +1900,25 @@ timed it, else the command's), `cpu` (the file's CPU seconds; null when its runn
 waited for its slot), `pid` while it runs, and `reason` for a failed one. `conveyor.sh testaction stop <id>` ends it,
 and every process it started, and frees its slot; its record says stopped.
 
+`conveyor.sh testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 root-cause debuggers of
+one case of a test file of main, for example `claude:<model>:high codex:<model>:medium`. Each debugger is a test
+action of its own: it takes a place of the 3 that run at once, and waits as queued when there is none. Its record is
+a session's, with `action` debug, `case`, its own `cli`, `model` and `effort`, and `round`, the id of the first
+debugger of the same command. Each debugger works in a worktree of its own of the commit of main at the ask, and it
+can run commands and change files there. It can write only in the worktree, `/tmp` and `$TMPDIR`: `codex` runs in its
+`workspace-write` sandbox, and `claude` runs its commands in the Claude Code sandbox and does not start when that
+sandbox cannot start. The Claude Code sandbox lets a command in a linked worktree write the main checkout's `.git`
+folder, so the debugger's settings deny writes to that folder: a debugger cannot move a branch of main. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) names only that
+case, and `test.fileCommand` (or Conveyor's own runner when the pack sets none) runs it. Its brief asks for the root
+cause with evidence, the smallest fix that keeps every check, the fault (test or engine), and 10 runs in a row after
+the fix. It asks for a report of at most 80 lines with the headings Cause, Evidence, Fault, Runs and Fix, in that
+order. The report is `<id>.txt`. `<id>.diff` is the diff of the worktree against that commit, kept before the
+worktree is removed. When the diff cannot be written, the debugger ends `failed`, and its worktree stays. A debugger
+runs for 45 minutes at most. A debugger runs on `claude` or `codex`. The command refuses (exit 2) a 4th debugger, a
+case the file does not have by its whole name, a path that is not a test file of main, an effort
+that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
+debugger, one on a line.
+
 `conveyor.sh testissue <test file> <title> <body>` is the Board's File an issue about one test file: it files the
 issue through the GitHub write path, with the pack's type and its last priority, prints its address, and keeps
 `{time, event: "filed", file, issue}` in `testactions/filed.jsonl`, so the file's row has the issue and its Close its
@@ -1929,8 +1961,9 @@ The checks of Fix hollow cases, Fix the waiting, Delete it and Make it run alone
 session changed the card. When a check no longer holds, the card is blocked with its reason.
 
 The snapshot's `testActions` holds `seat` (the Tests seat, or null), `limit` and `actions`: the records of the 20
-newest actions, running and kept, and of each file's newest older judge with a verdict, newest first; the other
-records stay in the state folder. Each also has `text`, the last 16,000 characters of its `<id>.txt` as it is at the
+newest actions, running and kept, of each file's newest older judge with a verdict, and of each debugger of a debug
+run that one of these is part of or that is one of a file's 5 newest debug runs, newest first; the other records stay
+in the state folder. Each also has `text`, the last 16,000 characters of its `<id>.txt` as it is at the
 snapshot (null when there is none), and `textCut`, true when that left the start out. So the Board's Tests page shows
 the text as it comes, and each result it lists has its text after the action ends and after a reload.
 
@@ -2206,7 +2239,11 @@ are. The Foreman's watcher asks for it when an issue it awaits is in neither `pu
 `metrics.cards` of the snapshot, so a push past the cut still wakes it.
 The snapshot's tests part keeps the newest 5 runs and test edits of each test file. `conveyor.sh history test <file>`
 prints the older ones of one file. The Board's Tests page asks the page server for them (`GET /older`) when you open
-the Timeline of that file. The Control tab's Landed today column shows the newest, and links to the Overview's Landed today for
+the Timeline of that file. `conveyor.sh history debug <round>` prints one debug run (the debuggers that one
+`testaction debug` started, by the id of the first): the commit of the run, main now, the commits of main since that
+commit, and the whole report and diff of each debugger, with each `path:line` of its report's Evidence part marked
+`same` (the line has the same text on main now), `changed`, or null (the commit has no such line). The Tests page asks
+the page server for it (`GET /debug`) when it shows that run. The Control tab's Landed today column shows the newest, and links to the Overview's Landed today for
 the older ones.
 
 ## Belt 3D

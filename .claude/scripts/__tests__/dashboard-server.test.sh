@@ -72,8 +72,7 @@ fresh() {
 # ready -- what every part but the first begins with: a certificate, the first user (max, the admin), the server, and
 # max logged in on this browser ($JAR, trusted).
 ready() {
-  cli make-cert >/dev/null || fail "ready: could not make the certificate"
-  printf '%s\n%s\n' "$PW" "$PW" | cli add-user max >/dev/null || fail "ready: could not add max"
+  cp -Rp "$SEED/." "$A/" || fail "ready: could not copy the certificate and the login store"
   serve
   [ "$(login "$JAR" true main-test)" = 200 ] || fail "ready: max could not log in: $(cat "$M/login.out")"
 }
@@ -119,6 +118,12 @@ dash() { printf 'window.DASH = {"updatedAt":"%s","panels":{"belt":{"error":null,
 nlines() { wc -l < "$1" | tr -d ' '; }
 PARTS=()
 started() { PARTS+=("$1:$!"); } # <part>, after its ( ... ) &
+# The certificate and the login store with max in it that ready() gives each part, made once here and copied: a
+# make-cert and an add-user (its scrypt) in each of ten parts cost about 5 CPU s a run. basics makes its own.
+SEED=$TOP/seed; mkdir -p "$SEED"; echo '{"noLoginHere": false}' > "$SEED/dashboard-auth.json"
+CONVEYOR_DASHBOARD_AUTH=$SEED/dashboard-auth.json cli make-cert >/dev/null \
+  && printf '%s\n%s\n' "$PW" "$PW" | CONVEYOR_DASHBOARD_AUTH=$SEED/dashboard-auth.json cli add-user max >/dev/null \
+  || fail "seed: could not make the certificate and add max"
 
 ( fresh basics "${PORTS[0]}"
 # No certificate, no server: it never falls back to plain HTTP.
@@ -655,6 +660,8 @@ cat > "$HM/conveyor/conveyor.sh" <<STUB
 # The Board's GitHub writes go through the host's gh-write (plan section 8, P5): recorded, then handed to gh.
 [ "\$1" != gh-write ] || { shift; printf '%s\n' "\$*" >> "$F/gh-writes"; exec gh "\$@"; }
 printf '%s %s\n' "CONVEYOR_MAIN=\$CONVEYOR_MAIN" "\$*" >> "$F/conveyor-calls"
+# The last call's arguments one a line: conveyor-calls joins them with spaces, so an argument split in two reads the same there.
+printf '%s\n' "\$@" > "$F/conveyor-args"
 # A call with the Board's mark of a release after the label came off (unlabel), which control release reads.
 [ -z "\${CONVEYOR_UNLABELED:-}" ] || printf '%s\n' "\$*" >> "$F/unlabeled-calls"
 [ ! -e "$F/conveyor-refuse" ] || { echo "conveyor: \$(cat "$F/conveyor-refuse")" >&2; exit 2; }
@@ -674,10 +681,13 @@ case \$1 in
   flaky) cat "$F/gh-writes" > "$F/flaky-saw" 2>/dev/null || :; pwd > "$F/flaky-pwd" ;;
   # suite-machine check --json: the lines of the check; exit 1 with them when a need is missing, as the engine does.
   suite-machine) printf '{"kind":"ssh","name":"box.example.com","ok":false,"needs":[{"need":"jq","ok":false,"detail":"not installed"}],"cpus":4,"slots":3}\n'; exit 1 ;;
-  # A test action's id (of its file, the last argument), or an issue's address; a file named gone is not main's.
+  # A test action's id (of its file, the last argument), or an issue's address (of its file, the first: the files of a
+  # list run at the same time, so no count of the calls names them); a file named gone is not main's, one named slow
+  # takes 1 s.
   testaction|testissue) [[ "\$*" != *gone* ]] || { echo "conveyor: the file is not a file of main" >&2; exit 2; }
+    [[ "\$*" != *slow* ]] || sleep 1  # sleep: a slow file's host call takes time, which a list must not add up
     [ "\$1" != testissue ] || echo "\${CONVEYOR_FOREMAN-unset}:\${CLAUDE_CODE_SESSION_ID-unset}" >> "$F/testissue-mark"
-    if [ "\$1" = testaction ]; then l=\${*: -1}; echo "id-\${l##*/}"; else echo "https://github.com/o/r/issues/\$(grep -c . "$F/conveyor-calls")"; fi ;;
+    if [ "\$1" = testaction ]; then l=\${*: -1}; echo "id-\${l##*/}"; else l=\${2##*/}; echo "https://github.com/o/r/issues/\${l%%.*}"; fi ;;
 esac
 STUB
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/gh-calls"\npwd >> "%s/gh-pwd"\ncase "$1 $2" in "issue view") echo "Old body" ;; "issue edit") cat > "%s/gh-body" ;; esac\n' "$F" "$F" "$F" > "$M/bin/gh"
@@ -692,9 +702,12 @@ jq -n --arg m "$HM" --arg l "$L" '{host: "buildhost", ssh: "user@buildhost", mai
 }
 # The host main the running server reports (GET /me, as the logged-in $GJ); any other than $HM is a real loop, so
 # the test stops before a POST reaches it (kill: ctl runs inside $(...), where exit would end only that subshell).
+# The header is read in bash, not by tr and awk: this runs before each of some 450 requests. Two such headers fail.
 host_guard() {
-  local hm; hm=$(command curl -s --cacert "$CERT" -b "$GJ" -D - -o /dev/null "$U/me" | tr -d '\r' \
-    | awk -F': ' 'tolower($1) == "x-conveyor-main" { print $2 }')
+  local h l hm=''; h=$(command curl -s --cacert "$CERT" -b "$GJ" -D - -o /dev/null "$U/me")
+  while IFS= read -r l; do
+    l=${l%$'\r'}; [[ ${l,,} == 'x-conveyor-main: '* ]] && hm=${hm:+$hm$'\n'}${l#*: }
+  done <<< "$h"
   [ "$hm" = "$HM" ] || { echo "FAIL: control_reaches_only_the_tests_host: the server's host main is '$hm', not $HM; nothing sent" >&2; kill "$$"; exit 1; }
 }
 ctl() {
@@ -710,8 +723,8 @@ calls() { cat "$F/conveyor-calls" 2>/dev/null; }
 
 # control_part <part> <port> -- a part on the control host, max logged in on control-test ($A/ct).
 control_part() {
-  fresh "$1" "$2"; ready; control_setup
-  restart; [ "$(login "$A/ct" true control-test)" = 200 ] || fail "control route: login refused"
+  fresh "$1" "$2"; control_setup; ready
+  [ "$(login "$A/ct" true control-test)" = 200 ] || fail "control route: login refused"
   GJ=$A/ct
 }
 # control_actions <action>... -- each action of `conveyor.sh control` reaches that command, on host.json's main, over
@@ -1018,14 +1031,27 @@ done
 [ "$(ctl "$(act test-issue "$(printf 'two\nlines')" body)")" = 400 ] && [ "$(ctl "$(act test-issue a.test.sh "$(printf 'two\nlines')" body)")" = 400 ] \
   && [ "$(ctl "$(act test-issue -x.test.sh title body)")" = 400 ] || fail "test_actions_take_only_their_shapes: a title of two lines answered '$(cat "$M/ctl.out")'"
 [ -z "$(calls)" ] && [ ! -e "$F/gh-writes" ] || fail "test_actions_take_only_their_shapes: ran '$(calls)' wrote '$(cat "$F/gh-writes" 2>&1)'"
+# Debug a case: one testaction debug of the file, its case by its whole name and each debugger. Bugs: a debug run
+# refused, or split as a list of files (its case and debuggers each run as a file); a debugger on a CLI that cannot
+# write (opencode), a 4th one, or none, sent on.
+for a in 'debug t/a.test.sh one' 'debug t/a.test.sh one opencode:m:high' 'debug t/a.test.sh one claude:m:huge' 'debug t/a.test.sh -x claude:m:low' \
+  'debug t/a.test.sh one claude:m:low claude:m:low claude:m:low claude:m:low'; do
+  # shellcheck disable=SC2086 # each word an argument
+  [ "$(ctl "$(act testaction $a)")" = 400 ] || fail "test_debug_takes_its_shape: 'testaction $a' answered '$(cat "$M/ctl.out")'"
+done
+[ "$(ctl "$(act testaction debug t/a.test.sh 'Queue: one' claude:claude-sonnet-5-5:high codex:gpt-6.1-sol:xhigh)")" = 200 ] \
+  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testaction debug t/a.test.sh Queue: one claude:claude-sonnet-5-5:high codex:gpt-6.1-sol:xhigh" ] \
+  && [ "$(cat "$F/conveyor-args")" = $'testaction\ndebug\nt/a.test.sh\nQueue: one\nclaude:claude-sonnet-5-5:high\ncodex:gpt-6.1-sol:xhigh' ] \
+  || fail "test_debug_takes_its_shape: testaction debug t/a.test.sh 'Queue: one' claude:claude-sonnet-5-5:high codex:gpt-6.1-sol:xhigh answered $(cat "$M/ctl.out") ran '$(calls)' with the arguments '$(cat "$F/conveyor-args" 2>&1)'"
 pass=$((pass + 3))
 # The Tests page's actions on many files (#72): a list of files in one POST is one action or issue a file, each
 # answered on its own, in the list's order. Bug: a list ran one command for all, ran only its first file, or answered
-# one text for all, so the Board could not tell which file was taken and which refused.
+# one text for all, so the Board could not tell which file was taken and which refused. The files run at the same time,
+# so the calls are compared sorted.
 fresh_control
 [ "$(ctl "$(act testaction judge t/a.test.sh t/b.test.sh t/c.test.sh)")" = 200 ] \
   && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"id-a.test.sh"},{"file":"t/b.test.sh","id":"id-b.test.sh"},{"file":"t/c.test.sh","id":"id-c.test.sh"}]' ] \
-  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testaction judge t/a.test.sh
+  && [ "$(calls | sort)" = "CONVEYOR_MAIN=$HM testaction judge t/a.test.sh
 CONVEYOR_MAIN=$HM testaction judge t/b.test.sh
 CONVEYOR_MAIN=$HM testaction judge t/c.test.sh" ] || fail "testaction_list_one_a_file: $(cat "$M/ctl.out") ran '$(calls)'"
 # An explain carries the browser's zone and Time setting (#770), which go with each file of a list; bug: the facts'
@@ -1033,18 +1059,27 @@ CONVEYOR_MAIN=$HM testaction judge t/c.test.sh" ] || fail "testaction_list_one_a
 fresh_control
 [ "$(ctl "$(act testaction explain --time America/New_York 24-hour t/a.test.sh t/b.test.sh)")" = 200 ] \
   && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"id-a.test.sh"},{"file":"t/b.test.sh","id":"id-b.test.sh"}]' ] \
-  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testaction explain --time America/New_York 24-hour t/a.test.sh
+  && [ "$(calls | sort)" = "CONVEYOR_MAIN=$HM testaction explain --time America/New_York 24-hour t/a.test.sh
 CONVEYOR_MAIN=$HM testaction explain --time America/New_York 24-hour t/b.test.sh" ] || fail "testaction_explain_time_each_file: $(cat "$M/ctl.out") ran '$(calls)'"
 fresh_control
 [ "$(ctl "$(act test-issue t/a.test.sh 'Optimize the test file t/a.test.sh' 'Median 12 CPU s. VERDICT: split' t/b.test.sh 'Optimize the test file t/b.test.sh' 'Median 9 CPU s. VERDICT: delete')")" = 200 ] \
-  && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"https://github.com/o/r/issues/1"},{"file":"t/b.test.sh","id":"https://github.com/o/r/issues/2"}]' ] \
-  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testissue t/a.test.sh Optimize the test file t/a.test.sh Median 12 CPU s. VERDICT: split
+  && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"https://github.com/o/r/issues/a"},{"file":"t/b.test.sh","id":"https://github.com/o/r/issues/b"}]' ] \
+  && [ "$(calls | sort)" = "CONVEYOR_MAIN=$HM testissue t/a.test.sh Optimize the test file t/a.test.sh Median 12 CPU s. VERDICT: split
 CONVEYOR_MAIN=$HM testissue t/b.test.sh Optimize the test file t/b.test.sh Median 9 CPU s. VERDICT: delete" ] || fail "test_issue_list_one_a_file: $(cat "$M/ctl.out") ran '$(calls)'"
 # One file refused leaves the others taken, and says why for that file alone.
 fresh_control
 [ "$(ctl "$(act testaction run t/a.test.sh t/gone.test.sh)")" = 200 ] \
   && [ "$(jq -c '.results' "$M/ctl.out")" = '[{"file":"t/a.test.sh","id":"id-a.test.sh"},{"file":"t/gone.test.sh","refused":"conveyor: the file is not a file of main"}]' ] \
   || fail "test_list_refuses_one_file_alone: $(cat "$M/ctl.out") ran '$(calls)'"
+# The files of a list run at the same time (#1859): 6 files of 1 s each answer in under 3 s, in the list's order. Bug:
+# one after another, a list of 18 took 70 s, the browser gave up on the request, and the page said every file refused.
+fresh_control
+t0=${EPOCHREALTIME/[^0-9]/}  # microseconds, with no decimal sign of the locale
+# shellcheck disable=SC2046 # each file an argument
+code=$(ctl "$(act testaction run $(seq -f 't/slow%g.test.sh' 6))"); took=$(( (${EPOCHREALTIME/[^0-9]/} - t0) / 1000 ))
+[ "$code" = 200 ] && [ "$took" -lt 3000 ] \
+  && [ "$(jq -c '[.results[].id]' "$M/ctl.out")" = '["id-slow1.test.sh","id-slow2.test.sh","id-slow3.test.sh","id-slow4.test.sh","id-slow5.test.sh","id-slow6.test.sh"]' ] \
+  || fail "test_list_runs_its_files_at_once: testaction run t/slow1..6.test.sh answered $code in ${took} ms: $(cat "$M/ctl.out")"
 # A list with a file of a bad shape, a test-issue list with a part missing, or a list over TEST_FILES_MAX runs nothing.
 fresh_control
 # shellcheck disable=SC2046 # each file an argument
@@ -1053,7 +1088,7 @@ for body in "$(act testaction judge t/a.test.sh -x.test.sh)" "$(act test-issue t
   [ "$(ctl "$body")" = 400 ] || fail "test_list_takes_only_its_shapes: '$body' answered '$(cat "$M/ctl.out")'"
 done
 [ -z "$(calls)" ] || fail "test_list_takes_only_its_shapes: ran '$(calls)'"
-pass=$((pass + 5))
+pass=$((pass + 6))
 # The Tests page's Mutation check (#79): the files selected are one ask, `mutate ask` with them all, which puts them at
 # the front of the idle queue. Bug: one call a file (each would go before the last, so the order turned round), a
 # command that ran a check now, or a file of a bad shape or a list over TEST_FILES_MAX that ran anything.

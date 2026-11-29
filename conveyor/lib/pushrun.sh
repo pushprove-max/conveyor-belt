@@ -70,7 +70,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     what='linked to the landings since the last push'
   fi
   # The files whose last pass in the test results cache read the same inputs as the commit has (cachehits(),
-  # lib/testlist.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
+  # lib/testcache.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
   # commit. With pushbatchtests all every file still runs, but such a file runs untraced: its list of inputs is fresh.
   [ ${#fs[@]} = 0 ] || while IFS= read -r f; do [ -z "$f" ] || hit[$f]=1; done < <(cachehits "$wt" 2>/dev/null)
   if [ -z "$all" ] && [ ${#hit[@]} != 0 ]; then
@@ -172,13 +172,15 @@ pushfile() { # <worktree> <test file> [<fresh>]
 # files whose list of inputs is fresh, each run with CONVEYOR_TEST_NOTRACE=1. While they run, and at their end, the
 # push record names the files done and failed (pushprog()).
 pushside() { # <worktree> <test.fileCommand> <file>...
-  local w=$1 fc=$2 f s lf l=$1.testlog/files wp; shift 2
+  local w=$1 fc=$2 f s lf l=$1.testlog/files wp me=$BASHPID; shift 2
   rm -f "$w.fresh"; [ ${#hit[@]} = 0 ] || printf '%s\n' "${!hit[@]}" > "$w.fresh"
   lf=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$lf" "$LOADSCALE")
   # While the files run, the push record names those whose end line the run's log has (pushprog()), each second.
-  # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends.
-  ( while sleep 1; do pushprog "$(printf '%s\n' "$@")" "$(sed -nE 's/^-- (ok|FAIL|timeout) //p' "$l" 2>/dev/null)" \
-      "$(sed -nE 's/^-- (FAIL|timeout) //p' "$l" 2>/dev/null)"; done ) 8>&- & wp=$!
+  # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends. It holds none of the
+  # push's descriptors (closefds(), lib/slots.sh: the test slot's lock above all), and it ends of itself once the
+  # push's shell is gone: a push killed with SIGKILL never ends it, and it must not hold the slot until a person does.
+  ( closefds; while kill -0 "$me" 2>/dev/null && sleep 1; do pushprog "$(printf '%s\n' "$@")" "$(sed -nE 's/^-- (ok|FAIL|timeout) //p' "$l" 2>/dev/null)" \
+      "$(sed -nE 's/^-- (FAIL|timeout) //p' "$l" 2>/dev/null)"; done ) & wp=$!
   # fileeach()'s own limit of a file is the number its FILELIMIT program prints: here testTimeout, for every file.
   ( cd "$w" && { [ -n "$SLOT_HOME" ] || slot_mine; } && export CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$w.testlog \
       CONVEYOR_TEST_TIME=$HERE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_NOTRACE='' CONVEYOR_TEST_FAILFAST='' \

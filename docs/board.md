@@ -75,9 +75,9 @@ tabs.
   being built with its step. Open the row to see each part as landed, building, waiting or blocked, with **Show its
   card**. Each part also keeps its own card in its column, so a blocked part is also in Needs you
   ([Issues](commands.md#issues)).
-- **Rules**: the panels **Rules**, **What these rules produce**, **Model prices**, **Held by you or a label** and
-  **Open issues**. On Control and Rules, the line that says what an action did, with its Undo, shows in the panel
-  where you did it.
+- **Rules**: the panels **Rules**, **Presets**, **Preview**, **Edit preset**, **Presets on this machine**, **What these
+  rules produce**, **Model prices**, **Held by you or a label** and **Open issues**. On
+  Control and Rules, the line that says what an action did, with its Undo, shows in the panel where you did it.
 - **Tests**: the project's test files.
 - **Benchmarks**: the project's SWE-bench runs and their arms ([Benchmarks tab](#benchmarks-tab)).
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
@@ -174,8 +174,9 @@ Click the button, then click it again. The text next to the button shows that th
 
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are
 using it when a field has the cursor, a field has text that you typed (also on another tab), a button or a question
-waits for you to confirm, or a request has no answer yet. Then the page shows **New version.** and a **Reload** button next to the
-status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
+waits for you to confirm, or a request has no answer yet. The read of **Open at start** is the one request that does
+not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
+**Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
 field, or when you go to another browser tab. Click **Reload** to load the new version at once.
 
 When a script file that the whole page needs does not load, the page shows "The page could not load all of its files."
@@ -655,7 +656,8 @@ for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 Under them, the group has the switch **Flaky-test issues start held**. It is Off by default: the loop can pick a
 flaky-test issue that Conveyor files or opens again. On, Conveyor holds the flaky-test issue that it files or opens again
 after a push, when the pre-push hook failed on test files that pass alone, until you release it. A flaky-test issue
-that Conveyor files for a case that failed in several places is not held. From a shell,
+that Conveyor files for a case that failed in several places is not held by this switch, but while new issues start
+held (`conveyor.sh control start held`), it starts held as any new issue does. From a shell,
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
@@ -694,6 +696,8 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
+An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
+your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 
 On the Rules tab, **Held by you or a label** groups the held issues by **Opened by** first: **Outside**, then
 **Collaborators**, then **You**. **Group by** also gives Area, Priority and Label. Each row shows who opened it, as in
@@ -701,6 +705,11 @@ the Queue panel. The Outside and Collaborators groups have **Read and queue…**
 one of their issues. It opens the walk-through in Needs you for the issues you hold in that group. A group that only
 labels hold keeps **Queue all**. The search finds an issue by its number, its title or
 `@login`.
+
+A row that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
+to build it** and a **Show the change** button. The button shows the text at your release (**At your yes**) beside the
+text now (**Now**). Click it again (**Hide the change**) to close them. Read the new text, then use **Queue** to
+release the issue again.
 
 **Open issues** on the Rules tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
@@ -1245,6 +1254,20 @@ Judge result starts with "Verdict:" and the verdict. When the verdict is speed u
 stabilise, the same button opens the Fix failures issue, with the causes that Judge found. The page scrolls to the
 issue, which shows the verdict, and the cursor is in its text.
 
+Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
+Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
+codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
+of these CLIs. Click Start to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
+nothing. The Debug run box of the file then shows the report of each debugger side by side: its CLI, model, effort
+and state, the Fault and Runs of its report, its Cause, and its Evidence lines. The build machine compares each
+Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"
+before its text. The box compares again each minute while it shows.
+When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does
+not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the report has no <heading>". Stop stops one
+debugger, and Stop all stops all of them. Full report shows the whole report and the diff. File this fix files an
+issue with the title "Fix <case> in <file>" and the Cause, Evidence, Fault, Runs and diff of the report. The list
+under the reports shows the earlier debug runs of the file. Click one to show it.
+
 The Timeline lists each Optimize issue filed for the file, each older "Speed up the test file" issue, and each card
 that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state: open,
 building, blocked (with the reason), landed (with the commit), or closed without landing. A card with no issue shows
@@ -1278,15 +1301,18 @@ file or more selected, a bar at the bottom of the screen shows how many, with Ju
 Clear. Judge, Run and Mutation check ask for all the selected files at once. After Mutation check, the rows show
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
 you can edit, and "File N issues" files them. Cancel files nothing. When you click an action, the bar shows a bar and
-"sent to the build machine" until the build machine answers. Then it shows the answer for each file, and each file
+"sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
 that it left out, with the reason: Optimize leaves out a file that runs other test files, and Judge needs a model for
 the test actions. For each Judge and Run that started, the bar shows its state: queued with how many are before it,
 running with its time bar, and then its result (the verdict, or passed or failed). Open "Its text" to read the text.
 For each Mutation check, the bar shows the state of the check of that file. One action takes at most 20 files.
+When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
+the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
 An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
 not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
-alone on main's code and then with the change, in the same step, so the two runs have the same load. With the change, it
+alone on main's code and then with the change, in the same step. Other cards can start or end between the two runs, so
+the load on the machine can be different for each run. With the change, it
 must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and
 both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). When the run on main's code fails
 or gives no CPU seconds, the file must pass in fewer CPU seconds than the median of the last runs that the issue lists,

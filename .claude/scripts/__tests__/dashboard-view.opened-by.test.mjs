@@ -12,7 +12,7 @@ const YOU = { login: 'owner', role: 'you', pastContributor: false };
 const PAT = { login: 'pat', role: 'collaborator', pastContributor: false };
 const SAM = { login: 'sam', role: 'outside', pastContributor: true };
 // One snapshot of every view: queued #20 (yours, a follow-up of pat's issue), #21 (pat's), #22 (sam's, released);
-// held #76 (sam's), #35 (pat's, by a label), #77 (yours); open #90 with no by; Needs you's held #50 (pat's), #51 (sam's,
+// built, waiting for the deploy, #60 (sam's) and #61 (yours); held #76 (sam's), #35 (pat's, by a label), #77 (yours); open #90 with no by; Needs you's held #50 (pat's), #51 (sam's,
 // a label also holds it).
 function opened() {
   const d = full();
@@ -23,6 +23,10 @@ function opened() {
     { repo: 'sample', issue: 22, title: 'Stranger', url: `${P}/22`, priority: 'P2', by: SAM },
   ];
   q.waiting = [];
+  q.awaitingDeploy = [
+    { repo: 'sample', issue: 60, title: 'Built for a stranger', url: `${P}/60`, since: null, by: SAM },
+    { repo: 'sample', issue: 61, title: 'Built for me', url: `${P}/61`, since: null, by: YOU },
+  ];
   const r = d.panels.rules.data;
   r.control = { ...r.control, held: [76, 77] };
   const [h76, h35] = r.open.held;
@@ -55,12 +59,26 @@ test('Queue: each row has the submitter chip in its tone, released by you and fr
   assert.deepEqual(chipsOf(row(2)).slice(1), [['@pat · collaborator', 'info']], 'pat\'s issue (#21)');
   assert.deepEqual(chipsOf(row(3)).slice(1), [['@sam · outside · past contributor', 'bad'], ['released by you', 'quiet']], 'sam\'s issue (#22), queued only by your release');
   const seg = Array.from(panel(w, 'queue').querySelectorAll('.queue-by button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]);
-  assert.deepEqual(seg, [['All (3)', 'true'], ['You (1)', 'false'], ['Collaborators (1)', 'false'], ['Outside (1)', 'false']]);
+  assert.deepEqual(seg, [['All (5)', 'true'], ['You (2)', 'false'], ['Collaborators (1)', 'false'], ['Outside (2)', 'false']]);
   act(panel(w, 'queue'), 'queue-by-outside').click();
   assert.deepEqual(queueRows(w), ['#22'], 'Outside shows sam\'s issue alone');
   assert.equal(act(panel(w, 'queue'), 'queue-by-outside').getAttribute('aria-pressed'), 'true');
   act(panel(w, 'queue'), 'queue-by-you').click();
   assert.deepEqual(queueRows(w), ['#20'], 'You shows your issue alone');
+});
+
+// Bug it catches: the Built, waiting for your PROD deploy group ignored Opened by, so sam's built issue stayed listed
+// under You, and its rows had no submitter chip.
+test('Queue: the Built group has the submitter chip on each row and Opened by shows only its group', () => {
+  const w = boot();
+  deliver(w, opened());
+  const built = () => panel(w, 'queue').querySelector('details.queue-group[data-group="built"]');
+  const rows = () => Array.from(built().querySelectorAll('ul > li'), (li) => [li.querySelector('.issue').textContent, chipsOf(li)]);
+  assert.deepEqual(rows(), [['#60', [['@sam · outside · past contributor', 'bad'], ['released by you', 'quiet']]], ['#61', [['You', 'quiet']]]]);
+  act(panel(w, 'queue'), 'queue-by-you').click();
+  assert.deepEqual(rows(), [['#61', [['You', 'quiet']]]], 'You shows your built issue alone');
+  act(panel(w, 'queue'), 'queue-by-collaborator').click();
+  assert.equal(built(), null, 'Collaborators has no built issue, so no Built group');
 });
 
 // Bug it catches: the held list mixed outside issues with the owner's, so one could be queued unread; Opened by is the
@@ -225,4 +243,27 @@ test('Needs you: a change of Show ends the walk-through', () => {
   assert.equal(act(panel(w, 'needs'), 'walk-queue'), null, 'no Queue #N for a project Show hides');
   pickProject(w, 'sample');
   assert.match(walk(w).textContent, /2 issues from collaborators and outside wait for your yes/, 'the walk-through ended');
+});
+
+// Issue 1807: the pick holds again an outside issue whose text someone changed after your yes (edited(), lib/pick.sh).
+// Bugs it catches: the held row looked like any other held issue, so the owner could queue the new text unread; or
+// there was no way to see what changed since the yes.
+test('Held list: a row held again after an edit has the warn chip that names the editor, and Show the change shows both texts', () => {
+  const w = boot({ tab: 'rules' });
+  const d = opened();
+  Object.assign(d.panels.rules.data.open.held.find((x) => x.issue === 76),
+    { reasons: [{ kind: 'you', outside: true, changed: 'kim' }], changed: { by: 'kim', before: 'Old text', now: 'New text' } });
+  deliver(w, d);
+  act(groupEl(w, 'Outside'), 'group').click();
+  const row = () => groupEl(w, 'Outside').querySelector('[data-issue="76"]');
+  assert.deepEqual(chipsOf(row()), [['@sam · outside · past contributor', 'bad'], ['Changed by @kim after your yes: read it again to build it', 'warn']]);
+  assert.equal(row().querySelector('.rules-change'), null, 'the texts start hidden');
+  act(row(), 'show-change').click();
+  assert.equal(act(row(), 'show-change').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(Array.from(row().querySelectorAll('.rules-change-side'), (s) => [s.querySelector('.reason').textContent, s.querySelector('pre').textContent]),
+    [['At your yes', 'Old text'], ['Now', 'New text']], 'the text at your yes beside the text now');
+  act(row(), 'show-change').click();
+  assert.equal(row().querySelector('.rules-change'), null, 'a second click hides them');
+  act(groupEl(w, 'You'), 'group').click();
+  assert.equal(act(groupEl(w, 'You'), 'show-change'), null, 'a row not held again has no Show the change');
 });

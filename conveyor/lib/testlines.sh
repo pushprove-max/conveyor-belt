@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The lines a test file ran of a file it read, kept with its pass, and the test files a change reaches by them.
-# Sourced, never run: by lib/testlist.sh, whose names it reads ($STATE, $TESTCACHE, $HERE).
+# Sourced, never run: by lib/testlist.sh. It reads $STATE (lib/paths.sh), $HERE (conveyor.sh) and $TESTCACHE
+# (lib/testcache.sh).
 
 # $TESTLINES, `<test file>\t<source>\t<blob>\t<lines>\t<gaps>`: of a test file kept in $TESTCACHE, the lines it ran of
 # a source in that pass, as its log names them (`TESTRUN lines`: the lines with code that ran, and the lines whose

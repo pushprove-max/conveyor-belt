@@ -318,13 +318,34 @@
   }
 
   // ---- under both: the held issues, grouped ----
+  // A row the pick held again after someone changed its text since your release (the snapshot's changed: {by, before,
+  // now}, edited() in lib/pick.sh): the warn chip that names them, and Show the change, which shows the text you said
+  // yes to beside the text now. The issues whose change is open stay so across redraws.
+  const changeOpen = new Set();
+  function changedPart(x, li) {
+    const h = S.ctx.h, c = x.changed;
+    if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return null;
+    li.append(S.ctx.chip(`Changed by @${c.by} after your yes: read it again to build it`, 'warn'));
+    const open = changeOpen.has(x.issue);
+    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${x.issue}: the text at your yes beside the text now`,
+      () => { if (changeOpen.has(x.issue)) changeOpen.delete(x.issue); else changeOpen.add(x.issue); draw(); });
+    b.setAttribute('aria-expanded', String(open));
+    li.append(b);
+    if (!open) return null;
+    const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), h('pre', 'seen', text)); return p; };
+    const box = h('div', 'rules-change');
+    box.append(side('At your yes', typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved'),
+      side('Now', typeof c.now === 'string' ? c.now : ''));
+    return box;
+  }
   function heldRow(x) {
     const h = S.ctx.h, li = h('li', 'rules-held-row'), t = `#${x.issue}`;
     li.dataset.issue = String(x.issue);
     li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'rules-prio', prio(x)), ...[S.ctx.submitter(x.by)].filter(Boolean));
     x.holds.forEach((l) => li.append(S.ctx.chip(l, 'warn')));
+    const change = changedPart(x, li);
     const m = moveOf(x.issue);
-    if (m && !m.error) { li.classList.add('is-pending'); li.append(moveNote(m)); return li; }
+    if (m && !m.error) { li.classList.add('is-pending'); li.append(moveNote(m)); if (change) li.append(change); return li; }
     if (m) li.append(moveNote(m));
     if (x.how === 'release') li.append(button('Queue', 'btn-quiet', 'queue', `Queue ${t}: release it from the hold`, () => queueOne(x)));
     else if (x.how === 'unlabel') {
@@ -338,6 +359,7 @@
       const r = x.rest[0] || {};
       li.append(h('span', 'board-from', r.kind === 'standing' ? 'a standing rule skips it' : r.kind === 'rule' ? `also skipped: ${why(r.rule)}` : r.kind === 'waits' ? 'also waits for another issue' : r.kind === 'approve' ? 'also waits for your yes before its build' : 'also held by its card'));
     }
+    if (change) li.append(change);
     return li;
   }
   // The issues a collaborator or someone outside opened are read before they are queued: their Opened by group has

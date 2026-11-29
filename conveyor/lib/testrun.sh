@@ -46,7 +46,7 @@
 # has the runner's next line joined to its last, and could else hide its case by leaving the later file no line.
 # A case has its first such line, cut to 200 characters at a word. of is the files selected,
 # else those the logs name (null when none). timeout is null unless the run ran out of time (exit 124): then the
-# seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none). passed is the files the logs say
+# seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none), never one still waiting for its temp space (a `TESTRUN wait<TAB><file>` line and no `TESTRUN start<TAB><file>` line after it: share_run, .conveyor/test-share.sh), as its tests never started. passed is the files the logs say
 # ended ok (tests() runs them no more on the same change), a file begun and not ended in one log too when another log
 # ended it (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
 # once that command ends), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
@@ -78,13 +78,14 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
   own=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn '[inputs | capture("^conveyor: (?<f>.*\\S) timed out: it ran past its time limit, (?<n>[0-9]+) s, and it was stopped there(; .*)?$") | {key: .f, value: (.n | tonumber)}] | from_entries') || own='{}'; mapfile -t logs < <(testlogs "${1%.test}"); [ ! -d "${1%.test}.testlog" ] || packget "${3:-test.command}" cmd 2>/dev/null || cmd=''
   # Each log begins on a line of its own: a log that ends without a newline would else join the next log's mark.
   log=$(for log in "${logs[@]}"; do printf '\n\001\n'; cat "$log" 2>/dev/null; done | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | jq -cRn "$named"'
-    (reduce inputs as $l ({n: null, files: [], order: [], failed: [], open: [], ended: [], notrun: [], host: [], limit: []};
-      . as $s | ([$l | capture("^== (?<f>.*\\S.*)")][0].f) as $b | ([$l | capture("^-- notrun (?<f>.*\\S.*)")][0].f) as $x | ([$l | capture("^-- timeout (?<f>.*\\S.*)")][0].f) as $lf | ([$l | capture("^TESTRUN host\t(?<f>[^\t]*\\S[^\t]*)\t")][0].f) as $hf
+    (reduce inputs as $l ({n: null, files: [], order: [], failed: [], open: [], ended: [], notrun: [], host: [], limit: [], waiting: []};
+      . as $s | ([$l | capture("^== (?<f>.*\\S.*)")][0].f) as $b | ([$l | capture("^-- notrun (?<f>.*\\S.*)")][0].f) as $x | ([$l | capture("^-- timeout (?<f>.*\\S.*)")][0].f) as $lf | ([$l | capture("^TESTRUN host\t(?<f>[^\t]*\\S[^\t]*)\t")][0].f) as $hf | ([$l | capture("^TESTRUN (?<k>wait|start)\t(?<f>.*\\S.*)")][0]) as $w
       | ([$l | capture("^-- (?<r>ok|FAIL) (?<f>.*\\S.*)") | .f |= (named($s.open[-1]) // (sub("^ +"; "") | named($s.open[-1]) // named($s.order[-1]) // sub(" .*"; "")))][0]) as $e
       | ([$l | capture("^TESTRUN files=(?<n>[0-9]+)")][0].n) as $n
       | if $l == "\u0001" then .order += [[]] | .open += [[]] | .ended += [[]]
         elif $b then .files |= (. + [$b] | unique) | (if .order[-1] | index($b) then . else .order[-1] += [$b] end) | .open[-1] += [$b]
         elif $e then .files |= (. + [$e.f] | unique) | .open[-1] -= [$e.f] | .ended[-1] += [$e.f] | if $e.r == "FAIL" and (.failed | index($e.f) | not) then .failed += [$e.f] else . end
+        elif $w then (if $w.k == "wait" then .waiting |= (. + [$w.f] | unique) else .waiting -= [$w.f] end)
         elif $x then .notrun |= (. + [$x] | unique) elif $lf then .limit |= (. + [$lf] | unique) elif $hf then .host |= (. + [$hf] | unique) elif $n then .n += ($n | tonumber) else . end) | .failed -= .host | .notrun -= .host)') || return 1
   out=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | awk '{ k = /== / || /^[[:space:]]*(not ok |ok |✔|✖)/ || /^FAIL \[/ || /^ *[.][.][.]$/ || (/^ *---$/ && prev ~ /^ *(not )?ok /) || /\/[^():]*:[0-9]+:[0-9]+\)?([[:space:]]*[{])?[[:space:]]*$/ || /^[[:space:]]*File "\//; if (py && /^[^[:space:]]/ && !/^Traceback /) { k = 1; py = 0 }; if (/^[[:space:]]*File "\//) py = 1; prev = $0; if (k) print }' | jq -cRn --arg rc "$2" --arg sec "$(cat "${1%.test}.limit" 2>/dev/null || echo "${TEST_TIMEOUT:-}")" --arg cmd "$cmd" --argjson own "$own" --slurpfile log <(printf '%s' "$log") --slurpfile rec <(cat "${1%.test}.testlog"/results/* 2>/dev/null | jq -cR 'fromjson? // empty') \
     --arg rx "${FRAMERX:-}" --arg pyrx "${PYFRAMERX:-}" --arg wd "$wd" --arg wdr "$wdr" '$log[0] as $log | '"$named ${FRAMEJQ:-def frame: null; def pyend(\$l): false;} ${RECJQ:-def recs(\$r; \$l): .;} $(tapjq 2>/dev/null || printf %s 'def tapname: .; def tapyaml: .;')"'
@@ -156,7 +157,7 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
     | recs($rec; $log) | .files |= ([.[] | select(.file != "") | .cases[].name] as $fc | map(if .file == "" then .cases |= map(select(IN(.name; $fc[]) | not)) else . end) | map(select(.file != "" or .cases != []))) | (($log.open | flatten) - $log.notrun - $log.host) as $open | ([range(0; $log.open | length) as $r | $log.open[$r][] | select(. as $f | any(range(0; $log.ended | length); . != $r and IN($log.ended[.][]; $f)))] - $log.limit) as $shut | ($log.files - $log.failed - ($open - $shut) - $log.notrun - $log.host) as $passed | .files as $fs
     | {of: ($log.n // ($log.files | length | if . == 0 then null else . end)),
        files: (.files | map((.cases |= map(. + if $at[.name] then {at: $at[.name]} else {} end)) + if .cases == [] and $fat[.file] then {at: $fat[.file]} else {} end)),
-       timeout: (if $rc == "124" then ($only // ($open | last)) as $tf | {sec: (if $tf and ($log.limit | index($tf)) then $own[$tf] else null end // ($sec | tonumber? // $sec)), file: $tf} else null end),
+       timeout: (if $rc == "124" then ($only // ($open - $log.waiting | last)) as $tf | {sec: (if $tf and ($log.limit | index($tf)) then $own[$tf] else null end // ($sec | tonumber? // $sec)), file: $tf} else null end),
        passed: $passed,
        okcases: [.oks | to_entries[] | .key as $f | select(IN($passed[]; $f) | not)
          | {file: $f, cases: ((.value | unique) - [$fs[] | select(.file == $f) | .cases[].name])} | select(.cases != [])],
@@ -397,7 +398,7 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     if [ $r = 0 ]; then [ -z "$o" ] || printf '%s\n' "$o" > "$1.oldtimes"; else rm -f "$1.rerun"; fi
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
-    # It keeps off the files that passed before with the same inputs (testlist.sh cacheoff()), its log saying so (cw): not the full
+    # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
     # test suite, which runs whole.
     [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
 }

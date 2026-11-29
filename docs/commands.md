@@ -176,6 +176,8 @@ Tests:
 - `flaky add <case> <source> <note>` adds a flaky-test entry. `flaky off` adds one and files no issue.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
+  `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
+  cause of one case, each in a copy of main that it can change.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
@@ -295,7 +297,8 @@ Reading the belt:
 - `cards` and `health` print the cards and the health record.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
-  declined.
+  declined. `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
+  and each Evidence line of a report compared at the commit of the run and on main now.
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.

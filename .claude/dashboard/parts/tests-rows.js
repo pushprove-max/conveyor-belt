@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, draw;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, debugBtn, debugBox, debugRun, draw;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -268,20 +268,26 @@
       const [first, ...rest] = byVerdict(x);
       li.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(first.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(first)}`);
       rest.forEach((p) => li.append('; ', h('span', 'board-label', kindSaid(p.verdict)), ` · ${casesSaid(p)}`));
+      // Debug, on each case of the line: the "Debug a case" box opens under this list (parts/tests-debug.js).
+      const dbg = h('span', 'tests-debug-cases');
+      list(x.cases).filter((c) => typeof c === 'string').forEach((c) => dbg.append(' ', debugBtn(f.file, c, 'failures')));
+      li.append(dbg);
       ul.append(li);
     });
-    el.append(ul);
+    el.append(ul, ...[debugBox(f.file, 'failures')].filter(Boolean));
     return el;
   }
   function more(f) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, the rest of its actions, the editors picked, the tiles, its failures and the 3 latest events.
+    // Overview: the diagnosis, the rest of its actions, the editors picked, the tiles, its failures, its Debug run and the 3 latest events.
     const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f);
     ov.append(diagnosis(f));
     if (acts) ov.append(acts);
     ov.append(...editors(f), tiles(f));
     if (fl) ov.append(fl);
+    const dr = debugRun(f);  // its debug runs' reports, side by side (parts/tests-debug.js)
+    if (dr) ov.append(dr);
     const latest = h('div', 'tests-latest'), ul = h('ul', 'tests-runs tests-tl');
     ul.setAttribute('aria-label', `The latest events of ${file}`);
     all.slice(0, 3).forEach((x) => ul.append(eventLine(x, opt, any, false)));
@@ -748,7 +754,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl,
-      draw } = shared);
+      debugBtn, debugBox, debugRun, draw } = shared);
     return { ISSUE_URL, drawSet, drawTests };
   });
 })();

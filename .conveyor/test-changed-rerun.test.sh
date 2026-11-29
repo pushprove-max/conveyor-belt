@@ -120,6 +120,11 @@ p_nodecases() {
   printf 'fail\t%s\ttwo (x) [y]\n' "$n" > "$T/rerun"
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | tr '\n' ' ')
   [ "$got" = "two " ] && [ "$(cat "$T/rc")" = 0 ] && ok "on a clean tree, a node test file runs only the list's failed case" || no "node, clean tree: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
+  # Catches a one-file run (test.fileCommand, as a debugger's run of one case: conveyor.sh testaction debug) that ran
+  # the whole node file: the file was chosen before the list was read, so its `fail` case was taken as no filter.
+  rm -f "$R/ran"; (cd "$R" && CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun bash .conveyor/test-changed.sh --file "$n") > "$T/out" 2>&1; echo $? > "$T/rc"
+  got=$(ranlines "$R/ran" | tr '\n' ' ')
+  [ "$got" = "two " ] && [ "$(cat "$T/rc")" = 0 ] && ok "a one-file run of a node test file runs only the list's failed case" || no "node, --file $n: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
   echo 'void 0;' >> "$R/$n"
   printf 'ok\t%s\tone\nok\t%s\ttwo (x) [y]\n' "$n" "$n" > "$T/rerun"
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | tr '\n' ' ')
@@ -128,6 +133,21 @@ p_nodecases() {
   printf 'pass\t%s\noff\t%s\tone\nchanged\t%s\n' "$n" "$n" "$n" > "$T/rerun"
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | sorted)
   [ "$got" = "three two " ] && [ "$(cat "$T/rc")" = 0 ] && ok "a node test file a change selects leaves out the cases the list's off lines name" || no "node, off cases: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+# Bug it catches: a Python (unittest) test file ran whole whatever the list's `fail` line named of its cases, so a
+# debugger's one-file run of one case (conveyor.sh testaction debug, test.fileCommand) also ran the file's other
+# cases. A real Python test file: its `fail` case runs alone by its whole name, and test_one_more, whose name holds
+# test_one, does not run with it.
+p_pycases() {
+  local n=board/__tests__/p.test.py
+  mkdir -p "$R/board/__tests__"
+  printf "import os\nimport unittest\nR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ran')\n\n\ndef r(s):\n    with open(R, 'a') as f:\n        f.write(s + '\\\\n')\n\n\nclass C(unittest.TestCase):\n    def test_one(self):\n        r('one')\n\n    def test_one_more(self):\n        r('more')\n\n    def test_two(self):\n        r('two')\n\n\nif __name__ == '__main__':\n    unittest.main()\n" > "$R/$n"
+  git -C "$R" add -A && git -C "$R" commit -qm py
+  printf 'fail\t%s\ttest_one\n' "$n" > "$T/rerun"
+  rm -f "$R/ran"; (cd "$R" && CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun bash .conveyor/test-changed.sh --file "$n") > "$T/out" 2>&1; echo $? > "$T/rc"
+  got=$(ranlines "$R/ran" | tr '\n' ' ')
+  [ "$got" = "one " ] && [ "$(cat "$T/rc")" = 0 ] && ok "a one-file run of a Python test file runs only the list's failed case" \
+    || no "python, --file $n with rerun 'fail $n test_one': ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
 }
 # Bug it catches (issue 469): a case the loop keeps off card runs as flaky (conveyor.sh flakyoff()) ran again once a
 # fix's `changed` line selected its area: the fresh cases were added back after the `ok` lines were taken out. Its `off`
@@ -452,7 +472,7 @@ p_mapmainentry() {
     || no "--file conveyor/tests/a.test.sh after main added x2.sh to area a: ran '$got': $(cat "$T/out")"
 }
 
-for p in rerun mainrun mainwhole nodecases flakyoff slowoff killed fixengine fixtest mainmoved fixpassed \
+for p in rerun mainrun mainwhole nodecases pycases flakyoff slowoff killed fixengine fixtest mainmoved fixpassed \
   core firstwhy handrun noarea why unlisted cover linked mapmainother mapmainentry; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do

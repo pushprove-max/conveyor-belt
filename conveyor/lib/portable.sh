@@ -145,6 +145,9 @@ diffid() { # < diff
   LC_ALL=C grep -aEv '^(@@|index )' > "$f"; [ ! -s "$f" ] || git hash-object "$f"; rm -f "$f"
 }
 
+# The sha256 of stdin, in hex: sha256sum on Linux, shasum on macOS.
+p_sha256() { local s; if p_darwin; then s=$(shasum -a 256) || return 1; else s=$(sha256sum) || return 1; fi; printf '%s\n' "${s%% *}"; } # < data
+
 # True when <file> changed in the last <seconds>.
 p_newer() { [ -n "$(find "$1" -newermt "@$(($(date +%s) - $2))" 2>/dev/null)" ]; } # <file> <seconds>
 

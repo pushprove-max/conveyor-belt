@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the release limit on the pick (rellimit(), lib/pick.sh). While a release run is under way, or a red one
 # waits on an open fix card (its record's fixes, relfixes(), lib/fulltest.sh), pick() takes only that release's fix
-# issues and fix cards, their review follow-ups and a main-red fix card; `release-run stop` (relstopwaiting()) ends it.
+# issues and fix cards, their review follow-ups and a main-red fix card; once each fix has landed or closed, only a
+# main-red fix card until the run starts again (restarted). `release-run stop` (relstopwaiting()) ends it.
 # Each case calls pick() as the loop's turn does, under the records' lock, or the turn's pick itself (turnpick(): the
 # same-file check, then the pick). The record's fixes are never written ahead: the pick reads them itself.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -213,8 +214,8 @@ t_rellimitfresh() {
 }
 
 # Bug: the landing of the release's only fix card (no GitHub issue) had gone to the ended list, so the fix list read it
-# as open again: the limit held #5 for ever, as the pick never took the landed card again. The pick takes #5, and the
-# record's fixes say the card landed.
+# as open again: the limit held #5 for ever, as the pick never took the landed card again. The record's fixes say the
+# card landed, and the pick takes nothing, as the release waits to run again (issue 1846).
 t_rellimitarchived() {
   setup "[$(issue 5 2026-01-01 P1)]"
   rlcards 'c20261119T110000-p-0|fix a|Release fix: 1.1.0|c20261119T110100-p-0|2026-11-19T11:00:00Z'
@@ -222,8 +223,48 @@ t_rellimitarchived() {
     result: "ok", sha: "abc", reason: "", product: false}' >> "$ST/archive/ended.jsonl"
   rlrun .
   local got; got=$(rlpick) || exit 1
-  [ "${got%% *}" = 5 ] && jq -e '.fixes == [{issue: null, card: "c20261119T110000-p-0", ids: ["c20261119T110000-p-0", "c20261119T110100-p-0"], state: "landed"}]' "$RUN" > /dev/null \
-    || fail "with release 1.1.0's only fix card landed and its lines in the ended list, the pick took '$got', not #5, or the fixes are wrong: $(cat "$RUN" "$T/$CASE/run.out")"
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
+    && jq -e '.fixes == [{issue: null, card: "c20261119T110000-p-0", ids: ["c20261119T110000-p-0", "c20261119T110100-p-0"], state: "landed"}]' "$RUN" > /dev/null \
+    || fail "with release 1.1.0's only fix card landed and its lines in the ended list, the pick took '$got', or the limit did not read it landed, or the fixes are wrong: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Bug (issue 1846): once the last fix of red release-prep 1.1.0 (#20) had landed, the limit went off before relfixes()
+# started the run again, and the next pick took the queued #5 while the release still had to run its suite. The pick
+# takes nothing and the log says the release waits to run again; once the record says restarted, the pick takes #5.
+t_rellimitwait() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED))"
+  landed 20 >> "$ST/cards.jsonl"
+  rlrun .
+  local got
+  got=$(rlpick) || exit 1
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards; pick takes only a main-red fix card' "$T/$CASE/run.out" \
+    && jq -e '.fixes == [{issue: 20, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "with release 1.1.0's only fix #20 landed and no new run, the pick took '$got', or the log did not say why: $(cat "$RUN" "$T/$CASE/run.out")"
+  jq '.restarted = "2026-11-19T13:00:00Z"' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" || fail "the record could not be marked restarted"
+  got=$(rlpick) || exit 1; [ "${got%% *}" = 5 ] || fail "with release 1.1.0 restarted, the pick did not take #5: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug (issue 1846): the last fix of red release-prep 1.1.0 (#20, built by a card) closed with no landing, and the limit
+# went off, so the queue started while the release still waited. The pick takes nothing, and the fixes say #20 closed.
+t_rellimitclosed() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED))"
+  rlline 20 c20261119T113000-p-20 picked; rlline 20 c20261119T113000-p-20 closed
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
+    && jq -e '.fixes == [{issue: 20, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "with release 1.1.0's only fix #20 closed with no landing and no new run, the pick took '$got', or the log did not say why: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Bug: an outsider's issue #22 that says `Release fix: 1.1.0` closed before adopted() could hold it, so it reached the
+# record's fixes, and the wait to run again held the whole queue with no fix of the owner's. No card built #22: the
+# limit stays off, and the pick takes #5.
+t_rellimitoutsider() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 22 CLOSED | jq -c '.authorAssociation = "NONE"'))"
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ "${got%% *}" = 5 ] && jq -e '.fixes == [{issue: 22, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "with an outsider's closed #22 the only fix of release 1.1.0, the pick took '$got', not #5: $(cat "$RUN" "$T/$CASE/run.out")"
 }
 
 # Bug: `release-run stop` refused a red release whose fix #21 was filed but not yet read into its record: "no release

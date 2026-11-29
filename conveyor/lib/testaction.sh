@@ -14,16 +14,15 @@
 # OpenCode one the review's read-only agent (ocrun()). The ask returns once the session has started, or is queued
 # behind TAMAX running actions (taqueue()).
 # Each action keeps, in $TESTACTS: <id>.json, its record: {id, action, file, project, commit (main's commit at the
-# ask, the one it reads), start (the ask while it is
-# queued, then its start), end (null while it runs), state (queued, running, done, stopped, failed or timed out), cli,
-# model, effort, limit (TESTACTION_TIMEOUT, the seconds it
-# may run), zone and hours (explain: its --time, the zone, or null for this machine's, and the clock of its facts' times), verdict (judge: the word its text's last line names, VERDICT: <keep | speed up | split | merge | delete |
+# ask, the one it reads), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
+# running, done, stopped, failed or timed out), cli, model, effort, limit (TESTACTION_TIMEOUT, the seconds it may run;
+# a debugger's TADEBUGLIMIT, lib/testdebug.sh, with its case and round), zone and hours (explain: its --time, the zone, or null for this machine's, and the clock of its facts' times), verdict (judge: the word its text's last line names, VERDICT: <keep | speed up | split | merge | delete |
 # stabilise | indirect> (taverdict()), else "no verdict"; explain: null), hollow and hollowSkipped (judge: the hollow cases its HOLLOW lines name, and the
 # HOLLOW lines that could not be read: tahollow()), causes (judge: the causes of its failures its CAUSE lines name,
 # tacauses()), waits (judge: the waits its WAIT lines name, tawaits()), direct (judge: the proxy parts its DIRECT lines name, with the cases the file does not define in dropped, tadirectin()), pid (the process to stop while it runs) and reason (failed: why)}; <id>.txt, the
 # session's text, written as the session writes it; <id>.events and <id>.err, the CLI's output and its errors. All of
 # it stays after the session ends. `conveyor.sh testaction stop <id>` ends that one session and no other, or takes a
-# queued one off, unstarted.
+# queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()).
 # `conveyor.sh testaction run <test file>` is no session: it runs the file alone, now, on a test slot (tafile()).
 TESTACTS=${STATE%/*}/testactions
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
@@ -34,8 +33,7 @@ TAVERDICTS='keep|speed up|split|merge|delete|stabilise|indirect'
 TATEXT='fromjson? // empty | objects | if .type == "assistant" then .message.content[]? | select(.type == "text") | .text | strings | . + "\n"
   elif .type == "item.completed" and .item.type == "agent_message" then .item.text | strings | . + "\n"
   elif .type == "text" then .part.text | strings | . + "\n" else empty end'
-# What the judge is asked of the hollow cases; the check of a Fix hollow cases card asks it too (hollowproof(),
-# lib/speedproof.sh).
+# What the judge is asked of the hollow cases; the check of a Fix hollow cases card asks it too (hollowproof(), lib/speedproof.sh).
 TAHOLLOWASK="name each hollow case of the file, a case that passes without proving anything, on a line of its own: HOLLOW: <case> | <kind> | <one-line reason>. The kind is one of: mock-echo (it only checks that a mock returned what the mock was told to return), text-only (it only checks that a file contains some text), no-assert (it has no assertion), defined-only (it only checks that a value is defined or truthy). Give no HOLLOW line when no case is hollow."
 # What it is asked of the waits (#189): the Tests page marks a file Waits when its last run took more than 2 times its
 # CPU time on the clock (WAITRATIO, lib/testrun.sh).
@@ -374,7 +372,7 @@ taput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.ne
 # A Tests action's run (TALIMIT, its record, which tarunfile() alone writes while it runs) given the limit its run has
 # once testonce() scaled it, so the Board's Running line gives that limit, not the one asked. A record it cannot read is left.
 talimit() { local r; r=$(jq -ce --argjson l "$1" 'objects | .limit = $l' "$TALIMIT" 2>/dev/null) && taput "$TALIMIT" "$r"; } # <seconds>
-testaction() { # <judge | explain | run> <test file> | stop <id>
+testaction() { # <judge | explain | run> <test file> | debug <test file> <case> <debugger>... | stop <id>
   # An explain's --time: the time zone and Time setting of the Board that asked, which its facts' times are given in
   # (tawhen()); with none, this machine's zone and a 12-hour clock.
   local zone="" hours=12-hour
@@ -386,8 +384,9 @@ testaction() { # <judge | explain | run> <test file> | stop <id>
   case ${1:-}:$# in
     stop:2) tastop "$2"; return ;;
     run:2) tafile "$2"; return ;;
+    debug:*) shift; tadebug "$@"; return ;;
     judge:2 | explain:2) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction stop <id>" >&2; return 2 ;;
   esac
   local how=$1 f=$2 c s cli model effort id out sha
   c=$(ctl) || return 1
@@ -435,6 +434,8 @@ taqueue() {
   done
   exec {TALOCK}>&-
 }
+# The gh a session finds (tastart()): one that refuses, so it files no issue through gh on its PATH.
+tagh() { [ -x "$CARDS/testactions/bin/gh" ] || { mkdir -p "$CARDS/testactions/bin" && printf '#!/bin/sh\necho "conveyor: a test action files no issue and changes nothing on GitHub" >&2\nexit 1\n' > "$CARDS/testactions/bin/gh" && chmod +x "$CARDS/testactions/bin/gh"; }; }
 # A queued action <id>, started (taqueue(), which holds the lock): its runner is started with its record, now running
 # from now (start), and is waited for until it has written it. One that cannot start is failed, with the reason.
 tastart() { # <id>
@@ -446,6 +447,8 @@ tastart() { # <id>
     mkdir -p "$CARDS/testactions" || { tafail "$1" "the test actions' folder could not be made"; return; }
     # The runner holds no descriptor of this process's (nor the queue's lock): the Board's ssh ends with this process, not with it.
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; tarunfile "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
+  elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
+  elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
   else
     facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
@@ -453,10 +456,6 @@ tastart() { # <id>
     shown=$facts
     [ "$how" = judge ] || shown=$([ -z "$zone" ] || export TZ=$zone; jq -c "$(tawhen "$hours")"' walk(if type == "object" and has("time") then .time |= when else . end)' <<<"$facts") \
       || { tafail "$1" "the records of $t could not be read"; return; }
-    mkdir -p "$CARDS/testactions/bin" || { tafail "$1" "the test actions' folders could not be made"; return; }
-    # The gh the session finds: one that refuses, so it files no issue through gh on its PATH.
-    [ -x "$CARDS/testactions/bin/gh" ] || { printf '#!/bin/sh\necho "conveyor: a test action files no issue and changes nothing on GitHub" >&2\nexit 1\n' > "$CARDS/testactions/bin/gh" \
-      && chmod +x "$CARDS/testactions/bin/gh"; } || { tafail "$1" "the test actions' gh could not be made"; return; }
     out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; else p=$TAEXPLAIN; fi
@@ -617,12 +616,13 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
 # The worktree a session read, gone: made writable again, then removed.
 tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # One action's session, in the background: its record written first (running, pid this process), its CLI run under
-# TESTACTION_TIMEOUT with its text going to <id>.txt as it comes, and its record written last with how it ended.
+# TESTACTION_TIMEOUT (a debugger's, lib/testdebug.sh: TADEBUGLIMIT, with tools that run commands and write in its worktree alone: tadebugbox()) with its text going to <id>.txt as it comes, and its record written last with how it ended.
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.
 tarun() { # <the record> <worktree> <prompt>
-  local r=$1 wt=$2 f tp='' tx txp stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID px=''
+  local r=$1 wt=$2 f tp='' tx txp stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID px='' keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=() bx
   trap 'stopped=1' TERM
-  jqget "$r" id id cli cli model model effort effort || return 1
+  jqget "$r" id id cli cli model model effort effort action how || return 1
+  [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; [ "$cli" != claude ] || { bx=$(tadebugbox) || { tadrop "$wt"; tafail "$id" "the sandbox of the debugger could not be set: no Git folder of $MAIN"; return 1; }; box=(--settings "$bx"); }; }
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
   : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)")
@@ -634,9 +634,9 @@ tarun() { # <the record> <worktree> <prompt>
     [ -z "$px" ] || export PROXY_NOW=1
     case $cli in
       claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
-        cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$TESTACTION_TIMEOUT" claude -p --model "$model" --effort "$effort" --permission-mode default \
-          --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose ;;
-      codex) cd "$wt" && codexargs && exec timeout --kill-after=30 "$TESTACTION_TIMEOUT" codex exec --json -s read-only "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" - ;;
+        cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$pm" \
+          --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose ;;
+      codex) cd "$wt" && codexargs && exec timeout --kill-after=30 "$lim" codex exec --json -s "$sb" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" - ;;
       opencode) REVIEW_TIMEOUT=$TESTACTION_TIMEOUT ocrun "$wt" "$model" "$effort" ;;
     esac ) <<<"$3" >&"$tx" 2>> "$f.err" & tp=$!
   [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
@@ -653,14 +653,14 @@ tarun() { # <the record> <worktree> <prompt>
   px=1
   done
   if [ -n "$stopped" ]; then state=stopped
-  elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$TESTACTION_TIMEOUT" ]; }; then state="timed out"
+  elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
   elif [ $rc = 0 ]; then state=done
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)" '$r[0:600]'); fi
-  if [ "$(jq -r .action <<<"$r")" = judge ]; then
+  if [ "$how" = judge ]; then
     hv=$(tajudged "$f.txt" "$wt" "$(jq -r .file <<<"$r")") || hv='{"verdict": "no verdict"}'
-  fi
+  elif [ "$how" = debug ] && ! k=$(tadebugkeep "$wt" "$f" "$(jq -r .commit <<<"$r")"); then state=failed why=${k:-null} keep=1; fi # its fix in the worktree alone
   taput "$f.json" "$(jq -c --arg t "$(clock)" --arg s "$state" --argjson v "$v" --argjson w "$why" --slurpfile hv <(printf '%s' "$hv") '$hv[0] as $hv | . + {end: $t, state: $s, verdict: $v} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$r")"
-  tadrop "$wt"
+  [ -n "$keep" ] || tadrop "$wt"
   taqueue # the next queued action, now that this one has ended
 }
 # `testaction run <test file>` (README.md, Test actions): the file alone, run now through the pack's test.fileCommand, on main
@@ -774,11 +774,11 @@ tastop() { # <id>
 }
 # The actions' records, newest first, as a JSON array (the snapshot's). One whose record says running and whose
 # runner is gone (the machine restarted) is failed, saying so. It lists the newest TATEXT_SHOWN, and of the older ones
-# only each file's newest judge with a verdict (the Board's issue preview gives the verdict kept for a file); the
-# other records stay on disk. Each listed one has text, the last TATEXT_MAX characters of its <id>.txt as it is now
-# (null when there is none), and textCut, whether that left some out, so the Board shows the text as it comes and
-# keeps it after the end: a result it lists always has its text for View and Copy, after a reload too.
-TATEXT_SHOWN=20 TATEXT_MAX=16000
+# each file's newest judge with a verdict (the Board's issue preview gives it) and each debugger of a round it lists or
+# of a file's newest TADEBUGKEPT (the Debug run box shows a round whole); the others stay on disk. Each listed one has
+# text, the last TATEXT_MAX characters of its <id>.txt now (null if none), and textCut, whether that left some out:
+# the Board shows the text as it comes, and has it for View and Copy after the end and after a reload.
+TATEXT_SHOWN=20 TATEXT_MAX=16000 TADEBUGKEPT=5
 testacts() {
   local a p id t dead=() fs=() tx=()
   [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
@@ -786,8 +786,8 @@ testacts() {
   a=$(jq -cs 'map(objects) | sort_by(.start) | reverse' "${fs[@]}" 2>/dev/null) || { echo '[]'; return; }
   for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
   a=$(jq -c --argjson n "$TATEXT_SHOWN" '($ARGS.positional | map(tonumber)) as $d | map(if .state == "running" and (.pid | IN($d[])) then .state = "failed" | .reason = "its session ended with no record of how: the engine running it was ended" else . end)
-    | .[:$n] + (.[$n:] | map(select(.action == "judge" and .state == "done" and (.verdict | strings) != "no verdict")) | group_by(.file) | map(first))
-    | sort_by(.start) | reverse' --args "${dead[@]}" <<<"$a") || { echo '[]'; return; }
+    | ([.[:$n][] | select(.action == "debug") | .round | strings] + (.[$n:] | map(select(.action == "debug" and (.round | type) == "string")) | group_by(.file) | map(reduce .[].round as $r ([]; if any(.[]; . == $r) then . else . + [$r] end) | .[:$k]) | add // [])) as $rs
+    | .[:$n] + (.[$n:] | map(select(.action == "judge" and .state == "done" and (.verdict | strings) != "no verdict")) | group_by(.file) | map(first)) + (.[$n:] | map(select(.action == "debug" and (.round | strings | IN($rs[]))))) | sort_by(.start) | reverse' --argjson k "$TADEBUGKEPT" --args "${dead[@]}" <<<"$a") || { echo '[]'; return; }
   for id in $(jq -r '.[] | .id | strings | select(test("^[0-9a-f]{12}$"))' <<<"$a"); do
     [ ! -r "$TESTACTS/$id.txt" ] || tx+=(--rawfile "t$id" "$TESTACTS/$id.txt")
   done

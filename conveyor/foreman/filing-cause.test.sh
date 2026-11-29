@@ -432,6 +432,30 @@ for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api 
   [ -z "$out" ] || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
 done
 nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -F title=x -F body=@$T/bad.md"
+# Bug (E3): another command's `--body-file` gave a `gh api` PATCH the Benefit line its own body file does not have.
+nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
+# Bug (E3): `gh issue create` or `gh api` in a later printf's words was taken for the filing command, so its
+# `--body-file` or `body=@` gave the PATCH that runs first the Benefit line its own body does not have.
+nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -f body='No benefit line.'; printf '%s\n' gh issue create --body-file \"$T/good.md\""
+nobenefit "printf '%s\n' gh api -F body=@$T/good.md; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
+# Bug (E1): a filing command behind a wrapper (`command gh`, `env X=1 /usr/bin/gh`, `conveyor.sh gh-write`) did not
+# match at its start, so the whole text was read and the later printf's `--body-file` gave it the Benefit line. A
+# wrapper no pattern knows (`xargs`) still makes its own command the one read, as it names gh before the printf.
+u='api -X PATCH repos/example/alpha/issues/7 -f body=x'
+# fixed limit: `timeout 60` is text of a command the hook reads, never run; it is the wrapper under test.
+for c in "command gh $u" "env X=1 /usr/bin/gh $u" "timeout 60 gh $u" "xargs gh $u" "bash conveyor/conveyor.sh gh-write $u"; do
+  nobenefit "$c; printf '%s\n' gh issue create --body-file \"$T/good.md\""
+done
+# Bug (E2): `bash -c ':'`, `sh -s` and `command -v` run no gh, but were taken for wrappers, so the body file in their
+# words gave the PATCH the Benefit line. Bug (E3): with no command that starts with gh, the first one that names gh
+# (a printf) was read, not the xargs that runs the PATCH.
+for c in "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
+  "command -v gh api -F body=@$T/good.md; gh $u" "printf '%s\n' gh api -F body=@$T/good.md; printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f"; do
+  nobenefit "$c"
+done
+filed "command gh issue create --title x --body-file \"$T/good.md\""
+# The one command that names gh (behind xargs) is still read alone: the printf's bad.md is not its body.
+filed "printf '%s\n' --body-file $T/bad.md | xargs gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
 nobenefit "gh issue create --title x --body 'Use --field body=@$T/none.md'"
 nobenefit "gh issue create --title x --body 'Use -F $T/none.md'"
 }
@@ -525,6 +549,50 @@ jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecision == "deny" and
   || fail "an unreadable body file was not refused with its path named; command: $c; output: $out"
 }
 
+# Bug (#1861): a `testissue` body given as `"$(cat <file>)"` was not read, so a body file with a Cause section was
+# refused as having none. Its file is now read as a body file, in the `$(< file)` form and after `--body` too.
+t_catbody() {
+case_ catbody
+printf '## Cause\nThe cache is stale.\nBenefit: the live case.\n' > "$T/good.md"
+printf '## What happens now\nIt breaks.\nBenefit: the live case.\n' > "$T/bad.md"
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\""
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(< '$T/good.md')\""
+filed "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\""
+refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\""
+refused "gh issue create --title x --body \"\$(cat $T/bad.md)\""
+# Bug: a body option outside the filing command's own body stood in for it: a second `--body`, one in a later command
+# (a bad body passed, a good one was refused), in a `printf` of the quoted words `gh issue create` (E1), in a title's `$(...)` (E2).
+refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\"; printf '%s\n' --body \"\$(cat $T/good.md)\""
+refused "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\" --body \"\$(cat $T/bad.md)\""
+refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\"; printf '%s\n' --body-file \"$T/good.md\""
+refused "gh issue create --title x --label bug --body 'It breaks.'; printf '%s\n' --body-file $T/good.md"
+# Bug caught: with the subcommand in a variable no command matched, so the whole text was read and a later command's
+# `--body-file` stood in for the body.
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; printf '%s\n' --body-file \"$T/good.md\""
+# Bug caught: a `gh issue "$sub"` was taken only when no `issue create` or `api` command came, so a later filing's
+# `--body-file` or `body=@` stood in for its body; and a `gh issue view` before it was taken in its place, so its own
+# good body was not read.
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
+filed "gh issue view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""
+refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
+refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
+refused "gh issue create --title \"\$(printf '%s ' --body-file \"$T/good.md\")\" --label bug --body 'It breaks.'"
+# Bug: a backquote in a title ended the filing command, so the `--body-file` after it was not read and a good body was
+# refused; the backquote part is nested as a `$(...)` is, so a `--body-file` inside it is no body of the issue.
+filed "gh issue create --title \"\`printf x\`\" --label bug --body-file \"$T/good.md\""
+refused "gh issue create --title \"\`printf '%s ' --body-file $T/good.md\`\" --label bug --body 'It breaks.'"
+refused "printf 'It breaks.' | gh issue create --title \$(head -c 3 < $T/good.md) --label bug --body-file -"
+# A `--body "$(cat <file>)"` in a title's `$(...)` is no body of the issue (E2): its file neither supplies nor lacks one.
+refused "gh issue create --title \$(printf %s --body \"\$(cat $T/good.md)\" | wc -c) --label bug --body 'It breaks.'"
+filed "gh issue create --title \$(printf %s --body \"\$(cat $T/bad.md)\" | wc -c) --label bug --body \"\$(cat $T/good.md)\""
+local c="foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/none.md)\""
+out=$(hook "$c")
+jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecisionReason | contains("cannot be read") and contains($p)' <<<"$out" >/dev/null \
+  || fail "a \$(cat <file>) body that cannot be read was not refused with its path named; command: $c; output: $out"
+}
+
 # Bug: a card that changed only no_cause did not run this file. The Foreman folder is outside the engine's area map and
 # no test is named after foreman.sh, so only its test links chose this file, one of six, and a card's Test step runs
 # five (CARDLINKED): the cap left it out. The case stages a change to no_cause in a copy of this checkout and asks the
@@ -564,7 +632,7 @@ grep -qxF conveyor/foreman/filing-cause.test.sh "$W/plist" \
   || fail "the project's selector (.conveyor/test-changed.sh) does not select conveyor/foreman/filing-cause.test.sh for a change to no_cause in $f; its list: $(tr '\n' ' ' < "$W/plist")"
 }
 
-cases=(what heading list quote fence bug new benefit apifield design two closer linked)
+cases=(what heading list quote fence bug new benefit apifield design two closer catbody linked)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

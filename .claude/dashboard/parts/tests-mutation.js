@@ -84,21 +84,22 @@
   }
 
   const actBtn = (text, act, label, fn) => button(text, 'btn-quiet tests-act', act, label, fn);
-  // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal) on a no, and the answer or
-  // the refusal said.
+  // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal, lost) on a no, and the
+  // answer or the refusal said. lost: no answer came back (the fetch failed, or the connection dropped while the answer
+  // was read), so the action may have been done; a string no gives back is said in place of the refusal.
   function send(action, args, said, then, no) {
     if (S.busy) { say(WAIT); return; }
     const repo = S.d.repo;
     S.busy = true; draw(); say('Sending…');
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null];
-    }), () => [false, 'the build machine did not answer', null]).then(([ok, text, at]) => {
+      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false];
+    })).catch(() => [false, 'the build machine did not answer', null, true]).then(([ok, text, at, lost]) => {
       S.busy = false;
       if (ok && then && repo === S.d.repo) then(text, at);
-      if (!ok && no && repo === S.d.repo) no(S.ctx.refusal(text));
+      const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost) : null;
       draw();
-      say(ok ? said(text) : `Not done: ${S.ctx.refusal(text)}`);
+      say(ok ? said(text) : typeof told === 'string' ? told : `Not done: ${S.ctx.refusal(text)}`);
     });
   }
   // The Rules tab's Cards with no GitHub issue: Tests page actions (#1330, the control record's rules.testissues): with
@@ -310,7 +311,8 @@
     return text ? md(a.action === 'judge' ? unverdict(text) : text) : h('p', 'board-from', 'No text.');
   }
   // The action a row's box shows: the one started here until the snapshot lists it, else the file's newest.
-  const rowAction = (file) => S.started.get(dk(file)) || actions().find((a) => a.file === file) || null;
+  // A debugger shows in the file's Debug run box (parts/tests-debug.js), not here.
+  const rowAction = (file) => S.started.get(dk(file)) || actions().find((a) => a.file === file && a.action !== 'debug') || null;
   // An Optimize issue's draft: the title the engine knows it by (OPTIMIZE, lib/speedproof.sh), the measured numbers, and
   // a judge's verdict (the one given, else the file's newest kept) with as much of the end of its text as the body
   // holds. Each line is printable (the server refuses a body with a tab or another control character in a line).

@@ -59,7 +59,9 @@ snapshotstart() {
 }
 t_snapshot() { snapshotstart
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
-  [ "$(q .awaitingDeploy)" = '[{"issue":25,"title":"title 25","since":"2026-11-05T00:00:00Z"},{"issue":26,"title":"title 26","since":null},{"issue":27,"title":"title 27","since":null}]' ] \
+  # Each says who opened it (by): without it the Board's Opened by filter cannot leave a built issue out, nor chip it.
+  [ "$(q '.awaitingDeploy | map(del(.by))')" = '[{"issue":25,"title":"title 25","since":"2026-11-05T00:00:00Z"},{"issue":26,"title":"title 26","since":null},{"issue":27,"title":"title 27","since":null}]' ] \
+    && [ "$(q '.awaitingDeploy | map(.by.role)')" = '["you","you","you"]' ] \
     || fail "awaitingDeploy: $(q .awaitingDeploy)"
   # A land-branch card that landed 10 days ago is in neither landed nor cost.cards, and still in branches.
   [ "$(q '[.branches, ([.landed[], .cost.cards[]] | map(.card) | index("c12"))]')" = "[[{\"card\":\"c12\",\"issue\":12,\"title\":\"T12\",\"step\":\"landed\",\"time\":\"$(date -u -d '10 days ago' +%F)T00:06:00Z\"}],null]" ] \

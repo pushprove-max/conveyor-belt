@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older|--donewhen|--shot|--excerpts|--bench] -- the collector of the Conveyor dashboard (the
+# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older|--donewhen|--shot|--excerpts|--debug|--bench] -- the collector of the Conveyor dashboard (the
 # strip-down to Conveyor). It writes one file, data.js in dashboard/ of the state folder (`conveyor.sh state-dir`)
 # (`window.DASH = {...};`), which the static page in .claude/dashboard/ reads, through the page server's /events as it
 # changes, or every 15 s when that stream is not open, and beside it limit.json, the usage limit alone, which the
@@ -627,17 +627,25 @@ older() {
 # its `conveyor.sh history donewhen <card id>`, in one command to the host (hostof, onhost), as {card, items: [{n, text,
 # builder, reviewer}]}. The page server gives it at GET /donewhen, which the Board asks for when a card's Done-when line
 # is opened; never kept.
-donewhen() {
+# --excerpts <repo> <card id>: the lines a card's review findings cite, as each review kept them from the tree it read,
+# which the snapshot leaves out: its `conveyor.sh history excerpts <card id>`, in one command to the host (hostof,
+# onhost), as {card, excerpts: [{review, at, side, from, lines}]}. The page server gives it at GET /excerpts, which the
+# Board asks for when a finding's place is opened; never kept.
+# --debug <repo> <round>: one debug run of the Tests page, which the snapshot leaves out: its `conveyor.sh history debug
+# <round>`, in one command to the host, as {round, commit, main, moved, debuggers: [{id, text, diff, evidence}]}, each
+# Evidence line compared on the host at the run's commit and on main now. The page server gives it at GET /debug,
+# which the Tests page asks for when a file's Debug run box shows a round; never kept.
+detail() { # <history kind> <what it is, for the messages> <the array the answer has> <repo> <its id>
   local host main engine target recs why remote cmd
-  hostof || { echo "dashboard: no Done-when detail: $why" >&2; return 1; }
-  cmd=$(jq -er --arg r "$1" --arg c "$2" --arg e "$engine/conveyor/conveyor.sh" 'first(.[] | select(.repo == $r) | .main | @sh)
-      | "CONVEYOR_MAIN=\(.) bash \($e | @sh) history donewhen \($c | @sh)"' <<<"$recs") \
-    || { echo "dashboard: no Done-when detail: the host file names no record $1" >&2; return 1; }
+  hostof || { echo "dashboard: no $2: $why" >&2; return 1; }
+  cmd=$(jq -er --arg r "$4" --arg c "$5" --arg k "$1" --arg e "$engine/conveyor/conveyor.sh" 'first(.[] | select(.repo == $r) | .main | @sh)
+      | "CONVEYOR_MAIN=\(.) bash \($e | @sh) history \($k) \($c | @sh)"' <<<"$recs") \
+    || { echo "dashboard: no $2: the host file names no record $4" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
-  onhost "$cmd" > "$RUN/donewhen" 2>"$RUN/err-donewhen" \
-    || { echo "dashboard: $host gave no Done-when detail: $(tail -n 1 "$RUN/err-donewhen" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
-  jq -ce 'objects | select(.items | type == "array")' "$RUN/donewhen" 2>"$RUN/err-donewhen" \
-    || { echo "dashboard: $host gave no Done-when detail" >&2; return 1; }
+  onhost "$cmd" > "$RUN/$1" 2>"$RUN/err-$1" \
+    || { echo "dashboard: $host gave no $2: $(tail -n 1 "$RUN/err-$1" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+  jq -ce --arg a "$3" 'objects | select(.[$a] | type == "array")' "$RUN/$1" 2>"$RUN/err-$1" \
+    || { echo "dashboard: $host gave no $2" >&2; return 1; }
 }
 
 # --shot <repo> <card> <file>: one screenshot a card waiting for the owner's yes kept, in its kept folder on the host
@@ -651,23 +659,6 @@ shot() {
     || { echo "dashboard: no screenshot: the host file names no record $1" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" 2>"$RUN/err-shot" || { echo "dashboard: $host gave no screenshot $3 of card $2: $(tail -n 1 "$RUN/err-shot" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
-}
-
-# --excerpts <repo> <card id>: the lines a card's review findings cite, as each review kept them from the tree it read,
-# which the snapshot leaves out: its `conveyor.sh history excerpts <card id>`, in one command to the host (hostof,
-# onhost), as {card, excerpts: [{review, at, side, from, lines}]}. The page server gives it at GET /excerpts, which the
-# Board asks for when a finding's place is opened; never kept.
-excerpts() {
-  local host main engine target recs why remote cmd
-  hostof || { echo "dashboard: no reviewed lines: $why" >&2; return 1; }
-  cmd=$(jq -er --arg r "$1" --arg c "$2" --arg e "$engine/conveyor/conveyor.sh" 'first(.[] | select(.repo == $r) | .main | @sh)
-      | "CONVEYOR_MAIN=\(.) bash \($e | @sh) history excerpts \($c | @sh)"' <<<"$recs") \
-    || { echo "dashboard: no reviewed lines: the host file names no record $1" >&2; return 1; }
-  RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
-  onhost "$cmd" > "$RUN/excerpts" 2>"$RUN/err-excerpts" \
-    || { echo "dashboard: $host gave no reviewed lines: $(tail -n 1 "$RUN/err-excerpts" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
-  jq -ce 'objects | select(.excerpts | type == "array")' "$RUN/excerpts" 2>"$RUN/err-excerpts" \
-    || { echo "dashboard: $host gave no reviewed lines" >&2; return 1; }
 }
 
 # --bench <repo> [<run>]: the Benchmarks tab's history (every run with each arm's figures, and the arms) or, with a
@@ -786,15 +777,18 @@ case "${1:-}" in
            older "$2" "$3" || exit 1 ;;
   --donewhen) [ $# = 3 ] || { echo "usage: dashboard.sh --donewhen <repo> <card id>" >&2; exit 2; }
               mkdir -p "$OUT" || exit 1
-              donewhen "$2" "$3" || exit 1 ;;
+              detail donewhen 'Done-when detail' items "$2" "$3" || exit 1 ;;
   --shot) [ $# = 4 ] || { echo "usage: dashboard.sh --shot <repo> <card> <file>" >&2; exit 2; }
           mkdir -p "$OUT" || exit 1
           shot "$2" "$3" "$4" || exit 1 ;;
   --excerpts) [ $# = 3 ] || { echo "usage: dashboard.sh --excerpts <repo> <card id>" >&2; exit 2; }
               mkdir -p "$OUT" || exit 1
-              excerpts "$2" "$3" || exit 1 ;;
+              detail excerpts 'reviewed lines' excerpts "$2" "$3" || exit 1 ;;
+  --debug) [ $# = 3 ] || { echo "usage: dashboard.sh --debug <repo> <round>" >&2; exit 2; }
+           mkdir -p "$OUT" || exit 1
+           detail debug 'debug run' debuggers "$2" "$3" || exit 1 ;;
   --check) check || exit 1 ;;
   "") mkdir -p "$OUT" || exit 1
       render || { echo "dashboard: collection FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
-  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
+  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
 esac

@@ -266,6 +266,25 @@ bad.path = '/excerpts?repo=sample&card=../x'
 ds.Handler.excerpts(bad)
 check(bad.code == 400 and started == [], 'excerpts: a card of another shape is refused and starts no process: %s %r' % (bad.code, started))
 
+# Bugs: data.js would carry every debug run's whole reports and diffs, and the host's main now, so the Tests page reads
+# one run's from the server; GET /debug ran dashboard.sh --debug for another repo or round than the page asked for, or
+# for a round of a shape no debug run has.
+started.clear()
+ds.run_script = lambda *a, **k: (started.append(a[0]), subprocess.CompletedProcess(a[0], 0, '{"round":"0123456789ab","moved":0,"debuggers":[]}\n', ''))[1]
+dg = Page()
+dg.path = '/debug?repo=sample&round=0123456789ab'
+ds.Handler.debug(dg)
+check(started == [started[0]] and started[0][-3:] == ['--debug', 'sample', '0123456789ab'] and dg.code == 200
+      and json.loads(dg.out.getvalue())['debuggers'] == [],
+      'debug: /debug?repo=sample&round=0123456789ab runs dashboard.sh --debug for its repo and round and gives its answer: %r %s' % (started, dg.code))
+started.clear()
+for q in ('repo=sample&round=../x', 'repo=sample&card=0123456789ab', 'repo=sample&round=0123456789AB'):
+    bad = Page()
+    bad.path = '/debug?' + q
+    ds.Handler.debug(bad)
+    check(bad.code == 400, 'debug: /debug?%s is refused: %s' % (q, bad.code))
+check(started == [], 'debug: a refused ask starts no process: %r' % started)
+
 for f in fail:
     print('FAIL: ' + f, file=sys.stderr)
 sys.exit(1 if fail else 0)

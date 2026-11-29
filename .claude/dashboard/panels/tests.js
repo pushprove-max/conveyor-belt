@@ -315,7 +315,7 @@
       S.ctx.post(path, body).then((r) => r.text().then((t) => {
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
         return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null];
-      }), () => [false, 'the build machine did not answer', null]).then(([ok, said, at]) => {
+      })).catch(() => [false, 'the build machine did not answer', null]).then(([ok, said, at]) => {
         S.busy = false;
         const saved = o.type === 'number' && v !== '' ? String(Number(v)) : v;
         if (ok) { S.pending.set(k, { key, v: saved, was: inForce(key), at, read: S.read }); S.drafts.delete(k); } else S.refused = { dk: k, text: S.ctx.refusal(said) };
@@ -339,7 +339,7 @@
   const control = (args) => ['control', { action: 'test-settings', args, repo: S.d.repo }];
 
   // ---- the actions ----
-  const ACTS = { judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now' };
+  const ACTS = { judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case' };
   const FILES_MAX = 20;  // the most files of one action on a list of them, as dashboard_server.py's TEST_FILES_MAX
   const RUNNER_WHY = 'It runs other test files, and each of them is timed on its own.';
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
@@ -651,9 +651,10 @@
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
       if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? 'It has no flaky issue to close. It stays off until its entries are 30 days old.' : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off until those entries are 30 days old.`; }
-      line.append(b);
+      line.append(b, ' ', debugBtn(file, name, 'flaky'));
       el.append(line);
     });
+    el.append(...[debugBox(file, 'flaky')].filter(Boolean));  // Debug a case, opened on a flaky case: under that list
     // A file recorded flaky twice within the flaky days, after its earlier fix (flakyAgain: that fix's issue).
     if (num(f.flakyAgain) !== null) el.append(h('p', 'tests-fact tests-flaky', `Flaky again since its fix #${f.flakyAgain}`));
     const p = preview(f);
@@ -688,7 +689,6 @@
       }
     }
   }
-
   // A value saved here stands until a snapshot names it, or until one begun at or after the Save was answered (with no
   // time, the next one) names a value other than the one it replaced: a change saved since from elsewhere then shows.
   // The live feed republishes the record it last read, so one still naming the replaced value never ends it.
@@ -757,11 +757,11 @@
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, draw };
   Object.assign(shared, window.DASH_APP.use('tests-mutation', shared));
   Object.assign(shared, window.DASH_APP.use('tests-actions', shared));
+  Object.assign(shared, window.DASH_APP.use('tests-debug', shared));
   Object.assign(shared, window.DASH_APP.use('tests-rows', shared));
   const { mutDone, mutAsk, progress, mutNow, send, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
-    noIssue, askIssue, redraft, optsOf, ISSUE_URL, drawSet, drawTests } = shared;
-
+    noIssue, askIssue, redraft, optsOf, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;
   window.DASH_APP.panel({
     id: PART,
     title: 'Tests',

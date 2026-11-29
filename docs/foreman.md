@@ -245,6 +245,9 @@ Foreman is told the path of that file: write the file there, or name a file that
 A `gh api` edit of an issue can also take its body from a file, with the field `-F body=@<file>` or
 `--field body=@<file>`. The check reads that file the same way. It does not read a file that another field names, such
 as `title`.
+A body given as `"$(cat <file>)"` or `"$(< <file>)"`, after `--body` or as the body of `ask <project> testissue`, is
+read from that file the same way. If that file cannot be read, the filing command does not run, and the Foreman is
+told its path. When one command has more than one such body, each file must have the section.
 The check also covers `foreman.sh ask <project> testissue`. An issue for new work that you ordered, with neither the
 section nor the label, is not checked, and nor is an issue that the engine files itself, such as a follow-up.
 

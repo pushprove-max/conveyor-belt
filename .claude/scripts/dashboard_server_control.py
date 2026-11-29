@@ -242,6 +242,10 @@ def control_ok(body):
         if n >= 5 and v[:2] == ['explain', '--time']:
             return ZONE.fullmatch(v[2]) is not None and v[3] in ('12-hour', '24-hour') and n <= 4 + TEST_FILES_MAX \
                 and all(TEST_FILE.fullmatch(x) for x in v[4:])
+        # A debug run (Debug a case): the file, the case by its whole name, then 1 to 3 debuggers <cli>:<model>:<effort>.
+        if v[:1] == ['debug']:
+            return 4 <= n <= 6 and TEST_FILE.fullmatch(v[1]) is not None and 1 <= len(v[2]) <= 300 and v[2].isprintable() \
+                and not v[2].startswith('-') and all(DEBUGGER.fullmatch(x) for x in v[3:])
         return (2 <= n <= 1 + TEST_FILES_MAX and v[0] in ('judge', 'explain', 'run') and all(TEST_FILE.fullmatch(x) for x in v[1:])) \
             or (n == 2 and v[0] == 'stop' and RUN_ID.fullmatch(v[1]) is not None)
     if a == 'testmap':  # the Tests page's Build the test map, or its Stop
@@ -315,7 +319,7 @@ def test_files(action, args):
     """A Tests page action on a list of files (testaction judge, explain or run, test-issue), as (file, the arguments of
     the action on that file alone) for each: control() runs each on its own, as the action on one file, and answers
     each on its own. None for any other action, and for one on a single file, answered as before."""
-    if action == 'testaction' and args[0] != 'stop':
+    if action == 'testaction' and args[0] not in ('stop', 'debug'):  # a debug run is of one file
         k = 4 if args[1:2] == ['--time'] else 1  # an explain's --time goes with each file
         each = [(f, args[:k] + [f]) for f in args[k:]]
     elif action == 'test-issue':
@@ -338,6 +342,9 @@ MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY
 # A test file's path from the repository root, as the Tests page sends it (the host checks that main's checkout tracks
 # it); never one that starts with - or /.
 TEST_FILE = re.compile(r'[A-Za-z0-9._@+][A-Za-z0-9._@+/-]{0,299}')
+# A debugger of a debug run, as `conveyor.sh testaction debug` takes it (and checks again): a CLI that writes, a model, an effort.
+# (MODEL and EFFORTS come from the base part, run in this namespace: globals() names them where a linter reads this file alone.)
+DEBUGGER = re.compile('(claude|codex):(' + globals()['MODEL'].pattern + '):(' + '|'.join(sorted(globals()['EFFORTS'])) + ')')
 # A browser's time zone, as its IANA name (America/New_York, Etc/GMT+5), as `conveyor.sh testaction explain --time` takes it.
 ZONE = re.compile(r'(?=.{1,64}$)[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*')
 # A price as typed, one word: `conveyor.sh prices set` checks it is $ per million tokens and says why it is not, so the

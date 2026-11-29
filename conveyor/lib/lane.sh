@@ -142,7 +142,7 @@ landbranch() { # <branch>
 # (a split's slice landed by hand: slicetake(); or one that joined it with the owner's yes: cardyes(),
 # lib/testcardact.sh) gets the same patch but no new entry: its entry picks it again.
 # Sets BACKID to the entry it added, for branchdrop() if the move fails.
-branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to]
+branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to] [non-empty: given back already]
   local br k tip held='' mt from to
   br=$(jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$2") || return 1
   [ -n "$br" ] || return 0
@@ -151,7 +151,9 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
   names || return 1
   tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
   ! laneheld "$br" "$tip" || owneronly land || return 1
-  ! jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1 || held=1
+  # A card given back already (the fourth argument, from retry(), which found its entry) never joins: that entry was read
+  # once there, and a shut (testcardact(), not under this command's lock) can take it off before this read (#1863).
+  if [ -n "${4:-}" ] || jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then held=1; fi
   k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
   if [ -n "${3:-}" ] || [ -z "$k" ] || [ ! -s "$ST/$k/$1.patch" ]; then
     [ -n "$tip" ] || { echo "conveyor: card $1 has no kept patch${3:+ left after --fresh}, and its branch $br is gone: nothing to land; nothing changed" >&2; return 1; }
@@ -166,9 +168,21 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
       || { echo "conveyor: the change of branch $br could not be kept as the patch of card $1; nothing changed${3:+ except its kept work, now in $3}" >&2; return 1; }
     # shellcheck disable=SC2034 # BACKKEPT: retry()'s, read by its MOVETAG (lib/issues.sh)
     BACKKEPT=$k
+    [ -z "${4:-}" ] || branchmark "$1" || return 1
   fi
   [ -z "$held" ] || return 0
   branchjoin "$1" "$2" "$br" "$tip"
+}
+# The blocked lines of card <card>, given back already (its lines in the retried file), are marked branchPatch, as
+# retry()'s MOVETAG (lib/issues.sh) marks those it moves there when branchback() made the card's patch from its
+# branch: no review of the card, or of a card before it, saw that patch, so its next card counts none of their review
+# rounds or rollout actions (resumeplan(), lib/card.sh). Under the lock moveout() and a snapshot's copy take.
+branchmark() { # <card>
+  ( flock 5 || exit 1; stdb ask -o "$STATE.tag" lines retried \
+    && jq -Rr --arg c "$1" '(fromjson? | objects | select(.card == $c and .step == "blocked") | .branchPatch = true | tojson) // .' "$STATE.tag" > "$STATE.tagged" \
+    && stdb rewrite retried < "$STATE.tagged" ) 5>>"$STATE.checked.lock"
+  local rc=$?; rm -f "$STATE.tag" "$STATE.tagged"
+  [ "$rc" = 0 ] || { echo "conveyor: the lines of card $1 in $RETRIED could not be marked as carrying its branch's patch, which is now its kept patch: run the retry with --fresh again" >&2; return 1; }
 }
 # The entry of the record of the cards with no GitHub issue (TACARDS) that land-branch card <card> of issue 0 joins, its
 # card set to <card>: titled as its picked line, with branchissue()'s body, or, its branch gone (no tip), a line that

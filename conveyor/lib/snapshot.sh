@@ -183,7 +183,7 @@
 #   before the Foreman's watcher wakes it; read here, on the belt's host, as the Foreman's machine may hold no pack.
 # awaitingDeploy: the open issues labelled awaiting-deploy (built, waiting for the owner's deploy), apart from next and
 #   from held, which never count them: issue, title, since (when the label was last added; null when GitHub did not
-#   say), lowest number first. null when gh cannot list the issues.
+#   say), by (who opened it, as on an issue of the queue), lowest number first. null when gh cannot list the issues.
 # landed: the cards that landed today, or closed their issue as already fixed (step says which), newest first: usd
 #   (with usdKnown, notPriced and estimate, as a belt card's), reviews, the
 #   follow-up issues filed, rounds (the reviews list above; reviews is their number), fixes (its fix rounds: every fix line,
@@ -653,18 +653,23 @@ ROWLINE='.[] | "\(.[1].k | tojson)\t\(.[0] | tojson)\t\(.[1] | tojson)"'
 # the archive files' names, sizes and times and the rows' key ($STATE.archived): the archive is read only when one of
 # its files changed. Call it after snaprows has set SNAPROWS_K. The archived push lines, as the state database's pushes
 # question gives the live ones (state.py), are written to <pushes to> (nothing with no archive) and kept the same way
-# ($STATE.archpushes): the push totals count them too. The archive files are those snapcopy() noted with the copy
-# (<scratch folder>/archat), read to the sizes they had then.
-archrows() { # <scratch folder> <to> <pushes to>
+# ($STATE.archpushes): the push totals count them too. The archived review and picked lines, as the Declined part
+# reads the live ones (JUDGEDLINE), are written to <judged to> (nothing with no archive) and kept the same way
+# ($STATE.archjudged): an archived card's declined line keeps its review round and findings. The archive files are
+# those snapcopy() noted with the copy (<scratch folder>/archat), read to the sizes they had then.
+archrows() { # <scratch folder> <to> <pushes to> <judged to>
   local f k
   k=$(cat -- "$1/archat") || return 1
-  [ -n "$k" ] || { echo '[]' > "$2" && : > "$3"; return; }
+  [ -n "$k" ] || { echo '[]' > "$2" && : > "$3" && : > "$4"; return; }
   k=$(printf '%s\n%s\n' "$SNAPROWS_K" "$k" | cksum) || return 1
   { read -r f && [ "$f" = "$k" ] && cat > "$2"; } 2>/dev/null < "$STATE.archived" && [ -s "$2" ] \
-    && { read -r f && [ "$f" = "$k" ] && cat > "$3"; } 2>/dev/null < "$STATE.archpushes" && return 0
-  archrecs "$1/archat" > "$1/archived" && snaprows "$1/archived" "$STATE.archrows" "$2" && jq -cR "$ARCHPUSH" "$1/archived" > "$3" || return 1
+    && { read -r f && [ "$f" = "$k" ] && cat > "$3"; } 2>/dev/null < "$STATE.archpushes" \
+    && { read -r f && [ "$f" = "$k" ] && cat > "$4"; } 2>/dev/null < "$STATE.archjudged" && return 0
+  archrecs "$1/archat" > "$1/archived" && snaprows "$1/archived" "$STATE.archrows" "$2" && jq -cR "$ARCHPUSH" "$1/archived" > "$3" \
+    && jq -cR "$JUDGEDLINE" "$1/archived" > "$4" || return 1
   { printf '%s\n' "$k" && cat "$2"; } > "$STATE.archived.$$" 2>/dev/null && mv -f "$STATE.archived.$$" "$STATE.archived" || rm -f "$STATE.archived.$$"
   { printf '%s\n' "$k" && cat "$3"; } > "$STATE.archpushes.$$" 2>/dev/null && mv -f "$STATE.archpushes.$$" "$STATE.archpushes" || rm -f "$STATE.archpushes.$$"
+  { printf '%s\n' "$k" && cat "$4"; } > "$STATE.archjudged.$$" 2>/dev/null && mv -f "$STATE.archjudged.$$" "$STATE.archjudged" || rm -f "$STATE.archjudged.$$"
 }
 # One push or pushed line of the records, as the state database's pushes question gives it: {step, time, sec[, head]}.
 ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {step, time, sec}
@@ -870,6 +875,15 @@ queuedfar() {
       | $r | map(select(.card == null or $have[.card] == null) | {body})' 2>/dev/null) \
     && rec=$(farstates "$rec") && jq -c '[.[].far // {}] | add // {}' <<<"$rec"
 }
+# The body kept at the owner's release (RELBODIES, relsums() in lib/control.sh) of each issue the pick held again after
+# an edit (its released entry's changed: edited(), lib/pick.sh), as {"<issue>": text}; one with no body kept is left out.
+relbodies() { # <control record>
+  local n out='{}'
+  for n in $(jq -r '.released // {} | to_entries[] | select((.value | type) == "object" and .value.changed != null) | .key' <<<"$1" 2>/dev/null); do
+    [ ! -f "$RELBODIES/$n.md" ] || out=$(jq -c --arg k "$n" --rawfile b "$RELBODIES/$n.md" '.[$k] = $b' <<<"$out") || out='{}'
+  done
+  printf '%s\n' "$out"
+}
 # <folder>: queuedfar's answer kept in the GitHub folder as cardfar, beside the issues; no file when it cannot be read.
 # With no record of the cards nothing runs.
 queuedfarkeep() {
@@ -937,7 +951,7 @@ snapshot() (
   # the judge's check of a test file for hollow cases waits after the build line.
   # A running step whose result named the models that ran it keeps their split (stats.byModel, watch()): its live part is priced at each one's rate.
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
-  archrows "$d" "$d/arows" "$d/apushes" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
+  archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
   allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs 'add' "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
   jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
       | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
@@ -1142,7 +1156,7 @@ snapshot() (
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
     --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
-    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
+    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
@@ -1312,7 +1326,9 @@ snapshot() (
     # not pushed yet) or parent (a follow-up filed before its parent card
     # landed) or approve (it waits for the yes of the owner before its
 # build, in "Needs you"). Each also has released: when the owner last released it from the held list of the control
-    # record (`control release`, Queue on the Board), else null. Each issue of issues and of held has by (byis, above), and
+    # record (`control release`, Queue on the Board), else null; and one the pick held again after
+    # someone changed its text since that release (edited(), lib/pick.sh; its you reason has changed too: the login)
+    # also has changed: {by: that login, before: its body at the release (RELBODIES, null when none is kept), now: its body now}. Each issue of issues and of held has by (byis, above), and
     # from on a follow-up of an issue not of the owner. null when gh cannot list the issues.
     ($iss[0]) as $open | ($ua[0]) as $up
     # A card landed while push is off (x.after wait) is off the belt: its issue is landed, not pushed (held, below).
@@ -1329,7 +1345,9 @@ snapshot() (
         | ($up | map({key: (.number | tostring), value: .}) | from_entries) as $u
         | [$open[] | select((.number | IN($onbelt[])) | not) | . as $i | ($i.labels | map(.name)) as $l | $u[$i.number | tostring] as $e
             | ($l | index($fu) != null) as $isfu
-            | ([(if $i.number | IN($mine[]) then {kind: "you"} + (if ($i.authorAssociation | type == "string") and ($i | openedby($ow).role == "outside") then {outside: true} else {} end) else empty end),
+            | ($control // {} | .released // {} | .[$i.number | tostring] // null) as $rel
+            | ([(if $i.number | IN($mine[]) then {kind: "you"} + (if ($i.authorAssociation | type == "string") and ($i | openedby($ow).role == "outside") then {outside: true} else {} end)
+                  + (if ($rel | type) == "object" and $rel.changed != null then {changed: $rel.changed} else {} end) else empty end),
                 ($l[] | select(. == $builtl) | {kind: "label", label: .}),
                 (if $e.rule == $nobenefit then {kind: "standing", rule: $e.rule} elif $e.rule != null then {kind: "rule", rule: $e.rule} else empty end),
                 (if ($e.waits // []) != [] then {kind: "waits", waitsFor: $e.waits} else empty end),
@@ -1350,12 +1368,15 @@ snapshot() (
             | (if $sc != null and any($why[]; .kind == "card" and .step == "closed") then $why | map(if .kind == "you" then . + {split: true} else . end) else $why end) as $why
             | {issue: $i.number, title: ($i.title // "")[0:200], priority: level($l; $prio), followup: $isfu,
                labels: $l, created: $i.createdAt, parent: (($i.body // "") | capture("^Follow-up to #(?<n>[0-9]+)") | .n | tonumber) // null, reasons: $why,
-               released: ($control // {} | .released // {} | .[$i.number | tostring] // null),
+               released: ($rel | if type == "object" then .at else . end),
                # The slices of a split issue (the rule Split large issues On), else the parts of a parent (its GitHub
                # sub-issues in this repository): it is their umbrella while it is open.
                umbrella: (([$c[] | select(.issue == $i.number and (.x.split.filed | type) == "array")] | last | .x.split.filed)
                  // ([($i.parts // [])[].number | numbers] | if . == [] then null else . end)),
-               sliceCards: $sc} + ($i | byis)] as $hl
+               sliceCards: $sc} + ($i | byis)
+              # Held again after an edit (edited(), lib/pick.sh): who changed it, its body at the release and now.
+              + (if ($rel | type) == "object" and $rel.changed != null and ($i.number | IN($mine[]))
+                then {changed: {by: $rel.changed, before: ($rb[0][$i.number | tostring] // null), now: ($i.body // "")}} else {} end)] as $hl
         | ($hl | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you
         | [$hl[] | select(any(.reasons[]; .notPushed == true)) | .issue] as $unpushed
         | {count: ($open | length), held: $hl,
@@ -1548,7 +1569,7 @@ snapshot() (
        packSplit: $psp,
        waitWake: $ww,
        forecast: forecast,
-       awaitingDeploy: $built,
+       awaitingDeploy: ($built | if . == null then null else map(. + byof) end),
        landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
          parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
          + (if .issue == 0 then $tac[0][.card] // {} else {} end)],
@@ -1627,17 +1648,18 @@ snapshot() (
   # count them) and findings, every finding of that review with the number the judge gave it (n, judged(); the judge's
   # record keeps every finding whole, where the review's text in the record is cut short), [{n, finding}] in that
   # order, so the panel can say what an F<n> of its reason means. Both are null when no review of the card's records
-  # declined it, or one of that review's findings has no number (the numbering is then unknown).
-  # The review and picked lines it reads come from summaries kept beside the records (JUDGEDLINE, linesum()).
+  # (the archive's too) declined it, or one of that review's findings has no number (the numbering is then unknown).
+  # The review and picked lines it reads come from summaries kept beside the records (JUDGEDLINE, linesum()), and,
+  # for a card whose lines went to the archive, from those archrows() read and kept ($d/ajudged).
   linesum "$READ" "$STATE.judged" "$d/jrec" "$JUDGEDLINE" && linesum "$READ_OLD" "$RETRIED.judged" "$d/jold" "$JUDGEDLINE" \
-  && jq -cs --slurpfile rec "$d/jrec" --slurpfile old "$d/jold" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
+  && jq -cs --slurpfile rec "$d/jrec" --slurpfile old "$d/jold" --slurpfile arch "$d/ajudged" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
     | def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
     # Each card whose judge declined a finding: its reviews, each with its round, judge and the declined findings in
     # one line each (seen), made once here: made again for each declined line, this part took five times as long.
-    ([$old[], $rec[] | objects | select(.step == "review")] | group_by(.card)
+    ([$arch[], $old[], $rec[] | objects | select(.step == "review")] | group_by(.card)
       | map(select(any(.[]; (.judge.declined // []) | length > 0)) | {key: .[0].card, value: (to_entries | map(.seen = [.value.judge.declined[]? | .finding | strings | one]))}) | from_entries) as $rv
     # Each main-red fix card (issue 0) by its name, as rows.jq names it: its declined lines carry it (name), not #0.
-    | ([$old[], $rec[] | objects | select(.step == "picked" and (.mainRed | type) == "string") | {key: .card, value: "Main is red (\(.mainRed[0:12]))"}]
+    | ([$arch[], $old[], $rec[] | objects | select(.step == "picked" and (.mainRed | type) == "string") | {key: .card, value: "Main is red (\(.mainRed[0:12]))"}]
       | from_entries) as $mr
     | def numbered: [((.judge.accepted | arrays) // []) + ((.judge.declined | arrays) // []) | .[] | {n: ((.n | numbers) // null), finding}]
         | if any(.[]; .n == null) then null else sort_by(.n) end;

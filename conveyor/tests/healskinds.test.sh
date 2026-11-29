@@ -31,7 +31,9 @@ kgate() { # <pass> <rounds>
 t_kindsjudge() {
   local clean='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' guard='[P2] a.txt:2 no second check of the slot count. Proof: a.txt:2'
   local noguard='[P2] a.txt:2 no check of the card id. Proof: a.txt:2' farguard='[P2] a.txt:2 no check of the lock. Proof: a.txt:2'
-  local drift='[P3] a.txt:2 the guide omits the docs list. Proof: a.txt:2' is
+  # drift is in the change by its proof alone: its own line, b.txt:1, is not one the card changed, so it goes to the
+  # docs list (t_owndrift: drift on a changed line gets the card's fix round instead).
+  local drift='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(hissue 7 "[P2] a.txt:1 a follow-up" "$(fubody '[P2] a.txt:1 a follow-up')" conveyor-followup bug P2 area:engine)
   judging "[$is]"
   printf '%s\n' "$clean" "$guard" "$noguard" "$farguard" "$drift" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -107,30 +109,48 @@ t_kindsgate() {
 
 # Bug (issue 1576): the first review of a card that is no follow-up, whose one accepted finding inside the change the
 # judge sorts as <kind>, gives NO-GO and a fix round for it, though the finding harms nothing: it must give GO and put
-# the finding on its list (selfheals or docsdrift, in the state folder) with its kind.
-kinside() { # <kind> <the judge's reason> <the list: selfheals | docsdrift>
+# the finding on its list (selfheals, in the state folder) with its kind. Docs drift on a changed line is t_owndrift's.
+kinside() { # <kind> <the judge's reason>
   local f='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' is l
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; l=$ST/$3.jsonl
+  judging "[$is]"; l=$ST/selfheals.jsonl
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' "F1 ACCEPT: $1: $2. Cost to every card: none" > "$STUB/judge.1"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
   [ "$(jf 8 .verdict)" = GO ] && [ ! -e "$T/$CASE/cards/c8.fix" ] && grep -qxF "SELFHEALS: $f (judge: $1: $2)" <(jr 8) \
     && [ "$(jq -cs 'map([.card, .finding, .effect, .from])' "$l" 2>&1)" = "$(jq -cn --arg f "$f" --arg k "$1" '[["c8", $f, $k, "review"]]')" ] \
-    || fail "the first review with one accepted finding '$f' the judge answered 'F1 ACCEPT: $1: $2' did not give GO with the finding on the $3 list alone: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" "$l" 2>&1)"
+    || fail "the first review with one accepted finding '$f' the judge answered 'F1 ACCEPT: $1: $2' did not give GO with the finding on the self-heals list alone: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" "$l" 2>&1)"
 }
-t_insideselfheals() { kinside self-heals 'the next turn picks it up' selfheals; }
-t_insidecleanup() { kinside cleanup 'the name changes nothing the code does' selfheals; }
-t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the outcome' selfheals; }
-t_insidedocs() { kinside 'docs drift' 'the guide says less than the code does' docsdrift; }
+t_insideselfheals() { kinside self-heals 'the next turn picks it up'; }
+t_insidecleanup() { kinside cleanup 'the name changes nothing the code does'; }
+t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the outcome'; }
+
+# Bug (issue 1881): a card that is no docs sweep put the docs drift its review found on the lines it wrote itself on
+# the docs list, which came back as a later docs sweep card in place of the card's own fix. That finding must get the
+# card's fix round and add nothing to the docs list; drift the same review finds outside the diff still goes to the
+# docs list. Its first review, all P3, must not end the loop as new-p2 (which lands the card and files a follow-up).
+t_owndrift() {
+  local own='[P3] a.txt:2 the new release note claims the wrong format. Proof: a.txt:2' far='[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' is
+  is=$(issue 8 2026-01-01 P1 area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  printf '%s\n' "$own" "$far" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: docs drift: the line says more than the code does. Cost to every card: none' \
+    'F2 OUTSIDE: docs drift: the guide was stale before this card' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && grep -qxF "E1 $own" "$T/$CASE/cards/c8.fix" && ! grep -qF 'b.txt:1' "$T/$CASE/cards/c8.fix" \
+    || fail "the card's review (F1 '$own' docs drift accepted inside its diff, F2 '$far' outside it) did not give NO-GO with F1 alone in its fix round: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" 2>&1)"
+  [ "$(kdocs '.finding' | jq -Rcs 'split("\n") | map(select(. != ""))')" = "$(jq -cn --arg f "$far" '[$f]')" ] \
+    || fail "the docs list does not hold the card's outside-diff drift '$far' alone (its own-line drift '$own' must go to its fix round): $(cat "$ST/docsdrift.jsonl" 2>&1)"
+  [ "$(kgate 1 0 | cut -f1,2)" = "$(printf 'fix\t')" ] \
+    || fail "the card's first review, all P3 with own-line drift '$own', did not give a fix round (new-p2 would land it and file a follow-up): $(kgate 1 0)"
+}
 
 # Bug (issue 1876): a docs sweep card's review that finds docs drift on the lines the sweep itself wrote put that
 # finding on the docs list, so the next sweep card was filed from it, and the next, with no end. The finding inside
 # the sweep's diff must get the card's fix round and stay off the docs list, also when the judge rules it OUTSIDE as
 # older than the card (it is on a line the card changed); drift the same review finds outside the diff still goes to
 # the docs list, also one whose proof cites a changed line. Its first review, all P3, must not end the loop as new-p2
-# (which lands the card and files a follow-up), and at the round limit cardfix() blocks the card rather than land it
-# and file the drift as a follow-up.
+# (which lands the card and files a follow-up). The last review's own-line drift is kownlast()'s.
 t_sweepowndrift() {
   local own='[P3] a.txt:2 the new line names the wrong setting. Proof: a.txt:2' old='[P3] a.txt:2 the rewritten line keeps an old flag name. Proof: a.txt:2'
   local far='[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' cites='[P3] b.txt:1 the guide contradicts the new line. Proof: a.txt:2' is
@@ -150,22 +170,62 @@ t_sweepowndrift() {
     || fail "the sweep card's own-line drift ('$own' accepted, '$old' ruled OUTSIDE) is not accepted as harm: $(jf 8 .judge)"
   [ "$(kgate 1 0 | cut -f1,2)" = "$(printf 'fix\t')" ] \
     || fail "the sweep card's first review, all P3 with own-line drift '$own', did not give a fix round (new-p2 would land it and file a follow-up): $(kgate 1 0)"
-  # At the round limit, cardfix() itself (its block() real, its fix session stubbed to show it was not started) must
-  # block the card and return from there (go keeps its value; a card that goes on to land has go '').
+}
+
+# Card c8, a docs sweep card whose last review (3, at the round limit) holds the one own-line docs drift finding <f>:
+# cardfix() runs as card() calls it, its block() real and its fix session stubbed to show it was not started. Sets KOWN
+# to "<after> <go> <res>", tab-separated (go keeps its value unset when the card blocks; a card that goes on to land has go '').
+kownlast() { # <f>
+  local is
+  is=$(hissue 8 'Docs sweep: 1 finding of area:engine' "Conveyor's docs list holds the findings below, of area:engine. Change no code." area:engine)
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  printf '%s\n' "$1" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' 'F1 ACCEPT: docs drift: the line says less than the code does. Cost to every card: none' > "$STUB/judge.1"
+  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jq -r 'select(.own == true) | .finding' "$T/$CASE/cards/c8.effects")" = "$1" ] \
+    || fail "the sweep card's review of its own-line drift '$1' did not give NO-GO with it as own-line drift: $(jr 8) $(cat "$T/$CASE/cards/c8.effects" 2>&1)"
   fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=3 rounds=0 \
       rebased="" tfix="" lfix="" mode="" privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
-    cardfix; printf "%s\t%s\n" "$after" "$go"'
-  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'own\tunset')" ] && [ ! -e "$T/$CASE/fixsession" ] && [ ! -s "$STUB/filed" ] \
-    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this docs sweep card changed: $own" ]] \
-    || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$own') did not block the card with that drift as its reason, or it started a fix or filed an issue: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c8")' 2>&1)"
+    cardfix; printf "%s\t%s\t%s\n" "$after" "$go" "$res"'
+  [ "$RC" = 0 ] && [ ! -e "$T/$CASE/fixsession" ] && [ ! -s "$STUB/filed" ] || fail "cardfix() on the sweep card's last review ('$1') failed, started a fix or filed an issue: $(cat "$T/$CASE/run.out")"
+  KOWN=$(tail -n 1 "$T/$CASE/run.out")
+}
+# Bug (issue 1879): a docs sweep card's last review that found only a new P3 on the lines the sweep wrote blocked the
+# card, and each retry from kept work blocked again at once. It must land with the finding dropped: off the review it
+# files from (tofile(), which cardland() files from), no issue filed, nothing on the docs list.
+t_sweepownp3() {
+  local f='[P3][cleanup] a.txt:2 the new line could name the setting once. Proof: a.txt:2'
+  # res must be GO too: the port of a later landing conflict takes res as the earlier loop's verdict (landconflict():
+  # fin=$res). Bug: res stayed NO-GO, so a GO on the port sent this review to filing, which blocked with nothing to file.
+  kownlast "$f"; [ "$KOWN" = "$(printf 'go\t\tGO')" ] || fail "cardfix() on the sweep card's last review with only P3 own-line drift '$f' did not go on to land with res GO (after go, go '', res GO): $KOWN"
+  fx_in 'tofile "$T/$CASE/cards/c8.review"'; [ ! -s "$T/$CASE/run.out" ] \
+    && ! grep -qF "$f" "$ST/docsdrift.jsonl" 2>/dev/null \
+    || fail "the sweep card's last review with only P3 own-line drift '$f' left it to file in its review, or put it on the docs list: $(cat "$T/$CASE/run.out") $(cat "$ST/docsdrift.jsonl" 2>&1) $(st 'select(.card == "c8")' 2>&1)"
+  # The stored review read again as a kept review is (cardreview(): res from verdict(), after a rebuilt landing
+  # conflict) must land too. Bug: the review kept VERDICT: NO-GO with the finding gone, so the card blocked on nothing to file.
+  fx_in 'wt=$T/$CASE/cards/c8 issue=$(cat "$T/$CASE/issue8") res=$(verdict "$wt.review") fin="" finrev="" finend="" earlier="" earlyend="" pass=0 rounds=0 \
+      rebased="" tfix="" lfix="" mode=land privfix="" p1fix=1 c=c8 n=8 rline="" fixed=0 sprompt="" br="" go=unset; session() { echo started > "$T/$CASE/fixsession"; }
+    cardfix; printf "%s\t%s\t%s\n" "$res" "$after" "$go"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$(printf 'GO\tgo\t')" ] && [ ! -s "$STUB/filed" ] \
+    || fail "the sweep card's kept last review, with its only P3 own-line drift '$f' dropped, did not go on to land as a GO when read again: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/cards/c8.review")"
+}
+# Bug guarded (issue 1876): at the round limit, own-line drift of P2 must block the card rather than land it and file
+# the drift as a follow-up, which files the next sweep.
+t_sweepownp2() {
+  local f='[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2'
+  kownlast "$f"; [ "$KOWN" = "$(printf 'own\tunset\tNO-GO')" ] \
+    && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this card changed: $f" ]] \
+    || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$f') did not block the card with that drift as its reason: $KOWN $(st 'select(.card == "c8")' 2>&1)"
 }
 
 # Bugs (issue 1576): an accepted finding with no kind (an unsure judge's, which is harm), or one whose list entry
 # cannot be written, beside a self-heals one, lets the review give GO, or leaves the self-heals one on its list while
 # the fix round fixes it too; a list entry that cannot be written fails the whole judge (healsput() handed jq its file
 # as an argument), so no finding is judged. Each gives NO-GO from a judged review, and both findings go to the fix round alone.
+# F2 is in the change by its proof alone: its own line (b.txt:1) is not one the card changed, so as docs drift it is
+# sent to the docs list (t_owndrift: drift on a changed line never is) and the list's failure is what is tested.
 kblock() { # <the judge's answer for F2> [docs: the docs list cannot be written]
-  local slow='[P3] a.txt:2 the poll waits one turn more. Proof: a.txt:2' other='[P3] a.txt:2 the guide omits the docs list. Proof: a.txt:2' is
+  local slow='[P3] a.txt:2 the poll waits one turn more. Proof: a.txt:2' other='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"
   [ -z "${2:-}" ] || mkdir -p "$ST/docsdrift.jsonl"
@@ -256,10 +316,12 @@ t_kindsrelease() {
 # The loop's turn (turnask(), called whole, as t_healsexpireturn calls it) must file one docs sweep card for each area
 # with an open entry, each with its own area's entry alone and no bug label; must file no second card of an area
 # while that area's card is open (here queued, not picked), so the same text is not swept twice at once; and once that
-# card has landed, must file the next one for the area's new entry, so the open check is not "never again".
+# card has landed and a day has gone since it was filed, must file the next one with all the area's new entries, so
+# the open check is not "never again".
 kturn() { fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
     turnask >/dev/null 2>&1'; }
 kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
+kage() { jq -c --argjson s "$1" 'if .swept then .swept.time = (now - $s | todate) else . end' "$ST/docsdrift.jsonl" > "$STUB/docs.new" && mv "$STUB/docs.new" "$ST/docsdrift.jsonl"; } # <seconds>: each sweep the docs list keeps was filed that long ago
 t_kindssweep() {
   local b='- [P3] docs/board.md:9 does not name the docs list. Proof: docs/board.md:9' e='- [P3] docs/cards.md:3 an old word. Proof: docs/cards.md:3' c
   judging '[]'
@@ -275,22 +337,30 @@ t_kindssweep() {
   [ "$(kdocs '[.id, .batched] | tojson' | jq -cs .)" = "$(jq -c '[.cards[].id] as $c | [["d00000000000a", $c[0]], ["d00000000000b", $c[1]]]' "$ST/testactions/cards.json")" ] \
     || fail "the docs list does not mark each entry with its docs sweep card: $(cat "$ST/docsdrift.jsonl")"
   jq -cn '{id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  kage 90000 # past the day's limit, so only the open check can hold this turn back
   kturn
   [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = null ] \
     || fail "a turn filed a second docs sweep card of area:board while its first one is queued: $(kswept) $(cat "$ST/docsdrift.jsonl")"
   c=$(jq -r '.cards[0].id' "$ST/testactions/cards.json")
   jq --arg c "$c" '.cards[0].card = $c' "$ST/testactions/cards.json" > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/testactions/cards.json"
   landed 0 | jq -c --arg c "$c" '.card = $c' >> "$ST/cards.jsonl"
+  # Bug (issue 1878): the next sweep was filed as soon as the last one ended, 7 cards in an hour; at most one a day.
+  jq -cn '{id: "d00000000000e", time: "2026-11-23T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:6 one more word. Proof: docs/board.md:6", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  kage 7200
   kturn
-  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine","Docs sweep: 1 finding of area:board"]' ] \
-    && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = "$(jq -r '.cards[2].id' "$ST/testactions/cards.json")" ] \
-    || fail "a turn after area:board's docs sweep card $c landed did not file one for the area's new entry: $(kswept) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
+  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] && [ "$(kdocs 'select(.batched == null) | .id' | sort | tr '\n' ' ')" = 'd00000000000d d00000000000e ' ] \
+    || fail "a turn filed a docs sweep card of area:board 2 hours after its last one $c was filed: $(kswept) $(cat "$ST/docsdrift.jsonl")"
+  kage 90000
+  kturn
+  [ "$(kswept)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine","Docs sweep: 2 findings of area:board"]' ] \
+    && [ "$(kdocs 'select(.id == "d00000000000d" or .id == "d00000000000e") | .batched' | sort -u)" = "$(jq -r '.cards[2].id' "$ST/testactions/cards.json")" ] \
+    || fail "a turn 25 hours after area:board's docs sweep card $c was filed, once it landed, did not file one with both the area's open entries: $(kswept) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
 }
 # Bug (issue 1870): the same for a docs sweep card that is a GitHub issue (#41): a turn filed a second issue of the
 # area while #41 was open, or, once GitHub says #41 is closed, filed none for the area's new entry.
 t_kindssweepissue() {
   judging '[]'
-  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41},
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: "2026-11-21T00:00:00Z"}},
     {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   kturn
   [ ! -s "$STUB/filed" ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = null ] && grep -qx 41 "$STUB/closed-viewed" \
@@ -299,6 +369,38 @@ t_kindssweepissue() {
   kturn
   [ "$(jq -r .title "$STUB/filed")" = 'Docs sweep: 1 finding of area:board' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = 100101 ] \
     || fail "a turn after the sweep #41 closed did not file #100101 for area:board's new entry: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug (issue 1878): the day between an area's docs sweeps was not kept past the loop's process. Each kturn is a new
+# shell, as a restarted loop is, so only the docs list can hold the turn back: here the Board's area:board sweep #41,
+# filed 2 hours ago with an area:engine entry added from another area, and closed on GitHub before any pick, so no
+# card record names it. area:board gets no loop sweep, area:engine gets its own, and the Board's sweep (heals docs) is
+# the owner's own action and still files one for area:board in that day.
+t_kindssweepday() {
+  judging '[]'
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:4 a held word. Proof: docs/cards.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: (now - 7200 | todate)}},
+    {id: "d00000000000d", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:5 a new word. Proof: docs/board.md:5", why: "stale", effect: "docs drift", from: "review"},
+    {id: "d00000000000e", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:5 a new word. Proof: docs/cards.md:5", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
+  echo '[{"number": 41}]' > "$STUB/closed-issues.json"
+  kturn
+  [ "$(jq -r .title "$STUB/filed" 2>&1)" = 'Docs sweep: 1 finding of area:engine' ] && [ "$(kdocs '[.id, .batched] | tojson' | tr '\n' ' ')" = '["d00000000000c",41] ["d00000000000d",null] ["d00000000000e",100101] ' ] \
+    || fail "a new loop's turn, 2 hours after area:board's sweep #41 (closed, never picked, with an area:engine entry), did not file area:engine's sweep alone: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
+  # Bug (issue 1878 review): a sweep's entries keep the card's area, not each entry's own: the area:engine entry
+  # d00000000000f that area:board's sweep takes by id gets swept.area area:board, so it does not hold back area:engine.
+  jq -cn '{id: "d00000000000f", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:6 one more word. Proof: docs/cards.md:6", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  out=$(loop heals docs area:board d00000000000d d00000000000f 2>&1) && [ "$(jq -r .title "$STUB/filed" | tail -n 1)" = 'Docs sweep: 2 findings of area:board' ] \
+    && [ "$(kdocs 'select(.id == "d00000000000d" or .id == "d00000000000f") | [.id, .batched, .swept.area] | tojson' | tr '\n' ' ')" = '["d00000000000d",100102,"area:board"] ["d00000000000f",100102,"area:board"] ' ] \
+    || fail "heals docs area:board d00000000000d d00000000000f did not file #100102 within the day after the sweep #41 with swept.area area:board on both entries: $out $(cat "$ST/docsdrift.jsonl")"
+}
+# Bug (issue 1878): a docs sweep shut before it lands (shut() gives its entries back: healsfree()) let the next turn
+# file another sweep of the area at once: the give-back took the only mark of when the sweep was filed.
+t_kindssweepfreed() {
+  judging '[]'
+  jq -cn '{id: "d00000000000c", time: "2026-11-21T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:4 a held word. Proof: docs/board.md:4", why: "stale", effect: "docs drift", from: "review", batched: 41, swept: {area: "area:board", time: (now - 7200 | todate)}}' > "$ST/docsdrift.jsonl"
+  fx_in 'healsfree "" 41'; [ "$RC" = 0 ] || fail "healsfree \"\" 41 failed: $(cat "$T/$CASE/run.out")"
+  [ "$(kdocs '[.batched, .freed] | tojson')" = '[null,[41]]' ] || fail "healsfree did not give back the entry of #41: $(cat "$ST/docsdrift.jsonl")"
+  kturn
+  [ ! -s "$STUB/filed" ] && [ "$(kdocs '.batched')" = null ] \
+    || fail "a turn filed a docs sweep of area:board 2 hours after its sweep #41, shut before it landed: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Bugs (issue 1563): a docs sweep card shut before it lands keeps its entries, so the Board and every later docs
@@ -377,18 +479,20 @@ kgoafterfix() { # <fix> [<fix 2> [<between>]]
 }
 KHARM='[P0] a.txt:2 the change drops the first line. Proof: a.txt:2'
 KCLEAN='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2'
-KDRIFT='[P3] a.txt:2 the guide omits the docs list. Proof: a.txt:2'
-# The fix replaces a.txt:2, the line all three findings cite: neither list keeps an entry of c0.
+# KDRIFT is in the change by its proof alone: its own line, b.txt:1, which its entry follows, is not one the card
+# changed, so it goes to the docs list (t_owndrift: drift on a changed line gets the card's fix round instead).
+KDRIFT='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2'
+# The fix replaces a.txt:2 and b.txt:1, the lines the findings are about: neither list keeps an entry of c0.
 t_kindsgoafterfix() {
-  kgoafterfix "printf 'one\nthree\n' > a.txt"
+  kgoafterfix "printf 'one\nthree\n' > a.txt; echo B > b.txt"
   [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
-    || fail "after fix round 1 replaced a.txt:2 and the GO review, a list still holds an entry of c0's earlier round: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 replaced a.txt:2 and b.txt:1 and the GO review, a list still holds an entry of c0's earlier round: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
-# The fix changes only b.txt, so the cleanup and docs drift findings at a.txt:2 still stand: both entries stay.
+# The fix changes only c.txt, so the cleanup finding at a.txt:2 and the docs drift one at b.txt:1 still stand: both entries stay.
 t_kindsgoafterotherfix() {
-  kgoafterfix 'echo b > b.txt'
+  kgoafterfix 'echo c > c.txt'
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
-    || fail "after fix round 1 changed only b.txt and the GO review, the entries of c0's findings at a.txt:2 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 changed only c.txt and the GO review, the entries of c0's findings at a.txt:2 and b.txt:1 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of 1686): fixedheals() checked the entry's line in the last round's diff alone. Round 1 puts a line above
 # a.txt:2 (its line is a.txt:3 now) and round 2 replaces the new a.txt:2: both entries stood, yet both left their lists.
@@ -400,9 +504,9 @@ t_kindsgoaftershift() {
 # Bug (review of card 0): no case showed a GO takes off an entry whose line round 1 moved and round 2 replaced, so
 # fixedheals() could keep every entry after two rounds. Round 1 moves a.txt:2 to a.txt:3, round 2 replaces it.
 t_kindsgoaftershiftfix() {
-  kgoafterfix "printf 'zero\none\ntwo\n' > a.txt" "printf 'zero\none\nTWO\n' > a.txt"
+  kgoafterfix "printf 'zero\none\ntwo\n' > a.txt" "printf 'zero\none\nTWO\n' > a.txt; echo B > b.txt"
   [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
-    || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced a.txt:3 and the GO review, an entry of c0 stayed on its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced a.txt:3 and b.txt:1 and the GO review, an entry of c0 stayed on its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of card 0): fixedheals() followed the line through the rounds' diffs alone, so a lint fix between them
 # was lost. Round 1 puts zero above a.txt:2 and three below it, the lint fix takes zero off again (a.txt:2 is back at

@@ -27,7 +27,7 @@ case $2 in
     *'--json state'*) [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd"; echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
     *) issues | jq --argjson n "$3" '.[] | select(.number == $n)' ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
-  # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o) and its parent and sub-issues
+  # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o; with it, editor {login}: the issue's editor login, else null) and its parent and sub-issues
   # ($STUB/subs: a line "<parent> <part>" for each; a part not among the open issues is closed), or when the
   # awaiting-deploy labels were added.
   graphql) case "$*" in *fullDatabaseId*) n=$(printf '%s\n' "$@" | sed -n 's/^number=//p'); echo "{\"data\": {\"repository\": {\"issue\": {\"fullDatabaseId\": \"$((n + 6488700000))\"}}}}" ;;
@@ -54,7 +54,8 @@ case $2 in
       *authorAssociation*) s=$(jq -cRn '[inputs | split(" ") | map(tonumber)]' "$STUB/subs" 2>/dev/null) || s='[]'
       au=false; [[ $* != *'author { login }'* ]] || au=true
       issues | jq -c --argjson s "${s:-[]}" --argjson au "$au" 'map(.number) as $open | {data: {repository: {nameWithOwner: "o/r", issues: {nodes: map(.number as $n | {number, authorAssociation: (.authorAssociation // "OWNER")}
-        + (if $au then {author: (if (.author | type) == "object" then .author else {login: (.author // "o")} end)} else {} end) + {
+        + (if $au then {author: (if (.author | type) == "object" then .author else {login: (.author // "o")} end),
+            editor: (if (.editor | type) == "string" then {login: .editor} else null end)} else {} end) + {
         parent: ([$s[] | select(.[1] == $n) | {number: .[0], repository: {nameWithOwner: "o/r"}}] | first),
         subIssues: {nodes: [$s[] | select(.[0] == $n) | {number: .[1], state: (if .[1] | IN($open[]) then "OPEN" else "CLOSED" end), repository: {nameWithOwner: "o/r"}}]}}),
         pageInfo: {hasNextPage: false, endCursor: null}}}}}' ;;

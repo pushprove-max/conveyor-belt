@@ -84,8 +84,8 @@
 # no file that passed, and of the engine's runner only the cases that failed, when the run before named them, else
 # those of its selection that did not print `ok <case>` (a runner killed part-way). A file the list names failed cases
 # of runs even when no changed file selects it (the loop runs a card's failing cases on main, where nothing changed):
-# of the engine's runner, those cases, when the list names one of its cases; of a node test file, those cases alone; a
-# `fail` line naming no case (a file that failed naming none), the file whole; of an engine case file, each of its
+# of the engine's runner, those cases, when the list names one of its cases; of a node or Python test file, those cases
+# alone; a `fail` line naming no case (a file that failed naming none), the file whole; of an engine case file, each of its
 # cases, through the runner (the run of one file by hand: conveyor.sh testaction run), and with a case the file does
 # not have (the split check's conveyor-no-case), the runner with no case, timed as that file: its start-up.
 # A node test file it runs leaves out each case an `ok` line of the list names, as the runner does (the loop keeps a
@@ -1925,11 +1925,12 @@ if [ -s "$RERUN" ]; then
   [ -z "$ONE" ] || again=$(tr ' ' '\n' <<<"$again" | grep -xFf <(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$ONE") | tr '\n' ' ')
   # A file the list names failed cases of runs though no change selects it: the loop runs a card's failing cases on
   # main (mainred.sh verdicts()), where nothing changed. Of the engine's runner, only when a case it names is one; of
-  # a node test file, those cases alone (only, below). A `fail` line naming no case (a file that failed naming none, or
-  # ran out of time) runs its file whole, the runner too.
+  # a node or Python test file, those cases alone (only, below). A `fail` line naming no case (a file that failed naming none, or
+  # ran out of time) runs its file whole, the runner too. In one-file mode the file is chosen already, and a `fail` line
+  # naming a case of it (conveyor.sh testaction debug) still runs that case alone.
   whole=$(awk -F'\t' '$1 == "fail" && $3 == "" {print $2}' "$RERUN")
   while IFS=$'\t' read -r k f c; do
-    [ "$k" = fail ] && [ -f "$f" ] && [ -z "${run[$f]:-}" ] || continue
+    [ "$k" = fail ] && [ -f "$f" ] && { [ -z "${run[$f]:-}" ] || [ "$f" = "$ONE" ]; } || continue
     case $f in conveyor/tests/*.test.sh) ! grep -qxF -- "$f" <<<"$whole" || { [ -z "$again" ] || { run[conveyor/conveyor.test.sh]=1; cases=$again; }; continue; }
       # A case the file does not have (the split check's run with no case selected, lib/speedproof.sh splitstart():
       # conveyor-no-case) runs the file's start-up alone: the runner with no case, timed as the file.
@@ -2179,7 +2180,8 @@ NODEHOLD="data:text/javascript,import { afterEach, beforeEach } from 'node:test'
 # `ok` line (one the loop keeps off as flaky, conveyor.sh flakyoff(), or that passed in a run killed part-way) or of an
 # `off` line (one kept off as flaky). Run
 # alone: each case of a `fail` line, when only such lines select the file (the run of a card's failing cases on main).
-# A Python or other shell test file has no such option: it runs whole.
+# A Python test file runs only those `fail` cases too (pycases, below); it has no option to leave a case out. Another
+# shell test file runs whole.
 nodecases() { # <node test file>
   local k f c p; nargs=()
   [ -s "$RERUN" ] || return 0
@@ -2187,6 +2189,18 @@ nodecases() { # <node test file>
     [ "$f" = "$1" ] && [ -n "$c" ] || continue
     p="^$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$c")\$"
     if [ "$k" = ok ] || [ "$k" = off ]; then nargs+=("--test-skip-pattern=$p"); elif [ "$k" = fail ] && [ -n "${only[$1]:-}" ]; then nargs+=("--test-name-pattern=$p"); fi
+  done < "$RERUN"
+}
+# pycases <Python test file>: of a Python (unittest) test file, the cases the list says to run alone, as unittest's
+# options (pargs): each case of a `fail` line, when only such lines select the file (nodecases, above), as `-k *.<case>`,
+# its whole method name (a pattern with a `*` is matched as given against `<module>.<class>.<method>`; one with
+# none would match any name that holds it). A glob character in the name is matched as itself. Bug: the file ran
+# whole, so a debugger's run of one case (conveyor.sh testaction debug) ran every case of the file.
+pycases() { # <Python test file>
+  local k f c; pargs=()
+  [ -s "$RERUN" ] && [ -n "${only[$1]:-}" ] || return 0
+  while IFS=$'\t' read -r k f c; do
+    [ "$k" = fail ] && [ "$f" = "$1" ] && [ -n "$c" ] && pargs+=(-k "*.$(sed 's/[][*?]/[&]/g' <<<"$c")")
   done < "$RERUN"
 }
 # nostart <why>: no file of the run starts, as its temp file or folder could not be made (a full /tmp, or one out of
@@ -2233,7 +2247,7 @@ plugintest() { # <test file>
     # file is that file's to report.
     # Its output file is opened inside, so one that cannot be made is SHARE_NOSTART too.
     ( exec > "$o.plugin" 2>&1 || exit "$SHARE_NOSTART"; LIMKB=$((LIMKB * (n > 1 ? n : 1)))
-      failstop --in "$1:" share_run "$p (claude plugin test, a share for each of its $n test files)" "$o.tmp/p" env "${mk[@]}" claude plugin test . ) || s=$?
+      SHARE_LOG=$log SHARE_FILE=$1 failstop --in "$1:" share_run "$p (claude plugin test, a share for each of its $n test files)" "$o.tmp/p" env "${mk[@]}" claude plugin test . ) || s=$?
     # A run that did not start is not kept: the next plugin test file tries it again.
     [ "$s" != "$SHARE_NOSTART" ] || { cat "$o.plugin" 2>/dev/null; rm -f "$o.plugin"; return "$s"; }
   fi
@@ -2248,7 +2262,8 @@ plugintest() { # <test file>
 fshare() { # <test file> <command>...
   local t=$1; shift
   [ -z "${trc:-}" ] || set -- "${TRACE[@]}" "$o.trace" "$@"
-  share_run "test-changed: $t" "$o.tmp/f$fk" "$@"
+  # It logs when the file waits for its temp space and when it starts (SHARE_LOG, .conveyor/test-share.sh).
+  SHARE_LOG=$log SHARE_FILE=$t share_run "test-changed: $t" "$o.tmp/f$fk" "$@"
 }
 # The files a test file reads (issue 1619). In the loop's test step (CONVEYOR_TEST_LOG), on a host where strace can
 # trace this run's children (Linux) and says nothing doing so, each test file run whole runs under strace: a file run
@@ -2287,7 +2302,7 @@ else TRACE=(); fi
 # line ran no test that fails on it. A trace that read a path here that is not tracked and was there (a dependency
 # folder linked from main, such as node_modules, or a file a test left) gives the same list as a `TESTRUN reads` line:
 # no input names that path's content, so the engine keeps no pass on it (a pass kept could stand after a file in it
-# changed or was deleted), but it still picks the file for a change to one of its inputs (conveyor/lib/testlist.sh
+# changed or was deleted), but it still picks the file for a change to one of its inputs (conveyor/lib/testcache.sh
 # cachekeep()). Bug: such a trace gave no line, so a test that loads jsdom named no input, and adding the package.json
 # that Node looked for beside it picked no test.
 inputsof() {
@@ -2507,7 +2522,7 @@ for t in $(printf '%s\n' "${!ecases[@]}" | LC_ALL=C sort); do
   # that did not start, as share_run's folder is.
   ( exec > "$o.e$k" 2>&1 || exit "$SHARE_NOSTART"
     [ -z "$slots" ] || slot_mine
-    share_run "test-changed: $t" "$o.tmp/e$k" "${et[@]}" env CONVEYOR_TEST_FILE="$t" BASH_ENV="$o.hook" CONVEYOR_TEST_TIMES="$o.e$k.times" \
+    SHARE_LOG=$log SHARE_FILE=$t share_run "test-changed: $t" "$o.tmp/e$k" "${et[@]}" env CONVEYOR_TEST_FILE="$t" BASH_ENV="$o.hook" CONVEYOR_TEST_TIMES="$o.e$k.times" \
       CONVEYOR_SHELL_TEST_CASE="${ecases[$t]}" ${FAILFAST:+"CONVEYOR_TEST_FAILFAST=$FAILFAST"} bash conveyor/conveyor.test.sh ) < /dev/null &
   epid[$t]=$!; erun[$!]=$t
   [ -z "$slots" ] || slot_free
@@ -2581,7 +2596,7 @@ for t in "${order[@]}"; do
     # place of the files it starts.
     case $t in
       *.mjs) nodecases "$t"; failstop fshare "$t" env "${mk[@]}" ${ld:+"CONVEYOR_TEST_LINES=$ld"} ${FAILFAST:+"CONVEYOR_TEST_FAILFAST=$FAILFAST"} "${NODETEST[@]}" ${FAILFAST:+"--import=$NODEHOLD"} "${nargs[@]}" "$t" ;;
-      *.py) fshare "$t" env "${mk[@]}" python3 "$t" ${FAILFAST:+-f} ;;
+      *.py) pycases "$t"; fshare "$t" env "${mk[@]}" python3 "$t" ${FAILFAST:+-f} "${pargs[@]}" ;;
       *.ts|*.tsx) plugintest "$t" ;;
       # An engine case file's run with no case (nocase, above): a selection of a blank, which the file keeps (it gives
       # the runner all its cases only when none is set) and in which the runner finds no case.

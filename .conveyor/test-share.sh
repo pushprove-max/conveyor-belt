@@ -206,14 +206,20 @@ share_guard() {
 # for. Bug: the caller took the time from its own children's times around this call, so the guard's `du` and `sleep`
 # every 0.1 s of clock time, and this function's own `du` and `find`, were counted as the file's: a file's CPU
 # seconds rose with its clock time and with the host's load (a start-up that burns 0.6 CPU s was timed 0.8 to 0.9).
+# SHARE_LOG and SHARE_FILE, when the caller sets both (a run's test log and the test file): `TESTRUN wait<TAB><file>`
+# goes to that log before the wait for the share, and `TESTRUN start<TAB><file>` when the command starts. Then a run that ran out of
+# time while the file still waited does not name that file as the one that ran out of time (testfails(),
+# conveyor/lib/testrun.sh). The file did not start, so a run again that passes it does not make it flaky.
 SHARE_NOSTART=75
 share_run() (
   local label=$1 ft=$2 g c='' k st o f pr; shift 2
   mkdir "$ft" || { echo "$label did not start: its temp folder $ft could not be made"; return "$SHARE_NOSTART"; }
   trap 'rm -rf "$ft"; exit 143' TERM INT HUP
+  [ -z "${SHARE_LOG:-}" ] || [ -z "${SHARE_FILE:-}" ] || printf 'TESTRUN wait\t%s\n' "$SHARE_FILE" >> "$SHARE_LOG"
   share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"; [ -z "$SHARE_NOROOM" ] && return 1
     { echo "$label did not start: $SHARE_WHY" > "$ft.noroom"; } 2>/dev/null && return 1; return "$SHARE_NOSTART"; }
   trap '[ -z "$c" ] || kill -TERM "$c" 2>/dev/null' TERM INT HUP
+  [ -z "${SHARE_LOG:-}" ] || [ -z "${SHARE_FILE:-}" ] || printf 'TESTRUN start\t%s\n' "$SHARE_FILE" >> "$SHARE_LOG"
   share_guard "$ft" "$ft.pid" "$ft.over" > /dev/null 2>&1 < /dev/null & g=$!
   [ -z "${SHARE_CPU:-}" ] || times > "$ft.cpu"
   ( echo "$BASHPID" > "$ft.pid"; ulimit -f "$LIMKB" 2>/dev/null; export TMPDIR=$ft

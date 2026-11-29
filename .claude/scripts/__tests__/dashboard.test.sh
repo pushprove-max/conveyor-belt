@@ -572,6 +572,22 @@ d=''; ! d=$(xrun nosuch c1 2>/dev/null) && [ -z "$d" ] || fail "a record the hos
 d=''; ! d=$(xrun widgetshop c1 2>/dev/null) && [ -z "$d" ] || fail "a host that gave no answer was passed off as a card with no reviewed lines: $d"
 ) & started excerpts
 
+# --- --debug: one debug run of the Tests page, which data.js does not carry: the named record's `conveyor.sh history
+# debug <round>` in one host command. Bugs: another record or kind was asked; the round reached the host unquoted; a
+# host whose answer has no debuggers is passed off as a run ---
+( fresh debug
+jq -cn '{round: "0123456789ab", moved: 2, debuggers: [{id: "0123456789ab", evidence: [{path: "a.sh", line: 2, at: "same"}]}]}' > "$T/ssh-out"
+: > "$T/ssh-calls"
+grun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --debug "$@"; }
+d=$(grun widgetshop 0123456789ab) || fail "--debug exited non-zero"
+[ "$(jq -c '[.moved, .debuggers[0].evidence[0].at]' <<<"$d")" = '[2,"same"]' ] || fail "--debug widgetshop 0123456789ab does not give the host's debug run: $d"
+[ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history debug '0123456789ab'" "$T/ssh-calls" \
+  || fail "--debug widgetshop 0123456789ab does not ask the host once, for the named record and the round quoted: $(cat "$T/ssh-calls")"
+echo '{"round": "0123456789ab"}' > "$T/ssh-out"
+d=''; ! d=$(grun widgetshop 0123456789ab 2>/dev/null) && [ -z "$d" ] || fail "--debug: a host answer with no debuggers was passed off as a debug run: $d"
+) & started debug
+
 # --- --bench (#326): the Benchmarks tab's history, or one run's tasks, which data.js does not carry: the named record's
 # `conveyor.sh bench swe history` or `bench swe show <run>` in one host command. Bugs: another record was asked; the
 # run reached the host unquoted; a host that gave no answer was passed off as no benchmarks ---

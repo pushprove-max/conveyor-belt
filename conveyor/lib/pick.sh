@@ -206,7 +206,8 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # the follow-up label, that follow up one of them or depend on its card; and the GitHub sub-issues of an issue among
 # them, as upnext() never takes the parent itself), at any depth, after the main-red fix card, which it always takes.
 # Prints {issues, cards}: the issues and card ids pick may take (none while a run is under way, also between the
-# release-prep and the release of one `release-run`, while it holds the release hold);
+# release-prep and the release of one `release-run`, while it holds the release hold, and while a red one whose fixes
+# have all landed or closed waits to run again: until its record says restarted or waitStopped);
 # nothing while the limit is off: no release, a run that ended or was stopped (`release-run stop`), or a record that
 # does not read. Whether a fix is open is read now (relfixlist(), lib/fulltest.sh), from the open issues the pick was
 # given, the Tests page's cards and the card records: a fix filed since relfixes() last wrote the record's fixes holds
@@ -280,14 +281,20 @@ rellimit() { # <the open issues json, as the pick was given them>
             | (if .fixes | type == "array" then .fixes else [] end
               | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
             | (if $n != "" then [] else $is[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
-            | select(any($now[]; .state == "open" and (.issue | IN($held[]) | not))) | $old + $now
-            | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow' "$f") \
+            | if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $old + $now
+              | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
+            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and any($lines[]; .issue == $i))) then "wait" else empty end' "$f") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
-      [ -z "$set" ] || k=fix
+      # Each fix landed or closed, and the run neither started again (restarted, relfixes()) nor its wait stopped: the
+      # run is about to start again, so the limit stays on (issue 1846: the queue started between the two). Only a fix
+      # the loop built counts: a Tests page card, or an issue a card record names (the owner let it start), so an
+      # outsider's issue that says `Release fix: <version>` and closed before adopted() held it holds nothing.
+      case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
     fi
     case $k in
       run) set='{"issues": [], "cards": []}'; why="the release limit is on: $v is under way; pick takes only a main-red fix card until it ends" ;;
       held) set='{"issues": [], "cards": []}'; why="the release limit is on: a release run holds the release hold ($v $r, the next command not yet started); pick takes only a main-red fix card until it ends" ;;
+      wait) set='{"issues": [], "cards": []}'; why="the release limit is on: $v waits to run again after its fix cards; pick takes only a main-red fix card" ;;
       fix) why="the release limit is on: $v waits on its fix cards; pick takes only them, their review follow-ups and a main-red fix card" ;;
       *) why="the release limit is off: $v ${r:-ended}; pick takes the queue in its order" ;;
     esac
@@ -302,6 +309,54 @@ pickrel() { # <the open issues json, as the pick was given them>
   [ "${RELSEEN--}" = - ] || [ "$RELSEEN" = "$RELONLY" ] \
     || { echo "conveyor: the release limit changed after the same-file check; nothing is picked, and the next turn checks again" >&2; return 3; }
 }
+# The hold after an edit. An open issue not the owner's that the owner released (its released entry {at, sum}:
+# relsums(), lib/control.sh), that the record does not hold, and whose body's sha256 is no longer that sum, is held
+# again before it is picked: a card builds from the issue's text, and the owner said yes to the text as it was. It joins
+# held, and its entry gets changed: the login of who last edited the body (editor, openissues() in lib/issues.sh; else
+# its author), which the Board names ("Changed by @<login> after your yes"). One picked since that release (a picked
+# line of it, in the card records or the retried lines, dated at or after it) is left as it is, so a card on the belt
+# is never stopped. The owner's next release keeps the new body's sum. Prints the record, changed or not: the records
+# are read only when a body changed.
+edited() { # <control record> <open issues json>
+  local x n s ch='' cards old
+  # No release keeps a sum: no jq for it (#1542).
+  [[ $1 == *'"sum":"'* ]] || { printf '%s\n' "$1"; return 0; }
+  x=$(jq -c --argjson c "$1" '[.[] | ($c.released[.number | tostring] // null) as $r
+      | select(($r | type) == "object" and $r.changed == null and (.number | IN($c.held[]) | not))
+      | {n: .number, sum: $r.sum, at: $r.at, by: (.editor // .author.login? // "ghost"), body: (.body // "")}]' <<<"$2") || return 1
+  for n in $(jq -r '.[].n' <<<"$x"); do
+    s=$(jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" | p_sha256) && [ -n "$s" ] || return 1
+    [ "$s" = "$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .sum' <<<"$x")" ] || ch+=",$n"
+  done
+  [ -n "$ch" ] || { printf '%s\n' "$1"; return 0; }
+  cards=$(recs) && old=$(olds) || return 1
+  jq -c --argjson x "$x" --argjson ch "[${ch#,}]" --slurpfile cards <(printf '%s\n%s' "$cards" "$old" | jq -cR 'fromjson? | objects | select(.step == "picked")') \
+    '[$x[] | select(.n | IN($ch[])) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
+    | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
+}
+# The pick's hold after an edit (edited()), saved; then the kept bodies (RELBODIES) of issues no longer open removed.
+rehold() { # <open issues json>
+  local c new f n o
+  c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1
+  for f in "$RELBODIES"/*.md; do
+    [ -e "$f" ] || continue
+    [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") " || return 1
+    n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
+  done
+}
+# The issue as a card is built from it (cardissueof(), lib/card.sh). An issue not the owner's that the owner released
+# (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
+# body can change after the pick read it, while the same-file check runs or before the card's brief, and a change
+# after the owner's yes never reaches the builder; the next pick holds the issue again (edited()), unless a card of it
+# is on the belt. Fails when that body is not kept as released.
+relbody() { # <issue> <the issue json, as gh issue view prints it>
+  local r s
+  r=$(ctl) && r=$(jq -r --arg k "$1" '.released[$k] | objects | .sum' <<<"$r") || return 1
+  [ -z "$r" ] || { s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] || return 1; }
+  [ -n "$r" ] && [ "$s" != "$r" ] || { printf '%s\n' "$2"; return 0; }
+  [ "$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null)" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
+  jq -c --rawfile b "$RELBODIES/$1.md" '.body = $b' <<<"$2"
+}
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
 # picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
@@ -311,7 +366,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
-  [ -z "$issues" ] || adopt "$issues" || return 1
+  [ -z "$issues" ] || { adopt "$issues" && rehold "$issues"; } || return 1
   [ "$(state "$c" "${2:-}")" = running ] || return 0
   # The accounts changed since the loop read the record: its reading is another account's; the next turn reads again.
   # The same record is not read again: no jq for it (#1542).
@@ -400,7 +455,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
 # an open-issues file as asked() gives it and a state folder (its card records, retried file, control record, landed
 # list, ended list and weekly limit readings; a file it lacks is read as the loop starts it, empty). The guard is applied to the folder's newest
 # reading as the loop applies it (lastpct): one older than LIMIT_OLD is no reading, else the dry pick would hold an
-# issue the loop then picks; no new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() saved (the
+# issue the loop then picks; no new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() or edited() saved (the
 # record is read with them) and no card. Prints the issue number, or nothing when pick would take none. The release
 # limit (rellimit()) is applied as the pick applies it, from the project's release record, the folder's records and
 # its Tests page's cards (testactions/cards.json), with no write: while a release runs, no issue.
@@ -415,7 +470,7 @@ drypick() { # <open issues file> <state folder>
   # A line the check refuses is left out, as the loop sets it aside (check(), views.sh) before it picks.
   w=$(($(wc -l < "$READ"))) || return 1
   bad=$(head -n "$w" "$READ" | jq -Rrn -f "$HERE/jq/check.jq") || return 1
-  c=$(ctl) && c=$(adopted "$c" "$issues") && [ -n "$c" ] || return 1
+  c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
   [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
@@ -472,9 +527,14 @@ Answer with exactly one line and nothing else, one of:
 DEPENDS #<the number of the card'"'"'s issue>: <the file both change>
 NONE'
 overlap() { # <open issues json> <retried or ""> <the control record>: sets OVL to the open issues, with the lines it added, and OVLREL
-  local all n belt ans d f r ln
+  local all n belt ans d f r ln c
   OVL=$1 OVLREL=-
   [ -n "$1" ] && all=$(turncards 2>/dev/null) && [ -n "$all" ] || return 0
+  # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
+  # takes one (rehold()): else the check judges an issue the pick then holds, and the pick takes the next one unjudged.
+  # When it cannot be applied, the pick's own rehold() fails too, and nothing is picked.
+  c=$(edited "$3" "$1" 2>/dev/null) && [ -n "$c" ] || c=$3
+  set -- "$1" "$2" "$c"
   # The release limit, as the pick reads it (rellimit()), given to upnext() as RELONLY: it then gives the issue the
   # pick takes. OVLREL keeps it (- when none was read): the pick after this check takes nothing when it reads another
   # (pick(): RELSEEN).

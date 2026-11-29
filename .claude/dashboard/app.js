@@ -559,7 +559,9 @@
   }
   // Each request the page sends, from the send until its answer's body is read: a reload in between loses the answer.
   // Panels and the Account page call window.fetch themselves, so it is window.fetch that counts them.
+  // uncounted: the fetch not counted, for a read the page does again as it loads (a reload loses nothing of it).
   const asks = new Set();
+  const uncounted = typeof window.fetch === 'function' ? window.fetch.bind(window) : window.fetch;
   if (typeof window.fetch === 'function') {
     const fetch0 = window.fetch;
     window.fetch = function (...args) {
@@ -708,7 +710,7 @@
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
     chip, counter, doc, drawTabs, submitter, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
-    post, prefsOf, stamp, stored, twice, undoLine, bind(f) { binds.push(f); f(); } };
+    post, prefsOf, stamp, stored, twice, uncounted, undoLine, bind(f) { binds.push(f); f(); } };
   Object.defineProperty(app, 'last', { get: () => last, set: (v) => { last = v; } });
   Object.defineProperty(app, 'layouts', { get: () => layouts, set: (v) => { layouts = v; } });
   Object.defineProperty(app, 'prefs', { get: () => prefs, set: (v) => { prefs = v; } });

@@ -68,6 +68,25 @@ t_archrows() {
     || fail "the history's cost list left out an archived card: $out"
 }
 
+# Bugs: the Declined part read the review lines of the live and retried records alone, so a card whose lines went to
+# the archive lost the round and numbered findings of its judge's declined line (null, null); or a later snapshot
+# reused the archive's kept rows and pushes but not its kept review lines.
+t_archjudged() {
+  local now f out want q='[(.declined + .declinedRest)[] | select(.card == "cA") | [.round, .findings]]'
+  setup '[]'; mkdir -p "$ST/archive"; now=$(date -u +%FT%TZ); f=$ST/archive/cards-${now:0:7}.jsonl.gz
+  { archline cA 1 picked "$now"
+    archline cA 1 review "$now" | jq -c '.judge = {accepted: [{n: 1, finding: "[P1] a.txt:1 wrong word"}], declined: [{n: 2, finding: "[P2] a.txt:2 a nit"}]}'
+    archline cA 1 landed "$now"; } | gzip -c > "$f"
+  : > "$ST/cards.jsonl"
+  loop declined add cA 1 judge 'this is F1 again' '[P2] a.txt:2 a nit' > /dev/null || fail "a declined line was not taken"
+  want='[[1,[{"n":1,"finding":"[P1] a.txt:1 wrong word"},{"n":2,"finding":"[P2] a.txt:2 a nit"}]]]'
+  out=$(loop snapshot --fresh | jq -c "$q") && [ "$out" = "$want" ] \
+    || fail "the archived card's declined line lost its review round and findings: $out"
+  # The archive is unchanged, so this snapshot reads the review lines archrows() kept, not the archive.
+  out=$(loop snapshot --fresh | jq -c "$q") && [ "$out" = "$want" ] \
+    || fail "the second snapshot, from the archive's kept lines, lost the declined line's review round and findings: $out"
+}
+
 # Bugs: an issue whose card landed and whose lines left the live records (it is only in landed.tsv) is picked again, by
 # the pick or a dry pick of a state folder that holds the list; or adopted() keeps it pinned in order as not landed.
 t_landedtsv() {
@@ -277,4 +296,30 @@ t_archsnap() {
     snapshot | jq -c "[.landedCount, [.landed[].card]]"'
   [ -z "$(livecards)" ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,["cA"]]' ] \
     || fail "the snapshot counted cA, moved to the archive after its copy, other than once: live '$(livecards)'; $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: the archive run moves a finished parent card whose landed line names a follow-up that has not ended: cO (#5)
+# names #50, which has no card, cB (#8) names #80, whose card is blocked, cS (#9) names #90, whose card cY was shut
+# with the issue still open, and cC (#10) names #100, which landed (cH) but names open #101 of its own. Readers of the
+# live records alone (the dependency checks of onlyreport() and control's deps, which walk the chain of follow-ups)
+# then lose the link from the parent to its follow-up. Or it keeps a parent whose follow-ups ended, so the records
+# grow: cL's #60 landed in the live records, cT's #70 is in the landed list.
+t_archfollow() {
+  local old
+  setup '[]'; old=$(ago 3)
+  { landcard cO 5 "$old" | jq -c 'if .step == "landed" then .followups = [50] else . end'
+    landcard cL 6 "$old" | jq -c 'if .step == "landed" then .followups = [60] else . end'
+    landcard cT 7 "$old" | jq -c 'if .step == "landed" then .followups = [70] else . end'
+    landcard cB 8 "$old" | jq -c 'if .step == "landed" then .followups = [80] else . end'
+    landcard cS 9 "$old" | jq -c 'if .step == "landed" then .followups = [90] else . end'
+    landcard cC 10 "$old" | jq -c 'if .step == "landed" then .followups = [100] else . end'
+    landcard cH 100 "$old" | jq -c 'if .step == "landed" then .followups = [101] else . end'
+    landcard cF 60 "$(ago 1)"; archline cX 80 picked "$(ago 1)"; archline cX 80 blocked "$(ago 1)"
+    archline cY 90 picked "$old"; archline cY 90 closed "$old"; } > "$ST/cards.jsonl"
+  printf 'cG\t70\t%s\t%s\n' "$(printf 'ab%.0s' {1..20})" "$(ago 4)" > "$ST/landed.tsv"
+  fx_in archiverun
+  [ "$(livecards)" = 'cO cB cS cC cH cF cX' ] \
+    || fail "archiverun on parents cO (#50 open), cL (#60 landed), cT (#70 in landed.tsv), cB (#80 blocked), cS (#90 shut) and cC (#100 landed, its #101 open) left '$(livecards)' live, not 'cO cB cS cC cH cF cX': $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c 'select(.step == "landed" and .followups) | [.card, .followups]' "$ST/cards.jsonl" | paste -sd' ' -)" = '["cO",[50]] ["cB",[80]] ["cS",[90]] ["cC",[100]] ["cH",[101]]' ] \
+    || fail "after archiverun the live records do not keep the landed lines that name the open follow-ups #50, #80, #90, #100 (through #101) and #101: $(cat "$ST/cards.jsonl")"
 }

@@ -18,7 +18,7 @@
 # judge whatever its hash line and its size say, with the block reason of its last two blocked cards in the prompt, and
 # its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
 # blocked card waits only for the owner's yes (yeskept(), lib/issues.sh) or was given back by review-land. Any answer
-# but a valid split builds the issue whole, as the rest of this rule does.
+# but a valid split builds the issue whole, as the rest of this rule does. One whose card lands a yeskept() patch is not checked.
 # The card's split line records it: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
 # (under: under the thresholds; keep; split; invalid: an answer that broke the rules; failed: the call failed), why,
 # size, slices ({title, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
@@ -131,16 +131,16 @@ splitprompt() { # <issue json> <size json> [<the block reasons of a forced check
   [ -z "${3:-}" ] || p+=$'\n\n# This issue was built twice and nothing landed\nAnswer with a split into 2 or 3 slices. Why each of its last blocked cards stopped:\n'$(jq -r 'map("- " + .) | join("\n")' <<<"$3")
   printf '%s' "$p"
 }
-# Whether splitcheck() is made to ask the judge for <issue> (text hash <hash>): the issue has SPLIT_TRIES blocked cards
-# or more (distinct cards of its blocked lines that `retry` gave back), no forced check of this text is on record, and
-# the kept patch of its last blocked card is not one that waits only for the owner's yes (yeskept()) or was given back
-# by review-land. Prints the block reasons of the last two blocked cards (300 characters each, a json list) and
-# succeeds; fails when no check is forced, also when the blocked cards cannot be read.
-splitforce() { # <issue> <hash>
-  local b prev
+# Whether splitcheck() is made to ask the judge for <issue> (text hash <hash>): SPLIT_TRIES blocked cards or more (distinct cards of its blocked lines that
+# `retry` gave back), no forced check of this text on record, and the kept patch of its last blocked card not yeskept() nor given back by review-land. Prints
+# the block reasons of the last two blocked cards (300 characters each, a json list) and succeeds; fails when no check is forced or the blocked cards cannot be read;
+# fails with 2 when the card lands the yeskept() patch (keptway() land: <issue json> is its kept body with approval lines added): its approval line changed the hash, and a split would leave that patch.
+splitforce() { # <issue> <hash> <issue json>
+  local b prev c d; prev=$(prior "$1") || prev=''
+  [ -n "$prev" ] && yeskept "$prev" && c=$(jq -r .card <<<"$prev") && d=$(jq -r .kept <<<"$prev")/$c.body && { [ -e "$d" ] || d=$CARDS/$c.body; [ "$(keptway "$3" "$d")" = land ]; } && return 2
   b=$(stdb ask issue retried "$1" 2>/dev/null | jq -sc --argjson n "$1" 'map(select(.issue == $n and .step == "blocked")) | sort_by(.time) | group_by(.card) | map(last) | sort_by(.time)' 2>/dev/null) || return 1
   [ "$(jq 'length' <<<"$b" 2>/dev/null)" -ge "$SPLIT_TRIES" ] 2>/dev/null || return 1
-  prev=$(prior "$1") && [ -n "$prev" ] && { yeskept "$prev" || [ "$(jq -r '.by' <<<"$prev")" = review-land ]; } && return 1
+  [ -z "$prev" ] || ! { yeskept "$prev" || [ "$(jq -r '.by' <<<"$prev")" = review-land ]; } || return 1
   [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$2\"" | jq -Rn --argjson n "$1" --arg h "$2" \
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
   jq -c '.[-2:] | map((.reason // "")[0:300])' <<<"$b"
@@ -182,7 +182,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       made='[]' sf=splitfile
     fi
   fi
-  [ -n "$res$gone" ] || force=$(splitforce "$2" "$h") || force='' # a forced check passes over the hash check and the limits
+  [ -n "$res$gone" ] || force=$(splitforce "$2" "$h" "$issue") || { [ $? = 2 ] && return 0; force=''; } # a forced check passes over the hash check and the limits; 2: no check
   [ -n "$res$gone$force" ] || [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$h\"" | jq -Rn --argjson n "$2" --arg h "$h" \
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h)' 2>/dev/null)" != true ] || return 0
   [ -n "$res" ] || packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 0
