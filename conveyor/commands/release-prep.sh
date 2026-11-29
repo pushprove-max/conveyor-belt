@@ -40,9 +40,9 @@
 #   on that commit and failed (the record's red, below). No suite runs, and no status is posted: the status stays
 #   failure. It prints the failed files and cases, and the GitHub release's body is the notes with a "Known test
 #   failures" section that says the release went out over a failed suite by <who> and lists them; the record's anyway
-#   says the same ({by, sha, files, cases}).
-# Then: a commit (made only when either changes) sets plugin.json's version and the marketplace entry's ref to
-# v<version>, with no sha; the annotated tag v<version> is made on it; a second commit sets the entry's sha to that
+#   says the same ({by, sha, files, cases}); and the commit tracks both .claude-plugin/plugin.json and marketplace.json (a Claude Code plugin, with an entry for it there) or neither (a project that is not a plugin).
+# Then: a commit (made only when either changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha (not a plugin: it holds only the coverage map, made only when that changes); the annotated tag
+# v<version> is made on it, or on the commit released when nothing changed; a second commit, a plugin's only, sets the entry's sha to that
 # tagged commit, since a commit cannot hold its own id. The branch and the tag are pushed together (--atomic: if the
 # remote's branch moved, neither is, and the commits and the tag are undone here), then the GitHub release is made
 # with the notes file as its body (gh release create). Exit 0: released; 1: refused, or a step could not be done.
@@ -594,9 +594,8 @@ releaseprep() { # <version>
 RELBY='' RELANY='' RELALLOW=() # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them
 release() { # <version>
   local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov=''
-  local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran=''
-  [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none # set by the Board with no commit: nothing passed
-  unset CONVEYOR_RELEASE_SHA
+  local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
+  [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release "$v" || return 1
   git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 'refs/tags/v*:refs/tags/v*' < /dev/null \
@@ -655,8 +654,9 @@ release() { # <version>
       [ ${#hits[@]} = 0 ] || why+=("the privacy check finds something in commits since $last: ${hits[*]} (run conveyor/privacy/check.sh on each to see where)")
     fi
   fi
-  name=$(jq -r .name "$P" 2>/dev/null) && [ -n "$(jq --arg n "$name" '.plugins[] | select(.name == $n)' "$M" 2>/dev/null)" ] \
-    || why+=("$M has no entry for the plugin $P names")
+  if ! pl=$(git ls-tree --name-only "$sha" -- "$P" "$M"); then why+=("the files of ${sha:0:12} could not be listed, so it is not known whether it is a Claude Code plugin")
+  elif [ "$pl" = "$M"$'\n'"$P" ]; then pm=("$P" "$M"); name=$(jq -r .name "$P" 2>/dev/null) && [ -n "$(jq --arg n "$name" '.plugins[] | select(.name == $n)' "$M" 2>/dev/null)" ] || why+=("$M has no entry for the plugin $P names")
+  elif [ -n "$pl" ]; then why+=("${sha:0:12} tracks $pl but not $([ "$pl" = "$P" ] && echo "$M" || echo "$P"): a Claude Code plugin tracks both, and a project that is not one tracks neither"); fi # neither: no version or marketplace pin is written
   # Over a red suite: only release-prep's failed suite of this version on this very commit (the record's red).
   if [ -n "$RELANY" ]; then
     red=$(jq -ce '.red | objects' "$RELRUN" 2>/dev/null) || red=''
@@ -707,13 +707,13 @@ release() { # <version>
       || { echo "conveyor: release: refused, nothing tagged or released: pull request #$pr is merged, but the checkout is not at a merge holding the files checked on ${sha:0:12}, or its status could not be read" >&2; return 1; }
     ran=$sha sha=$t # ran: the commit the suite passed on, for release.after (relafter())
   fi
-  # A step that fails undoes what was made here: the tag, the commits, and the changes of the two files and of the coverage map (relcovput()), nothing else.
-  relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && git checkout -q "$sha" -- "$P" "$M"; [ -z "$cov" ] || relcovundo "$sha"; }
+  # A step that fails undoes what was made here: the tag, the commits, and the changes of the plugin's two files (a plugin only) and of the coverage map (relcovput()), nothing else.
+  relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && { [ ${#pm[@]} = 0 ] || git checkout -q "$sha" -- "${pm[@]}"; }; [ -z "$cov" ] || relcovundo "$sha"; }
   relset() { jq "${@:2}" "$1" > "$1.new" && mv "$1.new" "$1"; } # <file> <jq arguments>
-  relset "$P" --arg v "$v" '.version = $v' && relset "$M" --arg n "$name" --arg r "v$v" '(.plugins[] | select(.name == $n) | .source) |= (.ref = $r | del(.sha))' \
-    && cov=$(relcovput "$sha" "$terms") && { git diff --quiet HEAD -- "$P" "$M" ${cov:+"$cov"} || git commit -q -m "Release $v" -- "$P" "$M" ${cov:+"$cov"}; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
-    && relset "$M" --arg n "$name" --arg s "$t" '(.plugins[] | select(.name == $n) | .source.sha) = $s' \
-    && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M" \
+  { [ ${#pm[@]} = 0 ] || { relset "$P" --arg v "$v" '.version = $v' && relset "$M" --arg n "$name" --arg r "v$v" '(.plugins[] | select(.name == $n) | .source) |= (.ref = $r | del(.sha))'; }; } \
+    && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov" ] || git diff --quiet HEAD -- "${pm[@]}" ${cov:+"$cov"} || git commit -q -m "Release $v" -- "${pm[@]}" ${cov:+"$cov"}; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
+    && { [ ${#pm[@]} = 0 ] || { relset "$M" --arg n "$name" --arg s "$t" '(.plugins[] | select(.name == $n) | .source.sha) = $s' \
+    && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M"; }; } \
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
   git push -q --atomic "$REMOTE" "HEAD:refs/heads/$BRANCH" "refs/tags/v$v" < /dev/null \
     || { relundo; echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; return 1; }
