@@ -74,7 +74,7 @@
   function textParts(root) {
     if (!root || typeof root.querySelectorAll !== 'function') return root;
     root.querySelectorAll(SAID).forEach(sentenceList);
-    root.querySelectorAll('.row-main > .title, .board-title').forEach(findingTitle);
+    root.querySelectorAll(TITLES).forEach(findingTitle);
     const panel = typeof root.closest === 'function' ? root.closest('#panel-metrics, #panel-cost') : null;
     if (panel) root.querySelectorAll(panel.id === 'panel-metrics' ? 'td, ol.timeline > li' : 'td').forEach(joinedParts);
     return root;
@@ -107,6 +107,22 @@
     return n;
   }
   function marked(box) { Array.from(box.children).forEach(mark); return box; }
+  // The kept part o of text alone shows the text of f. A card's title (TITLES) is drawn as a finding on f first (f is
+  // not on the page), and o takes f's parts node by node: a chip or place drawn the same stays, a text has its new
+  // words, and another part is put in its place. So a kept title that is a finding is never drawn anew (#1936).
+  const TITLES = '.row-main > .title, .board-title';
+  function retext(o, f) {
+    if (o.matches(TITLES)) findingTitle(f);
+    if (!f.children.length && !o.children.length) { if (o.textContent !== f.textContent) o.textContent = f.textContent; return; }
+    const xs = Array.from(f.childNodes);
+    xs.forEach((x, i) => {
+      const y = o.childNodes[i];
+      if (!y) o.append(x);
+      else if (y.nodeType === 3 && x.nodeType === 3) { if (y.data !== x.data) y.data = x.data; }
+      else if (y.nodeType !== 1 || x.nodeType !== 1 || y.outerHTML !== x.outerHTML) y.replaceWith(x);
+    });
+    while (o.childNodes.length > xs.length) o.lastChild.remove();
+  }
   function renew(box, fresh) {
     const old = Array.from(box.children).filter((n) => n.made !== undefined), used = new Set();
     let prev = null;
@@ -114,7 +130,7 @@
       mark(f);
       let o = old.find((n) => !used.has(n) && n.partKind === f.partKind);
       if (o && o.made !== f.made) {
-        if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { if (o.textContent !== f.textContent) o.textContent = f.textContent; o.made = f.made; }
+        if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
         else if (o.shell === f.shell && o.matches('.row-main')) { renew(o, f); o.made = f.made; }
         else { o.replaceWith(f); o = f; }
       } else if (!o) {

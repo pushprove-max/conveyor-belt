@@ -34,16 +34,19 @@
       parent: 'Waits for its parent card to land', approve: 'Approve before build (Needs you)', other: 'Skipped by a rule',
     }[r.kind]));
   }
+  // An umbrella is never picked: a release would clear the hold and build nothing, so it has no Queue. A card that
+  // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
+  // and can still be held by you, so it is not picked once the issue it waits on closes.
+  const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
+    ordered: col === 'queue' && !waiting(item), heldWait: col === 'held' && waitsOnly(item) });
+  // The card's keys, its drag and Queue act on the card as the last draw gave it (card.item): the Board keeps a card's
+  // node through a refresh (rows(), parts/board-rows.js).
   function moves(card, item, col) {
     const h = S.ctx.h, acts = h('div', 'board-moves');
-    const t = `#${item.issue}`;
-    // An umbrella is never picked: a release would clear the hold and build nothing, so it has no Queue.
-    const mine = col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item);
-    if (mine) acts.append(button('Queue', 'btn-quiet', 'release', `Queue ${t}: release it from your hold`, () => release(item)));
-    // A card that waits on another issue is not in the pick order: it can be held, not moved. One held only by that
-    // wait is in Held and can still be held by you, so it is not picked once the issue it waits on closes.
-    const ordered = col === 'queue' && !waiting(item);
-    const heldWait = col === 'held' && waitsOnly(item);
+    const t = `#${item.issue}`, now = () => (acts.closest('.bcard') || card).item || item;
+    card.item = item;
+    const { mine, ordered, heldWait } = movesOf(item, col);
+    if (mine) acts.append(button('Queue', 'btn-quiet', 'release', `Queue ${t}: release it from your hold`, () => release(now())));
     if (col === 'queue' || heldWait) acts.append(button('Hold', 'btn-quiet', 'hold', `Hold ${t}`, () => hold(item)));
     if (ordered) {
       acts.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
@@ -58,15 +61,16 @@
     card.tabIndex = 0;
     card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : 'waits for another issue; the left arrow holds it'}`);
     card.addEventListener('keydown', (e) => {
-      const fn = col === 'held' ? (mine ? { ArrowRight: () => release(item) }[e.key] : heldWait ? { ArrowLeft: () => hold(item) }[e.key] : null)
-        : ordered ? { ArrowUp: () => shift(item, -1), ArrowDown: () => shift(item, 1), ArrowLeft: () => hold(item) }[e.key]
-          : { ArrowLeft: () => hold(item) }[e.key];
+      const it = card.item || item, m = movesOf(it, col);
+      const fn = col === 'held' ? (m.mine ? { ArrowRight: () => release(it) }[e.key] : m.heldWait ? { ArrowLeft: () => hold(it) }[e.key] : null)
+        : m.ordered ? { ArrowUp: () => shift(it, -1), ArrowDown: () => shift(it, 1), ArrowLeft: () => hold(it) }[e.key]
+          : { ArrowLeft: () => hold(it) }[e.key];
       if (!fn) return;
       e.preventDefault(); fn();
     });
     card.setAttribute('draggable', 'true');
     card.addEventListener('dragstart', (e) => {
-      S.dragging = { item, col }; card.classList.add('dragging');
+      S.dragging = { item: card.item || item, col }; card.classList.add('dragging');
       if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(item.issue)); }
     });
     card.addEventListener('dragend', () => { S.dragging = null; card.classList.remove('dragging'); elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });

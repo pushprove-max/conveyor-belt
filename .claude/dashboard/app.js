@@ -166,36 +166,40 @@
     else tween(el, prev, value, f, done);
     return el;
   }
-  function more(key, items, show, size, done, scope = '') {
-    const step = size || PAGE, n = items.length;
-    const box = h('div', 'show-more'), next = h('button', 'btn btn-quiet'), all = h('button', 'btn btn-quiet');
+  // kept: the box this list drew before (a panel that keeps its nodes through a refresh, panels/board.js), or null. A
+  // box of the same list is kept, with its buttons, and its buttons act on these items; any other is drawn anew.
+  function more(key, items, show, size, done, scope = '', kept = null) {
+    const step = size || PAGE, n = items.length, again = !!kept && kept.dataset.list === key && typeof kept.go === 'function';
+    const box = again ? kept : h('div', 'show-more'), btn = (act) => (again ? box.querySelector(`:scope > [data-act="${act}"]`) : h('button', 'btn btn-quiet'));
+    const next = btn('list-more'), all = btn('list-all');
     box.dataset.list = key;
-    box.dataset.items = String(n);
-    box.dataset.step = String(step);
-    next.type = 'button'; next.dataset.act = 'list-more';
-    all.type = 'button'; all.dataset.act = 'list-all';
+    app.setAttr(box, 'data-items', String(n)); app.setAttr(box, 'data-step', String(step));
     const shown = () => { const want = pageOf(scope, key) || step; return want === 'all' ? n : Math.min(n, want); };
-    const paint = () => {
+    const paint = (clicked) => {
       const limit = shown();
       show(items.slice(0, limit));
       // A page drawn again here, not by its panel's draw (Show more, Show all): its long texts as parts too.
-      if (box.isConnected) app.textParts(box.closest('.panel-body') || box.parentElement);
-      box.hidden = limit >= n;
-      next.textContent = `Show ${step} more`;
-      all.textContent = `Show all (${n})`;
+      if (clicked && box.isConnected) app.textParts(box.closest('.panel-body') || box.parentElement);
+      if (box.hidden !== limit >= n) box.hidden = limit >= n;
+      app.setText(next, `Show ${step} more`);
+      app.setText(all, `Show all (${n})`);
     };
-    next.addEventListener('click', () => {
+    // The buttons call the box's go, which each draw sets: a kept box's buttons show the items of its last draw.
+    box.go = (kind) => {
+      if (kind === 'all') { keep('pages', scope, key, 'all'); paint(true); if (done) done('all'); return; }
       const was = shown();
-      keep('pages', scope, key, was + step); paint(); if (done) done('more');
+      keep('pages', scope, key, was + step); paint(true); if (done) done('more');
       let row = rowsAbove(box)[was];
       for (let g = row && row.parentElement.closest('details:not([open])'); g; g = g.parentElement && g.parentElement.closest('details:not([open])')) {
         const head = g.querySelector(':scope > summary');
         if (head) row = head;
       }
       if (row) { if (row.matches('li') && !row.hasAttribute('tabindex')) row.tabIndex = -1; row.focus(); }
-    });
-    all.addEventListener('click', () => { keep('pages', scope, key, 'all'); paint(); if (done) done('all'); });
-    box.append(next, all);
+    };
+    if (!again) {
+      [[next, 'more'], [all, 'all']].forEach(([b, kind]) => { b.type = 'button'; b.dataset.act = `list-${kind}`; b.addEventListener('click', () => box.go(kind)); });
+      box.append(next, all);
+    }
     paint();
     return box;
   }
@@ -483,15 +487,15 @@
       expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
       redraw() { p.json = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); },
-      // more(key, items, show, size): the shared long list (see more above), kept per panel and key. Its step is the
-      // panel's length (mod.rows) unless size says another; the list is then the panel's one length control (clipPlan).
-      // The Show all of a list of the panel's rows shows all of the panel too: a length the owner set (its edge) goes
-      // back to the default, all. That of a list inside a row (a project's changes in Release) shows that list only.
-      more: (key, items, show, size) => {
+      // more(key, items, show, size, kept): the shared long list (see more above, with kept), kept per panel and key. Its
+      // step is the panel's length (mod.rows) unless size says another; the list is then the panel's one length control
+      // (clipPlan). The Show all of a list of the panel's rows shows all of the panel too: a length the owner set (its
+      // edge) goes back to the default, all. That of a list inside a row (a project's changes in Release) shows that list only.
+      more: (key, items, show, size, kept) => {
         const box = more(`${mod.id}:${key}`, items, show, size || (mod.rows === 'all' ? PAGE : mod.rows), (kind) => {
           if (kind === 'all' && !inRow(p, box) && layouts[tabOf(mod.id)].lengths[mod.id] !== undefined) setLength(p, 'all', `${title} shows all its rows`);
           else { clip(p); arrangeSoon(); }
-        }, keptScope(mod));
+        }, keptScope(mod), kept);
         return box;
       },
       // kept(kind, name) and keep(kind, name, value): what a reload keeps (see keep above). Kind 'draft' is one for

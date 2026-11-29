@@ -64,9 +64,10 @@
     S.ctx.params({ bprio: '', barea: '', blabel: '' });
     draw();
   }
-  function viewBar() {
-    const h = S.ctx.h, box = h('div', 'board-viewbar'), v = choice(), by = openBy(), p = pre();
-    box.append(textBox());
+  // The row's parts, in order: the text box, then the choices. The row (.board-viewbar) is board.js's, which puts these
+  // in it in place: the text box is never taken out of the page.
+  function viewParts() {
+    const h = S.ctx.h, v = choice(), by = openBy(), p = pre();
     const labels = Array.from(new Set(Array.from(by.values()).flatMap((x) => issues(x.labels)))).sort();
     const areas = p === null ? [] : labels.filter((l) => l.startsWith(p));
     const sel = (act, name, opts, cur) => {
@@ -77,12 +78,11 @@
       s.addEventListener('change', () => { S.ctx.params({ [act]: s.value }); draw(); });
       return s;
     };
-    box.append(sel('bprio', 'Filter every column by priority', [['', 'Any priority']].concat(PRIS.map((x) => [x, x])), v.pri),
+    return [textBox(), sel('bprio', 'Filter every column by priority', [['', 'Any priority']].concat(PRIS.map((x) => [x, x])), v.pri),
       sel('barea', 'Filter every column by area', [['', 'Any area']].concat(areas.map((a) => [a, a.slice(p.length).replace(/^[:/]/, '')])), v.area),
       sel('blabel', 'Filter every column by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label),
       sel('bsort', 'Sort every column by', SORTS, v.sort),
-      sel('bdir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
-    return box;
+      sel('bdir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir)];
   }
   const EMPTY = { held: 'Drag a card here to hold it.' };
   const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter' };
@@ -177,7 +177,7 @@
   }
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
-    return { filtering, shape, clearFilters, viewBar, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
+    return { filtering, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
       groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

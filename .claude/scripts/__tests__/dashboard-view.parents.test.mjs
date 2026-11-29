@@ -71,25 +71,26 @@ test('Board: Show its card on a waiting part shows the card the filter hid; a la
   assert.equal(w.document.activeElement, board.querySelector('.board-col[data-col="queue"] .bcard[data-issue="97"]'), 'the waiting part\'s card in Queue');
 });
 
-// Bug this guards: a new snapshot drew the row again and the focus left its summary, or went to the first part's link.
+// Bug this guards: a new snapshot drew the row again and the focus left its summary, or went to the first part's link;
+// the row and its parts are now kept in place (#1936), so the link and the summary are the nodes they were.
 test('Board: a new snapshot keeps the focus on a parent row\'s summary and on the same part\'s link', () => {
   const w = boot({ tab: 'control' });
   deliver(w, snap());
   const det = () => row(w, 90);
   det().open = true;
-  // Each snapshot differs from the one before (a part's step changes), so the Board draws the row again each time
-  // rather than skipping an equal snapshot.
+  // Each snapshot differs from the one before (a part's step changes), so the Board draws the row each time rather
+  // than skipping an equal snapshot.
   const steps = ['merge', 'review'];
   const again = () => { const d = snap(); d.panels.board.data.building.at(-1).step = steps.shift(); return d; };
   const was = det().querySelector('.board-part[data-part="#93"] [data-act="part-card"]');
   was.focus();
   next(w, again());
-  assert.notEqual(det().querySelector('.board-part[data-part="#93"] [data-act="part-card"]'), was, 'the row was drawn again');
+  assert.equal(det().querySelector('.board-part[data-part="#93"] [data-act="part-card"]'), was, 'the link is kept in place');
   assert.equal(w.document.activeElement, det().querySelector('.board-part[data-part="#93"] [data-act="part-card"]'), 'the same part\'s link');
   const head = det().querySelector('summary');
   head.focus();
   next(w, again());
-  assert.notEqual(det().querySelector('summary'), head, 'the row was drawn again');
+  assert.equal(det().querySelector('summary'), head, 'the summary is kept in place');
   assert.equal(w.document.activeElement, det().querySelector('summary'), 'the row\'s summary');
 });
 
@@ -104,7 +105,7 @@ test('Board: a new snapshot keeps the focus on a parent row\'s issue link', () =
   const d = snap();
   d.panels.board.data.building.at(-1).step = 'merge';
   next(w, d);
-  assert.notEqual(det().querySelector(':scope > summary a.issue'), was, 'the row was drawn again');
+  assert.equal(det().querySelector(':scope > summary a.issue'), was, 'the link is kept in place (#1936)');
   assert.equal(w.document.activeElement, det().querySelector(':scope > summary a.issue'), 'the parent\'s issue link');
 });
 

@@ -111,6 +111,74 @@ const PANELS = [
     rename: (d) => { const b = d.panels.belt3d.data; [...b.belt, ...b.needs].forEach((c) => { c.title += RENAMED; }); },
     churn: (d) => { const b = d.panels.belt3d.data.belt; b.push(newCard(b[1], 'c8-80', 80)); b.shift(); },
     gone: ['lane:63', 'card:sample:c3-63'], came: ['lane:80', 'card:widgetshop:c8-80'] },
+  // #1936, the Board page's three panels (panels/board.js, its rows put in place by parts/board-rows.js).
+  // Pause and stop: its rows are the parts of the loop's state and of the weekly limit, and the bar's buttons. Only the
+  // reason has text of its own to rename: the others are labels, a figure or a button, checked as the nodes they were.
+  { id: 'board-loop', opts: {},
+    base: (d) => { d.panels.board.data.reason = 'no issue to pick'; },
+    rows: (body) => byKey(body.querySelectorAll('.board-state > *, [data-figure="limit"] > :not(.board-meter), .board-acts > button'),
+      (n) => `${n.parentElement.classList[0]}>${n.dataset.act || `${n.tagName}.${n.className}`}`),
+    title: (row) => (row.matches('.board-state > .board-from') ? row : null),
+    untitled: (row) => !row.matches('.board-state > .board-from'),
+    // Bug it catches: the bar was drawn anew at each refresh, so the button the owner was on lost the focus.
+    // Bug it catches too: Stop now was drawn anew when the count of cards it sends back changed (review [] after one).
+    rename: (d) => { const b = d.panels.board.data; b.reason += RENAMED; b.limit.pct = 61; b.review = []; },
+    renamed: (body) => [[body.querySelector('[data-figure="limit"] > .board-value'), '61%'], [body.querySelector('.board-acts > [data-act="stop"]'), 'Stop now and requeue 1 card']],
+    churn: (d) => { const b = d.panels.board.data; b.reason = null; b.guard.missing = true; },
+    gone: ['board-state>SPAN.board-from'], came: ['board-ctl>SPAN.board-from'] },
+  // Push and tests: its rows are the push actions (by data-push) and the check runs (by project).
+  { id: 'board-push', opts: {},
+    base: (d) => {
+      const b = d.panels.board.data;
+      b.unpushed = [{ card: 'c5-7', issue: 7 }, { card: 'c6-8', issue: 8 }];
+      b.landingPr = { number: 99, cards: 2, url: 'https://github.com/example/sample/pull/99' };
+      b.checkRuns = [{ repo: 'sample', name: 'suite', sha: 'abc1234', started: d.updatedAt, ended: null, done: 2, all: 3, counts: { passed: 1, failed: 1, running: 1 },
+        lanes: [{ name: 'lint', state: 'failed', sec: 3 }, { name: 'unit', state: 'passed', sec: 9 }, { name: 'e2e', state: 'running', started: d.updatedAt }] },
+      { repo: 'widgetshop', error: 'its record was not read' }];
+    },
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push > .board-ctl'), (n) => `push:${n.dataset.push}`),
+      ...byKey(body.querySelectorAll('.board-checkrun'), (n) => `run:${n.dataset.repo}`)]),
+    title: (row) => (row.matches('.board-checkrun') ? row.querySelector(':scope > .board-check-failed, :scope > .warn-note') : null),
+    untitled: (row) => row.matches('.board-ctl'),
+    // Bug it catches: a new landed card or a lane's new state drew the push actions and every check run anew.
+    rename: (d) => {
+      const b = d.panels.board.data;
+      b.unpushed.push({ card: 'c7-9', issue: 9 });
+      b.checkRuns[0].lanes[0].name += RENAMED; b.checkRuns[1].error += RENAMED;
+      b.checkRuns[0].lanes[2] = { name: 'e2e', state: 'passed', sec: 4 };
+    },
+    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li:nth-child(3)'), /^e2e · passed/]],
+    // Bug it catches too: a third landed card drew the landed cards anew, and a lane's new state every lane (each was
+    // put in place as one part of its row).
+    parts: (row) => [row.querySelector(':scope > [data-act="push-landed"]'), row.querySelector(':scope > [data-act="push-now"]'),
+      ...row.querySelectorAll(':scope > .board-push-list > .board-push-item, :scope > .board-check-lanes, .board-check-list > li')].filter(Boolean),
+    churn: (d) => { const b = d.panels.board.data; delete b.landingPr; b.checkRuns.push({ repo: 'shop2', error: 'not read' }); },
+    gone: ['push:merge'], came: ['run:shop2'] },
+  // Held and queued issues: the cards of Held and Queue (by column and issue), each open parent's row and its parts.
+  { id: 'board', opts: {},
+    base: (d) => {
+      d.panels.board.data.open = { count: 6, split: { queued: 3, you: 1, labelOrRule: 1, landed: 0, belt: 2 }, held: [],
+        umbrellas: [{ issue: 40, title: 'The parent', url: `${P}/40`, parts: ['#21', '#22'], closed: [], all: 2, done: 0 }] };
+    },
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.board-col .bcard'), (n) => `${n.dataset.col}:${n.dataset.issue}`),
+      ...byKey(body.querySelectorAll('.board-parent'), (n) => `parent:${n.dataset.issue}`),
+      ...byKey(body.querySelectorAll('.board-part'), (n) => `part:${n.dataset.part}`)]),
+    title: (row) => row.querySelector(':scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
+    // Bug it catches: each refresh drew every card, group and parent anew: a card's buttons and an open fold were lost.
+    rename: (d) => {
+      const b = d.panels.board.data;
+      [...b.held, ...b.queue, ...b.skipped, ...b.open.umbrellas].forEach((x) => { x.title += RENAMED; });
+      b.open.count = 9;
+    },
+    renamed: (body) => [[body.querySelector('.board-split > .board-value'), '9 open']],
+    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .board-moves'), row.querySelector(':scope > summary')].filter(Boolean),
+    churn: (d) => {
+      const b = d.panels.board.data;
+      b.queue.push(Object.assign(clone(b.queue[2]), { issue: 30, title: 'New one', url: `${P}/30` }));
+      b.queue.shift(); b.skipped = [];
+      b.open.umbrellas[0].parts = ['#22', '#30'];
+    },
+    gone: ['queue:20', 'held:23', 'part:#21'], came: ['queue:30', 'part:#30'] },
 ];
 
 // Each call of replaceChildren from now on: the node it was called on.
@@ -128,7 +196,12 @@ for (const p of PANELS) {
     deliver(w, data);
     const body = panel(w, p.id).querySelector('.panel-body'), was = p.rows(body);
     assert.ok(was.size >= 2 && p.gone.every((k) => was.has(k)), `${p.id} draws two rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
-    const titles = new Map([...was].map(([k, row]) => [k, [p.title(row), p.title(row).textContent]]));
+    // A row with no title of its own (a label, a figure or a button: the panel's untitled) is checked as the node it was.
+    const titles = new Map([...was].map(([k, row]) => {
+      const t = p.title(row);
+      assert.ok(t || (p.untitled && p.untitled(row)), `${p.id}: the row ${k} has its title`);
+      return [k, t ? [t, t.textContent] : null];
+    }));
     const parts = new Map([...was].map(([k, row]) => [k, p.parts ? p.parts(row) : []]));
 
     // The same rows with new values: each row and its title is the node it was, with the new text.
@@ -140,9 +213,11 @@ for (const p of PANELS) {
     assert.deepEqual([...now.keys()], [...was.keys()], `${p.id}: the same rows`);
     for (const [k, row] of was) {
       assert.equal(now.get(k), row, `${p.id}: the row ${k} is the node it was`);
-      const [node, text] = titles.get(k);
-      assert.equal(p.title(row), node, `${p.id}: the title of ${k} is the node it was`);
-      assert.equal(node.textContent, text + RENAMED, `${p.id}: the row ${k} shows its new title`);
+      if (titles.get(k)) {
+        const [node, text] = titles.get(k);
+        assert.equal(p.title(row), node, `${p.id}: the title of ${k} is the node it was`);
+        assert.equal(node.textContent, text + RENAMED, `${p.id}: the row ${k} shows its new title`);
+      }
       for (const n of parts.get(k)) assert.ok(row.contains(n), `${p.id}: the part ${n.outerHTML.slice(0, 80)} of ${k} is the node it was`);
     }
     for (const [node, text] of p.renamed ? p.renamed(body) : []) {

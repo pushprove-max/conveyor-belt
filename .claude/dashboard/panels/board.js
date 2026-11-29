@@ -58,7 +58,6 @@
 // the split, its line and the columns). Each panel has its own line, saying what an action in it did (say).
 (function () {
   'use strict';
-  const MOTION_MS = 260;
   const ARM_MS = 5000;  // Stop now, Remove the label, Push landed, Push now, Run full test suite and Push anyway wait this long for their second click
   const LONG = 8;       // a Held group longer than this starts closed
   const PAGE = 100;     // a column shows this many cards, then more on a click (the owner's figure for the Board)
@@ -140,22 +139,25 @@
   // Move up and Move down swap it with the card id above or below it in the record's order (the issues keep their
   // places), and Unpin takes this one id out of the order on the host, under its lock; Undo of each sends the order as
   // it was. rows: the cards drawn for xs (or the empty note, which a pin replaces).
+  // A pin's buttons read the order when clicked: a kept pin (rows()) keeps its buttons while another pin moves.
   function withPins(xs, rows) {
     const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string');
     if (!ids.length) return rows;
-    const back = (r) => send('order', order.map(String), null, r);
-    const move = (k, by) => {
-      const o = order.slice(), i = o.indexOf(ids[k]), j = o.indexOf(ids[k + by]);
+    const now = () => issues((ctl() || {}).order);
+    const back = (was) => (r) => send('order', was.map(String), null, r);
+    const move = (id, by) => {
+      const o = now().slice(), was = o.slice(), at = o.filter((n) => typeof n === 'string'), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
+      if (k < 0 || j < 0) return;
       [o[i], o[j]] = [o[j], o[i]];
-      send('order', o.map(String), null, null, back);
+      send('order', o.map(String), null, null, back(was));
     };
     const pins = ids.map((id, k) => {
       // board-acts, not board-moves: app.css hides board-moves above phone width, and a pin has no drag in its place.
       const li = h('li', 'board-pin'), acts = h('div', 'board-acts');
       li.dataset.card = id;
-      acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(k, -1)) : null,
-        k < ids.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(k, 1)) : null,
-        button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back))].filter(Boolean));
+      acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
+        k < ids.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
+        button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now())))].filter(Boolean));
       li.append(h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), acts);
       return li;
     });
@@ -364,10 +366,12 @@
     const cost = `${live} ${live === 1 ? 'card' : 'cards'}`;
     // Pause and Resume undo each other; Stop now cannot be undone (the work in progress is lost): its second click says so.
     if (mode === 'run') acts.append(button(`Pause ${repo} after current`, null, 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r))));
-    else acts.append(button(`Resume ${repo}`, 'btn-primary', 'resume', `Resume ${repo}: Conveyor picks again`, () => send('resume', [], null, null, mode === 'pause' ? (r) => send('pause', [], null, r) : null)));
+    // Its Undo is read when clicked: a kept Resume (rows()) is the same button when paused and when stopped.
+    else acts.append(button(`Resume ${repo}`, 'btn-primary', 'resume', `Resume ${repo}: Conveyor picks again`, () => send('resume', [], null, null, (ctl() || {}).mode === 'pause' ? (r) => send('pause', [], null, r) : null)));
     const armed = S.armed === 'stop';
     const stop = button(armed ? `Click again: stop and requeue ${cost}` : `Stop now and requeue ${cost}`, 'btn-final', 'stop', armed ? `Click again to stop now and send ${cost} back to the queue` : `Stop now: the ${cost} in progress end and go back to the queue`, () => {
-      if (!armed) { arm('stop'); return; }
+      // Read when clicked: a kept Stop now (rows()) is the node of the draw before its first click.
+      if (S.armed !== 'stop') { arm('stop'); return; }
       S.armed = false; draw(); send('stop', []);
     });
     stop.disabled = mode === 'stop';
@@ -475,24 +479,26 @@
       return li;
     }));
     if (lanes.length > shown) {
-      det.append(button('Show more', 'btn-quiet', 'lanes-more', `Show ${LANES} more lanes`, () => { S.lanesShown[key] = shown + LANES; draw(); }));
+      det.append(button('Show more', 'btn-quiet', 'lanes-more', `Show ${LANES} more lanes`, () => { S.lanesShown[key] = (S.lanesShown[key] || LANES) + LANES; draw(); }));
     }
     tile.append(det);
     return tile;
   }
   // Held, grouped by reason: a count a group, open and closed by the owner (a long one starts closed). got: the held
   // cards the filter keeps; all: every held card; cards: the held cards with no GitHub issue (heldCardsOf).
-  function drawHeld(col, got, all, cards) {
+  // was: the column's Show more as drawn before, kept (ctx.more).
+  function drawHeld(col, got, all, cards, was) {
     const h = S.ctx.h, box = col.querySelector('.board-groups');
     // The filter searches every held card; the matches, group by group, are then shown PAGE at a time.
     const order = (a, b) => groupRank(groupOf(a)) - groupRank(groupOf(b)) || groupOf(a).localeCompare(groupOf(b));
     const shown = got.slice().sort(order);
     const count = (list) => { const m = new Map(); list.forEach((x) => { const k = groupOf(x); m.set(k, (m.get(k) || 0) + 1); }); return m; };
     const matches = count(shown), total = count(all);
+    // Each group, its cards and the column's note are put in place (rows()).
     const paint = (part) => {
       const groups = new Map();
       part.forEach((x) => { const k = groupOf(x); groups.set(k, (groups.get(k) || []).concat([x])); });
-      box.replaceChildren(...Array.from(groups.keys()).map((k) => {
+      const dets = Array.from(groups.keys()).map((k) => {
         const list = groups.get(k), det = h('details', 'board-group'), sum = h('summary', 'board-group-head');
         det.dataset.group = k;
         const n = matches.get(k), of = total.get(k);
@@ -504,14 +510,12 @@
         det.open = S.groups.has(k) ? S.groups.get(k) : of <= LONG;
         det.addEventListener('toggle', () => { S.groups.set(k, det.open); relength(); });
         return det;
-      }));
-      if (!all.length && !cards.all.length) box.replaceChildren(h('p', 'board-empty', EMPTY.held));
-      else if (!shown.length && !cards.shown.length) box.replaceChildren(unmatched('p', UNMATCHED.held));
-      const group = heldCards(cards);
-      if (group) box.append(group);
+      });
+      const none = !all.length && !cards.all.length ? h('p', 'board-empty', EMPTY.held) : !shown.length && !cards.shown.length ? unmatched('p', UNMATCHED.held) : null;
+      rows(box, (none ? [none] : dets).concat([heldCards(cards)].filter(Boolean)));
       lock(box);
     };
-    return cx(PART).more('held', shown, paint, PAGE);
+    return cx(PART).more('held', shown, paint, PAGE, was);
   }
   // "Why an issue is held, and how to free it", under the Held heading: the four reasons an issue is not being built,
   // each with where it is changed, then its help line: the rules that skip issues.
@@ -587,11 +591,11 @@
   // to the board comes in with `enter`.
   // Ends each draw of the Board's rows (a filter, a page, a timer): their long texts as parts (ctx.textParts), and while
   // a change is out the card controls off.
-  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('.bcard button, .board-pin button').forEach((b) => { b.disabled = true; }); };
+  const lock = (root) => { S.ctx.textParts(root); busyOff(root, '.bcard button, .board-pin button'); };
   // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
   const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
   // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),
-  // pushTest()), as this file draws its bodies again by itself.
+  // pushTest()), as this file draws its bodies by itself.
   const HELP = { [PUSH]: [['.panel-head', 'afterend', 'Push landed runs the full test suite on main. If it passes, it pushes the landed cards.']] };
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at). A draw from
   // render (rendered) does not work the lengths out: the page runs arrange() after it draws a part, which cuts every
@@ -603,9 +607,10 @@
     const top = at(LOOP), pushes = at(PUSH), el = at(PART);
     // No record steered, and another record's check run to show: the empty Board, then the runs (in Push landed and
     // full test suite); another project on the host is picked in the machine head.
+    // A panel is drawn anew only when its state changes (no project, or a project: the skeleton below); its rows are put in place (rows()).
     if (S.d.repo === null) {
-      [top, pushes, el].forEach((x) => { if (x) x.replaceChildren(noLoop(S.ctx, issues(S.d.repos).length > 1)); });
-      if (pushes) { const check = h('div', 'board-check'); check.append(...checkTiles()); pushes.append(check); }
+      [top, pushes, el].forEach((x) => { if (x && drawnAs(x, noLoop(S.ctx, issues(S.d.repos).length > 1)) && x === pushes) x.append(h('div', 'board-check')); });
+      if (pushes) rows(pushes.querySelector(':scope > .board-check'), checkTiles());
       fit();
       return;
     }
@@ -616,21 +621,21 @@
     S.keep = null;
     if (top) {
       if (!top.querySelector('.board-top')) top.replaceChildren(h('div', 'board-top'), noteLine());
-      top.querySelector('.board-top').replaceChildren(bar());
+      rows(top.querySelector('.board-top'), [bar()]);
     }
     if (pushes) {
       if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(), h('div', 'board-check'));
-      pushes.querySelector('.board-pushes').replaceChildren(pushTest());
-      pushes.querySelector('.board-check').replaceChildren(...checkTiles());
+      rows(pushes.querySelector('.board-pushes'), [pushTest()]);
+      rows(pushes.querySelector('.board-check'), checkTiles());
     }
-    if (S.busy) [top, pushes].forEach((x) => { if (x) x.querySelectorAll('.board-top button, .board-top select, .board-pushes button').forEach((b) => { b.disabled = true; }); });
+    [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });
     if (el) cards(el, motion);
     const to = keep && at(keep.panel);
     if (to) {
       // The card in the column the focus was in, else (it moved) the card where it is now.
       const c = keep.issue ? (keep.col && to.querySelector(`.bcard[data-col="${keep.col}"][data-issue="${keep.issue}"]`)) || to.querySelector(`.bcard[data-issue="${keep.issue}"]`) : null;
-      // In a parent's row: its part's link (by the part), else the summary's issue link, else its summary; the row is
-      // drawn again on every draw.
+      // In a parent's row: its part's link (by the part), else the summary's issue link, else its summary; a part of
+      // the row that changed is drawn anew.
       const row = keep.parent ? to.querySelector(`.board-parent[data-issue="${keep.parent}"]`) : null;
       const inRow = row && (keep.part ? row.querySelector(`.board-part[data-part="${keep.part}"] [data-act="part-card"]`) : row.querySelector(keep.link ? ':scope > summary a.issue' : ':scope > summary'));
       const again = keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null);
@@ -645,60 +650,46 @@
     if (!el.querySelector('.board')) {
       const board = h('div', 'board');
       COLS.forEach(([k, t]) => board.append(column(k, t)));
-      el.replaceChildren(h('div', 'board-view'), h('div', 'board-counts'), h('div', 'board-parents'), noteLine(), board,
+      const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'));
+      el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(), board,
         h('p', 'foot', 'Drag a card between Held and Queue, or onto a queued card to put it first. On a card, the arrow keys do the same.'));
     }
-    // Each card's box and its place: its column and its index among that column's cards. A card glides only when its
-    // place changed; one pushed down by the row that filters or the counts growing above it does not.
-    const placeOf = (c) => { const col = c.closest('.board-col'); return col ? `${col.dataset.col}:${Array.from(col.querySelectorAll('.bcard')).indexOf(c)}` : ''; };
-    const before = new Map();
-    if (motion) el.querySelectorAll('.bcard').forEach((c) => before.set(c.dataset.issue, { box: c.getBoundingClientRect(), place: placeOf(c) }));
-    el.querySelector('.board-view').replaceChildren(viewBar());
-    el.querySelector('.board-counts').replaceChildren(split());
-    el.querySelector('.board-parents').replaceWith(parents());
+    const before = boxes(el, motion);
+    rows(el.querySelector('.board-viewbar'), viewParts());
+    rows(el.querySelector('.board-counts'), [split()]);
+    const pa = el.querySelector('.board-parents'), pf = parents();
+    pa.hidden = pf.hidden;
+    rows(pa, Array.from(pf.children));
     const raw = unshaped(), filled = el.querySelector('.board').dataset.filled === '1';
     COLS.forEach(([k]) => {
       const col = el.querySelector(`.board-col[data-col="${k}"]`), note = col.querySelector('.warn-note');
       const got = shape(k, raw[k]);
       note.hidden = got !== null;
-      note.textContent = got === null ? (S.d.issuesError || 'GitHub did not list the open issues.') : '';
+      S.ctx.setText(note, got === null ? (S.d.issuesError || 'GitHub did not list the open issues.') : '');
       // A column shows its first PAGE cards, then "Show PAGE more" and "Show all (N)";
       // its count is every card, "N of M" when the filter hides some.
+      // The Show more drawn before is kept, with its buttons, and shows this draw's cards (ctx.more).
       let more = null;
-      const cards = k === 'held' ? heldCardsOf() : { all: [], shown: [] };
+      const cards = k === 'held' ? heldCardsOf() : { all: [], shown: [] }, old = col.querySelector(':scope > .show-more');
       if (k === 'held') {
-        if (got === null) col.querySelector('.board-groups').replaceChildren(...[heldCards(cards)].filter(Boolean)); else more = drawHeld(col, got, raw.held, cards);
+        if (got === null) rows(col.querySelector('.board-groups'), [heldCards(cards)].filter(Boolean)); else more = drawHeld(col, got, raw.held, cards, old);
       } else {
         // The Queue, the one column but Held.
         const list = col.querySelector('.board-cards');
         const none = () => (filtering() && raw[k] && raw[k].length ? unmatched('li', UNMATCHED[k]) : queueEmpty(raw.held));
-        more = cx(PART).more(k, got || [], (xs) => { list.replaceChildren(...withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()])); lock(list); }, PAGE);
+        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()])); lock(list); }, PAGE, old);
       }
-      const old = col.querySelector('.show-more');
-      if (old) old.remove();
-      if (more) col.append(more);
-      const wasBuilt = col.querySelector(':scope > .board-built'), isBuilt = k === 'queue' ? built() : null;
-      if (wasBuilt) wasBuilt.remove();
-      if (isBuilt) col.append(isBuilt);
+      // The group of issues built and waiting for a deploy, under Queue: kept in place too, with Show more over it.
+      one(col, col.querySelector(':scope > .board-built'), k === 'queue' ? built() : null);
+      if (old && old !== more) old.remove();
+      if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-built'));
       // Held counts its held cards with no GitHub issue too.
       const n = (got || []).length + cards.shown.length, of = (raw[k] || []).length + cards.all.length;
-      col.querySelector('.board-head .panel-count').textContent = n === of ? String(n) : `${n} of ${of}`;
+      S.ctx.setText(col.querySelector('.board-head .panel-count'), n === of ? String(n) : `${n} of ${of}`);
     });
     el.querySelector('.board').dataset.filled = '1';
     lock(el);
-    el.querySelectorAll('.bcard').forEach((c) => {
-      const was = before.get(c.dataset.issue);
-      if (!was) { if (filled && motion) c.classList.add('enter'); return; }
-      if (was.place === placeOf(c)) return;
-      const a = was.box, b = c.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
-      if (!dx && !dy) return;
-      c.style.transition = 'none';
-      c.style.transform = `translate(${dx}px, ${dy}px)`;
-      void c.offsetWidth;  // the start position is laid out before the glide is set
-      c.style.transition = `transform ${MOTION_MS}ms cubic-bezier(.2,.7,.2,1)`;
-      c.style.transform = '';
-      window.setTimeout(() => { c.style.transition = ''; }, MOTION_MS + 20);
-    });
+    glide(el, before, filled && motion);
   }
 
   // A new snapshot is the loop as it stands: it replaces the answers sent, and the record the host answered with
@@ -753,11 +744,13 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
+  Object.assign(shared, window.DASH_APP.use('board-rows', shared));
   Object.assign(shared, window.DASH_APP.use('board-filters', shared));
   Object.assign(shared, window.DASH_APP.use('board-push', shared));
   Object.assign(shared, window.DASH_APP.use('board-cards', shared));
-  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewBar,
-    EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built } = shared;
+  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewParts,
+    EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
+    rows, one, drawnAs, busyOff, boxes, glide } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;

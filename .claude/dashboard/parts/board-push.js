@@ -18,14 +18,17 @@
   const unpushed = () => (Array.isArray(S.d.unpushed) ? S.d.unpushed : null);
   const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 12) : '');
   // A change that costs money or time ('spend') or cannot be undone ('final') acts on a second click within ARM_MS: the
-  // first turns the button to `ask` (its consequence, for a final one). key names it apart from every other.
+  // first turns the button to `ask` (its consequence, for a final one). key names it apart from every other. A kept
+  // button (rows()) has the attributes of the last draw, and its click reads its key there (data-arm), and go reads
+  // what it acts on there (go(b)): the handler is the first draw's.
   function guarded(key, tier, text, ask, act, label, go) {
     const on = S.armed === key;
     const b = button(on ? ask : text, tier === 'final' ? 'btn-final' : 'btn-cost', act, on ? ask : label, () => {
-      if (S.armed !== key) { arm(key); return; }
+      if (S.armed !== b.dataset.arm) { arm(b.dataset.arm); return; }
       S.armed = false;
-      go();
+      go(b);
     });
+    b.dataset.arm = key;
     b.dataset.guard = tier;
     b.setAttribute('aria-pressed', String(on));
     if (on) b.dataset.armed = '';
@@ -92,7 +95,9 @@
     // A push cannot be undone: a second click whose words say what it pushes over.
     const names = cases.map((c) => c.case).filter(Boolean);
     const ask = `Click again: push ${un.length} landed ${un.length === 1 ? 'card' : 'cards'} over a red suite, with no new run. ${names.length ? `These cases failed: ${names.join(', ')}.` : 'The run named no failed case.'}`;
-    return guarded(`anyway:${x.id}`, 'final', 'Push anyway', ask, 'push-anyway', 'Push what landed over this red suite, with no new run', () => send('full-test', ['anyway', x.id]));
+    const b = guarded(`anyway:${x.id}`, 'final', 'Push anyway', ask, 'push-anyway', 'Push what landed over this red suite, with no new run', (at) => send('full-test', ['anyway', at.dataset.run]));
+    b.dataset.run = String(x.id);
+    return b;
   }
   // What runs at each stage of a push (pushing() in conveyor/lib/push.sh); a record with no stage is the hook's.
   const PUSH_STAGE = { tests: 'Tests before the push running', ready: 'Getting the push ready (worktree, dependencies, test slot)',
@@ -215,12 +220,13 @@
     const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `#${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
-    box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`),
-      guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
-        'Merge the open pull request now, with a merge commit', () => {
-          const repo = S.d.repo;
-          send('merge-pr', [], (at) => { S.merged = { repo, number: pr.number, at, since: Date.now() }; });
-        }));
+    const merge = guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
+      'Merge the open pull request now, with a merge commit', (b) => {
+        const repo = S.d.repo, number = Number(b.dataset.pr);
+        send('merge-pr', [], (at) => { S.merged = { repo, number, at, since: Date.now() }; });
+      });
+    merge.dataset.pr = String(pr.number);
+    box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);
     const m = pr.merge && typeof pr.merge === 'object' ? pr.merge : null;
     if (m && m.result === 'refused') box.append(h('span', 'board-from board-push-why', `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`));
     return box;
@@ -287,6 +293,7 @@
     const a = S.ctx.h('a', 'board-part-card', 'Show its card');
     a.href = `#board-card-${n}`;
     a.dataset.act = 'part-card';
+    a.dataset.col = col;  // a part whose card moved to the other column has a new link (rows() keeps one drawn the same)
     a.addEventListener('click', (e) => {
       e.preventDefault();
       const find = () => elOf(PART).querySelector(`.board-col[data-col="${col}"] .bcard[data-issue="${n}"]`);
