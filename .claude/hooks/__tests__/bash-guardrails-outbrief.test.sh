@@ -25,18 +25,38 @@ run() {
   # CONVEYOR_BRIEFS: the card's own folder for kept outputs, as conveyor/lib/session.sh builder() names it.
   RUN_RC=0; (cd "$T/p" && TMPDIR=$T/tmp CONVEYOR_BRIEFS=$T/keep bash -c "$c${2:+$'\n'$2}") > "$T/run.out" 2>&1 || RUN_RC=$?
 }
-LONG="seq -f 'line %g' 2000; exit 4"
-seq -f 'line %g' 2000 > "$T/whole"
+LONG="seq -f 'line %075g' 2000; exit 4" # 2,000 lines of 80 characters
+seq -f 'line %075g' 2000 > "$T/whole"
 
-# D1. Bug caught: a non-test command's 2,000 lines reached the session whole. The session sees the first 60 lines, the
-# count left out, the last 40 lines and the saved file's path; the file holds the whole output; the exit code stays 4.
+# D1. Bug caught: a non-test command's 2,000 lines reached the session whole, or (#1899) up to 40,000 characters of
+# them. The session sees whole lines from the start up to 2,000 characters (24 lines of 81 with the newline), the range
+# left out, whole lines from the end up to 1,200 characters (14 lines) and the saved file's path; the file holds the
+# whole output; the exit code stays 4.
 guard "$LONG"; run "$LONG"
-SAVED=$(sed -n 's/^outbrief: exit 4; the whole output (2000 lines, [0-9]* characters) is in \([^;]*\);.*/\1/p' "$T/run.out")
-{ [ "$RC" = 0 ] && [ "$RUN_RC" = 4 ] && [ "$(head -n 60 "$T/run.out")" = "$(seq -f 'line %g' 60)" ] \
-  && [ "$(sed -n 61p "$T/run.out")" = 'outbrief: ... 1900 line(s) left out; lines 61 to 1960 are in the file below ...' ] \
-  && [ "$(sed -n 62,101p "$T/run.out")" = "$(seq -f 'line %g' 1961 2000)" ] && [ "$(wc -l < "$T/run.out")" = 102 ]; } \
-  || fail "a 2,000-line command (guard exit $RC, run exit $RUN_RC, not 4) did not print its start, the count left out and its end: $(head -c 600 "$T/run.out")"
+SAVED=$(sed -n 's/^outbrief: exit 4; the whole output (2000 lines, 162000 characters) is in \([^;]*\);.*/\1/p' "$T/run.out")
+{ [ "$RC" = 0 ] && [ "$RUN_RC" = 4 ] && [ "$(head -n 24 "$T/run.out")" = "$(seq -f 'line %075g' 24)" ] \
+  && [ "$(sed -n 25p "$T/run.out")" = 'outbrief: ... 1962 line(s) left out; lines 25 to 1986 are in the file below ...' ] \
+  && [ "$(sed -n 26,39p "$T/run.out")" = "$(seq -f 'line %075g' 1987 2000)" ] && [ "$(wc -l < "$T/run.out")" = 40 ] \
+  && [ "$(grep -v '^outbrief: ' "$T/run.out" | wc -c)" -le 3500 ]; } \
+  || fail "a 2,000-line command (guard exit $RC, run exit $RUN_RC, not 4) did not print its start, the range left out and its end in 3,500 characters: $(head -c 600 "$T/run.out")"
 [ -n "$SAVED" ] && cmp -s "$SAVED" "$T/whole" || fail "the brief does not give a file with the whole output: $(tail -n 1 "$T/run.out")"
+
+# Bug caught (#1899): one 50,000-character line (a minified file) reached the session whole, or cut at 400. It prints
+# cut at 300 characters, with no range left out, and the saved file holds it whole.
+BIG="head -c 50000 /dev/zero | tr '\\0' x; echo"
+guard "$BIG"; run "$BIG"
+BIGSAVED=$(sed -n 's/^outbrief: exit 0; the whole output (1 lines, 50001 characters) is in \([^;]*\);.*/\1/p' "$T/run.out")
+{ [ "$RUN_RC" = 0 ] && [ "$(sed -n 1p "$T/run.out")" = "$(printf 'x%.0s' $(seq 300))" ] && [ "$(wc -l < "$T/run.out")" = 2 ] \
+  && [ -n "$BIGSAVED" ] && [ "$(wc -c < "$BIGSAVED")" = 50001 ] && [ "$(tr -d x < "$BIGSAVED")" = "" ]; } \
+  || fail "a 50,000-character line (run exit $RUN_RC) was not cut at 300 with its whole line saved: $(head -c 400 "$T/run.out")"
+rm -f "$BIGSAVED"
+
+# Bug caught (#1899): output of 3,500 characters or less was shortened, or its file kept. 3,400 characters (40 lines
+# of 85) print whole, and no file is left in the card's folder or in $TMPDIR.
+KEPT=$(ls -A "$T/keep" "$T/tmp")
+guard "seq -f 'line %079g' 40"; run "seq -f 'line %079g' 40"
+{ [ "$(wc -c < "$T/run.out")" = 3400 ] && cmp -s "$T/run.out" <(seq -f 'line %079g' 40) && [ "$(ls -A "$T/keep" "$T/tmp")" = "$KEPT" ]; } \
+  || fail "3,400 characters did not print whole, or a file was kept: $(tail -n 1 "$T/run.out"); keep: $(ls -A "$T/keep")"
 
 # D2. Bug caught: a session that needs the middle could not get it printed. A call that names CONVEYOR_WHOLE=1 is not
 # rewritten and prints whole.
@@ -59,7 +79,7 @@ guard 'cd sub && echo short'; run x 'pwd -P'
 git -C "$T/p" init -q && cp "$T/whole" "$T/p/sub/many.txt"
 guard 'rg --no-filename --no-line-number line'; run x
 SAVED=$(sed -n 's/^outbrief: exit 0; the whole output (2000 lines, [0-9]* characters) is in \([^;]*\);.*/\1/p' "$T/run.out")
-{ [ "$RC" = 0 ] && [ "$RUN_RC" = 0 ] && [ -n "$SAVED" ] && [ "$(wc -l < "$T/run.out")" = 102 ] \
+{ [ "$RC" = 0 ] && [ "$RUN_RC" = 0 ] && [ -n "$SAVED" ] && [ "$(wc -l < "$T/run.out")" = 40 ] \
   && cmp -s "$SAVED" "$T/whole"; } \
   || fail "a rewritten root search (guard exit $RC, run exit $RUN_RC) was not shortened with its whole output saved: $(head -c 300 "$T/run.out")"
 [ "$FAIL" = 0 ] && echo "ok   long output of a non-test command is shortened"

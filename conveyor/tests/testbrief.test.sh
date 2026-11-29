@@ -36,8 +36,9 @@ t_testbrief() {
   [ "$(wc -l <<<"$out")" -le 20 ] || fail "the brief is $(wc -l <<<"$out") lines, not a short summary: $out"
 }
 
-# Bug caught: output over 8,000 characters in few lines (a minified JSON, a `jq -c` of a whole file) printed whole
-# through tools/outbrief.sh, as it has no lines to leave out. Each line is cut at 400 characters and the file is kept.
+# Bug caught: output over 3,500 characters in few lines (a minified JSON, a `jq -c` of a whole file) printed whole
+# through tools/outbrief.sh, as it has no lines to leave out. Each line is cut at 300 characters (#1899) and the file
+# is kept.
 # (The guard's test, .claude/hooks/__tests__/bash-guardrails-outbrief.test.sh, covers many lines and short output.)
 t_outbrief() {
   local d=$T/$CASE rc out; mkdir -p "$d"
@@ -46,8 +47,8 @@ t_outbrief() {
   # CONVEYOR_BRIEFS empty: a card session's own would move the file out of $d (the guard's test covers that move).
   out=$(CONVEYOR_BRIEFS='' "$SRC/tools/outbrief.sh" "$d/saved" 5); rc=$?
   [ $rc = 5 ] || fail "outbrief exited $rc, not the call's 5"
-  [ "$(head -n 3 <<<"$out" | awk '{ print length }' | tr '\n' ' ')" = '400 400 400 ' ] && [ "$(wc -l <<<"$out")" = 4 ] \
-    || fail "three lines of 5,000 characters were not each cut at 400: $(head -c 300 <<<"$out")"
+  [ "$(head -n 3 <<<"$out" | awk '{ print length }' | tr '\n' ' ')" = '300 300 300 ' ] && [ "$(wc -l <<<"$out")" = 4 ] \
+    || fail "three lines of 5,000 characters were not each cut at 300: $(head -c 300 <<<"$out")"
   grep -qF "the whole output (3 lines, 15003 characters) is in $d/saved;" <<<"$out" && cmp -s "$d/saved" "$d/whole" \
     || fail "the brief does not give the kept file with the whole output: $(tail -n 1 <<<"$out")"
 }

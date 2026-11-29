@@ -64,9 +64,12 @@ t_contextrules() {
     || fail "the core card rules do not tell a session to run tests through testbrief.sh: $s"
   grep -qF 'Search before you read, and read a file of over 400 lines by line range' <<<"$s" \
     || fail "the core card rules do not tell a session to search first and read a big file by line range: $s"
-  # Issue #543: long output of other commands is shortened, and the rules say where its middle is.
-  grep -qF 'When the middle matters, read the saved file by line range or search it.' <<<"$s" \
-    || fail "the core card rules do not tell a session to read a long output's saved file by part: $s"
+  # Issue #543: long output of other commands is shortened, and the rules say where its middle is. Issue #1899: they
+  # give outbrief.sh's limits, and a `cat` of the whole saved file is shortened again, so they name sed -n or rg on it. A text check: a rule a session reads has no behaviour to run.
+  grep -qF 'Other commands with over 3,500 characters of output print whole lines from their start up to 2,000 characters' <<<"$s" \
+    && grep -qF 'whole lines from their end up to 1,200 characters (each line cut at 300 characters)' <<<"$s" \
+    && grep -qF 'read a line range of the saved file with `sed -n` or search it with `rg` on that file, never `cat` of the whole file.' <<<"$s" \
+    || fail "the core card rules do not give outbrief.sh's limits or tell a session to read a long output's saved file by part: $s"
   # Issue #153: a session made one tool call per similar action (the same edit in ten files, many lookups), and each
   # result stayed in every later turn; the rules tell it to batch them into one script and read its summary.
   grep -qF 'When a step is many similar actions (the same change across files, many checks or lookups), write one script that does them all and run it once, then read its summary, not each result.' <<<"$s" \

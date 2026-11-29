@@ -896,8 +896,9 @@ for i in "${!SRCH_TEXT[@]}"; do
     [ "$BAD" = "(no path)" ] && CAPPED+=$(shq "$SEARCH_ROOT")
     SEARCH_RUN="{ ${CAPPED% }; } 2>&1 | { head -n 200; cat >/dev/null; }" SEARCH_CUT="capped at 200 lines"
     # In a card's session (the test below, where WR_PACK is read) the whole output goes to a file under $TMPDIR and
-    # through conveyor/tools/outbrief.sh, as the session's other calls do (issue #543): over 8,000 characters it prints
-    # its first 60 and last 40 lines and the file's path. If the file cannot be made, the 200-line cap stays.
+    # through conveyor/tools/outbrief.sh, as the session's other calls do (issue #543): over 3,500 characters it prints
+    # whole lines from its start and end, within outbrief.sh's limits, and the file's path. If the file cannot be
+    # made, the 200-line cap stays.
     SEARCH_OB=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor/tools" 2>/dev/null && pwd -P)/outbrief.sh
     if [ -n "${CONVEYOR_CARD:-}" ] && [ -r "${CLAUDE_PROJECT_DIR:-.}/.conveyor/project.json" ] && [ -x "$SEARCH_OB" ]; then
       SEARCH_RUN="if __cv_o=\$(mktemp \"\${TMPDIR:-/tmp}/outbrief.XXXXXX\"); then { ${CAPPED% }; } > \"\$__cv_o\" 2>&1; $(shq "$SEARCH_OB") \"\$__cv_o\" \"\$?\"; else $SEARCH_RUN; fi"
@@ -1229,8 +1230,9 @@ Instead: run it once, and after it name the cases or test files you changed sinc
     WR_RUN+="else __cv_test; fi"
   fi
   # A call with no test command is run with its output (both streams) in a file under $TMPDIR, then through
-  # conveyor/tools/outbrief.sh beside the wrapper: output over 8,000 characters prints its first 60 and last 40 lines,
-  # the count left out and the file's path, so a long `git diff` or log stops filling every later turn (issue #543).
+  # conveyor/tools/outbrief.sh beside the wrapper: output over 3,500 characters prints whole lines from its start and
+  # end, within outbrief.sh's limits, the range left out and the file's path, so a long `git diff` or log stops
+  # filling every later turn (issue #543).
   # The whole call is the body, so a pipe or redirect inside it still reads the whole output; only what reaches the
   # session is shortened. The call runs as a function in a subshell, so its `exit` or `set -e` still lets the brief print;
   # the subshell's EXIT trap keeps its last directory, and the session's shell moves there after it. Its exit code is

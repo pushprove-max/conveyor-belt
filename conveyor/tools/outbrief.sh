@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # outbrief.sh <output file> <exit code>: prints a card session's command output, saved whole in <output file>, and
-# exits with <exit code>. Output of 8,000 characters or less prints whole, and the file is removed. Longer output prints
-# its first 60 lines, the number of lines left out, its last 40 lines (each cut at 400 characters) and the file's path,
+# exits with <exit code>. Output of OB_WHOLE characters or less prints whole, and the file is removed. Longer output
+# prints whole lines from its start up to OB_HEAD characters, the range of lines left out, whole lines from its end up
+# to OB_TAIL characters (each line cut at OB_LINE characters; a first line is always printed, cut) and the file's path,
 # and the file is kept for the session to read by line range or search: in CONVEYOR_BRIEFS, the card's own folder
 # that goes with the card (conveyor/lib/session.sh builder()), when it is set, so none is left in TMPDIR (6,402 were
 # in /tmp, #1238); else where it is. A long result stays in every later turn of the
@@ -10,8 +11,10 @@
 # its output in the file, then this.
 [ $# = 2 ] && [ -f "$1" ] && [[ $2 =~ ^[0-9]+$ ]] || { echo "usage: outbrief.sh <output file> <exit code>" >&2; exit 2; }
 out=$1 rc=$2
+# The limits, in characters (issue #1899). A line's newline counts in the head and tail budgets.
+OB_WHOLE=3500 OB_HEAD=2000 OB_TAIL=1200 OB_LINE=300
 chars=$(wc -c < "$out" | tr -d ' ')
-if [ "$chars" -le 8000 ]; then
+if [ "$chars" -le "$OB_WHOLE" ]; then
   cat "$out"; rm -f "$out"; exit "$rc"
 fi
 if [ -n "${CONVEYOR_BRIEFS:-}" ] && [ "${out%/*}" != "$CONVEYOR_BRIEFS" ] && mkdir -p "$CONVEYOR_BRIEFS" \
@@ -19,12 +22,18 @@ if [ -n "${CONVEYOR_BRIEFS:-}" ] && [ "${out%/*}" != "$CONVEYOR_BRIEFS" ] && mkd
   out=$CONVEYOR_BRIEFS/${out##*/}
 fi
 lines=$(awk 'END { print NR }' "$out")
-if [ "$lines" -gt 100 ]; then
-  head -n 60 "$out" | cut -c 1-400
-  echo "outbrief: ... $((lines - 100)) line(s) left out; lines 61 to $((lines - 40)) are in the file below ..."
-  tail -n 40 "$out" | cut -c 1-400
-else
-  cut -c 1-400 "$out"
-fi
-echo "outbrief: exit $rc; the whole output ($lines lines, $chars characters) is in $out; lines here are cut at 400 characters; read a part of it by line range, or search it. To print a call whole, put CONVEYOR_WHOLE=1 in it."
+# Lines 1 to h whole while they fit OB_HEAD (at least line 1), lines b to the end while they fit OB_TAIL; each line
+# needs at least one character, so the last OB_TAIL lines held in the ring are enough for the tail.
+LC_ALL=C awk -v W="$OB_LINE" -v HB="$OB_HEAD" -v TB="$OB_TAIL" '
+  { s = substr($0, 1, W); len[NR] = length(s) + 1; if (NR <= HB) head[NR] = s; ring[NR % TB] = s }
+  END {
+    h = 0; used = 0
+    while (h < NR && (h == 0 || used + len[h + 1] <= HB)) { h++; used += len[h] }
+    b = NR + 1; used = 0
+    while (b - 1 > h && used + len[b - 1] <= TB) { b--; used += len[b] }
+    for (i = 1; i <= h; i++) print head[i]
+    if (b > h + 1) printf "outbrief: ... %d line(s) left out; lines %d to %d are in the file below ...\n", b - 1 - h, h + 1, b - 1
+    for (i = b; i <= NR; i++) print ring[i % TB]
+  }' "$out"
+echo "outbrief: exit $rc; the whole output ($lines lines, $chars characters) is in $out; lines here are cut at $OB_LINE characters; read a part of it by line range, or search it. To print a call whole, put CONVEYOR_WHOLE=1 in it."
 exit "$rc"
