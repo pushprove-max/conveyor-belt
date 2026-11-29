@@ -65,6 +65,32 @@ growresume() { # <card> <issue>
   done < <(jq -c '.[]' <<<"$l")
   jq -c --argjson l "$l" '{of: "file", handed: map(.cards as $c | {n, files: [.files[] | . as $f | select(any($l[]; (.by | IN($c[])) and any(.files[]; . == $f)))]} | select(.files != []))}' <<<"$g"
 }
+# The open slices (growopen()) that a card of <issue> other than <card> filed for its grown change, when that card
+# stopped before its grown line named them as filed (it has a start line of the filing, replaces, and no grown line
+# with filed slices): it dropped their files from its change only after that, so its kept patch can still hold them.
+# A slice whose note names no card now (by null: the owner edited it) and that no grown line names as filed counts as
+# one of them. Prints those that take a file of the change in <worktree> as a JSON list of {n, files}, [] when none
+# (the change is read only when such a card is on record); fails when the records, the open follow-ups or the change
+# cannot be read. Bugs: a card built the kept patch whole beside the open slices that build the same files, under Off,
+# or under On when the judge kept the change; an edited note hid such a slice.
+growleft() { # <issue> <card> <worktree>
+  local r l f
+  r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" --arg me "$2" '[.[] | objects | select(.issue == $n)] as $l
+    | [$l[] | select(.step == "grown" and (.grown.filed | type) == "array")] as $g | ($g | map(.card)) as $done
+    | {cards: ([$l[] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not)) | .card] | unique),
+       filed: [$g[].grown.filed[]]}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
+  [ "$(jq -c .cards <<<"$r")" != '[]' ] || { echo '[]'; return 0; }
+  l=$(growopen "$1") && f=$(growfiles "$3") && jq -c --argjson r "$r" --argjson f "$f" \
+    'map(select(((.by | IN($r.cards[])) or (.by == null and (.n | IN($r.filed[]) | not))) and any(.files[]; IN($f[]))) | {n, files: [.files[] | select(IN($f[]))]})' <<<"$l" 2>/dev/null
+}
+# For card <card> of <issue>, whose change in <worktree> goes on with no slice filed: blocks it when growleft() finds
+# open slices of a stopped filing that take files of the change (no card closes them), or cannot read them; fails then.
+growbeside() { # <card> <issue> <worktree>
+  local x
+  x=$(growleft "$2" "$1" "$3") && [ -n "$x" ] \
+    || { block "$1" "$2" "$3" "grown: the records, the open follow-ups of #$2 or the files of the change could not be read, so the slices that an earlier card filed for its grown change are not known"; return 1; }
+  [ "$x" = '[]' ] || { block "$1" "$2" "$3" "grown: an earlier card stopped as it filed slices of #$2 for its grown change, and this change builds their files too: $(jq -r 'map("#\(.n) (\(.files | join(", ")))") | join(", ")' <<<"$x"); no card closes them, so close them and retry the card"; return 1; }
+}
 # The parent issue of split part <card> (a card of issue 0 whose picked line has noIssue "Split part of #<n>":
 # splitcards(), growparts()); nothing for any other card of issue 0, or when its lines cannot be read.
 growpart() { # <card>

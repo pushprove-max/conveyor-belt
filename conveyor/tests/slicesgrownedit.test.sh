@@ -6,7 +6,8 @@
 # whatever the owner edited in it, and an issue that only quotes one is not taken for it; the slices filed in its place
 # keep what held it back (its hold, and the issues that wait on it), each only for the files it takes, also after a
 # stop between the close and the filing; when that cannot be done, the new slices are withdrawn and the change is kept
-# whole. The helpers (grownagain, grownwhy, GROWN) are slices.test.sh's, killatfile is splitresume.test.sh's: the
+# whole; under a rule that files no slice, a card whose change holds files of an open slice that a stopped filing
+# left is blocked (growleft()). The helpers (grownagain, grownwhy, GROWN) are slices.test.sh's, killatfile is splitresume.test.sh's: the
 # runner sources every case file into one shell.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -149,6 +150,44 @@ t_slicesgrownresume() {
   fx_in 'splitcheck c9 7'
   [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
     || fail "splitcheck c9 7 held #100102 again after the owner released it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# c7 is killed after it filed #100102 (src/s1.sh and src/s2.sh) in place of #100101, before growafter() and before it
+# dropped those files from its change; the owner sets Split large issues Off and rewords the note of #100102, so it
+# names no card. Bugs caught: c8 resumed that whole change beside the open #100102, and once #7 landed #100102 built
+# the same files again; then the reworded note hid #100102 from that check. c8's growcheck blocks it and names
+# #100102; c9, whose change no longer holds those files, goes on.
+t_slicesgrownoff() {
+  grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] && [ -e "$FXWT/src/s2.sh" ] \
+    || fail "c7 was not killed after it filed #100102 and before it dropped its files (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
+  editfiled 100102 'gsub("moved this part out"; "split this part out")'
+  fx_in 'growopen 7 | jq -c "map(select(.n == 100102) | .by)"'
+  [ "$(cat "$T/$CASE/run.out")" = '[null]' ] || fail "the reworded note of #100102 still names a card, or #100102 is not found: $(cat "$T/$CASE/run.out")"
+  fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 1 ] && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh, src/s2.sh)' \
+    || fail "growcheck c8 7 under Off, its change holding the files of the open #100102 (note reworded) that the stopped c7 filed, did not block (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  # c8's block removed its worktree: c9's holds the core files alone, as after c7 dropped the files of #100102.
+  local w=$T/$CASE/cards/c9
+  git -C "$R" worktree add -q --detach "$w" && (cd "$w" && for f in c1 c2 c3; do echo "$f" > "src/$f.sh"; done) && git -C "$w" add -A || fail "c9's change could not be staged"
+  fx_in 'growcheck c9 7 "'"$w"'" "$(big 7)" brief'
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.card == "c9" and .step == "blocked") | .reason')" ] \
+    || fail "growcheck c9 7 under Off blocked, though its change holds no file of the open #100102 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The same stop of c7, the rule left On, and the judge keeps c8's change whole. Bug caught (review): only Off and
+# Shadow were checked, so under On a kept change went on beside the open #100102 and both built src/s1.sh and
+# src/s2.sh. c8 records its grown line (kept) and is blocked, naming #100102.
+t_slicesgrownkeep() {
+  grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: as above
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; printf '%s\n' '{"verdict":"keep","why":"one change"}' > "$STUB/answer"
+  fx_in 'session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c8") | .step' | tail -n 2 | tr '\n' ' ')" = 'grown blocked ' ] \
+    && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh, src/s2.sh)' \
+    || fail "growcheck c8 7 under On, the judge keeping a change that holds the files of the open #100102 that the stopped c7 filed, did not block after its grown line (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
 # The owner held the open slice #100101; c7 records the start line that names it as replaced and is killed as it closes

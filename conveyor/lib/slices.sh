@@ -572,10 +572,12 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   [ "$2" != 0 ] || { part=$(growpart "$1") && [ -n "$part" ]; } || return 0
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
-  [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
-  [ -n "$part" ] || ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$4" >/dev/null 2>&1 || return 0
-  packget "split.$([ -n "$part" ] && echo partFiles || echo growFiles)" lim && files=$(growfiles "$3") && k=$(jq length <<<"$files") || return 0
-  [ "$k" -gt "$lim" ] || return 0
+  # Each way on with no slice filed first blocks on open slices a stopped grown filing left on this change's files
+  # (growbeside(), lib/grow.sh). Bug: the kept patch was built whole beside them and they built the same files again.
+  [ "$rule" = shadow ] || [ "$rule" = on ] || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
+  [ -n "$part" ] || ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$4" >/dev/null 2>&1 || { growbeside "$1" "$2" "$3"; return; }
+  packget "split.$([ -n "$part" ] && echo partFiles || echo growFiles)" lim && files=$(growfiles "$3") && k=$(jq length <<<"$files") || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
+  [ "$k" -gt "$lim" ] || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   # shellcheck disable=SC2034 # card()'s local: its later reviews ask no more
   grown=1
   p=${GROWASK//'<files>'/$k}; p=${p//'<limit>'/$lim}
@@ -586,7 +588,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   if ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
   else v=$(jq -Rsc --argjson files "$files" "$GROWREAD" <<<"$ans" 2>/dev/null)
     [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
-  g=$(jq -c --arg m "$rule" --argjson k "$k" --argjson l "$lim" '{mode: $m, files: $k, limit: $l} + .' <<<"$v") || return 0
+  g=$(jq -c --arg m "$rule" --argjson k "$k" --argjson l "$lim" '{mode: $m, files: $k, limit: $l} + .' <<<"$v") || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   if [ "$rule" = on ] && [ "$(jq -r .verdict <<<"$g")" = split ]; then
     # A split part (part) has no GitHub follow-ups: no earlier slices are read, waited on or closed for it.
     if [ -z "$part" ] && { ! u=$(growprior "$2" "$(jq -c .slices <<<"$g")" "$files" "$1") || ! o=$(jq -c 'map(select(.open) | .n)' <<<"$u"); }; then
@@ -629,7 +631,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   fi
   record "$1" "$2" grown "$(jq -r 'if .verdict == "split" then "split" else "kept" end' <<<"$g")" \
     "$(jq -c --arg m "$model" '{grown: .} + (if $m != "" then {model: $m} else {} end)' <<<"$g")"
-  jq -e '.filed' <<<"$g" >/dev/null || return 0
+  jq -e '.filed' <<<"$g" >/dev/null || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   began "$1" "$2" fix
   t=$(session "$3" "$5"$'\n\n'"$GROWFIX"$'\n'"$(jq -r '[.cards // (.filed | map("#\(.)")), .slices] | transpose[] | "- \(.[0]) \(.[1].title): \(.[1].files | join(", "))"' <<<"$g")" fix) \
     || { block "$1" "$2" "$3" "fix: $t"; return 1; }

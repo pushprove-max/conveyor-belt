@@ -616,6 +616,12 @@ example a fix card of a red main, are not counted.
   why, and the card's track on the Board shows "kept whole: <n> files" with the judge's why and the reason. If GitHub
   does not confirm that it closed a new slice, Conveyor blocks the card.
 
+A card can start after an earlier card of the issue stopped while it filed slices. If a slice that the stopped card
+filed is still open and takes files of the change, and the card files no slices of its own, Conveyor blocks the card
+before its review. This is true with each setting of Split large issues, also when the judge keeps the change. A slice
+whose text no longer names the card that filed it counts too. The blocked line names the slice and its files. Close
+the slice, and then retry the card.
+
 Conveyor does not count the files of a follow-up or of a fix card that has no issue.
 
 ## Pick settings
