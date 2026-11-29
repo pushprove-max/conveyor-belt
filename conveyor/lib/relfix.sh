@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The release limit's readers of the issues the owner released (sourced by lib/pick.sh): the fix list reads each one
-# with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release.
+# with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release; ovlrel() gives the pick the text of a release made during the same-file check.
 # The input of the release limit's fix list (relfixlist(), lib/fulltest.sh: relfixes() and rellimit()), each issue the
 # owner released (released, lib/control.sh) read with the text the owner said yes to, as relbody() gives it to the
 # card: a `Release fix: <version>` line added after the yes makes no fix, open or closed (else an outsider could hold
@@ -111,4 +111,31 @@ relyes() { # <issue> <the issue json>
         | range($more) as $_ | $a]
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
+}
+# After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
+# not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL
+# its old text, which the pick holds (edited()), or a text the check did not judge. It gets the text kept at that
+# release (RELBODIES); unless the check judged that text, the turn starts no
+# card (OVLN 0) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
+# unless this check's answer made it wait (overlap(): OVL_SEEN[<issue>]).
+# shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
+ovlrel() { # <the control record overlap() was given> <the cards on the belt json> <the issues judged json>
+  local c x n s f
+  c=$(ctl 2>/dev/null) && [ -n "$c" ] || return 0
+  x=$(jq -r --argjson c "$c" --argjson o "${1:-null}" '.[] | .number as $n | ($n | tostring) as $k
+      | ($c.released[$k] // null) as $r | ($o.released[$k]? // null) as $p
+      | select(($r | type) == "object" and $r.changed == null and ($r.sum | type) == "string"
+        and ($n | IN(($c.held // [])[]) | not)
+        and (($p | type) != "object" or $p.changed != null or $p.sum != $r.sum or $p.at != $r.at or ($n | IN(($o.held? // [])[]))))
+      | "\($n)\t\($r.sum)"' <<<"$OVL" 2>/dev/null) || return 0
+  while IFS=$'\t' read -r n s; do
+    f=$RELBODIES/$n.md; [ -n "$n" ] && [ "$(p_sha256 < "$f" 2>/dev/null)" = "$s" ] || continue
+    # OVL has that text already: the check judged it when it queued the issue (<the issues judged>); else (held in the
+    # check's record, so not queued) the pick would start it unjudged.
+    if [ "$(jq -j --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$OVL" | p_sha256)" = "$s" ]; then
+      ! jq -e --argjson n "$n" 'index($n) != null' <<<"${3:-[]}" >/dev/null 2>&1 || continue
+    else OVL=$(jq -c --argjson n "$n" --rawfile b "$f" 'map(if .number == $n then .body = $b else . end)' <<<"$OVL") || return 0; fi
+    OVLN=0 waits=1; unset 'OVL_SEEN[$n $2]'
+    echo "conveyor: you released a new text of #$n while the same-file check ran; no card starts in this turn, and the next turn picks from that text" >&2
+  done <<<"$x"
 }
