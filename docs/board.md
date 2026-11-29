@@ -83,7 +83,7 @@ see a thing and act on it there. Rules holds each thing that you set once.
     ([Settings for one card](#settings-for-one-card)) under its row. With every project shown, these lines do not
     show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". Hover
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
-    "beyond the cap" and why. Above the
+    "beyond the cap" and why. These two show with every project shown too. Above the
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).

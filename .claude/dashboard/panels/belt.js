@@ -254,8 +254,9 @@
         }
         every(li, c, ctx, was);
         // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
-        // slot beyond the cap (panels/board.js, cardFoot).
-        window.DASH_APP.cardFoot?.(li, 'belt', c, ctx.redraw);
+        // slot beyond the cap (panels/board.js, cardFoot), these two drawn from the row (c: gaveWay, gaveWayFixing,
+        // beyond) with this panel's ctx while the Board holds no project (every project shown).
+        window.DASH_APP.cardFoot?.(li, 'belt', c, ctx.redraw, true, ctx);
       });
       // Under the cards, each project whose snapshot is behind its card records (ctx.behind).
       ctx.behind(el, d.behind);

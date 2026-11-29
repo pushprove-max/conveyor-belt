@@ -68,6 +68,33 @@ test('with All projects chosen no row shows Settings, and picking the project ag
   assert.ok(act(needsRow(w, 'c2-13'), 'seats'), 'sample picked again: blocked c2-13 has Settings again');
 });
 
+// Bug it catches: with All projects chosen, foot() returned before it drew anything, so On the belt showed neither
+// "Waiting behind #N" nor "beyond the cap", on a page opened at All projects (the Board never drawn) and after a switch.
+test('with All projects chosen On the belt still says "Waiting behind #N" and "beyond the cap", from the belt row', () => {
+  const w = boot({ tab: 'control' });
+  const d = full(), b = d.panels.board.data, cards = d.panels.belt.data.cards;
+  Object.assign(b, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(b), repo: 'widgetshop' } } });
+  Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop' } } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  Object.assign(cards.find((c) => c.card === 'c3-63'), { gaveWay: 41, gaveWayFixing: false });
+  cards.find((c) => c.card === 'c4-5').beyond = 'main is red';
+  deliver(w, d);
+  const row = (key) => panel(w, 'belt').querySelector(`li[data-key="${key}"]`);
+  const check = (when) => {
+    const gave = row('sample:c3-63').querySelector('.board-gaveway');
+    assert.equal(gave && gave.textContent, 'Waiting behind #41', `${when}: sample:c3-63 with gaveWay 41`);
+    assert.equal(gave.firstChild.dataset.tip, 'It let #41 land first. While it waits, it fits its change onto main.', `${when}: sample:c3-63 with gaveWayFixing false`);
+    assert.ok(row('widgetshop:c4-5').textContent.includes('beyond the cap: main is red'), `${when}: widgetshop:c4-5 with beyond "main is red"`);
+    assert.equal(row('widgetshop:c4-5').querySelector('.board-gaveway'), null, `${when}: widgetshop:c4-5 with no gaveWay shows none`);
+    assert.ok(!row('sample:c3-63').textContent.includes('beyond the cap'), `${when}: sample:c3-63 with no beyond shows none`);
+    assert.equal(panel(w, 'belt').querySelector('.board-donewhen, .board-seats-line, [data-act="seats"]'), null, `${when}: no other card line shows`);
+  };
+  check('page opened at All projects');
+  pickProject(w, 'sample');
+  pickProject(w, '');
+  check('All projects picked after sample');
+});
+
 // Bug it catches: a Save from a card's Settings in Needs you said "Done" in Held and queued issues (the Board panel
 // used last), not on the card it was made on.
 test('Save from a blocked card\'s Settings in Needs you says what it did under that card', async () => {

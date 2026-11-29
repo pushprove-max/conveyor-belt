@@ -490,7 +490,8 @@
   // The card is read from this part (unshaped: building, review, needs, landed; first in the panel's own columns), by
   // its project and card id; a card this part does not list (another project's, or an older card of the day) shows
   // none of them, and with every project shown (the Board asks for a project) no card shows them: this part then holds
-  // the last project picked. Every panel that shows them (its redraw, by its id) is drawn again with the Board when one
+  // the last project picked. A belt row then shows only "Waiting behind #N" and the slot beyond the cap, from its own
+  // snapshot. Every panel that shows them (its redraw, by its id) is drawn again with the Board when one
   // of them changes (drawn). A control in the lines keeps the keyboard focus through that draw, and the line that says
   // what a change did shows under the card's own lines (say, by where: the card's row in that panel).
   const footers = new Map();
@@ -503,20 +504,32 @@
   const sameIn = (box, x) => Array.from(box.querySelectorAll(FOCUSABLE)).filter((y) => sigOf(y) === sigOf(x));
   // The focused control of the lines drawn before (was), as [it, the nth of its kind (tag, data-act, seat) there], or null.
   const focusIn = (was, a) => (was && a && a !== was && was.contains(a) ? [a, sameIn(was, a).indexOf(a)] : null);
-  function foot(li, panel, c, redraw, acts = true) {
+  function foot(li, panel, c, redraw, acts = true, own = null) {
     if (typeof redraw === 'function') footers.set(panel, redraw);
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
-    if (!S.d || S.ctx.picking()) { late = true; return; }
+    if (!S.d || S.ctx.picking()) {
+      late = true;
+      // This part holds no card of the row (no data yet, or every project shown): a belt row still says from its own
+      // snapshot (c) that it let another land first or took a slot beyond the cap, drawn with its panel's ctx (own):
+      // a page opened at every project has never drawn this part.
+      const ctx = own || S.ctx;
+      if (panel === 'belt' && ctx && c && typeof c === 'object') put(li, beltNote(ctx.h('div', 'board-foot'), c, ctx), focus);
+      return;
+    }
     const got = footItem(panel, c);
     if (!got) return;
     const { k, item, repo, landed } = got, box = S.ctx.h('div', 'board-foot'), where = `foot:${panel}:${repo}:${c.card}`;
     // An action in the lines says what it did here (say), not in the Board panel clicked last.
     ['click', 'input', 'change', 'keydown'].forEach((t) => box.addEventListener(t, () => { S.from = where; }, true));
     doneWhen(box, item); stalls(box, item); splitNote(box, item);
-    if (k === 'building' || k === 'review') beltNote(box, item);
+    if (k === 'building' || k === 'review') beltNote(box, item, S.ctx);
     const mine = repo === S.d.repo;
     if (acts && !landed && mine && num(item.issue) !== null && item.issue > 0) { seats(box, item); box.append(footNote(where)); } else seatsNote(box, item, mine);
+    put(li, box, focus);
+  }
+  // The lines (box) under the row li, when there are any, with the keyboard focus back on the control it was on (focus).
+  function put(li, box, focus) {
     if (!box.firstChild) return;
     li.append(box);
     const to = focus ? sameIn(box, focus[0])[focus[1]] : null;
@@ -542,9 +555,9 @@
     return note;
   }
   // A card on the belt that let another land first: "Waiting behind #N", and what it does meanwhile on hover and tap;
-  // a main-red fix the loop started with the cap reached: the slot beyond the cap it takes, and why.
-  function beltNote(el, item) {
-    const h = S.ctx.h, ctx = S.ctx;
+  // a main-red fix the loop started with the cap reached: the slot beyond the cap it takes, and why. Gives el back.
+  function beltNote(el, item, ctx) {
+    const h = ctx.h;
     if (num(item.gaveWay) !== null) {
       const p = h('p', 'board-from board-gaveway');
       p.append(ctx.tip(h('span', null, `Waiting behind #${item.gaveWay}`),
@@ -552,6 +565,7 @@
       el.append(p);
     }
     if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}`, 'warn'));
+    return el;
   }
   // After each draw of this part: when what the rows' lines are drawn from changed (a card's check, step or time, its
   // stalls, split or seats, the control record's seats, the project's models, the project shown), or a row asked
