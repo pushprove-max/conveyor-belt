@@ -32,6 +32,24 @@ t_prmergedreopen() {
   [ "$out" = '[7,"2026-01-04T00:00:00Z",[1,2,3],null]' ] \
     || fail "with #9 closed, then #7 reopened and merged on GitHub with no sync between, health does not name #7 merged with issues 1, 2 and 3: $out"
 }
+# Bug it catches: a sync that saw #8 closed with no merge yet recorded it closed, and later syncs skipped the merge
+# lookup for it, so #7 reopened and merged on GitHub after that sync left landingMerged null for good. Two syncs before
+# the merge show the first closing time is kept.
+t_prmergedlater() {
+  local out f c
+  ps_twoprs
+  f=$(la_rec eval 'echo "$LANDPR"')
+  la_prset 8 CLOSED 2026-01-03T00:00:00Z
+  out=$(loop health | jq -c '[.landingMerged, .landingPr]')
+  [ "$out" = '[null,null]' ] || fail "with #8 closed and no merge yet, health names a pull request: $out"
+  c=$(jq -r '.closed // empty' "$f"); [ -n "$c" ] || fail "with #8 closed and no merge yet, health did not record #8 closed: $(cat "$f")"
+  loop health > /dev/null
+  [ "$(jq -c '[.number, .closed, .merged]' "$f")" = "[8,\"$c\",null]" ] || fail "a second health with #8 still closed unmerged did not keep #8 closed at $c: $(cat "$f")"
+  la_prset 7 MERGED 2026-01-04T00:00:00Z
+  out=$(loop health | jq -c '[.landingMerged.number, .landingMerged.merged, .landingMerged.issues]')
+  [ "$out" = '[7,"2026-01-04T00:00:00Z",[1,2]]' ] \
+    || fail "with #8 recorded closed, then #7 reopened and merged on GitHub, the next health does not name #7 merged with issues 1 and 2: $out"
+}
 # Bug it catches: when the list of merged ones timed out, prsync() recorded #8 closed unmerged, and no later sync asked
 # of it again, so #7's merge was never seen even once GitHub answered.
 t_prmergedretry() {
