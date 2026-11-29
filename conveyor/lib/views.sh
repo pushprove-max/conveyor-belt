@@ -227,7 +227,8 @@ cards() {
 # nor, from the step it is running, any output (its live record's `last`, which a card waiting at its claim brings up
 # to date each poll, and a session its `progress`: a file or commit of its worktree, watch(); a test run's, its start and
 # its cases beginning or ending; in its test step, its .test file and the run again of its failed tests on main,
-# testouts(); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds;
+# testouts(); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds, but never one
+# that waits in its test step for main to change (its live record's action says so: mainwait(), redholdwait());
 # every open card running a step again after the engine ended the step before it for no progress (since: when its
 # progress stopped; did: "ended and retried", on any stuck entry of such a card); and at once every open
 # card whose process (the pid and start its worktree line names) is gone, as nothing is left to write its line (but for
@@ -624,6 +625,12 @@ health() {
     # up to date within STUCK.
     | def atclaim: $live[.card] as $v | .last.step == "start" and .last.of == $v.step
         and ($v.waits.on | type) == "string" and ($v.last | type) == "string" and $now - ($v.last | fromdate) < $stuck;
+      # A card waiting in its test step for main to change (mainred.sh mainwait(), redholdwait()): the live record of
+      # the step it began says so in its action. Its record is not brought up to date while a run on main runs (its own,
+      # or that of another card on the same file, which it waits for), so the wait is never silence: only its process gone, or
+      # stopped, makes it stuck (issue 1802). A live record of another step, or with no such action, is no wait.
+      def mainwaits: $live[.card] as $v | .last.step == "start" and .last.of == "test" and ($v | type) == "object"
+        and $v.step == "test" and ($v.action | type) == "string" and ($v.action | startswith("waiting for main to change: "));
       # A holder that is alive: on the belt, its process there.
       def alive($h): ($h | IN($open[])) and ($h | IN($gone[]) | not);
       # A stuck list with more entries: one for a card the list holds already adds what it says to the entry of that card.
@@ -641,7 +648,7 @@ health() {
            # (the pause before a step runs again, after a stall or a refusal of the model API, or the wait for its CLI).
            | (.last.step == "start" and (.last.of | IN("build", "fix", "rebase"))) as $ses | (.card | IN($gone[])) as $g
            | (.last.of as $o | $live[.card] | if $ses and . != null and .step == $o then . else {} end) as $sl
-           | ($g or $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
+           | ($g or (mainwaits | not) and $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
            | select($late or $stopped.cards[.card])
          | ($live[.card].waits.on // null) as $h
          | {card, issue, step: (if $h then "waiting" else .last | if .step == "start" then .of else .step end end), since} + (if $h then {waitsOn: holder($h)} else {} end)

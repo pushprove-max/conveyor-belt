@@ -217,7 +217,8 @@ it up:
   it gives that card's step and last action. For main, it gives each main-red fix card that is open, with its step
   and last action, or blocked, with its reason. It also names each fix card for those failures that is held for your
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
-  time again, the next wake says "still waiting".
+  time again, the next wake says "still waiting". A card that waits for main to change is never reported as stuck
+  while its process runs.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
 
