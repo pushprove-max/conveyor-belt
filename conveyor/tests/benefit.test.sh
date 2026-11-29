@@ -16,12 +16,15 @@
 # security risk`, #23's `review ended without finding any risk`, #25's denial of a list of risks with commas, #26's
 # `leaves security unchanged`, #35's `without` before two risk words, #36's `security review` before a `without`
 # that denies a compliance risk: only a guarded risk before it stays named, #40's `prevents security review delays`, where the risk word is not
-# what is guarded); a risk next to a denial of something else is
+# what is guarded), also when a later "or" or "when" cuts the risk from the denial before it (#41, #42,
+# #44's `unrelated to when`, #47's denied list of effects cut by commas and an "or", #48's `not` in a `because` part
+# carried into its `when` part); a risk next to a denial of something else is
 # held (#19's `data loss without a crash`, #34's `data loss without adding a new security risk`, where `without` denies
 # only the risk after it, #37's same sentence with a plain `new risk`, #38's qualifier `during writes` and #39's list
 # `data loss and compliance risks` before the `without`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
-# #27's `not` in an `if` part, #28's `Security is unchanged` before `and data loss is possible`, #29's `never` in a
-# `that` clause after the risk, #31's `does not affect security` before `and data loss is possible`); a denial before
+# #27's `not` in an `if` part after the risk, #28's `Security is unchanged` before `and data loss is possible`, #29's `never` in a
+# `that` clause after the risk, #31's `does not affect security` before `and data loss is possible`, #43's `not` before a "but",
+# #45's `not` in an `if` part before the risk, #46's `no` before a comma and an "and", #49's `without` before an "and"); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`); a `Benefit approved:` line put first in the
@@ -84,6 +87,15 @@ t_benefithold() {
     38 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during writes without adding a new security risk.'
     39 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and compliance risks without adding a new security risk.'
     40 held $'Speed up the cache.\n\nNo live case known. This fix prevents security review delays without adding a compliance risk.'
+    41 held $'Speed up the cache.\n\nNo live case known. This change does not affect security or introduce a compliance risk.'
+    42 held $'Speed up the cache.\n\nNo live case known. This change does not alter when security checks run.'
+    43 free $'Check the token.\n\nNo live case known. This change does not touch the API, but it guards security.'
+    44 held $'Speed up the cache.\n\nNo live case known. This change is unrelated to when security checks run.'
+    45 free $'Sync the file.\n\nBenefit: No live case known.\nGuards: If the write is not synced, this change prevents data loss.'
+    46 free $'Take the lock.\n\nNo live case known. This runs with no lock, and that can cause data loss.'
+    47 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, introduce a compliance risk, or delay the build.'
+    48 held $'Speed up the cache.\n\nNo live case known. Because this change does not alter when security checks run, it needs no new audit.'
+    49 free $'Take the lock.\n\nNo live case known. The old code runs without a lock and can cause data loss.'
   )
   local -A who=([16]=false [17]=none)
   local i list=()
