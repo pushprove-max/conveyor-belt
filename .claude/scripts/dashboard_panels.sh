@@ -137,7 +137,7 @@
 #           1 for Card 1), building (how many cards are on the belt), onBelt
 #           (their issues), beltSteps (every card on the belt, landed ones too: issue, step, landed; the waiting list
 #           says where each issue a card waits on is), splitting (the issues on the belt whose card has filed the slices
-#           of a split: their hold is the split's from then on), blocked (the blocked cards), forecast
+#           of a split, as GitHub issues or as cards: their hold is the split's from then on), blocked (the blocked cards), forecast
 #           (the snapshot's: cards, usd, perCard {usd, pct}, guard, reading, pausesAt; null from a snapshot without one;
 #           no time), prices (the snapshot's: the built-in model prices, the pack's prices, added models and aliases,
 #           each model's display name and the model IDs seen in 30 days, for Model prices and the Board's model names,
@@ -271,10 +271,13 @@ PANELS_JQ='
   # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
   # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
-  # or landing, or has filed them, or has filed the slices of a split (split.filed, or track.grown).
+  # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown).
+  # sliced: the card has filed the slices of its split, as GitHub issues (split.filed) or as cards with no GitHub
+  # issue (split.cards, with filed []), as halt() reads them.
+  def sliced: any(.split | objects | (.filed, .cards); type == "array" and length > 0);
   def stays: .landed == true or (.done.step | IN("file", "land"))
     or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
-    or (.split.filed | type == "array" and length > 0) or .track.grown != null;
+    or sliced or .track.grown != null;
   def boardOf($r): $r.snap as $s | ([$s.landed[].card]) as $today
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
        guard: $s.health.guard, modelSettings: ($s.modelSettings // null), areaPrefix: ($s.areaPrefix // null), limit: limitOf($s),
@@ -316,7 +319,7 @@ PANELS_JQ='
        issuesError: (if $s.queue.order == null then "GitHub did not list the open issues on \($conv.host)." else null end),
        building: [$s.belt[] | select(.landed != true)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
        beltSteps: [$s.belt[] | {issue, step, landed: (.landed == true)}],
-       splitting: [$s.belt[] | select(.landed != true and (.split.filed | type == "array" and length > 0)) | .issue],
+       splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
        prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)};
   # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
