@@ -149,7 +149,7 @@
       const o = now().slice(), was = o.slice(), at = o.filter((n) => typeof n === 'string'), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
       if (k < 0 || j < 0) return;
       [o[i], o[j]] = [o[j], o[i]];
-      send('order', o.map(String), null, null, back(was, [id, at[k + by]]));
+      send('order', ['--was', JSON.stringify(was.map(String))].concat(o.map(String)), null, null, back(was, [id, at[k + by]]));
     };
     const pins = ids.map((id, k) => {
       // board-acts, not board-moves: app.css hides board-moves above phone width, and a pin has no drag in its place.
@@ -210,8 +210,8 @@
   // action is out, the board's controls are off and no other is sent, so a second click cannot resend what the first
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
   // it is called with the project this change went to, and sends to that one even after another project is picked.
-  // A whole order is built from the pins shown: while a change from another panel (Rules) is out, it waits, as that
-  // answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
+  // A whole order is built from the pins shown and names them (--was): the host refuses it when it holds others, such
+  // as a pin set elsewhere that this page has not shown yet. While a change from Rules is out, it waits, as that answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
   // what it unpins, if the host saved the unpin first. again: the Undo the line keeps when the host refuses this one
   // (an Undo refused as the pins changed since, which can be clicked again once the newest pins are shown).
   function send(action, args, done, repo, undo, again) {
@@ -322,7 +322,7 @@
     // pinned, in the newest pins (pinsBack).
     const changed = out.filter((n) => n === moved || !was.includes(n)).concat(was.filter((n) => !out.includes(n)));
     const back = (r) => pinsBack(was, changed, r);
-    return send('order', out, null, null, back);
+    return send('order', ['--was', JSON.stringify(was)].concat(out), null, null, back);
   }
   function shift(item, by) {
     const q = lanes().queue || [], i = q.findIndex((x) => x.issue === item.issue), to = i + by;

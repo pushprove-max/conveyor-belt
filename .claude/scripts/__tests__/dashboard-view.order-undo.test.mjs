@@ -37,7 +37,7 @@ test('the Board\'s Undo of a pinned card id\'s Unpin keeps the pin Order first s
   w.reply = record({ order: [22, b] });
   orderFirst(w, 22);
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', b], repo: 'sample' }], `Order first of #22 after order [${b}]`);
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', JSON.stringify([b]), '22', b], repo: 'sample' }], `Order first of #22 after order [${b}]`);
   // Bug it catches too: another tab pins #23, and this tab has not seen it yet. The Undo's whole order, worked out
   // from [22, B], dropped #23; it names those pins (--if), so the host refuses it (t_cardorderif) and the line says so.
   const said = `conveyor: control order: the pins changed since this order was worked out: they are 22,${b},23 now, not 22,${b}; nothing changed`;
@@ -64,7 +64,7 @@ test('the Undo of Order first the host refused as the pins changed can be clicke
   w.reply = record({ order: [21, 20] });
   orderFirst(w, 21);
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21', '20'], repo: 'sample' }], 'Order first of #21 with [20, 21] pinned');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["20","21"]', '21', '20'], repo: 'sample' }], 'Order first of #21 with [20, 21] pinned');
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out: they are 21,20,23 now, not 21,20; nothing changed') };
   undoOf(listP(w)).click();
   await settle(); await settle();
@@ -86,7 +86,7 @@ test('the Undo of Order first of a pinned issue puts it back and keeps the pin a
   w.reply = record({ order: [21, 20] });
   orderFirst(w, 21);
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21', '20'], repo: 'sample' }], 'Order first of #21 with [20, 21] pinned');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["20","21"]', '21', '20'], repo: 'sample' }], 'Order first of #21 with [20, 21] pinned');
   w.reply = record({ order: [21, 22, 20] });
   act(bcard(w, 22), 'up').click();
   await settle(); await settle();
@@ -109,7 +109,7 @@ test('the Undo of Order first refused in another project works back in its proje
   w.reply = record({ order: [21] });
   orderFirst(w, 21);
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['21'], repo: 'sample' }], 'Order first of #21 in sample with no pins');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '[]', '21'], repo: 'sample' }], 'Order first of #21 in sample with no pins');
   pickProject(w, 'widgetshop');
   undoOf(listP(w)).click();
   await settle(); await settle();

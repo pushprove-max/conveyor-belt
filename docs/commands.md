@@ -111,7 +111,7 @@
   `control order <issue>...` sets the whole order list, in the order given: it replaces the list, so give every
   issue that is to stay on it. With no issue, it is refused. `control order --was <json list> <issue>...` changes
   the list only when it holds the pins in the JSON list (each a string) now; else it is refused and the list stays as
-  it was. The Board's Undo sends it. `control unpin <issue>...` takes issues out of the list.
+  it was. Each order the Board sends, and its Undo, sends it. `control unpin <issue>...` takes issues out of the list.
   `control order` takes issue numbers and card IDs. Ready issues and ready cards in the list start first, in the
   order given. A card also takes the place of its parent issue, or of the umbrella of that parent: an umbrella issue in
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the

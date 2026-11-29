@@ -4,7 +4,7 @@
 // that sends a whole order (`control order 20`) passed its pin check there and erased the pin the other tab had just
 // set. The page's other tabs now hear each control answer (parts/app-pins.js). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, bcard, act, record, panel, cases, tabBtn, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, note, settle, full, bcard, act, record, panel, cases, tabBtn, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const listP = (w) => panel(w, 'rules-issues');
@@ -45,14 +45,37 @@ test('the Board\'s Undo in one tab is taken off once Order first in another tab 
   a.reply = record({ order: [21, 20] });
   act(bcard(a, 21), 'up').click();
   await settle(); await settle();
-  assert.deepEqual(bodies(a), [{ action: 'order', args: ['21', '20'], repo: 'sample' }], 'tab A: Move up of #21 with #20 pinned');
+  assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["20"]', '21', '20'], repo: 'sample' }], 'tab A: Move up of #21 with #20 pinned');
   deliver(b, shown([21, 20]));
   b.reply = record({ order: [22, 21, 20] });
   orderFirst(b, 22);
   await settle(); await settle();
-  assert.deepEqual(bodies(b), [{ action: 'order', args: ['22', '21', '20'], repo: 'sample' }], 'tab B: Order first of #22 over [21, 20]');
+  assert.deepEqual(bodies(b), [{ action: 'order', args: ['--was', '["21","20"]', '22', '21', '20'], repo: 'sample' }], 'tab B: Order first of #22 over [21, 20]');
   assert.equal(undoOf(panel(a, 'board')), null, 'tab A: the Undo of the Move up of #21 goes once tab B was answered order [22, 21, 20]');
   assert.deepEqual(bodies(a), [], 'tab A sends nothing after tab B was answered order [22, 21, 20]');
+});
+
+// The proof of five slow SSH clock readings: the live feed can date a fresh snapshot seconds early. This tab moved
+// #22 up, answered at T0 (12:00:01) with the order [20, 22, 21]. A snapshot that already holds #33, pinned somewhere
+// this tab never hears of, comes dated T0 - 1 s (12:00:00), before that answer, so the Board keeps the answer's order.
+// Bug: the next queue move sent `control order 22 20 21`, and the host dropped #33. Now the move names the pins it was
+// worked out from, and the host, which holds [20, 22, 21, 33], refuses it (conveyor/tests/cardorder.test.sh).
+test('a queue move over pins a snapshot dated early did not replace names them, and the host\'s refusal shows', async () => {
+  const w = boot();
+  deliver(w, shown([21]));
+  w.reply = record({ order: [20, 22, 21] }, T0);
+  act(bcard(w, 22), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["21"]', '20', '22', '21'], repo: 'sample' }], 'Move up of #22 with #21 pinned');
+  const early = shown([20, 22, 21, 33]), at = new Date(T0 - 1000).toISOString();
+  early.panels.board.data.readAt = early.panels.rules.data.readAt = at;
+  next(w, early);
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out; nothing changed') };
+  act(bcard(w, 22), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["20","22","21"]', '22', '20', '21'], repo: 'sample' }],
+    `Move up of #22 over the answer [20, 22, 21] at T0, after a snapshot of [20, 22, 21, 33] read at ${at}`);
+  assert.match(note(w), /Not done: .*the pins changed since this order was worked out/, 'the refusal is on the line');
 });
 
 // F1: with #20 pinned, tab A uses Order first for #22; tab B, opened on [22, 20], moves #21 up. Without the fix tab A
@@ -64,12 +87,12 @@ async function pinnedInOtherTab() {
   a.reply = record({ order: [22, 20] });
   orderFirst(a, 22);
   await settle(); await settle();
-  assert.deepEqual(bodies(a), [{ action: 'order', args: ['22', '20'], repo: 'sample' }], 'tab A: Order first of #22 with #20 pinned');
+  assert.deepEqual(bodies(a), [{ action: 'order', args: ['--was', '["20"]', '22', '20'], repo: 'sample' }], 'tab A: Order first of #22 with #20 pinned');
   deliver(b, shown([22, 20]));
   b.reply = record({ order: [21, 20, 22] });
   act(bcard(b, 21), 'up').click();
   await settle(); await settle();
-  assert.deepEqual(bodies(b), [{ action: 'order', args: ['21', '20', '22'], repo: 'sample' }], 'tab B: Move up of #21 over [22, 20]');
+  assert.deepEqual(bodies(b), [{ action: 'order', args: ['--was', '["22","20"]', '21', '20', '22'], repo: 'sample' }], 'tab B: Move up of #21 over [22, 20]');
   a.reply = record({ order: [21, 20] });
   return a;
 }

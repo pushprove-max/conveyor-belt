@@ -619,7 +619,10 @@ one control, and the value in force is the selected part.
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
-**Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
+Each of these moves, and **Order first** in **All open issues**, sends the pins that the Board shows with the new
+order. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
+refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue
+again once the Board shows the new pins. **Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
 pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
 **Order first** of an issue that is already first changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
 

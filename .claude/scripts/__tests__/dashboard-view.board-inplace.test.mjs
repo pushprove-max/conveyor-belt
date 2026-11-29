@@ -47,7 +47,7 @@ test('the Board: a kept pin\'s Move up swaps it with the pin above it now', () =
   next(w, at(['c-b', 'c-a', 'c-c']));
   assert.equal(pin(), was, 'the pin is the node it was');
   act(was, 'pin-up').click();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['c-b', 'c-c', 'c-a'], repo: 'sample' }], 'Move up on c-c over order [c-b, c-a, c-c]');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '["c-b","c-a","c-c"]', 'c-b', 'c-c', 'c-a'], repo: 'sample' }], 'Move up on c-c over order [c-b, c-a, c-c]');
 });
 
 // Bug it catches (F3 of #1936's review): a refresh gave the focus on c-c's Move up to the first Move up in the panel,

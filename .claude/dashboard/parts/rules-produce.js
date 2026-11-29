@@ -392,14 +392,15 @@
   const pinnedFirst = (ns) => ns.concat(list((ctl() || {}).order).map(String).filter((n) => !ns.includes(n)));
   function bulk(action, xs) {
     const ns = xs.map((x) => String(x.issue)), steps = [];
+    const was = list((ctl() || {}).order).map(String), to = action === 'order' ? pinnedFirst(ns) : [];
     if (action === 'hold' || action === 'release') for (let i = 0; i < ns.length; i += RELEASE_MAX) steps.push([action, ns.slice(i, i + RELEASE_MAX)]);
     else if (action === 'retry') ns.forEach((n) => steps.push(['retry', [n]]));
-    else steps.push(['order', pinnedFirst(ns)]);
+    // Order first names the pins it was worked out from (--was), as the Board's orders do (panels/board.js send).
+    else steps.push(['order', ['--was', JSON.stringify(was)].concat(to)]);
     const said = { hold: 'held', release: 'queued', retry: 'retried', order: 'pinned first' }[action];
     // Hold and Queue undo each other, and Order first undoes as orderBack works it out when sent; a retry is not undone.
     // Order first moves only the issues after the pins it leaves in place at the top: one already there is not moved,
     // and with none moved there is nothing to undo.
-    const was = list((ctl() || {}).order).map(String), to = action === 'order' ? steps[0][1] : [];
     let top = 0;
     while (top < to.length && to[top] === was[top]) top += 1;
     const moved = ns.filter((n) => to.indexOf(n) >= top);

@@ -1445,7 +1445,7 @@ control() { # [action [arguments]]
            | map({key: tostring, value: ($s[tostring] | if . == null then $t else {at: $t, sum: .} end)}) | from_entries) | '"$f"; } ;;
     # order and unpin take issue numbers and card ids (CARDIDRE); a card id stays a string in the record. order sets
     # the whole list, so an order with none is refused: it would clear the list (`control` alone prints it).
-    # order --was <pins> (the Board's Undo, parts/app-pins.js): the whole list the order was worked out from, a JSON
+    # order --was <pins> (each order the Board sends, and its Undo: parts/app-pins.js): the whole list the order was worked out from, a JSON
     # list of issue numbers and card ids, each a string. When the record read here, under the lock, holds other pins
     # (a change from another tab or device since), nothing changes: the order would drop or move a pin set since.
     # It is checked under the lock, so no pin can come between the check and the write.

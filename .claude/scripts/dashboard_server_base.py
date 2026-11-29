@@ -141,8 +141,8 @@ CARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]{1,200}')  # any card id, a
 
 
 def order_ok(a, v):
-    """`control order` (at most 500) and `unpin` (1 to 50) take issue numbers and card ids. The Board's Undo sends
-    `order --was <pins> <issue>...`: pins is the list it was worked out from, a JSON list of at most 500 issue numbers
+    """`control order` (at most 500) and `unpin` (1 to 50) take issue numbers and card ids. Each order the Board sends,
+    and its Undo, is `order --was <pins> <issue>...`: pins is the list it was worked out from, a JSON list of at most 500 issue numbers
     and card ids, each a string, and the host saves the order only while its record holds those pins."""
     def pin(x):
         return isinstance(x, str) and (ISSUE.fullmatch(x) or CARD.fullmatch(x)) is not None

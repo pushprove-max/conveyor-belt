@@ -498,8 +498,8 @@ test('the Board: Hold, Queue, Move and Pause act on one click, and the line that
   act(bcard(w, 22), 'up').click();
   await settle();
   const moved = w.posts.splice(0)[0].body;
-  assert.equal(moved.action, 'order');
-  await undo(was.length ? { action: 'order', args: was } : { action: 'unpin', args: moved.args });
+  assert.deepEqual([moved.action, moved.args.slice(0, 2)], ['order', ['--was', JSON.stringify(was)]], 'Move up of #22: an order that names the pins it was worked out from');
+  await undo(was.length ? { action: 'order', args: was } : { action: 'unpin', args: moved.args.slice(2) });
   act(loopP(w), 'pause').click();
   await settle();
   w.posts.splice(0);
