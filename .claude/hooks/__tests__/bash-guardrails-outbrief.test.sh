@@ -58,6 +58,16 @@ guard "seq -f 'line %079g' 40"; run "seq -f 'line %079g' 40"
 { [ "$(wc -c < "$T/run.out")" = 3400 ] && cmp -s "$T/run.out" <(seq -f 'line %079g' 40) && [ "$(ls -A "$T/keep" "$T/tmp")" = "$KEPT" ]; } \
   || fail "3,400 characters did not print whole, or a file was kept: $(tail -n 1 "$T/run.out"); keep: $(ls -A "$T/keep")"
 
+# Bug caught (#1899 review): the whole-output limit went back to 8,000 characters, and no other case has output between
+# 3,500 and 8,000. 3,501 characters (41 lines of 85 and one of 16) are shortened, and the saved file holds them whole.
+EDGE="seq -f 'line %079g' 41; echo xxxxxxxxxxxxxxx"
+guard "$EDGE"; run "$EDGE"
+EDGESAVED=$(sed -n 's/^outbrief: exit 0; the whole output (42 lines, 3501 characters) is in \([^;]*\);.*/\1/p' "$T/run.out")
+{ [ "$RUN_RC" = 0 ] && [ -n "$EDGESAVED" ] && [ "$(grep -v '^outbrief: ' "$T/run.out" | wc -c)" -lt 3501 ] \
+  && cmp -s "$EDGESAVED" <(bash -c "$EDGE"); } \
+  || fail "3,501 characters (run exit $RUN_RC) were not shortened with the whole output saved: $(tail -n 1 "$T/run.out")"
+rm -f "$EDGESAVED"
+
 # D2. Bug caught: a session that needs the middle could not get it printed. A call that names CONVEYOR_WHOLE=1 is not
 # rewritten and prints whole.
 guard "CONVEYOR_WHOLE=1 $LONG"; run "CONVEYOR_WHOLE=1 $LONG"
