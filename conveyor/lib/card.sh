@@ -638,7 +638,7 @@ cardfix() {
 # issue's section of what customers or staff will see changed since its review (keptway() build, below): that card is built from nothing.
 # It reads card()'s n, br, wt, issue, vrule, heldto and inh, and sets its from, fromk, was, mode (land, review,
 # session, port, stale, or none: built from nothing), note, fin, finend, pro, rounds and tland (a Test-step block's kept patch), and the files
-# beside the worktree that come with the kept patch (review, rerun, trailers, covered, stabilised, outside, effects, rounds). It fails, with the
+# beside the worktree that come with the kept patch (review, rerun, keptat, trailers, covered, stabilised, outside, effects, rounds). It fails, with the
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
 resumeplan() {
   local prev d t rev='' kw='' crev='[]' yk='' # yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
@@ -648,9 +648,9 @@ resumeplan() {
     rland=''; [ "$(jq -r '.by // ""' <<<"$prev")" != review-land ] || ! { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } || [ "$(verdict "$wt.review")" = none ] || rland=1
     if [ -n "$from" ]; then
       if git -C "$wt" apply --index "$fromk/$from.patch" 2>/dev/null; then
-        # What the tests of the blocked card had passed (block(); revive() for a card whose process was gone): its run
-        # goes on from there, as a run again does, on main as it is now (rerunsince()).
-        cp "$fromk/$from.rerun" "$wt.rerun" 2>/dev/null || :
+        # What the tests of the blocked card had passed (block(); revive() for a card whose process was gone), with the commit of the run that passed each (testlist.sh keptadd()),
+        # which a later reuse of its pass names (testcache.sh reusedrec()): its run goes on from there, as a run again does, on main as it is now (rerunsince()).
+        cp "$fromk/$from.rerun" "$wt.rerun" 2>/dev/null || :; cp "$fromk/$from.keptat" "$wt.keptat" 2>/dev/null || :
         mode=session; note="resumed from the kept patch of card $from: one session, then review"
         if yeskept "$prev"; then mode=land; note="landing from the kept patch of card $from: no build and no review"; elif testkept "$prev" "$n"; then mode=land; tland=1; note="starting at the tests from the kept patch of card $from: no build and no review"; fi
         [ -z "$rland" ] || { mode=land; note="landing from the kept patch of card $from, blocked by its review again after review-retry: no build and no review, its review's findings filed as follow-ups"; }
@@ -683,7 +683,7 @@ resumeplan() {
     case $mode:$kw in
       land:review) mode=session; note="resumed from the kept patch of card $from: the issue changed since its review: one session, then review" ;;
       *:build) git -C "$wt" reset -q --hard 2>/dev/null || { err="worktree: the kept patch of card $from could not be taken out of the worktree"; return 1; }
-        rm -f "$wt.rerun" "$wt.trailers" "$wt.covered" "$wt.stabilised"; mode='' fin='' was=''; note="the issue's section of what customers or staff will see changed since the review of the kept patch of card $from: built from nothing" ;;
+        rm -f "$wt.rerun" "$wt.keptat" "$wt.trailers" "$wt.covered" "$wt.stabilised"; mode='' fin='' was=''; note="the issue's section of what customers or staff will see changed since the review of the kept patch of card $from: built from nothing" ;;
     esac
   fi
   # The owner's yes with a condition: the kept review was written before that line was, so nothing has held the change

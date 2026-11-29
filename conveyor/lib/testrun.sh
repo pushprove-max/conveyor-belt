@@ -343,6 +343,8 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   kp=$(awk -F'\t' '$1 == "pass" {print $2}' "$1.rerun" 2>/dev/null)
   runfiles "$1"
   testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"
+  # What a card's run passed, by the run that passed it (testlist.sh keptadd()), before a run again clears its logs.
+  [ -z "$p" ] || keptadd "$1" "$rc" "$b"
   testagain "$1"
   TEST_RUN=$((SECONDS - w))
   # A card's run that passed with a file whose filter ran no case (nocases()) gave no result: its exit is 1 and
@@ -396,7 +398,7 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
         && mv -f "$1.rerun.new" "$1.rerun"; then r=0; fi
     fi
     # Those times are in <worktree>.oldtimes, apart from this run's own (<worktree>.times).
-    if [ $r = 0 ]; then [ -z "$o" ] || printf '%s\n' "$o" > "$1.oldtimes"; else rm -f "$1.rerun"; fi
+    if [ $r = 0 ]; then [ -z "$o" ] || printf '%s\n' "$o" > "$1.oldtimes"; else rm -f "$1.rerun" "$1.keptat"; fi
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
     # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
@@ -433,7 +435,7 @@ testagain() { # <worktree>
       # So do the lines the changed-tests command logged as it chose the files (runfiles()), as it is not asked again.
       checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
       # shellcheck disable=SC2034 # TEST_BEFORE is read by watch() in lib/session.sh
-      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"
+      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"; keptadd "$1" "$rc" "$b"
     else rc=1; fi
     [ $rc = 0 ] || { f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
   fi

@@ -167,6 +167,12 @@ EOF
   st 'select(.issue == 7 and .step == "test" and .before == null) | [.result, .ended, .reused]' | jq -sc . | grep -qxF '[["fail","failed",null],["pass","passed",null],["pass",null,true]]' \
     || fail "#7's tests after its fix did not run once, then say they reused that pass: $(st 'select(.issue == 7 and .step == "test") | [.result, .ended, .reused]' | jq -sc .)"
   [ "$(st 'select(.issue == 7 and .reused == true) | .run')" = null ] || fail "the reused pass has a run of its own: $(st 'select(.issue == 7 and .reused == true)')"
+  # The reused pass's line names the file that pass ran, #7's own t7.test.sh, and the commit it ran on, main before #8
+  # landed (testcache.sh reusedrec()): it once said only reused: true, and a line naming t8.test.sh or #8's landing
+  # commit, on which #7's tests never ran, would be untrue.
+  h=$(git -C "$R" rev-parse "$(st 'select(.issue == 8 and .step == "landed") | .sha')~1")
+  [ "$(st 'select(.issue == 7 and .reused == true) | .why' | jq -c .)" = "{\"t7.test.sh\":[\"kept from the run at $h\"]}" ] \
+    || fail "the reused pass's line does not name t7.test.sh kept from the run at $h, main before #8 landed: $(st 'select(.issue == 7 and .reused == true)')"
   [ "$(st 'select(.step == "landed") | "\(.issue) \(.batch)"' | tr '\n' ' ')" = "8 null 7 null " ] \
     || fail "#8 did not land alone while #7 was fixed, then the fixed #7: $(st 'select(.step == "landed")')"
   loop check >/dev/null 2>&1 || fail "the record check refuses a test line, the reused pass's among them: $(loop check 2>&1)"

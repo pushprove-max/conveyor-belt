@@ -142,7 +142,7 @@ cardlanding() {
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
     # Not run again when they passed on what its worktree still holds (that run has its own line): this line says it
-    # reused that pass.
+    # reused that pass, and names each file that pass kept and the commit of the run that passed it (testcache.sh reusedrec()).
     # A batch's run (batch(): TEST_BATCH) says in selected how many passes it kept, and no case ran when it ran none.
     # A card the repair lane passed (mainred.sh repairlane()): its line says so, with the clean run of its changed tests;
     # a main-red fix card whose failures are other entries' (redelse()) says why it goes on.
@@ -152,7 +152,7 @@ cardlanding() {
     elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}')"
     elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --argjson b "${TEST_BATCH:-null}" \
       --slurpfile s <([ -z "$own" ] && echo '{}' || slowrec "$wt") '$x[0] + $r[0] + $s[0] | if $b then .selected += $b else . end')"
-    else record "$c" "$n" test pass "$(jq -cn --argjson s "$sec" '{sec:$s,usage:{input:0,write:0,write1h:0,read:0,output:0},reused:true}')"; fi
+    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec")"; fi
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step

@@ -659,13 +659,14 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
 # that card's. That card's claim then holds the files of the whole batch (paths) and keeps the batch's
 # change, so no card whose change does not apply with the batch's lands on one of them while the batch is tested (claim()).
 # Its own checks and tests passed on what the card's worktree holds now: it is ready (<worktree>.ready, when it has one),
-# with what that run passed (units and cases, testlist.sh passlist(); none when it left no list) for a batch that takes it (batchkeep()).
+# with what that run passed (units and cases, testlist.sh passlist(); none when it left no list) for a batch that takes it (batchkeep()),
+# and the files it kept with their run's commit (kept), for the test line of a later reuse of that pass (testcache.sh reusedrec()).
 # The identity of a card's staged change, whatever commit it is on: its own added and removed lines, with no line of
 # context (-U0), so a change merged three-way onto a main that moved around it is the same change (fits(), settle());
 # of the files <pathspec> names when it is given. Empty when the change is. The id is diffid()'s: whitespace counts, so a
 # change that only re-indents is another change (Python and YAML read indent), and the line numbers do not.
 cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0 HEAD -- "${@:2}" 2>/dev/null | diffid 2>/dev/null); r=$?; [ -z "$p" ] || printf '%s\n' "$p"; return $r; } # <worktree> [pathspec...]
-tested() { [ ! -e "$1.ready" ] || readyput "$1" 'del(.units, .cases) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $u then $u | {units, cases} else {} end' \
+tested() { [ ! -e "$1.ready" ] || readyput "$1" 'del(.units, .cases, .kept) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $u then $u | {units, cases, kept} else {} end' \
   --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)" || rm -f "$1.ready"; } # <worktree>
 # A card whose change a session changed in documentation (*.md) alone, its change outside it the one whose tests passed
 # (settle(), cardlanding() in lib/cardland.sh): its test pass stands (tested()) only once the push checks pass on its new

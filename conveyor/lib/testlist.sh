@@ -406,15 +406,43 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
 # its cases, as `<file><TAB><case>` for each case; with what the run's list (<worktree>.rerun) kept as passed, and a
 # file passed whole standing for its cases. A run whose command wrote no log is one file, the command (test.command).
 # cases: how many cases the run ran and kept (testrec()), null when its runner does not say.
+# kept: for the test line of a later reuse of this pass (testcache.sh reusedrec()), each file of units that
+# <worktree>.keptat names, with the runs that passed it there (keptadd()): never a file of <worktree>.rerun the card
+# did not select, nor a commit set later (tested() after docstested(), with no run).
 passlist() { # <worktree>
   local f cmd
   if [ -n "$(testlogs "$1")" ]; then f=$(testfails "$1.test" 0) || return 1
   else packget test.command cmd && f=$(jq -cn --arg c "$cmd" '{passed: [$c], passcases: [], okcases: []}') || return 1; fi
   { awk -F'\t' '$1 == "pass" {print $2} $1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null
     jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\(.)"), (.passed - [.passcases[].file])[]' <<<"$f"
-  } | jq -cRn --slurpfile x <(testrec "$1" 0 0) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
+  } | jq -cRn --slurpfile x <(testrec "$1" 0 0) --slurpfile k <(jq -c objects "$1.keptat" 2>/dev/null) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
     | {units: [$u[] | select((contains("\t") | not) or (split("\t")[0] | IN($w[]) | not))],
-       cases: (if $x.selected.cases == null and $x.selected.kept == null then null else ($x.selected.cases // 0) + ($x.selected.kept // 0) end)}' > "$1.passed"
+       cases: (if $x.selected.cases == null and $x.selected.kept == null then null else ($x.selected.cases // 0) + ($x.selected.kept // 0) end),
+       kept: ([$u[] | split("\t")[0]] as $uf | $k[0] // {} | with_entries(select(.key | IN($uf[]))))}' > "$1.passed"
+}
+# What each run of a card's tests passed, by the run that passed it, carried from run to run as the card's list
+# (<worktree>.rerun) is, for passlist()'s kept: <worktree>.keptat, {file: [why]}, a why `kept from the run at
+# <commit>`. Called after each run (tests(): the first run and the run again), so a file that passed in a first run
+# and is not run again, or in a run before the review that the Test step keeps (pretest()), keeps that run's commit.
+# Of each file the run ran (testrec()'s ran): ran whole, the run's HEAD when it passed or passed some cases (the list
+# keeps them: rerunlist()), else no entry; ran in part, its HEAD added to what the entry held, the cases it did not
+# run being kept from those runs: only when the run's list kept cases of it (`ok` lines) that the run did not select
+# (testrec()'s ranCases), as a runner logs `TESTRUN case` for each case it runs, of a file it ran whole too. Each file its list kept off from the cache (testrec()'s why,
+# cacheoff(): only the files the card selected) gets the run that passed it. tests() drops the file with the list
+# (testkeep()). A file that passed nothing (nopass()) is no pass. No HEAD, no list (rerunlist()): no run's entry.
+keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
+  local f
+  f=$(testfails "$1.test" "$2") && f=$(nopass "$1" "$f") || { rm -f "$1.keptat"; return 0; }
+  # The run's record goes to jq as a file: as an argument, a big project's passes Linux's 128 KiB limit of one.
+  jq -cn --slurpfile o <(jq -c objects "$1.keptat" 2>/dev/null) --slurpfile x <(testrec "$1" 0 0) --slurpfile f <(printf '%s' "$f") --arg h "$3" \
+    --rawfile ok <(awk -F'\t' '$1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null) '
+    $x[0] as $x | $f[0] as $f | ["kept from the run at \($h)"] as $at | [$ok | split("\n")[] | select(. != "") | split("\t")] as $ok
+    | reduce ($x.ran // [])[] as $r ($o[0] // {};
+        ($h != "" and (IN($f.passed[]?; $r) or any($f.okcases[]?; .file == $r))) as $p
+        | if $x.ranCases[$r] == null or ([$ok[] | select(.[0] == $r) | .[1]] - $x.ranCases[$r]) == [] then (if $p then .[$r] = $at else del(.[$r]) end)
+          elif $p then .[$r] = ((.[$r] // []) + $at | unique) else . end)
+    + ($x.why // {} | map_values(map(select(startswith("kept from the run at ")))) | with_entries(select(.value != [])))' > "$1.keptat.new" \
+    && mv -f "$1.keptat.new" "$1.keptat" || rm -f "$1.keptat.new" "$1.keptat"
 }
 # Whether the card of a worktree has a test line in the records: a run of its tests ended before (tests()).
 testedbefore() { # <worktree>
