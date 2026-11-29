@@ -86,9 +86,10 @@ pipe_start() {
 }
 # piped_from <text> <at> <body file> [<end>]: where the filing command's text is read from, printed: pipe_start's place
 # when the command there gives the body as written, else <at>. That command's text is the body only when the filing
-# command reads stdin as its body (<body file> is `-`: a `--body-file -` with no `< file`) and has no `<<` of its own
-# (its text from <at> to <end>, the text's end by default, outside its `$(...)` and backquote parts: a title's
-# `--title "$(cat <<EOF ...)"` gives gh no stdin), and the command is a bare `cat` whose words are all `-`,
+# command reads stdin as its body (<body file> is `-`: a `--body-file -` with no `< file`) and has no stdin redirection
+# of its own (stdin_reds 0: no `<`, `<<` or `<<<`, nor one it cannot read; its text from <at> to <end>, the text's end by
+# default, outside its `$(...)` and backquote parts: a title's `--title "$(cat <<EOF ...)"` gives gh no stdin), and the
+# command is a bare `cat` whose words are all `-`,
 # `2>file`, `2>>file`, `2>&1` and at most one here-document or here-string, in a `( )` or not: Bash gives stdin only
 # the last one (`cat <<A <<B |` and `cat <<A | gh ... <<B` give B). Any other command (`wc -l <<EOF |`, `cat x.md
 # <<EOF |`) or an inline body (`cat <<EOF | gh ... --body "It breaks."`) files other text.
@@ -98,7 +99,7 @@ piped_from() {
   o="([[:space:]]+(-|2>>?[[:space:]]*$w|2>&1))*" i="([[:space:]]+(<<-?[[:space:]]*$w|<<<[[:space:]]*$w)$o)?"
   local c="^[[:space:]]*[(]?[[:space:]]*cat$o$i"'[[:space:]]*[)]?[[:space:]]*[|]&?[[:space:]]*$' e=${4:-${#1}}
   ps=$(pipe_start "$q" "$at"); q=${q:ps:at-ps}; q=${q//$'\\\n'/}
-  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [[ $(toplevel "${1:at:e-at}") != *'<<'* && $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
+  if [[ -z ${q//[[:space:]]/} ]] || { [ "$3" = - ] && [ "$(stdin_reds "$1" "$at" "$e")" = 0 ] && [[ $q =~ $c ]]; }; then echo "$ps"; else echo "$at"; fi
 }
 # own_heredoc <text> <at> <end> <body file>: whether gh reads the here-document of the filing command itself (its text
 # from <at> to <end>, outside its `$(...)` and backquote parts; the text as piped_from is given it) as its body,
@@ -123,7 +124,8 @@ own_heredoc() {
 # form, as own_heredoc is given it), printed one a line, each as written with up to 40 bytes of its word: each `<`,
 # `<&`, `<>`, `<<WORD` and `<<<` with no fd number before it, or fd 0. A `<(...)` and a `\<` are no redirection, and
 # one after another fd number (`3<<A`) is not stdin; one after a word that is not all digits (`-3<x`, `'3'<x`) is. A
-# line continuation is no character (`<\` and `<<` on the next line are one `<<<`).
+# line continuation is no character (`<\` and `<<` on the next line are one `<<<`). filing_part refuses a body read
+# from stdin when this prints two or more (FT_STDIN, unread_refusal).
 stdin_redirs() {
   local -x LC_ALL=C
   local h=${1:$3:$4-$3} t i=0 n c k a w p fd='(^|[[:space:];&|()])([0-9]+)$' wd='^[[:blank:]]*[^[:space:];&|()<>]*'
@@ -145,11 +147,54 @@ stdin_redirs() {
     printf '%s\n' "$w"
   done
 }
-# stdin_refusal <what>: 1 when FT_STDIN (filing_part) is empty; else 0, with the refusal text that names the stdin
-# redirections of the `--body-file -` and <what> of the body could not be checked in, printed.
-stdin_refusal() {
-  [ -n "$FT_STDIN" ] || return 1
-  printf 'Not run: the command reads its body from stdin (--body-file -) and redirects stdin more than once (%s). Bash gives it only the last one, so its %s could not be checked. Keep one stdin redirection, or name the body file in --body-file, and run the command again.' "$FT_STDIN" "$1"
+# stdin_reds <text> <at> <end>: how many stdin redirections the filing command has (its text from <at> to <end>, outside
+# its `$(...)` and backquote parts; the text as piped_from is given it), printed. It reads only `< file`, `<<WORD`,
+# `<<-WORD` and `<<<word`, each at a word start (the text start, after a blank, or after a bare `-` word: `-<<<'x'`); a
+# `<(...)` is none. Any other `<` (`3<<A`, `<&3`, `<>x`, `x<y`, `<<$w`) prints `odd`, as Bash may give stdin a text that
+# this reader cannot name. Bash gives stdin only the last redirection, so a reader of the body gh takes from stdin
+# reads it only when this prints 1, or 0 for a piped body.
+stdin_reds() {
+  local -x LC_ALL=C
+  local t p k n=0
+  t=$(toplevel "${1:$2:$3-$2}"); t=${t//$'\\\n'/}
+  while [[ $t == *'<'* ]]; do
+    p=${t%%'<'*} t=${t#*'<'} k='<'
+    while [[ $t == '<'* ]]; do t=${t#'<'} k+='<'; done
+    [[ $k != '<' || $t != '('* ]] || continue
+    if [[ $p == '' || $p == *[[:space:]] || $p == - || $p == *[[:space:]]- ]] \
+      && { { [ "$k" = '<' ] && [[ $t != [\&\>]* ]]; } || { [ "$k" = '<<' ] && [[ $t =~ ^-?[[:space:]]*[\'\"]?[A-Za-z_] ]]; } || [ "$k" = '<<<' ]; }; then
+      n=$((n + 1))
+    else echo odd; return 0; fi
+  done
+  echo "$n"
+}
+# stdin_words <text> <unquoted> <at> <end>: the stdin redirections of the filing command as written, printed with `, `
+# between them, for the refusal of a stdin body that cannot be read (FT_STDIN): each `<` run outside a `$(...)` part
+# (in <unquoted>, the text with its quotes made x, which keeps its length), with the blanks and the word after it, read
+# from <text> at the same place. A `<(...)` is none. A word over 40 characters is cut there and ends in `...`, and a
+# line break in it is a space, so a long here-string does not hide the others.
+stdin_words() {
+  local -x LC_ALL=C
+  local t i=0 j n m out=''
+  t=$(toplevel "${2:$3:$4-$3}")
+  while [[ ${t:i} =~ ^([^<]*)(<+[[:blank:]]*[^[:space:]]*) ]]; do
+    j=$((i + ${#BASH_REMATCH[1]})) n=${#BASH_REMATCH[2]}; i=$((j + n))
+    [[ ${BASH_REMATCH[2]} != '<('* ]] || continue
+    m=${1:$3+j:n}; m=${m//$'\n'/ }; [ "${#m}" -le 40 ] || m="${m:0:40}..."
+    out+=${out:+, }$m
+  done
+  printf '%s' "$out"
+}
+# unread_refusal <what>: prints the refusal for a body that cannot be read, naming <what> (`"## Cause" section`) as the
+# part that could not be checked: the body file's path (FT_UNREAD), or the stdin redirections (FT_STDIN) of a command
+# that reads its body from stdin and gives stdin more than once (stdin_redirs) or in a form stdin_reds cannot read. 1
+# when neither.
+unread_refusal() {
+  if [ -n "$FT_UNREAD" ]; then
+    printf 'Not run: the body file %s cannot be read, so its %s could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD" "$1"
+  elif [ -n "$FT_STDIN" ]; then
+    printf 'Not run: the command reads its body from stdin (--body-file -) and gives stdin with %s. Bash uses only the last one, and this check reads only one < file, <<WORD or <<< word, so its %s could not be checked. Give the body once in one of those forms, or name a file with --body-file <file>, and run the command again.' "$FT_STDIN" "$1"
+  else return 1; fi
 }
 # heredoc_span <text> <at> <end> <own> <from> <body file>: the span `<from> <to>` (places in bytes in the text, as
 # heredocs takes it) that holds the `<<WORD` of each here-document gh reads as the body, printed; 1 when gh reads none.

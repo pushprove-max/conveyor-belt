@@ -297,7 +297,9 @@ only when it is in the filing command's own body text (`--body "$(cat <<'EOF' ..
 redirection of a filing command with `--body-file -` (`gh issue create --body-file - <<EOF`), or when it is in a plain `cat` that pipes straight into a filing command with
 `--body-file -`, with no redirection of its output other than `2>file`, `2>>file` or `2>&1`
 (`cat <<EOF | gh issue create --body-file -`). Bash gives stdin only the last here-document or here-string, so a piped
-one counts only when it is the only one on the `cat` and the filing command has none of its own. One in an earlier command (`cat <<EOF; gh issue create ...`), two steps
+one counts only when it is the only one on the `cat` and the filing command has no stdin redirection of its own (`<`, `<<`
+or `<<<`). A `< file` is the body only when it is the only stdin redirection of a filing command with `--body-file -`.
+When that command has two or more (`< good.md <<EOF`, also after a `2>&1`), or one the hook cannot read (`<&3`), the hook reads no body from stdin and refuses the issue. The refusal names those redirections. One in an earlier command (`cat <<EOF; gh issue create ...`), two steps
 back in the pipe, in a command that sends its output away (`>file`, `&>file`, `>&2`), in a command other than a plain
 `cat` (`wc -l <<EOF |`, `cat notes.md <<EOF |`), or piped into a filing command that has its own `--body` is not part
 of the body. A filing command with `--body-file -` and two or more stdin redirections (`< good.md <<EOF`,

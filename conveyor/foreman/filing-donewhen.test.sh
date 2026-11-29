@@ -67,6 +67,9 @@ nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n### Done when\n
 nodonewhen "gh issue create --title One --body \$'Benefit: a row.\n## Done when\n- It shows.'; gh issue create --title Two --body 'Benefit: a row.'"
 nodonewhen "foreman.sh ask alpha testissue conveyor/x.test.sh 'Speed up tests' \$'Benefit: 12 CPU s less a run.\n## Cause\nThe suite runs twice.'"
 nodonewhen "gh api repos/example/alpha/issues -f title=example -f 'body=Benefit: the owner asked for it.'"
+# Bug caught: dw_bodies read a here-string as the last body, though gh reads no stdin without `--body-file -` and files
+# the `--body` text.
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' <<< \$'Benefit: a row.\n## Done when\n- The row shows.'"
 # Bug caught: the hook took a heading after any quote, or indented, as a section, and read the bullet of a second
 # section, so a body issueform and DONEWHEN read no item of was filed: each of these body files is refused.
 printf 'Benefit: a row.\nSee "## Done when\n- The row shows.\n' > "$M/body.md"

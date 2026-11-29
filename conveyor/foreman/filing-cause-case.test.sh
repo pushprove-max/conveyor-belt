@@ -147,6 +147,65 @@ from 'cat <<A | gh x; cat <<B' 10 - 0 14
 # was read as one, so the piped body was dropped; one in a backquote part is the same.
 from 'cat <<A | gh x --title "$(cat <<T)" --body-file -' 10 - 0
 from 'cat <<A | gh x --title "`cat <<T`" --body-file -' 10 - 0
+# Bug caught: two `< file` redirections on the filing command (no `<<`) replace the piped here-document too.
+from 'cat <<A | gh x < a < b' 10 - 10
+}
+
+# stdin_reds, called directly on odd text (as piped_from is given it: quoted text made x): none, each form it reads,
+# two, a `<(...)` and a `<` in a `$(...)`, a line continuation, a later command, and each form it cannot read. Bug
+# caught: the fallback read a here-string or a first `< file` as the body when Bash gives stdin a later one;
+# filing-cause-later.test.sh checks that through the hook.
+t_stdinreds() {
+CASE=stdinreds
+. "$SRC/filing-cause.sh" || fail "filing-cause.sh was not sourced"
+# sr <text> <want> [<at> <end>]: stdin_reds of the text (from 0 to its end by default) prints want.
+sr() { local got; got=$(stdin_reds "$1" "${3:-0}" "${4:-${#1}}"); [ "$got" = "$2" ] || fail "stdin_reds of '$1' from ${3:-0} to ${4:-${#1}} printed '$got', not $2"; }
+sr '' 0
+sr 'gh x' 0
+sr 'gh x <(a) --title $(cat <y)' 0
+sr 'gh x < a.md' 1
+sr 'gh x <a.md' 1
+sr 'gh x <<A' 1
+sr "gh x <<-'A'" 1
+sr 'gh x <<<xx' 1
+sr 'gh x -<<<xx' 1
+sr 'gh x <\'$'\n''<<b' 1
+sr 'gh x <<A; cat <<B' 1 0 9
+sr 'gh x < a <<A' 2
+sr 'gh x <<A <<<b' 2
+sr 'gh x < a < b < c' 3
+sr 'gh x 3<<A' odd
+sr 'gh x <&3' odd
+sr 'gh x <>y' odd
+sr 'gh x <<$w' odd
+sr 'gh x a.md<y' odd
+sr 'gh x <<<<y' odd
+}
+
+# stdin_words and filing_cmd's ends, called directly. Bug caught (E2): the refusal of a stdin body that cannot be read
+# named no redirection; stdin_words names each as written (a quoted one whole, a long one cut, a `<(...)` none).
+# Bug caught (E1): filing_cmd ended the command at the `&` of `2>&1`, `<&3` or `&>x`, so a `<<BAD` after it was no
+# redirection of the filing command; a `&`, `&&` and `&&>x` still end it.
+t_stdinwords() {
+CASE=stdinwords
+. "$SRC/filing-cause.sh" || fail "filing-cause.sh was not sourced"
+# sw <text> <want>: stdin_words of the text (as filing_part gives it: with its unquoted copy, from 0 to its end) prints want.
+sw() { local got; got=$(stdin_words "$1" "$(unquoted "$1")" 0 "${#1}"); [ "$got" = "$2" ] || fail "stdin_words of '$1' printed '$got', not '$2'"; }
+sw '' ''
+sw 'gh x --title y' ''
+sw 'gh x <(a) --title "$(cat <y)"' ''
+sw 'gh x < a.md <<BAD' '< a.md, <<BAD'
+sw "gh x <<< 'a b <c' 3<&0" "<<< 'a b <c', <&0"
+sw "gh x <<<'$(printf '%050d' 0)'" "<<<'$(printf '%036d' 0)..."
+sw "gh x <<<'a"$'\n'"b' <<BAD" "<<<'a b', <<BAD"
+# at <text> <want>: filing_cmd of the text with `at` prints want (`<place> <length>`).
+at() { local got; got=$(filing_cmd "$1" at); [ "$got" = "$2" ] || fail "filing_cmd of '$1' at printed '$got', not '$2'"; }
+at 'gh issue create 2>&1 <<B; echo' '0 24'
+at 'gh issue create <&3 <<B' '0 23'
+at 'gh issue create &>x <<B' '0 23'
+at 'gh issue create & echo <<B' '0 16'
+at 'gh issue create && echo <<B' '0 16'
+at 'gh issue create &&>x <<B' '0 16'
 }
 
 # own_heredoc, called directly on odd text (as piped_from is given it: quoted text made x). Bug caught: a here-document
@@ -223,7 +282,7 @@ local p='cat <<A | gh x --title "$(cat <<T)" --body-file -' got
 got=$(heredoc_span "$p" 10 "${#p}" none 0 -) && [ "$got" = '0 10' ] || fail "heredoc_span of '$p' from 10, piped from 0, printed '$got', not 0 10"
 }
 
-cases=(comment after heredoc bodyfile pipe pipedfrom ownheredoc)
+cases=(comment after heredoc bodyfile pipe pipedfrom ownheredoc stdinreds stdinwords)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

@@ -29,19 +29,20 @@ refused() {
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause"))' <<<"$out" >/dev/null \
     || fail "a fix issue whose Cause section is only in another command was not refused; command: $1; output: $out"
 }
-# twostdin <command> <redirections>: the hook refuses it naming its stdin redirections (stdin_refusal), not a missing section.
-twostdin() {
+# stdinref <command> <words>: the hook refuses it with the text for a stdin body it cannot read (unread_refusal), which
+# names the words (its stdin redirections), not a missing section.
+stdinref() {
   out=$(hook "$1")
-  jq -e --arg r "($2)" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason
-    | startswith("Not run: the command reads its body from stdin (--body-file -) and redirects stdin more than once \($r).")
-      and contains("its \"## Cause\" section could not be checked"))' <<<"$out" >/dev/null \
-    || fail "a body read from stdin with two stdin redirections was not refused naming them ($2); command: $1; output: $out"
+  jq -e --arg w "gives stdin with $2. " '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains($w) and contains("its \"## Cause\" section could not be checked"))' <<<"$out" >/dev/null \
+    || fail "a stdin body that cannot be read was not refused with its redirections ($2) named; command: $1; output: $out"
 }
 # lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check, after the ones these cases check
 # (filing-donewhen.test.sh checks that one).
 lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null; }
 # filed <command>: the hook lets it through with no word, or with lastonly.
 filed() { out=$(hook "$1"); [ -z "$out" ] || lastonly || fail "an issue with its own Cause section and benefit line was refused; command: $1; output: $out"; }
+# passes <command>: the hook lets it through with no word: its Cause, benefit line and Done-when section are all read.
+passes() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with its own Cause, benefit line and Done-when section was refused; command: $1; output: $out"; }
 
 # The issue's own proof: the Cause text is given to a later `printf`.
 t_inline() {
@@ -153,22 +154,40 @@ refused "$G --body \"It breaks.\" <<EOF"$'\n'"$C"$'\nEOF'
 refused "$G --body-file - <<GOOD <<BAD"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
 # Bug caught: Bash gives stdin only the last of two stdin redirections, yet the hook read an earlier one: the
 # here-string of `<<<'...' <<BAD` (inline_bodies) and the file of `< good.md <<BAD`, `< good.md <<<'...'` and
-# `< good.md < bad.md` (stdin_file reads the first `< file`). One stdin redirection, beside a `3<<A` that is no
-# stdin, is still read.
+# `< good.md < bad.md` (stdin_file reads the first `< file`). One stdin redirection is still read.
 # Bug caught (the refusal): the Foreman was told to add a Cause section the body already has (`< good.md < good.md`),
 # not which redirections the hook cannot tell apart. Bug caught (`2>&1`): the `&` of a redirection ended the filing
 # command, so a `< bad.md` after it was not counted and `good.md` was read.
 printf '%s\n' "$C" > "$M/good.md" && printf 'It breaks.\n' > "$M/bad.md" || fail "the body files were not made"
-twostdin "$G --body-file - <<<'$C' <<BAD"$'\nIt breaks.\nBAD' "<<<'## Cause The cache is stale. Benefit..., <<BAD"
-twostdin "$G --body-file - < good.md <<BAD"$'\nIt breaks.\nBAD' '< good.md, <<BAD'
-twostdin "$G --body-file - < good.md <<<'It breaks.'" "< good.md, <<<'It breaks.'"
-twostdin "$G --body-file - < good.md < bad.md" '< good.md, < bad.md'
-twostdin "$G --body-file - < good.md < good.md" '< good.md, < good.md'
-twostdin "$G --body-file - < good.md 2>&1 < bad.md" '< good.md, < bad.md'
-twostdin "$G --body-file - < good.md &>/dev/null 0<&3" '< good.md, 0<&3'
+stdinref "$G --body-file - <<<'$C' <<BAD"$'\nIt breaks.\nBAD' "<<<'## Cause The cache is stale. Benefit..., <<BAD"
+stdinref "$G --body-file - < good.md <<BAD"$'\nIt breaks.\nBAD' '< good.md, <<BAD'
+stdinref "$G --body-file - < good.md <<<'It breaks.'" "< good.md, <<<'It breaks.'"
+stdinref "$G --body-file - < good.md < bad.md" '< good.md, < bad.md'
+stdinref "$G --body-file - < good.md < good.md" '< good.md, < good.md'
+stdinref "$G --body-file - < good.md 2>&1 < bad.md" '< good.md, < bad.md'
+stdinref "$G --body-file - < good.md &>/dev/null 0<&3" '< good.md, 0<&3'
 filed "$G --body-file - < good.md 2>&1"
 filed "$G --body-file - < good.md"
-filed "$G --body-file - <<<'$C' 3<<A"$'\nIt breaks.\nA'
+# A `3<<A` beside the here-string is no stdin, yet stdin_reds cannot tell what Bash gives stdin there, so the body is
+# not read and the refusal names both.
+stdinref "$G --body-file - <<<'$C' 3<<A"$'\nIt breaks.\nA' "<<<'## Cause The cache is stale. Benefit..., <<A"
+# Bug caught: the fallback read a here-string gh never files (`--body "It breaks." <<EOF <<<'...'`: gh reads no stdin
+# without `--body-file -`), and a stdin body that a later redirection replaces, as Bash gives stdin only the last
+# (`<<<'...' <<BAD`, `< good.md <<BAD`, `< good.md < bad.md`). The last case: with two `< file` no file is read, so a
+# piped body is still none when the filing command has stdin redirections of its own (piped_from).
+refused "$G --body \"It breaks.\" <<EOF <<< \$'${C//$'\n'/\\n}'"$'\nUnused\nEOF'
+refused "$G --body-file - <<< \$'${C//$'\n'/\\n}' <<BAD"$'\nIt breaks.\nBAD'
+refused "$G --body-file - < good.md <<BAD"$'\nIt breaks.\nBAD'
+refused "$G --body-file - < good.md < bad.md"
+refused "cat <<EOF | $G --body-file - < bad.md < bad.md"$'\n'"$C"$'\nEOF'
+# Bug caught (E2): the refusal of a stdin body the hook cannot read was the missing-Cause text, which names no
+# redirection, so the Foreman was told to add a section, not to give stdin once.
+stdinref "$G --body-file - <<< \$'${C//$'\n'/\\n}' 3<&0" "<<< \$'## Cause\\nThe cache is stale.\\nBen..., <&0"
+# Bug caught (E1): filing_cmd ended the filing command at the `&` of `2>&1`, so a later `<<BAD` was no redirection of
+# it: the hook read good.md, or the piped here-document, and gh filed `It breaks.`.
+stdinref "$G --body-file - < good.md 2>&1 <<BAD"$'\nIt breaks.\nBAD' '< good.md, <<BAD'
+refused "cat <<EOF | $G --body-file - 2>&1 <<BAD"$'\n'"$C"$'\nEOF\nIt breaks.\nBAD'
+refused "cat <<EOF | $G --body-file - &>/dev/null <<BAD"$'\n'"$C"$'\nEOF\nIt breaks.\nBAD'
 # Bug caught: a here-document in the title (`--title "$(cat <<GOOD ...)"`) was read as part of the body, yet gh files
 # only the filing command's own here-document, its inline body, its last `--body`, a body file or the piped body.
 local T="--title \"\$(cat <<'GOOD'"$'\n'"$C"$'\nGOOD\n)"'
@@ -192,7 +211,6 @@ filed "cat <<EOF 2>&1 | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "cat <<EOF 2>/dev/null | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "cat <<EOF |"$'\n'"$C"$'\nEOF\n'"$G --body-file -"
 filed "(cat <<EOF) | $G --body-file -"$'\n'"$C"$'\nEOF'
-filed "cat <<<\$'${C//$'\n'/\\n}' | $G --body-file -"
 filed "cat - <<'EOF' 2>>/tmp/e | $G --body-file -"$'\n'"$C"$'\nEOF'
 filed "echo start; cat <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
 # The body's own here-document is still read next to a title's: its own `<<BAD`, a `--body`, `--body=` or `-b` word
@@ -207,6 +225,15 @@ filed "gh issue create $T --label bug --body x -b\"\$(cat <<EOF"$'\n'"$C"$'\nEOF
 filed "gh issue create --label bug --body=\"\$(cat <<EOF"$'\n'"$C"$'\nEOF\n)" --title -billing'
 # Bug caught: a `<<` in the title's `$(...)` was read as the filing command's own stdin, so the piped body was dropped.
 filed "cat <<EOF |"$'\n'"$C"$'\nEOF\n'"gh issue create $T --label bug --body-file -"
+# The one stdin redirection of the filing command is still its body: a here-string, a `< file` and a piped
+# here-string. Bug caught (E3): these cases used a body with no Done-when section and let the Done-when refusal pass, so
+# a Done-when reader that dropped a here-string gh reads went unseen; here the whole body must pass every check.
+D=$C$'\n## Done when\n- The form saves.'
+passes "$G --body-file - <<< \$'${D//$'\n'/\\n}'"
+passes "cat <<<\$'${D//$'\n'/\\n}' | $G --body-file -"
+printf '%s\n' "$D" > "$M/good.md"
+passes "$G --body-file - < good.md"
+passes "$G --body-file - < good.md 2>&1"
 }
 
 cases=(inline subvar heredoc semi own earlier piped)
