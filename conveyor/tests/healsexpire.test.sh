@@ -170,12 +170,15 @@ t_healsdropback() {
   HNOW=$((HNOW - 31 * 86400)); hrun "healsadd c4 7 area:engine w '$f' sort cleanup"; [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
   id=$(cat "$T/$CASE/run.out"); HNOW=$((HNOW + 31 * 86400)); hrun healsexpire
   [ "$(hids "$ST/healsdropped.jsonl")" = "$id" ] || fail "the entry did not expire: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
-  hrun "healsadd c4 7 area:engine w '$f' sort cleanup"
+  hrun "healsadd c5 7 area:engine w2 '$f' sort self-heals"
   [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = "$id" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
-    || fail "the sort's finding did not take its expired entry back (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+    && [ "$(jq -c '[.card, .why, .effect]' "$ST/selfheals.jsonl")" = '["c5","w2","self-heals"]' ] \
+    || fail "the sort's later finding (card c5, why w2, kind self-heals) did not take its expired entry back with its own source (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
   hrun "healsdrop $id"
-  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$(jq -rc '[.id, .dropped.why, .dropped.time, .expired] | tojson' "$ST/healsdropped.jsonl" 2>&1)" = "[\"$id\",\"expired\",\"2026-12-01T00:00:00Z\",null]" ] \
-    || fail "the entry the sort took back and then dropped is not in the dropped record as it expired (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  # Bug it catches too: healsdrop() put the entry back with the later sighting's card, reason and kind, so the Board
+  # showed that sighting as the source of the drop.
+  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$(jq -rc '[.id, .dropped.why, .dropped.time, .expired, .card, .issue, .why, .effect] | tojson' "$ST/healsdropped.jsonl" 2>&1)" = "[\"$id\",\"expired\",\"2026-12-01T00:00:00Z\",null,\"c4\",7,\"w\",\"cleanup\"]" ] \
+    || fail "healsdrop $id did not put the entry the sort took back into the dropped record as it expired, with its card c4, issue 7, why w and kind cleanup (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
 # The same for the sort of the queued follow-ups: a card whose finding the judge rules harm, and that an entry names too,
