@@ -114,7 +114,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue] [--prio P2|P3] [--title <t
     if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsgroups "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
     for ((i = 1; i <= n; i++)); do
-      es=$(jq -c --argjson i "$i" '.[$i - 1]' <<<"$cards") && k=$(jq length <<<"$es") || exit 1
+      es=$(jq -c --argjson i "$i" '.[$i - 1]' <<<"$cards") || exit 1
       healsbatchone "$([ "$n" -gt 1 ] || printf '%s' "$said")"
     done
     [ "$n" = 1 ] || echo "conveyor: filed $n batch cards for $m entries of ${a:-no area}$said" ) 9>>"$lf.lock"
@@ -172,12 +172,25 @@ healsgroups() { # <entries json>
         | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
     | sort_by([.es[] | leave] | min) | pack' <<<"$1"
 }
-# One card of a batch (healsbatch(), in its subshell, which holds the list's lock): the entries es (k of them), card i
+# One card of a batch (healsbatch(), in its subshell, which holds the list's lock): the entries es, card i
 # of n, filed and its entries marked with it; then its line, with <said> after it. Exits the subshell on a failure.
 # Not named healsfile: that is followups.sh's list picker (healsadd()), which a later definition would replace.
 healsbatchone() { # <said>
-    if [ "$n" -gt 1 ]; then title=${name:+"$name ($i of $n)"}; title=${title:-"$kind: ${a:-no area} ($i of $n, $k finding$([ "$k" = 1 ] || echo s))"}
-    else title=${name:-"$kind: $k finding$([ "$k" = 1 ] || echo s) of ${a:-no area}"}; fi
+    # Duplicates are one finding: entries whose findings name the same first file:line, with the same text after it
+    # once lower-cased and stripped of punctuation and extra spaces. The file:line is the first <path>:<line> (the whole
+    # path, up to a space, colon, quote, backtick or bracket) that repopath (lib/areas.sh) reads as a file, as that path
+    # from the repository root: a clock time (10:02) is none, and a path in a card's worktree is its repository path.
+    # Its line is the first entry's, with the ids of all; each entry keeps its own Kind line. A finding with no
+    # file:line is never merged. Each entry is still marked batched. The title and the filed line count the findings.
+    local gs kf
+    gs=$(jq -c --arg c "${CARDS:-}" "$AREAJQ"'def dup: ((.finding // "") | tostring) as $t
+        | first($t | match("([^[:space:]:`\\x27\"()<>\\[\\]{}]+):([0-9]{1,9})"; "g") | ([.captures[0].string | repopath($c)] | .[0]) as $f
+          | select($f != null) | [$f, (.captures[1].string | tonumber), ($t[.offset + .length:] | ascii_downcase | gsub("[[:punct:]]"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" "))]) // null;
+      reduce .[] as $e ([]; ($e | dup) as $k | (if $k == null then null else first(range(0; length) as $p | select(.[$p].k == $k) | $p) // null end) as $p
+        | if $p == null then . + [{k: $k, es: [$e]}] else .[$p].es += [$e] end) | map(.es)' <<<"$es") && kf=$(jq length <<<"$gs") \
+      || { echo "conveyor: the findings of $kind card $i of $n could not be read; that card is not filed" >&2; exit 1; }
+    if [ "$n" -gt 1 ]; then title=${name:+"$name ($i of $n)"}; title=${title:-"$kind: ${a:-no area} ($i of $n, $kf finding$([ "$kf" = 1 ] || echo s))"}
+    else title=${name:-"$kind: $kf finding$([ "$kf" = 1 ] || echo s) of ${a:-no area}"}; fi
     # The type label only for a batch with a self-heals or harm entry (above); an entry with no effect was written as self-heals.
     t=''; [ "$lf" = "$DOCSDRIFT" ] || ! jq -e 'any(.[]; (.effect // "self-heals") | IN("self-heals", "harm"))' <<<"$es" >/dev/null || t=$TYPE
     # The Done-when bullet (gh_write files no issue without one, lib/issueform.sh) asks only what the batch's kind asks.
@@ -193,7 +206,8 @@ healsbatchone() { # <said>
         || { body+=$'\nCleanup: each finding here is cleanup, so no test has to fail on main for it. The change must keep what the code does: the review judges that it does.'
           dw='- Each finding above that still holds is fixed, and the code does what it did before.'; }
     fi
-    body+=$'\n\n## Findings\n'$(jq -r 'map("- \(.finding)\n  - Kind: \(.effect // "self-heals"). From: card \(.card), issue #\(.issue). The judge: \(.why) (list entry \(.id))") | join("\n")' <<<"$es")
+    body+=$'\n\n## Findings\n'$(jq -r 'map("- \(.[0].finding)\(if length > 1 then " (list entries \(map(.id) | join(", ")))" else "" end)"
+        + (map("\n  - Kind: \(.effect // "self-heals"). From: card \(.card), issue #\(.issue). The judge: \(.why) (list entry \(.id))") | join(""))) | join("\n")' <<<"$gs")
     body+=$'\n\n## Done when\n'"$dw"
     if [ -z "$lvl" ]; then prio=$(jq -r '.[-1] // empty' <<<"$PRIOS")
     else prio=$(jq -r --argjson i "$lvl" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] // "" end' <<<"$PRIOS"); fi
@@ -213,7 +227,7 @@ healsbatchone() { # <said>
     jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
       'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | if $sw == "" then . else .swept = {area: $a, time: $sw} end else . end' "$lf" > "$lf.new" \
       && mv -f "$lf.new" "$lf" || { rm -f "$lf.new"; echo "conveyor: the $kind card $num is filed, but the list could not mark its entries" >&2; exit 1; }
-    echo "conveyor: filed $num with $k finding$([ "$k" = 1 ] || echo s) of ${a:-no area}$1"
+    echo "conveyor: filed $num with $kf finding$([ "$kf" = 1 ] || echo s) of ${a:-no area}$1"
 }
 # The ids given that are not open entries of the self-heals list (none such, or one a batch card holds), one line;
 # empty when each is. Fails when the list cannot be read. The caller holds the list's lock.

@@ -1791,6 +1791,12 @@ at most 10 entries. Each card holds entries that touch the same code:
 - A card then takes the entries in the same folder first, then the entries that leave the list soonest.
 - An entry with no file and line, or in a file that the test map does not name, goes with the other entries of its file.
 
+The card merges duplicate findings. When two or more entries in a card name the same file:line first, and have the
+same text after it when you ignore case, punctuation and extra spaces, the card shows one finding line with the ids of
+all of them. A clock time, such as 10:02, is not a file:line. A path in a card's worktree is the same file as its
+path from the repository root. Each of these entries goes in the card and leaves the list. The note on the page counts
+the finding lines, not the entries.
+
 **File N batch cards and queue** counts the cards by these rules, for the entries you keep. Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build

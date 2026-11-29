@@ -87,6 +87,40 @@ t_healspackfolder() {
     || fail "heals batch of x/p/one.sh 6, y/q.sh 3 and x/p/two.sh 3 in that leave order did not fill x/p/one.sh's card with x/p/two.sh: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
 }
 
+# Bug (issue 1922): a batch card listed each entry as its own finding line, so the same finding listed twice (the same
+# file:line and text) asked the build to fix it twice. Three entries at lib/a.sh:5 whose texts differ only in case,
+# punctuation and spaces are one line with the three ids, the third written as a path in its card's worktree (one file
+# to repopath, lib/areas.sh); one at the same line with other text and one at another line keep their own lines. So do
+# lib/café.py:5 and café.py:5: other files, though a path cut at the first character out of [A-Za-z0-9_./-] read both
+# as .py:5. Findings that name a clock time (10:02) and no file are never merged, though a key of the time read the
+# poll and the redraw as one, and two with the same text as two. The title and the filed line count the 8 finding
+# lines, not the 10 entries, and each entry is marked with the issue the gh stub filed.
+t_healspackdup() {
+  local out lines num
+  packlist '{id: "h-d1", time: "2026-11-01T00:00:00Z", finding: "[P2] lib/a.sh:5 A late poll."},
+    {id: "h-d2", time: "2026-11-02T00:00:00Z", finding: "[P1] lib/a.sh:5 a late,  poll"},
+    {id: "h-d3", time: "2026-11-03T00:00:00Z", finding: "[P2] '"$T/$CASE/cards"'/c5/lib/a.sh:5 A LATE POLL!"},
+    {id: "h-x", time: "2026-11-04T00:00:00Z", finding: "[P2] lib/a.sh:5 a late redraw"},
+    {id: "h-y", time: "2026-11-05T00:00:00Z", finding: "[P2] lib/a.sh:6 a late poll"},
+    {id: "h-n1", time: "2026-11-06T00:00:00Z", finding: "[P2] The poll stalls at 10:02. Proof: The next tick clears it."},
+    {id: "h-n2", time: "2026-11-07T00:00:00Z", finding: "[P2] The redraw stalls at 10:02. Proof: The next tick clears it."},
+    {id: "h-n3", time: "2026-11-07T01:00:00Z", finding: "[P2] The poll stalls at 10:02. Proof: The next tick clears it."},
+    {id: "h-c1", time: "2026-11-08T00:00:00Z", finding: "[P2] lib/café.py:5 a late poll"},
+    {id: "h-c2", time: "2026-11-09T00:00:00Z", finding: "[P2] café.py:5 a late poll"}'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of three lib/a.sh:5 'a late poll' entries (one by its worktree path), lib/a.sh:5 'a late redraw', lib/a.sh:6, three at 10:02 with no file, lib/café.py:5 and café.py:5 failed: $out"
+  [ "$(jq -s length "$STUB/filed")" = 1 ] || fail "heals batch of 10 entries did not file one card: $(jq -rs 'map(.title)' "$STUB/filed") ($out)"
+  lines=$(jq -r '.body | split("\n## Findings\n")[1] | split("\n\n## Done when")[0] | split("\n") | map(select(startswith("- "))) | sort | join("|")' "$STUB/filed")
+  [ "$lines" = '- [P2] The poll stalls at 10:02. Proof: The next tick clears it.|- [P2] The poll stalls at 10:02. Proof: The next tick clears it.|- [P2] The redraw stalls at 10:02. Proof: The next tick clears it.|- [P2] café.py:5 a late poll|- [P2] lib/a.sh:5 A late poll. (list entries h-d1, h-d2, h-d3)|- [P2] lib/a.sh:5 a late redraw|- [P2] lib/a.sh:6 a late poll|- [P2] lib/café.py:5 a late poll' ] \
+    || fail "heals batch of three lib/a.sh:5 'a late poll' entries (case, punctuation, spaces and a worktree path apart), lib/a.sh:5 'a late redraw', lib/a.sh:6, three at 10:02 with no file, lib/café.py:5 and café.py:5 gave the finding lines (sorted): $lines"
+  jq -er '.title | test("^[^:]+: 8 findings of area:engine$")' "$STUB/filed" > /dev/null \
+    || fail "heals batch of 10 entries in 8 finding lines gave the title: $(jq -r .title "$STUB/filed")"
+  num=$(jq -r .number "$STUB/filed")
+  grep -qxF "conveyor: filed $num with 8 findings of area:engine" <<<"$out" \
+    || fail "heals batch of 10 entries in 8 finding lines, filed as issue $num by the gh stub, did not say it filed $num with 8 findings: $out"
+  jq -es --argjson n "$num" 'map(objects | .batched) | length == 10 and all(. == $n)' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "heals batch of the same ten entries did not mark each with issue $num, which the gh stub filed: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+}
+
 # Bug (review of issue 1922): the Board counted a batch's cards with no line or test file of an entry, so its button
 # named 3 cards where the batch filed 2. The snapshot gives each entry the line and the test files healsgroups() packs
 # it by: a line only in a file the map names (a source, a test file, a shared source), the tests of a source only.
