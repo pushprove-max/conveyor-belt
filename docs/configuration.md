@@ -8,8 +8,10 @@ the control record (what the loop does now).
 The pack is `.conveyor/project.json` in the project. You commit it. It says how Conveyor works in that project:
 the owner, the product paths, the test commands, the labels, the models, the branch (`defaultBranch`), the privacy
 mode and the engine the project runs (`plugin`, [Setup](setup.md#following-releases-or-main-or-pinning-a-commit)).
-`conveyor/schema/pack.schema.json` describes every field. When `.conveyor/card-rules.md` is present, every card also
-reads the project's own rules from it.
+`conveyor/schema/pack.schema.json` describes every field. Every card reads the plugin's rules in
+`conveyor/rules/card-core.md`, with the self-check a session does before it ends
+([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
+from it, after the plugin's rules.
 
 Some pack settings that this site names:
 
@@ -302,7 +304,8 @@ Test step runs the tests, and that the session reads the result of the last Test
 `<worktree>.test` beside the card's worktree. The card's command guard also refuses each test command that the
 session gives: a named case, the changed tests or a named test file. Put your own rules about test runs in a paragraph that starts with
 that line. When the rule is off, a session gets the rules as the files hold them. The Rules tab's row in Capacity
-sets the rule, as do `conveyor.sh control rules teststeponly=on` and `teststeponly=off`.
+sets the rule, as do `conveyor.sh control rules teststeponly=on` and `teststeponly=off`. The rule never leaves out
+the self-check in `conveyor/rules/card-core.md`, as it is not in such a paragraph.
 
 The rule **Skip the Test step** is off in a new project. When it is on, a card's Test step runs no test. The run of
 the card's tests before its first review is part of the Test step: it does not run, and the card has no test line

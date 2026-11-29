@@ -109,6 +109,14 @@ A Claude build or fix session cannot use the tools that schedule work, send mess
 progress for the pack's `tunables.stuck`. A card and its issue each have a limit on cost
 ([Dollar limits](configuration.md#dollar-limits)).
 
+Before a build or fix session ends, the card rules tell it to read its staged change as the reviewer will and to check
+five points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
+changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
+names what it changed, and each gate reader it changed. The rules also ask for timing cases for paged, background or
+timed work, and for limit cases for text the change cuts or converts. A fix to a reader that guards a gate or a check
+accepts only the shapes it fully understands, and refuses every other one with an error that names the line. These
+rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
+
 When ast-grep is installed ([Setup](setup.md)), a build or fix session can run `ast-grep` by its name, with Claude
 Code, Codex or OpenCode. The card rules tell it to use `ast-grep run` to find definitions, callers and code patterns,
 and text search for strings, comments and docs. The brief of a build session lists the files that define and call each

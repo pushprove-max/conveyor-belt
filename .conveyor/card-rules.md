@@ -36,6 +36,8 @@
   spans), never as plain text of its own: text in backticks shows as a code span, never with its backticks.
 - To find a bash function of the engine, its callers and its tests, run `bash .conveyor/where.sh <function>` before you
   grep.
+- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
+  change.
 
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after

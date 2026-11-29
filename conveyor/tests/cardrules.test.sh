@@ -112,11 +112,71 @@ t_teststeponlypack() {
   ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
 }
 
+# The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
+# and this project's docs rule, word for word as the issue gives them (#1900).
+SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these five. Fix what you find; that is part of the issue.
+  1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
+  2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment.
+  3. Every caller and every sibling of each shared function you changed is still right and covered.
+  4. Each doc, comment and rule text that names what you changed is still true.
+  5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.'
+ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
+GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
+DOCSRULE='- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
+  change.'
+# The build prompt cardopen() makes (cardprompt() with the rules of cardrules()), for a card of issue 7, to $T/$CASE/prompt.
+selfprompt() {
+  fx_in 'r=$(cardrules "{\"title\": \"t\", \"body\": \"\"}") && cardprompt c7 HDR "$r" BRIEF > "$T/$CASE/prompt"'
+  [ "$RC" = 0 ] || fail "the build prompt could not be made: $(cat "$T/$CASE/run.out")"
+}
+# How many times the prompt holds <text> as whole lines, one after another.
+promptholds() { # <text>
+  local p n=0 w=$'\n'"$1"$'\n'
+  p=$'\n'$(cat "$T/$CASE/prompt")$'\n'
+  while [[ $p == *"$w"* ]]; do n=$((n + 1)); p=$'\n'${p#*"$w"}; done
+  echo "$n"
+}
+
+# Bug (#1900): the reviewer checked each change against rules the build and fix sessions were never given (odd data
+# and timing cases, gate readers as allowlists, docs in the same change), so first reviews found what the builder could
+# have checked. With this project's pack, the build prompt holds the five-point self-check once, the odd-data and
+# gate-reader rules, and the project's docs rule.
+t_selfcheck() {
+  setup "[]"
+  cp "$SRC/../.conveyor/card-rules.md" "$R/.conveyor/card-rules.md" || fail "the pack's card rules could not be copied"
+  selfprompt
+  [ "$(promptholds "$SELFCHECK")" = 1 ] || fail "the build prompt does not hold the five-point self-check once: $(grep -n 'Before you end, read' "$T/$CASE/prompt")"
+  [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
+    || fail "the build prompt does not hold the odd-data and the gate-reader rules once each: $(grep -nE 'Paged, background|guards a gate' "$T/$CASE/prompt")"
+  [ "$(promptholds "$DOCSRULE")" = 1 ] || fail "with this project's pack, the build prompt does not hold the docs-in-the-same-change rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
+}
+
+# Bug it catches: the self-check sat in a paragraph the rule Only the Test step runs tests leaves out, or was given
+# twice. With the rule on, the build prompt still holds it once, and no test-run paragraph.
+t_selfcheckteststep() {
+  setup "[]"
+  loop control rules teststeponly=on > /dev/null || fail "the rule Only the Test step runs tests could not be set on"
+  selfprompt
+  [ "$(promptholds "$SELFCHECK")" = 1 ] || fail "with the rule on, the build prompt does not hold the self-check once: $(grep -n 'Before you end, read' "$T/$CASE/prompt")"
+  ! grep -qF 'Your own test runs' "$T/$CASE/prompt" || fail "with the rule on, the build prompt still holds a test-run paragraph: $(grep -n 'Your own test runs' "$T/$CASE/prompt")"
+}
+
+# Bug it catches: the self-check lived in one project's own rules, so a project with none built without it; and the
+# docs rule, whose paths are this project's, reached other projects. A pack with no card-rules.md gets the self-check
+# and the two review rules, and not the docs rule.
+t_selfchecknopack() {
+  setup "[]"
+  rm "$R/.conveyor/card-rules.md" || fail "the test pack's card rules could not be removed"
+  selfprompt
+  [ "$(promptholds "$SELFCHECK")" = 1 ] && [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
+    || fail "a pack with no card rules of its own does not get the self-check and the two review rules: $(cat "$T/$CASE/prompt")"
+  ! grep -qF 'A change to what a user sees' "$T/$CASE/prompt" || fail "a pack with no card rules of its own gets this project's docs rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
+}
+
 # Bug: the first rule forbade "error handling the issue does not ask for", so builders left out the handling the
-# reviewer then asked for, and the builder was never told the review's angles, so most first reviews were a no-go. The
-# core rules let the changed code have the handling it needs and ask one read of the staged change on the review's
-# three angles. The bar for how likely an input is belongs to the project's review.proof setting, which the reviewer
-# applies, so the core rules name none.
+# reviewer then asked for. The core rules let the changed code have the handling it needs (the read of the staged
+# change before the end is t_selfcheck's). The bar for how likely an input is belongs to the project's review.proof
+# setting, which the reviewer applies, so the core rules name none.
 t_beforefinish() {
   local f=$SRC/rules/card-core.md line
   line=$(grep -F "The smallest change that fully solves the issue." "$f")
@@ -125,20 +185,6 @@ t_beforefinish() {
     || fail "the first rule no longer forbids unrequested features, abstractions and options: $line"
   ! grep -qiE 'no [^.;]*error handling' <<<"$line" && grep -qF 'error handling the changed code needs to be correct' <<<"$line" \
     || fail "the first rule still forbids the error handling the changed code needs: $line"
-  line=$(grep -F "Before you finish, read your staged change once as the reviewer will" "$f")
-  [ "$(grep -c . <<<"$line")" = 1 ] || fail "the core card rules have no single before-you-finish rule"
-  grep -qF 'does each changed behaviour have a test that fails without it' <<<"$line" \
-    && grep -qF 'does each new test say which bug it catches' <<<"$line" \
-    || fail "the before-you-finish rule does not ask for a failing test per behaviour that names its bug: $line"
-  # Bug: a test that only finds text in a source file passes when nothing uses that text, and the rule did not say so.
-  grep -qF 'a test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment' <<<"$line" \
-    || fail "the before-you-finish rule does not rule out source-text-only tests, with the stylesheet exception and its one-line reason: $line"
-  grep -qF 'can a check you added be skipped or fooled by an input it trusts' <<<"$line" \
-    || fail "the before-you-finish rule does not ask whether a check can be skipped or fooled: $line"
-  grep -qF 'is any comment or doc left untrue' <<<"$line" \
-    || fail "the before-you-finish rule does not ask for untrue comments or docs: $line"
-  grep -qF 'Fix what you find; that is part of the issue.' <<<"$line" \
-    || fail "the before-you-finish rule does not say to fix what it finds: $line"
   # The reply's [likely] tag is about what the session verified, not about inputs, so it is left out of this search.
   ! sed 's/\[likely\]//g' "$f" | grep -qiE 'likely|probab|plausib|realistic|\brare\b|review\.proof' \
     || fail "the core card rules name a bar for how likely an input is: $(sed 's/\[likely\]//g' "$f" | grep -iE 'likely|probab|plausib|realistic|\brare\b|review\.proof')"
