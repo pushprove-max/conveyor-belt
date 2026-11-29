@@ -487,14 +487,16 @@ t_testcacheownmap() {
 
 # The links key t/*.test.sh links each test file of t/ to t/x.test.sh. Card c7 changes the case t_one of t/a.test.sh:
 # its list is t_one and t/x.test.sh whole (changelinks()). The test t/sub/b.test.sh matches no key, and this
-# repository's own links bring testcountrunner.test.sh for a case file (linksto()). Bug it catches (#1827 review): a
-# card that added a case file whose function name another case file defines did not run testcountrunner.test.sh,
-# whose t_casefnclash is the one check of such a name, and the duplicate landed; and a change to only one other case
-# of testcountrunner.test.sh itself ran that case alone, not t_casefnclash (the link left out as a link to itself).
+# repository's own links bring testcountrunner.test.sh for a case file (linksto()). The card then changes only the
+# case t_one of t/x.test.sh, which the key links to itself: its list is t/x.test.sh whole, with no case named
+# (listcmd()). Bug it catches (#1827 review): a card that added a case file whose function name another case file
+# defines did not run testcountrunner.test.sh, whose t_casefnclash is the one check of such a name, and the duplicate
+# landed; and a change to only one other case of testcountrunner.test.sh itself ran that case alone, not
+# t_casefnclash (the link left out as a link to itself, or kept while the list still named the changed case alone).
 t_testcachelinkglob() {
   setup '[]'
   local w=$T/$CASE/cards/c7
-  mkdir -p "$R/t/sub" && printf 't_one() {\n  :\n}\nt_two() {\n  :\n}\n' > "$R/t/a.test.sh" && echo x > "$R/t/x.test.sh" && echo b > "$R/t/sub/b.test.sh"
+  mkdir -p "$R/t/sub" && printf 't_one() {\n  :\n}\nt_two() {\n  :\n}\n' > "$R/t/a.test.sh" && cp "$R/t/a.test.sh" "$R/t/x.test.sh" && echo b > "$R/t/sub/b.test.sh"
   linkset '{"t/*.test.sh": ["t/x.test.sh"]}'; cachelistsetup t/a.test.sh t/x.test.sh t/sub/b.test.sh
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$w/t/a.test.sh" && git -C "$w" add -A || fail "the card's change could not be staged"
   LASTPASS='' cachelistrun 'listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got" \
@@ -507,6 +509,10 @@ t_testcachelinkglob() {
     || fail "this repository's links do not bring testcountrunner.test.sh for a change to a case file: '$(cat "$T/$CASE/own" 2>&1)'"
   [ "$(cat "$T/$CASE/self" 2>&1)" = conveyor/tests/testcountrunner.test.sh ] \
     || fail "this repository's links do not bring testcountrunner.test.sh, whole, for a change to testcountrunner.test.sh: '$(cat "$T/$CASE/self" 2>&1)'"
+  cp "$R/t/a.test.sh" "$w/t/a.test.sh" && printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$w/t/x.test.sh" && git -C "$w" add -A || fail "the card's change to t/x.test.sh could not be staged"
+  LASTPASS='' cachelistrun 'listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/xgot"'
+  [ "$(cat "$T/$CASE/xgot" 2>&1)" = 't/x.test.sh|' ] \
+    || fail "a change to only t_one of t/x.test.sh, which t/*.test.sh links to itself, did not run t/x.test.sh whole (files|cases): $(cat "$T/$CASE/xgot" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Issue 1829: .conveyor/test-links.json links d.md to j.test.sh, k.test.sh and l1.test.sh to l6.test.sh (a landing that
