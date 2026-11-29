@@ -549,6 +549,9 @@ refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file
 refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"
 refused "gh issue create --title \"\$(printf '%s ' --body-file \"$T/good.md\")\" --label bug --body 'It breaks.'"
 refused "printf 'It breaks.' | gh issue create --title \$(head -c 3 < $T/good.md) --label bug --body-file -"
+# A `--body "$(cat <file>)"` in a title's `$(...)` is no body of the issue (E2): its file neither supplies nor lacks one.
+refused "gh issue create --title \$(printf %s --body \"\$(cat $T/good.md)\" | wc -c) --label bug --body 'It breaks.'"
+filed "gh issue create --title \$(printf %s --body \"\$(cat $T/bad.md)\" | wc -c) --label bug --body \"\$(cat $T/good.md)\""
 local c="foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/none.md)\""
 out=$(hook "$c")
 jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecisionReason | contains("cannot be read") and contains($p)' <<<"$out" >/dev/null \

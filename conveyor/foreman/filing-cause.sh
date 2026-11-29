@@ -396,6 +396,12 @@ toplevel() {
         if (ch == "(") d++ }
       printf "%s", o }'
 }
+# nested <toplevel> <prefix>: 0 when the place after <prefix> (counted in bytes, as toplevel counts) is inside a
+# `(...)`. <toplevel> is toplevel of the command with each `x` made `y`, so an `x` there is one toplevel made.
+nested() {
+  local -x LC_ALL=C
+  [ "${1:${#2}:1}" = x ]
+}
 # body_file <command>: BF the body file the command names, and BF_AT the place in the command where its option starts
 # (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
 # `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
@@ -545,11 +551,14 @@ filing_part() {
     local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
     local cb="${pre}(${ask}|(--body|-b)[[:space:]=]+)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
     # cpos: where each one's `ask` or `--body` word starts in jc, as its file is read from the folder of the `cd`
-    # commands before it.
-    local cats=() cpos=() cr=$jc cf
+    # commands before it. One inside a `(...)` (nested: a title's `$(printf %s --body "$(cat x.md)" | wc -c)`) is none.
+    local cats=() cpos=() cr=$jc cf tl
     if [ -z "$f" ]; then
+      tl=$(toplevel "${jc//x/y}")
       while [[ $cr =~ $cb ]]; do
-        cats=("${BASH_REMATCH[-4]}" "${cats[@]}") cpos=("${#BASH_REMATCH[1]}" "${cpos[@]}"); cr=${cr:0:${#BASH_REMATCH[1]}}
+        nested "$tl" "${BASH_REMATCH[1]}" \
+          || cats=("${BASH_REMATCH[-4]}" "${cats[@]}") cpos=("${#BASH_REMATCH[1]}" "${cpos[@]}")
+        cr=${cr:0:${#BASH_REMATCH[1]}}
       done
     fi
     FT_NCAT=${#cats[@]}
