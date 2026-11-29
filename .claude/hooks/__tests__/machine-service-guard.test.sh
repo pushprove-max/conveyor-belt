@@ -34,6 +34,15 @@ check "a restart of the unit with no .service suffix is refused" rc=2 "$(run "su
 # spaces.
 check "a restart with the verb in quotes is refused" rc=2 "$(run "systemctl --user 'restart' conveyor-machine.service" | tail -n 1)"
 check "a stop with the verb in quotes is refused" rc=2 "$(run 'systemctl --user "stop" conveyor-machine.service' | tail -n 1)"
+# Bug: a verb in bash's `$'...'` or `$"..."` quotes, which bash passes as the bare word, was read as `$restart` and let
+# through.
+check "a restart with the verb in \$'...' quotes is refused" rc=2 "$(run "systemctl --user \$'restart' conveyor-machine.service" | tail -n 1)"
+check "a stop with the verb in \$'...' quotes is refused" rc=2 "$(run "systemctl --user \$'stop' conveyor-machine.service" | tail -n 1)"
+check "a restart with the verb in \$\"...\" quotes is refused" rc=2 "$(run 'systemctl --user $"restart" conveyor-machine.service' | tail -n 1)"
+check "a restart with the verb as \$'...' escapes is refused" rc=2 "$(run "systemctl --user \$'\\x72estart' conveyor-machine.service" | tail -n 1)"
+# Bug: an escaped quote in `$'...'` was read as its end, so the `;` after it hid the restart in a quote that never closed.
+check "a restart after a \$'...' quote with an escaped quote is refused" rc=2 \
+  "$(run "echo \$'\\';' ; systemctl --user restart conveyor-machine.service" | tail -n 1)"
 # A look at the service stops no card, so the guard must not cost a session that check.
 check "is-active passes" rc=0 "$(run "systemctl --user is-active conveyor-machine.service")"
 # Bug: a search for the restart command, its text one quoted argument that no shell runs, was refused as a restart.
