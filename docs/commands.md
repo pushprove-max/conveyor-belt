@@ -16,7 +16,8 @@
   `conveyor.sh wording adversarial|review` prints it. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
 - `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
-  and says what to type. It only recommends.
+  and says what to type. It does not start the work. When Matt Pocock's skills are missing, it asks to install them,
+  and installs them on yes.
 - `/conveyor-belt:auto on | narrow | off`, in the Foreman session ([Foreman](foreman.md)).
 
 ## Issues
