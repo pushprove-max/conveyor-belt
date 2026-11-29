@@ -271,8 +271,9 @@ t_filefail() {
   # The kept folder is under the state folder, and the blocked line names it relative to that folder.
   k=$(st 'select(.step == "blocked") | "\(.kept) \(.card)"'); [ "${k% *}" = "kept/${k#* }" ] && [ -d "$ST/${k% *}" ] || fail "blocked line names no kept folder under the state folder: $k"
   k=$ST/${k% *}
-  # rerun: what its tests passed, for a retried card to keep (issue 460).
-  [ "$(ls "$k" | sed 's/.*\.//' | sort | tr '\n' ' ')" = "base err out patch rerun review rounds test testlog withdrawn " ] && grep -q 'wrong word' "$k"/*.review || fail "evidence not kept: $(ls "$k")"
+  # rerun: what its tests passed, for a retried card to keep (issue 460); keptat: the commit each kept pass ran on,
+  # which the retry's reuse of rerun is checked against (testlist.sh keptadd()).
+  [ "$(ls "$k" | sed 's/.*\.//' | sort | tr '\n' ' ')" = "base err keptat out patch rerun review rounds test testlog withdrawn " ] && grep -q 'wrong word' "$k"/*.review || fail "evidence not kept: $(ls "$k")"
   # Bugs: the blocked card's change went with its worktree; the withdrawn follow-up closed as completed, its finding kept nowhere.
   grep -qx '+two' "$k"/*.patch && [ "$(cat "$k"/*.base)" = "$head" ] || fail "the blocked card's change was not kept as a patch with the commit it was built on: $(ls "$k")"
   [ "$(cat "$k"/*.withdrawn)" = "$(for i in 1 2 3 4 5 6 7 8; do echo "#100101 [P2] a.txt:$i wrong word $i"; done)" ] && grep -q -- '--reason not planned --comment .*#7 ' "$STUB/close-comments" \
