@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The growth check's helpers (growcheck(), lib/slices.sh, which sources this file): the earlier slices of an issue's
 # grown change (growprior(), growgone()) and a split part's side of the check (growpart(), growparts(), SPLITGROWN;
-# lib/snapshot.sh sources this file for SPLITGROWN too).
+# lib/snapshot.sh sources this file for SPLITGROWN too); and splitlost(), the slice a failed create may have filed.
 # The slice cards of a split, in jq: splitgrown($ids; $grown; f) is the entry ids $ids (a split line's cards) with the
 # cards each one's grown change was cut into (growparts(): a grown line's cards), and theirs in turn, in order. $grown
 # is the grown lines as [{card, cards}]; f gives an entry id's card ids (itself among them). Bug: the umbrella of a
@@ -74,4 +74,17 @@ growparts() { # <card> <parent issue> <part issue json> <slices json>
     ids+=("$id")
   done
   jq -cn '{filed: [], cards: $ARGS.positional}' --args "${ids[@]}"
+}
+# The open issues that are slice <place> of <card>'s split, or of its grown change, of <issue> (splitfile(),
+# lib/slices.sh): one line of their own text (BODYLINES) names that card and place, as splitfile() writes it. A create
+# that failed (gh_write()'s timeout, say) may have been saved on GitHub all the same, with no URL given: splitfile()
+# withdraws such a slice with the others. Prints their numbers, one a line; fails when the issues cannot be read. Bug:
+# that slice stayed open and was built beside the whole parent.
+splitlost() { # <card> <issue> <place>
+  local re="^\\s*Follow-up of #$2: slice $3 of [0-9]+\\. Conveyor card (?<c>[^ ]+) (split|moved this part out of its change for) #$2[ ,]" l lim=1000
+  while :; do # a full page means there may be more: ask again for ten times as many until the answer is short
+    l=$(gh issue list --state open --limit "$lim" --json number,body) && jq -e 'arrays' <<<"$l" >/dev/null || return 1
+    [ "$(jq length <<<"$l")" -ge "$lim" ] || break; lim=$((lim * 10))
+  done
+  jq -r --arg re "$re" --arg c "$1" "$BODYLINES"'.[] | select(any(.body | bodylines[] | capture($re)?; .c == $c)) | .number' <<<"$l"
 }

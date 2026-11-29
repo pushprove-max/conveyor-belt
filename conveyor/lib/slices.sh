@@ -253,20 +253,19 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   record "$1" "$2" closed ok "$(jq -c '{followups: .filed, reason: "split into \((.cards // (.filed | map("#\(.)"))) | join(", ")) under the rule Split large issues: this issue is their umbrella, held, and Conveyor closes it when each of them lands or is already done on main"}' <<<"$split")"
   return 1
 }
-# The slices of a split, filed as follow-ups of <issue>: its priority, area and type labels and its milestone, the
-# follow-up label, a body that opens "Follow-up of #<issue>", its Done-when items, the items of the parent it covers,
-# and a `Depends on: #N` line for each slice it depends on. A slice of a grown change (one with files, growcheck())
-# names the files of the change it builds again in place of the items it covers, and depends on <issue> too, as it
-# builds on the change that lands it. They start where the parent is (splitplace()): held when the control record
-# holds it, else queued. Prints {filed: their numbers, held: whether they start held}; when one cannot be filed, or
-# they cannot be placed, prints why and fails, the ones filed before it withdrawn (the reason names each whose close
-# failed: it may still be open, and the exit is 2). <made> (splitmade()) gives the slices <card> filed before it
-# stopped: they are kept, and only the others are filed. One kept that is open waits on each slice now in a place it
-# depends on that its `Depends on:` does not name (`control depends`: filed in place of a withdrawn one, by this card or
-# one that stopped before the edit); else it prints why and the exit is 2, nothing withdrawn. Bug: a kept slice that
-# named only the closed one could start before the one in that place landed, also after a second restart.
+# The slices of a split, filed as follow-ups of <issue>: its priority, area and type labels and milestone, the follow-up
+# label, a body opening "Follow-up of #<issue>", its Done-when items, the items of the parent it covers, and a `Depends
+# on: #N` line for each slice it depends on. A slice of a grown change (growcheck()) names the files it builds again in
+# place of the items it covers, and depends on <issue> too, as it builds on its change. They start held when the control
+# record holds the parent (splitplace()), else queued. Prints {filed: their numbers, held: whether held}; when one
+# cannot be filed or they cannot be placed, prints why and fails, the ones filed before it withdrawn, and one GitHub
+# saved though its create failed (splitlost()): the exit is 2, the reason naming each that may still be open. <made>
+# (splitmade()) gives the slices <card> filed before it stopped: they are kept, only the others filed. A kept open one
+# waits on each slice now in a place it depends on that its `Depends on:` does not name (`control depends`: filed for a
+# withdrawn one, by this card or one that stopped first); else it prints why, nothing withdrawn, and the exit is 2. Bug:
+# a kept slice that named only the closed one could start before the one in that place landed, also after a restart.
 splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent's place in the pick order; 0: not> [<made json>]
-  local n k i out num nums=() add open='' more=() body held w r=1 pa sa t
+  local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
   mapfile -t more < <(jq -r --arg a "$AREA" --arg t "$TYPE" --argjson p "$PRIOS" '(.labels // [] | map(.name)
       | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique[] | "--label", .), (.milestone.title // empty | "--milestone", .)' <<<"$2")
@@ -303,8 +302,9 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
       && { [ -n "$pa" ] || sa=$(filearea "" "${t:-$body}") || sa=''; } \
       && out=$(gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body "$body" 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
-      || { w=$(splitwithdraw "$n" "${nums[@]}") || w="; Conveyor could not confirm that GitHub closed the slices filed before it ($w): they may still be open" r=2
-           echo "slice $((i + 1)) was not filed: ${out:0:300}$w"; return "$r"; }
+      || { lost=$(splitlost "$1" "$n" "$((i + 1))") && w='' || lost='' w="; whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2
+           # shellcheck disable=SC2086 # one issue number a word
+           t=$(splitwithdraw "$n" "${nums[@]}" $lost) || w+="; Conveyor could not confirm that GitHub closed the slices filed before it ($t): they may still be open" r=2; echo "slice $((i + 1)) was not filed: ${out:0:300}$w"; return "$r"; }
     nums+=("$num")
   done
   held=$(locked splitplace "$n" "$4" "${nums[@]}") && [[ $held =~ ^(true|false)$ ]] \

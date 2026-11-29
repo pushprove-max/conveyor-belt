@@ -25,6 +25,43 @@ t_slicewithdrawfile() {
     && [ "$(cat "$T/$CASE/run.out")" = 'slice 2 was not filed: HTTP 502; Conveyor could not confirm that GitHub closed the slices filed before it (#100101): they may still be open' ] \
     || fail "splitfile c1-7 #7 '$sl', slice 2's create and every close failed: the reason does not say #100101 may still be open (exit $RC, closes tried $(cat "$STUB/tried" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
+# gh_write as GitHub saving the create numbered $LOSTAT (the stub files it) while gh times out and gives no URL.
+LOST='gh_write() { if [ "$1 $2" = "issue create" ]; then echo x >> "$STUB/creates"
+    [ "$(wc -l < "$STUB/creates")" -lt "$LOSTAT" ] || { gh "$@" >/dev/null; echo "conveyor: gh timed out" >&2; return 124; }; fi; gh "$@"; }; '
+# Slice 2's create times out after GitHub saved it as #100102; #500, slice 2 of another card's split of #7, is open.
+# Bug caught: only #100101, whose number came back, was withdrawn, and #100102 stayed open as a slice of a split that
+# never was while the caller built #7 whole; or a slice of another card was closed in its place.
+t_slicewithdrawlost() {
+  setup '[{"number":500,"title":"old","body":"Follow-up of #7: slice 2 of 2. Conveyor card c9-7 split #7 under the rule Split large issues.","labels":[]}]'
+  touch "$STUB/list-filed"
+  local i='{"number":7,"title":"t","body":"Done when:\n- a\n- b","labels":[],"milestone":null}'
+  local sl='[{"title":"s1","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"s2","doneWhen":["b"],"covers":[2],"dependsOn":[]}]'
+  fx_in "LOSTAT=2; $LOST splitfile c1-7 '$i' '$sl' 0"
+  [ "$RC" = 1 ] && [ "$(sort "$STUB/closed" 2>/dev/null | tr '\n' ' ')" = '100101 100102 ' ] \
+    && [ "$(cat "$T/$CASE/run.out")" = 'slice 2 was not filed: conveyor: gh timed out' ] \
+    || fail "splitfile c1-7 #7 '$sl', slice 2 saved as #100102 and its create timed out: not both slices of c1-7 withdrawn, #500 kept (exit $RC, closed $(cat "$STUB/closed" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+# The same for a grown change's slice (growcheck() files it through splitfile(), its body names the files): slice 1's
+# create times out after GitHub saved it as #100101. Bug caught: the grown slice stayed open, the change kept whole.
+t_slicewithdrawlostgrown() {
+  setup '[]'; touch "$STUB/list-filed"
+  local i='{"number":7,"title":"t","body":"Done when:\n- a","labels":[],"milestone":null}'
+  local sl='[{"title":"s1","files":["a.sh"],"doneWhen":["a"],"dependsOn":[]}]'
+  fx_in "LOSTAT=1; $LOST splitfile c1-7 '$i' '$sl' 0"
+  [ "$RC" = 1 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] \
+    || fail "splitfile c1-7 #7 '$sl', the grown slice saved as #100101 and its create timed out: it was not withdrawn (exit $RC, closed $(cat "$STUB/closed" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+# Slice 2's create times out, and the open issues cannot be read. Bug caught: the exit was 1, so the caller built #7
+# whole while a saved slice 2 may be open (2: one may stay open, and the card is blocked).
+t_slicewithdrawlostunread() {
+  setup '[]'; touch "$STUB/list-filed"; echo 'exit 1' > "$STUB/list-cmd"
+  local i='{"number":7,"title":"t","body":"Done when:\n- a\n- b","labels":[],"milestone":null}'
+  local sl='[{"title":"s1","doneWhen":["a"],"covers":[1],"dependsOn":[]},{"title":"s2","doneWhen":["b"],"covers":[2],"dependsOn":[]}]'
+  fx_in "LOSTAT=2; $LOST splitfile c1-7 '$i' '$sl' 0"
+  [ "$RC" = 2 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] \
+    && [ "$(cat "$T/$CASE/run.out")" = 'slice 2 was not filed: conveyor: gh timed out; whether GitHub saved slice 2 all the same could not be read: it may be open' ] \
+    || fail "splitfile c1-7 #7 '$sl', slice 2's create timed out and gh issue list failed: the exit is not 2 or the reason does not say slice 2 may be open (exit $RC, closed $(cat "$STUB/closed" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
 # splitfile() files three slices #100101 to #100103, then splitplace() fails; the closes of #100101 and #100103 fail
 # while #100102 closes. Bug caught (review E2): a reason that names only the last failed close, names the closed
 # #100102, or drops the failed numbers when the slices could not be placed leaves an open slice the record does not name;

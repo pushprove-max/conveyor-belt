@@ -558,7 +558,9 @@ gets `Depends on:` the new slice. In all other cases, the issue gets back the pl
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
 already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
-confirm that it closed the slices filed before it.
+confirm that it closed the slices filed before it. GitHub can save a slice although its create fails, for example
+when it times out. Conveyor then looks for that slice in the open issues and withdraws it with the others. If Conveyor
+cannot read the open issues, it blocks the card.
 
 The Health panel shows the cards that Conveyor checked while the rule was Shadow or On: how many it kept and how many
 would split, and the first-review GO rate and the fix rounds of each group. A first review whose findings the judge
