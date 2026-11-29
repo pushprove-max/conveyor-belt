@@ -54,7 +54,7 @@ origin() { git -C "$T/$CASE/origin" rev-parse main; }
 # Done when 1. Bug it catches: a hook that failed on a busy machine naming a test file that passes alone held the
 # push until someone ran the tests again by hand; or the push went on with nothing recorded, or filed one issue a file.
 t_pushflaky() {
-  local base l1
+  local base l1 c
   pfix; pnow
   [ "$(origin)" = "$l1" ] || fail "the push was held: $(cat "$T/$CASE/push.out")"
   [ "$(cat "$STUB/ran" 2>&1)" = lib/a.test.sh ] && [ "$(wc -l < "$STUB/hookruns")" = 1 ] \
@@ -70,6 +70,22 @@ t_pushflaky() {
   [ "$(st 'select(.step == "pushed") | .flaky' | jq -c .)" = '{"files":["lib/a.test.sh"],"issues":[100101]}' ] && [ -z "$(st 'select(.step == "push")')" ] \
     || fail "the pushed line does not name the flaky file and its issue, or a push failed: $(st 'select(.step | startswith("push"))')"
   loop check || fail "the record check refuses the pushed line"
+  # health pushFlaky's held (lib/views.sh) is the push's issues the control record holds now, which the Foreman
+  # (watch-conveyor.sh) alone says are held for the owner. Bug it catches: every issue of the push was said held,
+  # though with the rule off none was; or the push's own hold was kept, so an issue the owner released since (or one
+  # held before the push, which only got a comment) was told wrong.
+  [ "$(loop health | jq -c '.pushFlaky | [.issues, .held]')" = '[[100101],[]]' ] \
+    || fail "push of c1 with no rules.flakyheld: health pushFlaky does not name #100101 with an empty held list: $(loop health | jq -c .pushFlaky)"
+  loop control hold 100101 > /dev/null 2>&1 || fail "control hold 100101 failed"
+  [ "$(loop health | jq -c '.pushFlaky.held')" = '[100101]' ] \
+    || fail "push of c1, then control hold 100101: health pushFlaky.held does not name #100101: $(loop health | jq -c .pushFlaky) $(cat "$ST/control.json")"
+  loop control release 100101 > /dev/null 2>&1 || fail "control release 100101 failed"
+  [ "$(loop health | jq -c '.pushFlaky.held')" = '[]' ] \
+    || fail "push of c1, control hold then release 100101: health pushFlaky.held still names #100101: $(loop health | jq -c .pushFlaky) $(cat "$ST/control.json")"
+  # A control record that cannot be read (cut short) holds none.
+  loop control hold 100101 > /dev/null 2>&1 && c=$(head -c -3 "$ST/control.json") && printf '%s' "$c" > "$ST/control.json" || fail "the control record could not be cut short"
+  [ "$(loop health 2>/dev/null | jq -c '.pushFlaky.held')" = '[]' ] \
+    || fail "push of c1, #100101 held in a control record cut short: health pushFlaky.held is not []: $(loop health 2>&1 | tail -c 600)"
 }
 
 # #1790 D1. Bug it catches: with rules.flakyheld true, the issue a flaky push files was not held, so the loop could

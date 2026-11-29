@@ -215,10 +215,13 @@ PROBLEMS=$SUITE$PUSHED$REF'def one: tostring | gsub("\\s+"; " ") | .[0:240];
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
     # A push that went on over a pre-push hook that failed naming test files that each passed alone (health pushFlaky,
-    # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone.
-    (.pushFlaky | objects | (.issues | arrays | map("#\(.)")) as $i
+    # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
+    # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh) is
+    # "held for the owner"; a snapshot without that list (of an older engine) holds none.
+    (.pushFlaky | objects | [.held | arrays | .[] | numbers] as $h | (.issues | arrays | map("#\(.)")) as $i
+      | ($i - ($i - ($h | map("#\(.)")))) as $hi | ($i - $hi) as $fi
       | ["pushflaky:\(.time)", "push flaky", ($i | join(" ")),
-         "push went on: the pre-push hook failed naming \(.files | arrays | join(", ")), flaky: passed alone\(if $i == [] then "" else "; held for the owner: \($i | join(", "))" end)" | one]),
+         "push went on: the pre-push hook failed naming \(.files | arrays | join(", ")), flaky: passed alone\(if $fi == [] then "" else "; flaky issue: \($fi | join(", "))" end)\(if $hi == [] then "" else "; held for the owner: \($hi | join(", "))" end)" | one]),
     (.refused | arrays | .[] | objects | ["refused:\(.card):\(.since)", "full test run refused", ref, "\(ref): the test step \(.reason | one)"]),
     # The machine hold (health machineHold, conveyor/lib/mainred.sh machinehold()): once a hold, by when it began,
     # naming the failing cases too (issue 1613), each whole: one cuts only the part before them, as a case name cut

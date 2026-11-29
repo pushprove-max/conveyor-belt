@@ -393,15 +393,27 @@ bash "$SRC/watch-conveyor.sh" --once || fail "a push the Board lists under Needs
   || fail "the push the Board lists woke as: $(cat "$FD"/pending/*.wake)"
 # #1079 ask 2. Bug it catches: a push that went on over a pre-push hook that failed naming a test file that passed
 # alone (health pushFlaky) said nothing, or that the check "will not pass on a retry". It wakes once, "flaky: passed
-# alone", naming the file and the held issue. This push ends the check block of #12 woken above, so the same wake says
+# alone", naming the file and its issues. This push ends the check block of #12 woken above, so the same wake says
 # the push went through (lib.sh pushsame(), issue 1683): the transport polls between them do not lose that wake.
+# Bug it catches too: every issue of the push was said "held for the owner", though with rules.flakyheld off none is
+# held (flakypush(), lib/flaky.sh): only #102, in the held list, is said held; #101 is a flaky issue the loop may pick.
 rm -f "$FD"/pending/*.wake
-snap '[]' '[]' | jq -c '.health.pushFlaky = {time: "2026-11-11T11:58:00Z", card: "c12", issue: 12, files: ["lib/a.test.sh"], issues: [101]}' > "$T/ask/alpha"
+snap '[]' '[]' | jq -c '.health.pushFlaky = {time: "2026-11-11T11:58:00Z", card: "c12", issue: 12, files: ["lib/a.test.sh"], issues: [101, 102], held: [102]}' > "$T/ask/alpha"
 bash "$SRC/watch-conveyor.sh" --once || fail "a push over a flaky hook did not wake"
-[ "$(cat "$FD"/pending/*.wake)" = $'Conveyor: alpha: push flaky: #101; push went through\nalpha: push went on: the pre-push hook failed naming lib/a.test.sh, flaky: passed alone; held for the owner: #101\nalpha: the push went through: the push block of typecheck-web failed after #12 (since 2026-11-11T12:00:00Z) is cleared' ] \
-  || fail "the push over a flaky hook woke as: $(cat "$FD"/pending/*.wake)"
+[ "$(cat "$FD"/pending/*.wake)" = $'Conveyor: alpha: push flaky: #101 #102; push went through\nalpha: push went on: the pre-push hook failed naming lib/a.test.sh, flaky: passed alone; flaky issue: #101; held for the owner: #102\nalpha: the push went through: the push block of typecheck-web failed after #12 (since 2026-11-11T12:00:00Z) is cleared' ] \
+  || fail "pushFlaky issues [101, 102], held [102]: the push over a flaky hook woke as: $(cat "$FD"/pending/*.wake)"
 rm -f "$FD"/pending/*.wake
 bash "$SRC/watch-conveyor.sh" --once && fail "a flaky push already reported woke again: $(cat "$FD"/pending/*.wake)"
+# A pushFlaky with no held list (a snapshot of an older engine), one with none held now (held []), or one whose held
+# names only an issue not of this push (#7), says no issue is held. Each its own push time, so each wakes once.
+m=0
+for h in 'del(.held)' '.held = []' '.held = null' '.'; do
+  rm -f "$FD"/pending/*.wake; m=$((m + 1))
+  snap '[]' '[]' | jq -c --arg t "2026-11-11T12:0${m}:30Z" '.health.pushFlaky = ({time: $t, card: "c13", issue: 13, files: ["lib/b.test.sh"], issues: [103], held: [7]} | '"$h"')' > "$T/ask/alpha"
+  bash "$SRC/watch-conveyor.sh" --once || fail "pushFlaky issues [103] ($h): a push over a flaky hook did not wake"
+  [ "$(cat "$FD"/pending/*.wake)" = $'Conveyor: alpha: push flaky: #103\nalpha: push went on: the pre-push hook failed naming lib/b.test.sh, flaky: passed alone; flaky issue: #103' ] \
+    || fail "pushFlaky issues [103] ($h): the issue not held was said held, or the wake was: $(cat "$FD"/pending/*.wake)"
+done
 # Bug (#544): the snapshot holds only the newest pushes and landed cards, so an awaited issue pushed before them was in
 # neither list and never woke the Foreman. Its push is in the history (`conveyor.sh history`), which the watcher reads
 # for an awaited issue the snapshot does not have: #2 in pushedCards, #5 landed and pushed in metrics.cards; #6 landed
