@@ -1351,7 +1351,10 @@ as the text you released, and does not hold the issue again. A card that is on t
 stopped, but its builder gets the text that you released, not the changed text. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
-of the issue, or when the version that you released was deleted from that history. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
+of the issue, or when the version that you released was deleted from that history and no other version has its
+text. When a version after the last one with that text was deleted, and it was saved before Conveyor kept the text
+(at your release, or when the same-file check added its `Depends on: #N` line), Conveyor cannot tell if that deleted
+version had the text it keeps. A version saved after that is never the one it keeps. A line then counts only if it counts from each version that can be the one it keeps. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
 removes a copy of your line, your copies still count while the text has that many copies. Split large issues also reads the text that you released, so it does not file parts from the
 changed text. If you hold the issue after its card was picked, Split large issues does not split that card.

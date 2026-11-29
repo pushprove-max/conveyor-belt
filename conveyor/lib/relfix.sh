@@ -98,34 +98,43 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
 # save adds each copy it adds and takes off each copy it removes (theirs first, as it cannot be told which copy went);
 # an outsider's adds none, and its removal leaves the owner's copies while the text has that many. A version deleted
 # from the history has no text: a step over one is taken as one save, and when an outsider saved in it, it leaves no
-# owner's copy (it may have removed them and written its own); a deleted version before it leaves the yes. History
-# that cannot be read (more than 100 versions, a version with no text that is not deleted, a newest version that is
+# owner's copy (it may have removed them and written its own); a deleted version before it leaves the yes. A version
+# deleted after the last one with the released text, and saved (editedAt, not when it was deleted) no later than the
+# kept text was written (the mtime of RELBODIES/<issue>.md: at the release, or when the same-file check's own Depends
+# on line replaced it, relkeep() in lib/pick.sh, each after GitHub saved that text; the release time in the control
+# record stays at the release), may have been the kept text, and the owner's saves before it then came before it: the
+# count is the least of those from each such start. One saved after that is not a start. History that cannot be read
+# (more than 100 versions, a version with no save time, a kept text with no mtime, a version with no text that is not deleted, a newest version that is
 # not the text, a first not saved by the author, no version with the released text, as when it was deleted: the
 # owner's copies before the release would count again) adds no line, nor does gh failing (said on stderr): the card then
 # waits for the yes, and the next turn reads again.
 relyes() { # <issue> <the issue json>
-  local q
+  local q t
   [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
+  t=$(p_stat "$RELBODIES/$1.md") && t=${t##* } && [[ $t =~ ^[0-9]+$ ]] \
+    || { echo "conveyor: relyes: #$1: when its kept text ($RELBODIES/$1.md) was written cannot be read" >&2; return 1; }
   q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
     repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
     && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
-  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
+  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --argjson kt "$t" '$r[0] as $r | ($kt | todate) as $at
     | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
     def times($a): [yes[] | select(. == $a)] | length;
     ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
     | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
-    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
-      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end) as $v
-    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; if .gone == true then .text == null else .text | type == "string" end)
+    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, at: "", text: $now}]
+      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, at: .editedAt, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end) as $v
+    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; .at | type == "string")
+        and all($v[]; if .gone == true then .text == null else .text | type == "string" end)
         and $v[-1].text == $now and $v[0].by == $i.author.login?
       then ([range($v | length) | select($v[.].gone != true and $v[.].text == $b)] | last) as $s | if $s == null then [] else
         [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
-        | (def c($j): if $v[$j].gone == true then null else $v[$j].text | times($a) end;
-            [$s, (range($s + 1; $v | length) | select(c(.) != null))] as $k
-            | reduce range(1; $k | length) as $i (0; $v[$k[$i - 1] + 1:$k[$i] + 1] as $r | (c($k[$i]) - c($k[$i - 1])) as $d
+        | (def c($j; $g): if $j == $g then $b | times($a) elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
+            [($s, (range($s + 1; $v | length) | select($v[.].gone == true and $v[.].at <= $at))) as $g
+            | [$g, (range($g + 1; $v | length) | select(c(.; $g) != null))] as $k
+            | reduce range(1; $k | length) as $i (0; $v[$k[$i - 1] + 1:$k[$i] + 1] as $r | (c($k[$i]; $g) - c($k[$i - 1]; $g)) as $d
               | all($r[]; .by | IN($who[])) as $own
               | (if $own then (if $d > 0 then . + $d else [. + $d, 0] | max end) elif any($r[]; .gone == true) then 0 else . end)
-              | [., c($k[$i])] | min)) as $t
+              | [., c($k[$i]; $g)] | min)] | min) as $t
         | range([$more, $t] | min) as $_ | $a] end
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"

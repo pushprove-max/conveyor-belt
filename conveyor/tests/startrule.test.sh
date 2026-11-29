@@ -285,10 +285,16 @@ t_startoutpicked() {
 }
 # #5 (opened outside by n5, released): its text becomes the last of <edits> (a JSON list of [login, text], oldest
 # first, the first as n5 opened it; a third item true: that version deleted from the history, as GitHub then gives it
-# with no text), with that edit history (the gh stub's edits), of [<total>] versions.
+# with no text, or a time: deleted then), with that edit history (the gh stub's edits), of [<total>] versions. Version
+# <n> (from 1) is saved at 2026-01-0<n>T00:00:00Z.
 edits5() { # <edits> [<total>]
   jq -c --argjson e "$1" --argjson n "${2:-null}" 'map(if .number == 5 then .body = $e[-1][1] | .editTotal = $n
-    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1], deleted: (.value[2] == true)}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1],
+        deleted: (.value[2] == true or (.value[2] | type) == "string"), deletedAt: (.value[2] | if type == "string" then . else null end)}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+}
+# The kept text of #5 (RELBODIES) written at <time> (UTC, as touch -t takes it), as the release or relkeep() then wrote it.
+kept5() { # <[[CC]YY]MMDDhhmm[.ss]>
+  TZ=UTC touch -t "$1" "$ST/released-bodies/5.md" || fail "cannot date the kept text of #5"
 }
 # The card's issue (cardissueof(), as cardopen() gives it to visplan() and lintyes()) of #5, released and then edited
 # as <edits> (edits5()), is the released text 'body of 5' and then <the lines> it should count.
@@ -347,6 +353,35 @@ t_startoutyes() {
   # counted again.
   noyes5 "[[\"n5\",\"body of 5\"],[\"o\",null,true],[\"o\",\"new body$l\"],[\"n5\",\"new body$l$l\"],[\"o\",\"new body$l$l$l\"],[\"o\",\"new body$l$l\"]]" \
     "released with o's line, the released version deleted, then n5's copy, o's copy, and o took out one"
+  # n5 opens it with the line; o takes it out, writes it again under other text, then puts back n5's text and releases
+  # it; o changes the text, deletes the released version, and n5 adds a copy. Bug: the count started at n5's first
+  # version (the last with the released text), so o's copy from before the release counted and n5's copy was a yes.
+  # The release is at 2026-01-04T12:00, after the released version was saved (2026-01-04) and before o's next save;
+  # it is deleted after the release (2026-01-07), so a cutoff on the time of deletion in place of the save brings the bug back.
+  edits5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null; kept5 202601041200
+  noyes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2026-01-07T00:00:00Z\"],[\"o\",\"newer body$l\"],[\"n5\",\"newer body$l$l\"]]" \
+    "n5's text with the line, o's edits before the release, the released version deleted, o's new text, then n5's copy"
+  # Released (2026-01-01T12:00) as n5 opened it; n5 takes the line out, o writes it again under other text, then
+  # two more saves of o's text, and o deletes the first of those; n5 adds a copy. o's copy is a yes. Bug: the deleted
+  # version, saved after the release, was taken as a possible release with the line in it, so o's copy did not count.
+  edits5 "[[\"n5\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null; kept5 202601011200
+  edits5 "[[\"n5\",\"body of 5$l\"],[\"n5\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2026-01-07T00:00:00Z\"],[\"o\",\"newest body$l\"],[\"n5\",\"newest body$l$l\"]]"
+  fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
+  [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
+    || fail "cardissueof c1-5 5 (exit $RC), released as n5's text with the line, then n5 took it out, o wrote it again and o's next version was deleted after the release, did not give o's line: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
+  # Released (2026-01-03T12:00) after o took n5's line out and wrote it again under other text; the same-file check
+  # then writes n5's first text again (m, 2026-01-04), and relkeep() keeps it (2026-01-04T12:00), its release time
+  # left as it was; that version is deleted, o changes the text, and n5 adds a copy. Bug: the start was cut off at
+  # the release time, so the kept version was no start, the count began at n5's first version, o's copy from before
+  # the release counted and n5's copy was a yes.
+  edits5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null; kept5 202601031200
+  jq -n --arg w "new body${l//\\n/$'\n'}" --arg n "body of 5${l//\\n/$'\n'}" '{was: $w, now: $n}' > "$STUB/keep.json"
+  fx_in 'locked relkeep 5 "$STUB/keep.json"'
+  [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/5.md")" = "body of 5${l//\\n/$'\n'}" ] \
+    || fail "relkeep 5 (exit $RC) did not keep the check's text 'body of 5$l': $(cat "$ST/released-bodies/5.md"); $(cat "$T/$CASE/run.out")"
+  kept5 202601041200
+  noyes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"m\",null,\"2026-01-07T00:00:00Z\"],[\"o\",\"other body$l\"],[\"n5\",\"other body$l$l\"]]" \
+    "o's edits, the release, the check's text kept by relkeep() and then deleted, o's new text, then n5's copy"
 }
 # cardissueof() of #5, released as 'body of 5' and one approval line, after <edits> (edits5()), gives the released
 # text and no line more.

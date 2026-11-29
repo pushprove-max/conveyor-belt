@@ -52,12 +52,12 @@ case $2 in
       # account gh is signed in as) in the repository of the user o. An issue's text is its gqlBody, else its body (a
       # gqlBody differs when the text changed after the list); its author is its author login ({login} or a login), else o; its edit history
       # is its edits ([{by, at, text, deleted}], oldest first, the first the text as opened, as GitHub keeps it; a
-      # deleted version has no text), of editTotal versions, else as many as it has.
+      # deleted version has no text, and is deleted at its deletedAt, else at its at), of editTotal versions, else as many as it has.
       *userContentEdits*) n=$(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$' | jq -cs .)
         issues | jq -c --argjson ns "$n" '{data: {viewer: {login: "m"}, repository: ({owner: {login: "o"}}
           + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: ((.author | objects | .login) // .author // "o")},
             userContentEdits: {totalCount: (.editTotal // (.edits // [] | length)), nodes: [.edits // [] | .[]
-              | {editedAt: .at, deletedAt: (if .deleted then .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]}}}) | from_entries))}}' ;;
+              | {editedAt: .at, deletedAt: (if .deleted then .deletedAt // .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]}}}) | from_entries))}}' ;;
       # One issue with who opened it (relIssue, lib/relfix.sh relissue()), from $STUB/issues.json: its author ({login}
       # or a login, else o), authorAssociation (else OWNER), body, createdAt and state (else OPEN); an issue not there
       # has none of these. Each ask is a line `relIssue issues/<n>` of $STUB/issue-asked. An issue named in $STUB/deleted
