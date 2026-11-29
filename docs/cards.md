@@ -303,8 +303,8 @@ of these are true:
 The pass stays the card's lint result, and the card gets no new `lint` line.
 
 - A finding goes to one fix session before any test runs. Its step is `Fix <n>: lint findings`. Then the card goes to
-  a review, and that review is its last review: a `NO-GO` lands with follow-ups, or gets one fix round if it holds a
-  `harm` P1 and no P0, and lands after that round ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
+  a review, and that review is its last review: a `NO-GO` lands with follow-ups. A P1 in it gets no fix round, and
+  becomes a follow-up ([When the fix loop ends](#when-the-fix-loop-ends)). The gate before that review does not
   run again on the fixed change.
 - At the next landing gate, a finding that is still there blocks the card with the reason
   `lint: <n> findings left after its fix session; nothing landed`. If a different session (a test fix, for example)
@@ -466,7 +466,7 @@ highest effort its program takes when the list names no range. A model with no e
 has no step. The loop ends at the first of these:
 
 - `go`: a review says `GO`.
-- `max-reviews`: the card has had three reviews. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P1 on a last review (below). A card that starts from the kept patch of a blocked card also counts
+- `max-reviews`: the card has had three reviews. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
   the reviews of that card and of the cards whose kept patch it took. It does not count the reviews of other cards of
   the same issue. After an automatic port of one of those cards, it counts only the reviews after the review of the
   port.
@@ -502,6 +502,13 @@ If the last review is a `NO-GO` that holds a `harm` P1 finding and no P0, the ca
 and one more review of that fix alone. If that review still holds a P1, the card lands and the P1 becomes a follow-up.
 A P0 on the last review gets no extra fix session: the card lands, and the P0 becomes a follow-up. A finding with no
 kind counts as `harm`, and a finding with no level counts as P1.
+
+A P1 also gets no extra fix session when the last fix before that review was a fix of lint findings, at the review
+gate or at the landing gate. The card lands, and the P1 becomes a follow-up. A fix of review findings or of failed
+tests after the lint fix gives the P1 its fix session again. A fix of lint findings does not reset the count of
+reviews. If the loop ended at `repeat` or `max-reviews` and the landing gate then finds a lint finding, the card gets
+one fix session and one review, and that review is the last one. After a stop at `max-reviews`, the card has the
+maximum number of reviews plus 1.
 
 With `privacy.mode` public, a privacy hit in the card's own change never lands. With it private, a hit that the
 review does not quote can land. If a finding of the last review is such a hit, the card gets

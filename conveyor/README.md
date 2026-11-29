@@ -1461,7 +1461,11 @@ command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass 
 `lint` line. A lint run that finds the change red while the card waits (`lintwait`) or in a batch (`lintleave`) removes
 that pass, so the next landing gate runs the commands again. The card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
-`Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. The
+`Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
+`lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
+test fix clears it. While it is set, `afterreview()` takes no `p1`: a P1 of a last review gets no fix round and is
+filed as a follow-up. The lint fix resets no limit: `max-reviews` and `repeat` (`loopstop()`) count the same pass and
+rounds, so after a loop that ended at `repeat` or `max-reviews` the review after a landing lint fix is the last one. The
 review gate of that pass does not run on the change the fix left (`lfix`, its `cardpatch`): the landing gate decides
 on it. At the next landing gate, a finding on that same change blocks the card with `lint: <n> findings left after its
 fix session; nothing landed`. A change that a later session changed (a test fix, a check fix) gets one new fix session.

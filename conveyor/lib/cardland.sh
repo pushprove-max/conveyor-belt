@@ -208,7 +208,8 @@ cardtest() {
   mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # The landing gate (lintgate(), lib/lint.sh), before any check or test: a fix of lint findings goes round to a review, a last review (lfix), and back here, where a finding left on the change
   # that fix left blocks. Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
-  lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" land && contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && pushgate "$c" "$n" "$wt"; case $? in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
+  lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" land; sx=$?; [ $sx != 2 ] || lintfixed=1 # lintfixed: the review after this fix gets no P1 fix round (afterreview(), lib/card.sh)
+  [ $sx != 0 ] || { contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && pushgate "$c" "$n" "$wt"; sx=$?; }; case $sx in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
   # The product checks, on every pass that would land: a failure blocks the card, never a finding to fix. Not on
   # the pass that runs again on main as it is now what failed in a red run (tmain): there a failing check is that
   # red run failing again, as a check that fails on a batch's change is a red run (batch()), and goes to the one
@@ -509,7 +510,7 @@ cardfailed() {
   if [ "$route" = block ] || [ "$route" = fix ]; then
     tmain=''
     [ "$route" != block ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again after their $tfix fix rounds (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
-    tfix=$((${tfix:-0} + 1)); locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
+    tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     # On the testFix seat (seat(): the builder's unless the control record sets testFix); the card's second fix session of any kind runs one effort level up. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's.
     redbrief "$c" "$n" "$br"; t=$(testfixprompt "$sprompt" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")"); testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$t" fix testFix "$([ "$fixed" = 0 ] || echo up)") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }

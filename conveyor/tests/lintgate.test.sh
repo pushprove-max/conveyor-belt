@@ -553,22 +553,28 @@ t_lintgatemergeleft() {
     || fail "the card did not block with nothing landed: $(st 'select(.step | IN("blocked", "landed")) | .reason')"
 }
 
-
-# Bug it catches (#1436): the guide said the review after the landing gate's lint fix is a last review whose NO-GO lands
-# with follow-ups or blocks on a P0, and left out that a P1 in it gets one fix round and a review of that fix: here its
-# P1 is fixed (review 3 is a GO), so the card lands with no follow-up, not with the P1 filed.
-t_lintgatemergep1() {
-  landgate "sed -i '/BAD/d' a.txt" $'[P1] a.txt:1 a wrong word\nUSER-VISIBLE: no\nVERDICT: NO-GO'
-  echo "$GO" > "$STUB/review.3"
-  gatesessions 'echo seven >> a.txt; echo BAD >> a.txt' "sed -i '/BAD/d' a.txt" 'echo fixed >> a.txt'
-  # loop: the merge onto main between the card's tests and its landing comes only from a whole card run
+# Bug (#1897): a P1 in the review after the landing gate's lint fix got one more fix round and a review, though the
+# review before that fix had ended the loop. Card #7 gets <review>s in turn (a GO for an empty one): the one before
+# last ends the loop, a merge onto main brings a lint finding, and its fix gets one review, the last. Each review's
+# stop and pass are <stops> (null: a fix round follows), and its P1 (a.txt:9) is filed as a follow-up, with no fix
+# after it. The sessions are <did>.
+lintp1() { # <did> <stops> <review>...
+  local d=$1 s=$2 k=0; shift 2
+  landgate "sed -i '/BAD/d' a.txt" "$GO"; gatesessions 'echo seven >> a.txt; echo BAD >> a.txt' "sed -i '/BAD/d' a.txt" 'echo fixed >> a.txt'
+  for r; do k=$((k + 1)); if [ -n "$r" ]; then printf '%s\n' "$r" "USER-VISIBLE: no" "VERDICT: NO-GO"; else echo "$GO"; fi > "$STUB/review.$k"; done; echo "$GO" > "$STUB/review.$((k + 1))"
+  # loop: the merge onto main between the card's last review and its landing comes only from a whole card run
   loop run > /dev/null || fail "run exited non-zero"
-  [ "$(gatesteps)" = 'lint test review lint test lint fix review fix lint review lint test landed' ] && [ "$(did)" = 'build lintfix fix' ] && [ "$(wc -l < "$STUB/reviews")" = 3 ] \
-    || fail "the P1 of the review after the lint fix did not get one fix and a review: $(gatesteps); $(did); $(wc -l < "$STUB/reviews") reviews"
-  [ "$(st 'select(.step == "landed") | .followups | length')" = 0 ] || fail "the P1 was filed as a follow-up, not fixed: $(st 'select(.step == "landed") | .followups')"
-  # The P1 has no kind, so it is `harm` (docs/cards.md, "A finding with no kind is `harm`").
-  pagesays_lintgate docs/cards.md 'or gets one fix round if it holds a `harm` P1' "the review after the lint fix held a P1 with no kind (so harm) and got a fix round and a review"
+  [ "$(did)" = "$d" ] && [ "$(wc -l < "$STUB/reviews")" = "$k" ] && [ "$(st 'select(.step == "review") | "\(.stop):\(.pass)"' | paste -sd' ')" = "$s" ] \
+    || fail "the reviews did not stop as $s, with no fix after the review after the lint fix: $(did); $(wc -l < "$STUB/reviews") reviews; $(st 'select(.step == "review") | "\(.stop):\(.pass)"' | paste -sd' ')"
+  [ -n "$(st 'select(.step == "landed") | .sha')" ] && grep -q 'a.txt:9' "$STUB/filed" 2>/dev/null \
+    || fail "the P1 a.txt:9 of the review after the lint fix was not filed as a follow-up: $(st 'select(.step | IN("landed", "blocked")) | .reason'); filed: $(cat "$STUB/filed" 2>&1)"
 }
+# Review 1 is a GO: the review after the lint fix stops at lint-fix.
+t_lintgatemergep1() { lintp1 'build lintfix' 'go:1 lint-fix:2' '' '[P1] a.txt:9 another word'; }
+# D4: review 2 repeats the P1 that fix 1 was told to fix (stop repeat); review 3, after the lint fix, is MAX_REVIEWS.
+t_lintgaterepeatp1() { lintp1 'build fix lintfix' 'null:null repeat:2 max-reviews:3' '[P1] a.txt:1 a wrong word' '[P1] a.txt:1 a wrong word' '[P1] a.txt:9 another word'; }
+# D5: review 3 is the last (MAX_REVIEWS, 3): the review after the lint fix is review 4, still a last one, its pass not reset.
+t_lintgatemaxp1() { lintp1 'build fix fix lintfix' 'null:null null:null max-reviews:3 max-reviews:4' '[P1] a.txt:1 a wrong word' '[P1] a.txt:2 a wrong word' '[P2] a.txt:3 a nit' '[P1] a.txt:9 another word'; }
 
 # Review follow-up of #1444. Bug it catches: on a trial card, the review gate wrote its lint line after its fix session
 # (the retry) with the pick that named the pipeline files of the change before the fix: a fix that took out the only
