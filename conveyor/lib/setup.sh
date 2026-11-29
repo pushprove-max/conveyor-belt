@@ -1351,15 +1351,15 @@ doctordeps() {
 }
 # doctor's line on merge commits, with the rule Land as pr only (landas(), lib/push.sh): Merge merges the pull request
 # with a merge commit (landpr(), prmerge()), which GitHub refuses on a repository that allows only squash or rebase
-# merges. The repository's allow_merge_commit, asked once. Returns 1 when it is false; when GitHub gives no answer
-# (no gh, signed out, offline, or no admin right to read the setting), it says not checked and returns 0.
+# merges. The repository's mergeCommitAllowed, asked once (gh api graphql). Returns 1 when it is false; when GitHub
+# gives no answer (no gh, signed out, offline, or no right to read the setting), it says not checked and returns 0.
 doctormerge() {
   local a
   [ "$(landas 2>/dev/null)" = pr ] || return 0
-  a=$(cd "$MAIN" && timeout 20 gh api 'repos/{owner}/{repo}' --jq .allow_merge_commit 2>/dev/null) || a=''
+  a=$(cd "$MAIN" && timeout 20 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeCommitAllowed } }' --jq .data.repository.mergeCommitAllowed < /dev/null 2>/dev/null) || a=''
   case $a in
     true) echo "ok: the repository allows merge commits, which Land as pr needs to merge its pull request" ;;
-    false) echo "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: run gh repo edit --enable-merge-commit in $MAIN, or turn on Allow merge commits in the repository's Settings on GitHub"
+    false) echo "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: turn on Allow merge commits in the repository's Settings on GitHub"
       return 1 ;;
     *) echo "not checked: whether the repository allows merge commits, which Land as pr needs: GitHub did not give the setting" ;;
   esac

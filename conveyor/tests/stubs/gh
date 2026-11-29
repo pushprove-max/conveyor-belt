@@ -58,6 +58,16 @@ case $2 in
           + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: ((.author | objects | .login) // .author // "o")},
             userContentEdits: {totalCount: (.editTotal // (.edits // [] | length)), nodes: [.edits // [] | .[]
               | {editedAt: .at, deletedAt: (if .deleted then .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]}}}) | from_entries))}}' ;;
+      # One issue with who opened it (relIssue, lib/relfix.sh relissue()), from $STUB/issues.json: its author ({login}
+      # or a login, else o), authorAssociation (else OWNER), body, createdAt and state (else OPEN); an issue not there
+      # has none of these. Each ask is a line `relIssue issues/<n>` of $STUB/issue-asked. An issue named in $STUB/deleted
+      # (a number a line) gets GitHub's NOT_FOUND answer and gh's exit 1.
+      *relIssue*) n=$(printf '%s\n' "$@" | sed -n 's/^n=//p'); echo "relIssue issues/$n" >> "$STUB/issue-asked"
+        ! grep -qx "$n" "$STUB/deleted" 2>/dev/null || { echo "{\"data\": {\"repository\": {\"nameWithOwner\": \"o/r\", \"issue\": null}}, \"errors\": [{\"type\": \"NOT_FOUND\", \"path\": [\"repository\", \"issue\"], \"message\": \"Could not resolve to an Issue with the number of $n.\"}]}"; exit 1; }
+        jq -c --argjson n "$n" '{data: {repository: {nameWithOwner: "o/r", issue: ({number: $n} + (first(.[] | select(.number == $n)) // null
+          | if . == null then {} else {author: {login: (.author.login? // (.author | strings) // "o")}, authorAssociation: (.authorAssociation // "OWNER"),
+            body, createdAt, state: (.state // "OPEN" | ascii_upcase)} end))}}}' "$STUB/issues.json" 2>/dev/null \
+          || echo "{\"data\": {\"repository\": {\"nameWithOwner\": \"o/r\", \"issue\": {\"number\": $n}}}}" ;;
       *authorAssociation*) s=$(jq -cRn '[inputs | split(" ") | map(tonumber)]' "$STUB/subs" 2>/dev/null) || s='[]'
       au=false; [[ $* != *'author { login }'* ]] || au=true
       issues | jq -c --argjson s "${s:-[]}" --argjson au "$au" 'map(.number) as $open | {data: {repository: {nameWithOwner: "o/r", issues: {nodes: map(.number as $n | {number, authorAssociation: (.authorAssociation // "OWNER")}
