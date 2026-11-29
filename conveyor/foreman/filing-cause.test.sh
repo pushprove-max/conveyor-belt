@@ -610,6 +610,12 @@ refused "sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/g
 # Bug caught: a backquoted subcommand and a `$noun` in the place of `issue` started no part either.
 refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; gh issue \`echo create\` --title y --label bug --body-file \"$T/bad.md\""
 refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title y --label bug --body-file \"$T/bad.md\""
+# Bug caught (E1): a `$(...)` or backquote word with a blank in it was cut at the blank, so it started no part and the
+# good first filing hid the second.
+refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; gh \"\$(printf %s issue)\" create --title y --label bug --body-file \"$T/bad.md\""
+refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; gh \"\`printf %s issue\`\" create --title y --label bug --body-file \"$T/bad.md\""
+# With two good bodies the split pair still files: the wider word makes no part refuse a good body.
+filed "gh issue create --title x --label bug --body-file \"$T/good.md\"; gh \"\$(printf %s issue)\" create --title y --label bug --body-file \"$T/good.md\""
 # Bug caught: `--repo` was read as a flag with no value, so `$repo` was taken for a subcommand and the list was refused.
 passes "gh issue create --title x --label bug --body-file \"$T/good.md\"; repo=example/alpha; gh issue --repo \"\$repo\" list --label bug"
 filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""

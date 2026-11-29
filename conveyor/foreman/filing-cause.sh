@@ -305,7 +305,8 @@ filing_read() {
 }
 # filing_parts <command>: the command cut into one part for each issue it files, each part ended by a NUL byte. A part
 # starts at a `gh issue create` (or `new`, with gh's flags before and after `issue`; `issue` or the subcommand may be a word with a `$` or a backquote,
-# as `gh "$noun" "$sub"`, but not the value of `-R` or `--repo`: `gh issue --repo "$repo" list` files none), an `ask <project> testissue` or a curl or
+# as `gh "$noun" "$sub"`; a `$(...)` or backquote part in such a word, as `gh "$(printf %s issue)" create`, is one word
+# with its blanks, with one level of parentheses in it (w); but not the value of `-R` or `--repo`: `gh issue --repo "$repo" list` files none), an `ask <project> testissue` or a curl or
 # wget command that names an issues list (each post is an issue) that starts a word outside a quote, a comment and a here-document body; text before the second is the first's.
 # Each issue's sections and labels are read in its own part, so a `## Cause` or a `## Design` in one issue lets no
 # other issue pass. The places are found in the command with its comments made spaces, its bodies made spaces
@@ -330,7 +331,8 @@ filing_parts() {
         if (c == "\\") { i++; c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`]/) c = "x" }
         else if (c == "x") { c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`]/) c = "x" }
         t = t c; p[++n] = st; st = 0 }
-      v = "([ \t]+-[^ \t\n]+([ \t]+[^- \t\n;&|][^ \t\n;&|]*)?)*"; w = "[^ \t\n;&|]*[$`][^ \t\n;&|)]*"
+      v = "([ \t]+-[^ \t\n]+([ \t]+[^- \t\n;&|][^ \t\n;&|]*)?)*"
+      e = "([$][(]([^()]|[(][^()]*[)])*[)]|`[^`]*`|[$])"; w = "([^ \t\n;&|()`$]|" e ")*" e "([^ \t\n;&|()`$]|" e ")*"
       f = "(gh(-write)?" v "[ \t]+(issue|" w ")" v "[ \t]+((create|new)|" w ")|(ask[ \t]+[^ \t\n;&|]+|[^ \t\n;&|]*conveyor[.]sh)[ \t]+testissue)([ \t\n;&|)]|$)"
       f = f "|([^ \t\n;&|]*/)?(curl|wget)[ \t][^;&|\n)]*repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"
       for (o = 0; match(substr(t, o + 1), f); o = i) {
