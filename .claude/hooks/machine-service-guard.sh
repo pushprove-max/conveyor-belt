@@ -28,13 +28,14 @@ Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command aga
 # units) the unit, with or without .service. Each command is cut at ; & | and line ends, and read as bash reads its
 # words, quotes removed: `systemctl --user 'restart' conveyor-machine` runs a restart. A word that is a command line of
 # its own is read the same way: one given to ssh, to a shell's -c or to eval (run there), the words after ssh or eval
-# joined with spaces (run there as one text), and one with $( ) or
+# joined with spaces (run there as one text; after ssh, only the words after its options and host, which it does not send), and
+# one with $( ) or
 # backticks (run here) when the command has a live one (live_sub). Any other word is data, so a search for the text
 # (git grep 'systemctl restart ...', or git grep -F '`systemctl restart ...`') passes.
 # The lines of a here-document body are read as commands too (bash <<'EOF' runs them), and heredoc_runs reads the
 # text again for the substitutions that bash runs in an unquoted body.
 runs() {
-  local seg w i sys verb shell live
+  local seg w i k sys verb shell live
   local -a words
   heredoc_runs "$1" && return 0
   while IFS= read -r -d '' seg; do
@@ -48,7 +49,16 @@ runs() {
       fi
       # ssh and eval join the words after them with spaces and give that text to a shell, which decodes it again
       # (`ssh devhost systemctl restart "\$'conveyor\x2dmachine.service'"`): that text is read as a command too.
-      case ${w##*/} in ssh|eval) runs "${words[*]:i+1}" && return 0 ;; esac
+      # Ssh keeps its own options and the host (`-i "/tmp/o'k"`) and sends only the words after them: a quote in a
+      # word it keeps would hide the rest if read in the sent text. With an option ssh_kept does not know, the text
+      # from each word after ssh to the end is read, so one of them is the text sent: it refuses more, never less.
+      case ${w##*/} in
+        eval) runs "${words[*]:i+1}" && return 0 ;;
+        ssh)
+          if k=$(ssh_kept "${words[@]:i+1}"); then runs "${words[*]:i+1+k}" && return 0
+          else for ((k = i + 1; k < ${#words[@]}; k++)); do runs "${words[*]:k}" && return 0; done
+          fi ;;
+      esac
       case ${w##*/} in ssh|bash|sh|dash|zsh|ksh|eval|su) shell=1 ;; esac
       # seg_words keeps an input redirect in the word (`conveyor-machine.service</dev/null`), and bash still passes
       # the unit before it, so a `<` or `>` ends the unit here.
@@ -59,6 +69,35 @@ runs() {
     done
   done < <(split_search_segments "$1" '\0')
   return 1
+}
+# ssh_kept <word>...: given the words after ssh, prints how many of them ssh keeps (its options, their values and the
+# host) and does not send. Fails, with nothing printed, on an option that is not one of OpenSSH's. As OpenSSH does, it
+# reads options again after the host (`ssh devhost -i "/tmp/o'k" systemctl ...`), unless the word just before the
+# host is a -- (one that ends the options, or an option's value); a -- after the host ends them.
+ssh_kept() {
+  local n=0 o host=0 last=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) if [ "$host" = 1 ]; then echo $((n + 1)); else echo $((n + 2)); fi; return 0 ;;
+      -?*)
+        o=${1#-}
+        while [ -n "$o" ]; do
+          case ${o:0:1} in
+            [46AaCfGgKkMNnqsTtVvXxYy]) o=${o:1} ;;
+            # An option with a value takes the rest of its word, or the next word when its word ends with it.
+            [BbcDEeFIiJLlmOoPpQRSWw]) [ -n "${o:1}" ] || { shift; n=$((n + 1)); }; o="" ;;
+            *) return 1 ;;
+          esac
+        done ;;
+      # OpenSSH ends its options at the host when the last word it read before the host is --, also when that --
+      # was an option's value (`ssh -i -- devhost -V` sends -V).
+      *) [ "$host" = 0 ] || { echo "$n"; return 0; }
+         [ "$last" != -- ] || { echo $((n + 1)); return 0; }
+         host=1 ;;
+    esac
+    last=${1-}; shift; n=$((n + 1))
+  done
+  echo "$n"
 }
 # heredoc_runs <text>: 0 when the text may hold an unquoted here-document, has a $( ) or backtick, and runs a restart
 # or stop (runs) when read with each $'...' decoded and every ' and " taken off. In an unquoted body bash runs $( ) and

@@ -155,6 +155,32 @@ check "a restart by eval with the \$'...' unit as a word of its own is refused" 
   "$(run "eval systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
 check "an is-active over ssh with the \$'...' unit as a word of its own passes" rc=0 \
   "$(run "ssh devhost systemctl --user is-active \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: ssh keeps its options (an -i path with an apostrophe) and sends only the words after the host, but the guard
+# read them joined into the sent text, so the apostrophe hid systemctl and the \$'...' unit got through.
+check "a restart over ssh after an -i path with an apostrophe is refused" rc=2 \
+  "$(run "ssh -i \"/tmp/o'k\" devhost systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Each shape of ssh's options: flags and a value in one word (-tp 22), a value joined to its option, and --.
+check "a stop over ssh after -tp 22, -i joined to a path with an apostrophe and -- is refused" rc=2 \
+  "$(run "ssh -tp 22 -i\"/tmp/o'k\" -- devhost systemctl --user stop \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: OpenSSH reads options again after the host, but the guard read an -i after the host as sent text, so the
+# apostrophe in its path hid the restart.
+check "a restart over ssh with an -i path with an apostrophe after the host is refused" rc=2 \
+  "$(run "ssh devhost -i \"/tmp/o'k\" systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# A -- before the host ends ssh's options, so a -i after the host is sent: here it is sent before systemctl.
+check "a restart over ssh with -- before the host and a -i word sent before systemctl is refused" rc=2 \
+  "$(run "ssh -- devhost -i systemctl restart --user \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# Bug: a -- given as an option's value just before the host ends ssh's options too, but the guard read the -l after
+# the host as ssh's, so it skipped the sent `x;systemctl --user` and the restart after it got through.
+check "a restart over ssh with -- as the -i value before the host and a sent -l word is refused" rc=2 \
+  "$(run "ssh -i -- devhost -l \"x;systemctl --user\" restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# A -- after the host is ssh's own and is not sent, so the word after it is the first word sent.
+check "a restart over ssh with -- after the host is refused" rc=2 \
+  "$(run "ssh devhost -- systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# An option the guard does not know may or may not take the next word, so each text from a word after ssh is read.
+check "a restart over ssh after an unknown option and a word with an apostrophe is refused" rc=2 \
+  "$(run "ssh -Z \"/tmp/o'k\" devhost systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+check "an is-active over ssh after an -i path with an apostrophe passes" rc=0 \
+  "$(run "ssh -i \"/tmp/o'k\" devhost systemctl --user is-active \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
 # Bug: a word that held a line end (a decoded $'\n', or a quoted multi-line text) was read as several words, so the
 # command given to bash -c lost its verb, and a line that ends in \ was not joined to the next as bash joins it.
 check "a restart in bash -c with a decoded \\ and line end before the verb is refused" rc=2 \
