@@ -16,12 +16,19 @@ const rule = (text, sel) => {
 };
 // One page with motion on, read by the motion case and the screen-reader case: a boot is most of the file's time.
 const on = boot();
-// The rules of a stylesheet text, by each selector of a list, later declarations over earlier ones.
+// The rules of a stylesheet text, by each selector of a list, later declarations over earlier ones. Every
+// declaration is read, the last one with or without its semicolon; one that is not `prop: value` fails, naming its
+// rule, so no declaration is skipped before the box check sees it.
 const rulesOf = (text, into = {}) => {
   for (const [, sels, body] of text.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const decls = body.split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
+      const m = /^([a-z-]+)\s*:\s*(\S[^]*)$/.exec(s);
+      assert.ok(m, `${sels.trim()} has a declaration this reader does not understand: ${s}`);
+      return [m[1], m[2].trim()];
+    });
     for (const sel of sels.split(',').map((s) => s.trim())) {
       into[sel] = { ...into[sel] };
-      for (const [, prop, val] of body.matchAll(/([a-z-]+)\s*:\s*([^;]+);/g)) into[sel][prop] = val.trim();
+      for (const [prop, val] of decls) into[sel][prop] = val;
     }
   }
   return into;
@@ -129,6 +136,20 @@ test('on a phone under 420 px the belt and rollers stay inside the name\'s box a
   for (const [prop, val] of [['display', 'block'], ['min-width', '0'], ['overflow', 'hidden'], ['text-overflow', 'ellipsis']]) {
     assert.equal(word[prop], val, `on a phone .brand .word has ${prop}: ${val}`);
   }
+});
+
+// Catches a reader that drops a declaration with no semicolon: `{ left: 0; margin-left: -6px }` clips the roller,
+// but the margin never reached the box check, so the phone case passed.
+test('the phone check reads every declaration of a rule, the last one with no semicolon too, and refuses one it cannot read', () => {
+  const roller = '.brand .roller { position: absolute; bottom: 0; width: 6px; height: 6px; }\n';
+  const lastNoSemi = rulesOf(`${roller}.brand .roller.l { left: 0; margin-left: -6px }`);
+  assert.deepEqual(lastNoSemi['.brand .roller.l'], { left: '0', 'margin-left': '-6px' }, 'the margin is read');
+  const d = { ...lastNoSemi['.brand .roller'], ...lastNoSemi['.brand .roller.l'] };
+  assert.throws(() => boxOf(d, '.brand .roller.l', 60), /\.brand \.roller\.l sets margin-left: -6px/);
+  // An empty rule, stray semicolons and two rules for one selector, the later one over the earlier.
+  assert.deepEqual(rulesOf('.a { }\n.b { ; left: 0;; right: 1px }\n.b { left: 2px }'), { '.a': {}, '.b': { left: '2px', right: '1px' } });
+  assert.throws(() => rulesOf('.brand .roller.l { left: 0; margin-left -6px }'), /\.brand \.roller\.l has a declaration .*: margin-left -6px/);
+  assert.throws(() => rulesOf('.brand .roller.l { left: 0; margin-left }'), /\.brand \.roller\.l has a declaration .*: margin-left$/);
 });
 
 test('the head\'s name reads "Conveyor Board" to a screen reader; the belt\'s parts are hidden from it', () => {
