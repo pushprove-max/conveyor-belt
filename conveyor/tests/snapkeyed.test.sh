@@ -33,15 +33,19 @@ snapkeyed_fx() {
     l("c3"; 6; "11:00"; "picked"; "ok"; {title: "T6"}), l("c3"; 6; "11:00"; "start"; "ok"; {of: "build"}),
     l("c4"; 9; "11:30"; "picked"; "ok"; {title: "T9"}), l("c4"; 9; "11:40"; "blocked"; "fail"; {reason: "build: failed"}),
     l("p1"; 0; "12:00"; "push"; "fail"; {})' > "$ST/cards.jsonl"
-  out=$(CONVEYOR_NOW=$(date -u -d 2026-03-02T12:30:00Z +%s) loop snapshot --fresh) || fail "snapshot of the fixed record exited non-zero"
+  # The snapshot reads the case's own test-slot pool, so the case can hold one of its slots (t_snapkeyedsame).
+  mkdir -p "$T/$CASE/pool" && : >> "$T/$CASE/pool/1" || fail "the case's test-slot pool $T/$CASE/pool cannot be made"
+  snapkeyed_snap() { (unset CONVEYOR_TEST_SLOT; CONVEYOR_TEST_POOL=2:$T/$CASE/pool CONVEYOR_NOW=$(date -u -d 2026-03-02T12:30:00Z +%s) loop snapshot --fresh); }
+  out=$(snapkeyed_snap) || fail "snapshot of the fixed record exited non-zero"
 }
 
 # The snapshot with what this machine or this run sets in place of the record taken out, sorted: the case's folder
 # shows as $T; the wall-clock time and age, the free disk and the gh read mark, the test repo's commit shas (their
-# times), the engine's release tags (bench), Serena's install and the signed-in account's email (the user's home).
+# times), the engine's release tags (bench), Serena's install, the signed-in account's email (the user's home), and
+# the test slots held now and the pool's size and kept cores (testSlots, health.cores: other runs and this machine's cores).
 snapkeyed_norm() {
   jq -S --arg t "$T/$CASE" 'del(.snapshotAt, .snapshotAge, .health.diskFreeKb, .health.ghRead, .release.head,
-      .release.commits[].sha, .bench, .serena, .limits[].email)
+      .release.commits[].sha, .bench, .serena, .limits[].email, .testSlots, .health.cores)
     | walk(if type == "string" then split($t) | join("$T") else . end)'
 }
 
@@ -53,14 +57,22 @@ snapkeyed_norm() {
 # keeps what the scan left out: c1, which a later run of issue 5 follows ($later), would show in the cost rows, the
 # picks and the costly cards beside c2, its dollars counted twice; issue 6 ($taken in health()) would wait for the
 # owner's yes, and issue 9 ($taken in upnext.jq) would be listed to pick again. One that finds a key it should not
-# leaves out c2 or issues 7 and 8.
+# leaves out c2 or issues 7 and 8. Also (#1934 review): the sha256 must not change when another run holds a test slot
+# or the machine has other cores; the case takes the snapshot again while it holds slot 1 of the pool and it must
+# give the same sha256.
 t_snapkeyedsame() {
-  local got sum
+  local got sum held fd
   snapkeyed_fx
   got=$(snapkeyed_norm <<<"$out") || fail "the snapshot of the fixed record is not JSON: $out"
   sum=$(p_sha256 <<<"$got")
-  [ "$sum" = 3f0993824bdea97791050350646aba58f930f4fb722fd9c9490e1a88566b7e71 ] \
-    || fail "snapshot --fresh of the fixed record (snapkeyed_fx) differs from the one the whole-list scans made (sha256 $sum, not 3f099382…): $(jq -c . <<<"$got")"
+  [ "$sum" = 56cd8c36a4e298ad04c548efd3bb4fd2b9a8145979f7f680fbe7f4e3311f3c51 ] \
+    || fail "snapshot --fresh of the fixed record (snapkeyed_fx) differs from the one the whole-list scans made (sha256 $sum, not 56cd8c36…): $(jq -c . <<<"$got")"
+  exec {fd}<"$T/$CASE/pool/1" && flock -n "$fd" || fail "the case cannot hold slot 1 of its pool $T/$CASE/pool"
+  held=$(snapkeyed_snap); exec {fd}<&-
+  [ "$(jq -c '[.testSlots.used, .health.cores.slots > 0]' <<<"$out")$(jq -c '[.testSlots.used]' <<<"$held")" = '[0,true][1]' ] \
+    || fail "the snapshot does not count slot 1 of the case's pool as held only while the case holds it: $(jq -c .testSlots <<<"$out") then $(jq -c .testSlots <<<"$held")"
+  [ "$(snapkeyed_norm <<<"$held" | p_sha256)" = "$sum" ] \
+    || fail "snapshot --fresh of the fixed record changes while another run holds a test slot: $(snapkeyed_norm <<<"$held" | jq -c .)"
   [ "$(jq -c '[.metrics.rates.h24.costly, .metrics.rates.d7.costly, .cost.cards] | map(map(.card))' <<<"$out")" = '[["c2"],["c2"],["c2"]]' ] \
     || fail "the costly cards and cost rows do not list c2 alone (c1 has a later run): $(jq -c '[.metrics.rates.h24.costly, .metrics.rates.d7.costly, .cost.cards]' <<<"$out")"
   [ "$(jq -c '[.cost.picks[].cards, .cost.trials.groups[].trial.cards]' <<<"$out")" = '[1,1]' ] \
