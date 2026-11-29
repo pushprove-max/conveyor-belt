@@ -227,8 +227,8 @@
   }
   // The chip of a release's state (st: the flags stateOf() reads, passed before main moved): its text and its tone.
   function chipOf(st, run, cur, notes, green) {
-    const { going, mapping, suite, passed, failed, notStarted, moved, released, waiting } = st;
-    if (mapping) return run.state === 'failed' ? ['Suite failed', 'bad'] : ['Suite passed', 'info'];
+    const { going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting } = st;
+    if (mapping) return mapFailed ?['Suite failed', 'bad'] : ['Suite passed', 'info'];
     if (suite) return ['Suite running', 'info'];
     if (going) return ['Drafting notes', 'info'];
     if (failed) return ['Suite failed', 'bad'];
@@ -254,8 +254,11 @@
     // makes the coverage map (coverage: "running", relcov() in lib/relcov.sh) is open too.
     const going = !!(run && (run.ended === null || run.coverage === 'running'));
     // mapping: the open run's suite ended (its state passed or failed) and its coverage map is under way: the panel
-    // shows the suite's result, not a suite that runs.
-    const mapping = going && run.coverage === 'running' && (run.state === 'passed' || run.state === 'failed');
+    // shows the suite's result, not a suite that runs. The result is the record's suiteResult (relsuite() in
+    // release-prep.sh), as the run's state is refused when its status could not be posted; a record without it, its state.
+    const said = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed') ? run.suiteResult : run && run.state;
+    const mapping = going && run.coverage === 'running' && (said === 'passed' || said === 'failed');
+    const mapFailed = mapping && said === 'failed';
     const suite = going && !mapping && !(run.step === 'release-prep' && !(typeof run.sha === 'string' && run.sha)
       && !(run.machine && typeof run.machine === 'object'));
     const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha
@@ -281,11 +284,11 @@
     const stopOf = run && run.ended !== null && run.state === 'waiting' && run.notes && typeof run.notes.card === 'string'
       && run.restarted == null ? String(run.version) : '';
     const stoppable = !!stopOf;
-    const chip = chipOf({ going, mapping, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
+    const chip = chipOf({ going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
     // Release reuses a passed release-prep of v on main's head, main not moved since (release-run); else it runs the
     // suite first.
     const reuse = passed && !moved && cur.step === 'release-prep' && cur.state === 'passed';
-    return { cur, going, mapping, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, waiting, stoppable, stopOf, notesClosed, chip };
+    return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, waiting, stoppable, stopOf, notesClosed, chip };
   }
 
   // One numbered step: its mark (done, failed, in progress or to do), its name and its one line, then what else.
@@ -490,7 +493,7 @@
     // 2. The whole suite on main's head.
     let s2;
     if (s.going) {
-      const line = h('span', null, s.mapping ? `${run.state === 'failed' ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
+      const line = h('span', null, s.mapping ? `${s.mapFailed ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
         : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `release-prep of ${run.version} drafts the notes · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
       const stop = h('button', 'btn', 'Stop');
@@ -515,7 +518,7 @@
         stopBox.append(sl);
       }
       // While the map is made, the suite's counts are its result (no progress bar).
-      s2 = step(h, 'Full suite', s.mapping && run.state === 'failed' ? 'failed' : s.mapping || s.suite ? 'now' : 'todo', line, ...lines, modeLine(h, run, !s.mapping),
+      s2 = step(h, 'Full suite', s.mapFailed ? 'failed' : s.mapping || s.suite ? 'now' : 'todo', line, ...lines, modeLine(h, run, !s.mapping),
         ...(s.mapping ? counts(h, run, false) : rerunLines(h, ctx, run)), moved, stopBox);
     } else if (s.notStarted) {
       // A run that did not start: its failed step's chip says why, with one fix line, and the two ways on.

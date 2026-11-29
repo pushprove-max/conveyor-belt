@@ -189,3 +189,18 @@ test('while the coverage map is made after a failed suite, the panel shows Suite
   assert.equal(act(card(w), 'release-anyway'), null, 'no Release anyway while the run holds the release lock');
   assert.ok(act(card(w), 'release-stop'), 'Stop shows while the map is made');
 });
+
+// Bug it guards (a slice of issue 1707): when the suite's status could not be posted, the end written before the map
+// made the run's state refused, so the panel showed a suite that runs while the map was made. The record's suiteResult
+// (relsuite() in release-prep.sh) is the suite's result: the panel shows it.
+test('while the coverage map is made after a passed suite whose status was not posted, the panel shows Suite passed', () => {
+  const w = boot();
+  deliver(w, data([{ ...RUN, ended: '2026-11-14T08:25:00Z', state: 'refused', suiteResult: 'passed', mode: 'parallel', failed: 0, cases: [], files: { done: 2, of: 2, failed: [] },
+    coverage: 'running' }]));
+  assert.match(card(w).textContent, /Suite passed/);
+  assert.doesNotMatch(card(w).textContent, /Suite running|the suite is running/);
+  const s2 = stepOf(w, 'full-suite');
+  assert.equal(s2.dataset.state, 'now');
+  assert.match(s2.querySelector('.release-line').textContent, /^Passed on bbbbbbbbbbbb · makes the coverage map · /);
+  assert.ok(act(card(w), 'release-stop'), 'Stop shows while the map is made');
+});

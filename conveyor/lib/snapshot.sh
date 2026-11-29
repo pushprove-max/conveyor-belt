@@ -43,7 +43,8 @@
 #   of them that timed out, suiteprog()), files ({done, of, failed}),
 #   moved, reasons}, and a release's rerun (while its failed cases run again: {round, case, since, judged, total, done, failed,
 #   files, at: when that pass last moved}; else null), and its coverage ("running" while its run makes the coverage
-#   map, ended or not: relcov(), lib/relcov.sh): the release
+#   map, ended or not: relcov(), lib/relcov.sh) and its suiteResult (the suite's result, passed or failed, once it
+#   ended: a run refused for its status post still says passed; none in a record from an older engine): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
 #   head, releases}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
