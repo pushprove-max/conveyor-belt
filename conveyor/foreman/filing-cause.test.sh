@@ -438,6 +438,12 @@ nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api -X PATCH repos/examp
 # `--body-file` or `body=@` gave the PATCH that runs first the Benefit line its own body does not have.
 nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -f body='No benefit line.'; printf '%s\n' gh issue create --body-file \"$T/good.md\""
 nobenefit "printf '%s\n' gh api -F body=@$T/good.md; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
+# Bug: a `gh issue comment` with a body option was taken for the filing command before `gh api`, so the API body file
+# was not read and the issue was refused for a missing Benefit line. A written subcommand files no issue.
+for c in "gh issue comment 7 --body 'Thanks.'" "gh issue -R \"\$repo\" comment 7 --body 'Thanks.'"; do
+  filed "gh api repos/example/alpha/issues -f title=example -F body=@$T/good.md; $c"
+done
+nobenefit "gh api repos/example/alpha/issues -f title=example -F body=@$T/bad.md; gh issue comment 7 --body-file $T/good.md"
 # Bug (E1): a filing command behind a wrapper (`command gh`, `env X=1 /usr/bin/gh`, `conveyor.sh gh-write`) did not
 # match at its start, so the whole text was read and the later printf's `--body-file` gave it the Benefit line. A
 # wrapper no pattern knows (`xargs`) still makes its own command the one read, as it names gh before the printf.
