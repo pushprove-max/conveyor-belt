@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# The Foreman's filing hook (foreman.sh filing, filing-cause.sh filing_part) reads an issue's sections only in the
+# command that files it: a later command's inline text or here-document on the same command line is no text of the issue.
+# Bug caught: `gh issue create --body 'It breaks.'; printf '%s\n' $'## Cause\n...'` passed, as the heading scan read
+# from the body quote to the end of the command line, and a here-document of a later `cat` was read as the issue's body.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+# case_ <name>: a project alpha and a host file naming it.
+case_() {
+  T=$B/$1 M=$B/$1/alpha CASE=$1
+  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
+  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
+    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+}
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+# hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
+hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
+# refused <command>: the hook refuses it for its missing Cause section.
+refused() {
+  out=$(hook "$1")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause"))' <<<"$out" >/dev/null \
+    || fail "a fix issue whose Cause section is only in a later command was not refused; command: $1; output: $out"
+}
+# filed <command>: the hook lets it through with no word.
+filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with its own Cause section and benefit line was refused; command: $1; output: $out"; }
+
+# The issue's own proof: the Cause text is given to a later `printf`.
+t_inline() {
+case_ inline
+refused "gh issue create --title x --label bug --body 'It breaks.'; printf '%s\n' \$'## Cause\nThe cache is stale.\nBenefit: The form works.'"
+}
+# Bug caught (E1): with its subcommand made by an expansion, no `issue create` matched, so the whole line was read as the
+# filing command and the later `printf`'s Cause passed. The same command with its own Cause still passes.
+t_subvar() {
+case_ subvar
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; printf '%s\n' \$'## Cause\nThe cache is stale.\nBenefit: The form works.'"
+filed "sub=create; gh issue \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.\nBenefit: The form works.'; printf '%s\n' done"
+}
+# A later command's here-document (on the next line, or on the filing command's line after a `;`) is no body.
+t_heredoc() {
+case_ heredoc
+refused "gh issue create --title x --label bug --body 'It breaks.'"$'\ncat <<EOF\n## Cause\nThe cache is stale.\nBenefit: The form works.\nEOF'
+refused "gh issue create --title x --label bug --body-file - <<EOF; cat <<B"$'\nIt breaks.\nBenefit: The form works.\nEOF\n## Cause\nThe cache is stale.\nB'
+}
+# The filing command's own body is still read: its here-document with a later command on its line, an inline body with
+# a later here-document (which made the whole line read as written, so its `\n` broke no line), and a filing command
+# after multibyte text (its place is counted in bytes).
+t_own() {
+case_ own
+filed "gh issue create --title x --label bug --body-file - <<EOF; echo done"$'\n## Cause\nThe cache is stale.\nBenefit: The form works.\nEOF'
+filed "gh issue create --title x --label bug --body \$'## Cause\nThe cache is stale.\nBenefit: The form works.'; cat <<EOF"$'\nhi\nEOF'
+local u c
+u=$(locale -a 2>/dev/null | grep -im1 'utf-\{0,1\}8$') || u=${LC_ALL:-${LANG:-C}}
+c="echo $(printf 'é%.0s' {1..40}); gh issue create --title x --label bug --body \$'## Cause\nThe cache is stale.\nBenefit: The form works.'"
+out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || fail "an issue after multibyte text was refused in $u; command: $c; output: $out"
+}
+
+cases=(inline subvar heredoc own)
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [filing-cause-later]"

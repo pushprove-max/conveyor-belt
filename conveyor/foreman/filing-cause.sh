@@ -212,13 +212,15 @@ unquoted() {
 # read again from its start, as Bash reads it. With a second argument `0`, the bodies are left out (each is one blank
 # line): only the shell text stays, where the options are read, so a quote or a `#` in a body changes no comment after it.
 # With `2`, each body line and end word is made spaces of its own length and no blank line is added, so the text keeps
-# the command's length (in bytes) and a place in it is the same place in the command (filing_parts).
+# the command's length (in bytes) and a place in it is the same place in the command (filing_parts). With a span
+# `<from> <to>` (places in bytes in the command, as filing_cmd's `at` prints them) after the mode, only the shell text
+# in the span and the bodies of the `<<WORD`s in it are kept: a later command's text and here-document are left out.
 heredocs() {
   # LC_ALL=C (exported to the awks): the awk below and Bash's ${u:0:at} and ${s:at} all count bytes. In a UTF-8 locale
   # mawk counts bytes and Bash counts characters, so each multibyte character before a `<<WORD` line moved the cut into
   # the body.
   local -x LC_ALL=C
-  local s=$1 nb=${2:-1} o='' r='' u q ru rq at ops op w line raw nl
+  local s=$1 nb=${2:-1} from=${3-} to=${4-} o='' r='' u q ru rq at ops op w line raw nl base lo hi p kb
   while [ -n "$s" ]; do
     # r: the shell text read so far, without the bodies. The text after a body is read on from it, not from a new
     # start, so a quote open when the body began (`"$(cat <<EOF` ... `)"`) is still open: its closing `"` opens none,
@@ -239,25 +241,35 @@ heredocs() {
         if (ch == "\\") { i++; continue }
         if (ch == "\n") { if (ops != "") { print i, ops; exit } continue }
         if (ch != "<") continue
+        p = i
         for (k = 0; i <= n; )
           if (substr(q, i, 1) == "<") { k++; i++ } else if (substr(q, i, 2) == "\\\n") i += 2; else break
         d = ""; if (substr(q, i, 1) == "-") { d = "-"; i++ }
         while (substr(q, i, 1) ~ /[ \t]/) i++
         if (k == 2 && match(substr(u, i), /^["\047]?[A-Za-z_][A-Za-z_0-9]*/)) {
-          w = substr(u, i, RLENGTH); gsub(/["\047]/, "", w); ops = ops " " d w; i += RLENGTH }
+          w = substr(u, i, RLENGTH); gsub(/["\047]/, "", w); ops = ops " " (p - 1) ":" d w; i += RLENGTH }
         i-- } }')
-    if [ -z "$at" ]; then o+=$u; break; fi
-    o+=${u:0:at}; [ "$nb" = 2 ] || o+=$'\n'
+    # base: where u (and s) starts in the command. With a span, only its shell text is kept (lo and hi: where it starts
+    # and ends in u, clipped to u).
+    base=$((${#1} - ${#s}))
+    if [ -z "$at" ]; then at=${#u}; fi
+    lo=0 hi=$at
+    if [ -n "$from" ]; then lo=$((from - base)) hi=$((to - base)); ((lo > 0)) || lo=0; ((hi < at)) || hi=$at; ((hi > lo)) || hi=$lo; fi
+    o+=${u:lo:hi - lo}
+    [ -n "$ops" ] || break
+    [ "$nb" = 2 ] || o+=$'\n'
     r+=${s:0:at}; s=${s:at}
     for op in $ops; do
-      w=${op#-}
+      # A body is kept when its `<<WORD` is in the span (or with no span).
+      p=$((base + ${op%%:*})) op=${op#*:} w=${op#-} kb=1
+      [ -z "$from" ] || { ((p >= from && p < to)) || kb=0; }
       while [ -n "$s" ]; do
         line=${s%%$'\n'*} raw=${s%%$'\n'*} nl=''
         if [[ $s == *$'\n'* ]]; then s=${s#*$'\n'} nl=$'\n'; else s=''; fi
         if [ "$nb" = 2 ]; then o+=${raw//?/ }$nl; fi
         if [ "$op" != "$w" ]; then while [[ $line == $'\t'* ]]; do line=${line:1}; done; fi
         if [ "$line" = "$w" ]; then [ "$nb" = 2 ] || o+=$'\n'; break; fi
-        [ "$nb" != 1 ] || o+=$line$'\n'
+        [ "$nb" != 1 ] || [ "$kb" = 0 ] || o+=$line$'\n'
       done
     done
   done
@@ -351,8 +363,9 @@ shell_word() {
 }
 # filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, gh's `issue`
 # with a subcommand set at run time, as `gh issue "$sub"`, which issue_files reads by its body options, or a
-# `testissue`; with none, gh's `api`), printed; with neither at a command's start, the one command that names one in a
-# later word, and nothing when more than one does; the text whole when no command does. A command ends at an unquoted `;`,
+# `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
+# gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
+# when more than one does; the text whole when no command does. A command ends at an unquoted `;`,
 # `&`, `|` or newline, or at the `)` or backquote that closes the `(` or backquote it is in; a `$(...)` or a backquote
 # part in it (`--body "$(cat x.md)"`, `--title "`printf x`"`) is part of it. The words of a nested part are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
@@ -361,7 +374,10 @@ shell_word() {
 # or character that ends a word is x, so `printf '%s' 'gh issue create'` files nothing and `gh issue 'create'` does.
 # The body options are read in this command only: a `--body-file`, a `$(cat <file>)` or a `< file` in a later
 # command (`; printf '%s' --body-file good.md`) is no body of the issue. The text has its comments made spaces and its
-# line continuations taken out (j of filing_part); the ends are found outside quotes (unquoted, which keeps the length).
+# line continuations taken out (j of filing_part), or kept (one outside a quote is no character of a word, as Bash reads
+# it); the ends are found outside quotes (unquoted, which keeps the length). With a second argument `at`, the place (in
+# bytes) and the length of the command are printed, `<place> <length>`, in place of its text, and a backquote part
+# is read as a `$(...)` is, not as an end.
 filing_cmd() {
   local -x LC_ALL=C
   local s=$1 a l w best='' api='' any='' n=0 v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
@@ -379,24 +395,29 @@ filing_cmd() {
   local c="^[[:space:]]*(${e})*(${p}(${r})[[:space:]]+(${e})*)*"
   local G="(${p}gh(-write)?|[^[:space:]]*conveyor\\.sh[[:space:]]+gh-write)"
   local f="(${G}${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|([^[:space:]]*foreman\\.sh[[:space:]]+)?ask[[:space:]]+[^[:space:]]+[[:space:]]+testissue|[^[:space:]]*conveyor\\.sh[[:space:]]+testissue)([[:space:]]|\$)"
-  local g="${G}${v}[[:space:]]+api([[:space:]]|\$)"
+  local g="${G}${v}[[:space:]]+api([[:space:]]|\$)" ex=''
   # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue,
   # and the one that starts first of it and f's matches is taken; a written subcommand (`gh issue view 7`) files none.
   local gi="${G}${v}[[:space:]]+issue${v}[[:space:]]+[^[:space:]]*\\\$"
+  local x="${G}${v}[[:space:]]+issue[[:space:]]" xb='(^|[[:space:]])(--body(-file)?|-b|-F)([[:space:]=]|$)'
   while read -r a l w; do
     if [[ $w =~ ${c}${f} || $w =~ ${c}${gi} ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
+    if [[ $w =~ ${c}${x} && $w =~ $xb ]] && { [ -z "$ex" ] || [ "$a" -lt "${ex% *}" ]; }; then ex="$a $l"; fi
     if [[ $w =~ ${c}${g} ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
     # any: with no match at a command's start (a wrapper c does not know, `xargs gh api ...`), the one command that
     # names either anywhere in its words, so a later command's body options are still not read for it. n: how many
     # commands do: of two (`printf '%s\n' gh api -F body=@x.md; ... | xargs gh api ...`), which one runs gh cannot be
     # told, so neither one's body options are read.
     if [[ $w =~ (^|[[:space:]])($f|$gi|$g) ]]; then n=$((n + 1)) any="$a $l"; fi
-  done < <(unquoted "$s" | FC_S=$s awk '{ q = q (NR > 1 ? "\n" : "") $0 }
+  done < <(unquoted "$s" | FC_S=$s FC_BQ=${2:-} awk '{ q = q (NR > 1 ? "\n" : "") $0 }
     END {
       s = ENVIRON["FC_S"]; n = length(q); d = 0; b[0] = 1; t[0] = ""; e = "[ \t\n;&|()`<>]"
+      # With `at`, a backquote part is nested as a `(...)` is (o[d]: what opened depth d), so the place the command
+      # ends is not cut at a backquote in its body (`--body "It fails. \`true\`"`).
+      bq = ENVIRON["FC_BQ"] == "at"
       for (i = 1; i <= n; i++) {
         ch = substr(q, i, 1); c = substr(s, i, 1); if (c == "\n") c = " "
-        if (ch == "\\") { x = substr(s, ++i, 1); if (x ~ e) x = "x"; t[d] = t[d] x; continue }
+        if (ch == "\\") { x = substr(s, ++i, 1); if (x == "\n") continue; if (x ~ e) x = "x"; t[d] = t[d] x; continue }
         if (ch == "\"" || ch == "\047") continue
         if (ch == "x" && c ~ e) c = "x"
         if (ch == "`" && k[d] == "`") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
@@ -405,10 +426,12 @@ filing_cmd() {
         if (ch ~ /[;&|\n)]/) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
+  [ -n "$best" ] || best=$ex
   [ -n "$best" ] || best=$api
   [ -n "$best" ] || [ "$n" -ne 1 ] || best=$any
-  if [ -z "$best" ] && [ "$n" -gt 1 ]; then return 0
-  elif [ -n "$best" ]; then printf '%s' "${s:${best% *}:${best#* }}"; else printf '%s' "$s"; fi
+  if [ -z "$best" ] && [ "$n" -gt 1 ]; then return 0; fi
+  [ -n "$best" ] || best="0 ${#s}"
+  if [ "${2:-}" = at ]; then printf '%s' "$best"; else printf '%s' "${s:${best% *}:${best#* }}"; fi
 }
 # toplevel <command>: the command with each character inside a `(...)` or a backquote part outside quotes (a `$(...)`,
 # also one in a double quote: unquoted) made x, which keeps its length: a `--body-file` or a `< file` written in a
@@ -527,10 +550,44 @@ cd_dir() {
   done
   printf '%s' "$d"
 }
+# bcut <text> <place> <length>: BCUT, the bytes of the text from the place, as many as the length (filing_cmd and
+# heredocs count places in bytes, and Bash counts a character such as `é` as one).
+BCUT=''
+bcut() {
+  local -x LC_ALL=C
+  BCUT=${1:$2:$3}
+}
 # at_dir <dir> <file>: the file as read from the folder (cd_dir), printed; 1 when it is relative and the folder is not
 # known.
 at_dir() {
   case $2 in /*) printf '%s' "$2" ;; *) [ -n "$1" ] || return 1; printf '%s/%s' "$1" "$2" ;; esac
+}
+# inline_bodies <text> <pre> <ask> <word>: IB_TEXT, the headings' text of the inline bodies in the text (u of filing_part
+# up to the end of its filing command), each read with its own quote (unfenced, breaks); <pre>, <ask> and <word> are
+# filing_part's patterns. A command that files more than one issue has a body quote for each: the longest match finds
+# the last body, and the text before it is searched again. Each body is read from its `--body` (or `ask`) word with its
+# own quote, so one body's quote is never used to read another's fences. at: where that word starts in the text, as
+# rest has no line continuations (each is two characters fewer in rest). A `<<<` here-string opens a body too, as it
+# is the stdin of `--body-file -`: its quote is the one that closes it. Bash needs no space before `<<<`
+# (`-<<<'...'`), so a word may touch it.
+IB_TEXT=''
+inline_bodies() {
+  local s=$1 pre=$2 ask=$3 w=$4 rest n at r i e qs=() ats=()
+  IB_TEXT=''
+  rest=${s//$'\\\n'/}
+  while [[ $rest =~ ${pre}(${ask}|(--body|-b)[[:space:]=]+|${w}?<<<[[:space:]]*)\$?([\'\"]) ]]; do
+    n=${#BASH_REMATCH[1]}; qs=("${BASH_REMATCH[-1]}" "${qs[@]}"); rest=${rest:0:n}
+    at=$n; r=${s:0:at}; r=${r//$'\\\n'/}
+    while [ "${#r}" -lt "$n" ]; do at=$((at + n - ${#r})); r=${s:0:at}; r=${r//$'\\\n'/}; done
+    ats=("$at" "${ats[@]}")
+  done
+  # The text before the first body is read with it; with no body quote found, either quote may open the body.
+  [ "${#qs[@]}" -gt 0 ] || qs=('')
+  ats[0]=0
+  for i in "${!qs[@]}"; do
+    e=${ats[i + 1]:-${#s}}
+    IB_TEXT+=$(unfenced 1 "${qs[i]}" "$(breaks "${s:ats[i]:e - ats[i]}")")$'\n'
+  done
 }
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
@@ -569,8 +626,8 @@ filing_part() {
     if [ "$f" != - ] && { ! r=$(at_dir "$bd" "$f") || [ ! -f "$r" ] || ! fc=$(cat "$r" 2>/dev/null); }; then FT_UNREAD=${r:-$f}; fi
   fi
   # A line inside a fenced code block (``` or ~~~) is no heading: the headings are read from the text without its fences.
-  local hc='' hd=$'(^|[^<])<<-?[ ]*[\'"]?[A-Za-z_][A-Za-z_0-9]*[\'"]?[ ]*\\)*[ ]*\n'
-  # A command with a here-document (`<<WORD` ending its line) holds its body as written: `\n` there is text, and a quote
+  local hc='' hd=$'(^|[^<])<<-?[ ]*[\'"]?[A-Za-z_]'
+  # A command with a here-document (a `<<WORD`, at its line end or with more after it: `<<EOF; echo done`) holds its body as written: `\n` there is text, and a quote
   # ends nothing; so does a body file (read apart from the command). In an inline body a written `\n` in a `$'...'` quote
   # is a line break; elsewhere it is a backslash and an n, which starts or ends no fence and starts no heading (breaks);
   # `\\n` is a backslash and an n. The quote that opens the body is the one that closes it.
@@ -579,21 +636,24 @@ filing_part() {
   # a here-string, no here-document: its last two `<` start none. uq: the unquoted text with its line continuations
   # taken out after the quotes are made x (one in a quote is text), as Bash joins `<\` at a line end and a next-line
   # `<<` into one `<<<`.
-  uq=$(unquoted "$u"); uq=${uq//$'\\\n'/}
-  if [[ $uq =~ $hd ]]; then hc=$(unfenced 0 "" "$(heredocs "$cmd")")
+  # The headings are read up to the end of the command that files the issue (se: where it ends in cmd, found by
+  # filing_cmd in cmd with its bodies made spaces, as heredocs 2 and uncommented keep the places): a later command's
+  # inline text or here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. The text before it stays,
+  # as a body piped in (`printf ... | gh issue create --body-file -`) is there.
+  local sp se us
+  sp=$(filing_cmd "$(heredocs "$cmd" 2)" at); se=$((${sp% *} + ${sp#* }))
+  uq=$(unquoted "$u"); bcut "$uq" 0 "$se"; uq=${BCUT//$'\\\n'/}
+  if [[ $uq =~ $hd ]]; then hc=$(unfenced 0 "" "$(heredocs "$cmd" 1 0 "$se")")
   else
+    bcut "$u" 0 "$se"; us=$BCUT
     # `ask <project> testissue <test file> <title> <body>` has no --body (a `--body` in its text is text): its body is
     # the word after the title. A word is parts with no unquoted space: $'...', '...', "...", a \-escaped character
     # or a bare one. The last group is the quote that opens the body. The words before `ask` or `--body` are matched
     # whole from the command start (pre), so an `ask ... testissue` or a `--body "` written inside a quote (a gh title)
     # is text: the body quote comes from the real `--body`.
     local w="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\]|[^[:space:]'\"\\\\\$])+)"
-    local pre="^(([[:space:];&|]|${w})*[[:space:];&|])?" rest n at r i e qs=() ats=()
+    local pre="^(([[:space:];&|]|${w})*[[:space:];&|])?" rest
     local ask="(ask[[:space:]]+${w}|[^[:space:]]*conveyor\\.sh[\"\']?)[[:space:]]+[\"\']?testissue[\"\']?[[:space:]]+${w}[[:space:]]+${w}[[:space:]]+"
-    # A command that files more than one issue has a body quote for each: the longest match finds the last body, and
-    # the text before it is searched again. Each body is read from its `--body` (or `ask`) word with its own quote, so
-    # one body's quote is never used to read another's fences. at: where that word starts in u, as rest has no line
-    # continuations (each is two characters fewer in rest).
     rest=${u//$'\\\n'/}
     # A body word `"$(cat <file>)"` or `"$(< <file>)"` (of `ask ... testissue` or `--body`) carries that file's text: it is
     # read as a body file. cw: the file word, with no expansion and no character that ends a word. Each such word is
@@ -619,21 +679,8 @@ filing_part() {
       f=$(shell_word "${cats[k]}") bd=$(cd_dir "$d" "$ja${jc:0:cpos[k]}" '' "$bo")
       if cf=$(at_dir "$bd" "$f") && [ -f "$cf" ] && fc=$(cat "$cf" 2>/dev/null); then :; else FT_UNREAD=${cf:-$f}; fi
     fi
-    # A `<<<` here-string opens a body too, as it is the stdin of `--body-file -`: its quote is the one that closes it.
-    # Bash needs no space before `<<<` (`-<<<'...'`), so a word may touch it.
-    while [[ $rest =~ ${pre}(${ask}|(--body|-b)[[:space:]=]+|${w}?<<<[[:space:]]*)\$?([\'\"]) ]]; do
-      n=${#BASH_REMATCH[1]}; qs=("${BASH_REMATCH[-1]}" "${qs[@]}"); rest=${rest:0:n}
-      at=$n; r=${u:0:at}; r=${r//$'\\\n'/}
-      while [ "${#r}" -lt "$n" ]; do at=$((at + n - ${#r})); r=${u:0:at}; r=${r//$'\\\n'/}; done
-      ats=("$at" "${ats[@]}")
-    done
-    # The text before the first body is read with it; with no body quote found, either quote may open the body.
-    [ "${#qs[@]}" -gt 0 ] || qs=('')
-    ats[0]=0
-    for i in "${!qs[@]}"; do
-      e=${ats[i + 1]:-${#u}}
-      hc+=$(unfenced 1 "${qs[i]}" "$(breaks "${u:ats[i]:e - ats[i]}")")$'\n'
-    done
+    # The quotes are found and read in us, u up to the end of the filing command.
+    inline_bodies "$us" "$pre" "$ask" "$w"; hc+=$IB_TEXT
   fi
   hc=${hc//$'\002'/\\n}
   [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc")
