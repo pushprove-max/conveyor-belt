@@ -42,8 +42,10 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   shows the card as "Release fix".
 - **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
-  `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". Conveyor closes the umbrella when each
-  part card has landed or is already done on main. A part inherits the yes that the owner gave to the umbrella for a
+  `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". At the next turn after each part card
+  is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
+  does its work), or when you shut it with `conveyor.sh shut <card id> --done`. A part that you shut and that did not
+  land keeps the umbrella open. A part inherits the yes that the owner gave to the umbrella for a
   visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
   past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge
   answers keep, the part stays whole. In On, when the judge splits it, its slices are part cards too, each
