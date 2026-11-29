@@ -826,6 +826,7 @@
 {"area": "testfiles", "test": "testrules.test.sh"}
 {"area": "testfiles", "test": "testreport.test.sh"}
 {"area": "testfiles", "file": "conveyor/lib/testfiles.sh"}
+{"area": "testfiles", "file": "conveyor/lib/nofollow.py"}
 {"area": "testfiles", "test": "testcards.test.sh"}
 {"area": "testfiles", "test": "mutate.test.sh"}
 {"area": "mutate", "test": "mutate.test.sh"}
