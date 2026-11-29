@@ -521,11 +521,11 @@ body_file() {
 # it (`if`, `then`, `do`, `case`, `{`, `}`, `function` or their ends, also one a redirection touches, as in `{>x`: the
 # cd may be in a branch, a loop or a body that never runs), and not in a pipe or sent to the background. Its folder must
 # exist (a `cd` that fails moves nothing): a relative one from the one before it, and a bare `cd`, `~` or `~/<path>`
-# from $HOME. A `cd` inside a backquote part that closes before the text end (`` --title "`cd x; printf y`" ``) runs in
-# a subshell and leaves the folder as it was; one in a part still open at the end runs in the shell the end is in, after
-# the backquote as after a `;`. Any other `cd`, `pushd` or `popd` word (`(cd x)`, `a || cd x`, `cd x | y`, `then :; cd x`), or a folder
-# that cannot be known from the text (`cd -`, an option, an expansion, a redirection in its command), prints nothing, and a
-# later relative `cd` keeps it unknown.
+# from $HOME. A `cd` inside a backquote part that closes before the text end (`` --title "`cd x; printf y`" ``) runs in a
+# subshell and leaves the folder as it was; one in a part still open at the end runs in the shell the end is in, after the
+# backquote as after a `;` (unless an escaped backquote nests it deeper). Any other `cd`, `pushd` or `popd` word (`(cd x)`,
+# `a || cd x`, `cd x | y`, `then :; cd x`), or a folder that cannot be known from the text (`cd -`, an option, an expansion,
+# a redirection in its command), prints nothing, and a later relative `cd` keeps it unknown.
 cd_dir() {
   local -x LC_ALL=C
   local d=$1 s q p=0 at a b r n o c e tail cond nl re='(^|[[:space:];&|({`])(cd|pushd|popd)([[:space:];&|)<>`]|$)'
@@ -548,11 +548,11 @@ cd_dir() {
     # uncommented, which keeps the backquote that ends a part even in a comment) runs in that part's subshell. A part
     # that closes before the text end (``: "`:<newline>cd x<newline>`"``) leaves the folder as it was. A part still
     # open at the end holds the end too (`` u=`cd x; gh issue create --body-file y` ``): its cd moves the folder there,
-    # and its backquote starts a command.
+    # and its backquote starts a command. A cd after an escaped backquote (`\``) may be in a nested part: folder unknown.
     c=${b//\\?/}; c=${c//[^\`]/}; e=${q:p}; e=${e//\\?/}
     if [ $((${#c} % 2)) = 1 ]; then
       [[ $e != *\`* ]] || continue
-      [[ $b != *\` ]] || cond=0
+      [[ $b != *\` ]] || cond=0; [[ ${b//\\\\/} != *'\`'* ]] || cond=2
     fi
     [ "${BASH_REMATCH[2]}" = cd ] || cond=2
     # A compound command (`if`, a loop, `case`, a `{ }` group or a function body) before the cd may skip it while the

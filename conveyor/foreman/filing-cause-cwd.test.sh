@@ -69,6 +69,22 @@ filed "gh issue create --title \"\`true; cd $O; printf x\`\" --label bug --body-
 # `cd` right after the opening backquote was not seen as a cd at all.
 refused "u=\`true; cd $O; gh issue create --repo OWNER/REPO --title x --label bug --body-file body.md\`" "$M"
 refused "u=\`cd $O; gh issue create --title x --label bug --body \"\$(cat body.md)\"\`" "$M"
+# Bug (self-heal moved up to harm): a backquote part holding a `cd` and two filings is cut into two parts, so the
+# first part ends with the backquote still open; that part's cd then moved the folder for a third filing after the
+# closing backquote. The hook checked $M/body.md, while Bash files $O/body.md, which has no Cause section.
+refused "u=\`cd $M; gh issue create --title a --label bug --body-file $M/body.md; gh issue create --title b --label bug --body-file $M/body.md\`; gh issue create --title c --label bug --body-file body.md" "$O"
+# Bug (the same self-heal): an older backquote check made every cd in a still-open part unknown, so the two filings in
+# the part, which Bash reads from $M, had their good relative body.md refused as unread.
+filed "u=\`cd $M; gh issue create --title a --label bug --body-file body.md; gh issue create --title b --label bug --body-file body.md\`; gh issue create --title c --label bug --body-file $M/body.md" "$O"
+# Bug (review E2): a cd in a part nested with escaped backquotes runs in its own subshell, yet the count dropped the
+# escaped ones, so the hook read $M/body.md where Bash reads $O/body.md. The folder is unknown: refused as unread.
+local c
+for c in "u=\`x=\\\`cd $M; pwd\\\`; gh issue create --title x --label bug --body-file body.md\`" \
+  "u=\`x=\\\`cd $M; pwd\\\`; gh issue create --title x --label bug --body \"\$(cat body.md)\"\`"; do
+  out=$(hook "$c" "$O")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("cannot be read"))' <<<"$out" >/dev/null \
+    || fail "a cd in a nested backquote part let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
+done
 }
 # `--body-file` (and its `< file` for `-`) is read from the folder of the `cd` before it.
 t_cdfile() {
