@@ -1,49 +1,78 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Skip the Test step": the control record's rules.testskip, sent as
-// `control rules testskip=<on|off>`. Shared setup: dashboard-view.helpers.mjs.
+// The Rules tab's Run the Test step row: the rule Skip the Test step, the control record's rules.testskip, shown the other way
+// round (On = testskip off) and sent as `control rules testskip=<on|off>`. Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { boot, deliver, next, settle, full, act, rulesP, ruled } from './dashboard-view.helpers.mjs';
 
-// The Rules part with the record's rules.testskip as given; undefined leaves the field out.
-function data(on) {
+// The Rules part with the record's rules.testskip (and rules.teststeponly) as given; undefined leaves the field out.
+function data(skip, only) {
   const d = full(), r = d.panels.rules.data;
   r.control = { ...r.control, rules: { ...r.control.rules } };
-  delete r.control.rules.testskip;
-  if (on !== undefined) r.control.rules.testskip = on;
+  delete r.control.rules.testskip; delete r.control.rules.teststeponly;
+  if (skip !== undefined) r.control.rules.testskip = skip;
+  if (only !== undefined) r.control.rules.teststeponly = only;
   return d;
 }
 const row = (w) => ruled(w).querySelector('[data-rule="testskip"]');
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+const REFUSED = 'testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two off first';
 
-// Bug this guards: the Board had no switch for the rule, so the owner could not have cards land without their Test
-// step; the row was outside the Capacity group beside the other test rules; the rule showed On while the record (and
-// the engine's default) had it off, so cards looked untested when they were tested; a choice sent the wrong word, or
-// Undo did not put the earlier setting back; or the row did not say that a card's sessions keep their own test runs.
-test('Rules: Skip the Test step is in Capacity beside Only the Test step runs tests, Off by default, and a choice sends it', async () => {
+// Bug this guards: the row was not in Capacity right after Only the Test step runs tests; it showed Off while the
+// record (and the engine's default) had testskip off, so cards looked untested when they were tested; a choice sent
+// the wrong word (On must turn testskip off, Off turn it on), or Undo did not put the earlier setting back; or the row
+// did not say that with Off a card's sessions keep their own test runs.
+test('Rules: the Run the Test step row is in Capacity after Only the Test step runs tests, On by default, and a choice sends testskip', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.testskip;
   assert.equal(dflt, false, 'the rule starts off');
   const w = boot({ tab: 'rules' });
-  deliver(w, data(dflt));
+  deliver(w, data(dflt, false));
   assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="teststeponly"] + [data-rule="testskip"]'), 'the row is in Capacity, right after Only the Test step runs tests');
-  assert.match(row(w).textContent, /Skip the Test step/);
-  assert.match(row(w).textContent, /a card's Test step runs no tests; lint, review and land still run/);
-  assert.equal(act(rulesP(w), 'testskip-off').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-on').click()), [{ action: 'rules', args: ['testskip=on'], repo: 'sample' }]);
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'rules', args: ['testskip=off'], repo: 'sample' }], 'Undo puts Off back');
-  next(w, data(true));
-  assert.equal(act(rulesP(w), 'testskip-on').getAttribute('aria-pressed'), 'true');
-  assert.match(row(w).textContent, /on: a card's sessions still run their own tests/);
-  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-on').click()), [], 'the setting in force is not sent again');
-  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-off').click()), [{ action: 'rules', args: ['testskip=off'], repo: 'sample' }]);
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'rules', args: ['testskip=on'], repo: 'sample' }], 'Undo puts On back');
+  assert.equal(row(w).querySelector('.board-label').textContent, 'Run the Test step');
+  // Bug this guards: the row was named "Test step", like the rules.teststep row in the same group, so the two rows' On
+  // buttons had one accessible name while only one of them sets the Solo rule.
+  const stepRow = ruled(w).querySelector('[data-rule="teststep"]');
+  const names = (el) => Array.from(el.querySelectorAll('button')).map((b) => b.getAttribute('aria-label'));
+  assert.ok(stepRow, 'the rules.teststep row is drawn too');
+  assert.deepEqual(names(row(w)).filter((n) => names(stepRow).includes(n)), [], `no button shares a name with the teststep row: ${JSON.stringify([names(row(w)), names(stepRow)])}`);
+  assert.notEqual(row(w).querySelector('.board-label').textContent, stepRow.querySelector('.board-label').textContent, 'the two rows have different names');
+  assert.match(row(w).textContent, /Off: a card lands after its review; only its sessions' own tests run/);
+  assert.equal(act(rulesP(w), 'testskip-step-on').getAttribute('aria-pressed'), 'true', 'testskip off shows On');
+  assert.equal(act(rulesP(w), 'testskip-step-off').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-step-on').click()), [], 'the setting in force is not sent again');
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-step-off').click()), [{ action: 'rules', args: ['testskip=on'], repo: 'sample' }], 'Off sends testskip=on');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'rules', args: ['testskip=off'], repo: 'sample' }], 'Undo puts On back');
+  next(w, data(true, false));
+  assert.equal(act(rulesP(w), 'testskip-step-off').getAttribute('aria-pressed'), 'true', 'testskip on shows Off');
+  assert.equal(act(rulesP(w), 'testskip-step-on').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-step-off').click()), [], 'the setting in force is not sent again');
+  assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-step-on').click()), [{ action: 'rules', args: ['testskip=off'], repo: 'sample' }], 'On sends testskip=off');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'rules', args: ['testskip=on'], repo: 'sample' }], 'Undo puts Off back');
+});
+
+// Bug this guards: the host refuses testskip=on with teststeponly=on, but the Board offered the choice that makes the
+// pair, so a click was only refused after it was sent, with no reason on the button.
+test('Rules: Run the Test step Off and Only the Test step runs tests On are disabled while the other rule is on, with the reason', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, data(false, true));
+  const off = act(rulesP(w), 'testskip-step-off');
+  assert.ok(off.disabled, 'with teststeponly on, Run the Test step Off is disabled');
+  assert.equal(off.title, REFUSED);
+  assert.ok(!act(rulesP(w), 'testskip-step-on').disabled, 'On stays a choice');
+  assert.ok(!act(rulesP(w), 'teststeponly-on').disabled && !act(rulesP(w), 'teststeponly-off').disabled, 'testskip off leaves teststeponly free');
+  next(w, data(true, false));
+  const only = act(rulesP(w), 'teststeponly-on');
+  assert.ok(only.disabled, 'with testskip on, Only the Test step runs tests On is disabled');
+  assert.equal(only.title, REFUSED);
+  assert.ok(!act(rulesP(w), 'teststeponly-off').disabled, 'teststeponly Off stays a choice');
+  assert.ok(!act(rulesP(w), 'testskip-step-off').disabled && act(rulesP(w), 'testskip-step-off').title === '', 'teststeponly off leaves Run the Test step Off free');
 });
 
 // Bug this guards: a record from an engine before the rule was sent a rule its engine refuses.
-test('Rules: Skip the Test step, unknown to the record, is not sent', () => {
+test('Rules: the Run the Test step row, with testskip unknown to the record, is not sent', () => {
   const w = boot({ tab: 'rules' });
-  deliver(w, data(undefined));
+  deliver(w, data(undefined, false));
   assert.match(row(w).textContent, /needs a newer Conveyor/);
   assert.ok(Array.from(row(w).querySelectorAll('button')).every((b) => b.disabled), 'no choice is offered');
 });

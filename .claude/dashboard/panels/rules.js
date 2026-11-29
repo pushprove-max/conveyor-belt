@@ -13,8 +13,8 @@
 // at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel, what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This
 // machine, a Namespace Devbox or a Linux box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at
 // the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Only the Test step runs tests (the
-// record's rules.teststeponly: On or Off; parts/rules-suite.js), Skip the Test step (the record's rules.testskip: On or
-// Off; parts/rules-suite.js), Reserved cores (shown, not
+// record's rules.teststeponly: On or Off; parts/rules-suite.js), Run the Test step (the rule Skip the Test step, the record's
+// rules.testskip: On is testskip off, Off is testskip on; parts/rules-suite.js), Reserved cores (shown, not
 // set here: the machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep
 // cores; with "Test limits are on the Tests page.", #520). Which issues to build: Build issues (P0, P1, P2, P3, Follow-ups), Never
 // build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your

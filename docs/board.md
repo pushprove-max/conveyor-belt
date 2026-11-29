@@ -429,8 +429,8 @@ the Rules tab, with the same name and the rules of that group:
    test run, Lint check and Approve visible changes.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
 4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release
-   suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Skip the Test step and Test
-   step.
+   suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Run the Test step (the rule
+   Skip the Test step) and Test step.
 5. **Done without asking**: the rules of Done without asking, the switches of Cards with no GitHub issue and
    Flaky-test issues start held.
 6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
@@ -553,11 +553,18 @@ one control, and the value in force is the selected part.
    by default. On, the rules that a card's sessions get do not tell them to run tests. The rules say that the Test
    step runs the tests, and that a session reads the result of the last Test step. A session cannot run a test
    command. Off, the sessions get the usual
-   rules and run the tests of their change. **Skip the Test step** is Off by default. On, a card's Test step runs
-   no test, and the run of its tests before its first review does not run either. The card lands after its
-   review, and its test line says that no test ran. The track of each card of the project shows five steps, with
-   no Test step, unless its Test step failed or is in work. The build and fix sessions still run their own tests. Off, the
-   step runs the tests of the change. **Reserved cores**
+   rules and run the tests of their change. The next row, **Run the Test step**, sets the rule Skip the Test step
+   ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). Its help says "Off: a card lands after its review; only its
+   sessions' own tests run". It is On by default, and On is the rule Skip the Test step off: a card's Test step runs the
+   tests of the change. Off is the rule on: a card's Test step runs no test, and the run of its tests before its first
+   review does not run either. The card lands after its review, and its test line says that no test ran. The track of
+   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. The build and
+   fix sessions still run their own tests. Conveyor refuses Skip the Test step on while Only the Test step runs tests is
+   on. So while **Only the Test step runs tests** is On, the **Off** button of **Run the Test step** is off, and while
+   **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a
+   button to see the reason. A project whose Conveyor does not have the rule shows the row with no choice selected and
+   both buttons off, with "needs a newer Conveyor".
+   **Reserved cores**
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.

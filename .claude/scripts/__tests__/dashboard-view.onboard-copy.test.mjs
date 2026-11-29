@@ -351,7 +351,7 @@ test('Setup: Copy from a project in a Review offers no Skip the Test step On ref
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
   await walk(w, 'Limits');
-  assert.equal(pressed(w, 'testskip-on'), 'false', 'Skip the Test step does not show the copied On, refused with Only the Test step runs tests on');
+  assert.equal(pressed(w, 'testskip-step-off'), 'false', 'Run the Test step does not show the copied Off (Skip the Test step on), refused with Only the Test step runs tests on');
   const next = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.ok(!rulesArgs(next).includes('testskip=on') && !rulesArgs(next).includes('teststeponly=off'),
     `Next sends neither the refused testskip=on nor a change of the confirmed Only the Test step runs tests: ${JSON.stringify(next)}`);
@@ -369,7 +369,7 @@ test('Setup: Copy from a project offers neither of a copied pair the engine refu
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
   await walk(w, 'Limits');
-  assert.equal(pressed(w, 'testskip-on'), 'false', 'Skip the Test step does not show the copied On, refused with the copied Only the Test step runs tests On');
+  assert.equal(pressed(w, 'testskip-step-off'), 'false', 'Run the Test step does not show the copied Off (Skip the Test step on), refused with the copied Only the Test step runs tests On');
   assert.equal(pressed(w, 'teststeponly-on'), 'false', 'Only the Test step runs tests does not show the copied On, refused with the copied Skip the Test step On');
   const next = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.ok(!rulesArgs(next).includes('testskip=on') && !rulesArgs(next).includes('teststeponly=on'),
