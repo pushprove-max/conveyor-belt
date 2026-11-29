@@ -3,7 +3,7 @@
 # filing-cause-rest.sh: how the filing hook reads a curl or wget post to an issues list (issue_files and filing_part of
 # filing-cause.sh, which sources this file). Its name selects its tests (filing-cause-rest.test.sh) by its stem.
 # rest_data <command>: the request bodies the first curl or wget command in the text that names an issues list (a word
-# `[https://<host>[/api/v3]]/repos/<owner>/<repo>/issues`, as issue_files reads it) sends (RD_C: 1 when there is one,
+# `[https://<host>][/api/v3]/repos/<owner>/<repo>/issues`, as issue_files reads it) sends (RD_C: 1 when there is one,
 # and the other values are 0 or empty when there is none). Its words are read as Bash reads them, outside `$(...)`
 # (toplevel), up to the unquoted `;`, `&`, `|`, newline or `)` that ends it: a quoted option (`'-d'`) is the option,
 # and an option written in a title (`-d '{"title":"Explain the -G flag"}'`) is text, as is the value of an option that
@@ -39,7 +39,7 @@ rest_data() {
   # A process substitution (`<(cat)`, `>(cat)`, its text made x by toplevel) is a part of a word: Bash gives its
   # `/dev/fd/<n>` path as an argument, or as the word of a redirection (`> >(cat)`).
   local w="^(\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|[<>]\\(x*\\)|[^[:space:]'\"\\\\;&|<>()\`])+"
-  local il='^(https?://[^/[:space:]]+(/api/v3)?)?/?repos/[^/[:space:]]+/[^/[:space:]]+/issues([^/[:alnum:]_.-]|$)'
+  local il='^(https?://[^/[:space:]]+)?(/api/v3)?/?repos/[^/[:space:]]+/[^/[:space:]]+/issues([^/[:alnum:]_.-]|$)'
   local rd='^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(<<<|<<-?|<>|<&|>&|>>|>\||&>>|&>|<|>)[[:blank:]]*'
   local ps='^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?[<>]\('
   RD_N=0 RD_F=0 RD_G=0 RD_C=0 RD_V=''

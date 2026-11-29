@@ -46,7 +46,8 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # Bug caught (follow-up F1): a redirection (`>/dev/null`, `2>`, `&>`) after `--user-agent` let its word be taken as the
 # value, so the quoted `'--next'` after it split the post. Bug caught (fix E1): a process substitution (`> >(cat)`, or
 # `<(cat)` as the value) was not read as one word, and its `)` ended the command, so the post was held. Bug caught (follow-up F2): the value of `--request-target`
-# was skipped, so a POST that names the issues list only there passed.
+# was skipped, so a POST that names the issues list only there passed. Bug caught (follow-up F3): an Enterprise
+# `--request-target /api/v3/repos/...` with the host in another word was not read as an issues list, so it passed.
 t_refused() {
   local c out dw='\n\n## Done when\n- The row shows.'
   case_ refused
@@ -81,7 +82,9 @@ t_refused() {
     "curl --netrc $U --user-agent > >(cat) '--next' --json '{\"title\":\"example\"}'" \
     "curl --netrc $U --user-agent <(cat) --json '{\"title\":\"example\"}'" \
     "curl --netrc --http1.1 https://api.github.com --request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
-    "curl --netrc --http1.1 https://api.github.com --expand-request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'"; do
+    "curl --netrc --http1.1 https://api.github.com --expand-request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://ghe.example.com --request-target /api/v3/repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://ghe.example.com --expand-request-target /api/v3/repos/example/alpha/issues --json '{\"title\":\"example\"}'"; do
     out=$(hook "$c")
     jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
       || fail "a curl or wget post with no benefit line was not refused for it; command: $c; output: $out"
