@@ -3,7 +3,7 @@
 // Held and queued issues has no Building, Review, Needs you or Landed today column, so these rows carry the card's
 // Done-when check and its stalls. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, deliver, next, settle, full, panel, act, board, pickProject, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, deliver, next, settle, full, panel, act, board, pickProject, cases, css } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A card's row in Needs you: a blocked row by its data-card ("<repo>\n<card>"), a waiting one by its key.
@@ -26,6 +26,22 @@ test('On the belt says "Waiting behind #N" with what the card does meanwhile, an
   assert.equal(row('widgetshop:c4-5').querySelector('.board-gaveway'), null, 'widgetshop:c4-5 with no gaveWay shows none');
   assert.ok(row('widgetshop:c4-5').textContent.includes('beyond the cap: main is red'), 'widgetshop:c4-5 with beyond "main is red"');
   assert.ok(!row('sample:c3-63').textContent.includes('beyond the cap'), 'sample:c3-63 with no beyond shows none');
+});
+
+// Bug it catches: a card that gave way to a card with no issue (issue 0, such as a main-red fix) showed "Waiting
+// behind #0"; the snapshot's gaveWay is then that card's name, and the row shows it, a code span for its backticks.
+test('On the belt says "Waiting behind <name>" for a card that gave way to a card with no issue, not "#0"', () => {
+  const w = boot({ tab: 'control' });
+  const data = full();
+  Object.assign(data.panels.board.data.review[0], { gaveWay: 'Split part of `a.sh`', gaveWayFixing: false });
+  deliver(w, data);
+  const gave = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .board-gaveway');
+  assert.equal(gave && gave.textContent, 'Waiting behind Split part of a.sh', 'sample:c3-63 with gaveWay "Split part of `a.sh`"');
+  assert.equal(gave.querySelector('code') && gave.querySelector('code').textContent, 'a.sh', 'sample:c3-63: the name\'s backticked text as a code span');
+  assert.equal(gave.firstChild.dataset.tip, 'It let Split part of a.sh land first. While it waits, it fits its change onto main.', 'sample:c3-63 with gaveWay "Split part of `a.sh`"');
+  // The name stays on the line of "Waiting behind": app.css draws each sentence of a finding (.declined-line) as a block.
+  const style = w.document.createElement('style'); style.textContent = css; w.document.head.append(style);
+  assert.equal(w.getComputedStyle(gave.querySelector('.declined-line')).display, 'inline', 'sample:c3-63 with gaveWay "Split part of `a.sh`": the name on a line of its own');
 });
 
 // Bug it catches: Needs you gave Settings and Pick for me back to a row that has no buttons (a card already retried, a

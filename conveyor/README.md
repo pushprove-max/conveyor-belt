@@ -2214,9 +2214,9 @@ its own, as does a card whose Test step reuses its pass from before the review. 
 The turn goes to a card that is ready to land. A card that holds its files and has to be brought onto main, reviewed,
 fixed or tested again first gives way for that time: it holds nothing, the cards behind it that are ready land
 meanwhile, and it claims again once it is ready (its review and tests passed and its change applies to main), after
-the cards that were waiting for its files when it gave way. The Board shows it as "fitting onto main (gave way to
-#N)", N being the card that took its turn, or as "gave way to #N while fixing" when its tests failed and it gave way
-for their fix; its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
+the cards that were waiting for its files when it gave way. On the belt, the Board shows it as "Waiting behind #N", N
+being the card that took its turn, or that card's name when it has no issue; hover over it to see if the card fits its
+change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
 but not while it waits for main to change when main is red.
 
 With batches on (`landBatch` over 1), a card that would wait on a card that holds its files, and that it does not go

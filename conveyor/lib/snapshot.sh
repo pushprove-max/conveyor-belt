@@ -57,7 +57,8 @@
 #   its step is push or issue, and it takes no builder slot; with the rule "Push when a card lands" off, a card whose
 #   commit is not pushed is not among them: landed lists it, its track labelled "Landed, waiting for Push landed"): step (brief, build, review, fix, tests, landing: the one in progress, the one its live record names while that runs; proof while a bug card's new tests run on main's code without its fix, proofs(); waiting while it waits
 #   on a same-file card, never the landing it waits to begin), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict and a wait for a release run too: offcaps(), lib/views.sh), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
-#   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); else null),
+#   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
+#   with no issue, issue 0, that card's name, else its title, from its live or retried records; else null),
 #   gaveWayFixing (it gave that turn up for the fix of its failed tests), review (the number of
 #   the review in progress, else null; it can pass `of`, the 3 of the review rule, after a landing conflict or a test
 #   fix), stepAt (when the step began: its live record's at while it runs), model (the one running the step: a session's or a review's, else null), effort (the effort that model runs at, from the step's live record; null when it names none),
@@ -994,8 +995,8 @@ snapshot() (
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
   archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
   allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs "$ARCHJOIN" "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
-  jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
-      | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
+  jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | ($old[0] + . | map(select(.card | type == "string") | {key: .card, value: (.name // .title | strings | select(. != ""))}) | from_entries) as $named | (map($live[.card] as $v | $proof[.card] as $p
+      | .title = ($red[.card] // .title) | .gaveWay = ($away[.card] | if .to == 0 then $named[.toCard // ""] // null else .to // null end) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
       | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before, cli, waitFor} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
       | if ($p | type) == "object" and .result == "" and (.x.log | last | .step != "start") then .proof = ($p | {at, files, tests, list, action}) else . end)
     + ($old[0] | map(.x.retried = true)) | map(.models = $m))[]' "$allrows" > "$d/all" || exit 1

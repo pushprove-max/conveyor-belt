@@ -374,9 +374,9 @@ offcaps() {
   done
   jq -Rsc 'split("\n") | map(select(. != "") | {(.): true}) | add // {}' <<<"$o"
 }
-aways() { # each card that gave way (giveway()): {to: the issue it gave way to, fixing: for the fix of its failed tests}, as one object by card
+aways() { # each card that gave way (giveway()): {to: the issue it gave way to, toCard: that card's id (null on a claim from before it was kept), fixing: for the fix of its failed tests}, as one object by card
   local f c o=''
-  for f in "$CARDS"/*.claim; do c=${f##*/}; [ ! -e "$f" ] || o+=$(jq -c --arg c "${c%.claim}" 'select(.away == true and (.to | type) == "number") | {($c): {to, fixing: (.fixing == true)}}' "$f" 2>/dev/null)$'\n'; done
+  for f in "$CARDS"/*.claim; do c=${f##*/}; [ ! -e "$f" ] || o+=$(jq -c --arg c "${c%.claim}" 'select(.away == true and (.to | type) == "number") | {($c): {to, toCard: (.toCard | strings // null), fixing: (.fixing == true)}}' "$f" 2>/dev/null)$'\n'; done
   if [ -n "$o" ]; then jq -cs 'add // {}' <<<"$o"; else echo '{}'; fi
 }
 # cycles: every set of open issues that depend on each other, lowest number first in each; those issues are

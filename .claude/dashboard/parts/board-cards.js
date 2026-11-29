@@ -559,14 +559,18 @@
     if (s && s.where === where && s.text) note.append(s.undo ? S.ctx.undoLine(s.text, s.undo) : s.text);
     return note;
   }
-  // A card on the belt that let another land first: "Waiting behind #N", and what it does meanwhile on hover and tap;
-  // a main-red fix the loop started with the cap reached: the slot beyond the cap it takes, and why. Gives el back.
+  // A card on the belt that let another land first: "Waiting behind #N", or behind the other card's name when that card
+  // has no issue (the snapshot's gaveWay is then its name: a code span for text in backticks), and what it does
+  // meanwhile on hover and tap; a main-red fix the loop started with the cap reached: the slot beyond the cap it takes,
+  // and why. Gives el back.
   function beltNote(el, item, ctx) {
-    const h = ctx.h;
-    if (num(item.gaveWay) !== null) {
-      const p = h('p', 'board-from board-gaveway');
-      p.append(ctx.tip(h('span', null, `Waiting behind #${item.gaveWay}`),
-        `It let #${item.gaveWay} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
+    const h = ctx.h, named = typeof item.gaveWay === 'string' && item.gaveWay.trim() !== '';
+    if (named || num(item.gaveWay) !== null) {
+      const p = h('p', 'board-from board-gaveway'), span = h('span', null, 'Waiting behind ');
+      if (named) window.DASH_APP.text.fill(span, item.gaveWay, null, new Set(), 'declined');
+      else span.append(`#${item.gaveWay}`);
+      p.append(ctx.tip(span,
+        `It let ${named ? item.gaveWay.replace(/`/g, '') : `#${item.gaveWay}`} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
       el.append(p);
     }
     if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}`, 'warn'));

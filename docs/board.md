@@ -114,7 +114,8 @@ the note under **Pause all projects** say what the button does, at each width.
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. With every project shown, these lines do not
-    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". Hover
+    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
+    #N. Hover
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
     "beyond the cap" and why. These two show with every project shown too. Above the
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
