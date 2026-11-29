@@ -126,6 +126,83 @@ class ReadAt(unittest.TestCase):
             self.assertAlmostEqual(self.take(snap, 0.15, self.T + 0.25), self.T + 0.10, msg=f'snap {snap!r} was not dated by took')
 
 
+class HostClock(unittest.TestCase):
+    """Bug: the feed dated a snapshot by the host's snapshotAt as it was, while a control's X-Answered-At is the Board's
+    clock. With the build machine 2 s ahead, a snapshot of the old order begun before a pin was dated at or after the
+    pin's answer, and the Board and Rules parts dropped the pin. Now each ssh stream starts with the host's clock
+    (CLOCK), and snapshotAt is moved by the most the host can be ahead (clock_ahead()), whatever the line's delay."""
+    T = 1700000000  # a whole second: the pin's change, by the Board's clock
+    OPENED = T - 100  # ssh started then, by the Board's clock; the host read its clock 0.3 s later
+
+    def feed(self, skew, clock_lines):
+        """A feed of one ssh stream opened at OPENED, given the host's clock line(s) for a host `skew` seconds ahead."""
+        out = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(out, True))
+        feed = ds.Feed(out, '/nonexistent/dashboard.sh', out, 'h', '/h', [('r', '/m')], 'user@h')
+        feed.recs[0]['opened'] = self.OPENED
+        for ev in clock_lines(int(self.OPENED + 0.3 + skew)):
+            feed.take(feed.recs[0], ev)
+        return feed
+
+    def read(self, feed, snapshot_at, took, arrives):
+        real = ds.time.time
+        ds.time.time = lambda: arrives
+        try:
+            feed.take(feed.recs[0], {'type': 'snapshot', 'snap': {'snapshotAt': ds.iso(snapshot_at)}, 'took': took})
+        finally:
+            ds.time.time = real
+        return feed.recs[0]['readAt']
+
+    def test_proof_an_old_snapshot_from_a_host_2s_ahead_is_dated_before_the_pin(self):
+        # The finding's proof: the snapshot of the old order began at T - 0.5 here, T + 1.5 on the host (snapshotAt
+        # T + 1); the pin's answer is T + 1 (this clock rounded up). It comes late, 3.05 s after, with took 1.
+        feed = self.feed(2, lambda at: [{'type': 'clock', 'at': at}])
+        answered = self.T + 1
+        for arrives in (self.T + 1.05, self.T + 4.05, self.T + 60):
+            read = self.read(feed, self.T + 1, 1, arrives)
+            self.assertLess(read, answered, f'host 2 s ahead, snapshotAt T + 1, took 1, came at T + {arrives - self.T}: readAt T + {read - self.T}, answer T + 1')
+
+    def test_a_fresh_snapshot_from_a_host_30s_ahead_is_dated_after_the_pin(self):
+        # Bug the move must not bring: a snapshot begun 8.5 s after the pin (snapshotAt T + 38) dated before its answer
+        # (T + 1) would keep the pinned order over a newer one that snapshot shows.
+        feed = self.feed(30, lambda at: [{'type': 'clock', 'at': at}])
+        read = self.read(feed, self.T + 38, 1, self.T + 9.6)
+        self.assertGreaterEqual(read, self.T + 1, f'host 30 s ahead, snapshotAt T + 38: readAt T + {read - self.T}, before the answer at T + 1')
+        self.assertGreater(read, self.T + 8.5 - 2.5, 'the snapshot was dated more than 2.5 s before it began')
+
+    def test_a_host_behind_is_moved_forward(self):
+        # A host 30 s behind dated a snapshot begun after the pin 30 s before it: the pin stayed for the whole hold.
+        feed = self.feed(-30, lambda at: [{'type': 'clock', 'at': at}])
+        read = self.read(feed, self.T - 22, 1, self.T + 9.6)
+        self.assertGreaterEqual(read, self.T + 1, f'host 30 s behind, snapshotAt T - 22: readAt T + {read - self.T}')
+
+    def test_only_the_first_clock_line_of_a_stream_counts(self):
+        # A second line, a day ahead, is not this stream's clock read once ssh started.
+        feed = self.feed(2, lambda at: [{'type': 'clock', 'at': at}, {'type': 'clock', 'at': at + 86400}])
+        self.assertEqual(feed.recs[0]['ahead'], int(self.OPENED + 2.3) + 1 - self.OPENED)
+
+    def test_a_clock_line_that_is_not_whole_seconds_moves_nothing(self):
+        for bad in ({'type': 'clock'}, {'type': 'clock', 'at': 'x'}, {'type': 'clock', 'at': 1.5e9}, {'type': 'clock', 'at': True},
+                    {'type': 'clock', 'at': -5}, {'type': 'clock', 'at': 10 ** 12}, {'type': 'clock', 'at': None}):
+            feed = self.feed(2, lambda at, bad=bad: [bad])
+            self.assertIsNone(feed.recs[0]['ahead'], f'clock line {bad!r} was taken')
+            self.assertEqual(self.read(feed, self.T + 1, 1, self.T + 4), self.T + 1, f'clock line {bad!r} moved the snapshot')
+
+    def test_with_no_ssh_start_nothing_is_moved(self):
+        # One machine: no ssh, no opened, one clock.
+        self.assertIsNone(ds.clock_ahead({'type': 'clock', 'at': self.T}, None))
+
+    def test_the_clock_line_is_one_json_line_of_the_host_s_date(self):
+        # The text the host runs: its `date +%s`, as the one line take() reads.
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'date'), 'w') as f:
+                f.write('#!/bin/sh\n[ "$1" = +%s ] && echo 1700000123\n')
+            os.chmod(os.path.join(d, 'date'), 0o755)
+            run = __import__('subprocess').run(['bash', '-c', ds.CLOCK + 'echo next'], capture_output=True, text=True,
+                                               env=dict(os.environ, PATH=d + os.pathsep + os.environ['PATH']))
+        self.assertEqual(run.stdout.splitlines(), ['{"type":"clock","at":1700000123}', 'next'], f'CLOCK {ds.CLOCK!r} printed {run.stdout!r}')
+
+
 SNAP_LINE = {'type': 'snapshot', 'snap': {'snapshotAt': 'x'}, 'took': 0}  # a line of the host's stream (watch.py)
 ERR_LINE = {'type': 'error', 'error': 'the snapshot failed: x'}
 

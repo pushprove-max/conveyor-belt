@@ -8,7 +8,8 @@ dashboard.sh --loop runs it beside the page server. For every record conveyor/ho
 object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}), with ssh (the ssh target its
 snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
-snapshot began: the snapshotAt the host wrote in it, else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
+snapshot began, by this machine's clock: the snapshotAt the host wrote in it, less the most the host's clock can be ahead
+(clock_ahead(), from the clock line each ssh stream starts with), else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
 did not read yet) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
 is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot line was a rebuild that timed out, with
@@ -68,15 +69,35 @@ def iso(t):
     return None if t is None else datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def began(snap, now, took):
-    """When the snapshot began: its own snapshotAt (the host's date of its build, so a line that came late through ssh
-    is not dated after what it began before), else `now` less `took`: the line's age, or when it came for a line that
-    names none. A snapshotAt that is not a date, or is after `now`, is not believed."""
+def began(snap, now, took, ahead=None):
+    """When the snapshot began, by this machine's clock: its own snapshotAt (the host's date of its build, so a line that
+    came late through ssh is not dated after what it began before) less `ahead`, the most the host's clock can be ahead
+    of this one (clock_ahead(); None on one machine or with no clock line: not moved), else `now` less `took`: the
+    line's age, or when it came for a line that names none. A snapshotAt that is not a date, or is after `now` once
+    moved, is not believed. So, however far the host's clock is off, a snapshot begun before a control's answer
+    (X-Answered-At, this clock) is dated before it, and any snapshot is dated early by no more than the time ssh took to
+    start its stream and 1 s."""
     try:
         at = calendar.timegm(datetime.datetime.strptime(snap.get('snapshotAt'), '%Y-%m-%dT%H:%M:%SZ').timetuple())
     except (TypeError, ValueError):
         return now - took
+    if ahead is not None:
+        at -= ahead
     return at if at <= now else now - took
+
+
+# The first line of each ssh stream, before `conveyor.sh watch`: the host's clock, for clock_ahead().
+CLOCK = 'printf \'{"type":"clock","at":%s}\\n\' "$(date +%s)"; '
+
+
+def clock_ahead(ev, opened):
+    """The most the host's clock can be ahead of this one (below 0: behind), from the stream's clock line (CLOCK): the
+    host's `date +%s`, whole seconds, so up to 1 s before its clock, read after ssh started at `opened` (this clock).
+    None with no `opened`, or for an `at` that is not a whole number of seconds after 1970 (a bool is not one)."""
+    at = ev.get('at')
+    if opened is None or not isinstance(at, int) or isinstance(at, bool) or not 0 < at < 10 ** 11:
+        return None
+    return at + 1 - opened
 
 
 def lag_of(ev):
@@ -206,7 +227,8 @@ class Feed:
         self.lock = threading.Lock()
         self.recs = [{'repo': repo, 'main': m, 'snap': None, 'overlay': None, 'retried': [], 'repoUrl': None, 'lastPushAt': None, 'up': False,
                       'heardAt': None, 'downAt': time.time(), 'error': 'the stream has not opened yet', 'unreachable': False,
-                      'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None, 'keptAt': None}
+                      'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None, 'keptAt': None,
+                      'opened': None, 'ahead': None}  # when this stream's ssh started, and clock_ahead() of its clock line
                      for repo, m in recs]
         self.wlock = threading.Lock()
         self.dirty = threading.Event()  # data.js is to be built again
@@ -221,8 +243,11 @@ class Feed:
         while True:
             cmd = 'CONVEYOR_MAIN=%s exec bash %s watch' % (shlex.quote(rec['main']), shlex.quote(self.engine + '/conveyor/conveyor.sh'))
             # Over ssh to the build machine, or here on one machine (no target).
+            # Over ssh the host's clock comes first (CLOCK), read once ssh started (opened); a new stream reads it again.
             argv = ['bash', '-c', cmd] if self.target is None else [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', self.target, cmd]
+                'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', self.target, CLOCK + cmd]
+            with self.lock:
+                rec['opened'], rec['ahead'] = (None if self.target is None else time.time()), None
             try:
                 # A group of its own: closing a stream ends everything it started, so nothing holds its pipes open.
                 p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
@@ -286,18 +311,26 @@ class Feed:
         else:
             rec.update(up=True, downAt=None, error=None, unreachable=False, failed=None, failedAt=None, keptAt=now - lag)
 
+    @staticmethod
+    def take_snap(rec, ev, now):
+        # When the snapshot began: what it read is that old, however late the line came (began()). The caller holds
+        # self.lock.
+        took = ev.get('took')
+        took = took if isinstance(took, (int, float)) and not isinstance(took, bool) and 0 <= took < 86400 else 0
+        rec.update(snap=ev['snap'], overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
+                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took, rec['ahead']), failed=None, failedAt=None,
+                   keptAt=None)
+
     def take(self, rec, ev):
         kind, now, changed, slow = ev.get('type'), time.time(), False, False
         with self.lock:
             rec['heardAt'] = now
             if kind == 'snapshot' and isinstance(ev.get('snap'), dict):
-                # When the snapshot began: what it read is that old, however late the line came (began()).
-                took = ev.get('took')
-                took = took if isinstance(took, (int, float)) and not isinstance(took, bool) and 0 <= took < 86400 else 0
-                rec.update(snap=ev['snap'], overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
-                           up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took), failed=None, failedAt=None,
-                           keptAt=None)
+                self.take_snap(rec, ev, now)
                 changed = True
+            elif kind == 'clock':
+                # The first clock line of this stream only: the host's `date +%s` came then, read after `opened`.
+                rec['ahead'] = clock_ahead(ev, rec['opened']) if rec['ahead'] is None else rec['ahead']
             elif kind == 'snapshot' and lag_of(ev) is not None:
                 self.take_lag(rec, lag_of(ev), now)
                 changed = True
