@@ -34,8 +34,9 @@ cardready() {
     [ -z "$pf" ] || [ -z "$from" ] || ! lintyes "$issue" "$pb" "$ph" || { echo "conveyor: card $c: its lint policy change is the one $OWNER approved"; pf=''; }
     # A new stop keeps the widths this diff needs on this main, never the old approval's: a width kept from it (one
     # number for every file, from before each file had its own) hashed the lines next to an edit, and a later main
-    # edit of one of them asked for the yes again.
-    [ -z "$pf" ] || [ -z "$from" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
+    # edit of one of them asked for the yes again. So too when the yes covers the diff: ph is what a stop for a visible
+    # change saves (visgate()) and what a fast merge widens from (settle(), lib/claim.sh).
+    [ -z "$ph" ] || [ -z "$from" ] || { ph=$(lintpolicy "$wt" "$(git -C "$wt" rev-parse HEAD)" "$pl") && ph=${ph%%$'\n'*} && [ -n "$ph" ]; } \
       || { block "$c" "$n" "$wt" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return; }
   fi
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.

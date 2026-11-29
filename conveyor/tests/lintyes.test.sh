@@ -272,6 +272,36 @@ t_lintyesoldwidth() {
   yeslanded && [ "$(blocks | wc -l)" = 2 ] \
     || fail "after main edited c next to the approved .lintrc edit, the approved change did not land: $(blocks | paste -sd'|'); $(yessteps)"
 }
+# Bug (issue 1575 follow-up): the fresh widths replaced the old approval's only when its yes did not cover the diff.
+# Approved, a legacy stop (`<hash> 1`) kept that width in ph, so a later stop for a visible change (a review saying the
+# change differs from the issue's approved section) saved `{".lintrc":1}`, though .lintrc needs none, and its approval
+# asked for the yes again at the next main edit of the line next to .lintrc's edit. That stop saves the width 0.
+t_lintyesheldwidth() {
+  local b old
+  yessetup 'printf "a\nb\n# why\nc\nd\n" > .lintrc; mkdir -p web; echo pay > web/pay.ts' $'USER-VISIBLE: matches\nVERDICT: GO'
+  printf '%s\n' 'USER-VISIBLE: differs: the button is red' 'VERDICT: GO' > "$STUB/review.2"
+  # #7 holds [<another ask line>], then a section naming its change and <approval lines> (the first approves the section).
+  heldissue() { issue 7 2026-01-01 | jq -c --argjson k "$1" --arg a "${2:-}" '[.body = "Make Pay green.\n\n" + (if $a == "" then "" else $a + "\n\n" end)
+    + "## What customers or staff will see\nA green Pay button.\n\n" + ([range($k)] | map("Visible change approved: Dana 2026-01-0\(. + 2) (yes)") | join("\n")) + "\n"]' > "$STUB/issues.json"; }
+  heldissue 1
+  # The hash a legacy stop kept: this .lintrc edit hashed at the one width 1, in a worktree of its own (fx_wt).
+  fx_wt 'printf "a\nb\n# why\nc\nd\n" > .lintrc' .lintrc $'a\nb\nc\nd'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'packget lint l && h=$(lintpolicy "$FXWT" "$(git -C "$FXWT" rev-parse HEAD)" "$l" 1) && h=$(head -n 1 <<<"$h") && [ -n "$h" ] && echo "${h%% *} 1"'
+  old=$(cat "$T/$CASE/run.out"); git -C "$R" worktree remove --force "$FXWT" || fail "the worktree of the legacy hash stayed"
+  [[ $RC = 0 && $old =~ ^[0-9a-f]{40}\ 1$ ]] || fail "lintpolicy at the width 1 gave no hash: $old (exit $RC)"
+  # loop: the policy stop, its approval, the second review and the visible stop are turns of a card's path (cardready())
+  loop run > /dev/null || fail "run exited non-zero"
+  [ "$(blocks)" = "lint policy: needs Dana's yes: it changes lint policy: .lintrc" ] || fail "the first run did not stop for the policy alone: $(blocks)"
+  b=$(ls "$ST"/kept/*/*.body) && jq -c --arg p "$old" '.policy = $p' "$b" > "$b.n" && mv "$b.n" "$b" || fail "no kept body to make old: $(blocks)"
+  heldissue 2 'Keep the button round.'
+  # loop: as above
+  loop run > /dev/null || fail "the run after the approval line exited non-zero"
+  b=$(ls -t "$ST"/kept/*/*.body | head -n 1)
+  [ "$(blocks | wc -l)" = 2 ] && [[ $(blocks | tail -n 1) == "visible to customers or staff: needs Dana's yes: it differs from the change approved before the build: the button is red" ]] \
+    && jq -e '.policy | test(" [{]\".lintrc\":0[}]$")' "$b" > /dev/null \
+    || fail "the stop for the visible change after the approved old width 1 did not keep .lintrc's own width 0: $(blocks | paste -sd'|'); $(yessteps); $(cat "$b" 2>&1)"
+}
 # Bug: a yes covers more than the policy diff it was given for: a session after the yes (the issue's ask changed, so
 # the kept patch gets one) edits .lintrc again, and the card lands on the old yes. It stops again.
 t_lintyesagain() {
