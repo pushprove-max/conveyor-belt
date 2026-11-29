@@ -456,8 +456,21 @@ done
 # words gave the PATCH the Benefit line. Bug (E3): with no command that starts with gh, the first one that names gh
 # (a printf) was read, not the xargs that runs the PATCH. Bug (E3): a later direct PATCH of issue 8 was read for the
 # xargs PATCH of issue 7 too, so good.md gave issue 7's body the Benefit line.
-for c in "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
+# Bug (E2): `bash /usr/bin/gh` and `sh gh` run no gh (bash cannot run the gh binary as a script), but `bash` and `sh`
+# were wrappers before any word, so their body file gave the PATCH the Benefit line. Bug (E1): `sh` before
+# conveyor.sh or foreman.sh runs no gh (a POSIX sh such as dash stops in these bash scripts), but was read as their
+# runner, so a later `sh conveyor.sh gh-write` or `testissue` gave the PATCH its Benefit line. Bug (E2, round 2):
+# `bash --conveyor.sh` runs nothing (bash refuses the option), but a word that ends in conveyor.sh or foreman.sh was
+# read as the script. Bug (E3, round 2): a later `sh conveyor.sh testissue` made the PATCH a testissue, so it was
+# refused for its Cause section, not its Benefit line.
+for c in "gh $u; bash --conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash --conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; bash --foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \ "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
   "printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f; gh api -X PATCH repos/example/alpha/issues/8 -F body=@\"$T/good.md\"" \
+  "gh $u; bash /usr/bin/gh issue create --body-file \"$T/good.md\"" "gh $u; sh gh issue create --body-file \"$T/good.md\"" \
+  "gh $u; sh conveyor/conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; sh conveyor/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; sh conveyor/foreman/foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
   "command -v gh api -F body=@$T/good.md; gh $u" "printf '%s\n' gh api -F body=@$T/good.md; printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f"; do
   nobenefit "$c"
 done
