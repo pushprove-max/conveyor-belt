@@ -117,3 +117,36 @@ own_heredoc() {
   done
   if [ "$n" = 0 ]; then echo none; elif [ "$n" = 1 ] && [ "$bad" = 0 ] && [ "$4" = - ]; then echo body; else echo no; fi
 }
+# stdin_redirs <text> <unquoted text> <at> <end>: the redirections of stdin the command from <at> to <end> of the text
+# has (outside its `$(...)` and backquote parts; the text with its here-document bodies made spaces, and its unquoted
+# form, as own_heredoc is given it), printed one a line, each as written with up to 40 bytes of its word: each `<`,
+# `<&`, `<>`, `<<WORD` and `<<<` with no fd number before it, or fd 0. A `<(...)` and a `\<` are no redirection, and
+# one after another fd number (`3<<A`) is not stdin; one after a word that is not all digits (`-3<x`, `'3'<x`) is. A
+# line continuation is no character (`<\` and `<<` on the next line are one `<<<`).
+stdin_redirs() {
+  local -x LC_ALL=C
+  local h=${1:$3:$4-$3} t i=0 n c k a w p fd='(^|[[:space:];&|()])([0-9]+)$' wd='^[[:blank:]]*[^[:space:];&|()<>]*'
+  t=$(toplevel "${2:$3:$4-$3}"); n=${#t}
+  while [ "$i" -lt "$n" ]; do
+    c=${t:i:1}
+    if [ "$c" = '\' ]; then i=$((i + 2)); continue; fi
+    [ "$c" = '<' ] || { i=$((i + 1)); continue; }
+    p=${t:0:i}; p=${p//$'\\\n'/} a=$i k=''
+    while [ "$i" -lt "$n" ]; do
+      if [ "${t:i:1}" = '<' ]; then k+='<' i=$((i + 1)); elif [ "${t:i:2}" = $'\\\n' ]; then i=$((i + 2)); else break; fi
+    done
+    [[ $k == '<' && ${t:i:1} == '(' ]] && continue
+    if [[ $p =~ $fd ]]; then w=${BASH_REMATCH[2]}; [[ $w =~ ^0+$ ]] || continue; a=$((a - ${#w})); fi
+    # The word: after the `&` or `>` of `<&` or `<>` and blanks, up to a blank or a character that ends a word; it is printed from <text>, with its quotes.
+    [[ $k == '<' && ${t:i:1} == [\&\>] ]] && i=$((i + 1)); [[ ${t:i} =~ $wd ]]
+    i=$((i + ${#BASH_REMATCH[0]})); w=${h:a:i-a}; w=${w//$'\\\n'/}; w=${w//$'\n'/ }
+    [ "${#w}" -le 40 ] || w="${w:0:40}..."
+    printf '%s\n' "$w"
+  done
+}
+# stdin_refusal <what>: 1 when FT_STDIN (filing_part) is empty; else 0, with the refusal text that names the stdin
+# redirections of the `--body-file -` and <what> of the body could not be checked in, printed.
+stdin_refusal() {
+  [ -n "$FT_STDIN" ] || return 1
+  printf 'Not run: the command reads its body from stdin (--body-file -) and redirects stdin more than once (%s). Bash gives it only the last one, so its %s could not be checked. Keep one stdin redirection, or name the body file in --body-file, and run the command again.' "$FT_STDIN" "$1"
+}

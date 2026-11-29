@@ -119,9 +119,10 @@ issue_no_donewhen() {
 }
 # donewhen_refusal: the refusal text of no_donewhen: ISSUEFORM_WHY (lib/issueform.sh, which lib.sh sources), the text
 # gh_write gives, or, when the body file the command names cannot be read, a text that names its path (FT_UNREAD), or,
-# for a body option word dw_bodies cannot read, a text that names that word (FT_DWODD).
+# for a body option word dw_bodies cannot read, a text that names that word (FT_DWODD), or the stdin redirections it
+# cannot tell apart (stdin_refusal).
 donewhen_refusal() {
-  if [ -n "$FT_UNREAD" ]; then
+  if stdin_refusal '"## Done when" section'; then :; elif [ -n "$FT_UNREAD" ]; then
     printf 'Not run: the body file %s cannot be read, so its "## Done when" section could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   elif [ -n "$FT_DWODD" ]; then
     printf 'Not run: the body option %s is written with a quote, a backslash or a cat that is not one whole word of one plain file name, so its "## Done when" section could not be checked. Write it as --body <text>, -b <text> or --body "$(cat <file>)", and run the command again.' "$FT_DWODD"

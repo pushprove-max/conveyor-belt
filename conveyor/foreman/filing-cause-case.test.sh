@@ -168,6 +168,23 @@ own 'gh x --body-file - <<A <<B' - no
 own 'gh x --body-file - <<A <<<b' - no
 own 'gh x --body-file - < y <<A' - no
 own 'gh x --body-file - 3<<A' - no
+# stdin_redirs lists the stdin redirections Bash gives stdin from (only the last wins), as written, so the filing hook
+# reads none of two and names them. Bug caught: `<<<'x' <<A` and `< y <<A` were each read as one body.
+redirs() {
+  local got; got=$(stdin_redirs "$1" "$(unquoted "$1")" 0 "${#1}")
+  [ "$got" = "$2" ] || fail "stdin_redirs of '$1' printed '$got', not '$2'"
+}
+redirs '' ''
+redirs 'gh x --body-file -' ''
+redirs 'gh x --body-file - <<A' '<<A'
+redirs "gh x --body-file - <<<'a b' <<A" "<<<'a b'"$'\n<<A'
+redirs 'gh x --body-file - < y <<A' $'< y\n<<A'
+redirs 'gh x --body-file - < y < z <<<x' $'< y\n< z\n<<<x'
+redirs 'gh x --body-file - <(a) 3<<A 2<&1 10<y \< z <<A' '<<A'
+redirs 'gh x --body-file - 0<y -3<z <&4 <>w;' $'0<y\n<z\n<&4\n<>w'
+redirs 'gh x --body-file - <\'$'\n''<<y' '<<<y'
+redirs "gh x --body-file - <<<'$(printf 'a%.0s' {1..50})'" "<<<'$(printf 'a%.0s' {1..36})..."
+redirs 'gh x --title "$(cat <<T)" --body-file - <<A' '<<A'
 }
 
 cases=(comment after heredoc bodyfile pipe pipedfrom ownheredoc)

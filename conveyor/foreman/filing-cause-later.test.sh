@@ -29,6 +29,14 @@ refused() {
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause"))' <<<"$out" >/dev/null \
     || fail "a fix issue whose Cause section is only in another command was not refused; command: $1; output: $out"
 }
+# twostdin <command> <redirections>: the hook refuses it naming its stdin redirections (stdin_refusal), not a missing section.
+twostdin() {
+  out=$(hook "$1")
+  jq -e --arg r "($2)" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason
+    | startswith("Not run: the command reads its body from stdin (--body-file -) and redirects stdin more than once \($r).")
+      and contains("its \"## Cause\" section could not be checked"))' <<<"$out" >/dev/null \
+    || fail "a body read from stdin with two stdin redirections was not refused naming them ($2); command: $1; output: $out"
+}
 # lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check, after the ones these cases check
 # (filing-donewhen.test.sh checks that one).
 lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null; }
@@ -143,6 +151,24 @@ refused "cat <<'GOOD' | $G --body-file - <<'BAD'"$'\n'"$C"$'\nGOOD\nIt breaks.\n
 refused "$G --body \"It breaks.\" <<'EOF'"$'\n'"$C"$'\nEOF'
 refused "$G --body \"It breaks.\" <<EOF"$'\n'"$C"$'\nEOF'
 refused "$G --body-file - <<GOOD <<BAD"$'\n'"$C"$'\nGOOD\nIt breaks.\nBAD'
+# Bug caught: Bash gives stdin only the last of two stdin redirections, yet the hook read an earlier one: the
+# here-string of `<<<'...' <<BAD` (inline_bodies) and the file of `< good.md <<BAD`, `< good.md <<<'...'` and
+# `< good.md < bad.md` (stdin_file reads the first `< file`). One stdin redirection, beside a `3<<A` that is no
+# stdin, is still read.
+# Bug caught (the refusal): the Foreman was told to add a Cause section the body already has (`< good.md < good.md`),
+# not which redirections the hook cannot tell apart. Bug caught (`2>&1`): the `&` of a redirection ended the filing
+# command, so a `< bad.md` after it was not counted and `good.md` was read.
+printf '%s\n' "$C" > "$M/good.md" && printf 'It breaks.\n' > "$M/bad.md" || fail "the body files were not made"
+twostdin "$G --body-file - <<<'$C' <<BAD"$'\nIt breaks.\nBAD' "<<<'## Cause The cache is stale. Benefit..., <<BAD"
+twostdin "$G --body-file - < good.md <<BAD"$'\nIt breaks.\nBAD' '< good.md, <<BAD'
+twostdin "$G --body-file - < good.md <<<'It breaks.'" "< good.md, <<<'It breaks.'"
+twostdin "$G --body-file - < good.md < bad.md" '< good.md, < bad.md'
+twostdin "$G --body-file - < good.md < good.md" '< good.md, < good.md'
+twostdin "$G --body-file - < good.md 2>&1 < bad.md" '< good.md, < bad.md'
+twostdin "$G --body-file - < good.md &>/dev/null 0<&3" '< good.md, 0<&3'
+filed "$G --body-file - < good.md 2>&1"
+filed "$G --body-file - < good.md"
+filed "$G --body-file - <<<'$C' 3<<A"$'\nIt breaks.\nA'
 }
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.

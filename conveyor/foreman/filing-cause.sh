@@ -137,7 +137,7 @@ unfenced() {
 }
 # breaks (how each escape written in a body quote is read): filing-escape.sh.
 . "${BASH_SOURCE[0]%/*}/filing-escape.sh" || return 1
-# FC_CASE (the awk function opencase(t) the scanners below read a `case` in a `$(...)` with), pipe_start, piped_from, own_heredoc: filing-cause-case.sh.
+# FC_CASE (the awk function opencase(t) the scanners below read a `case` in a `$(...)` with), pipe_start, piped_from, own_heredoc, stdin_redirs: filing-cause-case.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-case.sh" || return 1
 # uncommented <command>: the command with the text of each shell comment made spaces, as bash reads no word in it: a `#`
 # that starts a word outside a quote, up to the end of its line (a backslash there continues no line). A quote in a
@@ -280,8 +280,8 @@ heredocs() {
 }
 # filing_read <hook input>: reads the issue text of a filing command, once, for no_cause and no_design: 0 when the
 # command files an issue, with one entry for each issue it files (filing_parts) in FT_TEXTS, FT_TIS, FT_OS,
-# FT_UNREADS, FT_DWS and FT_DWODDS, each as filing_part reads it; 1 when it files none (the six are then not set).
-FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=()
+# FT_UNREADS, FT_DWS, FT_DWODDS and FT_STDINS, each as filing_part reads it; 1 when it files none (the seven are then not set).
+FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=()
 filing_read() {
   local cmd t p k n d pre='' bo parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
@@ -293,14 +293,14 @@ filing_read() {
   d=$(jq -r '.cwd // empty | strings' <<<"$1" 2>/dev/null); [ -n "$d" ] || d=$PWD
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
-  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=()
+  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=()
   mapfile -d '' parts < <(filing_parts "$cmd")
   # A part with more than one `"$(cat <file>)"` body word is read once for each, so each file is checked alone.
   for p in "${parts[@]}"; do
     k=0 bo=$(heredocs "$pre" 0); [[ $pre != *$'\n' ]] || bo+=$'\n'
     while :; do
       filing_part "$p" "$k" "$d" "$bo"
-      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW") FT_DWODDS+=("$FT_DWODD")
+      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW") FT_DWODDS+=("$FT_DWODD") FT_STDINS+=("$FT_STDIN")
       n=$FT_NCAT k=$((k + 1))
       [ "$k" -lt "$n" ] || break
     done
@@ -383,7 +383,7 @@ shell_word() {
 # `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
 # gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
 # when more than one does or one beside a match at a start (`... | xargs gh api ...; gh api ...`); the text whole when
-# no command does. A command ends at an unquoted `;`, `&`, `|` or newline, or at the `)` or backquote that closes
+# no command does. A command ends at an unquoted `;`, `&`, `|` or newline (a `&` of a redirection, `2>&1`, `<&0` or `&>x`, ends none), or at the `)` or backquote that closes
 # the `(` or backquote it is in; a `$(...)` or a backquote
 # part in it (`--body "$(cat x.md)"`, `--title "`printf x`"`) is part of it. The words of a nested part are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
@@ -446,7 +446,7 @@ filing_cmd() {
         if (ch == "`" && k[d] == "`") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
         if (ch == "(" || ch == "`") { t[d] = t[d] c; b[++d] = i + 1; p[d] = i + 1; t[d] = ""; k[d] = ch; continue }
         if (ch == ")" && k[d] == "(" && !opencase(substr(q, p[d], i - p[d]))) { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
-        if (ch ~ /[;&|\n)]/) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
+        if (ch ~ /[;&|\n)]/ && !(ch == "&" && (substr(q, i + 1, 1) == ">" || substr(q, i - 1, 1) ~ /[<>]/))) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
   [ -n "$best" ] || best=$ex
@@ -611,24 +611,24 @@ inline_bodies() {
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
 # path of the body file it names when that file cannot be read (else empty), FT_DW the body text the Done-when check
-# reads (issue_no_donewhen), FT_DWODD a body option word it cannot read (dw_bodies). FT_NCAT: how many `"$(cat <file>)"` body
+# reads (issue_no_donewhen), FT_DWODD a body option word it cannot read (dw_bodies), FT_STDIN the stdin redirections of a `--body-file -` that has more than one (else empty). FT_NCAT: how many `"$(cat <file>)"` body
 # words the part has; the text read carries the file of the one numbered k (from 0, the default). A relative body file
 # is read from <dir> (the folder the command starts in, the current one by default) moved by the `cd` commands before
 # it (cd_dir), in <before> (the command text before the part, with its comments and here-document bodies left out, as
 # in FT_O) and in the part.
-FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW='' FT_DWODD=''
+FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW='' FT_DWODD='' FT_STDIN=''
 filing_part() {
   local cmd=$1 k=${2:-0} d=${3-$PWD} f t ti=0 fc='' bd r='' bo=${4-}
   # u: the command with its shell comments made spaces (uncommented), as bash reads no word in them. o: u with its
   # here-document bodies left out (heredocs), so a quote in a body (`It's`) opens no quote that hides a comment after the
   # body. The options (`ask ... testissue`, `--body-file`, its `< file`, `--label`) are read in o: one written in a
   # comment or a body is none.
-  local u uq o
+  local u uq o sf=''
   u=$(uncommented "$cmd")
   o=$(heredocs "$cmd" 0)
   # j: o with its line continuations (a backslash before a newline) taken out, as Bash reads its words.
   local j=${o//$'\\\n'/}
-  FT_UNREAD='' FT_NCAT=0 FT_DWODD='' f=''
+  FT_UNREAD='' FT_NCAT=0 FT_DWODD='' FT_STDIN='' f=''
   # jc: the command in j that files the issue (filing_cmd): its body options are read there, not in a later command.
   local jc ja
   jc=$(filing_cmd "$j"); ja=${j%%"$jc"*}
@@ -640,9 +640,8 @@ filing_part() {
   # jc; ja, the part of j before jc, makes it the place in j, so the `cd` commands before jc are read.
   if body_file "$jc"; then
     f=$BF bd=$(cd_dir "$d" "$j" "$((${#ja} + BF_AT))" "$bo")
-    # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads jc
-    # outside its `$(...)` (toplevel), with its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
-    [ "$f" != - ] || f=$(stdin_file "$(toplevel "$jc")") || f=-
+    # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads jc outside its `$(...)` (toplevel), with its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
+    [ "$f" != - ] || { sf=1; f=$(stdin_file "$(toplevel "$jc")") || f=-; }
     if [ "$f" != - ] && { ! r=$(at_dir "$bd" "$f") || [ ! -f "$r" ] || ! fc=$(cat "$r" 2>/dev/null); }; then FT_UNREAD=${r:-$f}; fi
   fi
   # A line inside a fenced code block (``` or ~~~) is no heading: the headings are read from the text without its fences.
@@ -654,8 +653,7 @@ filing_part() {
   # In u a quote, a `<<WORD` or a heading in a comment is read as none. An inline body is found and read in u; a here-document body is read from cmd, as a `#` line in it
   # is Markdown, not a comment, and the text around it from u (heredocs). The `<<WORD` is looked for outside quotes (unquoted): one in a quote is text. A `<<<` is
   # a here-string, no here-document: its last two `<` start none. uq: the unquoted text with its line continuations
-  # taken out after the quotes are made x (one in a quote is text), as Bash joins `<\` at a line end and a next-line
-  # `<<` into one `<<<`.
+  # taken out after the quotes are made x (one in a quote is text), as Bash joins `<\` at a line end and a next-line `<<` into one `<<<`.
   # The headings are read up to the end of the command that files the issue (se: where it ends in cmd, found by filing_cmd
   # in cmd with its bodies made spaces, as heredocs 2 and uncommented keep the places): a later command's inline text or
   # here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. They are read from where the command that pipes into it starts (ps, pipe_start): a body piped in
@@ -663,6 +661,8 @@ filing_part() {
   local sp se us h2 ps oh q2
   h2=$(heredocs "$cmd" 2); sp=$(filing_cmd "$h2" at); sp=${sp:-0 0}; se=$((${sp% *} + ${sp#* }))
   q2=$(unquoted "$h2"); ps=$(piped_from "$q2" "${sp% *}" "$f" "$se"); uq=$(unquoted "$u"); bcut "$uq" "$ps" $((se - ps)); uq=${BCUT//$'\\\n'/}
+  # sf: `--body-file -` with two or more stdin redirections (stdin_redirs: `<<<'x' <<BAD`, `< good.md <<BAD`) files the last alone, as Bash gives stdin only the last: none is read, and the checks refuse it naming them (FT_STDIN, stdin_refusal).
+  local rs=''; [ -z "$sf" ] || rs=$(stdin_redirs "$h2" "$q2" "${sp% *}" "$se"); if [[ $rs == *$'\n'* ]]; then FT_TEXT='' FT_TI=$ti FT_O=$o FT_UNREAD='' FT_DW='' FT_DWODD='' FT_STDIN=${rs//$'\n'/, }; return 0; fi
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the inline bodies read as Bash reads them (dw_bodies) and a body file whole,
   # each with its fenced blocks kept. A here-document of the filing command itself that gh does not read (own_heredoc `no`) is no text: the inline bodies are read in h2, where its body is spaces (`--body "It breaks." <<EOF` files `It breaks.`).
   local dw='' dl=''; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f")
@@ -726,7 +726,7 @@ has_heading() {
 filing_each() {
   local i
   for i in "${!FT_TEXTS[@]}"; do
-    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]} FT_DWODD=${FT_DWODDS[i]-}
+    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]} FT_DWODD=${FT_DWODDS[i]-} FT_STDIN=${FT_STDINS[i]-}
     "$1" && return 0
   done
   return 1
@@ -741,9 +741,9 @@ issue_no_cause() {
   grep -qiE "(^|[[:space:]])(--label|-l)(=|[[:space:]]+)?[\"']?([^[:space:]\"']*,)?bug([,\"'[:space:]]|\$)" <<<"$FT_O"
 }
 # cause_refusal: the refusal text of no_cause: NO_CAUSE, or, when the body file the command names cannot be read, a text
-# that names its path (FT_UNREAD), as its Cause section could not be seen.
+# that names its path (FT_UNREAD), as its Cause section could not be seen, or the stdin redirections it cannot tell apart (stdin_refusal).
 cause_refusal() {
-  if [ -n "$FT_UNREAD" ]; then
+  if stdin_refusal '"## Cause" section'; then :; elif [ -n "$FT_UNREAD" ]; then
     printf 'Not run: the body file %s cannot be read, so its "## Cause" section could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_CAUSE"; fi
 }
@@ -788,9 +788,9 @@ issue_files() {
       && if [ "$RD_C" = 1 ]; then rest_post; else [[ $t =~ ${s}${fl}[^[:space:]] ]]; fi; }; }; }
 }
 # benefit_refusal: the refusal text of no_benefit: NO_BENEFIT, or, when the body file the command names cannot be read,
-# a text that names its path (FT_UNREAD).
+# a text that names its path (FT_UNREAD), or the stdin redirections it cannot tell apart (stdin_refusal).
 benefit_refusal() {
-  if [ -n "$FT_UNREAD" ]; then
+  if stdin_refusal '"Benefit:" line'; then :; elif [ -n "$FT_UNREAD" ]; then
     printf 'Not run: the body file %s cannot be read, so its "Benefit:" line could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_BENEFIT"; fi
 }
