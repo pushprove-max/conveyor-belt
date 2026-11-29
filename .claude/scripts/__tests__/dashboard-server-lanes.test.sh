@@ -37,6 +37,15 @@ for args in ([], ['lend'], ['lend', 'yes'], ['[["test","test"]]'], ['[["nope"]]'
     check('refuses %s' % ' '.join(map(str, args)), not ok(args), args)
 cmd = ds.control_script('lanes', ['[[],["test","red"]]'], '/m', '2026-11-20', '/r', 'u')
 check('runs control lanes, quoted', cmd.endswith(""" control lanes '[[],["test","red"]]'"""), cmd)
+# Bug: the Rules tab's Undo of a Lanes change overwrote lanes saved since; it now sends `<lanes> from <the lanes its
+# change left>` (t_lanesfrom), so the server takes that shape, both lists checked, and no other third word.
+for args in (['[[],[],["test"]]', 'from', '[["issue"],[],["test"]]'], ['[]', 'from', '[]']):
+    check('takes %s' % ' '.join(args), ok(args), args)
+for args in (['[[]]', 'from'], ['[[]]', 'to', '[[]]'], ['[[]]', 'from', '[["nope"]]'], ['[["nope"]]', 'from', '[[]]'], ['[[]]', 'from', '[[]]', '[[]]'],
+             ['[[]]', 'from', '[[]]; id']):
+    check('refuses %s' % ' '.join(args), not ok(args), args)
+cmd = ds.control_script('lanes', ['[[]]', 'from', '[["test"]]'], '/m', '2026-11-20', '/r', 'u')
+check('runs control lanes from, quoted', cmd.endswith(""" control lanes '[[]]' from '[["test"]]'"""), cmd)
 # Bug: the setup's Next sends `cap off keep`, so the host refuses a cap that cuts a lane given kinds after the Board's
 # snapshot (t_capkeep); a server that refused keep left Next unable to save the default of Cards at once.
 cap = lambda args: ds.control_ok({'action': 'cap', 'args': args, 'repo': 'project'})

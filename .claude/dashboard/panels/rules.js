@@ -192,8 +192,8 @@
     return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
-  // pins: those an Undo that sends a whole order was made for (control.pins); left out (undefined) for any other Undo.
-  const lastWrite = (what, undo, repo, pins) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, pins }; lastPut(all); };
+  // pins (lanes): those an Undo that sends a whole order (lanes) was made for (control.pins, lanesLeft); else undefined.
+  const lastWrite = (what, undo, repo, pins, lanes) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, pins, lanes }; lastPut(all); };
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
   // that is not one setting (release, order, unpin...) or a role the record names by its model alone.
   function undoOf(c, action, a) {
@@ -366,8 +366,8 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
-        const pins = isUndo(undo) && undo.some((x) => x[0] === 'order'), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, () => run(undo, `undid: ${what}`, null, null, repo, shown), repo) : null;
-        lastWrite(what, undo || null, repo, pins ? window.DASH_APP.control.pins(left) : undefined);
+        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), pins = isUndo(undo) && undo.some((x) => x[0] === 'order'), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => run(undo, `undid: ${what}`, null, null, repo, shown)), repo) : null;
+        lastWrite(what, undo || null, repo, pins ? window.DASH_APP.control.pins(left) : undefined, held);
         if (done && repo === S.d.repo) done();
         const shown =u && pins ? window.DASH_APP.control.undo(u, repo, left, () => (repo === S.d.repo ? ctl() : (S.kept.get(repo) || {}).ctl || null), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u; tell('Done. Queue forecast updates in about a minute.', shown);  // shown: kept by a refused Undo (again)
       }
@@ -494,15 +494,15 @@
   }
   // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
   // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>". One
-  // that sends a whole order shows only while the pins are those its change left (none kept: no Undo), as it drops a pin.
+  // that sends a whole order (or lanes: lanesHeld) shows only while the pins (lanes) are those its change left (none kept: no Undo).
   function lastLine(act = 'undo') {
     const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
     line.append(h('span', 'rules-last-what', mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet'));
-    if (mine && mine.undo && ctl() && (!mine.undo.some((x) => x[0] === 'order') || (typeof mine.pins === 'string' && mine.pins === window.DASH_APP.control.pins(ctl())))) {
+    if (mine && mine.undo && ctl() && (!mine.undo.some((x) => x[0] === 'order') || (typeof mine.pins === 'string' && mine.pins === window.DASH_APP.control.pins(ctl()))) && lanesHeld(mine.undo, mine.lanes)) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
-        () => undoAsk(u, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));
+        () => undoAsk(u, lanesStill(u, mine.lanes, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null)))));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
@@ -669,7 +669,7 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
-    presetsPanel } = shared;
+    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);

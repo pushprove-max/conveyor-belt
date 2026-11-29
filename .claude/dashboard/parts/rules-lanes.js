@@ -9,7 +9,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let S, list, ctl, send, run, words, CAP0, button, choice, seg, plural, row, draw, on;
+  let S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on;
   // The kinds, as the control record names them (LANEKINDS, conveyor/lib/control.sh), and their names. belt.js has the
   // names too, for its lane chip.
   const KINDS = [['issue', 'GitHub issues'], ['followup', 'Review follow-ups'], ['test', 'Test fixes'], ['red', 'Main-red fixes'],
@@ -88,8 +88,9 @@
     return el;
   }
   const dot = (k) => { const d = S.ctx.h('span', `lanes-dot lk-${k}`); d.setAttribute('aria-hidden', 'true'); return d; };
-  // A lanes change, sent at once; Undo sends the lanes shown before it. Both keep the record's lanes past those shown
-  // (tail: the lanes past Cards at once, which come back when it is raised; `control lanes` keeps them).
+  // A lanes change, sent at once; Undo sends the lanes shown before it, and only while the record holds the lanes the
+  // change left (lanesStill). Both keep the record's lanes past those shown (tail: the lanes past Cards
+  // at once, which come back when it is raised; `control lanes` keeps them).
   const sendLanes = (next, was, tail) => send('lanes', [JSON.stringify(next.concat(tail))], null, ['lanes', [JSON.stringify(was.concat(tail))]]);
   // The record's lanes past the n shown (up to SHOWN), each with its known kinds once; none past the last with kinds.
   function lanesPast(c, n) {
@@ -224,10 +225,30 @@
     if (was.length > (to === 'off' ? CAP0 : Number(to))) undo.push(['lanes', [JSON.stringify(was)]]);
     return run([['cap', [to]]], words('cap', [to]), null, undo);
   }
+  // An Undo that sends a list of lanes (a Lanes change's, or a lower cap's) stands only while the record holds the
+  // lanes its change left: sent after `control lanes` changed them, it would overwrite those lanes. lanesLeft: those
+  // lanes as text, from the host's answer rec (null: no answer read, so no Undo; undefined: the steps send no lanes).
+  // lanesHeld: whether that Undo stands now. lanesStill: go when it stands, else a note on why it sends nothing.
+  // lanesFrom: the steps with each lanes list sent as `lanes <list> from <those lanes>`, so the host changes nothing
+  // when the lanes changed since, even when the Board has not read that change yet (`control lanes ... from`).
+  const isLanes = (s) => Array.isArray(s) && s[0] === 'lanes' && Array.isArray(s[1]) && s[1][0] !== 'lend';
+  const setsLanes = (u) => Array.isArray(u) && u.some(isLanes);
+  const lanesText = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.lanes) ? JSON.stringify(rec.lanes) : null);
+  const lanesLeft = (steps, rec) => (setsLanes(steps) ? lanesText(rec) : undefined);
+  const lanesFrom = (steps, rec) => {
+    const held = lanesLeft(steps, rec);
+    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? ['lanes', [s[1][0], 'from', held]] : s)) : steps;
+  };
+  const lanesHeld = (steps, held) => !setsLanes(steps) || (typeof held === 'string' && held === lanesText(ctl()));
+  const lanesStill = (steps, held, go) => () => {
+    if (lanesHeld(steps, held)) return go();
+    say('Not undone: the lanes changed since that change. Its Undo would overwrite them.', null);
+    return Promise.resolve(false);
+  };
   // Escape drops a kind picked from the tray.
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S && S.laneHeld) { S.laneHeld = null; draw(); } });
   window.DASH_APP.part('rules-lanes', function (shared) {
-    ({ S, list, ctl, send, run, words, CAP0, button, choice, seg, plural, row, draw, on } = shared);
-    return { rulesLanes, capSend };
+    ({ S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on } = shared);
+    return { rulesLanes, capSend, lanesLeft, lanesFrom, lanesHeld, lanesStill };
   });
 })();

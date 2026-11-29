@@ -1217,14 +1217,20 @@ on that lane. A queued card that a card on the belt waits for starts on a free l
 its kind and no other card starts, it starts on no lane, so that the wait can end. When you lower the cards
 at once, the last lanes go, and their kinds go with them. When you raise it, the new lanes are open. A lane that
 `conveyor.sh control lanes` saves past the cards at once stays in the record, and comes back with its kinds when you
-raise the cards at once. A change on Lanes on the Rules tab, and its Undo, keep that lane too. The control record
+raise the cards at once. A change on Lanes on the Rules tab, and its Undo, keep that lane too. When the lanes change
+after a change on the Rules tab, for example with `conveyor.sh control lanes`, its Undo changes no lanes and says why,
+and **Last change here** shows no Undo for it. This is also true when the Board does not show the new lanes yet,
+because the host refuses the Undo. A lower cards at once that cut lanes gets the same check on the lanes its Undo puts
+back. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
 lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
 wide or less, the lanes stack, one lane to a row.
 
 `conveyor.sh control lanes '<lanes>'` sets the lanes: a JSON array with Card 1 first. Each lane is an array of kinds in
 their order, and `[]` is an open lane. For example, `conveyor.sh control lanes '[[], ["test", "red"]]'` keeps Card 2 for
-test fixes and main-red fixes, test fixes first. The Rules tab shows the queue as it goes through the lanes, and each
+test fixes and main-red fixes, test fixes first. `conveyor.sh control lanes '<lanes>' from '<was>'` sets them only
+while the record holds the lanes `<was>` (`[]` when it lists none), and else changes nothing. The Rules tab's Undo
+sends it this way. The Rules tab shows the queue as it goes through the lanes, and each
 card on the belt shows its lane ("Card 2") in the colour of its kind.
 
 Setup writes the control record of a new project. In it, new issues start held, and each issue that is open at setup

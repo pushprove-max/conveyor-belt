@@ -29,7 +29,8 @@ each project that builds, reviews, tests or lands, and leaves out the waiting ca
 
 `conveyor.sh control lanes '<lanes>'` sets the kinds of card that each card at once can start (Lanes on the Rules tab;
 docs/configuration.md, Lanes): a JSON array with Card 1 first, each lane an array of kinds in their order, `[]` for an
-open lane. `conveyor.sh control lanes lend on|off` sets what a lane with kinds does while the queue has none of its
+open lane. With `from '<was>'` after the lanes, it sets them only while the record holds the lanes `<was>`.
+`conveyor.sh control lanes lend on|off` sets what a lane with kinds does while the queue has none of its
 kinds: it starts the next card of any kind (on), or it stays free for them (off, the default). A card that starts on a
 lane names its lane and its kind on its picked line.
 

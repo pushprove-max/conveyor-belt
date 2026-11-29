@@ -98,8 +98,8 @@ def control_ok(body):
         return n == 0
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
-    if a == 'lanes':  # what kinds each card at once may run (control lanes <json array>), or a lane's lend (control lanes lend on|off)
-        return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0]))
+    if a == 'lanes':  # what kinds each card at once may run (control lanes <json array> [from <the lanes held>]), or a lane's lend (control lanes lend on|off)
+        return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0])) or (n == 3 and v[1] == 'from' and lanes_ok(v[0]) and lanes_ok(v[2]))
     if a == 'guard':
         return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'atonce':  # the test files a parallel release suite runs at once

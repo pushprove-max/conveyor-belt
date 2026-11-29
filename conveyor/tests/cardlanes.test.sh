@@ -111,6 +111,31 @@ t_capkeep() {
   loop control lanes '[]' > /dev/null && loop control cap 3 keep > /dev/null || fail "control cap 3 keep with no lanes listed was refused"
 }
 
+# Bug: the Rules tab's Undo of a Lanes change sent the lanes from before it, and the host wrote them whole, so a
+# `control lanes` saved after the change (Card 3 to red) was overwritten, even one the Board had not read yet. The Undo
+# now sends `lanes <list> from <the lanes its change left>`: the host checks the record it holds under the lock and
+# changes nothing when the lanes changed since.
+t_lanesfrom() {
+  setup '[]'
+  local out x
+  loop control cap 2 > /dev/null && loop control lanes '[["issue"],[],["test"]]' > /dev/null || fail "cap 2 and the lanes were refused"
+  loop control lanes '[["issue"],[],["red"]]' > /dev/null || fail "control lanes after the Board's change was refused"
+  out=$(loop control lanes '[[],[],["test"]]' from '[["issue"],[],["test"]]' 2>&1); [ $? = 2 ] && grep -q 'they changed since; nothing changed' <<<"$out" \
+    || fail "control lanes '[[],[],[\"test\"]]' from '[[\"issue\"],[],[\"test\"]]' over [[\"issue\"],[],[\"red\"]] was not refused: $out"
+  [ "$(jq -c .lanes "$ST/control.json")" = '[["issue"],[],["red"]]' ] || fail "a refused lanes from changed the lanes: $(jq -c .lanes "$ST/control.json")"
+  loop control lanes '[[],[],["red"]]' from '[["issue"],[],["red"]]' > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],[],["red"]]' ] \
+    || fail "control lanes '[[],[],[\"red\"]]' from the lanes held did not write them: $(jq -c .lanes "$ST/control.json")"
+  # A record that lists no lanes holds [] (all open).
+  jq 'del(.lanes)' "$ST/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$ST/control.json"
+  loop control lanes '[["test"]]' from '[]' > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[["test"]]' ] \
+    || fail "control lanes '[[\"test\"]]' from '[]' over a record with no lanes did not write them: $(jq -c .lanes "$ST/control.json")"
+  out=$(loop control lanes '[[]]' from '[["nope"]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from '[[\"nope\"]]' was not refused: $out"
+  out=$(loop control lanes '[[]]' from 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from was not refused: $out"
+  out=$(loop control lanes '[[]]' to '[["test"]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' to '[[\"test\"]]' was not refused: $out"
+  out=$(loop control lanes '[[]]' from '[["test"]]' '[[]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from '[[\"test\"]]' '[[]]' was not refused: $out"
+  [ "$(jq -c .lanes "$ST/control.json")" = '[["test"]]' ] || fail "a refused shape changed the lanes: $(jq -c .lanes "$ST/control.json")"
+}
+
 # Bug: every place on the belt took the next card of any kind. With Card 1 held, the free Card 2 runs test fixes, then
 # release fixes: the flaky-test issue #6 starts on it before the older #5 and the release fix #7. With the order
 # turned round, #7 starts there. Each picked line names its lane and kind, and passes the record check.
