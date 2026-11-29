@@ -530,13 +530,16 @@ selfirst() { # <worktree>
   # area): the cap keeps CARDLINKED of it, and a file it adds that is not linked does not run.
   # off: the test files only a link the last passes rule out gives the change (linkslive()). The command reads the links
   # file itself, so it lists them: none is added here (readersin() adds one whose last pass read a changed file).
-  ! grep -q $'^r\t' <<<"$(printf '%s\n' "${o[@]}")" || r=1
+  # A card's own file (own, below) the command leaves out narrows no file of the map's.
+  # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
+  ! grep -qvxF -f <(printf '%s\n' "${own[@]}") < <(printf '%s\n' "${o[@]}" | sed -n $'s/^r\t//p') || r=1
   off=$(LC_ALL=C comm -23 <(changelinks "$1" all | LC_ALL=C sort -u) <(changelinks "$1" | LC_ALL=C sort -u))
   for l in "${o[@]}"; do
-    # Nor one of the card's own test files (own, listcmd()), which the list holds already: bug, it was listed twice.
+    # Nor one of the card's own test files (own, listcmd()), which the list holds already, of any kind: bug, it was
+    # listed twice; and listown() gives them in fs too, so the command sees the whole mapped list, and SELN counts none.
     # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
-    [[ $l != x$'\t'* ]] || { [ "$r" = 1 ] && [ -f "$1/${l#x$'\t'}" ] && ! grep -qxF -- "${l#x$'\t'}" <<<"$off" \
-      && ! grep -qxF -- "${l#x$'\t'}" <<<"$(printf '%s\n' "${own[@]}")"; } || continue
+    ! grep -qxF -- "${l#?$'\t'}" <<<"$(printf '%s\n' "${own[@]}")" || continue
+    [[ $l != x$'\t'* ]] || { [ "$r" = 1 ] && [ -f "$1/${l#x$'\t'}" ] && ! grep -qxF -- "${l#x$'\t'}" <<<"$off"; } || continue
     ks+=("${l#?$'\t'}"); [[ $l == r$'\t'* ]] || SELN=$((SELN + 1))
   done
   fs=("${ks[@]}"); SELALL=$r

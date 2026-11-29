@@ -963,8 +963,9 @@ and a file with no such case run whole. The command gets those cases in `CONVEYO
 line each; a command that does not read it runs each file whole. The list then has `cases`, `[{"file", "case"}]`, and
 a `why`, `the card ran <n> changed cases of <m> test files`, which the output and the Board's step show. The test
 files that the test map and the links give the change's other files also run, at most 5 of them, as for a change with
-no test file, and the `why` says how many. A change with
-none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
+no test file, and the `why` says how many. The list that `test.command` (below) gets also holds the card's own test
+files that the test map gives and no link gives, so a file that it lists for the change runs also when the test map
+gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each test file that `.conveyor/test-links.json` links to a changed file also runs, whole, and the note says how
 many of them ran past the 5. A link to a test file that has a pass on record with the files it read is not used:
 that test file runs when its last pass read a file that the change touches. A link between two engine files is always

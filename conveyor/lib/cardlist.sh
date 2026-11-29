@@ -126,12 +126,17 @@ listown() { # <worktree>
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     # NOCASEOFF: the files a run would start with no case (testlist.sh nocaseask(), #1829), none of which is listed.
     # Those the map gives leave the list after selfirst() (nocaseout): it reads a list the command left a file out of
-    # as one the command narrowed, and then runs each file the command selects.
+    # as one the command narrowed, and then runs each file the command selects. selfirst() gets the card's own files that the
+    # map gives on the list too (not those a link gives: the line below removes them), and they leave it after. Bug: a
+    # card that changed priceset() and prices.test.sh, the only file the map gives it, skipped selfirst(), so
+    # dashboard-server-prices.test.sh, which its coverage map selects, did not run.
     nocaseask "$1" "$s"
-    fs=(); [[ $s != *$'\n'* ]] || mapfile -t fs < <(printf '%s\n' "${s#*$'\n'}" | grep -vxF -f <(printf '%s\n' "${own[@]}"; NOCASEOFF='' changelinks "$1"))
+    fs=(); [[ $s != *$'\n'* ]] || mapfile -t fs < <(printf '%s\n' "${s#*$'\n'}" | grep -vxF -f <(NOCASEOFF='' changelinks "$1"))
     runnersout
+    [ ${#fs[@]} = 0 ] || selfirst "$1"
+    [ ${#fs[@]} = 0 ] || mapfile -t fs < <(printf '%s\n' "${fs[@]}" | grep -vxF -f <(printf '%s\n' "${own[@]}"))
     if [ ${#fs[@]} != 0 ]; then
-      selfirst "$1"; nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
+      nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
       mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT; capd=$CAPLEFT
     fi
     fs=("${own[@]}" "${ms[@]}"); CAPLEFT=0; CAPNOTE=''
