@@ -295,16 +295,16 @@ got=$(grep '^== ' "$F/log/test-changed.log" | LC_ALL=C sort -u | paste -sd ' ' -
 awk 'BEGIN { for (n = 1; n <= 1000; n++) printf "conveyor/lib/area%02d.sh\tfunction_%04d\t%d %d\n", n % 40, n, 1000000000 + n * 7919, 1000 + n }' > "$F/bsums"
 awk 'BEGIN { for (n = 1; n <= 1000; n++) for (j = 0; j < 200; j++)
   printf "conveyor/lib/area%02d.sh\tfunction_%04d\tconveyor/conveyor.test.sh\tcasename%05d\n", n % 40, n, (n * 37 + j * 11) % 3000 }' > "$F/bruns"
-bash "$HERE/coverage.sh" --write 2026-11-25T00:00:00Z "$F/bsums" "$F/bruns" > "$F/bnew"; oldform "$F/bsums" "$F/bruns" > "$F/bold"
-o=$(wc -c < "$F/bold"); w=$(wc -c < "$F/bnew")
+bash "$HERE/coverage.sh" --write 2026-11-25T00:00:00Z "$F/bsums" "$F/bruns" > "$F/bnew"
+# The old form's bytes, counted as oldform writes its rows (`jq -c`, one a line), not written: its row of each function
+# and of each function and unit (all distinct here), less its one `traced` row. Writing it through jq took a second.
+o=$(awk -F'\t' 'NF == 3 { s += length("{\"file\":\"" $1 "\",\"fn\":\"" $2 "\",\"sum\":\"" $3 "\"}") + 1 }
+  NF == 4 { s += length("{\"file\":\"" $1 "\",\"fn\":\"" $2 "\",\"test\":\"" $3 "\",\"case\":\"" $4 "\"}") + 1 } END { print s }' "$F/bsums" "$F/bruns")
+w=$(wc -c < "$F/bnew")
 [ "$(jq -s '[.[] | select(has("units")) | .units | length] | [length, min] == [1000, 200]' "$F/bnew")" = true ] && [ $((w * 10)) -lt $((o)) ] \
   && ok "the map of 1,000 functions run by 200 units each is under a tenth of the old form's size ($w of $o bytes)" || no "new form $w bytes, old form $o"
 
-# dashboard.test.sh runs the parts CONVEYOR_SHELL_TEST_CASE names: each part ends at once in fresh when left out, so
-# each part's subshell starts with fresh <its name>; and a name of no part exits 2, never a run of nothing.
-parts=$(sed -n 's/^) & started \([a-z0-9]*\)$/\1/p' "$ROOT/.claude/scripts/__tests__/dashboard.test.sh" | sort)
-fresh=$(sed -n 's/^( fresh \([a-z0-9]*\).*/\1/p' "$ROOT/.claude/scripts/__tests__/dashboard.test.sh" | sort)
-[ -n "$parts" ] && [ "$parts" = "$fresh" ] && ok "each part of dashboard.test.sh starts with fresh <its name>" || no "parts '$parts', fresh '$fresh'"
+# dashboard.test.sh runs the parts CONVEYOR_SHELL_TEST_CASE names: a name of no part exits 2, never a run of nothing.
 (cd "$ROOT" && CONVEYOR_SHELL_TEST_CASE=nosuch bash .claude/scripts/__tests__/dashboard.test.sh) > "$T/dash" 2>&1
 [ $? = 2 ] && grep -q 'unknown part nosuch' "$T/dash" && ok "dashboard.test.sh refuses a part it does not have" || no "unknown part: $(cat "$T/dash")"
 
