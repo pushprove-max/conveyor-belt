@@ -177,6 +177,44 @@ print(json.dumps([int(v) if isinstance(v, float) and v.is_integer() else v for v
   [ "$l" = '[null,2,1]' ] || fail "the live stream over done $(jq -c '.belt[0].done' <<<"$s") and live $(cat "$CD/c1.live") gave [usd, usdKnown, notPriced] $l, not the snapshot's [null,2,1]"
 }
 
+# Bug (release 1.14.0, t_watchlive and t_watchproof): each issue of a GitHub read got readAt, the read's own time, so
+# every read was a new answer; a github snapshot came every GITHUB_EVERY seconds and cleared the change a stale kept
+# snapshot still owed (a control change, a proof run's start), which then never came. The stream's own comparison
+# (Stream.github_files) is called on two reads, with no stream run: a new readAt alone is no change, all else is.
+t_watchreadat() {
+  local d=$T/$CASE/readat
+  mkdir -p "$d/state" "$d/cards" "$d/main" || fail "the case's folders could not be made"
+  python3 -I - "$SRC" "$d" <<'PY' || fail "the stream's comparison of two GitHub reads was wrong (above)"
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import watch
+d = sys.argv[2]
+s = watch.Stream(os.path.join(d, 'state'), os.path.join(d, 'cards'), os.path.join(d, 'main'))
+two = '[{"number":7,"title":"t7","readAt":"%s"},{"number":8,"title":"t8","readAt":"%s"}]'
+def read(issues):
+    p = os.path.join(s.github, 'issues')
+    if issues is None:
+        if os.path.exists(p):
+            os.remove(p)
+    else:
+        with open(p, 'w') as f:
+            f.write(issues)
+    return s.github_files()
+bad = []
+for before, after, changed in (
+        (two % ('2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'), two % ('2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z'), False),
+        ('[{"number":7,"title":"t7"}]', '[{"number":7,"title":"t7","readAt":"2026-01-01T00:00:01Z"}]', False),
+        (two % ('a', 'a'), (two % ('b', 'b')).replace('t8', 'new title'), True),
+        (two % ('a', 'a'), '[{"number":7,"title":"t7","readAt":"b"}]', True),
+        (None, '[]', True), ('', '[]', True), ('[]', '[]', False), ('not json', 'not json', False), ('not json', 'not json 2', True),
+        ('[1,{"readAt":"a"}]', '[1,{"readAt":"b"}]', False), ('{"readAt":"a"}', '{"readAt":"b"}', True)):
+    if (read(before) != read(after)) != changed:
+        bad.append('issues %r then %r: changed %s, not %s' % (before, after, not changed, changed))
+shutil.rmtree(s.github, ignore_errors=True)
+sys.exit('\n'.join(bad) or None)
+PY
+}
+
 # A stream that connects (or reconnects) while GitHub is slow: a record appended at once is not held up by the
 # wait for GitHub's first answer. That wait is longer than the stream lasts, so a record held up by it never comes;
 # and the record is written at the stream's first beat, which says the stream is looking for changes.
