@@ -324,8 +324,12 @@ t_kindssweepday() {
   kturn
   [ "$(jq -r .title "$STUB/filed" 2>&1)" = 'Docs sweep: 1 finding of area:engine' ] && [ "$(kdocs '[.id, .batched] | tojson' | tr '\n' ' ')" = '["d00000000000c",41] ["d00000000000d",null] ["d00000000000e",100101] ' ] \
     || fail "a new loop's turn, 2 hours after area:board's sweep #41 (closed, never picked, with an area:engine entry), did not file area:engine's sweep alone: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
-  out=$(loop heals docs area:board 2>&1) && [ "$(jq -r .title "$STUB/filed" | tail -n 1)" = 'Docs sweep: 1 finding of area:board' ] && [ "$(kdocs 'select(.id == "d00000000000d") | .batched')" = 100102 ] \
-    || fail "heals docs area:board did not file #100102 within the day after the sweep #41: $out $(cat "$ST/docsdrift.jsonl")"
+  # Bug (issue 1878 review): a sweep's entries keep the card's area, not each entry's own: the area:engine entry
+  # d00000000000f that area:board's sweep takes by id gets swept.area area:board, so it does not hold back area:engine.
+  jq -cn '{id: "d00000000000f", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:6 one more word. Proof: docs/cards.md:6", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
+  out=$(loop heals docs area:board d00000000000d d00000000000f 2>&1) && [ "$(jq -r .title "$STUB/filed" | tail -n 1)" = 'Docs sweep: 2 findings of area:board' ] \
+    && [ "$(kdocs 'select(.id == "d00000000000d" or .id == "d00000000000f") | [.id, .batched, .swept.area] | tojson' | tr '\n' ' ')" = '["d00000000000d",100102,"area:board"] ["d00000000000f",100102,"area:board"] ' ] \
+    || fail "heals docs area:board d00000000000d d00000000000f did not file #100102 within the day after the sweep #41 with swept.area area:board on both entries: $out $(cat "$ST/docsdrift.jsonl")"
 }
 # Bug (issue 1878): a docs sweep shut before it lands (shut() gives its entries back: healsfree()) let the next turn
 # file another sweep of the area at once: the give-back took the only mark of when the sweep was filed.
