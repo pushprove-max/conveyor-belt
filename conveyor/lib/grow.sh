@@ -32,8 +32,8 @@ growprior() { # <issue> <slices json> <files json> <card>
 }
 # The slices that cards of <issue> other than <card> closed to file their grown change's slices in their place, and
 # stopped before they filed them: the start line of such a filing names them (replaces: [{n, files}], growcheck()), and
-# its card has no grown line, nor has the issue a grown line with filed slices after it: a JSON list of {n, files},
-# each with the files no later card handed what held it back for (growresume()), and none with no file left. Bugs: the
+# its card has no grown line, nor has the issue a grown line with filed slices after it: a JSON list of {n, files,
+# cards: the cards whose start lines name it}, each with the files no later card handed what held it back for (growresume()), and none with no file left. Bugs: the
 # next card filed the slices with nothing of what held the closed ones back (an owner's hold, a `Depends on:`); a
 # card that handed one file of a slice took it as handed whole, and the slice filed later for another file missed its
 # hold and waits. Fails when the records cannot be read.
@@ -42,8 +42,28 @@ growgone() { # <issue> <card>
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && jq -sc --argjson n "$1" --arg me "$2" '[.[] | objects | select(.issue == $n)] | sort_by(.time) as $l
     | ([$l | to_entries[] | select(.value.step == "grown" and (.value.grown.filed | type) == "array") | .key] | last // -1) as $g
     | [$l[$g + 1:][] | select(.step == "grown") | .card] as $done | [$l[] | .handed // empty | .[]] as $h
-    | [$l[$g + 1:][] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not)) | .replaces[]
-      | .n as $k | .files -= [$h[] | select(.n == $k) | .files[]] | select(.files != [])] | unique_by(.n)' <<<"$r"
+    | [$l[$g + 1:][] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not)) | .card as $c | .replaces[]
+      | .n as $k | .files -= [$h[] | select(.n == $k) | .files[]] | select(.files != []) | {n, files, card: $c}] | group_by(.n) | map(.[0] + {cards: map(.card)} | del(.card))' <<<"$r"
+}
+# As card <card> of <issue> starts, under each rule (splitcheck()): slices an earlier card closed for its grown change
+# before it stopped (growgone()) hand what held them back to the open grown slices that card filed for their files
+# (growafter()). Prints the start line that records it ({of: file, handed: [{n, files: those an open slice takes}]},
+# nothing when none): so a later card does not hold them again after a release, and hands the other files on; fails
+# with why. Bug: a stop after the filing and before growafter() left a slice queued with no hold or waits.
+growresume() { # <card> <issue>
+  local g l o x
+  g=$(growgone "$2" "$1") || { echo "the card records of #$2 could not be read, so the slices that earlier cards closed for it are not known"; return 1; }
+  [ "$g" != '[]' ] || return 0
+  # An open slice takes the hold of one it shares a file with only when its note names (by, growopen()) a card that
+  # named that one as replaced (cards, growgone()). Bug: that slice itself, an older one reopened or a sibling the owner
+  # edited to take the file took the hold as its replacement, and the slice filed later in its place had none.
+  l=$(growopen "$2") && l=$(jq -c --argjson g "$g" '[$g[].n] as $k | map(. as $o | select((.n | IN($k[]) | not) and any($g[]; any(.cards[]; . == $o.by) and any(.files[]; IN($o.files[])))))' <<<"$l") \
+    || { echo "the open follow-ups of #$2 could not be read, so the slices filed in place of $(jq -r 'map("#\(.n)") | join(", ")' <<<"$g") are not known"; return 1; }
+  [ "$l" != '[]' ] || return 0
+  while IFS= read -r o; do
+    x=$(growafter "$2" "$(jq -c --argjson o "$o" 'map(select(any(.cards[]; . == $o.by) and any(.files[]; IN($o.files[]))))' <<<"$g")" "$(jq -c '[{files}]' <<<"$o")" "$(jq -c '[.n]' <<<"$o")") || { echo "${x:-the slices could not be read}"; return 1; }
+  done < <(jq -c '.[]' <<<"$l")
+  jq -c --argjson l "$l" '{of: "file", handed: map(.cards as $c | {n, files: [.files[] | . as $f | select(any($l[]; (.by | IN($c[])) and any(.files[]; . == $f)))]} | select(.files != []))}' <<<"$g"
 }
 # The parent issue of split part <card> (a card of issue 0 whose picked line has noIssue "Split part of #<n>":
 # splitcards(), growparts()); nothing for any other card of issue 0, or when its lines cannot be read.

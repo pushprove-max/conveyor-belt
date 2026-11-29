@@ -624,28 +624,13 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   checked "$1" "$2" "$3" "$4" "$5" fix "$(jq -c --arg r "split for its size: $k files, $(jq -r .after <<<"$g") after; its slices are $sn" '. + {reason: $r}' <<<"$t")" || return 1
   return 2
 }
-# As card <card> of <issue> starts, under each rule (splitcheck()): slices an earlier card closed for its grown change
-# before it stopped (growgone()) hand what held them back to the open grown slices that take their files (growafter()).
-# Prints the start line that records it ({of: file, handed: [{n, files: those an open slice takes}]}, nothing when
-# none): so a later card does not hold them again after a release, and hands the other files on; fails with why. A stop
-# after the filing and before growafter() left a slice queued with no hold or waits, and nothing put them there.
-growresume() { # <card> <issue>
-  local g l x
-  g=$(growgone "$2" "$1") || { echo "the card records of #$2 could not be read, so the slices that earlier cards closed for it are not known"; return 1; }
-  [ "$g" != '[]' ] || return 0
-  l=$(growopen "$2") && l=$(jq -c --argjson g "$g" '[$g[].files[]] as $f | map(select(any(.files[]; IN($f[]))))' <<<"$l") \
-    || { echo "the open follow-ups of #$2 could not be read, so the slices filed in place of $(jq -r 'map("#\(.n)") | join(", ")' <<<"$g") are not known"; return 1; }
-  [ "$l" != '[]' ] || return 0
-  g=$(jq -c --argjson l "$l" '[$l[].files[]] as $f | map(select(any(.files[]; IN($f[]))))' <<<"$g") \
-    && x=$(growafter "$2" "$g" "$(jq -c 'map({files})' <<<"$l")" "$(jq -c 'map(.n)' <<<"$l")") || { echo "${x:-the slices could not be read}"; return 1; }
-  jq -c --argjson l "$l" '[$l[].files[]] as $f | {of: "file", handed: map({n, files: [.files[] | select(IN($f[]))]})}' <<<"$g"
-}
-# The slices that cards of <issue> filed for their grown changes and that are still open: a JSON list of {n, files}.
+# The slices that cards of <issue> filed for their grown changes and that are still open: a JSON list of {n, by, files}.
 # One is an open issue that a grown line of <issue> names as filed, or whose body is that of a grown slice of <issue>
 # (splitfile(): a line that starts "Follow-up of #<issue>: slice ", and the note that the part was moved out of its
 # change or the heading of its files, each on a line of its own text, BODYLINES, not in a quote or a code block; a
 # slice filed just before a restart has no grown line), with or without the follow-up label. Its files are those its
-# body lists now (the owner may have edited them; a path in backticks is the path), else those of its grown line.
+# body lists now (the owner may have edited them; a path in backticks is the path), else those of its grown line. by
+# is the card its note names as the one that filed it (growresume()), null when no such note is left.
 # Bugs: an owner's edit hid an open slice (a heading or a note above its first line, a reworded note, the label taken
 # off, backticks round a path), so its part was filed again. Fails when the open issues or the records cannot be read.
 growopen() { # <issue>
@@ -657,7 +642,7 @@ growopen() { # <issue>
       | (.body | bodylines) as $b | ($b | index("## The files of that change this slice builds again")) as $i
       | select($r[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice "))
           and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")))))
-      | (.number | tostring) as $k | {n: .number, files: ((if $i == null then [] else $b[$i + 1:] | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
+      | (.number | tostring) as $k | {n: .number, by: (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) moved this part out of its change for #\($n)([^0-9]|$)")?.c) // null), files: ((if $i == null then [] else $b[$i + 1:] | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
           | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end) | if . == [] then $r[$k] // [] else . end)}]' <<<"$l" 2>/dev/null) \
     && [ -n "$l" ] && printf '%s\n' "$l"
 }

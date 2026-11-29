@@ -595,7 +595,9 @@ example a fix card of a red main, are not counted.
   while Conveyor closed the slice. This is also
   true when the card that closed the earlier slice stopped before it filed the new slices. If that card stopped after
   it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
-  Conveyor blocks that card. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
+  Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
+  slice that is still open or that you opened again, or another slice that you edited to take the same files, does not
+  get the hold. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
   issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices
