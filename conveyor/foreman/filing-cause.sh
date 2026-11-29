@@ -774,17 +774,17 @@ issue_no_benefit() {
 # an issue body: `--body`, `--body-file`, `-b`, `-F <file>` (a `-F` value with no `=`), or a `body=` field (`gh api`'s
 # `-f`, `-F`, `--field`, `--raw-field`), so `gh issue "$sub" --body x` is read too; or it posts fields to an issues
 # list (`gh api repos/<owner>/<repo>/issues -f title=x`), which makes an issue with no body, or a curl or wget command
-# posts a body written in it to one (rest_post of filing-cause-rest.sh, which says how such a command is read). That
+# posts a body written in it to one (rest_post of filing-cause-rest.sh: how it is read, `--expand-url '{{x}}'` too). That
 # curl is read in all of FT_O first, as filing_cmd takes a later `gh api` read over it; then the command filing_cmd takes.
 issue_files() {
   local t=${FT_O//$'\\\n'/} v='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?)*'
   local s='(^|[[:space:];&|(`])' e='([[:space:];&|)`]|$)' fl='(-f|-F|--field|--raw-field)([[:space:]]+|=)?'
   local bo='(--body(-file)?|-b)([[:space:]=]|$)' bf='-F[[:space:]]*[^-[:space:]=][^[:space:]=]*' o=$t
-  local il='(https?://[^/[:space:]]+)?(/api/v3)?/?repos/[^/[:space:]]+/[^/[:space:]]+/issues([^/[:alnum:]_.-]|$)'
+  local il='(https?://[^/[:space:]]+)?(/api/v3)?/?repos/[^/[:space:]]+/[^/[:space:]]+/issues([^/[:alnum:]_.-]|$)' xt="${s}--expand-(url|request-target)([[:space:];&|)<>\`]|\$)"
   t=${t//[\"\']/}
   [ "$FT_TI" = 1 ] || [[ $t =~ ${s}gh(-write)?${v}[[:space:]]+issue${v}[[:space:]]+(create|new)${e} ]] \
     || [[ $t =~ ${s}${bo} ]] || [[ $t =~ ${s}${bf}${e} ]] || [[ $t =~ ${s}${fl}body= ]] \
-    || { [[ $t =~ ${s}${il} ]] && { { rest_data "$o" && rest_post; } || { rest_data "$(filing_cmd "$o")" \
+    || { [[ $t =~ ${s}${il} || ( $t =~ $xt && $t == *'{{'* ) ]] && { { rest_data "$o" && rest_post; } || { rest_data "$(filing_cmd "$o")" \
       && if [ "$RD_C" = 1 ]; then rest_post; else [[ $t =~ ${s}${fl}[^[:space:]] ]]; fi; }; }; }
 }
 # benefit_refusal: the refusal text of no_benefit: NO_BENEFIT, or, when the body file the command names cannot be read,

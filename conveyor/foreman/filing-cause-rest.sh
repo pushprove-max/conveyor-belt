@@ -3,7 +3,8 @@
 # filing-cause-rest.sh: how the filing hook reads a curl or wget post to an issues list (issue_files and filing_part of
 # filing-cause.sh, which sources this file). Its name selects its tests (filing-cause-rest.test.sh) by its stem.
 # rest_data <command>: the request bodies the first curl or wget command in the text that names an issues list (a word
-# `[https://<host>][/api/v3]/repos/<owner>/<repo>/issues`, as issue_files reads it) sends (RD_C: 1 when there is one,
+# `[https://<host>][/api/v3]/repos/<owner>/<repo>/issues`, as issue_files reads it; in curl's `--expand-url` and
+# `--expand-request-target`, after curl puts in each `{{name}}`: rest_target) sends (RD_C: 1 when there is one,
 # and the other values are 0 or empty when there is none). Its words are read as Bash reads them, outside `$(...)`
 # (toplevel), up to the unquoted `;`, `&`, `|`, newline or `)` that ends it: a quoted option (`'-d'`) is the option,
 # and an option written in a title (`-d '{"title":"Explain the -G flag"}'`) is text, as is the value of an option that
@@ -15,7 +16,8 @@
 # (rest_next), and RD_G is 0 when rest_data ends. Always 0.
 RD_N=0 RD_F=0 RD_G=0 RD_C=0 RD_V=''
 # RD_LONG: curl's long options that take a value (`curl --help all`), but for its body options, `--url` and
-# `--request-target` (whose value can name the issues list), which rest_data reads itself. rest_data skips the value of one, and of its `--expand-` form, in a curl command, so a value
+# `--request-target` (whose value can name the issues list) and `--variable` (whose value `--expand-url` and
+# `--expand-request-target` can use: rest_variable), which rest_data reads itself. rest_data skips the value of one, and of its `--expand-` form, in a curl command, so a value
 # that looks like an option (`--user-agent '--next'`, `--header '-:'`) is not read as one.
 RD_LONG=' abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout connect-to
  continue-at cookie cookie-jar create-file-mode crlfile curves data-urlencode delegation dns-interface dns-ipv4-addr
@@ -35,6 +37,7 @@ RD_LONG=${RD_LONG//$'\n'/}
 rest_data() {
   local -x LC_ALL=C
   local r d k='' p='' u=0 tu=0 x=0 sn=0 sf=0 sv=''
+  local -A rv=()
   # A word: parts with no unquoted blank and no unquoted character that ends a word.
   # A process substitution (`<(cat)`, `>(cat)`, its text made x by toplevel) is a part of a word: Bash gives its
   # `/dev/fd/<n>` path as an argument, or as the word of a redirection (`> >(cat)`).
@@ -71,7 +74,12 @@ rest_data() {
     fi
     # The value of an option (k: 1 a body, u a URL, s another value) is never read as an option.
     if [ -n "$k" ]; then
-      case $k in 1) rest_word "$d" ;; u) [[ ! $d =~ $il ]] || tu=1 ;; esac
+      case $k in
+        1) rest_word "$d" ;;
+        u) [[ ! $d =~ $il ]] || tu=1 ;;
+        e) rest_target "$d" ;;
+        v | ev) rest_variable "$d" ;;
+      esac
       k=''; continue
     fi
     [[ ! $d =~ $il ]] || tu=1
@@ -80,7 +88,10 @@ rest_data() {
       --next) rest_next ;;
       --data | --data-raw | --data-binary | --data-ascii | --json | --post-data) k=1 ;;
       --data=* | --data-raw=* | --data-binary=* | --data-ascii=* | --json=* | --post-data=*) rest_word "${d#*=}" ;;
-      --url | --expand-url | --request-target | --expand-request-target) k=u ;;
+      --url | --request-target) k=u ;;
+      --expand-url | --expand-request-target) [ "$p" != curl ] || k=e ;;
+      --variable) [ "$p" != curl ] || k=v ;;
+      --expand-variable) [ "$p" != curl ] || k=ev ;;
       --expand-data | --expand-data-raw | --expand-data-binary | --expand-data-ascii | --expand-json) k=s ;;
       --*) [ "$p" != curl ] || [[ $RD_LONG != *" ${d#--expand-} "* && $RD_LONG != *" ${d#--} "* ]] || k=s ;;
       -[!-]*) rest_short "${d:1}" ;;
@@ -119,6 +130,30 @@ rest_next() {
   if [ "$RD_G" = 1 ] || [ "$tu" = 0 ]; then RD_N=$sn RD_F=$sf RD_V=$sv; fi
   [ "$tu" = 0 ] || u=1
   RD_G=0 tu=0 sn=$RD_N sf=$RD_F sv=$RD_V
+}
+# rest_variable <value>: reads the value of curl's `--variable` (k v) or `--expand-variable` (k ev) for rest_data. Only
+# a `--variable name=text` with no shell expansion (x 0) sets rv[name] to the text; every other form (`%ENV`,
+# `name@file`, an expanded value) makes the name's value one rest_data cannot read, so it is taken out of rv.
+rest_variable() {
+  local n
+  [[ $1 =~ ^%?([A-Za-z0-9_]+) ]] || return 0
+  n=${BASH_REMATCH[1]}
+  unset 'rv[$n]'
+  if [ "$k" = v ] && [ "$x" = 0 ] && [[ $1 =~ ^[A-Za-z0-9_]+= ]]; then rv[$n]=${1#*=}; fi
+}
+# rest_target <value>: reads the value of curl's `--expand-url` or `--expand-request-target` for rest_data: tu is 1
+# when it names the issues list (il) once curl puts in each `{{name}}` the text rv holds for that name. A use rest_data
+# cannot read (a name rv does not hold: set by `%ENV`, a file or a config file; a function, `{{name:trim}}`; an escaped
+# `\{{`; a `{{` with no `}}`) could name the list, so tu is 1 then too and the checks read the post.
+rest_target() {
+  local s=$1 o='' n
+  while [[ $s == *'{{'* ]]; do
+    o+=${s%%'{{'*} s=${s#*'{{'}
+    n=${s%%'}}'*}
+    if [[ $o == *\\ || $s != *'}}'* || ! $n =~ ^[A-Za-z0-9_]+$ ]] || [ -z "${rv[$n]+x}" ]; then tu=1; return 0; fi
+    o+=${rv[$n]} s=${s#*'}}'}
+  done
+  [[ ! $o$s =~ $il ]] || tu=1
 }
 # rest_word <body>: counts one body of rest_data: in RD_F when it is empty or read from a file or stdin, else in RD_N
 # (and RD_V). A body with an expansion (x is 1: rest_expands) is counted in RD_N with no text in RD_V: what it sends

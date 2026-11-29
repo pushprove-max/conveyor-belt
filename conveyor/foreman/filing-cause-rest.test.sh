@@ -47,7 +47,12 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # value, so the quoted `'--next'` after it split the post. Bug caught (fix E1): a process substitution (`> >(cat)`, or
 # `<(cat)` as the value) was not read as one word, and its `)` ended the command, so the post was held. Bug caught (follow-up F2): the value of `--request-target`
 # was skipped, so a POST that names the issues list only there passed. Bug caught (follow-up F3): an Enterprise
-# `--request-target /api/v3/repos/...` with the host in another word was not read as an issues list, so it passed.
+# `--request-target /api/v3/repos/...` with the host in another word was not read as an issues list, so it passed. Bug
+# caught (follow-up F1 of the Enterprise fix): a `{{name}}` in `--expand-request-target` or `--expand-url`, which curl
+# fills from `--variable`, was read unexpanded, so the post skipped the checks; a name rest_data cannot read (set by
+# `%ENV`, given a function, never set in the command) could name the list, so those posts are refused too: the `%u`
+# case's old value names one issue, so a stale value would let it pass. Bug caught (fix E1): a redirection between
+# `--expand-request-target` and its value hid the target from issue_files, so the post skipped the checks.
 t_refused() {
   local c out dw='\n\n## Done when\n- The row shows.'
   case_ refused
@@ -84,11 +89,24 @@ t_refused() {
     "curl --netrc --http1.1 https://api.github.com --request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
     "curl --netrc --http1.1 https://api.github.com --expand-request-target /repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
     "curl --netrc --http1.1 https://ghe.example.com --request-target /api/v3/repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
-    "curl --netrc --http1.1 https://ghe.example.com --expand-request-target /api/v3/repos/example/alpha/issues --json '{\"title\":\"example\"}'"; do
+    "curl --netrc --http1.1 https://ghe.example.com --expand-request-target /api/v3/repos/example/alpha/issues --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://ghe.example.com --variable api=/api/v3 --expand-request-target '{{api}}/repos/example/alpha/issues' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --variable 'u=$U' --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://ghe.example.com --variable api=/api/v3 --expand-request-target >/dev/null '{{api}}/repos/example/alpha/issues' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --http1.1 https://ghe.example.com --variable api=/api/v3 --expand-request-target>/dev/null '{{api}}/repos/example/alpha/issues' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --variable 'v=$U' --variable 'u=$U/7' --variable %u --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --variable 'v=$U' --variable 'u=$U/7' --expand-variable 'u={{v}}' --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --variable 'u=$U' --expand-url '{{u:trim}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc --variable 'v=$U' --expand-url '{{u}}' --json '{\"title\":\"example\"}'"; do
     out=$(hook "$c")
     jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
       || fail "a curl or wget post with no benefit line was not refused for it; command: $c; output: $out"
   done
+  # The Done-when check reads the same expanded target: a body with a benefit line and no Done-when section.
+  c="curl --netrc --http1.1 https://ghe.example.com --variable api=/api/v3 --expand-request-target '{{api}}/repos/example/alpha/issues' --json '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\"}'"
+  out=$(hook "$c")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section"))' <<<"$out" >/dev/null \
+    || fail "a curl post with no Done-when section was not refused for it; command: $c; output: $out"
 }
 
 # Bug caught (E3): the Done-when check did not read a `-d` body, so a post whose JSON body has a benefit line and a
@@ -105,13 +123,15 @@ t_passes() {
 
 # A body that cannot be read (from a file or stdin, empty or missing), a `-G` read and a post to one issue are held or
 # let pass, never refused: they may only read issues, and refusing them would block those reads. Bug caught (fix E2): a
-# list read and a PATCH to one issue joined by `--next` were read as one post to the list, so they were refused.
+# list read and a PATCH to one issue joined by `--next` were read as one post to the list, so they were refused. A PATCH
+# whose `--expand-url` takes its issue number from a `--variable` written in the command names one issue, not the list.
 t_held() {
   local c out
   case_ held
   for c in "curl $U -d @reports/create.json" "curl $U -d -" "curl $U -d ''" "curl $U -d" \
     "curl -G $U -d state=open" "curl $U --get -d state=open" "curl -fsSG $U -d state=open" "curl $U/7 -d '{\"state\":\"closed\"}'" \
-    "curl -G -d state=open $U --next -X PATCH --json '{\"state\":\"closed\"}' $U/7"; do
+    "curl -G -d state=open $U --next -X PATCH --json '{\"state\":\"closed\"}' $U/7" \
+    "curl --variable n=7 --variable u=x --expand-url '$U/{{n}}' -X PATCH --json '{\"state\":\"closed\"}'"; do
     out=$(hook "$c"); [ -z "$out" ] || fail "a curl post whose body cannot be read, or a read, was refused; command: $c; output: $out"
   done
 }
