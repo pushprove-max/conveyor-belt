@@ -152,6 +152,22 @@ for c in "cd>/dev/null $O; gh issue create --title x --label bug --body-file bod
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
     || fail "a cd with a redirection let another folder's body.md stand in; command: $c; cwd: $M; output: $out"
 done
+# Bug (self-heal moved up to harm): a redirection after the cd's folder was not read, so `cd $M >/dev/null/out` moved
+# the hook to $M, though Bash cannot open /dev/null/out, skips the cd and files $O/body.md, which has no Cause section;
+# the same for a `"$(cat ...)"` body and for a later filing in the batch. The folder is unknown, so the relative file
+# is refused as unread; a deny for $M/body.md's missing Done-when section alone is the bug.
+for c in "cd $M >/dev/null/out; gh issue create --title x --label bug --body-file body.md" \
+  "cd $M 2>/dev/null/out; gh issue create --title x --label bug --body-file body.md" \
+  "cd $M </dev/null/in; gh issue create --title x --label bug --body-file body.md" \
+  "cd $M>/dev/null/out; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; cd $M >/dev/null/out; gh issue create --title b --label bug --body-file body.md"; do
+  out=$(hook "$c" "$O")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("the body file body.md cannot be read"))' <<<"$out" >/dev/null \
+    || fail "a cd that a failed redirection skips let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
+done
+# A quoted `>` in the folder name is no redirection: the cd still moves the folder.
+mkdir -p "$T/a>b" && cp "$O/body.md" "$T/a>b/body.md" || fail "the fixture was not made"
+refused "cd '$T/a>b'; gh issue create --title x --label bug --body-file body.md" "$M"
 }
 
 cases=(cdcat cwd cdfile unknown unsure utf8 parts redir)

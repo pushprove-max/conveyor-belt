@@ -523,7 +523,7 @@ body_file() {
 # from $HOME. A `cd` inside a backquote part that closes before the text end (`` --title "`cd x; printf y`" ``) runs in
 # a subshell and leaves the folder as it was; one in a part still open at the end runs in the shell the end is in, after
 # the backquote as after a `;`. Any other `cd`, `pushd` or `popd` word (`(cd x)`, `a || cd x`, `cd x | y`, `then :; cd x`), or a folder
-# that cannot be known from the text (`cd -`, an option, an expansion, a redirection before it), prints nothing, and a
+# that cannot be known from the text (`cd -`, an option, an expansion, a redirection in its command), prints nothing, and a
 # later relative `cd` keeps it unknown.
 cd_dir() {
   local -x LC_ALL=C
@@ -564,8 +564,8 @@ cd_dir() {
     if [ "$cond" = 2 ]; then d=''; continue; fi
     r=${r%%[!$' \t']*}
     a=$(shell_word "${s:p + ${#r}}")
-    # `cd >x y` and `cd 2>x y` go to y: the word at a redirection is no folder, so the folder is unknown.
-    [[ ! ${s:p + ${#r}} =~ ^[0-9]*[\<\>] ]] || a='$'
+    # A redirection in the cd's command makes the folder unknown: `cd >x y` goes to y, Bash skips `cd y >/dev/null/out`.
+    [[ $n != *[\<\>]* ]] || a='$'
     case $a in
       '' | '~') d=$HOME ;;
       *[\$\`]* | -*) d='' ;;
