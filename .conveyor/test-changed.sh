@@ -154,6 +154,9 @@ NOCASE=${CONVEYOR_TEST_NOCASE:-}; unset CONVEYOR_TEST_NOCASE
 # `<file>` for a file to run whole or `<file><TAB><case>` for each case of it to run. The loop lists them
 # (conveyor/lib/testlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
 ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
+# The file the list mode makes when the coverage map chose its cases (cnarrow, below; CONVEYOR_TEST_NARROWED): the loop
+# then runs each file the list names past its cap (conveyor/lib/testlist.sh selfirst()); unset, as the list is.
+NARROWED=${CONVEYOR_TEST_NARROWED:-}; unset CONVEYOR_TEST_NARROWED
 # onecases <engine case file> <chosen cases, words> [narrow]: the cases of that file a run of it alone runs, one a line:
 # the chosen ones it holds, else all its cases (with narrow, none: cnarrow, below), and of those the cases the loop
 # names of it (TCASES) when it names any. Fails when the file holds no case.
@@ -2067,6 +2070,8 @@ if [ -n "${CONVEYOR_TEST_LIST:-}" ]; then
     while IFS= read -r t; do [ -z "$t" ] || [ -n "${BYLIST[$t]:-}" ] || echo "$t"; done <<<"$lsel"
     while IFS= read -r t; do [ -z "$t" ] || [ -z "${BYLIST[$t]:-}" ] || echo "$t"; done <<<"$lsel"
   } | awk '!seen[$0]++' > "$CONVEYOR_TEST_LIST" || exit 1
+  # The list is the coverage map's choice, not a whole area, though it keeps every file the loop gave (NARROWED, above).
+  [ -z "$NARROWED" ] || [ -z "$cnarrow" ] || : > "$NARROWED" || exit 1
   # Of the files the loop gave (CONVEYOR_TEST_FILELIST) that the list keeps something of (a `pass`, `ok` or `off` line, no `fail`
   # line: as conveyor/lib/testlist.sh runfiles() reads it) and does not name, the loop starts none: the cases a run of each alone
   # would count as kept (below) are logged here, once.

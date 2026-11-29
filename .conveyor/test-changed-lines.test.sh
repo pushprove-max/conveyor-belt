@@ -160,11 +160,23 @@ git -C "$R" checkout -q -- conveyor/lib/f.sh; git -C "$R" reset -q --hard HEAD~1
 # no case. Bug it catches: the loop started each linked case file, and its one-file run made the selection and ran no
 # case (4 files of card 1829, 26 s each).
 sed -i.bak '4s/echo x/echo X/' "$R/conveyor/lib/f.sh" && rm -f "$R/conveyor/lib/f.sh.bak"
-printf 'conveyor/tests/%s.test.sh\n' a b d > "$F/fl"; rm -f "$F/nc" "$F/ls"
-(cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_NOCASE=$F/nc CONVEYOR_TEST_FILELIST=$F/fl bash .conveyor/test-changed.sh) > "$F/out" 2>&1
+printf 'conveyor/tests/%s.test.sh\n' a b d > "$F/fl"; rm -f "$F/nc" "$F/ls" "$F/nw"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_NOCASE=$F/nc CONVEYOR_TEST_NARROWED=$F/nw CONVEYOR_TEST_FILELIST=$F/fl bash .conveyor/test-changed.sh) > "$F/out" 2>&1
 [ "$(LC_ALL=C sort "$F/nc" 2>&1 | paste -sd ' ' -)" = "conveyor/tests/b.test.sh conveyor/tests/d.test.sh" ] && grep -qxF conveyor/tests/a.test.sh "$F/ls" \
   && ok "the list mode names the listed case files a run would start with no case" \
   || no "line 4 of big() changed, the list a, b and d: no-case files '$(cat "$F/nc" 2>&1)', list '$(cat "$F/ls" 2>&1)': $(cat "$F/out")"
+# The same list says the coverage map chose it (CONVEYOR_TEST_NARROWED). Bug it catches: a list the map chose that kept
+# every linked file was read by the loop as a whole area, and its cap left out linked files and the map's other files
+# (conveyor/lib/testlist.sh selfirst()).
+[ -e "$F/nw" ] && ok "the list mode says the coverage map narrowed its list" \
+  || no "line 4 of big() changed, the list a, b and d: no narrowed file: $(cat "$F/out")"
+# It says so too when the map's list keeps every file the loop gave (a.test.sh alone, whose c01 and c02 the map
+# selects). Bug it catches: a marker made only when a linked file was left out leaves this list read as a whole area.
+printf 'conveyor/tests/a.test.sh\n' > "$F/fa"; rm -f "$F/ls" "$F/nw"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_NARROWED=$F/nw CONVEYOR_TEST_FILELIST=$F/fa bash .conveyor/test-changed.sh) > "$F/out" 2>&1
+[ "$(cat "$F/ls" 2>&1)" = conveyor/tests/a.test.sh ] && [ -e "$F/nw" ] \
+  && ok "the list mode says the coverage map narrowed a list that keeps every linked file" \
+  || no "line 4 of big() changed, the list a alone: list '$(cat "$F/ls" 2>&1)', narrowed file there: $([ -e "$F/nw" ] && echo yes || echo no): $(cat "$F/out")"
 (cd "$R" && CONVEYOR_TEST_FILELIST=$F/fl bash .conveyor/test-changed.sh --file conveyor/tests/b.test.sh) > "$F/out" 2>&1
 grep -qxF 'test-changed: --file: the coverage map selects none of the cases of conveyor/tests/b.test.sh for this change: none run' "$F/out" \
   && ok "a one-file run of a file the list mode names so runs no case" || no "a one-file run of b.test.sh, line 4 of big() changed: $(cat "$F/out")"
@@ -201,6 +213,10 @@ sed -i.bak '1s/^/X=1\n/' "$R/conveyor/lib/f.sh" && rm -f "$R/conveyor/lib/f.sh.b
 got=$(cases); want=$(seq -w 1 60 | sed 's/^/c/' | paste -sd ' ' -)
 [ "$got" = "$want" ] && ok "a linked case file runs whole for a change the coverage map does not pick" \
   || no "a line outside the functions of f.sh changed, f.sh linked to a.test.sh: ran '$got': $(cat "$F/out")"
+# Nor does its list say it is narrowed: the loop caps a whole area's files (conveyor/lib/testlist.sh selfirst()).
+rm -f "$F/nw" "$F/ls"; (cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_NARROWED=$F/nw CONVEYOR_TEST_FILELIST=$F/fl bash .conveyor/test-changed.sh) > "$F/out" 2>&1
+[ -s "$F/ls" ] && [ ! -e "$F/nw" ] && ok "the list mode does not say a list the coverage map did not pick is narrowed" \
+  || no "a line outside the functions of f.sh changed, the list a, b and d: list '$(cat "$F/ls" 2>&1)', narrowed file there: $([ -e "$F/nw" ] && echo yes || echo no): $(cat "$F/out")"
 git -C "$R" reset -q --hard HEAD~1
 
 # The rule branch: a changed condition line that more than 50 units ran runs the units that ran the code it guards.

@@ -432,6 +432,18 @@ t_narrowcapselwhole() {
     || fail "the note does not say the command chose 5 and 3 were left out: $(cat "$T/$CASE/cards/c7.rec")"
 }
 
+# Bug it catches: when the changed-tests command's coverage map selects cases in every linked file and in other files
+# (a change to only the body of flaky(): all 6 linked files and failfast.test.sh), the list keeps every linked file,
+# so the cap read it as a whole area: it ran 5 of the 6 and none of the others. The command says it narrowed the list
+# (CONVEYOR_TEST_NARROWED). Of 8 linked files, it lists all 8 and x001.test.js, which is not linked: the card runs all 9.
+t_narrowcapselnarrowed() {
+  CAPEXTRA=x001.test.js CAPTUNE='.test.changed = "sel.sh" | .test.command = "{ cat \"$CONVEYOR_TEST_FILELIST\"; echo x001.test.js; } > \"${CONVEYOR_TEST_LIST:?}\"; [ -z \"${CONVEYOR_TEST_NARROWED:-}\" ] || : > \"$CONVEYOR_TEST_NARROWED\""' \
+    caprun 8 lib/cartsum.js
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sort "$STUB/got" 2>&1)" = "$(printf 'one:t%03d.test.js\n' 1 2 3 4 5 6 7 8; echo one:x001.test.js)" ] \
+    || fail "8 linked files, the command listing all 8 and x001.test.js and saying it narrowed the list: the card did not run exactly those 9 (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
+  [ ! -e "$T/$CASE/cards/c7.capnarrow" ] || fail "the command's narrowed file was left beside the worktree"
+}
+
 # D3, #351 scenario 8. Bug it catches: the bug card's proof run on main gave the suite command every test file of the
 # change, past the limit. With test.cardFiles 2, a change to three test files runs two on main, each alone through
 # test.fileCommand (one process a file, each given its own path), the one that failed most recently first, and the

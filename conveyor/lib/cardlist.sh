@@ -27,7 +27,7 @@ listcmd() { # <worktree> [report args]
   # The test files the card's own change adds or changes (the pack's test patterns: testpaths(), so no runner and no
   # document; no shared helper, which testsel() does not run as a test either) are the card's tests (#384); with
   # none, the CARDLINKED test files the test map and the links give the change (testsel() narrow), those that failed
-  # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too when the command leaves out a linked file (SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
+  # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too when the command narrows the list (it leaves out a linked file or says so: SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
   # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()). The run before the push runs the files the map
   # links to every landing (pushtests(), lib/pushrun.sh).
   mapfile -t fs < <(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \

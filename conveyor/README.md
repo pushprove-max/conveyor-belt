@@ -933,7 +933,8 @@ that test file runs when its last pass read a file that the change touches. A li
 used. When the
 pack sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list.
 When the list leaves out a linked file, all the files on it run, also past the 5 and also a file that is not linked.
-When the list keeps every linked file, 5 of them run.
+When the list keeps every linked file, 5 of them run. But when the command also makes the file
+`CONVEYOR_TEST_NARROWED` (it chose only some cases of each file), all the files on its list run.
 Before it makes the list, Conveyor also gives `test.command` the file `CONVEYOR_TEST_NOCASE`. A test file that the
 command writes there does not start, and the list names it in `noCase`. A test file that the command only leaves off
 its list stays. In the same start, the command gets the file `CONVEYOR_TEST_ALSO`. Each test file that the command
