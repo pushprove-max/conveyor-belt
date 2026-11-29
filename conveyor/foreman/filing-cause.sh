@@ -391,8 +391,9 @@ shell_word() {
 # with a subcommand set at run time, as `gh issue "$sub"`, which issue_files reads by its body options, or a
 # `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
 # gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
-# when more than one does; the text whole when no command does. A command ends at an unquoted `;`,
-# `&`, `|` or newline, or at the `)` or backquote that closes the `(` or backquote it is in; a `$(...)` or a backquote
+# when more than one does or one beside a match at a start (`... | xargs gh api ...; gh api ...`); the text whole when
+# no command does. A command ends at an unquoted `;`, `&`, `|` or newline, or at the `)` or backquote that closes
+# the `(` or backquote it is in; a `$(...)` or a backquote
 # part in it (`--body "$(cat x.md)"`, `--title "`printf x`"`) is part of it. The words of a nested part are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
 # `$(...)` is not. A match starts its command (after `NAME=value` words and wrappers such as `command` or `env`): `gh issue create` in a
@@ -421,7 +422,7 @@ filing_cmd() {
   local c="^[[:space:]]*(${e})*(${p}(${r})[[:space:]]+(${e})*)*"
   local G="(${p}gh(-write)?|[^[:space:]]*conveyor\\.sh[[:space:]]+gh-write)"
   local f="(${G}${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|([^[:space:]]*foreman\\.sh[[:space:]]+)?ask[[:space:]]+[^[:space:]]+[[:space:]]+testissue|[^[:space:]]*conveyor\\.sh[[:space:]]+testissue)([[:space:]]|\$)"
-  local g="${G}${v}[[:space:]]+api([[:space:]]|\$)" ex=''
+  local g="${G}${v}[[:space:]]+api([[:space:]]|\$)" ex='' loose=''
   # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue, and the one that starts first of it and f's matches is
   # taken; a written subcommand (`gh issue view 7`) files none. Before it only gh's `issue` option is read: `-R <repo>`, `--repo <repo>`, `-R<repo>`, `--repo=<repo>`; any other option matches no gi.
   local gi="${G}${v}[[:space:]]+issue([[:space:]]+(-R|--repo)${o}|[[:space:]]+(-R[^[:space:]]+|--repo=[^[:space:]]*))*[[:space:]]+([^-[:space:]][^[:space:]]*)?\\\$"
@@ -431,10 +432,10 @@ filing_cmd() {
     if [[ $w =~ ${c}${x} && $w =~ $xb ]] && { [ -z "$ex" ] || [ "$a" -lt "${ex% *}" ]; }; then ex="$a $l"; fi
     if [[ $w =~ ${c}${g} ]] && { [ -z "$api" ] || [ "$a" -lt "${api% *}" ]; }; then api="$a $l"; fi
     # any: with no match at a command's start (a wrapper c does not know, `xargs gh api ...`), the one command that
-    # names either anywhere in its words, so a later command's body options are still not read for it. n: how many
-    # commands do: of two (`printf '%s\n' gh api -F body=@x.md; ... | xargs gh api ...`), which one runs gh cannot be
-    # told, so neither one's body options are read.
-    if [[ $w =~ (^|[[:space:]])($f|$gi|$g) ]]; then n=$((n + 1)) any="$a $l"; fi
+    # names either anywhere in its words, read alone. n: how many commands do. loose: one names it only in a later
+    # word, so it can run gh. Of two (`printf '%s\n' gh api -F body=@x.md; ... | xargs gh api ...`), or a loose one
+    # beside a match at a start, which one runs gh cannot be told, so no command's body options are read.
+    if [[ $w =~ (^|[[:space:]])($f|$gi|$g) ]]; then n=$((n + 1)) any="$a $l"; [[ $w =~ ${c}($f|$gi|$g) ]] || loose=1; fi
   done < <(unquoted "$s" | FC_S=$s FC_BQ=${2:-} awk "$FC_CASE"'{ q = q (NR > 1 ? "\n" : "") $0 }
     END {
       s = ENVIRON["FC_S"]; n = length(q); d = 0; b[0] = 1; t[0] = ""; e = "[ \t\n;&|()`<>]"
@@ -454,8 +455,7 @@ filing_cmd() {
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
   [ -n "$best" ] || best=$ex
   [ -n "$best" ] || best=$api
-  [ -n "$best" ] || [ "$n" -ne 1 ] || best=$any
-  if [ -z "$best" ] && [ "$n" -gt 1 ]; then return 0; fi
+  if [ -n "$best" ]; then [ -z "$loose" ] || return 0; elif [ "$n" -gt 1 ]; then return 0; elif [ "$n" -eq 1 ]; then best=$any; fi
   [ -n "$best" ] || best="0 ${#s}"
   if [ "${2:-}" = at ]; then printf '%s' "$best"; else printf '%s' "${s:${best% *}:${best#* }}"; fi
 }
@@ -666,9 +666,9 @@ filing_part() {
   # The headings are read up to the end of the command that files the issue (se: where it ends in cmd, found by
   # filing_cmd in cmd with its bodies made spaces, as heredocs 2 and uncommented keep the places): a later command's
   # inline text or here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. The text before it stays,
-  # as a body piped in (`printf ... | gh issue create --body-file -`) is there.
+  # as a body piped in (`printf ... | gh issue create --body-file -`) is there. No command found (`0 0`) reads no text.
   local sp se us
-  sp=$(filing_cmd "$(heredocs "$cmd" 2)" at); se=$((${sp% *} + ${sp#* }))
+  sp=$(filing_cmd "$(heredocs "$cmd" 2)" at); sp=${sp:-0 0}; se=$((${sp% *} + ${sp#* }))
   uq=$(unquoted "$u"); bcut "$uq" 0 "$se"; uq=${BCUT//$'\\\n'/}
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the
   # inline bodies read as Bash reads them (dw_bodies) and a body file whole, each with its fenced blocks kept.

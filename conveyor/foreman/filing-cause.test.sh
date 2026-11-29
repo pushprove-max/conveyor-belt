@@ -448,8 +448,10 @@ for c in "command gh $u" "env X=1 /usr/bin/gh $u" "timeout 60 gh $u" "xargs gh $
 done
 # Bug (E2): `bash -c ':'`, `sh -s` and `command -v` run no gh, but were taken for wrappers, so the body file in their
 # words gave the PATCH the Benefit line. Bug (E3): with no command that starts with gh, the first one that names gh
-# (a printf) was read, not the xargs that runs the PATCH.
+# (a printf) was read, not the xargs that runs the PATCH. Bug (E3): a later direct PATCH of issue 8 was read for the
+# xargs PATCH of issue 7 too, so good.md gave issue 7's body the Benefit line.
 for c in "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
+  "printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f; gh api -X PATCH repos/example/alpha/issues/8 -F body=@\"$T/good.md\"" \
   "command -v gh api -F body=@$T/good.md; gh $u" "printf '%s\n' gh api -F body=@$T/good.md; printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f"; do
   nobenefit "$c"
 done
