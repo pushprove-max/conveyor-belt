@@ -52,12 +52,16 @@
     if ((s.state === 'done' || s.state === 'failed') && (testTime(s) || num(s.sec))) return h('span', null, testTime(s) || took(s.sec));
     return null;
   }
-  // Fills `ol` (kept from one refresh to the next, each step the same node) with the six steps of track t; false when
-  // t is not a six-step track.
-  function track(ol, t) {
+  // Fills `ol` (kept from one refresh to the next, each step the same node) with the steps of track t and gives back
+  // the steps it drew, in order; null when t is not a six-step track. testSkip: the card's project skips the Test step
+  // (the snapshot's testSkip, which the panels carry on each card): only true leaves the Test step out (five steps),
+  // but a Test step that failed or is in work stays, so the step a card stopped in is never hidden; false, null or
+  // missing (an older engine) draws all six.
+  function track(ol, t, testSkip) {
     const six = sixOf(t);
-    if (!six) { ol.replaceChildren(); return false; }
-    list(ol, six.steps.map((s, i) => ({ s, i })), (x) => x.i, () => {
+    if (!six) { ol.replaceChildren(); return null; }
+    const shown = six.steps.map((s, i) => ({ s, i })).filter((x) => !(testSkip === true && x.i === 3 && x.s.state !== 'failed' && x.s.state !== 'now'));
+    list(ol, shown, (x) => x.i, () => {
       const li = h('li', 'step6'), box = h('span', 'step-chip'), mark = h('span', 'step-mark');
       mark.setAttribute('aria-hidden', 'true');
       box.append(mark, h('span', 'step-name'), h('span', 'step-time'));
@@ -80,9 +84,9 @@
       tip(li, said);
       if (s.state === 'now') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
     });
-    const at = num(six.at) ? six.at : -1;
-    ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(six.steps[at])}, step ${at + 1} of 6` : 'Steps of this card');
-    return true;
+    const at = num(six.at) ? shown.findIndex((x) => x.i === six.at) : -1;
+    ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(shown[at].s)}, step ${at + 1} of ${shown.length}` : 'Steps of this card');
+    return shown.map((x) => x.s);
   }
   // The changed lines no test reached in a test run, from the coverage report its command wrote (the record's
   // coverage: {uncovered: [{file, lines}], count, checked} or {unknown: why}): one line that sums it up, then a row a

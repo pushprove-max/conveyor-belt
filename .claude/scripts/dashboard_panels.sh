@@ -7,7 +7,8 @@
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
 # be read at all; a part read in part carries the reason beside the missing piece (cardsError, limitError, ...). A
 # figure that was not read is null, never 0. The parts:
-#   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews and its track,
+#   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
+#           testSkip (as belt's),
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
 #           dependency in another repository that could not be read, so the issue waits; and opened: each held issue a
 #           collaborator or someone outside the project opened: repo, url, issue, title, priority, by, from), tests (for each record whose whole
@@ -21,7 +22,8 @@
 #           entries of it: repo, url, card, issue, title, reason, since).
 #   belt    cards: every open card (but a landed card whose push failed, while Landed today shows it) with its step, the time the step began, model, its effort (null when not known), tokens and usd so far (reading
 #           false and usd null before any token is read), its finished reviews, its track (the six steps Build, Review,
-#           Fix, Test, Land, Push, with every recorded step as its detail) and its times: start (the first pick-up
+#           Fix, Test, Land, Push, with every recorded step as its detail), testSkip (its project's rule Skip the Test
+#           step, which leaves the Test step out of the track drawn; null when not known) and its times: start (the first pick-up
 #           of its work), pickedAt, priorSec and totalSec, as the snapshot gives them. No time is estimated.
 #           A card that has landed stays here (landed true) until it is pushed and its issue is closed (with the rule
 #           "Push when a card lands" off, the snapshot leaves an unpushed one out: Landed today shows it). cap: the card
@@ -200,6 +202,9 @@ PANELS_JQ='
   # repoUrl too: a card with no GitHub issue (a main-red fix, a Tests page card) has no url to take the repository
   # from, and its review'"'"'s file paths link to their lines in it (the page'"'"'s repoOf).
   def tag($r): . + {repo: $r.repo, repoUrl: ($r.repoUrl // null), url: link($r)};
+  # A card whose track the page draws carries the rule Skip the Test step of its own project (the snapshot'"'"'s
+  # testSkip): true, false, or null when the snapshot does not say (from an older engine).
+  def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
   def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
   # The weekly limit at its reset, at the pace of the last 24 hours (the limit is the machine one, so every record
   # counts): ptsPerHour is the limitPts24h of every record (snapshot metrics.projection) over the hours of the 24 to
@@ -344,7 +349,7 @@ PANELS_JQ='
   def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
     | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   $conv.records as $R | $conv.error as $cerr
-  | ($R // [] | map(. as $r | .snap.belt[] | tag($r))) as $belt
+  | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
   | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed
   # A record whose snapshot is behind its card records (recordsNewer, with recordsNow: conveyor.sh snapshot) has its
   # cards stopped for the owner from the records now, which stay current while a new snapshot takes minutes (#1101): its
@@ -358,10 +363,10 @@ PANELS_JQ='
       | def cards: map(objects | select(.card | type == "string")); {blocked: (.blocked | cards), waiting: (.waiting | cards)}][0];
     def stopped($r): {card, issue, name, title: ((.title | strings) // (.card as $k | first($r.snap.belt[] | select(.card == $k) | .title)) // null), since, fromRecords: true} | tag($r);
     ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r)),
+      | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r) | skips($r)),
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
   | ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card))) | tag($r)),
+      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card))) | tag($r) | skips($r)),
         ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}))) as $blocked
   | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind
   # The issues waiting for the yes of the owner before their build; null when a record could not say (GitHub did not

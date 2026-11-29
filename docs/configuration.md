@@ -318,7 +318,7 @@ The rule **Skip the Test step** is off in a new project. When it is on, a card's
 the card's tests before its first review is part of the Test step: it does not run, and the card has no test line
 before that review. After the review, and after each fix round, the card goes on to land with no test run. The check
 of a bug card does not run its tests on main's code. The card's test line has the result `skipped`, and its reason is
-`the rule Skip the Test step is on: no test ran`. The Board shows the Test step as skipped. The lint check, the
+`the rule Skip the Test step is on: no test ran`. The Board leaves the Test step out of the card's track. The lint check, the
 product checks, the project's checks, the reviews, the landing and the push run as usual. The run before a push and a
 release's suite do not change. The rule leaves the test runs of the build and fix sessions as they are: a session
 runs the tests of its change while it works, unless the rule **Only the Test step runs tests** is on. Two checks

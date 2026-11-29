@@ -527,7 +527,8 @@ one control, and the value in force is the selected part.
    command. Off, the sessions get the usual
    rules and run the tests of their change. **Skip the Test step** is Off by default. On, a card's Test step runs
    no test, and the run of its tests before its first review does not run either. The card lands after its
-   review, and its test line says that no test ran. The build and fix sessions still run their own tests. Off, the
+   review, and its test line says that no test ran. The track of each card of the project shows five steps, with
+   no Test step, unless its Test step failed or is in work. The build and fix sessions still run their own tests. Off, the
    step runs the tests of the change. **Reserved cores**
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
