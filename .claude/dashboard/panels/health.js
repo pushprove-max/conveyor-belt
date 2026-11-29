@@ -199,8 +199,10 @@ window.DASH_APP.panel({
         const grp = (g) => (g && typeof g === 'object' && typeof g.cards === 'number' ? g : { cards: 0, reviewed: 0, go: 0, fixes: 0 });
         const k = grp(sp.kept), w = grp(sp.wouldSplit), n = typeof sp.split === 'number' ? sp.split : 0;
         const rate = (g) => (g.reviewed ? `first-review GO ${Math.round((g.go / g.reviewed) * 100)}%, ${(g.fixes / g.reviewed).toFixed(2)} fix rounds` : 'no review yet');
+        // Its GO rate counts as the metrics' first-review rate does (ownverdict, conveyor/jq/metrics.jq), and has the same tip (panels/metrics.js).
         check(`Split check${of}`, ctx.chip(`${k.cards + w.cards + n} checked`, 'ok'),
-          `kept ${k.cards} (${rate(k)}); would split ${w.cards} (${rate(w)})${n ? `; split into slices ${n}` : ''}`);
+          `kept ${k.cards} (${rate(k)}); would split ${w.cards} (${rate(w)})${n ? `; split into slices ${n}` : ''}`)
+          .dt.title = 'A first review counts as a pass when the judge accepted none of its findings.';
       }
       // The landed cards whose last lint line skipped a command for a missing tool (unchecked; conveyor/lib/views.sh):
       // that command checked nothing of their change. A count, as Split check is; none shows no row.

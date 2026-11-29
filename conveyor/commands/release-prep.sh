@@ -98,7 +98,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/relafter.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
@@ -302,9 +302,9 @@ relstart() { # <command name> <version>
   # release keeps the suite's commit, mode and cases from release-prep's pass of its version, or from a release of it
   # refused since (a retry takes the pass from the status and runs no suite). From release-prep's failed suite of its
   # version: that suite, and red, the failed run `release --anyway` may go over, kept through a refused release.
-  [ "$1" != release ] || was=$(jq -ce --arg v "$2" 'select(.version == $v and .sha != null) | if .step == "release-prep" and .state == "passed" then {since, sha, mode, atOnce, machine, done, failed, cases, moved, reused, alone: (.alone // [])}
-    elif .step == "release-prep" and .state == "failed" then {since, sha, mode, atOnce, machine, done, failed, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
-    elif .step == "release" and .state == "refused" then {since, sha, mode, atOnce, machine, done, failed, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
+  [ "$1" != release ] || was=$(jq -ce --arg v "$2" 'select(.version == $v and .sha != null) | (.endState // .state) as $st | if .step == "release-prep" and $st == "passed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, alone: (.alone // [])}
+    elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
+    elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
   jq -cn --arg s "$1" --arg v "$2" --arg t "$(clock)" --argjson p "${CONVEYOR_RELEASE_PID:-$$}" --slurpfile w <(printf '%s' "$was") --arg by "${CONVEYOR_RELEASE_BY:-}" \
     '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, red: null, anyway: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' > "$RELRUN.new" \
@@ -372,12 +372,12 @@ relreap() { # <pid> <mark> [<pid left out>]
     kill -KILL $ps 2>/dev/null; env -u CONVEYOR_RELEASE_RUN sleep 0.1
   done
 }
-# The record at the command's end: its state, and each line it printed to stderr (<file>) as a reason; an end relsuite() wrote before the coverage map keeps its time, which the Foreman's report and relfixes() (lib/fulltest.sh) go by.
+# The record at the command's end: its state, and each line it printed to stderr (<file>) as a reason; an end relsuite() wrote before the coverage map keeps its time, which the Foreman's report and relfixes() (lib/fulltest.sh) go by. While the map's mark is set (coverage: "running"), the state stays the suite's and the end's state is kept as endState, which the end after the map, `release-run stop` (releasestop(), lib/fulltest.sh) and the snapshot of a run killed meanwhile (suites(), lib/snapshot.sh) make the state when they take the mark off: a status post that failed after a passed suite makes the run refused only then.
 relend() { # <exit> <stderr file>
   [ -n "$RELSTARTED" ] || return 0
   relrec --arg t "$(clock)" --argjson rc "$1" --rawfile e "$2" '.ended = (.ended // $t)
     | .reasons = [$e | split("\n")[] | select(. != "") | sub("^conveyor: [a-z-]+: (refused, nothing tagged or released: )?"; "")]
-    | .state = (if $rc == 0 then (if .step == "release" then "released" else "passed" end) elif .state | IN("failed", "not started", "waiting") then .state else "refused" end)'
+    | (if $rc == 0 then (if .step == "release" then "released" else "passed" end) elif .state | IN("failed", "not started", "waiting") then .state else "refused" end) as $s | if .coverage == "running" then .endState = $s else .state = $s | del(.endState) end'
 }
 # The command, its record kept; its stderr is printed once it ends, or sooner by relsaid().
 relrun() { # <function> <version>
@@ -481,7 +481,7 @@ relsuite() { # <command name> <commit>
   # main as the suite starts: a card that lands while it runs moves it (the record's moved).
   m0=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
   # The machine the suite runs on started (lib/suitehost.sh), then the most files at once (the record's atOnce): 1 in serial mode; in parallel relatonce().
-  relrec --arg s "$sha" '.sha = $s'; hoststart "$n" || return 1 # the record names the commit from the start, for the Board's line of the box's steps
+  relrec --arg s "$sha" '.sha = $s | del(.suiteResult)'; hoststart "$n" || return 1 # the record names the commit from the start, for the Board's line of the box's steps; a suiteResult kept by relstart() goes, as /units shows a box's counts once the record has one
   [ -n "$RELMODE" ] || RELMODE=$(ctl | jq -er '.suiteMode') || { echo "conveyor: $n: the control record's suiteMode cannot be read; nothing run" >&2; hostrelease "$n"; return 1; }
   at=1; [ "$RELMODE" != parallel ] || at=$(relatonce "$n") || { hostrelease "$n"; return 1; }
   relrec --arg s "$sha" --arg m "$m0" --arg md "$RELMODE" --argjson at "$at" '.sha = $s | .mode = $md | .atOnce = $at | .done = 0 | .failed = 0 | .cases = [] | .alone = [] | .moved = false | .reused = null | .main = (if $m == "" then null else $m end)'
@@ -542,7 +542,7 @@ relsuite() { # <command name> <commit>
       jq -r '.[] | "conveyor: '"$n"': \(.case): \(.verdict)\(if .line then " (\(.line))" else "" end): \(if .together then "passed when run again with the other failed cases" else "runs alone \(.runs | join(", "))" end)\(if .why then "; " + .why else "" end)"' <<<"$al" >&2
     fi
   fi
-  m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr); the record's suiteResult, as the end written before the map (relend() below) makes the state refused when that fails
+  m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr); the record's suiteResult, as the run's end after the map (relrun()) makes the state refused when that fails
   relrec --slurpfile p <(printf '%s' "$p") --argjson mv "$([ "$m0" = "$m1" ] && echo false || echo true)" --arg st "$([ $rc = 0 ] && echo passed || echo failed)" --slurpfile al <(printf '%s' "$al") \
     '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'
   [ "$m0" = "$m1" ] || echo "conveyor: $n: $BRANCH moved while the suite ran, from ${m0:0:12} to ${m1:0:12}: a card landed; the suite tested ${sha:0:12}"
@@ -594,7 +594,7 @@ releaseprep() { # <version>
 RELBY='' RELANY='' RELALLOW=() # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them
 release() { # <version>
   local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov=''
-  local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr=''
+  local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran=''
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none # set by the Board with no commit: nothing passed
   unset CONVEYOR_RELEASE_SHA
   relother release "$v" && rellock release || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -686,9 +686,9 @@ release() { # <version>
     state=$(timeout 60 gh api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" < /dev/null 2>/dev/null \
       | jq -r '[.[] | select(.context == "conveyor/release-suite")][0].state // "none"' 2>/dev/null)
     if [ "$state" = success ]; then
-      # The record names the commit the pass is of; its cases, mode, files at once, machine and flaky verdicts are known
+      # The record names the commit the pass is of; its cases, suite result, mode, files at once, machine and flaky verdicts are known
       # only from a run of that commit kept above.
-      relrec --arg s "$sha" 'if .sha == $s then . else .sha = $s | .done = 0 | .failed = 0 | .cases = [] | .reused = null | .mode = null | .atOnce = null | .machine = null | .alone = [] end'
+      relrec --arg s "$sha" 'if .sha == $s then . else .sha = $s | .done = 0 | .failed = 0 | .cases = [] | .reused = null | .mode = null | .atOnce = null | .machine = null | .alone = [] | del(.suiteResult) end'
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
@@ -705,7 +705,7 @@ release() { # <version>
     t=$(git rev-parse -q --verify 'HEAD^{commit}') && git merge-base --is-ancestor "$sha" "$t" && [ "$(git rev-parse "$t^{tree}")" = "$(git rev-parse "$sha^{tree}")" ] \
       && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] \
       || { echo "conveyor: release: refused, nothing tagged or released: pull request #$pr is merged, but the checkout is not at a merge holding the files checked on ${sha:0:12}, or its status could not be read" >&2; return 1; }
-    sha=$t
+    ran=$sha sha=$t # ran: the commit the suite passed on, for release.after (relafter())
   fi
   # A step that fails undoes what was made here: the tag, the commits, and the changes of the two files and of the coverage map (relcovput()), nothing else.
   relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && git checkout -q "$sha" -- "$P" "$M"; [ -z "$cov" ] || relcovundo "$sha"; }
@@ -717,8 +717,8 @@ release() { # <version>
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
   git push -q --atomic "$REMOTE" "HEAD:refs/heads/$BRANCH" "refs/tags/v$v" < /dev/null \
     || { relundo; echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; return 1; }
-  # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so.
-  [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'
+  # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so. Then the pack's release.after runs, once (lib/relafter.sh).
+  [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$([ -z "$red" ] && echo success || echo failure)"
   # Its GitHub release's body is the notes, then the known failures, in a scratch file outside the cards folder (gh_write
   # writes that folder's path as <cards>).
   if [ -n "$red" ]; then
@@ -729,7 +729,7 @@ release() { # <version>
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?
   [ -z "$body" ] || rm -f "$body"
   [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$red" ] || echo " and a Known test failures section") as its body" >&2; return 1; }
-  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}"
+  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELAFTER:+; $RELAFTER}"
 }
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
@@ -741,7 +741,7 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
   # hold (a push under way), is refused, and does not wait behind it nor write over its run.log.
   relother release-run "$1" || return 1; { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: release-run: its lock could not be made; nothing run" >&2; return 1; }
   flock -n "$lk" || { exec {lk}>&-; echo "conveyor: release-run: release-prep or release is already running; this one is not started" >&2; return 2; }; relother release-run "$1" || { exec {lk}>&-; return 1; } # here, not only in run.log; and before the lock (above), as a lock taken for a moment refuses the release-run relfixes() starts a waiting run with
-  [ -n "${2:-}" ] || { ok=$(jq -er --arg v "$1" 'select(.step == "release-prep" and .state == "passed" and .version == $v and .moved == false and (env.CONVEYOR_RELEASE_MACHINE != "local" or ((.machine.kind // "local") == "local" and ((.reused.kept // 0) == 0 or (.reused.machine // "local") == "local")))) | .sha | strings' "$RELRUN" 2>/dev/null) \
+  [ -n "${2:-}" ] || { ok=$(jq -er --arg v "$1" 'select(.step == "release-prep" and (.endState // .state) == "passed" and .version == $v and .moved == false and (env.CONVEYOR_RELEASE_MACHINE != "local" or ((.machine.kind // "local") == "local" and ((.reused.kept // 0) == 0 or (.reused.machine // "local") == "local")))) | .sha | strings' "$RELRUN" 2>/dev/null) \
     && [ "$ok" = "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" ] || ok=''; }
   ( trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
     export CONVEYOR_RELEASE_PID=$BASHPID CONVEYOR_RELEASE_LOCK=$lk

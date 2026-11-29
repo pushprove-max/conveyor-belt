@@ -142,7 +142,8 @@ t_futitlecode() {
 
 # #1736 D3: a card at depth 1 whose last review holds a P1, a P2 and a P3 harm finding files one follow-up, at depth 2,
 # for the P1; the P2 and the P3 go on the self-heals list, under the parent's area, with FULOW as their reason. Bug: each
-# got a follow-up of its own, so each follow-up card spawned more cards for findings that block nothing. The P2 comes
+# got a follow-up of its own, so each follow-up card spawned more cards for findings that block nothing. Bug too: the
+# P2 and the P3 were written as self-heals, so the list hid harm findings no judge sorted (effect harm). The P2 comes
 # first: withdrawing the follow-up (unfile()) still pairs #100101 with the P1, not with a finding that was not filed.
 t_fulowp2() {
   local p='[P1] a.txt:1 the count is off by one' q='[P2] a.txt:2 the word is wrong' r='[P3] a.txt:3 the name is odd'
@@ -152,8 +153,8 @@ t_fulowp2() {
   [ "$(cat "$STUB/r.withdrawn" 2>&1)" = "#100101 $p" ] || fail "unfile of #100101 after followups of card c1-7 (findings '$q', '$p', '$r', issue 7 at depth 1) did not pair it with the P1: $(cat "$STUB/r.withdrawn" 2>&1)"
   [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[100101]' ] \
     && jq -e -s --arg p "$p" 'length == 1 and (.[0].body | contains("Finding: " + $p) and contains("Follow-up depth: 2"))' "$STUB/filed" > /dev/null \
-    && jq -e -s --arg q "$q" --arg r "$r" --arg w "$(tail -n 1 "$T/$CASE/run.out")" 'map(.finding) == [$q, $r] and all(.why == $w and .issue == 7 and .area == "area:engine") and $w != ""' "$ST/selfheals.jsonl" > /dev/null \
-    || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$q', '$p' and '$r' did not file one depth-2 follow-up for the P1 and put the P2 and the P3 on the self-heals list with FULOW (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+    && jq -e -s --arg q "$q" --arg r "$r" --arg w "$(tail -n 1 "$T/$CASE/run.out")" 'map(.finding) == [$q, $r] and all(.why == $w and .issue == 7 and .area == "area:engine" and .effect == "harm") and $w != ""' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "followups of card c1-7 (issue 7 at depth 1) with the findings '$q', '$p' and '$r' did not file one depth-2 follow-up for the P1 and put the P2 and the P3 on the self-heals list with FULOW and effect harm (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
 # A P2 of a follow-up that cannot be written to the self-heals list lands nothing, and the P1 before it is not filed:
@@ -169,15 +170,16 @@ t_fulownolist() {
 }
 
 # A depth that cannot be read counts as the cap: no finding is filed, the P1 too goes on the self-heals list, with
-# FUCAP. Bug it catches: an unread depth read as 0 or 1 files the P1 as a follow-up, one level past what can be shown.
+# FUCAP and effect harm. Bug it catches: an unread depth read as 0 or 1 files the P1 as a follow-up, one level past what
+# can be shown; and the parked P1 written as self-heals, so the list hid a harm finding.
 t_fulownodepth() {
   local p='[P1] a.txt:1 the count is off by one'
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' "$p" 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'fudepth() { return 1; }; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && printf "\n%s" "$FUCAP"'
   [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[]' ] && [ ! -s "$STUB/filed" ] \
-    && jq -e -s --arg p "$p" --arg w "$(tail -n 1 "$T/$CASE/run.out")" 'length == 1 and .[0].finding == $p and .[0].why == $w' "$ST/selfheals.jsonl" > /dev/null \
-    || fail "followups of card c1-7 (issue 7, fudepth failing) with the finding '$p' did not put it on the self-heals list with FUCAP and file nothing (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+    && jq -e -s --arg p "$p" --arg w "$(tail -n 1 "$T/$CASE/run.out")" 'length == 1 and .[0].finding == $p and .[0].why == $w and .[0].effect == "harm"' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "followups of card c1-7 (issue 7, fudepth failing) with the finding '$p' did not put it on the self-heals list with FUCAP and effect harm and file nothing (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
 # A P2 of a follow-up that names a pipeline file is filed held, not put on the self-heals list. Bug it catches: on the
@@ -291,4 +293,88 @@ t_fugroupsort() {
     healsitems "[]"'
   [ "$RC" = 0 ] && [ "$(jq -sc 'map(.finding)' "$T/$CASE/run.out")" = '["[P1] a.txt:5 lost"]' ] && [ "$(jq -c '.cards | length' "$ST/testactions/cards.json")" = 2 ] \
     || fail "healsitems with the grouped follow-up card of $(fumany 2 | jq -Rsc .) and a card with no Kind: line queued did not list the second alone (exit $RC): $(cat "$T/$CASE/run.out") cards: $(cat "$ST/testactions/cards.json" 2>&1)"
+}
+
+# The entries of the one-time fix's cases (healsparked(), lib/heals.sh): fupe <id> <why> <effect> <more json> prints
+# one, dated now so the turn's expiry (healsexpire()) leaves it as it is; fuparklist writes the list of six.
+fupe() { jq -cn --arg id "$1" --arg w "$2" --arg e "$3" --arg t "$(date -u +%FT%TZ)" --argjson m "$4" \
+  '{id: $id, card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: ("[P2] a.txt:1 " + $id), why: $w, effect: $e, from: "review", time: $t} + $m'; }
+fuparklist() {
+  { fupe h1 "$FUCAP" self-heals '{}'; fupe h2 "$FULOW" self-heals '{}'; fupe h3 "$FULOW" self-heals '{"batched": 9}'
+    fupe h4 "$FUCAP" cleanup '{}'; fupe h5 "other why" self-heals '{}'; fupe h6 "$FUCAP" harm '{}'; } > "$SELFHEALS"
+}
+# The loop's turn, called whole (turnask(), lib/run.sh), as kturn does (healskinds.test.sh), with <adopted> as the
+# loop's adopted cards (took, run()) in "[<pid>]=<commit>" form, or none: prints its lines about parked findings.
+futurn() { # <adopted>
+  eval "declare -A shuts=() mine=() took=($1)"
+  # shellcheck disable=SC2034 # read by turnask(), lib/run.sh, which reads run()'s variables
+  cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old='' nopack='' nocli='' mhold='' guard='' waits='' issues='' ctl=$(ctl)
+  turnask >/dev/null 2>"$T/$CASE/turn.err"; grep 'parked findings\|healsparked' "$T/$CASE/turn.err"
+}
+fumark() { [ -e "$HEALSPARKED" ] && echo yes || echo no; }
+
+# The one-time fix at the loop's turn: each open entry of the self-heals list parked by FUCAP or FULOW with effect
+# self-heals (h1, h2) becomes harm, and every other entry (h3 a batch card holds, h4 of another kind, h5 of another
+# why, h6 already harm) stays as it was, each field of it. Once the fix ran, a later turn changes nothing, nor a
+# later self-heals entry with that why (h7), and says nothing. Bug it catches: the findings parked before they were
+# written as harm stayed on the list as self-heals, so no Board count or batch card saw them as real bugs.
+t_fuparkedonce() {
+  setup '[]'
+  fx_in 'fuparklist && cp "$SELFHEALS" "$T/$CASE/before" || exit 1
+    futurn ""; futurn ""; fupe h7 "$FUCAP" self-heals "{}" >> "$SELFHEALS"; futurn ""
+    jq -n --slurpfile a "$T/$CASE/before" --slurpfile b "$SELFHEALS" "[\$a[] | if .id == \"h1\" or .id == \"h2\" then .effect = \"harm\" else . end] == \$b[:-1] and \$b[-1].id == \"h7\" and \$b[-1].effect == \"self-heals\""
+    echo "mark=$(fumark)"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: marked 2 parked findings on the self-heals list as harm
+true
+mark=yes" ] || fail "three turns on a self-heals list of FUCAP and FULOW self-heals entries (h1, h2), a batched one (h3), a cleanup one (h4), another why (h5) and a harm one (h6), with an FUCAP self-heals entry (h7) added before the third, did not mark h1 and h2 alone, once, with every other field and entry as it was (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# The turns where the fix must wait, in the engine shell: one with an adopted card, then one while a real list writer
+# (healsadd()) holds the list's lock, paused at its clock read; then the writer goes on and a turn runs the fix. $d is
+# the case's folder. The waits are for the files the paused writer touches (wait_until).
+fuparkwait() {
+  local w; export WAIT_CEILING=30
+  fuparklist && cp "$SELFHEALS" "$d/before" || exit 1
+  futurn "[4242]=0123abc"; echo "adopted: $(cmp -s "$d/before" "$SELFHEALS" && echo same || echo changed) mark=$(fumark)"
+  eval "realclock() $(declare -f clock | tail -n +2)"
+  ( clock() { : > "$d/paused"; wait_until '[ -e "$d/go" ]' && realclock; }; healsadd c4-12 12 area:engine "other why" "[P3] b.txt:2 kept" review > /dev/null ) & w=$!
+  wait_until '[ -e "$d/paused" ]' || { echo "healsadd did not reach its clock read under the lock"; exit 1; }
+  futurn ""; echo "locked: $(cmp -s "$d/before" "$SELFHEALS" && echo same || echo changed) mark=$(fumark)"
+  : > "$d/go"; wait "$w"; echo "add $?"
+  futurn ""; echo "after: $(jq -r 'select(.effect == "harm") | .id' "$SELFHEALS" | paste -sd, -) mark=$(fumark)"
+}
+# The fix waits while the loop still runs a card it adopted from the loop before it, and while another writer holds
+# the list's lock. The weak points: an adopted card runs the old capheals() or followups(), which can write a parked
+# finding as self-heals after the fix, and a writer that holds the lock is between its read and its write. What must
+# stay true: no mark is written while either can still write, so the fix runs once they are done. Bug it catches: a
+# fix and mark written while an adopted card still ran left its later self-heals entries as self-heals for good.
+# A poll of the paused writer is the only way to hold it at that point: a direct call has no point to pause.
+t_fuparkedwait() {
+  local d=$T/$CASE
+  setup '[]'
+  rm -f "$d/paused" "$d/go"
+  fx_in fuparkwait
+  [ "$RC" = 0 ] && [ "$(cat "$d/run.out")" = "adopted: same mark=no
+locked: same mark=no
+add 0
+conveyor: marked 2 parked findings on the self-heals list as harm
+after: h1,h2,h6 mark=yes" ] || fail "a turn with adopted card [4242]=0123abc, then one while healsadd held the list's lock, then one after it, did not leave the list and the mark alone twice and then mark h1 and h2 (exit $RC): $(cat "$d/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# The fix at the loop's turn on a list it cannot read, then on no list, then given no count. Bug it catches: a list jq
+# cannot read was marked fixed, so its parked findings never became harm; no list left the fix to run later, on
+# entries written after it, or printed no receipt; and a call with no count of adopted cards ran the fix.
+t_fuparkednone() {
+  setup '[]'
+  fx_in 'printf "%s\n" "not json" > "$SELFHEALS"; futurn ""; echo "bad: mark=$(fumark)"
+    rm -f "$SELFHEALS"; futurn ""; echo "none: mark=$(fumark)"
+    fupe h1 "$FUCAP" self-heals "{}" > "$SELFHEALS"; futurn ""; echo "later: $(jq -r .effect "$SELFHEALS")"
+    healsparked; echo "no count: rc=$?"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: the self-heals list could not be checked for parked findings to mark as harm
+bad: mark=no
+conveyor: marked 0 parked findings on the self-heals list as harm
+none: mark=yes
+later: self-heals
+conveyor: healsparked was given '', not a count of adopted cards
+no count: rc=2" ] || fail "turns on a list holding the line 'not json', then on no list, then on a list an FUCAP self-heals entry was written to after the fix ran, then healsparked with no count, did not fail with no mark, mark it run with 0, leave the later entry and refuse the call (exit $RC): $(cat "$T/$CASE/run.out")"
 }

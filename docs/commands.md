@@ -16,7 +16,8 @@
   `conveyor.sh wording adversarial|review` prints it. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
 - `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
-  and says what to type. It only recommends.
+  and says what to type. It does not start the work. When Matt Pocock's skills are missing, it asks to install them,
+  and installs them on yes.
 - `/conveyor-belt:auto on | narrow | off`, in the Foreman session ([Foreman](foreman.md)).
 
 ## Issues
@@ -47,11 +48,30 @@
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
   it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first.
+- `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
+  did not land: a part that is blocked, a part that you shut, and a part that is gone from the queue. A part that is
+  gone gets its entry back from the split, with its title, its Done-when items and its `Depends on:` lines. Each part
+  keeps its card ID, so the `Depends on:` line of another part still names it. A part that landed, ended
+  `ALREADY-DONE` or was shut with `--done` is not given back, and neither is a part that is open or still waits in
+  the queue. `retry` prints one line for each part that it gives back, followed by the lines that `retry <card id>`
+  prints for that part, then releases the umbrella if it is held. Each part starts from its kept work when it has
+  some. With `--fresh`, each part that it gives back builds from nothing, or from its branch's tip when you landed it
+  by hand with `land-branch`.
+  When no part is to be given back, `retry` says so and changes nothing.
 - `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It ends the card's processes, keeps
   its work as `retry` keeps it, and closes the card with the reason "shut by the owner". It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
   to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
+- `conveyor.sh shut <card id> --done` shuts a split part whose work main already has, for example when its session
+  made no change and said that main already does the part. The part must be blocked or shut. It counts as landed,
+  with no commit, so the next turn picks each part whose `Depends on:` line names it. A part that waits on it blocked
+  is given back. A plain `shut` of a part does not count as landed, and the parts that depend on it stay blocked.
+  `--done` refuses a card of an issue (close the issue and use `shut <issue> --closed`), a part that is open, not
+  picked yet or landed, a part that its review closed as already done (the parts that depend on it are picked
+  already), and a card that is not a split part. It also refuses a card that the part no longer has, for
+  example after `land-branch` gave the part a new card: the refusal names the part's card now, so use that card id.
+  It then says why and exits 2.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.
@@ -59,6 +79,11 @@
   was landing a branch (a land-branch card, or a split part landed by hand) starts again from the tip of that
   branch, not from nothing. Its text then has the commit messages up to that tip, with their `Depends on:` lines.
   `retry` refuses it when the branch is gone, and changes nothing.
+- `conveyor.sh retry <issue> --usd <dollars>` gives a card back that stopped at a dollar limit, and raises the dollar
+  limit of that issue alone. The value is a whole number of dollars from 1 to 100000. It replaces `cardusd` and
+  `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
+  until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue
+  spent, says that amount, and changes nothing. See [Dollar limits](configuration.md#dollar-limits).
 - `conveyor.sh unblock <issue> --hold` takes a blocked card off the belt and holds its issue. Its kept work stays.
   After `conveyor.sh control release <issue>`, the loop picks the issue again and starts from that kept work. This is
   the Board's **Hold**.
@@ -229,7 +254,7 @@ Tests:
 - `prices` changes the model prices in the pack ([Configuration](configuration.md#the-pack)):
   - `prices set <model> <input> <output> <cache read> [<cache write>]` saves your price of one model, and
     `prices clear <model>` removes it.
-  - `prices add <model> <claude|openai|opencode|other> <name> <input> <output> <cache read> [<cache write>]` adds a
+  - `prices add <model> <claude|openai|opencode|antigravity|other> <name> <input> <output> <cache read> [<cache write>]` adds a
     model that the Board does not know, and `prices remove <model>` removes it.
   - `prices name <model> [<name>]` sets or removes the model's display name.
   - `prices alias <model> add|remove <id>` adds or removes another model ID for the model.
@@ -247,12 +272,16 @@ Declined findings:
 
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 
-- `heals batch <area | ->` files one card with the area's open entries of the self-heals list as its scope. `-` takes
-  the entries with no area. An entry whose card has not landed or closed waits. With no entry ready in the area, it
-  files nothing and exits 2. After the area, these options are optional: `--held` files the card held until you
-  release it. `--queue` puts it in the queue, also when new issues start held. `--prio P2` (or `P3`) gives it that
+- `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
+  the entries with no area. A card holds at most 10 entries. The entries of one file go in one card when they fit,
+  and the entries that leave the list first go in the first card. A file with more than 10 entries is cut into cards
+  of 10. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
+  "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An
+  entry whose card has not landed or closed waits. With no entry ready in the area, it
+  files nothing and exits 2. After the area, these options are optional: `--held` files each card held until you
+  release it. `--queue` puts each in the queue, also when new issues start held. `--prio P2` (or `P3`) gives each that
   priority in place of the pack's last one. `--title <text>`
-  gives it its title. Entry ids after them put only those entries in the card, also entries of other areas; the card
+  gives each its title. Entry ids after them put only those entries in the cards, also entries of other areas; each card
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2.
 - `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
@@ -297,7 +326,8 @@ Setup and the engine:
   it is not installed and turns on the rule Serena ([The rule Serena](configuration.md#the-rule-serena)).
   `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries, caps skill descriptions at
   400 characters and turns off Serena's web dashboard on this machine, or takes these settings away
-  ([Setup](setup.md#setup)). Given alone, it changes only these settings.
+  ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--matt-skills yes|no` answers if setup
+  installs Matt Pocock's skills, which `/conveyor-belt:plan` needs. Setup asks for it only when the plugin is missing.
   `doctor` also tries each of the pack's lint commands once in the main checkout: a command with `{files}` on one
   tracked file that its `files` match, a command without it as it is. It prints one line for each command: `ok`,
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is

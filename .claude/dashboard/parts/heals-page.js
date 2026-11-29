@@ -21,14 +21,14 @@
 //     panel's Add to the <area> batch and a docs area's File docs sweep card open it. The owner keeps or leaves out each
 //     entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
 //     queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
-// What heals (kindOf): cleanup and already guarded are the judge's kinds; a self-heals entry's way of healing is read
-// from the judge's reason (READS), "not read" when the reason names none. An entry with no date or a project with no
-// days shows "not read" for its days left and its age.
+// What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
+// of healing is read from the judge's reason (READS), "not read" when the reason names none. An entry with no date or
+// a project with no days shows "not read" for its days left and its age.
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, HARM_MAX = 10, DROP_MAX = 400, LATELY = 7, HARMED = 30;
   const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
-  const NAMES = Object.fromEntries(KINDS);
+  const NAMES = { harm: 'Real bug', ...Object.fromEntries(KINDS) };
   // The ways a self-heals failure heals, as the judge's reason words them; the first that matches is the entry's.
   const READS = [['wait', /\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\b/i],
     ['again', /\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\b/i],
@@ -83,7 +83,7 @@
   // Where a finding came from: its issue, or its card when it has no GitHub issue (issue 0).
   const fromOf = (e) => (e.issue ? `#${e.issue}` : `card ${e.card || NOT_READ}`);
   const kindOf = (e) => {
-    if (e.effect === 'cleanup') return 'cleanup';
+    if (e.effect === 'cleanup' || e.effect === 'harm') return e.effect;
     if (e.effect === 'already guarded') return 'guarded';
     if (e.effect !== null && e.effect !== undefined && e.effect !== 'self-heals') return null;
     const hit = READS.find(([, re]) => re.test(String(e.why || '')));
@@ -204,7 +204,7 @@
   function headEl(m) {
     const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side'), days = daysSaid(m);
     const title = h('div', 'sh-head-main');
-    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in a batch card for each area, or move one up to harm when it shows up in real logs.'));
+    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards of at most 10 entries for each area, or move one up to harm when it shows up in real logs.'));
     title.append(aboutEl(days));
     const pill = h('span', 'sh-pill', days ? `An entry leaves after ${days} days unseen` : `Days an entry stays: ${NOT_READ}`);
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
@@ -308,7 +308,7 @@
     const pills = h('div', 'sh-pills');
     // A pill is a button: its kind and its count are two parts (app.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
-    KINDS.concat([[null]]).forEach(([k]) => {
+    [['harm']].concat(KINDS, [[null]]).forEach(([k]) => {
       if (!kinds.has(k)) return;
       const id = pillId(a.repo, a.area, k), p = h('button', `sh-kind sh-k-${k || 'none'}`);
       p.type = 'button'; p.dataset.kind = k || ''; p.dataset.pill = id; p.dataset.focus = `pill:${id}`; p.setAttribute('aria-pressed', String(!!S.pill && S.pill.id === id));
@@ -352,7 +352,7 @@
   function drawChips(m) {
     const chips = S.parts.chips;
     chips.replaceChildren();
-    [['all', 'All']].concat(KINDS).forEach(([k, label]) => {
+    [['all', 'All'], ['harm', 'Real bugs']].concat(KINDS).forEach(([k, label]) => {
       const n = k === 'all' ? m.es.length : m.es.filter((r) => r.kind === k).length;
       const b = h('button', `sh-chip sh-k-${k}`);
       b.type = 'button'; b.dataset.kind = k; b.dataset.focus = `chip:${k}`; b.setAttribute('aria-pressed', String(S.kind === k));
@@ -366,7 +366,7 @@
     li.dataset.key = r.key;
     if (S.sel === r.key) open.setAttribute('aria-current', 'true');
     box.type = 'checkbox'; box.dataset.focus = `check:${r.key}`; open.dataset.focus = `open:${r.key}`; box.checked = S.checked.has(r.key); box.setAttribute('aria-label', `Select: ${r.title}`);
-    box.addEventListener('change', () => { if (box.checked) S.checked.add(r.key); else S.checked.delete(r.key); drawBar(); });
+    box.addEventListener('change', () => { if (box.checked) S.checked.add(r.key); else S.checked.delete(r.key); drawEntries(); });
     open.type = 'button'; open.title = text(r.e).replace(/`/g, '');
     open.append(pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e, true));
     const meta = h('p', 'sh-row-meta');
@@ -408,6 +408,12 @@
       p.filter.append(`Showing: ${said} `, x);
     }
     p.filter.hidden = !S.tile && !S.pill;
+    // Select all shown checks or clears the rows shown now (search, chip and tile); a checked row the filter hides stays.
+    const all = h('input'), lab = h('label', 'rules-check sh-pick');
+    all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = 'pick-all'; all.checked = rs.every((r) => S.checked.has(r.key));
+    all.addEventListener('change', () => { rs.forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
+    lab.append(all, h('span', null, `Select all shown (${rs.length})`));
+    p.pick.replaceChildren(...(rs.length ? [lab] : []));
     p.rows.replaceChildren(...rs.map((r) => rowEl(r, m.many)));
     if (!rs.length) p.rows.append(h('li', 'sh-none', m.es.length || TILES[S.tile] ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.'));
     p.detail.replaceChildren(...detailEl(m.es.find((r) => r.key === S.sel) || null));
@@ -601,7 +607,8 @@
   // The two filing buttons: off with no entry kept, no title or a filing on its way.
   const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
   function sheetEl(m) {
-    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet');
+    // n: the cards it files, by healsgroups()'s rule (parts/heals-cards.js); a docs sweep is one card.
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = window.DASH_APP.use('heals-cards').cardsOf(v.kept.map((r) => r.e)).length;
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
     crumb.setAttribute('aria-label', 'Where this sheet is');
@@ -612,7 +619,7 @@
     title.tabIndex = -1;
     main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
       : 'One card fixes the entries you keep here together. An entry you leave out stays on the list.'));
-    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', `File and queue · ${plural(v.kept.length, 'entry', 'entries')}`);
+    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
       b.type = 'button'; b.dataset.act = `sheet-${how}`; b.disabled = fileOff(v);
@@ -730,7 +737,7 @@
         if (!a.ok) { if (S.sheet === sh) sh.note = `Not filed: ${a.said}`; ctx.redraw(); return; }
         v.kept.forEach((r) => S.checked.delete(r.key));
         if (S.sheet === sh) S.sheet = null;
-        S.note = `Filed: ${a.said}`;
+        S.note = `Filed: ${a.said.split('\n').map((s) => s.trim()).filter(Boolean).join('; ')}`; // a line a card filed
         ctx.redraw();
       });
   }
@@ -754,8 +761,9 @@
     note.setAttribute('aria-live', 'polite');
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'The entries checked');
     detail.setAttribute('aria-label', 'The entry picked');
-    S.parts = { root: entries, chips: tools.querySelector('.sh-chips'), filter, rows, detail, bar, foot, note };
-    side.append(bar, filter, rows, foot);
+    const pick = h('div');
+    S.parts = { root: entries, chips: tools.querySelector('.sh-chips'), filter, pick, rows, detail, bar, foot, note };
+    side.append(bar, filter, pick, rows, foot);
     split.append(side, detail);
     entries.append(h('h3', 'sh-sub', 'Entries'), tools, note, split);
     const areas = h('section', 'sh-areas'), grid = h('div', 'sh-area-grid');
@@ -784,7 +792,7 @@
     empty(el, ctx, d) {
       // An open sheet ends with the list: a later entry must not open it again.
       S.sheet = null; S.ctx = ctx;
-      el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: a batch card fixes an area\'s entries together. When a review sorts a finding so, it shows here.'));
+      el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards of at most 10 entries fix an area\'s entries together. When a review sorts a finding so, it shows here.'));
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,

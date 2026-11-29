@@ -263,7 +263,7 @@ fi
 # Each snapshot is cut, on the machine that makes it, to the parts the pane draws (hooks/sources.ts parseRecord; the same
 # cut as units_snap in .claude/scripts/dashboard_stream.py, less its testMap: here the testmap line above gives it):
 # the rest, the Tests page's history above all, grows without end and made the fetch too slow and too big to read. A snapshot that jq cannot cut prints null, as a failed one does.
-view='with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest")))
+view='with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip")))
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end
   | if (.recordsNow | type) == "object" then .recordsNow |= {building, waitingCount} else . end
   | reduce ("declined", "declinedRest") as $k (.; if (.[$k] | type) == "array" then .[$k] |= map(select(type == "object" and .by == "judge") | {id, by, time}) else . end)'

@@ -152,45 +152,51 @@ breaks() {
         else if ((m == "d" && ch == "\"") || (m != "d" && ch == q)) m = "" }
       printf "%s", o }' q="'" <<<"$1"
 }
+# FC_CASE, the awk function opencase(t) the scanners below read a `case` in a `$(...)` part with: filing-cause-case.sh.
+. "${BASH_SOURCE[0]%/*}/filing-cause-case.sh" || return 1
 # uncommented <command>: the command with the text of each shell comment made spaces, as bash reads no word in it: a `#`
 # that starts a word outside a quote, up to the end of its line (a backslash there continues no line). A quote in a
 # comment then opens no quote, so the quote that opens the body is found after it. A `$(` or a backquote in a double
-# quote starts shell text again, as in unquoted (the stack m, depth d; c[d] the open ( in a $(...) part), so a `#` line
-# in `"$(cat <<EOF` ... `)"` is a comment; a comment there hides its `)`, but not the backquote that ends a backquote
-# part, as Bash finds that end before it reads the comments.
+# quote starts shell text again, as in unquoted (the stack m, depth d; c[d] the open ( in a $(...) part, st[d] where its
+# text starts: FC_CASE, read by masked with each character made x that was read in a quote opened inside the part, qd
+# the depth of the last quote open at it), so a `#` line in
+# `"$(cat <<EOF` ... `)"` is a comment; a comment there hides its `)`, but not the backquote that ends a backquote part,
+# as Bash finds that end before it reads the comments.
 uncommented() {
-  awk '{ s = s (NR > 1 ? "\n" : "") $0 }
+  awk "$FC_CASE"'function masked(p, a, z,  r, j) { for (j = a; j <= z; j++) r = r (qd[j] > p ? "x" : substr(o, j, 1)); return r }
+    { s = s (NR > 1 ? "\n" : "") $0 }
     END {
       ws = 1; d = 0; m[0] = ""
       for (i = 1; i <= length(s); i++) {
         ch = substr(s, i, 1); nx = substr(s, i + 1, 1); t = m[d]
+        for (qd[i] = d; qd[i] && m[qd[i]] !~ /^[sad]$/; qd[i]--) ;
         if (t == "c" && ch == "`" && m[d - 1] == "b") { d -= 2; o = o ch; continue }
         if (t == "c") { if (ch == "\n") { d--; ws = 1 } else ch = " "; o = o ch; continue }
         # ws: the character before ends a word (a blank or an operator outside a quote, with no backslash before it); a
         # line continuation (a backslash before a newline) is no character, so it keeps ws.
         sh = t == "" || t == "p" || t == "b"
         if (sh && ch == "#" && ws) { m[++d] = "c"; o = o " "; continue }
-        if (ch == "\\" && t != "s") { o = o ch nx; i++; if (nx != "\n") ws = 0; continue }
+        if (ch == "\\" && t != "s") { o = o ch nx; qd[i + 1] = qd[i]; i++; if (nx != "\n") ws = 0; continue }
         o = o ch
-        if (t == "d" && ch == "$" && nx == "(") { m[++d] = "p"; c[d] = 0; o = o nx; i++; ws = 1; continue }
+        if (t == "d" && ch == "$" && nx == "(") { m[++d] = "p"; c[d] = 0; o = o nx; qd[i + 1] = qd[i]; i++; st[d] = i + 1; ws = 1; continue }
         if (t == "d" && ch == "`") { m[++d] = "b"; ws = 1; continue }
         if (sh) {
           ws = ch ~ /[ \t\n;&|()<>]/
           if (ch == "\"") m[++d] = "d"; else if (ch == q) m[++d] = (substr(s, i - 1, 1) == "$" ? "a" : "s")
           else if (t == "b" && ch == "`") d--
           else if (t == "p" && ch == "(") c[d]++
-          else if (t == "p" && ch == ")") { if (c[d]) c[d]--; else d-- } }
+          else if (t == "p" && ch == ")") { if (c[d]) c[d]--; else if (!opencase(masked(d, st[d], i - 1))) d-- } }
         else if ((t == "d" && ch == "\"") || (t != "d" && ch == q)) { d--; ws = 0 } }
       printf "%s", o }' q="'" <<<"$1"
 }
 # unquoted <command>: the command with the text in each quote made x (the quote marks kept), so a `<<WORD` written in a
 # quote (`echo 'Use <<EOF'`) is no here-document. A `$(` or a backquote in a double quote starts shell text again, up to
 # its own `)` or backquote, so the `<<'EOF'` of `--body "$(cat <<'EOF'` stays. d: the depth of the stack m of what each
-# open part is ("" shell text, s '...', a $'...', d "...", p $(...), b `...`); c[d]: the open ( in a $(...) part. A
-# line continuation (a backslash before a newline) in a double quote is kept as written, as Bash drops it there and joins
-# the word (`"crea\<newline>te"` is `create`); in a $'...' it is text, made x.
+# open part is ("" shell text, s '...', a $'...', d "...", p $(...), b `...`); c[d]: the open ( in a $(...) part, st[d]
+# where its text starts (FC_CASE). A line continuation (a backslash before a newline) in a double quote is kept as
+# written, as Bash drops it there and joins the word (`"crea\<newline>te"` is `create`); in a $'...' it is text, made x.
 unquoted() {
-  awk '{ s = s (NR > 1 ? "\n" : "") $0 }
+  awk "$FC_CASE"'{ s = s (NR > 1 ? "\n" : "") $0 }
     END {
       d = 0; m[0] = ""
       for (i = 1; i <= length(s); i++) {
@@ -200,7 +206,7 @@ unquoted() {
           if (t == "d" && ch == "\\" && nx == "\n") { o = o ch nx; i++; continue }
           if (ch == "\\") { o = o "xx"; i++; continue }
           if ((t == "a" && ch == q) || (t == "d" && ch == "\"")) { d--; o = o ch; continue }
-          if (t == "d" && ch == "$" && nx == "(") { m[++d] = "p"; c[d] = 0; o = o ch nx; i++; continue }
+          if (t == "d" && ch == "$" && nx == "(") { m[++d] = "p"; c[d] = 0; o = o ch nx; i++; st[d] = i + 1; continue }
           if (t == "d" && ch == "`") { m[++d] = "b"; o = o ch; continue }
           o = o "x"; continue }
         o = o ch
@@ -209,7 +215,7 @@ unquoted() {
         else if (ch == "\"") m[++d] = "d"
         else if (t == "b" && ch == "`") d--
         else if (t == "p" && ch == "(") c[d]++
-        else if (t == "p" && ch == ")") { if (c[d]) c[d]--; else d-- } }
+        else if (t == "p" && ch == ")") { if (c[d]) c[d]--; else if (!opencase(substr(o, st[d]))) d-- } }
       printf "%s", o }' q="'" <<<"$1"
 }
 # heredocs <command>: the command as Bash reads its here-documents: each body as written (a `#` line in it is Markdown,
@@ -427,11 +433,11 @@ filing_cmd() {
     # commands do: of two (`printf '%s\n' gh api -F body=@x.md; ... | xargs gh api ...`), which one runs gh cannot be
     # told, so neither one's body options are read.
     if [[ $w =~ (^|[[:space:]])($f|$gi|$g) ]]; then n=$((n + 1)) any="$a $l"; fi
-  done < <(unquoted "$s" | FC_S=$s FC_BQ=${2:-} awk '{ q = q (NR > 1 ? "\n" : "") $0 }
+  done < <(unquoted "$s" | FC_S=$s FC_BQ=${2:-} awk "$FC_CASE"'{ q = q (NR > 1 ? "\n" : "") $0 }
     END {
       s = ENVIRON["FC_S"]; n = length(q); d = 0; b[0] = 1; t[0] = ""; e = "[ \t\n;&|()`<>]"
       # With `at`, a backquote part is nested as a `(...)` is (o[d]: what opened depth d), so the place the command
-      # ends is not cut at a backquote in its body (`--body "It fails. \`true\`"`).
+      # ends is not cut at a backquote in its body (`--body "It fails. \`true\`"`). p[d]: where the part starts (FC_CASE).
       bq = ENVIRON["FC_BQ"] == "at"
       for (i = 1; i <= n; i++) {
         ch = substr(q, i, 1); c = substr(s, i, 1); if (c == "\n") c = " "
@@ -439,8 +445,8 @@ filing_cmd() {
         if (ch == "\"" || ch == "\047") continue
         if (ch == "x" && c ~ e) c = "x"
         if (ch == "`" && k[d] == "`") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
-        if (ch == "(" || ch == "`") { t[d] = t[d] c; b[++d] = i + 1; t[d] = ""; k[d] = ch; continue }
-        if (ch == ")" && k[d] == "(") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
+        if (ch == "(" || ch == "`") { t[d] = t[d] c; b[++d] = i + 1; p[d] = i + 1; t[d] = ""; k[d] = ch; continue }
+        if (ch == ")" && k[d] == "(" && !opencase(substr(q, p[d], i - p[d]))) { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
         if (ch ~ /[;&|\n)]/) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
@@ -453,18 +459,19 @@ filing_cmd() {
 }
 # toplevel <command>: the command with each character inside a `(...)` or a backquote part outside quotes (a `$(...)`,
 # also one in a double quote: unquoted) made x, which keeps its length: a `--body-file` or a `< file` written in a
-# title's `$(printf ...)` or `` `printf ...` `` is none of the command's own.
+# title's `$(printf ...)` or `` `printf ...` `` is none of the command's own. A `)` that ends a case pattern ends no
+# part (FC_CASE; b[d]: where the text of the part at depth d starts).
 toplevel() {
   local -x LC_ALL=C
-  unquoted "$1" | TL_S=$1 awk '{ q = q (NR > 1 ? "\n" : "") $0 }
+  unquoted "$1" | TL_S=$1 awk "$FC_CASE"'{ q = q (NR > 1 ? "\n" : "") $0 }
     END {
       s = ENVIRON["TL_S"]; d = 0; o = ""
       for (i = 1; i <= length(q); i++) {
         ch = substr(q, i, 1)
         if (ch == "\\") { o = o (d ? "xx" : substr(s, i, 2)); i++; continue }
-        if ((ch == ")" && k[d] == "(") || (ch == "`" && k[d] == "`")) { d--; o = o (d ? "x" : ch); continue }
+        if ((ch == ")" && k[d] == "(" && !opencase(substr(q, b[d], i - b[d]))) || (ch == "`" && k[d] == "`")) { d--; o = o (d ? "x" : ch); continue }
         o = o (d ? "x" : substr(s, i, 1))
-        if (ch == "(" || ch == "`") k[++d] = ch }
+        if (ch == "(" || ch == "`") { k[++d] = ch; b[d] = i + 1 } }
       printf "%s", o }'
 }
 # nested <toplevel> <prefix>: 0 when the place after <prefix> (counted in bytes, as toplevel counts) is inside a

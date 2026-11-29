@@ -78,7 +78,13 @@
   function lines(c) {
     const h = S.ctx.h, l = last(c);
     if (!l) return null;
-    if (!l.rec) { const no = h('p', 'rules-refused', `The check did not run: ${l.error}`); no.setAttribute('role', 'alert'); return no; }
+    // The host's reply as rows, its raw text only through Copy (textRows).
+    if (!l.rec) {
+      const no = h('div', 'rules-refused');
+      no.setAttribute('role', 'alert');
+      no.append(h('span', null, 'The check did not run: '), S.ctx.textRows(l.error, 'rules-suite-said', 'Copy the reply'));
+      return no;
+    }
     const ul = h('ul', 'rules-suite-checks');
     l.rec.needs.forEach((n) => {
       const li = h('li', 'rules-suite-check');
@@ -280,10 +286,12 @@
     el.append(row('pushbatch', name, 'cards that land are not pushed one by one: when the run is due, the tests run on main, and the cards are pushed together when they pass',
       seg(name, bOn, bOff), seg(`${name}: starts`, ...counts), atBox, seg(`${name}: tests`, testsBtn('linked', 'Linked files'), testsBtn('all', 'All files')), note));
   }
-  // A radio of the choice, labelled with its name and what it means.
-  function kindRadio(k, name, what, shown, pick) {
+  // A radio of the choice, labelled with its name and what it means. group: the name of its radio group, one a draw of
+  // the row (GROUPS), so the setup's row and the Rules panel's row, both in the page, are two groups.
+  let GROUPS = 0;
+  function kindRadio(k, name, what, shown, pick, group) {
     const h = S.ctx.h, lab = h('label', 'rules-suite-kind'), i = h('input');
-    i.type = 'radio'; i.name = 'suite-kind'; i.value = k; i.dataset.act = `suite-${k}`; i.checked = k === shown;
+    i.type = 'radio'; i.name = group; i.value = k; i.dataset.act = `suite-${k}`; i.checked = k === shown;
     i.addEventListener('change', () => { if (i.checked) pick(k); });
     lab.append(i, h('strong', null, name), h('span', 'board-from', what));
     return lab;
@@ -301,7 +309,9 @@
       if (k === now) { draw(); return; }  // back to the saved choice from an ssh box picked and not saved
       send('suite-machine', [k]);
     };
-    KINDS.forEach(([k, name, what]) => group.append(kindRadio(k, name, what(slots), shown, pick)));
+    GROUPS += 1;
+    const gname = `suite-kind-${GROUPS}`;
+    KINDS.forEach(([k, name, what]) => group.append(kindRadio(k, name, what(slots), shown, pick, gname)));
     // An ssh box picked and not saved is a draft: the setup does not keep the row as shown while it is (onbConfirm).
     group.dataset.draft = String(drafting());
     el.append(row('suite', 'Release suite runs on', 'the machine a release\'s full suite runs on', group, fields(c, shown, now, slots)));

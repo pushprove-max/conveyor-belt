@@ -92,7 +92,9 @@ t_tadebug() {
     [ "$(cat "$ST/testactions/$id.txt")" = 'Cause: a shared port' ] || fail "the debugger $id's report was not kept: $(cat "$ST/testactions/$id.txt" 2>&1)"
     grep -qxF '+++ b/fix.txt' "$ST/testactions/$id.diff" && grep -qxF '+fixed' "$ST/testactions/$id.diff" || fail "the debugger $id's diff against $sha was not kept: $(cat "$ST/testactions/$id.diff" 2>&1)"
   done
-  [ "$(git -C "$R" worktree list | wc -l)" = 1 ] || fail "a debugger's worktree is still listed: $(git -C "$R" worktree list)"
+  # Polled: `git worktree remove` deletes the worktree folder before its entry under .git/worktrees, so the wait for the
+  # folder above can end while the entry is still listed (a flaky failure that a rerun passed).
+  wait_until "[ \"\$(git -C '$R' worktree list | wc -l)\" = 1 ]" "git -C '$R' worktree list" || fail "a debugger's worktree is still listed: $(git -C "$R" worktree list)"
   grep -q -- '--model m-debug --effort high --permission-mode acceptEdits' "$STUB/td-args.$a" && grep -q -- '--tools Read,Grep,Glob,Bash,Edit,Write' "$STUB/td-args.$a" \
     || fail "the claude debugger was not started on its model and effort with tools that run commands and edit, its edits accepted in its worktree alone: $(cat "$STUB/td-args.$a")"
   # Its commands run in Claude Code's sandbox, which writes in the worktree and /tmp alone, with no way out of it, and

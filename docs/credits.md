@@ -19,6 +19,7 @@ Conveyor features are built on these works, which Conveyor does not copy:
   builder, reviewer and Foreman sessions.
 - [Codex CLI](https://github.com/openai/codex) by OpenAI, Apache-2.0 licence: the Codex reviewer and builder models.
 - [OpenCode](https://github.com/sst/opencode) by SST, MIT licence: the OpenCode models.
+- [Antigravity CLI](https://antigravity.google) (`agy`) by Google, Google's terms of service: the antigravity models.
 - [jq](https://github.com/jqlang/jq) by Stephen Dolan and the jq contributors, MIT licence: the engine reads and
   writes all its JSON with it.
 - [gitleaks](https://github.com/gitleaks/gitleaks) by Zachary Rice, MIT licence: `conveyor/tools/history-scan.sh`

@@ -575,3 +575,13 @@ t_healsretrypick() {
   out=$(loop heals batch area:engine 2>&1) && [ "$(heals '.batched')" = 100101 ] \
     || fail "the batch card was not filed once the new card $new of $old landed: $out $(cat "$ST/selfheals.jsonl")"
 }
+# Bug (issue 1925): a batch of a harm entry beside a cleanup one had no type label, so its fix needed no test that fails
+# on main; it must be a bug card, with no Cleanup: line.
+t_healsbatchharm() {
+  local out
+  judging '[]'; rm -f "$ST/healssort.jsonl"
+  jq -cn '{e: "harm", f: "[P1] d.sh:4 a lost line"}, {e: "cleanup", f: "[P3] e.sh:2 a dead branch"} | {id: "h00000000\(.e[0:1])9", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: .f, why: "it", effect: .e, from: "review"}' >> "$ST/selfheals.jsonl"
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of a harm and a cleanup entry failed: $out"
+  [ "$(jq -c '.labels | map(.name)' "$STUB/filed")" = '["bug","P2","area:engine"]' ] && ! jq -r .body "$STUB/filed" | grep -q '^Cleanup: ' \
+    || fail "heals batch area:engine of a harm and a cleanup entry: the card lacks the type label or has the Cleanup: line: $(cat "$STUB/filed" 2>&1)"
+}

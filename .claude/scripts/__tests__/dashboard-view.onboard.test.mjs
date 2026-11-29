@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup of a repository not yet onboarded (issue 250): a modal over the Board, in five steps, that asks every
-// project rule and opens on each Board load until Finish writes `onboarded` to the control record.
+// The setup of a repository not yet onboarded (issue 250): drawn in the Rules tab's page above its panels, in five
+// steps, that asks every project rule and shows on each Board load until Finish writes `onboarded` to the control record.
+// Where it is drawn, its focus moves and the mark of the Rules tab: dashboard-view.setup-b.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { clone, boot, deliver, next, settle, key, full, act, rulesP, record, pickProject, CONTROL, cases } from './dashboard-view.helpers.mjs';
@@ -35,47 +36,39 @@ const kept = (w) => JSON.stringify([w.localStorage, w.sessionStorage].map((st) =
   .concat(w.document.cookie));
 const leavesNothing = (w, fn, what) => { const before = kept(w); fn(); assert.equal(kept(w), before, `${what} keeps nothing for the next visit`); };
 
-// Bug: a new repository's rules were left at whatever the defaults were, and nobody was asked. The modal opens over
-// the tab shown (Overview here), Later shuts it for this visit only, and the line at the top stays to open it again.
-// Bug: Later kept the setup shut on the next Board load too. Each load is a new page, so Later and Escape must leave
-// nothing in what a page keeps for its next visit.
+// Bug: a new repository's rules were left at whatever the defaults were, and nobody was asked. The setup shows on the
+// Rules tab, Later shuts it for this visit only, and the line at the top stays to open it again.
+// Bug: Later kept the setup shut on the next Board load too. Each load is a new page, so Later must leave nothing in
+// what a page keeps for its next visit.
 // The title names owner/repo from the repository's address, with no issue to read it from.
-test('Setup: a project with no onboarded opens the modal; Later closes it for this visit only', () => {
-  const w = boot();
+test('Setup: a project with no onboarded shows the setup; Later closes it for this visit only', () => {
+  const w = boot({ tab: 'rules' });
   const none = (d) => ({ queue: [], held: [], open: { ...d.panels.rules.data.open, issues: [], held: [] } });
   deliver(w, snap(null, {}, none(full())));
-  assert.ok(shown(w), 'the modal opens over the Overview tab');
-  const dlg = box(w).querySelector('[role="dialog"]');
-  assert.equal(dlg.getAttribute('aria-modal'), 'true');
+  assert.ok(shown(w), 'the setup shows on the Rules tab');
   assert.equal(box(w).querySelector('.onboard-title').textContent, 'Set up Conveyor for example/sample-project');
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. What to build', '2. Landing', '3. Models', '4. Limits', '5. What needs your yes']);
   assert.equal(step(w), '1. What to build');
   assert.deepEqual(asked(w), ['build', 'never']);
   assert.equal(count(w), '0 of 16 rules set');
-  assert.ok(w.document.activeElement && dlg.contains(w.document.activeElement), 'the focus is in the modal');
-  assert.equal(line(w).hidden, true, 'the setup line is on the Rules tab only');
   leavesNothing(w, () => act(box(w), 'onboard-later').click(), 'Later');
   assert.ok(!shown(w), 'Later closes it');
   next(w, snap());
   assert.ok(!shown(w), 'a new snapshot in the same visit keeps it closed');
-  w.document.getElementById('tab-rules').click();
   assert.equal(line(w).hidden, false, 'the line stays on Rules while not onboarded');
   assert.match(line(w).textContent, /Conveyor is not set up for this repository yet/);
   act(line(w), 'onboard-open').click();
   assert.ok(shown(w), 'Set up opens it again');
-  // Escape is Later.
-  leavesNothing(w, () => key(w, w.document.activeElement, 'Escape'), 'Escape');
-  assert.ok(!shown(w), 'Escape closes it');
 });
 
 // Bug guarded: a rule counted as set with nothing saved (a check that sent nothing, a refusal), a preselected choice
 // sent nothing, a value in force that is not the default showed as preselected, and a choice made by keyboard left
-// the focus outside the modal. Each choice is the Rules tab's command (P0_OFF, which the Rules tab's own case below
+// the focus outside the setup. Each choice is the Rules tab's command (P0_OFF, which the Rules tab's own case below
 // checks the tab sends).
 const stepSnap = () => snap(null, { rules: { ...CONTROL.rules, push: true, visible: false } });
 const P0_OFF = [{ action: 'rules', args: ['P0=off'], repo: 'sample' }];
 test('Setup: a rule is set only once saved; a preselected default sends it; each choice sends the Rules tab\'s command', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, stepSnap());
   // Bug: clicking the selected P0 turned it off, though a click on the selected choice keeps the default.
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), [{ action: 'rules', args: ['P0=on', 'P1=on', 'P2=on', 'P3=on', 'followups=on'], repo: 'sample' }],
@@ -117,17 +110,13 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   const queue = act(box(w), 'start-queue');
   assert.deepEqual(await sent(w, () => queue.click()), [], 'a second click on start-queue sends nothing');
   assert.notEqual(act(box(w), 'start-queue'), queue, 'a click on the toggle start-queue draws the box again');
-  // By keyboard: the focus stays in the modal while the change is out, and comes back to the control after it.
-  const dlg = box(w).querySelector('[role="dialog"]');
+  // By keyboard: the focus stays in the setup while the change is out, and comes back to the control after it.
   act(box(w), 'push-on').focus();
   act(box(w), 'push-on').click();
-  assert.ok(dlg.contains(w.document.activeElement), 'the focus is in the modal while the change is out');
+  assert.ok(box(w).contains(w.document.activeElement), 'the focus is in the setup while the change is out');
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['push=on'], repo: 'sample' }]);
   assert.equal(w.document.activeElement.dataset.act, 'push-on', 'the focus comes back to the control');
-  key(w, w.document.activeElement, 'Escape');
-  assert.ok(!shown(w), 'Escape still reaches the modal');
-  act(line(w), 'onboard-open').click();
   assert.equal(act(box(w), 'onboard-default-dep-guard').textContent, 'default: On');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-dep-guard').click()), [{ action: 'dep-guard', args: ['on'], repo: 'sample' }]);
   assert.equal(count(w), '7 of 16 rules set');
@@ -138,7 +127,7 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
 // (both here, so a Next that set only the first would fail), as its "default:" button does, counts them as set and
 // shows the next step.
 test('Setup: Next with Build and Never build unset writes both defaults and shows step 2', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, stepSnap());
   assert.equal(isSet(w, 'build'), 'false');
   assert.equal(isSet(w, 'never'), 'false');
@@ -153,7 +142,7 @@ test('Setup: Next with Build and Never build unset writes both defaults and show
 // Bug (issue 402): Finish stayed disabled with a rule of the last step unset. It writes that rule's default, then
 // onboarded, and the dialog closes.
 test('Setup: Finish with a rule unset writes its default and closes the dialog', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'visible') }));
   review(w);
   assert.equal(nextB(w).textContent, 'Finish');
@@ -178,9 +167,9 @@ test('Setup: the Rules tab sends P0_OFF for P0 on the setup\'s snapshot', async 
 
 // Bug guarded: the setup reopened for ever, or not when the engine added a rule; a model picked stayed a draft until
 // Save; the Judge's default left its always-accepted kinds in force. Finish writes onboarded with every rule's key;
-// the modal and the line go (the case after it proves a later load does not open it).
-test('Setup: Finish writes onboarded and the modal stops opening', async () => {
-  const w = boot();
+// the setup and the line go (the case after it proves a later load does not open it).
+test('Setup: Finish writes onboarded and the setup stops opening', async () => {
+  const w = boot({ tab: 'rules' });
   deliver(w, snap(null, { guard: 98, judgeAlways: ['security'] }, { cap: null }));
   for (let i = 0; i < 5; i += 1) {
     for (const k of asked(w)) {
@@ -228,7 +217,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
   w.reply = record({ rules: { ...CONTROL.rules, push: false, visible: false }, onboarded: on });
   assert.deepEqual(await sent(w, () => nextB(w).click()), [{ action: 'onboarded', args: ALL, repo: 'sample' }]);
   await settle();
-  assert.ok(!shown(w), 'the modal closes');
+  assert.ok(!shown(w), 'the setup closes');
   assert.equal(line(w).hidden, true, 'the line goes');
 });
 
@@ -237,7 +226,7 @@ test('Setup: Finish writes onboarded and the modal stops opening', async () => {
 // Bug guarded: Add set only the Always accept row, so Next still sent the Judge's defaults, `judge always` with no
 // kind among them, and cleared the kinds just added. Add sets the Judge's rule.
 test('Setup: the Judge step shows Always accept; Add sends the kinds and sets the Judge, so Next keeps them', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'judge') }));
   review(w);
   assert.deepEqual(asked(w), ['judge', 'judge-always']);
@@ -255,7 +244,7 @@ test('Setup: the Judge step shows Always accept; Add sends the kinds and sets th
 // Bug guarded: a click on a pressed rare-case level of the Judge not yet set was taken as "the default": it sent
 // the Judge's defaults (on, its default model, no always-accept kinds) and left the level set. It takes the level out.
 test('Setup: a click on a pressed rare-case level of an unset Judge takes it out and sends no Judge default', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'judge') }, { judgeRare: ['P3'], judgeAlways: ['security'] }));
   review(w);
   assert.equal(pressed(w, 'judge-rare-P3'), 'true');
@@ -264,8 +253,8 @@ test('Setup: a click on a pressed rare-case level of an unset Judge takes it out
 });
 
 // Bug guarded: the setup reopened on every load after Finish.
-test('Setup: an onboarded project does not open the modal on a Board load', () => {
-  const w = boot();
+test('Setup: an onboarded project does not open the setup on a Board load', () => {
+  const w = boot({ tab: 'rules' });
   deliver(w, snap({ at: '2026-11-09T17:00:00.000Z', rules: ALL }));
   assert.ok(!shown(w), 'an onboarded project does not open it');
   assert.equal(line(w).hidden, true);
@@ -299,7 +288,7 @@ test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, 
 // Bug guarded (#1790): the setup box never asked Flaky-test issues start held, so a project's setup left it unset;
 // or its default sent the rule on. A record with rules.flakyheld, all else confirmed, asks it in Your yes, at Off.
 test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, its default Off', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   d.panels.rules.data.control.rules.flakyheld = false;
   deliver(w, d);
@@ -313,7 +302,7 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
 // Bug: rules.docsweeps was in NOT_ASKED, so neither a new project's setup nor a project set up before it asked it. A
 // record with rules.docsweeps, onboarded with every other rule, is asked it in What to build, at Off.
 test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic docs sweeps in What to build, its default Off', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   d.panels.rules.data.control.rules.docsweeps = false;
   deliver(w, d);
@@ -327,15 +316,15 @@ test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic
 
 // Bug guarded: a project on an engine with no onboarding was asked to set up, and its Finish had nowhere to go.
 test('Setup: a record with no onboarded key is never asked', () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, full());
   assert.ok(!shown(w) && (!line(w) || line(w).hidden), 'a record with no onboarded key (an older engine) is never asked');
 });
 
-// Bug guarded: after another project was picked under Show on Overview, with no new snapshot, Set up still sent to
+// Bug guarded: after another project was picked under Show, with no new snapshot, Set up still sent to
 // the project picked before.
 test('Setup: a project picked under Show is the one Set up sends to', async () => {
-  const w = boot({ tab: 'belt3d' });  // a tab that lists every project: no project choice under the box
+  const w = boot({ query: '?tab=rules&project=sample' });
   const d = snap();
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
@@ -351,7 +340,7 @@ test('Setup: a project picked under Show is the one Set up sends to', async () =
 
 // Bug guarded (issue 1430): Show at All projects clears ?project= and keeps ?repo=, so on a reload the setup of the
 // project left in ?repo= opened over the Rules tab's project choice, though no project is in view. Also: a switch to
-// the Rules tab (key 3) from a tab where that setup was open drew no overlay, so the box stayed over the choice.
+// the Rules tab (key 3) from another tab drew the setup over the choice.
 test('Setup: with every project shown, the setup of the project left in ?repo= does not open over the project choice', () => {
   const w = boot({ query: '?tab=belt3d&repo=widgetshop' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
@@ -360,29 +349,30 @@ test('Setup: with every project shown, the setup of the project left in ?repo= d
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
-  assert.ok(shown(w), 'on 3D View, which shows no project choice, widgetshop\'s setup opens');
-  key(w, act(box(w), 'onboard-next') || w.document.activeElement, '3');
-  assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-act="pick-project"]'), (b) => b.dataset.project), ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
+  assert.ok(!shown(w), 'on 3D View no setup is drawn');
+  key(w, w.document.activeElement, '3');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#grid [data-act="pick-project"]'), (b) => b.dataset.project), ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
   assert.ok(!shown(w), 'no setup opens over the choice');
   pickProject(w, 'widgetshop');
   assert.ok(shown(w), 'picked, widgetshop\'s setup opens');
 });
 
-// Bug guarded: with every project shown, a save from the setup on a tab with no project choice whose reply came after
-// a switch to the Rules tab (key 3) drew the tab again, and that draw opened the setup over the project choice.
+// Bug guarded: a save from the setup whose reply came after a switch to the project choice (Show at All projects)
+// drew the tab again, and that draw opened the setup over the project choice.
 test('Setup: a reply to a setup save after a switch to the project choice does not open the box over it', async () => {
-  const w = boot({ query: '?tab=belt3d&repo=widgetshop' });
+  const w = boot({ query: '?tab=rules&project=widgetshop' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   other.control = { ...other.control, onboarded: null };
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
-  assert.ok(shown(w), 'on 3D View, widgetshop\'s setup opens');
+  assert.ok(shown(w), 'with Show at widgetshop, its setup shows');
   let answer;
   w.reply = new Promise((r) => { answer = r; });
   act(box(w), 'rule-P0').click();
-  key(w, w.document.activeElement, '3');
+  pickProject(w, '');
+  assert.ok(w.document.querySelector('#grid [data-act="pick-project"]'), 'Show at All projects: the Rules tab shows the project choice');
   assert.ok(!shown(w), 'the switch to the project choice shuts the box');
   answer(record({ onboarded: null }));
   await settle();
@@ -393,7 +383,7 @@ test('Setup: a reply to a setup save after a switch to the project choice does n
 // Bug guarded: a switch to an onboarded project left the box of the one before open, its controls sending to the
 // project now shown.
 test('Setup: a switch to an onboarded project shuts the box of the one before', async () => {
-  const w = boot({ tab: 'belt3d' });  // a tab that lists every project: no project choice under the box
+  const w = boot({ query: '?tab=rules&project=sample' });
   const d = snap();
   const other = { ...clone(d.panels.rules.data), repo: 'widgetshop', repoUrl: 'https://github.com/example/WidgetShop' };
   other.control = { ...other.control, onboarded: { at: '2026-11-01T00:00:00Z', rules: ALL } };
@@ -409,7 +399,7 @@ test('Setup: a switch to an onboarded project shuts the box of the one before', 
 // Bug (issue 1799): a mouse click on a pick list redrew the box, which put a new <select> in place of the one clicked,
 // and the list that had opened on it closed at once. A click on a <select> (or its <option>) keeps that element.
 test('Setup: a click on a pick list keeps it in place', () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'builder' && k !== 'judge') }));
   review(w);
   const cli = act(box(w), 'builder-cli');

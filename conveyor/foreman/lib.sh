@@ -125,14 +125,16 @@ record_of() {
   awk -F'\t' -v r="${n#*/}" -v o="$(printf '%s\n' "${other[@]}")" 'BEGIN { k = split(o, x, "\n"); for (i = 1; i <= k; i++) skip[x[i]] = 1 }
     tolower($1) == r && !($1 in skip) { print; exit }' <<<"$2"
 }
-# The filing hooks' shared state (foreman.sh filing and filed), in the folder of filings SF, for the Bash call TID.
-# ends: under the shared lock, each filing's end left in $SF/ended takes its line from $SF/in.
+# The filing hooks' shared state (foreman.sh filing and filed), in the folder of filings SF, for the Bash call TID. ends: under the shared lock, each end left in
+# $SF/ended takes its line from $SF/in (its first 3 fields); a line added over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's
+# mtime) is dropped, said on stderr (a call another hook refused gets no filed hook); a line kept is kept whole, as an older engine ends its own by the whole line.
+filing_now() { if [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]]; then echo "$CONVEYOR_NOW"; else date +%s; fi; } # epoch seconds now (CONVEYOR_NOW when set)
 ends() {
-  local f ins
-  for f in "$SF"/ended/*; do
-    [ -f "$f" ] || continue
-    ins=$(F=$(cat "$f") awk '!d && $0 == ENVIRON["F"] { d = 1; next } 1' "$SF/in" 2>/dev/null) && printf '%s' "${ins:+$ins$'\n'}" > "$SF/in" && rm -f "$f"
-  done
+  local f ins d m; m=$(p_stat "$SF/in" | cut -d' ' -f2)
+  for f in "$SF"/ended/*; do [ -f "$f" ] && ins=$(F=$(cat "$f") awk '!d && ($0 == ENVIRON["F"] || index($0, ENVIRON["F"] "\t") == 1) { d = 1; next } 1' "$SF/in" 2>/dev/null) && printf '%s' "${ins:+$ins$'\n'}" > "$SF/in" && rm -f "$f"; done
+  [ -s "$SF/in" ] && [ -n "$m" ] && ins=$(awk -F'\t' -v now="$(filing_now)" -v m="$m" 'now - ($4 ~ /^[0-9]+$/ ? $4 : m) > 600 { d = d " " $1; next }
+    1; END { print "#" d }' "$SF/in") && d=${ins##*#} && [ -n "$d" ] || return 0
+  printf '%s' "${ins%#*}" > "$SF/in" && echo "foreman filing: a filing of session${d} had no filed hook in 600 s (another hook refused its call, or its session ended); it no longer holds new issues ($SF/in)" >&2
 }
 # mark <repo> <main>: before a command that may file an issue runs, marks the record (control filing on), so its loop
 # holds every issue opened from now on from its first sight, a follow-up too (adopted(), lib/control.sh), which it

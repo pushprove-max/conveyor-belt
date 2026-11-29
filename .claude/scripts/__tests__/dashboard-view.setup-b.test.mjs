@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: Apache-2.0
+// Redesign B of the setup of a repository not yet onboarded (#1887, slice 1): the setup is drawn in the Rules tab's
+// page before its panels, not as a box over the page; the line and the setup are on the Rules tab only; Set up,
+// Finish and Later move the focus; the Rules tab's mark counts it; with All projects there is none. The steps and
+// what each sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { clone, boot, deliver, next, settle, full, act, record, tabBtn, css, cases, pickProject } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const box = (w) => w.document.getElementById('onboard');
+const shown = (w) => !!box(w) && !box(w).hidden;
+const line = (w) => w.document.getElementById('onboard-line');
+const mark = (w) => tabBtn(w, 'rules').querySelector('.tab-count').textContent;
+const firstHead = (w) => w.document.querySelector('#grid .panel:not([hidden]) .panel-title');
+// One project whose record has onboarded (null: not set up), with the repository's address for the setup's title.
+function snap(onboarded = null) {
+  const d = full();
+  d.panels.rules.data.control = { ...d.panels.rules.data.control, onboarded };
+  d.panels.rules.data.repoUrl = 'https://github.com/example/sample-project';
+  return d;
+}
+// Each step's Next, collecting the rules each step asks, up to the last step (Finish, not pressed).
+async function walk(w) {
+  const asked = new Set();
+  for (let i = 0; i < 10; i += 1) {
+    box(w).querySelectorAll('.onboard-body .rules-row').forEach((r) => { if (r.dataset.rule !== 'judge-always') asked.add(r.dataset.rule); });
+    const nx = act(box(w), 'onboard-next');
+    if (nx.textContent === 'Finish') return [...asked];
+    nx.click();
+    await settle(); await settle();
+  }
+  throw new Error('the setup never reached Finish');
+}
+
+// Bug it catches: the setup was a modal box over whichever tab was shown (Overview here), with a backdrop and
+// aria-modal, and the Rules tab's mark did not say it waits. Overview draws no setup and no line; the Rules tab's mark
+// is 1 and no tab opens by itself; on the Rules tab the setup is in the page, after the line and before #grid.
+test('Setup B: with onboarded null, Overview draws no setup and no line; Rules draws the setup before the panels, with no backdrop or aria-modal', () => {
+  const w = boot();
+  deliver(w, snap(null));
+  assert.ok(!shown(w), 'Overview: no setup');
+  assert.ok(!line(w) || line(w).hidden, 'Overview: no line');
+  assert.equal(mark(w), '· 1', 'the Rules tab\'s mark is 1');
+  assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true', 'no tab opens by itself');
+  assert.equal(w.document.querySelector('[aria-modal]'), null, 'no element has aria-modal');
+  tabBtn(w, 'rules').click();
+  assert.ok(shown(w), 'Rules: the setup');
+  const grid = w.document.getElementById('grid');
+  assert.equal(box(w).nextElementSibling, grid, 'the setup is placed right before #grid');
+  assert.equal(line(w).nextElementSibling, box(w), 'the line is right before the setup');
+  assert.ok(!grid.contains(box(w)), 'the setup is not in a panel');
+  assert.equal(w.document.querySelector('.onboard-back'), null, 'no onboard-back backdrop');
+  assert.equal(w.document.querySelector('[aria-modal]'), null, 'no element has aria-modal on the Rules tab');
+  assert.equal(w.document.querySelector('[role="dialog"]'), null, 'the setup is no dialog');
+  assert.ok(!box(w).contains(w.document.activeElement), 'the setup takes no focus by itself');
+  tabBtn(w, 'overview').click();
+  assert.ok(!shown(w) && line(w).hidden, 'back on Overview: no setup and no line');
+});
+
+// Bug it catches: the mark counted a project set up before, or an older engine's record with no onboarded key.
+test('Setup B: the Rules tab\'s mark is 1 only while the record says the project is not set up', () => {
+  const w = boot();
+  const none = snap(null);
+  delete none.panels.rules.data.control.onboarded;
+  for (const [d, want, what] of [[snap(null), '· 1', 'onboarded null'], [snap({ at: '2026-11-01T00:00:00Z', rules: [] }), '· 1', 'onboarded with no rule'],
+    [snap({ at: '2026-11-01T00:00:00Z', rules: ['build', 'never'] }), '', 'onboarded with rules'], [none, '', 'no onboarded key']]) {
+    next(w, d);
+    assert.equal(mark(w), want, `the Rules tab's mark with ${what}`);
+  }
+});
+
+// Bug it catches: Set up left the focus on its button, out of the setup, and the line showed on other tabs.
+test('Setup B: the line reads "Conveyor is not set up for this repository yet." with Set up, which moves the focus to the setup\'s title', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  assert.equal(line(w).hidden, false);
+  assert.equal(line(w).querySelector('span').textContent, 'Conveyor is not set up for this repository yet.');
+  const open = act(line(w), 'onboard-open');
+  assert.equal(open.textContent, 'Set up');
+  open.click();
+  assert.equal(w.document.activeElement, box(w).querySelector('.onboard-title'), 'Set up with the setup shown: the focus is on its title');
+  act(box(w), 'onboard-later').click();
+  act(line(w), 'onboard-open').click();
+  assert.ok(shown(w), 'Set up shows the setup again after Later');
+  assert.equal(w.document.activeElement.id, 'onboard-title', 'Set up after Later: the focus is on the setup\'s title');
+});
+
+// Bug it catches: Later left the focus on a hidden button (lost to the page's body) and the line went with the setup.
+test('Setup B: Later hides the setup for this visit, keeps the line and moves the focus to the first panel\'s heading', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  act(box(w), 'onboard-later').click();
+  assert.ok(!shown(w), 'Later hides the setup');
+  assert.equal(line(w).hidden, false, 'Later keeps the line');
+  assert.equal(w.document.activeElement, firstHead(w), 'the focus is on the first panel\'s heading');
+  assert.equal(firstHead(w).textContent, 'Presets');
+  next(w, snap(null));
+  assert.ok(!shown(w), 'a new snapshot in the same visit keeps it hidden');
+});
+
+// Bug it catches: Finish sent `onboarded` again on the redraw its reply caused, and left the focus in the setup it
+// took away. It sends each confirmed key once, and the focus goes to the first panel's heading.
+test('Setup B: Finish sends onboarded with each confirmed key, once, and moves the focus to the first panel\'s heading', async () => {
+  const w = boot({ tab: 'rules' });
+  const d = snap(null);
+  deliver(w, d);
+  const asked = await walk(w);
+  w.posts.splice(0);
+  w.reply = record({ ...clone(d.panels.rules.data.control), onboarded: { at: '2026-11-29T10:00:00.000Z', rules: asked } });
+  act(box(w), 'onboard-next').click();
+  await settle(); await settle();
+  const sent = w.posts.splice(0).map((p) => p.body).filter((b) => b.action === 'onboarded');
+  assert.equal(sent.length, 1, `one onboarded change: ${JSON.stringify(sent)}`);
+  assert.deepEqual([...sent[0].args].sort(), [...asked].sort(), 'each confirmed key');
+  assert.ok(!shown(w), 'the setup is gone');
+  assert.equal(line(w).hidden, true, 'the line is gone');
+  assert.equal(w.document.activeElement, firstHead(w), 'the focus is on the first panel\'s heading');
+  next(w, snap({ at: '2026-11-29T10:00:00.000Z', rules: asked }));
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body).filter((b) => b.action === 'onboarded'), [], 'no second onboarded on the next snapshot');
+});
+
+// Bug it catches: with Show at All projects the Rules tab shows the project choice, and the setup of the project left
+// in the address was drawn over it.
+test('Setup B: with All projects chosen, the Rules tab draws no setup and no line', () => {
+  const w = boot({ query: '?tab=rules&repo=widgetshop' });
+  const d = snap(null), other = { ...clone(d.panels.rules.data), repo: 'widgetshop' };
+  Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  deliver(w, d);
+  assert.equal(w.document.querySelector('#machine-head [data-act="project"]').value, '', 'Show is at All projects');
+  assert.ok(w.document.querySelector('#grid [data-act="pick-project"]'), 'the Rules tab shows the project choice');
+  assert.ok(!shown(w), 'no setup');
+  assert.ok(!line(w) || line(w).hidden, 'no line');
+});
+
+// Bug it catches: a step's output drawn as a raw text block (a <pre> or a text area) in place of the Board's parts.
+test('Setup B: no step of the setup draws a raw text block', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  const seen = [];
+  for (let i = 0; i < 10; i += 1) {
+    const raw = Array.from(box(w).querySelectorAll('pre, textarea'), (x) => x.tagName);
+    seen.push(...raw);
+    const nx = act(box(w), 'onboard-next');
+    if (nx.textContent === 'Finish') break;
+    nx.click();
+    await settle(); await settle();
+  }
+  assert.deepEqual(seen, [], 'no <pre> or <textarea> in any step');
+});
+
+// The setup at its step with the Release suite row, the record's suite machine an ssh box.
+const SSH = { kind: 'ssh', target: 'me@box.example.com', dir: '~/conveyor-suite' };
+async function atSuite(w) {
+  const d = snap(null);
+  d.panels.rules.data.control.suiteMachine = SSH;
+  deliver(w, d);
+  for (let i = 0; i < 10 && !box(w).querySelector('[data-rule="suite"]'); i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  const row = box(w).querySelector('[data-rule="suite"]');
+  assert.ok(row, 'the setup asks Release suite runs on');
+  return row;
+}
+
+// Bug it catches: the setup's Release suite row and the Rules panel's shared one radio group (name suite-kind), so
+// the page kept only one of the two SSH radios checked, and the arrow keys moved between the two rows.
+test('Setup B: the setup\'s Release suite radios are a group apart from the Rules panel\'s', async () => {
+  const w = boot({ tab: 'rules' });
+  const setup = await atSuite(w), panel = w.document.querySelector('#grid [data-rule="suite"]');
+  assert.ok(panel, 'the Rules panel draws the row too');
+  const names = (row) => new Set(Array.from(row.querySelectorAll('input[type="radio"]'), (x) => x.name));
+  const a = names(setup), b = names(panel);
+  assert.equal(a.size, 1, 'one group in the setup\'s row');
+  assert.equal(b.size, 1, 'one group in the panel\'s row');
+  assert.notDeepEqual([...a], [...b], 'two groups, not one');
+  assert.ok(setup.querySelector('input[value="ssh"]').checked, 'the setup\'s SSH stays checked');
+  assert.ok(panel.querySelector('input[value="ssh"]').checked, 'the panel\'s SSH stays checked');
+});
+
+// Bug it catches: Check the box in the setup drew the host's raw reply in a paragraph, with no Copy button.
+test('Setup B: Check the box in the setup shows a refused reply as rows, its raw text only through Copy', async () => {
+  const w = boot({ tab: 'rules' });
+  const said = 'conveyor: the control record cannot be read\nsee the log';
+  const row = await atSuite(w);
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve(said) };
+  act(row, 'suite-check').click();
+  await settle(); await settle();
+  const no = box(w).querySelector('[data-rule="suite"] .rules-refused');
+  assert.ok(no, 'the setup shows why the check did not run');
+  assert.deepEqual(Array.from(no.querySelectorAll('.text-row'), (x) => x.textContent), ['conveyor: the control record cannot be read', 'see the log'], 'one row a line of the reply');
+  assert.ok(no.querySelector('.output-copy'), 'a Copy button for the raw text');
+  assert.equal(box(w).querySelectorAll('pre, textarea').length, 0, 'no raw text block');
+  assert.ok(!Array.from(box(w).querySelectorAll('p, span')).some((x) => x.textContent.includes(said)), 'the raw reply is in no paragraph or span');
+});
+
+// Bug it catches: the page loaded on 3D View took the Rules part with the overlay's ctx, which had no textRows; Rules
+// opened before the next snapshot kept that ctx, so a refused Check the box threw before it drew the reply or Copy.
+test('Setup B: loaded on 3D View, then Rules, a refused Check the box still shows the reply as rows with Copy', async () => {
+  const w = boot({ tab: 'belt3d' });
+  const d = snap(null);
+  d.panels.rules.data.control.suiteMachine = SSH;
+  deliver(w, d);
+  tabBtn(w, 'rules').click();
+  await settle();
+  for (let i = 0; i < 10 && !box(w).querySelector('[data-rule="suite"]'); i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  const row = box(w).querySelector('[data-rule="suite"]');
+  assert.ok(row, 'the setup asks Release suite runs on');
+  w.reply = { ok: false, status: 502, text: () => Promise.resolve('ssh: connect to host box.example.com port 22: Connection refused') };
+  act(row, 'suite-check').click();
+  await settle(); await settle();
+  const no = box(w).querySelector('[data-rule="suite"] .rules-refused');
+  assert.ok(no, 'the setup shows why the check did not run');
+  assert.deepEqual(Array.from(no.querySelectorAll('.text-row'), (x) => x.textContent), ['ssh: connect to host box.example.com port 22: Connection refused'], 'the reply as a row');
+  assert.ok(no.querySelector('.output-copy'), 'a Copy button for the raw text');
+});
+
+// Bug it catches: a change under Show reset Later, so a switch away and back opened the setup again in the same visit.
+test('Setup B: Set up later stays for the visit after a switch under Show to another project and back', () => {
+  const w = boot({ query: '?tab=rules&project=sample&repo=sample' });
+  const d = snap(null), r = d.panels.rules.data;
+  const other = { ...clone(r), repo: 'widgetshop', control: { ...clone(r.control), onboarded: null } };
+  Object.assign(r, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  deliver(w, d);
+  assert.ok(shown(w), 'sample is not set up: the setup is shown');
+  act(box(w), 'onboard-later').click();
+  assert.ok(!shown(w), 'Later hides the setup');
+  pickProject(w, 'widgetshop');
+  assert.ok(shown(w), 'widgetshop is not set up and Later was not pressed for it: its setup is shown');
+  pickProject(w, 'sample');
+  assert.ok(!shown(w), 'back to sample: Later still hides its setup');
+  assert.equal(line(w).hidden, false, 'back to sample: the line stays, with Set up');
+  act(line(w), 'onboard-open').click();
+  assert.ok(shown(w), 'Set up shows the setup again');
+});
+
+// Bug it catches: the pick row's own rule set one column at every width, so Settings by card group stacked its label
+// above its controls on a desktop and a tablet. jsdom lays nothing out, so the rule is read from app.css: outside any
+// @media or @container block, no rule for the pick row sets the row's columns (the base .rules-row's two stay).
+test('Setup B: app.css keeps the Settings by card group row in two columns on a desktop and a tablet', () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, ''), blocks = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '{') depth += 1;
+    else if (text[i] === '}' && --depth === 0) { blocks.push(text.slice(start, i + 1).trim()); start = i + 1; }
+  }
+  const own = blocks.filter((b) => !b.startsWith('@') && /^\.rules-row\[data-rule="pick"\]\s*\{/.test(b));
+  assert.ok(own.length > 0, 'app.css has the pick row\'s own rule');
+  assert.deepEqual(own.filter((x) => /grid-template-columns/.test(x)), [], 'no top-level pick-row rule sets its columns');
+});
+
+// Bug it catches: a change under Show from a project set up to one that is not drew the setup and its line, but left
+// the Rules tab's mark blank until another event drew the tabs.
+test('Setup B: a change under Show to a project not set up marks the Rules tab', () => {
+  const w = boot({ query: '?tab=rules&project=sample&repo=sample' });
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build', 'never'] }), r = d.panels.rules.data;
+  const other = { ...clone(r), repo: 'widgetshop', control: { ...clone(r.control), onboarded: null } };
+  Object.assign(r, { repos: ['sample', 'widgetshop'], others: { widgetshop: other } });
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  deliver(w, d);
+  assert.equal(mark(w), '', 'sample is set up: no mark');
+  pickProject(w, 'widgetshop');
+  assert.equal(mark(w), '· 1', 'widgetshop is not set up: the mark is 1');
+  pickProject(w, 'sample');
+  assert.equal(mark(w), '', 'back to sample: no mark');
+});
+
+// jsdom lays nothing out, so the layout is read from app.css's rules. Bug it catches: the setup kept the box's fixed
+// place and width over the page, or a phone row that does not stack, controls under 44px, or a sideways scroll.
+test('Setup B: app.css lays the setup out at the grid\'s width on a desktop and a tablet, and stacked on a phone', () => {
+  const rule = (sel, text = css) => { const m = new RegExp(`(^|\\n)\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(text); return m ? m[2] : null; };
+  const desk = rule('.onboard');
+  assert.ok(desk && !/position:\s*fixed/.test(desk) && !/width:\s*min\(/.test(desk), `.onboard is in the page, not a box over it: ${desk}`);
+  assert.match(desk, /margin: var\(--sp-3\) var\(--sp-5\) 0/, 'as wide as the grid of panels (its padding, var(--sp-5))');
+  assert.match(rule('.rules-row'), /grid-template-columns: minmax\(16ch, 26ch\) minmax\(0, 1fr\)/, 'a row: label and help left, control right');
+  assert.match(rule('.onboard-steps'), /flex-wrap: wrap/, 'the steps wrap');
+  const phone = css.slice(css.indexOf('@media (max-width: 700px) {\n  .grid {'));
+  const block = phone.slice(0, phone.indexOf('\n}\n'));
+  assert.match(rule('.onboard .rules-row', block), /grid-template-columns: minmax\(0, 1fr\)/, 'phone: each row stacked');
+  assert.match(rule('.onboard button, .onboard select, .onboard input:not([type="checkbox"]):not([type="radio"])', block), /min-height: 44px/, 'phone: controls 44px or more');
+  assert.match(rule('.onboard label:has(input[type="checkbox"], input[type="radio"])', block) || '', /min-height: 44px/, 'phone: a checkbox\'s or radio\'s label (Serena\'s roles) 44px or more');
+  assert.match(rule('.onboard', block), /overflow-x: hidden/, 'phone: no sideways scroll');
+  assert.match(rule('.onboard', block), /margin: var\(--sp-3\) var\(--sp-3\) 0/, 'phone: as wide as the grid (its padding, var(--sp-3))');
+});

@@ -769,6 +769,7 @@
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
   ],
   ".claude/scripts/dashboard_panels.sh": [
+    ".claude/scripts/__tests__/dashboard-limit-projection.test.sh",
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/port.test.sh",

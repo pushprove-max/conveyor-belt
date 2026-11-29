@@ -5,7 +5,8 @@
 # result event's (agy sums it over the turns): input_tokens holds the cache reads (cache_read_tokens) and
 # output_tokens the thinking ones (total_tokens is input and output). tokens is the fresh ones (input less the cache
 # reads, and output), under claude: the key of the sessions' tokens, whichever program runs them. usage is the split
-# as a Claude session's, with no cost: agy reports none, so the step is unpriced, never guessed; agy reports no cache
+# as a Claude session's, with no cost: agy reports none, so the Board prices the step from this split at its model's
+# price (card_costs), and a model with no price leaves it unpriced, never guessed; agy reports no cache
 # writes (write and write1h 0). stats: its turns (num_turns), its tool calls by tool (each tool step that
 # ended) and the cache hit. ok: the result's status is SUCCESS. With no result, or one with no whole usage, unread says why.
 [inputs | fromjson? // empty | objects] as $all

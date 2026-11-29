@@ -486,6 +486,11 @@ lrun
 q '.limit.requests == 4' "a line finished after the last scan counts once complete"
 q '.limit.cost.unpricedRequests == 1 and (.limit.cost.week - 0.2488005 | fabs) < 1e-9' "a request with no model is unpriced, never priced at a guess"
 hist 'length == 2' "a newer reading appends to the series"
+# The cycle keeps the readings since the reset in its limit part, for the Metrics chart (limitHistory); a part that
+# dropped them gave Metrics no rows. Health's limit leaves them out, so the page has them once.
+jq -e '[.limit.history[].pct] == [44, 44]' "$LOUT/cache/part-limit.json" >/dev/null \
+  || fail "the cycle's limit part has not the 2 readings since the reset: $(jq -c '.limit.history' "$LOUT/cache/part-limit.json" 2>&1)"
+q '.limit | has("history") | not' "Health's limit carries the readings since the reset, a second copy of Metrics' limitHistory"
 printf '{"seven_day":{"utilization":90.0,"resets_at":"%s"}}' "$(date -u -d '-1 hours' +%Y-%m-%dT%H:%M:%S+00:00)" > "$LOUT/cache/claude-usage"
 lrun
 q '.limit.usedPct == null and .limit.windowStart == null and .limit.requests == null' "a reading from a week that already reset must not show as this week"

@@ -511,7 +511,13 @@ test('a card with an earlier attempt shows it above its steps, and its overall t
   assert.match(all.title, /^Includes the earlier attempt/);
   const det = openEvery(w, row.querySelector('details.track-detail')), earlier = det.querySelectorAll(':scope > details.tl-earlier');
   assert.equal(earlier.length, 1);
-  assert.equal(earlier[0].querySelector('summary').textContent, 'Earlier attempt: 11:00 AM to 11:20 AM, 20 min, ended: a follow-up could not be held, so nothing landed');
+  // Its line is parts (app-parts.js earlierLine): the words, the times, the duration, a bad Ended chip, and the part
+  // Ended because with the reason. Bug it catches: the line ran its times, duration and reason together in one text.
+  const sum = earlier[0].querySelector('summary');
+  assert.deepEqual([sum.querySelector('.earlier-name').textContent, ...Array.from(sum.querySelectorAll(':scope > .board-from'), (x) => x.textContent)],
+    ['Earlier attempt', '11:00 AM to 11:20 AM', '20 min']);
+  assert.equal(sum.querySelector(':scope > .chip.chip-bad').textContent, 'Ended');
+  assert.equal(sum.querySelector('.earlier-why [data-part="Ended because"] .finding-part-value').textContent, 'a follow-up could not be held, so nothing landed');
   assert.equal(earlier[0].open, false, 'closed by default');
   assert.ok(earlier[0].compareDocumentPosition(det.querySelector(':scope > ol.timeline')) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'above the current steps');
   assert.equal(earlier[0].querySelectorAll('.timeline > li.tl-item').length, 13, 'it opens to its own steps');
@@ -639,7 +645,7 @@ test('an earlier attempt blocked by a long finding says how it ended in short te
   Object.assign(prior, { reason: `tests failed in the second run. ${'x '.repeat(100)}end` });
   next(w, data);
   const again = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] details.tl-earlier');
-  assert.ok(again.querySelector('summary').textContent.endsWith(', ended: tests failed in the second run.'), again.querySelector('summary').textContent);
+  assert.equal(again.querySelector('summary .earlier-reason').textContent, 'tests failed in the second run.', again.querySelector('summary').textContent);
   assert.match(again.querySelector(':scope > .why-block').textContent, /end$/);
 });
 

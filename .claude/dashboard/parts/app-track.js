@@ -5,9 +5,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, now, num, output,
     parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, testFails, tip, took, verdictSaid, when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list,
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
     now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, testFails, tip, took, verdictSaid,
     when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
@@ -52,12 +52,16 @@
     if ((s.state === 'done' || s.state === 'failed') && (testTime(s) || num(s.sec))) return h('span', null, testTime(s) || took(s.sec));
     return null;
   }
-  // Fills `ol` (kept from one refresh to the next, each step the same node) with the six steps of track t; false when
-  // t is not a six-step track.
-  function track(ol, t) {
+  // Fills `ol` (kept from one refresh to the next, each step the same node) with the steps of track t and gives back
+  // the steps it drew, in order; null when t is not a six-step track. testSkip: the card's project skips the Test step
+  // (the snapshot's testSkip, which the panels carry on each card): only true leaves the Test step out (five steps),
+  // but a Test step that failed or is in work stays, so the step a card stopped in is never hidden; false, null or
+  // missing (an older engine) draws all six.
+  function track(ol, t, testSkip) {
     const six = sixOf(t);
-    if (!six) { ol.replaceChildren(); return false; }
-    list(ol, six.steps.map((s, i) => ({ s, i })), (x) => x.i, () => {
+    if (!six) { ol.replaceChildren(); return null; }
+    const shown = six.steps.map((s, i) => ({ s, i })).filter((x) => !(testSkip === true && x.i === 3 && x.s.state !== 'failed' && x.s.state !== 'now'));
+    list(ol, shown, (x) => x.i, () => {
       const li = h('li', 'step6'), box = h('span', 'step-chip'), mark = h('span', 'step-mark');
       mark.setAttribute('aria-hidden', 'true');
       box.append(mark, h('span', 'step-name'), h('span', 'step-time'));
@@ -80,9 +84,9 @@
       tip(li, said);
       if (s.state === 'now') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
     });
-    const at = num(six.at) ? six.at : -1;
-    ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(six.steps[at])}, step ${at + 1} of 6` : 'Steps of this card');
-    return true;
+    const at = num(six.at) ? shown.findIndex((x) => x.i === six.at) : -1;
+    ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(shown[at].s)}, step ${at + 1} of ${shown.length}` : 'Steps of this card');
+    return shown.map((x) => x.s);
   }
   // The changed lines no test reached in a test run, from the coverage report its command wrote (the record's
   // coverage: {uncovered: [{file, lines}], count, checked} or {unknown: why}): one line that sums it up, then a row a
@@ -236,8 +240,10 @@
     return el;
   }
   // earlier: the earlier cards of the same work (the snapshot's earlier, the first first), each above the steps as one
-  // closed line, "Earlier attempt: <start> to <end>, <time>, ended: <reason>" (a review block: "blocked: the fix did not
-  // hold after <n> rounds"; "blocked: the last review still holds a P0 finding"; any reason longer than its first sentence is cut to it), opening to the reason in full
+  // closed line: one that ended is its parts (earlierLine, app-parts.js: the times, the time, a bad Ended chip and the
+  // part Ended because with its reason); one a review blocked is "Earlier attempt: <start> to <end>, <time>, blocked:
+  // the fix did not hold after <n> rounds" or "..., blocked: the last review still holds a P0 finding". Any reason
+  // longer than its first sentence is cut to it, and the line opens to the reason in full
   // and its own steps: the card's overall time counts their seconds, so the steps it is made of are all here.
   // repoUrl: the card's repository (repoOf), in which its review findings' file paths link to their lines; repo: its
   // record, whose findings' places open the lines the review read (output). filed: the follow-ups filed for the findings
@@ -280,8 +286,10 @@
       d.hidden = false;
       const r = earlierReason(e);
       const { block, last, full } = r;
-      const end = block ? `blocked: the fix did not hold after ${block[2]} ${block[3]}` : last ? `blocked: the last review ${last[1]}` : `ended: ${full ? first(full) : 'no reason recorded'}`;
-      d.firstChild.textContent = `Earlier attempt: ${when(e.start)} to ${when(e.end)}, ${num(e.sec) ? took(e.sec) : 'time not read'}, ${end}`;
+      const times = `${when(e.start)} to ${when(e.end)}`, long = num(e.sec) ? took(e.sec) : 'time not read';
+      // One that ended (not blocked by a review) is drawn as parts: its times, its duration, Ended and Ended because.
+      if (block || last) d.firstChild.textContent = `Earlier attempt: ${times}, ${long}, blocked: ${block ? `the fix did not hold after ${block[2]} ${block[3]}` : `the last review ${last[1]}`}`;
+      else d.firstChild.replaceChildren(...earlierLine(times, long, full ? first(full) : 'no reason recorded'));
       const why = earlierWhy(r, repoUrl, saidLines(e.track));
       if (why) d.firstChild.after(why);
       return d;

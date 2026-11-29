@@ -512,11 +512,16 @@ t_taexplainwindow() {
 # table still showed its runs, but testfacts() read only the retried lines and the records, so Judge and Explain the
 # slowdown lost those runs (and the newest run); and tachanges() lost the card of a timed run's landing commit. Every
 # card's lines are moved as the archive moves them (its ENDSEL and ENDTEST filters), and the facts and the changes
-# must be what they were with the lines live.
+# must be what they were with the lines live. Bug it catches too: the move kept a test line's times and clocks but
+# not its timed entries (a file the card changed, slowrec()), so a run timed only there was lost from the facts.
 t_taexplainended() {
   taslowed 2 'nc -l 8080 & wait'; local out
+  jq -cn '{card: "c11-16", issue: 16, step: "test", time: "2026-11-05T00:00:00Z", result: "pass",
+    timed: [{file: "tests/other.test.sh", sec: 3, cpu: 2}, {file: "tests/x.test.sh", sec: 12, cpu: 11}]}' >> "$ST/cards.jsonl"
   out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/testaction.sh")" \
     && f=$(testfacts tests/x.test.sh) && c=$(tachanges tests/x.test.sh "$f" "$R") && mkdir -p "$ARCHIVE" \
+    && { jq -e '[.runs[] | select(.card == "c11-16")] == [{card: "c11-16", issue: 16, time: "2026-11-05T00:00:00Z", timed: {file: "tests/x.test.sh", sec: 12, cpu: 11}}]' <<<"$f" > /dev/null \
+      || { echo "the live facts hold no run of card c11-16 timed by its timed entry alone: $f"; exit 0; }; } \
     && jq -cR "(fromjson? | objects | select($ENDSEL)) // ($TESTLINE | $ENDTEST)" "$ST/cards.jsonl" > "$ENDED" && : > "$ST/cards.jsonl" \
     || { echo 'the lines could not be read or moved'; exit 0; }
     [ -z "$(recs)" ] || { echo 'the live records were not emptied'; exit 0; }

@@ -237,7 +237,7 @@ test('the Board: the umbrella of a split into cards with no GitHub issue is held
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => c.textContent),
     ['Held as the umbrella of a split: each slice landed; the loop closes it at its next turn', 'Card closed'],
     'split umbrella, each slice landed, reasons [you split, card closed]');
-  // A control release of the umbrella removes the `you` reason; its closed card still holds it. Only the `you` chip named
+  // An umbrella the record does not hold (a release before control release refused it) has no `you` reason; its closed card still holds it. Only the `you` chip named
   // the slices, so the card said only "Card closed": the closed card's chip names them, once. The release also takes
   // 76 out of the record's held list, which the Board reads as `you` too.
   held[0].reasons = [{ kind: 'card', step: 'closed', card: 'c76' }];

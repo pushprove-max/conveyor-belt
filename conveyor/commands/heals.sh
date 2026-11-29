@@ -2,8 +2,8 @@
 # `conveyor.sh heals sort | heals batch <area | -> [--held | --queue] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | ->
 # [the same] | heals harm <id>... | heals drop <id>... | heals areas`:
 # the self-heals list and the docs list (lib/heals.sh). sort: the queued follow-up cards and open finding issues sorted
-# by the judge's kinds (healssort()); batch: one audit card for an area's entries of the self-heals list (healsbatch(),
-# the Board's Self-heals panel); docs: one docs sweep card for an area's entries of the docs list (the Board's Docs
+# by the judge's kinds (healssort()); batch: audit cards of at most HEALSBATCHMAX entries each, grouped by file, for
+# an area's entries of the self-heals list (healsbatch(), the Board's Self-heals panel); docs: one docs sweep card for an area's entries of the docs list (the Board's Docs
 # list); harm: entries moved up to harm, each filed as its own follow-up (healsharm(), the Board's Self-heals page);
 # drop: entries taken off the list now (healsdiscard()); areas: the one pass that gives the entries and the open issues
 # with no area the area of the file they name, from the pack's path-to-area map (healsareas(), lib/areas.sh). Sourced by conveyor.sh.

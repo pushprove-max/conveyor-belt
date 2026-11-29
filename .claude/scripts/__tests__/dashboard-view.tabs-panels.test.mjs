@@ -33,15 +33,15 @@ const framed = (w) => order(w).map((id) => {
 // Bug: the Rules tab was one long column, Model prices under the rules with nothing to set it apart or fold it away.
 // Bug (#1867): the presets' four panels were drawn on the tab but not named in docs/board.md.
 // Redesign B: Rules holds each thing set once, Rules and Projects and Foremen first; what the rules produce and the
-// open issues are on Overview.
-const RULES_PART = ['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'rules-prices'];
-test('Rules: the tab is seven panels in the order the docs give, Model prices its own, each with its own section', () => {
+// open issues are on Overview. Bug (#1885): the presets were four panels below the rules; they are one, Presets, first.
+const RULES_PART = ['rules-presets', 'rules', 'rules-prices'];
+test('Rules: the tab is four panels in the order the docs give, Model prices its own, each with its own section', () => {
   const w = boot({ tab: 'rules' });
   const d = full();
   d.panels.rules.data.prices = { builtIn: [{ model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2 }], overrides: {} };
   deliver(w, d);
   matchesDocs(framed(w), 'Rules');
-  assert.deepEqual(order(w), ['rules', 'machine', ...RULES_PART.slice(1)]);
+  assert.deepEqual(order(w), ['rules-presets', 'rules', 'machine', 'rules-prices']);
   for (const id of order(w)) assert.equal(state(w, id), 'ready', `${id} is drawn`);
   // Each section is in its panel and in no other.
   const home = { '.rules-row': 'rules', '.rules-prices': 'rules-prices', '.projects': 'machine' };
@@ -114,7 +114,8 @@ test('the live feed: a new Rules part redraws each Rules panel, Model prices too
   const part = clone(full().panels.rules);
   part.data.prices = { builtIn: [{ model: 'claude-new-9', input: 3, output: 15, cacheRead: 0.3 }], overrides: {} };
   es.emit('panel', { id: 'rules', part, updatedAt: iso(T0 + 60000) });
-  // The models it prices; the OpenCode ones are the build machine's, the same in every part.
-  const models = Array.from(panel(w, 'rules-prices').querySelectorAll('.rules-price'), (r) => r.dataset.model).filter((m) => !m.startsWith('opencode:'));
+  // The models it prices, not in use (the fold's lines, those with no price left out); the OpenCode ones are the build
+  // machine's, the same in every part.
+  const models = Array.from(panel(w, 'rules-prices').querySelectorAll('.rules-price-rest .rules-price:not(.rules-noprice)'), (r) => r.dataset.model).filter((m) => !m.startsWith('opencode:'));
   assert.deepEqual(models, ['claude-new-9']);
 });

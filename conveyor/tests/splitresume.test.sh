@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 21 cases waits there for a test
+# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its cases waits there for a test
+# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 23 cases waits there for a test
 # slot of its own. Their own times added up to 154 s (119 s of CPU) on a busy machine, so on a busy step the waits for
 # slots took the file past 120 s (times the load factor: 126 s once) with no case failed: all 3 flaky sightings were
 # that time-out (#1826).
@@ -10,7 +11,7 @@
 # once; while the rule is On and the issue's text is the plan's, none that the earlier card filed is closed or taken out
 # of the queue (the loop can have picked it already), and the next card of the issue files only the slices that are
 # missing (a slice kept waits on one filed in place of a slice it depends on) and records the split; with the rule
-# Shadow or Off, or the issue edited, the next card files none of the plan's slices, gives the issue back their place
+# Shadow or Off, or the issue edited, made a follow-up or not read, the next card files none of the plan's slices, gives the issue back their place
 # in the order, withdraws those filed, and checks the issue anew (Off: builds it whole). Slices that cannot be read, or
 # one that may stay in the queue, block the card: the issue is never built whole beside them. The earlier card is
 # stopped inside its own splitcheck() at the point named in each case, as a restart would stop it, and the next loop
@@ -168,6 +169,20 @@ t_splitresumeunread() {
     || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
 }
 
+# Card c6 is killed after its first slice, and its plan moves to the retried records; then those records cannot be read
+# (olds() fails, as a failed read of the state store does). Bug caught: splitplan() failed and splitcheck() returned 0,
+# so c7-7 built #7 whole while #100101 stayed in the queue to build part of it again. c7-7 is blocked and files,
+# closes and records nothing else.
+t_splitresumeplanunread() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  fx_in 'olds() { return 1; }; splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+    || fail "splitcheck c7-7 7, with the retried records unread, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "blocked") | .reason' | grep -q 'split: the records could not be read, so a split that an earlier card planned for #7' \
+    || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
+}
+
 # Card c6 is killed after its first slice; then GitHub's list of open issues fails, so c7-7 cannot tell whether a grown
 # slice of #7 is open and files no slice. Bug caught: its split line ended c6's plan and left #100101 in the queue
 # beside the whole issue. c7-7 withdraws #100101, records why, and goes on to build #7 whole (0).
@@ -180,6 +195,32 @@ t_splitresumeopenunread() {
     || fail "splitcheck c7-7 7, with the open issues unread, did not withdraw #100101 and build #7 whole (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "split" and .card == "c7-7") | [.split.filed, .split.resumed, (.split.why | test("could not be read, so no slice is filed.*#100101 are withdrawn"))] | @json')" = '[null,"c6",true]' ] \
     || fail "c7-7's split line does not say #100101 was withdrawn: $(cat "$ST/cards.jsonl")"
+}
+
+# Card c6 is killed after its first slice; then #7 gets the follow-up label and the rule is Shadow. Bug caught: the
+# label check returned 0 before splitend(), so c7-7 built #7 whole with #100101 open beside it. c7-7 files nothing,
+# withdraws #100101, asks no judge and goes on (0).
+t_splitresumefollowup() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  loop control rules split=shadow > /dev/null || fail "control rules split=shadow failed"
+  fx_in 'jq -c --arg fu "$FOLLOWUP" "map(if .number == 7 then .labels += [{name: \$fu}] else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" && splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
+    || fail "splitcheck c7-7 7, #7 labelled a follow-up under Shadow, did not withdraw #100101 and go on with no filing or judge call (exit $RC, judged $(judged)): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  grep -qF 'card c7-7: #7 is not split' "$T/$CASE/run.out" || fail "c7-7 did not say #7 is not split: $(cat "$T/$CASE/run.out")"
+}
+
+# Card c6 is killed after its first slice; then GitHub fails to give #7 itself. Bug caught: the failed read returned 0
+# before splitend(), so the card built #7 whole once it read #7 again, with #100101 open beside it. c7-7 is blocked,
+# files and closes nothing, and writes no split line, so the next card reads the plan again.
+t_splitresumeviewfail() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  fx_in 'gh() { [ "$1 $2 $3" != "issue view 7" ] || return 1; command gh "$@"; }; splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+    || fail "splitcheck c7-7 7, with gh issue view 7 failing, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "blocked") | .reason' | grep -qF 'card c6 planned a split of #7 and stopped before it was recorded, and #7 could not be read' \
+    || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
 }
 
 # Card c6 is killed after its first slice; then 1000 newer follow-ups are filed. Bug caught: the list of follow-ups
@@ -373,4 +414,27 @@ t_splitresumesync() {
   fx_in "$SYNCFAIL"'splitcheck c6 7'
   [ "$RC" = 1 ] && [ ! -s "$STUB/filed" ] && [ "$(st 'select(.plan != null) | .card')" = c6 ] && grep -q 'conveyor: cannot record c6 start' "$T/$CASE/run.out" \
     || fail "splitcheck c6 7, with the plan line not synced, filed a slice or did not end (exit $RC): $(cat "$STUB/filed" 2>/dev/null) $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# Card c6 is killed after its first slice; the owner then adds the follow-up label to #7. Bug caught: splitcheck()
+# returned at the follow-up check before the plan was ended, so #100101 stayed in the queue beside the whole issue.
+# c7-7 withdraws #100101, files no slice, asks no judge, and goes on to build #7 whole (0).
+t_splitresumefollowup() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  jq -c 'map(if .number == 7 then .labels += [{name: "conveyor-followup"}] else . end)' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#7 could not be labelled"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
+    || fail "splitcheck c7-7 7, with #7 now a follow-up, did not withdraw #100101 and build #7 whole (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
+# Card c6 is killed after its first slice; then #7 cannot be read. Bug caught: splitcheck() returned at the failed read
+# before the plan was ended, so #100101 stayed in the queue beside the whole issue. c7-7 withdraws #100101 and goes on (0).
+t_splitresumeissueunread() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  jq -c 'map(select(.number != 7))' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#7 could not be taken out"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
+    || fail "splitcheck c7-7 7, with #7 unread, did not withdraw #100101 (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }

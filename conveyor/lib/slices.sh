@@ -31,7 +31,7 @@
 # line with resumed, with no new judge call. Else (the rule is Shadow, or the issue was edited) it ends the plan: it
 # gives the issue back the slices' place in the pick order, withdraws the slices filed for it, and checks the issue as
 # any other. With the rule Off the plan is ended the same way, with no line, and the issue is built whole. A card whose
-# plan's slices cannot be read, or not all withdrawn (a close GitHub did not confirm, a slice that a card took: a close
+# plan cannot be read from the records, whose plan's slices cannot be read, or not all withdrawn (a close GitHub did not confirm, a slice that a card took: a close
 # does not stop that card), is blocked: built whole, it could build their work twice.
 # In shadow the card goes on and builds the issue whole, as with the rule off. On, with a split verdict, the slices are
 # filed as follow-ups of the issue (splitfile()), held or queued as the issue is, and in its place in the pick order
@@ -134,6 +134,12 @@ splitprompt() { # <issue json> <size json> [<the block reasons of a forced check
   [ -z "${3:-}" ] || p+=$'\n\n# This issue was built twice and nothing landed\nAnswer with a split into 2 to 6 slices. Why each of its last blocked cards stopped:\n'$(jq -r 'map("- " + .) | join("\n")' <<<"$3")
   printf '%s' "$p"
 }
+# Reads <issue> into splitcheck()'s issue, size and h. Fails with 1 when it cannot be read, 2 when it is not split (relbody(), a follow-up, or no size or hash).
+splitread() { # <issue>
+  issue=$(gh issue view "$1" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  issue=$(relbody "$1" "$issue") && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") \
+    && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 2
+}
 # Whether splitcheck() is made to ask the judge for <issue> (text hash <hash>): SPLIT_TRIES blocked cards or more (distinct cards of its blocked lines that
 # `retry` gave back), no forced check of this text on record, and the kept patch of its last blocked card not yeskept() nor given back by review-land. Prints
 # the block reasons of the last two blocked cards (300 characters each, a json list) and succeeds; fails when no check is forced or the blocked cards cannot be read;
@@ -154,9 +160,9 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
   # A grown filing that a card of the issue stopped in (growresume()), under each rule; one not finished blocks the card.
   x=$(growresume "$1" "$2") || { block "$1" "$2" "$CARDS/$1" "grown: an earlier card stopped as it filed slices of #$2 in place of others, and $x"; return 1; }; [ -z "$x" ] || record "$1" "$2" start ok "$x"
-  # A split a card of the issue planned and did not record (splitplan()), under each rule. Bug: it was filed twice.
+  # A split a card of the issue planned, not recorded (splitplan()), any rule; records not read block. Bug: filed twice.
   by=$1 res='' gone='' made='[]' sf=splitfile
-  x=$(splitplan "$2") || return 0
+  x=$(splitplan "$2") || { splitstop "$1" "$2" "the records could not be read, so a split that an earlier card planned for #$2 and did not record is not known, and its slices may be queued"; return 1; }
   if [ -n "$x" ]; then
     old=${x%%$'\t'*} x=${x#*$'\t'}
     [ "$(jq -r .cards <<<"$x")" != true ] || sf=splitcards
@@ -169,11 +175,10 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
-  # An issue that cannot be read is built as it is, with no line: its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh).
-  issue=$(gh issue view "$2" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0; issue=$(relbody "$2" "$issue") || return 0
-  ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 || return 0
-  size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") || return 0
-  h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 0
+  # An issue that cannot be read is built as it is, with no line (with no plan): its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
+  # With a plan (x), an issue not read blocks the card; one not split ends the plan (splitend()), as under Off. Bug: built whole beside its slices, and the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
+  splitread "$2" || { p=$?; [ -n "$x" ] || return 0; [ "$p" = 2 ] || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and #$2 could not be read"; return 1; }
+    gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#; }"; return 1; }; echo "conveyor: card $1: #$2 is a follow-up or is not split$gone" >&2; return 0; }
   if [ -n "$x" ]; then
     if [ "$rule" = on ] && [ "$(jq -r .split.hash <<<"$x")" = "$h" ]; then
       # Rule On and the plan's text: this card files the slices the plan lacks, with no new judge call.
@@ -733,11 +738,14 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 # umbrella of a split (a split line with filed slices) whose slices each have a landed line, or a closed line (main
 # already does it: ALREADY-DONE) that is not a shut one (SHUT: the owner closed it by hand; OWNSHUT: the owner shut the card).
 # The slices that are cards with no GitHub issue (the split line's cards) count the same, by their card's records (TADONE):
-# the cards of the slice's entry, a land-branch card that landed a branch named as the slice's card id included (slicetake(), lib/lane.sh),
+# the slice's own card id (its entry can be gone: tcput(), lib/testaction.sh, trims done entries; the status reader,
+# sliceCards in lib/snapshot.sh, counts it so too), the cards of the slice's entry, a land-branch card that landed a branch named as the slice's card id included (slicetake(), lib/lane.sh),
 # and the cards a slice's grown change was cut into (SPLITGROWN, lib/grow.sh): the issue waits for those too.
 # A card counts as landed only while its landed commit is on main (refs/heads/$BRANCH): with push off, the pack's
 # defaultBranch changed to a branch without it leaves its parent open. A landed commit git no longer has (pruned once
-# its branch went) is not on main either. With no open issue that has parts and no split line in the records, none
+# its branch went) is not on main either. An umbrella whose slice cards each have a done line, but some only with a
+# landed commit off main (the status reader can count those as landed), is not closed, and one line names it and those
+# slices. With no open issue that has parts and no split line in the records, none
 # can be closed: no program starts (it runs at each turn that asks GitHub).
 umbrellas() { # <open issues, a json list>
   local k n s x m b cs off
@@ -748,6 +756,7 @@ umbrellas() { # <open issues, a json list>
   b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main ($BRANCH) could not be read; no parent is closed this turn" >&2; return 0; }
   off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$cs" | offmain "$b") || return 0
   while IFS=$'\t' read -r k n s; do
+    if [ "$k" = unlanded ]; then echo "conveyor: #$n is not closed: each of its slices has a landed line, but the landed commit of $s is not on main ($BRANCH), so it is read as not landed" >&2; continue; fi
     if [ "$k" = parts ]; then m="Conveyor: each part of this issue is closed or landed ($s), so this issue is closed too."
     else m="Conveyor: the last follow-up of this issue is done ($s), so each of its Done-when items is built."; fi
     x=$(gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
@@ -756,6 +765,8 @@ umbrellas() { # <open issues, a json list>
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SPLITGROWN"'$open[0] as $open
     # A card whose landed commit main does not hold: its landed and pushed lines are left out.
     | ($off | split("\n") - [""]) as $off | ([.[] | select(.step == "landed" and (.sha | IN($off[]))) | .card] | unique) as $offc
+    # The cards done before that cut ($lc0): a slice card in it alone landed off main (unlanded, below).
+    | ([.[] | select('"$TADONE"') | .card] | unique) as $lc0
     | map(select((.step | IN("landed", "pushed")) and (.card | IN($offc[])) | not))
     | landed(.) as $done
     | ([.[] | select(.step == "landed" or (.step == "closed" and (.reason | IN($shut, $own, $eng) | not))) | .issue] | unique) as $landed
@@ -767,7 +778,10 @@ umbrellas() { # <open issues, a json list>
       ([.[] | select('"$TADONE"') | .card] | unique) as $lc | [.[] | select(.step == "grown" and (.grown.cards | type) == "array") | {card, cards: .grown.cards}] as $grown
       | ([.[] | select(.step == "split" and (.split.cards | type) == "array" and .split.cards != [] and (.issue | IN($open[] | select((.parts // []) == []) | .number)))]
       | group_by(.issue)[] | last | splitgrown(.split.cards; $grown; . as $d | ., ($tac[0][]? | select(.id == $d) | .card, (.was // [])[] | strings)) as $all
-      | select(all($all[]; . as $d | any($tac[0][]? | select(.id == $d) | .id, .card, (.was // [])[]; IN($lc[])))) | "split\t\(.issue)\t\($all | join(", "))")' \
+      | [$all[] | . as $d | [$d, ($tac[0][]? | select(.id == $d) | .card, (.was // [])[])] | {d: $d, ids: .}] as $ids
+      | [$ids[] | select(any(.ids[]; IN($lc[])) | not)] as $not
+      | if $not == [] then "split\t\(.issue)\t\($all | join(", "))"
+        elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))" else empty end)' \
     --slurpfile tac <([ ! -s "${TACARDS:-}" ] || jq -c '.cards | arrays' "$TACARDS" 2>/dev/null) <<<"$cs" 2>/dev/null)
 }
 # The issues given attached to <parent> as its GitHub sub-issues (its parts): GitHub takes each one's id, not its

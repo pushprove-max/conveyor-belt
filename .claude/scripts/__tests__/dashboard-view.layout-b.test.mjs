@@ -48,11 +48,12 @@ test('Overview: a layout kept under the key of before is not read; a change is k
   assert.equal(w.localStorage.getItem('conveyor-board-layout'), old, 'the old key is left as it was');
 });
 
-// Bug it catches: Projects and Foremen left on Overview (or after the presets), or a heading that names the project.
-test('Rules: the tab draws Rules and then Projects and Foremen first, with those headings', () => {
+// Bug it catches: Projects and Foremen left on Overview (or not next under the rules), or a heading that names the
+// project. Presets is the tab's first panel, above the rules (#1885).
+test('Rules: the tab draws Presets, Rules and then Projects and Foremen first, with those headings', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
-  assert.deepEqual(order(w).slice(0, 2), ['rules', 'machine']);
+  assert.deepEqual(order(w).slice(0, 3), ['rules-presets', 'rules', 'machine']);
   assert.deepEqual([title(w, 'rules'), title(w, 'machine')], ['Rules', 'Projects and Foremen']);
   assert.equal(panel(w, 'machine').dataset.collapsed, 'true', 'Projects and Foremen starts closed');
 });

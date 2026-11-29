@@ -649,6 +649,7 @@ case_end() {
   while [ -n "$(case_left "$1")" ] && [ "${EPOCHREALTIME//[!0-9]/}" -lt "$end" ]; do
     command sleep 0.1
   done
+  # lint-traps: case_kids leaves out this subshell, a child of the case's shell while it lists them
   while left=$(case_kids "$BASHPID"); [ -n "$left" ]; do for k in $left; do wait_end "$k"; done; done
   kill -KILL -- "-$1" $(case_left "$1") 2>/dev/null || :
 }

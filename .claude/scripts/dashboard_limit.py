@@ -125,6 +125,15 @@ run_part(PARTS[0])
 # rows are Codex's models, from the Standard and Fast tables of
 # https://developers.openai.com/api/docs/pricing, read 2026-11-19 (a cache
 # write is 1.25x input there too; "priority" in a Codex log is its fast mode).
+# The gemini-* rows are the Gemini models antigravity (agy) runs, as its model
+# page https://antigravity.google/docs/models lists them, read 2026-11-29, at
+# the Standard paid tier of https://aistudio.google.com/docs/pricing, read
+# 2026-11-29 (gemini-3.1-pro is that page's gemini-3.1-pro-preview). That
+# page doubles Gemini 4 Argon and Gemini 4 Carbon from 2026-12-01, and Gemini
+# 3.8 Flash and Gemini 3.6 Flash from 2027-01-01 (PRICES_FROM). agy's Gemini
+# 3.7 Flash has no price there, so it stays unpriced. An agy slug names its
+# effort at its end (gemini-4-neon-high, claude-opus-5-5-high): known()
+# prices it as the model without it.
 # A mode with no published price is priced by estimate() and its dollars are
 # reported as estimated. A model with no row and nothing to estimate from is
 # unpriced, never $0. Haiku 5.5 steps up for prompts over 100K tokens (input +
@@ -174,7 +183,20 @@ PRICES = {
     "gpt-5.6-terra:fast": (4.0, 24.0, 0.40),
     "gpt-5.6-luna": (0.20, 1.20, 0.02),
     "gpt-5.6-luna:fast": (0.40, 2.40, 0.04),
+    "gemini-4-neon": (3.0, 15.0, 0.15),
+    "gemini-4-argon": (2.0, 10.0, 0.10),
+    "gemini-4-carbon": (2.0, 10.0, 0.10),
+    "gemini-4-hydrogen": (1.50, 7.50, 0.075),
+    "gemini-3.8-flash": (0.75, 3.75, 0.075),
+    "gemini-3.6-flash": (0.75, 3.75, 0.075),
+    "gemini-3.1-pro": (2.0, 12.0, 0.20),
 }
+# A dated price change: {model: (the first UTC day of the new rate, the new rate)}. PRICES holds the rate before it;
+# rate_at() prices a step at the rate of the day it ran.
+PRICES_FROM = {"gemini-4-argon": ("2026-12-01", (4.0, 20.0, 0.20)),
+               "gemini-4-carbon": ("2026-12-01", (4.0, 20.0, 0.20)),
+               "gemini-3.8-flash": ("2027-01-01", (1.50, 7.50, 0.15)),
+               "gemini-3.6-flash": ("2027-01-01", (1.50, 7.50, 0.15))}
 LONG_PRICES = {"claude-haiku-5-5": (0.50, 2.50, 0.05),
                "gpt-6.1-sol": (4.0, 15.0, 0.20), "gpt-6.1-sol:fast": (8.0, 30.0, 0.40),
                "gpt-6-astra": (20.0, 75.0, 2.00), "gpt-6-astra:fast": (40.0, 150.0, 4.00),

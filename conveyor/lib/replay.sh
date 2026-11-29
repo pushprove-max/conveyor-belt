@@ -91,10 +91,10 @@ replaywt() { # <case json> <folder>
   git -C "$MAIN" -c core.hooksPath=/dev/null worktree add -q --detach "$2/wt" "$base" >/dev/null 2>&1 \
     && replaypatch "$sha" "$kept" | git -C "$2/wt" apply --index 2>/dev/null
 }
-# The dollars of judge calls at list price (stepsusd(), lib/records.sh): steps [{model, usage, tokens}]; null when one
-# of them has no price.
+# The dollars of judge calls at list price (stepsusd(), lib/records.sh): steps [{model, usage, tokens, time}], each at
+# the rate of the day of its time (today with none); null when one of them has no price.
 replayusd() { # < <steps json array>
-  jq -c 'map({step: "judge", model, usage, tokens})' | stepsusd
+  jq -c 'map({step: "judge", model, usage, tokens, time})' | stepsusd
 }
 # The replay. With --estimate it calls no model: it prints {estimate: true, model, effort, reviews, skipped, findings,
 # usd: the recorded judges' token use priced at <model>, recordedUsd}. Else it calls the judge once a case and appends
@@ -128,7 +128,7 @@ replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
   if [ -n "$est" ]; then
     for k in "${cs[@]}"; do if replayable "$k"; then printf '%s\n' "$k" >> "$w/rec"; else skipped=$((skipped + 1)); fi; done
     jq -cs --arg m "$model" --arg e "$effort" --argjson s "$skipped" --argjson u "$(jq -cs --arg m "$model" 'map(.judge | .model = $m)' "$w/rec" | replayusd)" \
-      --argjson ru "$(jq -cs 'map(.judge)' "$w/rec" | replayusd)" \
+      --argjson ru "$(jq -cs 'map({time} + .judge)' "$w/rec" | replayusd)" \
       '{estimate: true, model: $m, effort: $e, reviews: length, skipped: $s, findings: ([.[].findings[]] | length), usd: $u, recordedUsd: $ru}' "$w/rec"
     rm -rf "$w"; return 0
   fi
@@ -159,7 +159,7 @@ replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
     jq -e objects <<<"$out" >/dev/null 2>&1 || out='{"failed": "the judge call printed no fields"}'
     ans='[]'; [ -z "$f" ] || ans=$(jq -cRn '[inputs | gsub("^[[:space:]`*-]+|[[:space:]`*]+$"; "") | capture("^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*)$")]' "$d/wt.judge" 2>/dev/null) || ans='[]'
     jq -c --slurpfile k "$d/case" '$k[0] as $k | {card: $k.card, issue: $k.issue} + ({model, effort, sec, tokens, usage, failed} | del(.[] | nulls))' <<<"$out" >> "$w/calls"
-    printf '%s\n' "$out" >> "$w/steps"; jq -c .judge <<<"$k" >> "$w/rec"
+    printf '%s\n' "$out" >> "$w/steps"; jq -c '{time} + .judge' <<<"$k" >> "$w/rec"
     # Each finding's ruling: the one line the replay judge gave for it (accept, decline or outside), else none (unanswered).
     # An OUTSIDE answer never agrees: no recorded ruling replayed is an OUTSIDE one (replaycases()).
     jq -c --slurpfile k "$d/case" '$k[0] as $k | . as $a | $k.findings | to_entries[] | (.key + 1) as $i | .value as $x

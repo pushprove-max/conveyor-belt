@@ -77,7 +77,7 @@ keepstuck() {
       # shellcheck source=/dev/null # the real case_end (lib.sh), named case_end_real
       source <(declare -f case_end | sed '1s/^case_end /case_end_real /')
       case_end() { echo "${EPOCHREALTIME/[.,]/}" > "$T/end.from"; case_end_real "$@"; ps -o stat= -p "${guard:-0}" | grep -qv '^Z' && : > "$T/guard.live"
-        : "$(trap '' TERM; echo "$BASHPID" > "$T/hold.pid"; read -r <> "$T/hold")"; }
+        : "$(trap '' TERM; echo "$BASHPID" > "$T/hold.pid"; read -r <> "$T/hold")"; } # lint-traps: the case checks by its PID that this waiting subshell was killed
       # The first STOP is the guard's of the keeper; wait_end's of each of its subshells come after it.
       kill() { [ "$1" != -STOP ] || [ -e "$T/guard.act" ] || echo "${EPOCHREALTIME/[.,]/}" > "$T/guard.act"; builtin kill "$@"; }
       run_case ) > "$d/report" 2>&1; r=$?; echo "${EPOCHREALTIME/[.,]/}" > "$d/in/worker.end"; echo $r > "$d/in/worker.rc" ) &

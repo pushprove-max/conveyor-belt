@@ -19,7 +19,7 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 PRICES_USAGE='usage: conveyor.sh prices set <model> <input> <output> <cache read> [<cache write>] | clear <model>
-       | add <model> <claude|openai|opencode|other> <name> <input> <output> <cache read> [<cache write>] | remove <model>
+       | add <model> <claude|openai|opencode|antigravity|other> <name> <input> <output> <cache read> [<cache write>] | remove <model>
        | name <model> [<name>] | alias <model> add|remove <id>'
 # Drops an entry left empty, then prices when it has none.
 PRICES_TIDY='if (.prices[$m] // {}) == {} then del(.prices[$m]) else . end | if .prices == {} then del(.prices) else . end'
@@ -31,7 +31,7 @@ priceset() {
   case $1 in
     set) rates=("${@:3}") ;;
     add) rates=("${@:5}")
-      case $3 in claude | openai | opencode | other) ;; *) why=${why:-"the provider is claude, openai, opencode or other, not \"$3\""} ;; esac ;;
+      case $3 in claude | openai | opencode | antigravity | other) ;; *) why=${why:-"the provider is claude, openai, opencode, antigravity or other, not \"$3\""} ;; esac ;;
     alias)
       [ "$3" = add ] || [ "$3" = remove ] || why=${why:-"alias takes add or remove, not \"$3\""}
       [[ $4 =~ $model ]] || why=${why:-"\"$4\" is not a model ID"}

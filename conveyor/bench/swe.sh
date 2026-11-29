@@ -529,7 +529,8 @@ swe_phase() { # <phase>
 # judge runs (one kept in the pause is the first attempt's: the second's is then unpriced), and in the pause it is
 # all the review used. A build, fix or rebase run again after it stalled (its live record names the stall) has its
 # first try kept by nothing a container shows, so that try is unpriced. A line with no usage (an engine that records
-# none) is unpriced; pricing that fails is unknown.
+# none) is unpriced; pricing that fails is unknown. A card line's session and judge are priced at the rate of the day
+# of its time (a blocked line's step at its own time, else the line's); a live record's at today's.
 swe_cost() {
   # The prices of the run's copy of the pack (swe_root): a price changed while the run goes prices none of its tasks.
   local pp o PACK=${PACK-}; swe_root; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
@@ -539,8 +540,9 @@ swe_cost() {
     | (if $s.of == "review" then [$r[] | .reviewed | objects] | last else null end) as $rv
     | (if $s.of == "review" and $rv == null then [$r[] | select(has("firsttry") and (.firsttry | type) == "object")] | last else null end) as $ft
     | {prices: $p, live: (if ($rv != null or ($ft != null and $ft.second != true)) and ($judging | not) then null else $live end),
-       steps: [($c[] | if .step == "blocked" then .spent | objects else . end | select(.step | IN("build", "review", "fix", "rebase"))
-           | ({step, model, usage, unread, stats: (.stats | if type == "object" then {models, byModel} else null end)}, (.judge | objects | {step: "judge", model, usage}))),
+       steps: [($c[] | .time as $t | if .step == "blocked" then .spent | objects else . end | select(.step | IN("build", "review", "fix", "rebase"))
+           | ({step, model, usage, unread, time: (.time // $t), stats: (.stats | if type == "object" then {models, byModel} else null end)},
+              (.judge | objects | {step: "judge", model, usage, time: $t}))),
          ($ft | objects | .firsttry.spent | if type == "object" then {step: "review", model, usage, unread} else {step: "review"} end),
          (if $rv != null then $rv | {step: "review", model, usage, unread}
           elif $judging then ([$r[] | .reviewer | objects | select(.of == $s and ($ft == null or .second == true)) | .live | objects] | last

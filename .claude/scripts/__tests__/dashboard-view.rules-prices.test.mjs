@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's Model prices: the built-in prices and the pack's prices, added models and aliases, grouped and
-// searched, each changed in its row through `conveyor.sh prices` (POST control). Shared setup: dashboard-view.helpers.mjs.
+// The Rules tab's Model prices: the built-in prices and the pack's prices, added models and aliases, each changed in
+// its tile or line through `conveyor.sh prices` (POST control). Its layout (redesign B): dashboard-view.prices-b.test.mjs.
+// Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
@@ -13,14 +14,20 @@ const pick = (el, v) => { el.value = v; el.dispatchEvent(new el.ownerDocument.de
 const prices = pricesP;
 // The line of the Model prices panel: what a change there did.
 const said = (w) => panel(w, 'rules-prices').querySelector('.rules-note');
+// A model's tile (the first seat on it) or line, as drawn now; openOf presses a closed line open, so its actions show.
 const rowOf = (w, m) => Array.from(prices(w).querySelectorAll('.rules-price')).find((r) => r.dataset.model === m);
-const groupOf = (w, k) => prices(w).querySelector(`[data-price-group="${k}"]`);
-const modelsIn = (el) => Array.from(el.querySelectorAll('.rules-price')).map((r) => r.dataset.model);
-const shown = (el) => Array.from(el.querySelectorAll('.rules-price')).filter((r) => !r.hidden).map((r) => r.dataset.model);
-// A row's cells, its first lines (a fast mode is each cell's second line).
-const cells = (r) => Array.from(r.children).slice(1, 6).map((td) => td.firstChild.textContent);
-const fastLine = (r) => Array.from(r.querySelectorAll('.rules-price-fastline'), (x) => x.textContent);
+const openOf = (w, m) => { const b = rowOf(w, m).querySelector(':scope > [data-act="price-line"][aria-expanded="false"]'); if (b) b.click(); return rowOf(w, m); };
+const tileOf = (w, seat) => prices(w).querySelector(`.rules-price-seat[data-seat="${seat}"]`);
+const alsoRan = (w) => prices(w).querySelector('.rules-price-sub + .rules-price-lines');
+const fold = (w) => prices(w).querySelector('details.rules-price-rest');
 const chips = (r) => Array.from(r.querySelectorAll('.chip'), (x) => x.textContent);
+// A tile's or line's input / output price, where it is from (its chip), the marks of an open line, its fast mode line.
+const inOut = (r) => (r.querySelector('.rules-price-lineprice') || { textContent: Array.from(r.querySelectorAll('.rules-price-big'), (x) => x.textContent).join(' / ') }).textContent;
+const fromOf = (r) => r.querySelector('.rules-price-seathead .chip, .rules-price-linebtn .chip').textContent;
+const marksOf = (r) => chips(r.querySelector('.rules-price-linemore'));
+const fastLine = (r) => r.querySelector('.rules-price-fastline > span').textContent;
+// Reset to built-in of model m: in Change this price, opened in its tile or line.
+const resetOf = (w, m) => { act(openOf(w, m), 'price-edit').click(); return act(rowOf(w, m), 'price-reset'); };
 const posted = (w) => w.posts.splice(0).map((p) => p.args || p.body.args);
 const row = (model, input, output, cacheRead) => ({ model, input, output, cacheRead, cacheWrite: input * 1.25 });
 const PRICES = {
@@ -43,52 +50,41 @@ function open(over = {}) {
 }
 
 // Bug: one flat list of every model, old and current mixed, nothing marking the ones this project uses, and a fast
-// mode as a row of its own. Models in use come first with their marks (a role, or sessions through an alias), then
-// Claude and OpenAI by family, newest first, the older versions folded; a fast mode is its model's second line.
-test('Rules: Model prices groups the models, in use first with its marks, older ones folded, a fast mode as a second line, and its search filters by ID, name or alias and opens a folded match', () => {
+// mode as a row of its own. A seat's model is its tile; one the steps' sessions (through an alias) ran is a line under
+// Also ran, with its marks, the others folded by family, newest first; a fast mode is its model's fast line.
+// Bug: the Tests step's model (Haiku 5.5, which no step ran) was listed under Also ran as soon as it was set: it is
+// in the fold, with its mark.
+test('Rules: Model prices shows the models in use with their marks, the others folded by family, and a fast mode as its model\'s line', () => {
   const w = open();
-  assert.deepEqual(Array.from(prices(w).querySelectorAll('[data-price-group]'), (g) => g.dataset.priceGroup), ['use', 'claude', 'openai', 'opencode']);
-  assert.deepEqual(modelsIn(groupOf(w, 'use')), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6.1-sol']);
-  assert.deepEqual([chips(rowOf(w, 'claude-opus-5-5')), chips(rowOf(w, 'claude-sonnet-5-5')), chips(rowOf(w, 'claude-haiku-5-5')), chips(rowOf(w, 'gpt-6.1-sol'))],
-    [['builder', 'judge'], ['2 sessions in 30 days'], ['Tests'], ['reviewer']]);
-  const claude = groupOf(w, 'claude'), older = claude.querySelector('details.rules-price-older');
-  assert.deepEqual(modelsIn(claude).filter((m) => !older.contains(rowOf(w, m))), [], 'every current Claude model is in use');
-  assert.equal(older.querySelector('summary').textContent, 'Older Claude models (2)');
-  assert.deepEqual(modelsIn(older), ['claude-opus-4-8', 'claude-sonnet-4-6']);
-  assert.deepEqual(modelsIn(groupOf(w, 'openai')), ['gpt-6-astra']);
-  // The name shown bold, its ID and other IDs under it; the price in force and where it is from.
+  assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-price-seat'), (t) => t.dataset.model), ['claude-opus-5-5', 'gpt-6.1-sol', 'claude-opus-5-5']);
+  assert.deepEqual(Array.from(alsoRan(w).children, (x) => x.dataset.model), ['claude-sonnet-5-5', 'opencode:prov/m-2', 'claude-sonnet-4.6']);
+  assert.deepEqual([marksOf(openOf(w, 'claude-sonnet-5-5')), marksOf(openOf(w, 'claude-haiku-5-5'))], [['2 sessions in 30 days'], ['Tests']]);
+  // The Tests step's model, which no step ran, is in the fold (claude-haiku-5-5).
+  assert.deepEqual(Array.from(fold(w).querySelectorAll('.rules-price-line'), (x) => x.dataset.model).filter((m) => !m.startsWith('opencode:')),
+    ['claude-fable-5-2', 'claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-5-5', 'gpt-6-astra'], 'one offered with no price first, then by family');
+  // The name, its ID and other IDs in the open line; the price in force and where it is from.
   const sonnet = rowOf(w, 'claude-sonnet-5-5');
-  assert.equal(sonnet.querySelector('strong').textContent, 'Sonnet 5.5');
-  assert.equal(sonnet.querySelector('.board-from').textContent, 'claude-sonnet-5-5 · also: proxy/sonnet');
-  assert.deepEqual(cells(sonnet), ['$2', '$10', '$0.1', '$2.5', 'built in']);
-  assert.ok(!act(sonnet, 'price-reset'), 'a built-in price has nothing to reset');
+  assert.equal(sonnet.querySelector('.rules-price-linename').textContent, 'Sonnet 5.5');
+  assert.deepEqual([sonnet.querySelector('.rules-price-linemore code').textContent, sonnet.querySelector('.rules-price-linemore .board-from').textContent], ['claude-sonnet-5-5', 'also: proxy/sonnet']);
+  assert.deepEqual([inOut(sonnet), fromOf(sonnet)], ['$2 / $10', 'Built-in']);
   // Opus 5.5 is priced from the pack: its fast mode, which the pack does not price, is twice that price (the engine's).
-  const opus = rowOf(w, 'claude-opus-5-5');
-  assert.deepEqual(cells(opus), ['$1', '$5', '$0.1', '$1.25', 'Saved, from the pack']);
-  assert.deepEqual(fastLine(opus), [':fast', '$2', '$10', '$0.2', '$2.5', 'twice your price']);
-  assert.ok(!rowOf(w, 'claude-opus-5-5:fast'), 'a fast mode is no row of its own');
-  assert.ok(act(opus, 'price-reset').textContent.startsWith('Reset to built-in ($4 / $20 / $0.2 / $5)'));
-  // Bug: no way to find a model in a long list. The search matches an ID, a name or an alias as it is typed, and opens
-  // a folded group with a match. It reads the same page as above, which nothing above changed, so it needs no page of its own.
-  assert.equal(older.open, false, 'the older Claude models start folded');
-  type(act(prices(w), 'price-search'), 'proxy/sonnet');
-  assert.deepEqual(shown(prices(w)), ['claude-sonnet-5-5']);
-  assert.ok(groupOf(w, 'openai').hidden, 'a group with no match hides');
-  type(act(prices(w), 'price-search'), 'opus 4.8');
-  assert.deepEqual(shown(prices(w)), ['claude-opus-4-8']);
-  assert.equal(groupOf(w, 'claude').querySelector('details').open, true);
+  const opus = tileOf(w, 'builder');
+  assert.deepEqual([inOut(opus), fromOf(opus)], ['$1 / $5', 'Set here']);
+  assert.equal(fastLine(opus), ':fast $2 in · $10 out · cache read $0.2 · cache write $2.5 · twice your price');
+  assert.ok(!rowOf(w, 'claude-opus-5-5:fast'), 'a fast mode is no tile or line of its own');
+  assert.ok(resetOf(w, 'claude-opus-5-5').textContent.startsWith('Reset to built-in ($4 / $20 / $0.2 / $5)'));
 });
 
 // Bug: Change filled a form at the bottom, far from the row, with no "$" or "/ M tokens" and nothing saying the price was saved.
-// Edit opens the row in place, with $ and "/ M tokens"; Save sends each change (a refusal says why and keeps what
-// was typed); the saved row then says it is from the pack, by its new name.
-test('Rules: a model row edits in place; Save sends its price, name and other IDs and the row says it is saved', async () => {
+// Change this price opens in the model's line, with $ and "per 1M"; Save sends each change (a refusal says why and
+// keeps what was typed); the saved line then says it is set here, by its new name.
+test('Rules: a model line edits in place; Save sends its price, name and other IDs and the line says it is set here', async () => {
   const w = open();
-  act(rowOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
+  act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
   const ed = rowOf(w, 'claude-sonnet-5-5');
-  assert.ok(ed.classList.contains('rules-price-editing'));
+  assert.ok(ed.querySelector('.rules-price-editform'));
   assert.deepEqual(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => act(ed, `price-${k}`).value), ['2', '10', '0.1', '']);
-  assert.match(act(ed, 'price-input').closest('label').textContent, /^Input\$\/ M tokens$/);
+  assert.match(act(ed, 'price-input').closest('label').textContent, /^Input\$per 1M$/);
   type(act(ed, 'price-input'), '-1');
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: prices set: the input price is dollars per million tokens, a number of 0 or more (such as 3 or 0.25), not "-1"; nothing changed') };
   act(ed, 'price-save').click();
@@ -106,19 +102,19 @@ test('Rules: a model row edits in place; Save sends its price, name and other ID
   await settle(); await settle(); await settle();
   assert.deepEqual(posted(w), [['set', 'claude-sonnet-5-5', '2.5', '10', '0.1'], ['name', 'claude-sonnet-5-5', 'Sonnet (proxy)'], ['alias', 'claude-sonnet-5-5', 'add', 'other/sonnet']]);
   const saved = rowOf(w, 'claude-sonnet-5-5');
-  assert.deepEqual([saved.querySelector('strong').textContent, saved.querySelector('.board-from').textContent, cells(saved)],
-    ['Sonnet (proxy)', 'claude-sonnet-5-5 · also: proxy/sonnet, other/sonnet', ['$2.5', '$10', '$0.1', '$3.125', 'Saved, from the pack']]);
-  assert.ok(act(saved, 'price-reset'), 'a saved row offers Reset to built-in');
+  assert.deepEqual([saved.querySelector('.rules-price-linename').textContent, saved.querySelector('.rules-price-linemore .board-from').textContent, inOut(saved), fromOf(saved)],
+    ['Sonnet (proxy)', 'also: proxy/sonnet, other/sonnet', '$2.5 / $10', 'Set here']);
+  assert.ok(resetOf(w, 'claude-sonnet-5-5'), 'a saved price offers Reset to built-in');
 });
 
 // Bug: a changed price could not be put back to the built-in one. Reset to built-in sends the clear, the row is built
 // in again at once, and its Undo puts the price back.
 test('Rules: Reset to built-in removes the override, and its Undo puts it back', async () => {
   const w = open();
-  act(rowOf(w, 'claude-opus-5-5'), 'price-reset').click();
+  resetOf(w, 'claude-opus-5-5').click();
   await settle();
   assert.deepEqual(posted(w), [['clear', 'claude-opus-5-5']]);
-  assert.deepEqual(cells(rowOf(w, 'claude-opus-5-5')), ['$4', '$20', '$0.2', '$5', 'built in']);
+  assert.deepEqual([inOut(rowOf(w, 'claude-opus-5-5')), fromOf(rowOf(w, 'claude-opus-5-5'))], ['$4 / $20', 'Built-in']);
   act(said(w), 'undo').click();
   await settle();
   assert.deepEqual(posted(w), [['set', 'claude-opus-5-5', '1', '5', '0.1']]);
@@ -132,13 +128,13 @@ test('Rules: a price saved stays through frames read before the save, and a fram
   const w = boot({ tab: 'rules' });
   deliver(w, frame(T0 - 20000));
   w.reply = { ok: true, status: 200, headers: { get: (k) => (k === 'X-Answered-At' ? String(T0 / 1000) : null) }, text: () => Promise.resolve('conveyor: prices: cleared') };
-  act(rowOf(w, 'claude-opus-5-5'), 'price-reset').click();
+  resetOf(w, 'claude-opus-5-5').click();
   await settle();
-  assert.equal(cells(rowOf(w, 'claude-opus-5-5'))[4], 'built in');
+  assert.equal(fromOf(rowOf(w, 'claude-opus-5-5')), 'Built-in');
   next(w, frame(T0 - 10000));
-  assert.equal(cells(rowOf(w, 'claude-opus-5-5'))[4], 'built in', 'a frame of the snapshot read before the save keeps the saved price');
+  assert.equal(fromOf(rowOf(w, 'claude-opus-5-5')), 'Built-in', 'a frame of the snapshot read before the save keeps the saved price');
   next(w, frame(T0 + 1000));
-  assert.deepEqual(cells(rowOf(w, 'claude-opus-5-5')).slice(0, 3), ['$1', '$5', '$0.1'], 'a snapshot read after the save shows what it holds');
+  assert.equal(inOut(rowOf(w, 'claude-opus-5-5')), '$1 / $5', 'a snapshot read after the save shows what it holds');
 });
 
 // Issue 1384 (R6): the saved price was kept in one slot, set only when its answer came while its project was on screen.
@@ -157,15 +153,15 @@ test('Rules: a price saved in one project, answered after another is picked, sho
   pickProject(w, 'sample');
   let answer;
   w.reply = new Promise((r) => { answer = r; });
-  act(rowOf(w, 'claude-opus-5-5'), 'price-reset').click();
+  resetOf(w, 'claude-opus-5-5').click();
   await settle();
   pickProject(w, 'widgetshop');
   answer({ ok: true, status: 200, headers: { get: (k) => (k === 'X-Answered-At' ? String(T0 / 1000) : null) }, text: () => Promise.resolve('conveyor: prices: cleared') });
   await settle(); await settle();
-  assert.equal(cells(rowOf(w, 'claude-opus-5-5'))[4], 'Saved, from the pack', 'widgetshop does not show sample\'s change');
+  assert.equal(fromOf(rowOf(w, 'claude-opus-5-5')), 'Set here', 'widgetshop does not show sample\'s change');
   next(w, frame(T0 - 10000));
   pickProject(w, 'sample');
-  assert.equal(cells(rowOf(w, 'claude-opus-5-5'))[4], 'built in', 'sample, from a snapshot read before the answer, shows the saved price');
+  assert.equal(fromOf(rowOf(w, 'claude-opus-5-5')), 'Built-in', 'sample, from a snapshot read before the answer, shows the saved price');
 });
 
 // Bug: a fast mode's price could not be changed or reset: Edit and Reset acted only on the model's own ID. Edit :fast
@@ -181,7 +177,7 @@ test('Rules: a fast mode price edits in its row and resets to built-in on its ow
   await settle();
   assert.deepEqual(posted(w), [['set', 'claude-opus-5-5:fast', '3', '10', '0.2']]);
   const r = rowOf(w, 'claude-opus-5-5');
-  assert.deepEqual(fastLine(r).slice(1, 2), ['$3']);
+  assert.match(fastLine(r), /^:fast \$3 in · \$10 out .* set here$/);
   // Bug: Reset :fast promised the built-in $8 input, but with Opus 5.5 at your $1 the cleared fast mode costs twice
   // that, $2: the button names the price clearing gives.
   assert.equal(act(r, 'price-fast-reset').textContent, 'Reset :fast to twice your price ($2 / $10 / $0.2 / $2.5)');
@@ -230,7 +226,7 @@ test('Rules: Edit :fast saved with nothing changed sends nothing', async () => {
 // answers every send.
 async function partialSave(input = '3') {
   const w = open({ overrides: { 'claude-sonnet-5-5': { input: 4, output: 10, cacheRead: 0.1 } } });
-  act(rowOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
+  act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
   const ed = rowOf(w, 'claude-sonnet-5-5');
   type(act(ed, 'price-input'), input);
   type(act(ed, 'price-name'), 'S'.repeat(61));
@@ -311,7 +307,7 @@ test('Rules: Edit retried after a refused name and a price changed elsewhere sen
 // the saved price, and a retry with the alias taken out sent 3 back over 5.
 test('Rules: Edit retried after a snapshot came between its saved price and a refused alias does not send the price again', async () => {
   const w = open({ overrides: { 'claude-sonnet-5-5': { input: 4, output: 10, cacheRead: 0.1 } } });
-  act(rowOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
+  act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
   const ed = rowOf(w, 'claude-sonnet-5-5');
   type(act(ed, 'price-input'), '3');
   type(act(ed, 'price-name'), 'Sonnet (proxy)');
@@ -347,7 +343,7 @@ test('Rules: Edit retried after another project was picked while it saved sends 
   const w = boot({ tab: 'rules' });
   deliver(w, frame(4));
   pickProject(w, 'sample');
-  act(rowOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
+  act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
   type(act(rowOf(w, 'claude-sonnet-5-5'), 'price-input'), '3');
   type(act(rowOf(w, 'claude-sonnet-5-5'), 'price-name'), 'S'.repeat(61));
   let answer;
@@ -388,7 +384,7 @@ test('Rules: Edit saved with the price left as opened does not overwrite a price
   const at = (input) => { const d = full(); d.panels.rules.data.prices = Object.assign(clone(PRICES), { overrides: { 'claude-sonnet-5-5': { input, output: 10, cacheRead: 0.1 } } }); return d; };
   const w = boot({ tab: 'rules' });
   deliver(w, at(3));
-  act(rowOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
+  act(openOf(w, 'claude-sonnet-5-5'), 'price-edit').click();
   next(w, at(4));
   const ed = rowOf(w, 'claude-sonnet-5-5');
   assert.equal(act(ed, 'price-input').value, '3', 'the field keeps the price the Edit opened at');
@@ -399,7 +395,7 @@ test('Rules: Edit saved with the price left as opened does not overwrite a price
 });
 
 // Bug: no way to price a model the table does not know. Add model takes its ID, name, provider and prices ("Same price
-// as" copies a known model's), refuses an ID that is priced already, and the model shows in its group, marked added.
+// as" copies a known model's), refuses an ID that is priced already, and the model shows in the fold, marked added.
 test('Rules: Add model sends the ID, name, provider and prices, and the model shows as added', async () => {
   const w = open();
   act(prices(w), 'price-add').click();
@@ -419,36 +415,36 @@ test('Rules: Add model sends the ID, name, provider and prices, and the model sh
   await settle();
   assert.deepEqual(posted(w), [['add', 'my-model', 'other', 'Mine', '2', '10', '0.1', '3']]);
   assert.ok(!f(), 'saved: the form closes');
-  const added = rowOf(w, 'my-model');
-  assert.ok(groupOf(w, 'other').contains(added));
-  assert.deepEqual([chips(added), cells(added)], [['added'], ['$2', '$10', '$0.1', '$3', 'Saved, from the pack']]);
+  const added = openOf(w, 'my-model');
+  assert.ok(fold(w).contains(added));
+  assert.deepEqual([marksOf(added), inOut(added), fromOf(added)], [['added'], '$2 / $10', 'Set here']);
   act(added, 'price-remove').click();
   await settle();
   assert.deepEqual(posted(w), [['remove', 'my-model']]);
 });
 
 // Bug: a session through a proxy whose model ID differs is priced at nothing, with no way to say which model it is.
-// Each such ID is listed with its count and route; This is… (the likely model picked first) adds it as an alias, and
-// Add as new model opens Add model with its ID.
+// Each such ID is a line under Also ran with No price, its count and route; This is… (the likely model picked first)
+// adds it as an alias, and Add as new model opens Add model with its ID.
 test('Rules: an ID seen but not priced is listed, and This is… adds it as an alias of the likely model', async () => {
   const w = open();
-  const box = prices(w).querySelector('.rules-prices-unpriced');
-  const line = box.querySelector('.rules-unpriced');
-  assert.equal(line.firstChild.textContent, 'claude-sonnet-4.6 (3 sessions, through the API proxy)');
-  assert.equal(box.querySelectorAll('.rules-unpriced').length, 1, 'an ID an alias prices, or OpenCode reports, is not listed');
+  const line = openOf(w, 'claude-sonnet-4.6');
+  assert.ok(alsoRan(w).contains(line) && line.classList.contains('rules-unpriced'));
+  assert.deepEqual([fromOf(line), marksOf(line), line.querySelector('.rules-price-linemore .board-from').textContent], ['No price', ['3 sessions in 30 days'], 'through the API proxy']);
+  assert.equal(prices(w).querySelectorAll('.rules-unpriced').length, 1, 'an ID an alias prices, or OpenCode reports, is not listed');
   assert.equal(act(line, 'price-this-model').value, 'claude-sonnet-4-6');
   act(line, 'price-new').click();
   assert.equal(act(prices(w).querySelector('.rules-price-addform'), 'price-add-model').value, 'claude-sonnet-4.6');
-  act(prices(w).querySelector('.rules-unpriced'), 'price-this').click();
+  act(rowOf(w, 'claude-sonnet-4.6'), 'price-this').click();
   await settle();
   assert.deepEqual(posted(w), [['alias', 'claude-sonnet-4-6', 'add', 'claude-sonnet-4.6']]);
-  assert.ok(!prices(w).querySelector('.rules-prices-unpriced'), 'priced now: the ID is no longer listed');
-  assert.match(rowOf(w, 'claude-sonnet-4-6').querySelector('.board-from').textContent, /also: claude-sonnet-4\.6$/);
+  assert.ok(!prices(w).querySelector('.rules-unpriced'), 'priced now: the ID is no longer listed');
+  assert.match(openOf(w, 'claude-sonnet-4-6').querySelector('.rules-price-linemore .board-from').textContent, /also: claude-sonnet-4\.6$/);
 });
 
 // Bug (#1074): a model only the research lane's sessions ran (lane: an embedding model, an older chat model) was
-// listed as seen but not priced, though the belt never runs it. It is not listed; one the belt offers too stays under
-// Offered with no price, as no card ran it.
+// listed as seen but not priced, though the belt never runs it. It is not listed; one the belt offers too stays a No
+// price line of the fold, as no card ran it.
 test('Rules: a model only the research lane ran is not listed as having no price', () => {
   const w = boot({ tab: 'rules' });
   const d = full();
@@ -463,8 +459,8 @@ test('Rules: a model only the research lane ran is not listed as having no price
 });
 
 // Bug: a model the Board offers a role (the models.allowed in force), or one a role runs, with no price row showed
-// nowhere: its cost was missing with nothing to say so. Each is named as having no price, with the roles it is in use
-// by; a priced one, an alias of one, an OpenCode one and one already seen in steps are not.
+// nowhere: its cost was missing with nothing to say so. Each is named as having no price: a seat's in its tile, one
+// offered in the fold; a priced one, an alias of one, an OpenCode one and one already seen in steps are not.
 // Nor is a Codex family name (sol): it is no model ID, and Codex runs a priced model for it.
 // Bug: a model only the host's Codex cache lists (gpt-6.1-terra here) was named too, though the pack sets its own
 // list, so the loop, which files an issue for each named model, filed one for models the project never used.
@@ -476,18 +472,16 @@ test('Rules: a model offered or in force with no price is named as having no pri
   d.panels.rules.data.modelSettings.reviewer.allowed.codex.push('sol', 'proxy/sonnet', 'claude-sonnet-4.6');
   d.panels.rules.data.modelSettings.reviewer.clis.codex.models.push('gpt-6.3-sol');
   deliver(w, d);
-  const box = prices(w).querySelector('.rules-prices-noprice');
-  assert.equal(box.querySelector('.rules-price-title').textContent, 'Offered with no price');
-  assert.deepEqual(Array.from(box.querySelectorAll('.rules-noprice'), (x) => x.firstChild.textContent),
-    ['claude-fable-5-2 (no price)', 'gpt-6.3-sol (no price; in use by reviewer)']);
-  act(box.querySelector('[data-model="gpt-6.3-sol"]'), 'price-new').click();
+  assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-noprice'), (x) => [x.dataset.model, fromOf(x), fold(w).contains(x)]), [['claude-fable-5-2', 'No price', true]]);
+  assert.deepEqual([tileOf(w, 'reviewer').dataset.model, fromOf(tileOf(w, 'reviewer'))], ['gpt-6.3-sol', 'No price']);
+  act(tileOf(w, 'reviewer'), 'price-new').click();
   assert.equal(act(prices(w).querySelector('.rules-price-addform'), 'price-add-model').value, 'gpt-6.3-sol');
 });
 
 // Bug (#1461 A-R5): with the reviewer on the Codex family name sol, the engine resolves it to a model with no price
-// (gpt-6.10-sol, noprice()), and Needs you counts it and links here, but Offered with no price dropped sol as a
+// (gpt-6.10-sol, noprice()), and Needs you counts it and links here, but the no-price list dropped sol as a
 // one-word name and listed nothing else, as no models.allowed list names gpt-6.10-sol and no step ran it yet.
-test('Rules: a model Needs you counts as having no price, which no list offers, is listed under Offered with no price', () => {
+test('Rules: a model Needs you counts as having no price, which no list offers, is listed as a No price line', () => {
   const w = boot({ tab: 'rules' });
   const d = full();
   d.panels.rules.data.prices = { ...JSON.parse(JSON.stringify(PRICES)), seen: [], missing: ['gpt-6.10-sol'] };
@@ -515,7 +509,7 @@ print(json.dumps(d.card_costs({"cards": []})))`], { encoding: 'utf8' }));
   rv.clis = { ...rv.clis, codex: { ...rv.clis.codex, models: codex.slice() } };
   rv.allowed.codex = codex.slice();
   deliver(w, d);
-  assert.equal(prices(w).querySelector('.rules-prices-noprice'), null,
+  assert.equal(prices(w).querySelector('.rules-noprice'), null,
     Array.from(prices(w).querySelectorAll('.rules-noprice'), (x) => x.dataset.model).join(', '));
 });
 
@@ -549,9 +543,9 @@ test('Board: the cost by model shows the display name of a model the pack gives 
 // price sends a price of its own; one not in use and not priced is folded.
 test('Rules: an OpenCode model keeps OpenCode\'s cost until Set my price sends one', async () => {
   const w = open();
-  const g = groupOf(w, 'opencode'), m2 = rowOf(w, 'opencode:prov/m-2');
-  assert.deepEqual([g.querySelector('summary').textContent, modelsIn(g.querySelector('details'))], ['All OpenCode models (1)', ['opencode:openrouter/vendor/m-1']]);
-  assert.equal(m2.children[5].textContent, 'as OpenCode reports');
+  const m2 = openOf(w, 'opencode:prov/m-2');
+  assert.deepEqual([alsoRan(w).contains(m2), fold(w).contains(rowOf(w, 'opencode:openrouter/vendor/m-1'))], [true, true]);
+  assert.equal(fromOf(m2), 'As OpenCode reports');
   act(m2, 'price-oc-set').click();
   const ed = rowOf(w, 'opencode:prov/m-2');
   assert.ok(!act(ed, 'price-name'), 'its own price only: no name or other IDs');
@@ -559,17 +553,17 @@ test('Rules: an OpenCode model keeps OpenCode\'s cost until Set my price sends o
   act(ed, 'price-save').click();
   await settle();
   assert.deepEqual(posted(w), [['set', 'opencode:prov/m-2', '0', '0', '0']]);
-  assert.equal(rowOf(w, 'opencode:prov/m-2').children[5].textContent, 'your price');
+  assert.equal(fromOf(rowOf(w, 'opencode:prov/m-2')), 'Set here');
   assert.ok(act(rowOf(w, 'opencode:prov/m-2'), 'price-oc-back'));
 });
 
 // Bug: a model added with provider OpenCode was drawn as a bare OpenCode ID, its display name lost and no Edit or
-// Remove. It is a model's row: its name, the added mark, Edit and Remove.
+// Remove. It is a model's line: its name, the added mark, Change this price and Remove.
 test('Rules: an added OpenCode model shows its name, and has Edit and Remove', async () => {
   const w = open({ overrides: { 'opencode:p/m': { provider: 'opencode', name: 'My model', input: 1, output: 2, cacheRead: 0.1 } } });
-  const r = rowOf(w, 'opencode:p/m');
-  assert.ok(groupOf(w, 'opencode').contains(r));
-  assert.deepEqual([r.querySelector('strong').textContent, chips(r)], ['My model', ['added']]);
+  const r = openOf(w, 'opencode:p/m');
+  assert.ok(fold(w).contains(r));
+  assert.deepEqual([r.querySelector('.rules-price-linename').textContent, marksOf(r)], ['My model', ['added']]);
   assert.ok(act(r, 'price-edit'));
   act(r, 'price-remove').click();
   await settle();
@@ -577,15 +571,17 @@ test('Rules: an added OpenCode model shows its name, and has Edit and Remove', a
 });
 
 // Bug: the research lane's model had no in-use mark: only the builder, reviewer, judge and Tests were read.
-test('Rules: the research lane model is in use, with its mark', () => {
+// Bug: it was listed under Also ran in the last 30 days before any step ran it: it is in the fold, with its mark.
+test('Rules: the research lane model has its mark, in the fold while no card\'s step ran it', () => {
   const w = open({ research: 'claude-sonnet-4-6' });
-  const r = rowOf(w, 'claude-sonnet-4-6');
-  assert.ok(groupOf(w, 'use').contains(r));
-  assert.deepEqual(chips(r), ['research lane']);
+  const r = openOf(w, 'claude-sonnet-4-6');
+  assert.ok(fold(w).contains(r) && !alsoRan(w).contains(r), 'in the fold, not under Also ran');
+  assert.deepEqual(marksOf(r), ['research lane']);
 });
 
 // Bug (R112): the pack's alias gpt-daybreak-blue-latest for gpt-6.1-sol, which dashboard_limit.py use_prices prices
-// as gpt-6.1-sol, still read as the built-in alias's gpt-5.6-sol here, so the reviewer's mark went on that row.
+// as gpt-6.1-sol, still read as the built-in alias's gpt-5.6-sol here, so the reviewer's mark went on that row. The
+// reviewer's tile shows gpt-6.1-sol; gpt-5.6-sol is not in use, in the fold.
 test('Rules: a pack alias with the ID of a built-in alias marks the pack\'s model in use', () => {
   const w = boot({ tab: 'rules' });
   const d = full();
@@ -594,26 +590,36 @@ test('Rules: a pack alias with the ID of a built-in alias marks the pack\'s mode
   d.panels.rules.data.prices.overrides['gpt-6.1-sol'] = { aliases: ['gpt-daybreak-blue-latest'] };
   d.panels.rules.data.modelSettings.reviewer.model = 'gpt-daybreak-blue-latest';
   deliver(w, d);
-  assert.deepEqual([chips(rowOf(w, 'gpt-6.1-sol')), chips(rowOf(w, 'gpt-5.6-sol'))], [['reviewer'], []]);
+  assert.deepEqual([tileOf(w, 'reviewer').dataset.model, fold(w).contains(rowOf(w, 'gpt-5.6-sol'))], ['gpt-6.1-sol', true]);
 });
 
 // Bug: a pack alias to a fast mode (gpt-daybreak-blue-latest to gpt-6.1-sol:fast, which prices.sh accepts) put the
 // reviewer's mark on gpt-6.1-sol:fast, which has no row of its own (the fast mode is its model's second line), so no
-// row showed the mark.
-test('Rules: a role on an alias to a fast mode is marked on the model\'s row', () => {
+// row showed the mark. The mark is on the model's row.
+// Bug: the reviewer's tile then showed gpt-6.1-sol at its standard price ($2 in, $10 out) and Change this price
+// opened that price, though the seat runs the fast mode: the tile is the fast mode's, at its price (the built-in
+// fast line when there is one, else twice the model's), and Change this price opens and saves that price.
+test('Rules: a seat on an alias to a fast mode shows the fast mode\'s price in its tile, and its mark on the model\'s row', async () => {
   const w = boot({ tab: 'rules' });
   const d = full();
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.prices.overrides['gpt-6.1-sol:fast'] = { aliases: ['gpt-daybreak-blue-latest'] };
   d.panels.rules.data.modelSettings.reviewer.model = 'gpt-daybreak-blue-latest';
   deliver(w, d);
-  const r = rowOf(w, 'gpt-6.1-sol');
-  assert.ok(groupOf(w, 'use').contains(r), 'the model of the fast mode is in use');
-  assert.deepEqual(chips(r), ['reviewer']);
+  const t = tileOf(w, 'reviewer');
+  assert.deepEqual([t.dataset.model, inOut(t), fromOf(t), t.querySelector('.rules-price-seatname').textContent], ['gpt-6.1-sol:fast', '$4 / $20', 'Built-in', 'GPT-6.1 Sol (fast mode)']);
+  assert.deepEqual(marksOf(openOf(w, 'gpt-6.1-sol')), ['reviewer'], 'the model of the fast mode has the mark');
+  assert.equal(act(t, 'price-remove'), null, 'a fast mode with no price of its own has nothing to remove');
+  act(t, 'price-edit').click();
+  assert.deepEqual(['input', 'output', 'cacheRead'].map((k) => act(tileOf(w, 'reviewer'), `price-${k}`).value), ['4', '20', '0.2']);
+  type(act(tileOf(w, 'reviewer'), 'price-input'), '5');
+  act(tileOf(w, 'reviewer'), 'price-save').click();
+  await settle(); await settle();
+  assert.deepEqual(posted(w), [['set', 'gpt-6.1-sol:fast', '5', '20', '0.2']]);
 });
 
 // Bug: a fast mode the pack prices for a model with no price of its own (gpt-daybreak-blue-latest:fast) had no row, as
-// only a model's row shows its fast mode, so the reviewer on its alias was marked on no row.
+// only a model's row shows its fast mode, so the Tests step on its alias was marked on no row.
 // Bug: the sessions the steps ran on that alias (priced as gpt-daybreak-blue-latest:fast) lost the :fast and were
 // counted on gpt-daybreak-blue-latest, which has no row, so the fast mode's row showed no session count.
 test('Rules: a fast mode whose model has no price is a row of its own, with its role\'s mark and sessions', () => {
@@ -622,11 +628,11 @@ test('Rules: a fast mode whose model has no price is a row of its own, with its 
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.prices.overrides['gpt-daybreak-blue-latest:fast'] = { input: 4, output: 20, cacheRead: 0.2, aliases: ['gpt-daybreak-blue-latest'] };
   d.panels.rules.data.prices.seen.push({ model: 'gpt-daybreak-blue-latest', sessions: 2, routes: [], as: 'gpt-daybreak-blue-latest:fast' });
-  d.panels.rules.data.modelSettings.reviewer.model = 'gpt-daybreak-blue-latest';
+  d.panels.rules.data.control.tests = { cli: 'codex', model: 'gpt-daybreak-blue-latest', effort: 'low' };
   deliver(w, d);
-  const r = rowOf(w, 'gpt-daybreak-blue-latest:fast');
-  assert.ok(r && groupOf(w, 'use').contains(r), 'the fast mode has a row, in use');
-  assert.deepEqual(chips(r).filter((x) => x !== 'added'), ['reviewer', '2 sessions in 30 days']);
+  const r = openOf(w, 'gpt-daybreak-blue-latest:fast');
+  assert.ok(alsoRan(w).contains(r), 'the fast mode has a line, in use');
+  assert.deepEqual(marksOf(r).filter((x) => x !== 'added'), ['Tests', '2 sessions in 30 days']);
 });
 
 // A fast mode's own rate, as `prices set` and `prices alias` made it: no provider and no display name. Removed from
@@ -634,7 +640,7 @@ test('Rules: a fast mode whose model has no price is a row of its own, with its 
 const FAST = 'gpt-daybreak-blue-latest:fast';
 async function removedFast() {
   const w = open({ overrides: { ...PRICES.overrides, [FAST]: { input: 4, output: 20, cacheRead: 0.2, aliases: ['gpt-daybreak-blue-latest'] } } });
-  act(rowOf(w, FAST), 'price-remove').click();
+  act(openOf(w, FAST), 'price-remove').click();
   await settle();
   assert.deepEqual(posted(w), [['remove', FAST]]);
   return w;

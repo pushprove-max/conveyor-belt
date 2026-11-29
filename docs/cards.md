@@ -42,8 +42,10 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   shows the card as "Release fix".
 - **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
-  `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". Conveyor closes the umbrella when each
-  part card has landed or is already done on main. A part inherits the yes that the owner gave to the umbrella for a
+  `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". At the next turn after each part card
+  is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
+  does its work), or when you shut it with `conveyor.sh shut <card id> --done`. A part that you shut and that did not
+  land keeps the umbrella open. A part inherits the yes that the owner gave to the umbrella for a
   visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
   past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge
   answers keep, the part stays whole. In On, when the judge splits it, its slices are part cards too, each
@@ -55,6 +57,15 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   without landing". Retry on it retries the shut part, and the blocked part then waits for that part again.
   `conveyor.sh retry <card id>` of the shut part does the same. When the shut part lands by hand (`land-branch`,
   below), the blocked part goes on at the next turn. Shut stops the blocked part. The umbrella stays held.
+  A part that was shut while it waited to be picked again is off the queue. `conveyor.sh retry <card id> --fresh` of
+  it puts it back from the split, with its title, its Done-when items and its `Depends on:` lines, and its next card
+  builds from nothing. The parts that depend on it wait for it again. When a card of that part landed already, the
+  retry refuses and names that card.
+  `conveyor.sh retry <umbrella>` gives back each part of the umbrella that did not land: a blocked part, a part that
+  you shut, and a part that is gone from the queue, each with its own card ID. A part that landed or ended
+  `ALREADY-DONE` stays as it is. Each part starts from its kept work. With `--fresh`, it builds from nothing, or
+  from its branch's tip when you landed it by hand. When those parts land, Conveyor closes the umbrella at the next
+  turn.
   A part counts as landed only while main has its commit. To land a part by hand, put its
   change on a branch named as the part's card id and run `conveyor.sh land-branch <card id>` ([Commands](commands.md)).
   That card lands as the part, and its review holds it to the part's Done-when items.
@@ -95,8 +106,9 @@ Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the
 GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
 line releases the issue only when one of these two accounts added it. A line that another person added does not
 release the issue, also when the owner saves the text later. If another person edits the text after the line is
-added, the issue is held again until one of these two accounts edits the text. If the edit history is not complete, for example when
-someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
+added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
+release it again, one of these two accounts adds a new `Benefit approved:` line. The old line can stay. If the edit history is not
+complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
 condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
 not affect security.` or `This change is unrelated to security.`, does not count either. A word that denies something
 else in the sentence does not cancel the risk: `The old write order can cause data loss without a crash.` names a
@@ -293,7 +305,8 @@ When the gate passed and the card is then fitted onto a newer main, the gate doe
 of these are true:
 
 - The card's change is the same change that passed.
-- Main changed none of the card's files.
+- Main changed none of the card's files that a lint command's `files` match. Main can change a card's file that no
+  lint command reads, such as a page under `docs/` when no command lints `*.md` files.
 - Main changed no trigger of a lint command.
 - Main changed no file that a lint command reads for all changes.
 - Main did not change the pack's `lint` field.
@@ -591,7 +604,8 @@ whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
   instead, unless it names one of the pack's `pipelineFiles` and the card is below the follow-up depth cap (Declined
-  findings and follow-ups, below). At the cap, each finding goes to the self-heals list.
+  findings and follow-ups, below). At the cap, each finding goes to the self-heals list. Such a finding keeps the
+  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, except on a line that the card changed (below). No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
@@ -642,7 +656,8 @@ list as something to do.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
-none: no test can fail on main for them. Only a batch card that holds only `cleanup` entries has a `Cleanup:` line,
+none: no test can fail on main for them. A batch card that holds a `self-heals` or `harm` entry has the bug label.
+Only a batch card that holds only `cleanup` entries has a `Cleanup:` line,
 so its review reports a change to what the code does.
 
 The docs list is fixed in the same way, one docs sweep card for each area, so that the docs match what users see. An
@@ -729,7 +744,8 @@ A follow-up holds 8 findings at most. When there are more, the next 8 go in the 
 review. The body has a `## Findings` section with one block for each finding, `### F1`, `### F2` and so on. Each
 block has the lines `Finding:`, `Where:` and `Kind:`, and a `Why:` line when the judge found the finding outside the
 card's change. The `Follow-up depth:` line comes once, after the section. A follow-up with one finding has that
-finding as its title. A follow-up with more is titled "Review follow-ups of #<parent>: <N> findings". It gets the
+finding as its title. The Board shows such a title as the finding's level (P0 to P3) as a chip, its sentence, and its
+file and line as code ([The Board](board.md#needs-you)). A follow-up with more is titled "Review follow-ups of #<parent>: <N> findings". It gets the
 level label of its highest finding, and the area label of the parent, or else the area of the file that its first
 finding names. When the card does not land, each of its follow-ups is withdrawn once, and each of their findings goes
 in the brief of the next card of the parent.
@@ -763,7 +779,9 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 
 A card's tests run before it lands. When some cases fail, they run once more before any fix session. A card whose
 re-run passes goes on with no fix, and the Board shows its Test step as "passed on re-run" (`conveyor/README.md`, The
-test step).
+test step). A case that failed and then passed on the re-run goes on the flaky-test record. A file that was still
+running when the Test step's time limit stopped it is not flaky: it runs once more, and a pass then adds no flaky
+entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
 A card's changed tests also run one time before its first review, when the pack has a `test.fileCommand`, main is
 not red and the project's checks (`test.checkCommand`) pass. A failure there goes the same way as a failure in the Test step. When each failed case also fails on main,

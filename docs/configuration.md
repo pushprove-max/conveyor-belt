@@ -63,6 +63,11 @@ Some pack settings that this site names:
   `test.firstSurvey`: the answer to setup's survey question.
 - `coverageMap`: the coverage map that each release makes again and commits, when its suite passed. `command` writes the map, and `file` is
   the path of the map from the top of your checkout ([Releases](releases.md), step 4). Unset, no release makes a map.
+  The release tells the command the commit of the last release's map, so that the command can keep the rows of that
+  map that no change can affect. A command that does not use it makes the whole map each time.
+- `release.after`: a command that `conveyor.sh release` runs once, after it pushes `main` and the tag of a release
+  whose suite passed ([Releases](releases.md), step 6). Use it to record the released commit, for example for your
+  deploy. Unset, nothing runs after a release.
 - `test.control`: test files, as paths from the top of your checkout, that tell a broken machine from a broken main.
   When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside
   them. When no test passed before with main's content, as with a test command that records no passes, all of
@@ -96,7 +101,9 @@ Some pack settings that this site names:
     `cacheWrite`, a 5-minute cache write costs 1.25 times `input`. An OpenCode model
     (`opencode:<provider>/<model>`) with prices uses them, not the cost that OpenCode reports.
   - `name`: the display name on the Board. The ID does not change.
-  - `provider`: `claude`, `openai`, `opencode` or `other`, the group of an added model on the Board.
+  - `provider`: `claude`, `openai`, `opencode`, `antigravity` or `other`, where an added model is listed in Model prices
+    on the Board. A model with prices here shows "Set here" on the Board, and has Reset to built-in when it has a
+    built-in price.
   - `aliases`: other model IDs for the same model, for example a proxy's ID. A session with one of these IDs is priced
     as this model and shows its display name.
 
@@ -314,7 +321,7 @@ The rule **Skip the Test step** is off in a new project. When it is on, a card's
 the card's tests before its first review is part of the Test step: it does not run, and the card has no test line
 before that review. After the review, and after each fix round, the card goes on to land with no test run. The check
 of a bug card does not run its tests on main's code. The card's test line has the result `skipped`, and its reason is
-`the rule Skip the Test step is on: no test ran`. The Board shows the Test step as skipped. The lint check, the
+`the rule Skip the Test step is on: no test ran`. The Board leaves the Test step out of the card's track. The lint check, the
 product checks, the project's checks, the reviews, the landing and the push run as usual. The run before a push and a
 release's suite do not change. The rule leaves the test runs of the build and fix sessions as they are: a session
 runs the tests of its change while it works, unless the rule **Only the Test step runs tests** is on. Two checks
@@ -483,6 +490,14 @@ spent $12 of $10`. A step that runs is never ended, so a card can pass a limit b
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
 not known and the limits are not checked: the session starts, and the log of the loop says so.
 
+To let one issue go on without a change to the limits of the other cards, run `conveyor.sh retry <issue> --usd
+<dollars>`. The value is a whole number of dollars from 1 to 100000. For that issue, it replaces both `cardusd` and
+`issueusd`: each card of the issue, and all of its cards together, can spend up to it. The other issues keep the
+project limits. The raise stays until you give the issue a new value with `--usd`. `retry` refuses a value at or below
+what the cards of the issue spent, says that amount, and does not give the card back. It also refuses when that amount
+is not known. At the raised limit, the reason says so, for example `stopped at the dollar limit of issue #12 (raised
+for this issue): its cards spent $31 of $30`.
+
 ## Split large issues
 
 The rule **Split large issues** on the Rules tab sets what Conveyor does with a large issue before it builds it. It
@@ -541,12 +556,13 @@ A card can stop while it files the slices of a split. Then the next card of the 
 missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also
 gets `Depends on:` the new slice. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
-issue in these conditions: it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
+issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
 already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
 confirm that it closed the slices filed before it.
 
 The Health panel shows the cards that Conveyor checked while the rule was Shadow or On: how many it kept and how many
-would split, and the first-review GO rate and the fix rounds of each group.
+would split, and the first-review GO rate and the fix rounds of each group. A first review whose findings the judge
+all declined or found outside the card's change counts as a GO.
 
 ### A change that grows while it is built
 
@@ -1289,7 +1305,7 @@ A Rules preset is a named set of rule values. You apply it to a project in one s
 back. A preset holds only the rules that it sets. A rule that is not in the preset stays as the project has it.
 
 One list of presets serves every project on the machine. The built-in presets come with Conveyor, and a release
-updates them. You cannot edit a built-in preset: Duplicate makes your copy. Your presets are in `presets.json` in the
+updates them. You cannot edit a built-in preset: **Duplicate to edit** makes your copy. Your presets are in `presets.json` in the
 folder of the host file (`$XDG_CONFIG_HOME/conveyor/`, else `$HOME/.config/conveyor/`). When that file is missing or
 cannot be read, the list has the built-in presets only, with a line that says so. A rule in the file that this version
 of Conveyor does not know is listed as skipped.
@@ -1315,11 +1331,11 @@ is ready", and a project that changed a rule since shows how many. Put back sets
 version that was applied. A new version changes a project only when you apply it. After a delete, no new preset gets
 the id of the deleted one.
 
-On the Board, the preset bar on the Rules tab shows the preset in force. The Presets panel lists every preset, and the
-Preview panel shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
-preset editor saves your presets, and its **Copy the file** button copies the preset's file as it is now. Presets on
-this machine shows each project's preset. The same commands work in a
-shell:
+On the Board, the **Presets** panel is the first panel of the Rules tab ([Rules presets](board.md#rules-presets)). Its
+line **Preset in use** shows the preset in force. Its list shows every preset and the projects that use it. The preset
+that you pick shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
+preset editor saves your presets, and its **Copy the file** button copies the preset's file as it is now. The same
+commands work in a shell:
 
 - `conveyor.sh preset list`, `preset show <id>` and `preset diff <id>`,
 - `conveyor.sh preset apply <id> [--version <n>] [--skip <rule>]...` and `preset undo [--at <time>]`: with
@@ -1487,9 +1503,10 @@ A model that a seat runs, or that the project's model list has, can have no pric
 `models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex
 reports in place of the built-in Codex ones, and with no Codex models when Codex is not installed. When Codex is
 installed but gives no list, the built-in Codex ones stay. The Rules tab shows such a
-model under Model prices, in "Offered with no price". A model that the card sessions of the last 30 days used, and that no price prices, shows in
-"Seen but not priced". A model that only the research lane's sessions used is not in these lists, because the belt
-does not run it. While the loop runs, Needs you shows one line that counts these models, with a link to Model prices.
+model under Model prices with the chip "No price": a seat's model in its seat's tile, another in the fold of the
+models not in use. A model that the card sessions of the last 30 days used, and that no price prices, shows under
+"Also ran in the last 30 days" with "No price". A model that only the research lane's sessions used is not listed,
+because the belt does not run it. While the loop runs, Needs you shows one line that counts these models, with a link to Model prices.
 Add the price on the Rules tab (Model prices), or with `conveyor.sh prices add`. At its next check, the loop takes the
 model off the count. Conveyor does not file an issue in your repository for a missing price. When the belt runs a Claude or Codex
 model that has no built-in price, Conveyor also adds one note for it to the Plugin problems pane on the Overview tab. From

@@ -23,6 +23,7 @@
 # the self-heals list when it lands, with FUCAP as the reason (capheals(); issue 1670); when they cannot be written there the
 # card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
 # files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes on the list with FUCAP. One not written there lands nothing.
+# Each finding parked by FUCAP or FULOW is written with effect harm: it is a finding no judge sorted as a list kind.
 # A finding that names one of the pack's pipelineFiles (how the engine builds, reviews, fixes, tests, lands or
 # pushes), or a file under one (onpipeline()), is filed held: the control record holds its issue, as `control hold` does, before the card lands,
 # so it is never built until the owner releases it. Its body holds one more line, "Cost to every card:", which reads
@@ -191,11 +192,11 @@ harmonly() { # <worktree>
 # line, else its VERDICT line, as afterreview() quotes one), cut at 200 characters.
 nofiling() { local w; w=$(grep -m1 '^UNPROVEN:' "$1" || grep -m1 '^VERDICT:' "$1"); echo "the last review said NO-GO and named no finding to file${w:+: ${w:0:200}}"; }
 # The findings on stdin, one a line, of a card at the follow-up depth cap: each on the self-heals list (healsadd()) with FUCAP as its
-# reason, under the first area label of <issue json>. Issue 1670: they went to the declined list, where nothing builds them.
+# reason and effect harm, under the first area label of <issue json>. Issue 1670: they went to the declined list, where nothing builds them.
 capheals() { # <card> <issue number> <issue json>
   local f a; a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
-    [ -z "$f" ] || healsadd "$1" "$2" "$a" "$FUCAP" "$f" review >/dev/null \
+    [ -z "$f" ] || healsadd "$1" "$2" "$a" "$FUCAP" "$f" review harm >/dev/null \
       || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS" >&2; return 1; }
   done
 }
@@ -336,7 +337,7 @@ followups() { # <card> <issue json> <review file>
   [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
   for f in "${found[@]}"; do
     mark=$(grep -oE '\[P[0-3]\]' <<<"$f" | head -n 1 | tr -d '[]P'); cost=$(onpipeline "$f" <<<"$pipe") || { unfile "$n" "$3" "${nums[@]}"; echo "cannot tell whether a finding names a pipeline file, so nothing landed (finding: ${f:0:200})"; return 1; }
-    lw=''; [ "$depth" -lt "$MAX_DEPTH" ] || lw=$FUCAP; [ -n "$lw" ] || [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # at the cap (an unread depth counts as it) each finding goes on the self-heals list (FUCAP), as capheals() puts it; below it, at depth 1 or more, a P2 or P3 (FULOW), unless it names a pipeline file: a self-heals batch card is never held, so that one is filed held (below)
+    lw=''; [ "$depth" -lt "$MAX_DEPTH" ] || lw=$FUCAP; [ -n "$lw" ] || [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # at the cap (an unread depth counts as it) each finding goes on the self-heals list (FUCAP), as capheals() puts it; below it, at depth 1 or more, a P2 or P3 (FULOW), unless it names a pipeline file: a self-heals batch card is never held, so that one is filed held (below)
     # The finding's level, P0 to P3 (P1 when it names none), is the pack's priority at that place, or its last one.
     # A P3 finding in a pack of fewer than four priorities gets none of them: the engine reads an issue with none as P3
     # (LEVEL), and the pack's last one would file it at a higher level. Bug: P3 follow-ups were filed as P2.
@@ -425,13 +426,14 @@ GUARDLESS=' (it names no check found at a file:line of the code that stops the o
 # an entry no batch card holds yet takes its kind and reason (a later ruling, as cleanup then already guarded, stands),
 # and one a batch card holds stays as it is. On the self-heals list the same finding of a later card is that entry too,
 # and one found again after it expired takes its line back from HEALSDROPPED; either way the entry is seen now, and
-# the id printed is the entry's own. The finding and the reason are each one line; effect is its kind (self-heals when not given). Prints the
+# the id printed is the entry's own. The finding and the reason are each one line; effect is its kind (self-heals when not given), or harm
+# for a finding parked on the self-heals list by FUCAP or FULOW (capheals(), followups()). Prints the
 # entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). Callers: judged() (lib/review.sh, from: review), followups() (a finding left at a first card's last
 # review) and healssort() (lib/heals.sh, from: sort).
 healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind>]
   local l id e=${7:-self-heals} f
   [[ $# -le 7 && $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* && $4 == *[![:space:]]* && $5 == *[![:space:]]* && $6 =~ ^(review|sort)$ ]] \
-    && jq -e --arg e "$e" 'index($e) != null' <<<"$LISTKINDS" >/dev/null || return 2
+    && jq -e --arg e "$e" 'index($e) != null or $e == "harm"' <<<"$LISTKINDS" >/dev/null || return 2
   f=$(healsfile "$e")
   l=$(jq -cn --arg c "$1" --argjson n "$2" --arg a "$(areapick "$5" "$3")" --arg why "$4" --arg f "$5" --arg from "$6" --arg repo "$REPO" --arg e "$e" \
     "$HEALSONE"'

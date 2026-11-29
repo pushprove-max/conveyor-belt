@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules part (the owner chose R1's rules and their effect). Its one part is drawn as the panels of PANELS: Rules,
-// the preset panels and Model prices on the Rules tab, each thing set once; All open issues and Queue forecast on
+// The Rules part (the owner chose R1's rules and their effect). Its one part is drawn as the panels of PANELS: Presets,
+// Rules and Model prices on the Rules tab, each thing set once; All open issues and Queue forecast on
 // the Overview, each at its place there (order).
 // Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of five groups
 // (SETS) on the left, the group picked on the right; with search text, every rule that matches, by group (index()).
@@ -56,8 +56,8 @@
 // ones in Builds next where pick takes them, the others in the waiting and skipped lists, the held ones counted (they are
 // listed in the Held column of Held and queued issues); more than five in one list fold to one row with their count. A title's text in backticks is a code span.
 // When their record was not read, one line says so. When GitHub did not list the open issues, they show all the same.
-// Model prices: the built-in prices and the pack's prices, added models and aliases, grouped, searched and each
-// changed in its row here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
+// Model prices: the built-in prices and the pack's prices, added models and aliases, one tile a seat and one line
+// each other model, each changed in its tile or line here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
 // moved until a snapshot made after the change shows it (moveJudge). Every change is POST control; the record the host
 // answers with shows at once, and Queue forecast waits for the next snapshot: this file never computes the queue.
 // The guard rule, as everywhere on the Board: a change easily undone (a switch, a cap, a pin, Queue, Hold) acts on one
@@ -67,12 +67,12 @@
 // Open issues: every open issue of the project, each with its state, filtered, sorted, picked and managed (issuesSection).
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
-// The setup (onboard: ONBOARD, drawOnboard), over whichever tab is shown (DASH_APP.overlay): while the project's control
+// The setup (onboard: ONBOARD, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
-// and a modal in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
+// and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
 // the default); Next sets each rule of its step not set yet to its default, or to the value Copy from a project shows
-// (onbCopy, rules-setup.js); Later (or Escape) shuts it for this visit; Finish sends `onboarded` with the keys
+// (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
 // modelSettings, areaPrefix, packPick, limit, held, queue (each with areas), skipped, waits, cards, issuesError, building, onBelt, beltSteps, splitting,
@@ -126,19 +126,19 @@
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
-  // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
+  // later (the projects whose setup Later shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
-  // out, the rule whose change is out; step, the step shown; back, the focus before it opened; act, the control of the
+  // out, the rule whose change is out; step, the step shown; act, the control of the
   // box focused last, focused again when a redraw replaced it; from, the project picked under Copy from a project; plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, back: null, act: null, from: null, plain: false };
+  const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
-  // (pricesSection): priceEdit, the row open in Edit as typed; priceAdd, the Add model form as typed; priceFind, the
-  // search typed; priceSaved, each project's pack prices as the changes saved here left them, by repo, until a snapshot
-  // read after them (savedShown); priceThis, the model picked for each ID's This is…; priceOpen, the folded groups
-  // opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick
+  // (pricesSection): priceEdit, the price open in Change this price as typed, and its place (at); priceAdd, the Add
+  // model form as typed; priceFind, the Find a model typed; priceSaved, each project's pack prices as the changes saved
+  // here left them, by repo, until a snapshot read after them (savedShown); priceThis, the model picked for each ID's
+  // This is…; priceOpen, the fold of the other models (rest) and each line (line:<id>) opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
   // pickDraft, each project's seat's models checked and ranges picked, not yet saved ("<repo> <seat>": {<model>: {min, max}}).
   // The Rules panel's index (index()), kept for this page only: ruleSet, the group picked (SETS); ruleFind, the search
@@ -448,7 +448,7 @@
     allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
     acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
     // Held by you is the record's hold, whatever state shows first (a blocked or building issue may be held too). A
-    // split umbrella is never queued: a release would clear the split's hold and build nothing (openIssues, split).
+    // split umbrella is never queued (openIssues, split), and `control release` refuses one (splitholds(), lib/control.sh).
     const group = {
       hold: picked.filter((x) => !x.mine), release: picked.filter((x) => x.mine && !x.split),
       order: picked.filter((x) => x.state !== 'building'), retry: picked.filter((x) => x.state === 'blocked'),
@@ -487,43 +487,51 @@
   // The head: changes save at once, and the last change made here for this project, always shown, with Undo when it
   // has one (its undo puts back the value it replaced; one setting's undo is itself the next last change, with its own).
   function head() {
-    const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null, p = h('div', 'rules-top');
+    const p = S.ctx.h('div', 'rules-top');
+    p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.'), lastLine());
+    return p;
+  }
+  // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
+  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>".
+  function lastLine(act = 'undo') {
+    const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
     line.append(h('span', 'rules-last-what', mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet'));
     if (mine && mine.undo && ctl()) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
-      const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', 'undo', `Undo the last change here: ${mine.what}`,
-        () => undoAsk(u, () => (u.length === 1 ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));
+      const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
+        () => undoAsk(u, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
-    p.append(h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.'), line);
-    return p;
+    return line;
   }
   const CAP0 = 6;  // the cap of control-defaults.json (CAP0 in paths.sh)
-  // The box and the line, made once: the box over the page, the line above the panels.
+  // The line and the setup, made once, each in the page above the panels (before #grid): the line, then the setup.
+  // Set up (or Review) moves the focus to the setup's title.
   function onbMake() {
     const h = S.ctx.h;
     OB.line = h('p', 'onboard-line');
     OB.line.id = 'onboard-line';
     OB.line.append(h('span', null, 'Conveyor is not set up for this repository yet.'),
-      button('Set up', 'btn-primary', 'onboard-open', 'Set up Conveyor for this repository', () => { OB.later = false; drawOnboard(true); }));
+      button('Set up', 'btn-primary', 'onboard-open', 'Set up Conveyor for this repository', () => {
+        OB.later.delete(OB.repo); drawOnboard(true);
+        if (OB.open) OB.box.querySelector('.onboard-title').focus({ preventScroll: true });
+      }));
     const grid = document.getElementById('grid');
-    if (grid) grid.before(OB.line); else document.body.append(OB.line);
-    OB.box = h('div', 'onboard-back');
+    OB.box = h('section', 'onboard');
     OB.box.id = 'onboard';
-    const dlg = h('div', 'onboard'), title = h('h2', 'onboard-title'), note = h('p', 'board-note rules-note');
-    dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-labelledby', 'onboard-title');
-    title.id = 'onboard-title';
+    const dlg = OB.box, title = h('h2', 'onboard-title'), note = h('p', 'board-note rules-note');
+    dlg.setAttribute('aria-labelledby', 'onboard-title');
+    title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
     foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows its default. Press the default to keep it.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => { OB.step -= 1; onbDraw(); onbFocusStep(); }),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, h('label', 'onboard-copy'), h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
-    OB.box.append(dlg);
     OB.box.hidden = true;
-    document.body.append(OB.box);
+    if (grid) grid.before(OB.line, OB.box); else document.body.append(OB.line, OB.box);
     // Every action here says what it did on the box's own line, and a change it sends is on the rule of its row
     // (OB.rule): the rule is set only when the host saved it (run()), so a check that sends nothing, a first click
     // that asks again, a draft or a refusal does not set it.
@@ -538,7 +546,6 @@
       dlg.addEventListener(t, () => { OB.rule = null; });
     });
     // The control focused last, focused again when a redraw replaced it (onbDraw).
-    dlg.tabIndex = -1;
     dlg.addEventListener('focusin', (e) => { if (e.target.dataset && e.target.dataset.act) OB.act = e.target.dataset.act; });
     // A click on the choice shown selected of a rule not yet set, its default (or the value copied from a project),
     // sends that value: the Rules tab's control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
@@ -556,37 +563,22 @@
     body.addEventListener('click', (e) => {
       if (!(e.target.closest && e.target.closest('select, input, label')) && OB.open) onbDraw();
     });
-    // Escape is Later; Tab stays in the box.
-    dlg.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); onbClose(true); return; }
-      if (e.key !== 'Tab') return;
-      const all = onbFocusable();
-      if (!all.length) return;
-      const at = all.indexOf(document.activeElement);
-      if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1].focus(); } else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0].focus(); }
-    });
   }
 
   // Controls that change nothing (the searches, the grouping, the rules' index, the issue filters and picks, and showing
   // more) stay on while a change is out.
   const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find']
     .concat(IFILTERS, SETS.map(([k]) => `rules-set-${k}`)));
-  // While a change is out every other control is off, a page drawn by "Show more" too.
-  const lock = (root) => { if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
+  // Ends each draw of a Rules panel and the setup: its long texts as parts (ctx.textParts); while a change is out, controls off.
+  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
   // The panels drawn from the one Rules part, in their default order: [id, title, width, its sections, its count,
   // where it is: {tab, order, closed} (the Rules tab when it has none: panel() in app.js)]. Each has its own line
   // (.rules-note: say) under its sections.
-  // A panel's heading actions and title, set from what its draw gave (the presets' panels: parts/rules-presets.js).
-  const headOf = (id, acts, title) => { const p = S.at.get(id); if (p) { p.ctx.headActs(...(acts || [])); if (title !== undefined) p.ctx.title(title); } };
+  // Presets (parts/rules-presets.js) is the tab's first panel, above Rules (redesign B, #1885).
   const PANELS = [
-    [PART, 'Rules', 'full', () => { headOf(PART, book() ? [button('Export these rules', 'btn-quiet', 'preset-export-rules', 'Export these rules as a preset file', exportRules)] : []);
-      return [head(), presetBar(), index(rules())]; }, undefined, { order: 1 }],
-    [`${PART}-presets`, 'Presets', 'small', () => { const [el, acts] = presetsSection(); headOf(`${PART}-presets`, acts); return [el]; },
-      (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null)],
-    [`${PART}-preview`, 'Preview', 'wide', () => { const [el, title] = previewSection(); headOf(`${PART}-preview`, [], title || null); return [el]; }],
-    [`${PART}-preset-edit`, 'Edit preset', 'full', () => { const [el, acts, title] = editSection(); headOf(`${PART}-preset-edit`, acts, title || null); return [el]; }],
-    [`${PART}-preset-projects`, 'Presets on this machine', 'full', () => [projectsSection()[0]],
-      (d) => { const n = d && Array.isArray(d.repos) && d.repos.length ? d.repos.length : 1; return `${n} ${n === 1 ? 'project' : 'projects'}`; }],
+    [`${PART}-presets`, 'Presets', 'full', () => [presetsPanel()],
+      (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null), { order: 0 }],
+    [PART, 'Rules', 'full', () => [head(), index(rules())], undefined, { order: 1 }],
     [`${PART}-produce`, 'Queue forecast', 'small', (all) => [produce(all)], undefined, { tab: 'overview', order: 14, closed: true }],
     [`${PART}-prices`, 'Model prices', 'full', () => [pricesSection()]],
     [`${PART}-issues`, 'All open issues', 'full', () => [issuesSection()], undefined, { tab: 'overview', order: 7, closed: true }],
@@ -612,7 +604,7 @@
       drawOnboard();
       return;
     }
-    // The setup over every tab is drawn from the same record (a change sent from it or from the tab shows in both).
+    // The setup above the Rules panels is drawn from the same record (a change sent from it or from a panel shows in both).
     // Not while the tab in view shows the project choice: a reply that came back after a switch to it (key 4) opened
     // the setup over the choice.
     if (!only && !(S.choosing && S.choosing())) drawOnboard();
@@ -631,11 +623,10 @@
         note.setAttribute('aria-live', 'polite');
         el.replaceChildren(h('div', 'rules'), note);
       }
-      // Queue forecast scrolls inside when taller than the window (app.css): a new snapshot keeps its place.
-      const was = el.querySelector('.rules-produce'), top = was ? was.scrollTop : 0;
+      // Queue forecast and the Presets list scroll inside (app.css): a snapshot or a redraw keeps their place.
+      const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       el.querySelector('.rules').replaceChildren(...PANELS.find((x) => x[0] === id)[3](all));
-      const out = el.querySelector('.rules-produce');
-      if (out) out.scrollTop = top;
+      tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
       lock(el.querySelector('.rules'));
       S.shown.set(id, filtersOf(S.ctx));
     });
@@ -662,7 +653,7 @@
   const shared = { AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
-    draftPut, draftDrop, say, run, button, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
+    draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared));
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
@@ -675,9 +666,8 @@
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
-    presetBar, presetsSection, previewSection, editSection, projectsSection, exportRules } = shared;
-  const book = () => !!(S.d && S.d.presets && typeof S.d.presets === 'object');
+    onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
+    presetsPanel } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
@@ -709,7 +699,7 @@
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
     take(d, ctx, id, drawn);
   };
-  // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup over every tab (id null).
+  // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup above the Rules panels (id null).
   function take(d, ctx, id, drawn) {
     const view = ctx.project(d), read = readOf(view, ctx);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) {
@@ -766,9 +756,11 @@
     order: at && at.order,
     closed: !!(at && at.closed),
     part: PART,
-    // The Rules panel takes the grid's whole width: in a column beside another panel its label columns left a rule's
-    // help a word a line (#1038). A kept layout's other width for it is read as full.
-    widths: id === PART ? ['full'] : undefined,
+    // Rules takes the grid's whole width: beside another panel its label columns left a rule's help a word a line
+    // (#1038); Presets too, its list and the preset picked side by side. A kept layout's other width is read as full.
+    widths: id === PART || id === `${PART}-presets` ? ['full'] : undefined,
+    // Presets was below Rules, beside the panels it replaced: a layout kept then still names them, and Presets moves up.
+    movedFrom: id === `${PART}-presets` ? [`${PART}-preview`, `${PART}-preset-edit`, `${PART}-preset-projects`] : undefined,
     rows: 'all',
     // Its rows: each rule, the figures, the next issues and each group of rules (so its length can be set).
     rowSelector: '.rules-row, .rules-stats, .rules-next, .rules-group',
@@ -776,6 +768,12 @@
     empty(el, ctx) { el.append(ctx.state('empty', 'No rules to show', 'Conveyor did not run on this project on the build machine yet, so it has no rules. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the rules', message)); },
     render: render(id),
+    // The Rules tab's mark: 1 while the project in view is not set up (its record has onboarded null, or one that
+    // confirms no rule); a record with no onboarded key (an older engine) is never asked.
+    attention: id === PART ? (d) => {
+      const c = (S.ctx ? S.ctx.project(d) : d).control;
+      return c && typeof c === 'object' && Object.prototype.hasOwnProperty.call(c, 'onboarded') && !list(c.onboarded && c.onboarded.rules).length ? 1 : 0;
+    } : undefined,
     // A part equal to the one drawn last, in a snapshot begun at another time, is weighed like any other while an
     // answer is shown or a snapshot was turned away (as the Board's).
     same(el, d, ctx) {
@@ -783,8 +781,8 @@
       if ((S.ctl || S.turned || S.moved.size) && read !== S.read) render(id)(el, d, ctx);
     },
   }));
-  // The setup opens over whichever tab is shown: the part the Rules tab drew already is not taken again. A part not
-  // read hides it.
+  // The setup, drawn on each draw of the head whichever tab is shown (drawOnboard shows it on the Rules tab only): the
+  // part the Rules tab drew already is not taken again. A part not read hides it.
   window.DASH_APP.overlay({
     part: PART,
     draw(d, ctx) {

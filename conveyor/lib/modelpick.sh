@@ -132,7 +132,8 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
 # clamp($ans; $r; $e; $now; $pr), on models.allowed, is the answer fitted: each seat {model, effort, why, asked:
 # {model, effort} as the judge gave them} and, when either was moved, clamp: why and what it was moved to. A model
 # not chosen gives, for a seat with a list, the chosen one nearest in price to it (input and output per million
-# tokens, in the price table $pr: {<model>: {input, output}}, pickcall()'s), else the project's model ($now, the
+# tokens, in the price table $pr: {<model>: {input, output}}, pickcall()'s, read by priced(): an agy slug at its
+# model's price), else the project's model ($now, the
 # seats in force) when it is chosen, else the first chosen; a seat with none chosen at all is {why, asked, clamp},
 # and the project's seat stands.
 PICKCLAMP="$OKMODELS"'def noeff($s; $g): $s == "builder" and $g == "opencode";
@@ -145,7 +146,7 @@ PICKCLAMP="$OKMODELS"'def noeff($s; $g): $s == "builder" and $g == "opencode";
   def fit($r; $e; $s; $g; $m; $f): effs($r; $e; $s; $g; $m) as $l | $e.opencode as $o
     | if $l == [] then null elif ($l | index($f)) != null then $f
       else (($o | index($f)) // -1) as $i | [$l[] | . as $x | select(($o | index($x)) <= $i)] | last // $l[0] end;
-  def price($pr): ($pr[.] // $pr[sub("^opencode:"; "")]) | if type == "object" and (.input | type) == "number" and (.output | type) == "number" then .input + .output else null end;
+  def price($pr): priced($pr) | if type == "object" and (.input | type) == "number" and (.output | type) == "number" then .input + .output else null end;
   def clamp($ans; $r; $e; $now; $pr): . as $a | [("builder", "reviewer", "judge") as $s
     | ($ans[$s] | if type == "object" then . else {} end) as $q
     | ($a | chosen($r; $e; $s)) as $ok

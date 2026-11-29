@@ -70,6 +70,25 @@ replaysetup() {
   SUMS='cat "$ST/cards.jsonl" "$ST/retried.jsonl" "$ST/declined.jsonl" "$ST/control.json" "$R/.conveyor/project.json" | cksum; git -C "$R" rev-parse HEAD; git -C "$R" status --porcelain; git -C "$R" worktree list | wc -l'
   eval "$SUMS" > "$STUB/before"
 }
+# The recorded judges' dollars take the rate of the day of their review line: Google doubles Gemini 4 Carbon on
+# 2026-12-01. The fixture's lines are moved to that night in their order (minutes 0 to 4 to 23:50-23:54 of 2026-11-30,
+# 5 to 9 to 00:05-00:09 of 2026-12-01) and its judges run Gemini 4 Carbon (1M input each): c1-7 and c1-8 are $2 each,
+# c1-11 is $4, so recordedUsd is $8, in the estimate and in the replay. Bug caught: the recorded judge calls lost their
+# line's time, so all three were priced at the rate of the day the replay ran ($6 or $12).
+t_replaydated() {
+  local f out
+  replaysetup
+  for f in "$ST/cards.jsonl" "$ST/retried.jsonl" "$ST/declined.jsonl"; do
+    sed -e 's/2026-11-01T00:0\([0-4]\)/2026-11-30T23:5\1/g' -e 's/2026-11-01T00:0\([5-9]\)/2026-12-01T00:0\1/g' -e 's/claude-sonnet-5-5/gemini-4-carbon/g' "$f" > "$f.x" \
+      && mv -f "$f.x" "$f" || fail "the fixture's $f could not be moved to 2026-11-30"
+  done
+  fx_pick 'replay judge claude-haiku-5-5 --estimate'
+  out=$(head -n 1 "$T/$CASE/run.out")
+  jq -e '.recordedUsd == 8' <<<"$out" >/dev/null || fail "the estimate's recorded judges, two of 2026-11-30 and one of 2026-12-01 on Gemini 4 Carbon, are not \$8: $out"
+  fx_pick "$STUBJUDGE"'; replay judge claude-haiku-5-5 low'
+  out=$(tail -n 1 "$T/$CASE/run.out")
+  jq -e '.recordedUsd == 8' <<<"$out" >/dev/null || fail "the replay's recorded judges, two of 2026-11-30 and one of 2026-12-01 on Gemini 4 Carbon, are not \$8: $out"
+}
 # The stub judge: it keeps the staged change and what it was given ($STUB/judged) and c1-7's whole staged diff
 # ($STUB/c1-7.diff), answers the findings of c1-7 with F1 ACCEPT and F2 OUTSIDE (so F2 differs from the recorded
 # decline), the one of c1-8 with a DECLINE (as its judge did), and fails on c1-11 (a timeout) with the usage the call

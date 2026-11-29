@@ -211,12 +211,13 @@ t_sweepownp3() {
 }
 # Bug guarded (issue 1876): at the round limit, own-line drift of P2 must block the card rather than land it and file
 # the drift as a follow-up, which files the next sweep.
-# Bug guarded too: the drift, of 201 to 300 characters here, was cut at 200 in the reason, so the issue comment
-# (blockcomment(), lib/push.sh, which matches a finding's first 300) listed it under the other findings.
+# Bug guarded too: the drift, of 300 characters here (the most the comment matches), was cut at 200 in the reason, so
+# the issue comment (blockcomment(), lib/push.sh, which matches a finding's first 300) listed it under the other
+# findings. At 300, a cut at any length short of that loses END.
 t_sweepownp2() {
   local f body
-  f="[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2 $(seq -s ' ' 1 50) END"
-  [ "${#f}" -gt 200 ] && [ "${#f}" -le 300 ] || fail "the fixture's drift is ${#f} characters, not 201 to 300: $f"
+  f="[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2 $(seq -s ' ' 1 50) $(printf 'x%.0s' {1..89}) END"
+  [ "${#f}" = 300 ] || fail "the fixture's drift is ${#f} characters, not 300: $f"
   kownlast "$f"; [ "$KOWN" = "$(printf 'own\tunset\tNO-GO')" ] \
     && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this card changed: $f" ]] \
     || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$f') did not block the card with that drift as its reason: $KOWN $(st 'select(.card == "c8")' 2>&1)"

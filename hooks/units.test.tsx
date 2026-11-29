@@ -173,6 +173,28 @@ test('/units from a host file with two projects shows both: the first one\'s pau
   expect(text).toMatch(/\nON THE BELT \(bakery 1 · gadgetlab 1\)\n #12 Bread oven timer +[^\n]*\n[^]*\n gadgetlab#7 Gear ratio chart +/)
 })
 
+// Bug it catches (#1923): a project with the rule Skip the Test step on (its snapshot's testSkip true) drew a Test (T)
+// column in its BUILD MATRIX whose cell only ever said skipped. With the rule off (false), or not given by an older
+// engine (toolshed: no testSkip), the column shows as before. Each project has its own matrix, so the one view mixes
+// all three: the column goes from bakery's alone.
+test('the BUILD MATRIX of a project that skips the Test step has no T column; one with the rule off or not given keeps it', async ($, on) => {
+  const three = TWO_PROJECTS.replace('"cost":{"today":1.5}}', '"cost":{"today":1.5},"testSkip":true}').replace('"cost":{"today":2}}', '"cost":{"today":2},"testSkip":false}')
+    + 'toolshed\t{"needsYou":{"waiting":[],"blocked":[]},"belt":[{"card":"c3-4","issue":4,"title":"Saw guard","step":"landing","review":null,"of":3,"tokens":{},"usd":null,"reading":false}],"queue":{"next":[],"held":{}},"landed":[],"health":{"loop":true,"state":"running"},"cost":{"today":0}}\n'
+  world(on, 'main', three)
+  await start($, 'main')
+  await units($)
+  const [, bakery, gadgetlab, toolshed] = (await draw($, 'Pane')).split('BUILD MATRIX')
+  // bakery (testSkip true): no T in the head, and five marks in its card's row, Build's ▶ and four pending.
+  expect(bakery).toContain('bakery · 1 building')
+  expect(bakery).toContain('ID   B R F L P  Age  Cost  Title')
+  expect(bakery).toContain('#12  ▶ · · · ·    –     –  Bread oven timer')
+  // gadgetlab (testSkip false) and toolshed (none): the six columns, toolshed's Test step done.
+  expect(gadgetlab).toContain('ID  B R F T L P  Age  Cost  Title')
+  expect(gadgetlab).toContain('#7  ✓ ▶ · · · ·    –     –  Gear ratio chart')
+  expect(toolshed).toContain('ID  B R F T L P  Age  Cost  Title')
+  expect(toolshed).toContain('#4  ✓ ✓ ✓ ✓ ▶ ·    –     –  Saw guard')
+})
+
 test('an empty board prints every section with its empty line, a missing data file says so, and a lane with no worktree is left out', async ($, on) => {
   const w = world(on, 'main', answer(snapshot()))
   await start($, 'main')

@@ -100,17 +100,21 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                # (firstrun(): rerun), [{file, cases: the case names}] (cases [] for a whole file: one that failed with no case named, or ran out of time and its
                # line names no cases of it (ranCases); one that ran out of time with cases on that line has those, as a runner logs each case it runs);
                # ranFiles and ranCases: a later pass that went first time, the files it ran and the cases of those it ran only in part
-               # (testrec(): ran, ranCases). That pass kept the passes on re-run of what it did not run (tests(): <worktree>.rerun):
-               # the track keeps the badge.
+               # (testrec(): ran, ranCases), and ranWhole, the files of those it ran each case of (testrec(): ranWhole). That pass kept
+               # the passes on re-run of what it did not run (tests(): <worktree>.rerun): the track keeps the badge.
                again: (if .step == "test" and .result == "pass" and .before == "review" and .rerun != null
                  then (.ranCases | objects // {}) as $rc
                  | .rerun | [((.failures.files // [])[] | {file, cases: [(.cases // [])[].name]}), ((.failures.ownLimit // [])[], (.failures.timeout.file // empty) | {file: ., cases: ($rc[.] | arrays // [])})]
                    | group_by(.file) | map({file: .[0].file, cases: (if any(.[]; .cases == []) then [] else map(.cases[]) | unique end)}) else null end),
                ranFiles: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ran // [] else null end),
                ranCases: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranCases // {} else null end),
+               ranWhole: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranWhole // [] else null end),
                # A test line, or the test step's start line, of the run before the first review (pretest(), lib/cardland.sh): the track draws
                # that run and its fix apart from the Test step's.
                before: (if .step == "test" or (.step == "start" and .of == "test") then .before else null end),
+               # A start line of a wait (caphold(), releasewait(), landwait()): what it waits for, so the running hours
+               # (rates(), jq/metrics.jq) leave the wait out.
+               waitFor: (if .step == "start" then .waitFor else null end),
                # A build, fix or rebase line whose Done-when check failed items: the fix that starts next is the reply
                # check's (donewhen.sh checked()), which the track draws on the step of the session it checks.
                checkFailed: (if (.step | IN("build", "fix", "rebase")) and ((.doneWhen.failed? // []) | length > 0) then true else null end),
@@ -163,7 +167,10 @@ def stepline($pt): firstused | {step, time, sec: (if .step == "judge" then .sec 
       # judgeWrites: the cache writes of a review's judge session (the review line's judge), {model, write, write1h},
       # when it wrote any. A Claude judge keeps no transcript (--no-session-persistence), so its line is their one record.
       # alsoUsed: the usage an earlier try on another model counted (BOTHTRIES, APIFOLD), priced at its own model.
-      + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route,
+      # wait: a test line's seconds of waiting for test slots (testrec(), lib/testrun.sh), part of its sec but no
+      # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs, else (a line from before
+      # slotWait) its last run's wait.
+      + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route, wait: (if .step == "test" then .slotWait // .wait else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
             then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} | with_entries(select(.value != null)));
 # The session or review a blocked line says failed (spent): a step like the others, result fail.

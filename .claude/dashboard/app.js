@@ -178,6 +178,8 @@
     const paint = () => {
       const limit = shown();
       show(items.slice(0, limit));
+      // A page drawn again here, not by its panel's draw (Show more, Show all): its long texts as parts too.
+      if (box.isConnected) app.textParts(box.closest('.panel-body') || box.parentElement);
       box.hidden = limit >= n;
       next.textContent = `Show ${step} more`;
       all.textContent = `Show all (${n})`;
@@ -453,7 +455,7 @@
       },
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, get answerer() { return answerer(); }, details, since, clock, when, stamp, dur, took, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked, copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a),
+      pausedSaid, refusal, depPicked, copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
@@ -713,7 +715,7 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-steps.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,

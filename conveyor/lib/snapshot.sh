@@ -44,7 +44,8 @@
 #   moved, reasons}, and a release's rerun (while its failed cases run again: {round, case, since, judged, total, done, failed,
 #   files, at: when that pass last moved}; else null), and its coverage ("running" while its run makes the coverage
 #   map, ended or not: relcov(), lib/relcov.sh) and its suiteResult (the suite's result, passed or failed, once it
-#   ended: a run refused for its status post still says passed; none in a record from an older engine): the release
+#   ended: a run refused for its status post still says passed; none in a record from an older engine), and its endState
+#   while that map runs (the state its end holds, which it takes once the map ends or is stopped): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
 #   head, releases}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
@@ -192,7 +193,7 @@
 #   (with usdKnown, notPriced and estimate, as a belt card's), reviews, the
 #   follow-up issues filed, rounds (the reviews list above; reviews is their number), fixes (its fix rounds: every fix line,
 #   a fix after a failed Done-when check or failed tests too), track, and pushed (false while health lists its commit as unpushed; null for a closed card,
-#   which has no commit), batch (the cards it landed with in one batch, itself among them, in order; null when it landed alone),
+#   which has no commit, and for a split part shut as done on main: its landed line has sha "", partdone(), lib/partwait.sh), batch (the cards it landed with in one batch, itself among them, in order; null when it landed alone),
 #   rollout (the rollout actions its landed line carries, {action, fails, place} each, rollouts(); [] when none).
 #   A card with no GitHub issue (issue 0) that its record keeps (testcard(), lib/testaction.sh) also has body, and
 #   filed and filedUrl once File on GitHub filed an issue from it (cardissue()).
@@ -209,7 +210,8 @@
 # declinedRest: every other line of the list, newest first, as its line is, with built (the issue filed for it) or
 #   dismissed ({time, by}) when it has them: the panel's "Show every line" shows them.
 # selfheals: the self-heals list (SELFHEALS) as the Board's Self-heals tab shows it (healssnap()): entries,
-#   every line no batch card holds yet (each one a batch card would file), newest first, each as its line is; areas,
+#   every line no batch card holds yet (each one a batch card would file), newest first, each as its line is with
+#   file, the file its finding names as healsgroups() groups it (fileof(), lib/areas.sh; null for none); areas,
 #   [{area (null for none), count}] of those lines, the most first; docs, the docs list (DOCSDRIFT) as {entries, areas}
 #   alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
 #   dropped: {time, why}, the latest first; sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
@@ -236,6 +238,8 @@
 #   wrap | card, ...}), else null.
 # testSlots: the machine's test-slot pool (lib/slots.sh), {used: the slots a test run holds now, of: the pool's size};
 #   null when the pool cannot be read.
+# testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
+#   false; null when the control record cannot be read. /units leaves out the Test column of a project with it true.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
 #   entries first: case, count (the entries in those FLAKY_DAYS days), issue (the one last filed for it, else null),
@@ -303,7 +307,8 @@ SNAPKEEP=20 PUSHKEEP=100
 # rebuildSec (each step's seconds added up),
 # landSec (every landing attempt, the one that met a conflict included), pushSec (landed to pushed), waitMaxSec (waiting on the owner: from the end of the issue's last blocked card to
 # its retry, or to this card's pick when its retry time is not recorded, and for a card that is blocked now, its end to now), leadSec (issue opened to landed) and
-# cycleSec (picked to landed), reviews, firstReview (its verdict), findings (by level, all reviews; null when a review
+# cycleSec (picked to landed), reviews, firstReview (its verdict), firstReviewOwn (GO also when the judge accepted none
+# of a NO-GO's findings; firstReviewPass counts it), findings (by level, all reviews; null when a review
 # has none counted), rebuilds, retries (the issue's blocked cards before it), blockClass (why it is blocked: the class
 # its blocked line names, proof check, api error, stall or timeout, else visible change, no change, conflict, session failed, tests failed, timeout,
 # prompt too long, lint, setup, product check, engine error or other), brokeMain (the card whose landing turned main red,
@@ -329,6 +334,11 @@ SNAPKEEP=20 PUSHKEEP=100
 # steps, each card with a step that ended in the last 25 h ({card, issue, name when it has one, steps: those steps'
 # {step, time, writes, judgeWrites}}), not cut at SNAPKEEP as cards is: the Board's cache-write alert names the card step of each
 # session that wrote cache in its 24 h by them, from more cards than the newest SNAPKEEP.
+# rates: the figures by running hour, {h24, d7, heat}, as rates() in jq/metrics.jq says (d7.totals is week, d7.prev.totals
+# prev); costly's dollars are usdKnown, cardUsdLimit the rule cardusd (null when off). projection, at h24's rates, every
+# hour ahead a running hour: queued (the issues of queue.order), queueEmptyHours and queueEmptyAt, dayUsd (cost.today),
+# dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the weekly limit points the cards that
+# ended in the 24 hours used, a card with none read left out); a figure whose rate is null is null.
 METRICS=$(<"$HERE/jq/metrics.jq")
 # CARDRUNS (after METRICS; cardruns.py runs it on the cards of the issues that changed): given cards, every card of
 # each issue among them, it prints for each, in their order, the card with its metrics and its runs' sums, then its
@@ -448,9 +458,10 @@ suites() {
               + {at: ([.rerun.since, $at, (if $lg == "" then null else $lg | tonumber | todate end)] | map(select(type == "string" and . != "")) | max)} else . end)
             | . + (.counts // $p) | del(.counts) | if .main != null and $h != "" and .main != $h then .moved = true else . end' <<<"$r"); fi
     # A run whose end was written before its coverage map (relsuite(), commands/release-prep.sh) and that let the lock
-    # go with the map's mark still on (killed while the map was made): the map no longer runs.
+    # go with the map's mark still on (killed while the map was made): the map no longer runs, and its state is the one its
+    # end holds (endState: refused when the suite's status could not be posted).
     elif [ "$(jq -r '.coverage // ""' <<<"$r")" = running ] && ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; then
-      r=$(jq -c 'del(.coverage)' <<<"$r")
+      r=$(jq -c '.state = (.endState // .state) | del(.coverage, .endState)' <<<"$r")
     fi
   fi
   # A full test's marker read before and after its lock is found free ended with no result (fulldead()): a run that
@@ -651,6 +662,17 @@ snaprows() { # <records file> <kept> <to> [<lineage> <size>]
 ROWKEY='select(. != "") | fromjson | select(.step != "push") | .card | tojson'
 # Each [row, state] rows() gives with states, as its card's line in the summary (snaprows).
 ROWLINE='.[] | "\(.[1].k | tojson)\t\(.[0] | tojson)\t\(.[1] | tojson)"'
+# [the archived cards' rows, the live rows] as one array, the archived ones first. A split part shut as done on main
+# once the archive run moved its lines (partdone(), lib/partwait.sh) has only its landed line live (done "main", sha
+# ""): its live row has no title and no reviews. That row's end (step, result, sha, reason, and the end's x fields)
+# goes on the part's archived row, its log after the archived log (so the track reads the landing after the old shut),
+# and the live row is dropped, so the part shows as one row, with its title and reviews.
+# shellcheck disable=SC2016 # jq's own variables
+ARCHJOIN='(.[1] | map(select(.step == "landed" and .sha == "") | {key: .card, value: .}) | from_entries) as $dm
+  | (.[0] | map({key: .card, value: true}) | from_entries) as $ac
+  | (.[0] | map($dm[.card] as $v | if $v == null then . else . + ($v | {step, result, sha, reason, tail, kept})
+      | .x += ($v.x | {endAt, retriedAt, retriedWhy, blockedAt, followups, rollout, diff, paths, batch}) | .x.log += ($v.x.log // []) end))
+    + (.[1] | map(select(.step == "landed" and .sha == "" and $ac[.card] | not)))'
 # The rows of the archived cards (archrecs(), lib/records.sh), written to <to> as one JSON array ([] with no archive):
 # the snapshot's cards are those of allrecs, so its cost, tokens, metrics and history count a card whose lines went to
 # the archive. They are made by snaprows, with its summary beside the records ($STATE.archrows), and kept with a key of
@@ -678,13 +700,17 @@ archrows() { # <scratch folder> <to> <pushes to> <judged to>
 # One push or pushed line of the records, as the state database's pushes question gives it: {step, time, sec[, head]}.
 ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {step, time, sec}
   + if (.head | type) == "string" and .head != "" then {head} else {} end'
-# The self-heals list and the last sort as the snapshot gives them (selfheals, above).
+# The self-heals list and the last sort as the snapshot gives them (selfheals, above). A map that cannot be read is
+# read as none here: the batch itself then fails (healsgroups()), and the snapshot still shows the list.
 healssnap() {
+  local m
+  m=$(areamap 2> /dev/null) || m=null
   jq -cn --slurpfile e <(jq -c 'objects' "$SELFHEALS" 2>/dev/null) --slurpfile d <(jq -c 'objects' "$DOCSDRIFT" 2>/dev/null) \
     --slurpfile x <(jq -c 'objects' "$HEALSDROPPED" 2>/dev/null) \
     --slurpfile s <({ tail -n 1 "$HEALSSORT" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) \
-    'def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
-    ($e | open) as $o | ($d | open) as $do
+    --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ"'
+    def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
+    ($e | open | map(. + {file: ((.finding // "") | tostring | fileof($m; $c))})) as $o | ($d | open) as $do
     | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse),
        sorted: ($s[0] // null | if . == null then null else {time, ended, items: ([.items[]? | select(.moved == null)] | length),
          moved: ([.items[]? | select((.effect // "harm") != "harm" and .done)] | length)} + (if .judge.failed then {failed: .judge.failed} else {} end) end)}'
@@ -954,14 +980,16 @@ snapshot() (
   # A bug card's check of its new tests on main's code (proofs()) runs between two steps, no start line before it: while
   # it runs (its live record there, the card open, its last line no start), it is the card's proof, the step in progress.
   # A step that waits for its seat's CLI (seatwait(), its live record's cli) is shown with no start line before it too:
-  # the judge's check of a test file for hollow cases waits after the build line.
+  # the judge's check of a test file for hollow cases waits after the build line. Its live record keeps cli, so the
+  # running hours (rates(), jq/metrics.jq) leave the wait out; so does waitFor, on the live record of a card waiting
+  # for a test slot (testslot(), lib/testrun.sh).
   # A running step whose result named the models that ran it keeps their split (stats.byModel, watch()): its live part is priced at each one's rate.
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
   archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
-  allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs 'add' "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
+  allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs "$ARCHJOIN" "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
   jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
       | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
-      | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
+      | if $v != null and .result == "" and ((.x.log | last | .step == "start" and .of == $v.step) or ($v.cli | type) == "string") then .live = ($v | {step, at, turns, last, usage, files, tests, list, action, waits, before, cli, waitFor} + (if $v.zero == true then {zero: true} else {} end) +(if $v.model then {model: $v.model} else {} end) + (if ($v.effort | type) == "string" and $v.effort != "" then {effort: $v.effort} else {} end) + (if ($v.stalled | type) == "string" then {stalled: $v.stalled} else {} end) + (if ($v.stats.byModel | type) == "object" then {stats: {byModel: $v.stats.byModel}} else {} end)) else . end
       | if ($p | type) == "object" and .result == "" and (.x.log | last | .step != "start") then .proof = ($p | {at, files, tests, list, action}) else . end)
     + ($old[0] | map(.x.retried = true)) | map(.models = $m))[]' "$allrows" > "$d/all" || exit 1
   # The pack's model prices, added models and aliases (prices) win over the built-in table; a pack that does not read
@@ -1582,7 +1610,7 @@ snapshot() (
        forecast: forecast,
        awaitingDeploy: ($built | if . == null then null else map(. + byof) end),
        landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
-         parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
+         parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" or .sha == "" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
          + (if .issue == 0 then $tac[0][.card] // {} else {} end)],
        branches: ([$c[] | select(.x.branch != null and (.step | IN("landed", "closed")) and .x.blockedAt == null)] | group_by([.issue, .title])
          | map(max_by(.x.endAt) | {card, issue, title, step, time: .x.endAt})),
@@ -1590,6 +1618,7 @@ snapshot() (
          | {card, issue, sha, time: $p.time, day: ($p.time | day)}],
        health: $h,
        testSlots: $ts,
+       testSkip: ($control.rules.testskip | if type == "boolean" then . else null end),
        cost: (($steps | map(select((.time | day) == $day))) as $td | [$week[] | .card] as $wk
          | [$all[0][] | select(.card | IN($wk[])) | .runSteps[]] as $ws | {
          today: (if $priced then $td | priced else null end), todayLeftOut: ($td | leftout), todayEstimate: ($td | estimated), week: (if $priced then $steps | priced else null end), weekLeftOut: ($steps | leftout), weekEstimate: ($steps | estimated),
@@ -1628,7 +1657,7 @@ snapshot() (
              | map(select(map(.card) | unique | length >= 2) | {group: .[0].x.pick.group, model: .[0].x.pick.choice.model, effort: .[0].x.pick.choice.effort, cards: (map(.card) | unique)})),
            flagged: [$all[0][] | select(.x.pick.trial == true and (.x.pick.pipeline | type == "array")) | {card, issue, group: .x.pick.group, files: .x.pick.pipeline}],
            groups: $pg}}),
-       metrics: {
+       metrics: ({
          today: totals([$all[0][] | select(.x.endAt != null and (.x.endAt | day) == $day)]; [$smp[] | select((.time | day) == $day)]; [$pu[] | select((.time | day) == $day)]; $every; $waits; $t0d; $nowt),
          week: totals([$all[0][] | select(.x.endAt != null and (.x.endAt | day) >= $since)]; [$smp[] | select((.time | day) >= $since)]; [$pu[] | select((.time | day) >= $since)]; $every; $waits; $t0w; $nowt),
          prev: totals([$all[0][] | select(.x.endAt != null and (.x.endAt | day) >= $prev and (.x.endAt | day) < $since)]; [$smp[] | select((.time | day) >= $prev and (.time | day) < $since)];
@@ -1640,7 +1669,18 @@ snapshot() (
            | map({hour: .[0].hour, slots: ([.[].slots] | add / length | r3), cap: ([.[].cap | numbers] | max)})),
          cards: ([$all[0][] | select((.x.endAt // .stepAt | day) >= $since)
            | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), at: (.x.endAt // .stepAt), sha, metrics}]
-           | sort_by(.at) | reverse)}, cols: $cols} + $cr
+           | sort_by(.at) | reverse)}
+         | .rates = rates($all[0]; $later; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
+         # The projection, at the rates of h24: every hour ahead counts as a running hour.
+         | .rates.h24 as $r | ($q.order | if type == "array" then length else null end) as $qn
+         | (if $r.cardsPerHour == null or $qn == null then null elif $qn == 0 then 0 elif $r.cardsPerHour == 0 then null else $qn / $r.cardsPerHour | r3 end) as $qh
+         | ($nowt | floor | localtime) as $lt | (if $priced then $steps | map(select((.time | day) == $day)) | priced else null end) as $du
+         | .projection = {queued: $qn, queueEmptyHours: $qh, queueEmptyAt: (if $qh == null then null else $nowt + $qh * 3600 | floor | todate end),
+             dayUsd: $du, dayUsdAtMidnight: (if $du == null or $r.usdPerHour == null then null
+               else $du + $r.usdPerHour * (86400 - ($lt[3] * 3600 + $lt[4] * 60 + ($lt[5] | floor))) / 3600 | . * 10000 | round / 10000 end),
+             yesterdayUsd: (if $priced then $steps | map(select((.time | day) == ($t0d - 43200 | strflocaltime("%Y-%m-%d")))) | priced else null end),
+             limitPts24h: ([$all[0][] | select(.x.endAt != null and (.x.endAt | fromdate) >= ($r.buckets[0].start | fromdate)) | .metrics.limit.used | numbers]
+               | add // 0 | . * 100 | round / 100)}), cols: $cols} + $cr
     # Every object naming a main-red fix card (card) carries its name (rows.jq), as in health: it has no issue.
     | ([$all[0][] | select(.name) | {key: .card, value: .name}] | from_entries) as $nm
     | walk(if type == "object" and (.card | type) == "string" and $nm[.card] then .name = $nm[.card] else . end)' > "$d/out" || exit 1

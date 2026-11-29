@@ -137,7 +137,7 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
 // Each help line of the second table: [the panel, the tab it is on, the text]. Where it sits is checked apart (AT).
 const HELP = [
   ['needs', 'overview', 'This list can be older than the belt. The Health panel shows the age of the data.'],
-  ['belt', 'overview', 'Each card goes through Build, Review, Test, Land and Push. ▶ marks the step in work.'],
+  ['belt', 'overview', 'Each card goes through Build, Review, Test, Land and Push. A project with Skip the Test step on has no Test. ▶ marks the step in work.'],
   ['belt', 'overview', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
   ['belt', 'overview', 'The judge decides which review findings the builder must fix.'],
   ['board', 'overview', 'Rules that skip issues: Build issues and Never build, on the Rules page.'],
@@ -156,7 +156,7 @@ const HELP = [
 // Where a line sits: the element just before it (or, for beforeend, its parent), as a selector the element matches.
 const AT = {
   'This list can be older than the belt. The Health panel shows the age of the data.': ['previous', '.behind'],
-  'Each card goes through Build, Review, Test, Land and Push. ▶ marks the step in work.': ['previous', '.panel-head'],
+  'Each card goes through Build, Review, Test, Land and Push. A project with Skip the Test step on has no Test. ▶ marks the step in work.': ['previous', '.panel-head'],
   'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.': ['previous', '.help-line'],
   'The judge decides which review findings the builder must fix.': ['previous', '.judged'],
   'Rules that skip issues: Build issues and Never build, on the Rules page.': ['parent', 'details.board-meanings'],

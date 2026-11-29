@@ -36,7 +36,7 @@ two cards edit one report.
 ## Rules for every test (its author and its reviewer)
 
 The same three rules are in the core card rules (`conveyor/rules/card-core.md`), so every card and review sees them;
-`.conveyor/card-rules.test.sh` checks this page holds them, and the engine case `t_speedrules` checks the core rules.
+the engine case `t_speedrules` checks the core rules.
 
 - No wrapper that only runs other tests again. Why: the test run already runs those tests, so the wrapper proves
   nothing they do not and doubles their time. #357 removed two: `dashboard-view.test.sh` (26.38 s) and

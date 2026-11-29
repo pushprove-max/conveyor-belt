@@ -44,7 +44,7 @@ test('Rules: Split large issues, unset, is not sent to an engine that does not k
 // Bug this guards: the setup (#250) asks every project rule, and it left Split large issues unasked. Its default,
 // On, is shown selected until the rule is set, whatever the record holds, and that choice sends it.
 test('Setup: a project not yet onboarded is asked Split large issues, with On as its default', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   const d = rules('off');
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);
@@ -98,4 +98,7 @@ test('Health: the split check row gives kept and would-split cards with their fi
   const dd = panel(w, 'health').querySelector('dt[data-check="Split check"]').nextElementSibling;
   assert.match(dd.textContent, /11 checked/);
   assert.match(dd.textContent, /kept 8 \(first-review GO 88%, 0\.25 fix rounds\); would split 2 \(first-review GO 50%, 1\.50 fix rounds\); split into slices 1/);
+  // Bug this guards: its GO rate counts a NO-GO the judge accepted no finding of as a pass (as Metrics does), with no tip to say so.
+  assert.equal(dd.previousElementSibling.title, 'A first review counts as a pass when the judge accepted none of its findings.',
+    `the Split check row's tip, split ${JSON.stringify(d.panels.health.data.records[0].split)}`);
 });

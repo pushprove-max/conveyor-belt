@@ -52,6 +52,17 @@ case_ heredoc
 refused "gh issue create --title x --label bug --body 'It breaks.'"$'\ncat <<EOF\n## Cause\nThe cache is stale.\nBenefit: The form works.\nEOF'
 refused "gh issue create --title x --label bug --body-file - <<EOF; cat <<B"$'\nIt breaks.\nBenefit: The form works.\nEOF\n## Cause\nThe cache is stale.\nB'
 }
+# Bug caught: with a `;` after the here-document opener in `--body "$(cat <<'EOF'; ...)"`, the opener was not seen, so
+# the body's real `## Cause` heading was read as a shell comment and the issue was refused. Each quote form of the
+# word, and a body with no Cause in the same form, which must still be read and refused.
+t_semi() {
+case_ semi
+local w
+for w in "'EOF';" '"EOF";' 'EOF ;' "'EOF'; true;"; do
+  filed "gh issue create --title 'Fix it' --label bug --body \"\$(cat <<$w"$'\n## What happens now\nIt breaks.\n## Cause\nThe file is never trimmed.\nBenefit: The form works.\nEOF\n)"'
+done
+refused "gh issue create --title 'Fix it' --label bug --body \"\$(cat <<'EOF';"$'\n## What happens now\nIt breaks.\nBenefit: The form works.\nEOF\n)"'
+}
 # The filing command's own body is still read: its here-document with a later command on its line, an inline body with
 # a later here-document (which made the whole line read as written, so its `\n` broke no line), and a filing command
 # after multibyte text (its place is counted in bytes).
@@ -65,7 +76,7 @@ c="echo $(printf 'é%.0s' {1..40}); gh issue create --title x --label bug --body
 out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || lastonly || fail "an issue after multibyte text was refused in $u; command: $c; output: $out"
 }
 
-cases=(inline subvar heredoc own)
+cases=(inline subvar heredoc semi own)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

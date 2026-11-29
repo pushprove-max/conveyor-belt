@@ -321,7 +321,9 @@ q '(.panels.belt.data.cards | map(.card)) == ["c-later"] and (.panels.health.dat
 q '.panels.needs.data.decisions == [] and .panels.health.data.limitError != null' "--publish keeps the slower parts the cycle read"
 # #858: the plugin's pane reads the limit from limit.json alone, as data.js outgrows any reader's cap; a publish that left it out
 # or stale lost the pane's weekly limit and pause warning.
-jq -e --argjson d "$(json)" '. == {limit: ($d.panels.health.data.limit | {usedPct, resetsAt})} and .limit.usedPct == 41.5' "$OUT/limit.json" >/dev/null \
+# The feed's snapshot has no rates, so no hour ran: the projection is there, each figure null.
+jq -e --argjson d "$(json)" '. == {limit: ($d.panels.health.data.limit | {usedPct, resetsAt}), projection: {ptsPerHour: null, projectedPct: null, hoursToReset: null}}
+  and .limit.usedPct == 41.5' "$OUT/limit.json" >/dev/null \
   || fail "limit.json beside data.js holds the health panel's usedPct and resetsAt: $(cat "$OUT/limit.json" 2>&1)"
 [ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' -o -name '.publish.lock' \) | head -n 1)" ] || fail "--publish leaves a temporary file or its lock: $(ls -A "$OUT")"
 # The first start: no cycle has kept its slow parts yet. The feed's card still reaches the page, those parts "not read yet".
@@ -331,7 +333,7 @@ env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST
 q '(.panels.belt.data.cards | map(.card)) == ["c-first"] and (.panels.health.data.limitError | test("not read yet"))
    and (.panels.lanes.error | test("not read yet")) and (.panels.needs.data.decisionsError | test("not read yet"))' \
   "--publish before the first cycle kept its parts puts the feed's card on the page at once"
-[ "$(jq -c . "$OUT/limit.json")" = '{"limit":null}' ] || fail "with no limit in the health panel limit.json says null, never the last limit: $(cat "$OUT/limit.json")"
+[ "$(jq -c . "$OUT/limit.json")" = '{"limit":null,"projection":{"ptsPerHour":null,"projectedPct":null,"hoursToReset":null}}' ] || fail "with no limit in the health panel limit.json says null, never the last limit: $(cat "$OUT/limit.json")"
 mv "$T/kept"/part-*.json "$OUT/cache/"
 touch -d '2 minutes ago' "$OUT/stream.json"; quiet; : > "$T/ssh-calls"
 run

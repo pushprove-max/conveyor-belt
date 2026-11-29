@@ -42,6 +42,7 @@ t_reservepool() {
     SLOT_ENV=x
     # shellcheck disable=SC2034
     for ((k = 1; k <= SLOT_N; k++)); do
+      # lint-traps: slot_mine pins this subshell and cpus_of reads its cores while it runs
       c=$(SLOT_K=$k; slot_mine && cpus_of "$BASHPID") || fail "slot $k's worker was not pinned"
       [ "$c" != $((n - 1)) ] && [ "$c" != $((n - 2)) ] && [[ $c =~ ^[0-9]+$ ]] || fail "slot $k's worker runs on core $c, a kept one"
     done ) || exit 1

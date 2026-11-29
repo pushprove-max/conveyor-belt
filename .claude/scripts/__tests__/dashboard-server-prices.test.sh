@@ -78,9 +78,11 @@ for bad in (('set', 'claude-new-9', '3', '15'), ('set', '-x', '1', '2', '3'), ('
 r = control('clear', 'claude-new-9')
 if r[0] != 200 or prices() is not None:
     fail('override_cleared', '%s, the pack holds %s' % (r, prices()))
-# The Model prices panel's other changes reach the pack: Add model, a display name, an alias (This is…), Remove.
+# The Model prices panel's other changes reach the pack: Add model, a display name, an alias (This is…), Remove. An
+# agy model is added under antigravity (bug caught: the server refused that provider, so the Board could not price one).
 for args in (('add', 'my-model', 'other', 'My model', '1', '2', '0.1', '1.5'), ('name', 'claude-opus-5-5', 'Opus (proxy)'),
-             ('alias', 'claude-opus-5-5', 'add', 'proxy/opus'), ('remove', 'my-model')):
+             ('alias', 'claude-opus-5-5', 'add', 'proxy/opus'), ('remove', 'my-model'),
+             ('add', 'gemini-9-x', 'antigravity', 'Gemini 9 X', '1', '2', '0.1'), ('remove', 'gemini-9-x')):
     r = control(*args)
     if r[0] != 200:
         fail('model_changes_saved_in_the_pack', '%s answered %s' % (args, r))

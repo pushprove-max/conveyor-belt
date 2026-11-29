@@ -99,10 +99,14 @@ t_benefithold() {
 # Bugs: the gate takes a `Benefit approved:` line as the owner's yes though a collaborator put it there: in their own
 # issue (#3) or in the owner's (#4); when the owner later saves the text for another reason, such as a typo (#6); when
 # the owner took the line out after the issue list was read (#7); when the history that names who put it there is
-# not read whole (#9 to #12); or when a collaborator rewrote the issue under the owner's line (#13). And the owner's line does not release the issue: the line of the account gh is signed in
+# not read whole (#9 to #12); when a collaborator rewrote the issue under the owner's line (#13), even after the owner
+# then fixed a typo in the rewrite with no new yes (#14), also when that fix trims a trailing space from a copy of the
+# approval line the collaborator added, which makes two exact copies of the owner's line (#16). And the owner's line does not release the issue: the line of
+# the account gh is signed in
 # as, which is not the repository's owner (#2: an organization owns the repository, and its owner runs Conveyor), the
-# owner's line in a collaborator's issue as procedures.md says (#5), or the owner's line put back after a collaborator
-# took out the same line (#8). The issues are read as a pick reads them (openissues() through the gh stub's GraphQL
+# owner's line in a collaborator's issue as procedures.md says (#5), the owner's line put back after a collaborator
+# took out the same line (#8), or a new yes after a collaborator's rewrite that adds the same dated line a second time
+# beside the old one, as Foreman does on a yes the same day (#15). The issues are read as a pick reads them (openissues() through the gh stub's GraphQL
 # answers: viewer m, repository owner o, collaborator c), then upnext.
 t_benefitowner() {
   # Each issue: held (the benefit rule) or not, its author, its edit history (oldest first, the first the text as
@@ -122,7 +126,12 @@ t_benefitowner() {
      {number: 10, held: true, author: "c", edits: [v("c"; $a), v("o"; $b)], editTotal: 3},
      {number: 11, held: true, author: "c", edits: [v("o"; $b)]},
      {number: 12, held: true, author: "c", edits: [v("c"; $a), v("o"; $b)], gqlBody: "\($b)\nEdited after."},
-     {number: 13, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop the index.")], body: "\($b)\nAlso drop the index."}]
+     {number: 13, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop the index.")], body: "\($b)\nAlso drop the index."},
+     {number: 14, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index."), v("o"; "\($b)\nAlso drop the index.")], body: "\($b)\nAlso drop the index."},
+     {number: 15, held: false, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop the index."), v("m"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")],
+      body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 16, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\nBenefit approved: 2026-11-27 "),
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'

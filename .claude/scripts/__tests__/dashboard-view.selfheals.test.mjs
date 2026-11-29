@@ -241,11 +241,11 @@ test('Self-heals: "What is a self-heal?" is closed at first, opens on a click wi
 });
 
 // Bugs: a chip, the sort or the search showed rows of another kind, order or text; a chip's count was not of its kind.
-test('Self-heals: the filter chips for all seven kinds, the sort and the search pick and order the rows', () => {
+test('Self-heals: the filter chips for all eight kinds, the sort and the search pick and order the rows', () => {
   const { w } = open();
   const chips = Object.fromEntries(qa(w, '.sh-chip').map((c) => [c.dataset.kind, c.querySelector('.sh-chip-n').textContent]));
-  assert.deepEqual(chips, { all: '5', wait: '1', again: '1', text: '0', extra: '0', docs: '0', cleanup: '1', guarded: '1' });
-  assert.deepEqual(qa(w, '.sh-chip').map((c) => c.textContent.replace(/\s*\d+$/, '')), ['All', 'Waits longer', 'Runs again', 'Text fixes itself', 'Extra work only', 'Docs or comment', 'Cleanup', 'Already guarded']);
+  assert.deepEqual(chips, { all: '5', harm: '0', wait: '1', again: '1', text: '0', extra: '0', docs: '0', cleanup: '1', guarded: '1' });
+  assert.deepEqual(qa(w, '.sh-chip').map((c) => c.textContent.replace(/\s*\d+$/, '')), ['All', 'Real bugs', 'Waits longer', 'Runs again', 'Text fixes itself', 'Extra work only', 'Docs or comment', 'Cleanup', 'Already guarded']);
   q(w, '.sh-chip[data-kind="guarded"]').focus(); q(w, '.sh-chip[data-kind="guarded"]').click();
   assert.equal(w.document.activeElement, q(w, '.sh-chip[data-kind="guarded"]'), 'bug: a chip pressed from the keyboard lost the focus');
   assert.deepEqual(rowIds(w), ['h0000000000a3']);
@@ -351,6 +351,36 @@ test('Self-heals: checked rows show the "N selected" bar with Move up to harm an
   assert.deepEqual(sent.flatMap((b) => b.args.slice(1)).sort(), ids.concat('h0000000000a3').sort(), 'each checked entry once');
   assert.deepEqual(rowIds(w), []);
   assert.ok(q(w, '.sh-bar').hidden, 'the bar leaves with the rows');
+});
+
+// Bugs (issue 1916): no control checked every row a filter shows, so each row was ticked by hand; Select all shown
+// must check only the rows shown, clear only those, keep a hidden row's check, and read on only when each shown row is.
+test('Self-heals: Select all shown checks and clears only the rows the kind chip shows', () => {
+  const more = Array.from({ length: 6 }, (_, i) => entry(`h00000000000b${i}`, { time: iso(T0 - DAY), area: null, effect: 'cleanup', why: 'w', finding: `[P3] m.sh:${i + 1} a dead line` }));
+  const { w } = open({ entries: ENTRIES.concat(more) });
+  const all = () => q(w, '.sh-pick [data-act="pick-all"]');
+  const set = (b, on) => { b.checked = on; b.dispatchEvent(new w.Event('change', { bubbles: true })); };
+  const checked = () => qa(w, '.sh-entries .sh-row').filter((r) => r.querySelector('.sh-check').checked).map((r) => r.dataset.key.split(':')[1]);
+  assert.equal(q(w, '.sh-pick').textContent, 'Select all shown (11)');
+  set(q(w, '.sh-row[data-key="sample:h0000000000a3"] .sh-check'), true);
+  q(w, '.sh-chip[data-kind="cleanup"]').click();
+  const cleanup = rowIds(w);
+  assert.equal(cleanup.length, 7);
+  assert.equal(q(w, '.sh-pick').textContent, 'Select all shown (7)', 'N is the rows the chip shows');
+  assert.equal(all().checked, false);
+  set(all(), true);
+  assert.deepEqual(checked(), cleanup, 'every shown row is checked');
+  assert.equal(all().checked, true);
+  assert.equal(q(w, '.sh-bar-n').textContent, '8 selected', 'the seven shown and the row checked before the filter');
+  set(q(w, `.sh-row[data-key="sample:${cleanup[0]}"] .sh-check`), false);
+  assert.equal(all().checked, false, 'off once a shown row is unchecked by hand');
+  set(all(), true); set(all(), false);
+  assert.deepEqual(checked(), [], 'unchecked: the shown rows are cleared');
+  assert.equal(q(w, '.sh-bar-n').textContent, '1 selected', 'the hidden row keeps its check');
+  q(w, '.sh-chip[data-kind="all"]').click();
+  assert.deepEqual(checked(), ['h0000000000a3'], 'no row the chip hid was checked by Select all shown');
+  q(w, '.sh-chip[data-kind="text"]').click();
+  assert.equal(q(w, '.sh-pick'), null, 'not drawn with no row shown');
 });
 
 // Bugs: the empty page did not say what it is for; a failed read emptied the page, or kept it with no time, so the

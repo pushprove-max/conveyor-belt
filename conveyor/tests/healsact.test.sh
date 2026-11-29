@@ -258,3 +258,49 @@ t_healssightings() {
   fx_in "healsseen c4 4 'F-one Proof: a.sh:2'" > /dev/null
   [ "$(jq -c .sightings "$ST/healsdropped.jsonl")" = 3 ] || fail "a sighting of an expired entry did not count: $(cat "$ST/healsdropped.jsonl")"
 }
+
+# Bug (issue 1919): `heals batch` filed one card with every open entry of its area, so an area of 23 entries gave one
+# card too large to build and review. Here 23 entries of z.sh (12), m.sh (7) and a.sh (4), written to the list newest
+# file first: the cards hold at most 10 entries, grouped by file, the groups and their entries soonest to leave first
+# (z.sh's z00, seen again late, leaves last of its file); z.sh is cut into 10 and 2, the 2 share a card with m.sh, a.sh
+# does not fit there and starts the third. In file order (a, m, z) the batch gives four cards. Only the a.sh card,
+# all cleanup, has the Cleanup: line and no type label; the mixed one keeps the type label and no Cleanup: line.
+t_healsbatchsplit() {
+  local out exp='' x
+  setup '[]'
+  jq -cn '(range(4) | {id: "h-a0\(.)", time: "2026-11-2\(.)T00:00:00Z", file: "a.sh", effect: "cleanup"}),
+    (range(7) | {id: "h-m0\(.)", time: "2026-11-1\(. + 3)T00:00:00Z", file: "m.sh", effect: "cleanup"}),
+    (range(12) | {id: "h-z\(if . < 10 then "0" else "" end)\(.)", time: "2026-11-\(if . < 9 then "0" else "" end)\(. + 1)T00:00:00Z", file: "z.sh", effect: "self-heals"}
+      | if .id == "h-z00" then .seen = "2026-11-28T00:00:00Z" else . end)
+    | . + {card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P2] \(.file):1 entry \(.id)", why: "it heals", from: "review"} | del(.file)' >> "$ST/selfheals.jsonl"
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch area:engine of 23 entries failed: $out"
+  [ "$(wc -l <<<"$out")" = 4 ] && [ "$(tail -n 1 <<<"$out")" = 'conveyor: filed 3 batch cards for 23 entries of area:engine' ] \
+    || fail "heals batch area:engine of 23 entries did not print a line for each of 3 cards, then the line of them all: $out"
+  [ "$(jq -sc 'map([.title, (.labels | map(.name))])' "$STUB/filed")" = '[["Self-heals batch: area:engine (1 of 3, 10 findings)",["bug","P2","area:engine"]],["Self-heals batch: area:engine (2 of 3, 9 findings)",["bug","P2","area:engine"]],["Self-heals batch: area:engine (3 of 3, 4 findings)",["P2","area:engine"]]]' ] \
+    || fail "heals batch area:engine of 23 entries did not file 3 cards of 10, 9 and 4 with their titles and labels: $(jq -sc 'map([.title, (.labels | map(.name))])' "$STUB/filed")"
+  [ "$(jq -sc 'map(.body | contains("\nCleanup: "))' "$STUB/filed")" = '[false,false,true]' ] \
+    || fail "heals batch area:engine of 23 entries: only the all-cleanup third card must have the Cleanup: line: $(jq -sc 'map(.body | contains("\nCleanup: "))' "$STUB/filed")"
+  for x in a00=100103 a01=100103 a02=100103 a03=100103 m00=100102 m01=100102 m02=100102 m03=100102 m04=100102 m05=100102 m06=100102 \
+    z00=100102 z01=100101 z02=100101 z03=100101 z04=100101 z05=100101 z06=100101 z07=100101 z08=100101 z09=100101 z10=100101 z11=100102; do exp+="h-$x "; done
+  [ "$(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") " = "$exp" ] \
+    || fail "heals batch area:engine of 23 entries did not mark each entry with the card it went into: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl")"
+  # Each body names its own entries, each once, in the order they leave the list (not only the marks above).
+  x=$(jq -r '.body | [match("\\(list entry (h-[a-z0-9]+)\\)"; "g").captures[0].string] | join(" ")' "$STUB/filed")
+  [ "$x" = $'h-z01 h-z02 h-z03 h-z04 h-z05 h-z06 h-z07 h-z08 h-z09 h-z10\nh-z11 h-z00 h-m00 h-m01 h-m02 h-m03 h-m04 h-m05 h-m06\nh-a00 h-a01 h-a02 h-a03' ] \
+    || fail "heals batch area:engine of 23 entries: a card body lacks an entry, names one twice or out of the order they leave the list: $x"
+}
+
+# Bug (issue 1919): a batch of more than 10 entries cut into cards lost the sheet's --title and File held on its later
+# cards, or put an entry with no time (written before the list was dated) in the first card, though it leaves the list
+# last. 11 entries that name no file are one group, cut into 10 and 1.
+t_healsbatchsplittitle() {
+  local out
+  setup '[]'
+  jq -cn 'range(11) | {id: "h-b\(.)", time: "2026-11-\(10 + .)T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] a late redraw \(.)", why: "it heals", effect: "self-heals", from: "review"}
+    | if .id == "h-b0" then del(.time) else . end' >> "$ST/selfheals.jsonl"
+  out=$(loop heals batch area:board --held --title 'Board batch' 2>&1) || fail "heals batch area:board --held --title 'Board batch' of 11 entries failed: $out"
+  [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["Board batch (1 of 2)","Board batch (2 of 2)"]' ] && [ "$(loop control | jq -c .held)" = '[100101,100102]' ] \
+    || fail "heals batch area:board --held --title 'Board batch' of 11 entries did not file 2 cards with the title and its number, both held: $(jq -sc 'map(.title)' "$STUB/filed") $(loop control | jq -c .held) $out"
+  [ "$(jq -rs 'map(objects | select(.batched == 100102) | .id) | join(" ")' "$ST/selfheals.jsonl")" = h-b0 ] \
+    || fail "heals batch area:board ... of 11 entries did not put h-b0, with no time, alone in the second card: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl")"
+}

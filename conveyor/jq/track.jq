@@ -114,11 +114,13 @@
           # A pass before the first review (before: "review", pretest(), lib/cardland.sh) leaves the step to come: the Test step runs after the reviews.
           # ag: what of the last run before the review passed only on re-run, [{file, cases}] (rows.jq again); a later pass that went
           # first time (ranFiles, ranCases) and ran not each of them kept their pass (tests(): <worktree>.rerun), so it is drawn rerun too.
-          # An entry was run again when that pass ran its file whole (no ranCases of it), or ran each of its cases.
+          # An entry was run again when that pass ran its file whole (no ranCases of it, or in ranWhole: a case a fix removed or
+          # renamed is in none of its case lines), or ran each of its cases.
           elif $l.step == "test" then add(3) | .runs = (.runs // 0) + (if $l.rerun != null then 2 else 1 end) | .s[3].state = (if $l.result == "pass" and $l.before != "review" then "done" else "todo" end)
             | .s[3].rerun = (if $l.result == "pass" and $l.reused == true then .s[3].rerun == true
                 elif $l.ranFiles != null then any((.ag // [])[]; . as $a | ($a.file | IN($l.ranFiles[]) | not)
-                  or (($l.ranCases // {})[$a.file] as $rc | $rc != null and ($a.cases == [] or any($a.cases[]; IN($rc[]) | not))))
+                  or (($l.ranCases // {})[$a.file] as $rc | $rc != null and ($a.file | IN(($l.ranWhole // [])[]) | not)
+                    and ($a.cases == [] or any($a.cases[]; IN($rc[]) | not))))
                 else $l.result == "pass" and $l.rerun != null end)
             | .ag = (if $l.before == "review" then $l.again // [] else .ag end)
             | if ($l.wait | type) == "number" and ($l.run | type) == "number" then .s[3].wait = (.s[3].wait // 0) + $l.wait | .s[3].run = (.s[3].run // 0) + $l.run else . end

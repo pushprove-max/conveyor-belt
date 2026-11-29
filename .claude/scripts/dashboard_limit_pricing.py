@@ -4,6 +4,8 @@
 import hashlib  # dashboard_limit.py imports these; named here so a linter reading this file alone finds them
 import json
 import os
+import re
+import time
 
 
 def canon(m):
@@ -208,12 +210,23 @@ def lane_hits(path, wt, worktree):
     return hits
 
 
+def rate_at(m, when):
+    """The PRICES row of m at the time `when` (a step's ISO time, 2026-11-29T08:50:58Z): the new rate of PRICES_FROM
+    on and after its day, else PRICES[m]. A `when` that does not start with a date is today (UTC). A rate the pack
+    sets (OVERRIDDEN) is one rate on every day."""
+    w = when[:10] if isinstance(when, str) and re.match(r"\d{4}-\d{2}-\d{2}", when) else time.strftime("%Y-%m-%d", time.gmtime())
+    g = globals()  # dashboard_limit.py's tables, run in this namespace: globals() names them for a linter
+    day, p = g["PRICES_FROM"].get(m, (None, None))
+    return p if day is not None and m not in g["OVERRIDDEN"] and w >= day else g["PRICES"][m]
+
+
 def known(m):
-    """The price row a model ID is priced at (the ID, or it with no [1m] and no date at its end, through the pack's
-    aliases), or None when the table has no row for it."""
+    """The price row a model ID is priced at (the ID, or it with no [1m] and no date at its end, or an agy Gemini or
+    Claude slug with no effort at its end, through the pack's aliases), or None when the table has no row for it."""
     if not isinstance(m, str):
         return None
-    for c in (m, re.sub(r"\[[^]]*\]$", "", m), re.sub(r"-\d{8}$", "", re.sub(r"\[[^]]*\]$", "", m))):
+    agy = re.sub(r"^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$", r"\1", m)
+    for c in (m, re.sub(r"\[[^]]*\]$", "", m), re.sub(r"-\d{8}$", "", re.sub(r"\[[^]]*\]$", "", m)), agy):
         if canon(c) in PRICES:
             return canon(c)
     return None
@@ -236,8 +249,8 @@ def card_costs(part, lines=None, kept=None, dest=None):
     step's `live` names its model too; one that does not is running now, so it is priced at the card's `models` (the
     models in force), which is the model running it.
 
-    A step's split is its whole session, not one request, so it is priced at the PRICES rate with no long-prompt
-    step. A test run spends no tokens: it is $0 at any model. A step that cannot be priced has usd null and says why
+    A step's split is its whole session, not one request, so it is priced at the PRICES rate of the day it ran
+    (rate_at) with no long-prompt step. A test run spends no tokens: it is $0 at any model. A step that cannot be priced has usd null and says why
     in `unpriced` (no model recorded, no price for its model, no token split recorded, its usage could not be read, a
     count that is not a number); its card's usd is then null too, never the sum of the priced part. The snapshot's
     totals sum the priced steps and count the ones left out.
@@ -342,7 +355,8 @@ def card_costs(part, lines=None, kept=None, dest=None):
             return d, m, why, by
         by = by or {}
         for a in also:
-            x = usd({"step": step.get("step"), "model": a.get("model"), "usage": a.get("usage"), "stats": a.get("stats")}, None)
+            x = usd({"step": step.get("step"), "model": a.get("model"), "usage": a.get("usage"), "stats": a.get("stats"),
+                     "time": step.get("time")}, None)
             if x[0] is None:
                 return x
             d = round(d + x[0], 4)
@@ -369,7 +383,7 @@ def card_costs(part, lines=None, kept=None, dest=None):
         m = step.get("model")
         if isinstance(m, str) and m.startswith("opencode:") and known(m) is not None:
             k = known(m)
-            d = round(split(n, PRICES[k]), 4)
+            d = round(split(n, rate_at(k, step.get("time"))), 4)
             return d, k, None, {k: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
         if isinstance(m, str) and m.startswith("opencode:"):
             c = u.get("cost")
@@ -383,7 +397,7 @@ def card_costs(part, lines=None, kept=None, dest=None):
                 return None, None, f"no price for the model that ran it: {', '.join(str(m) for m in bad)}", None
             if len(r) == 1:
                 m = known(next(iter(r)))
-                d = round(split(n, PRICES[m]), 4)
+                d = round(split(n, rate_at(m, step.get("time"))), 4)
                 return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
             parts, hours = {}, {}
             for m, mu in r.items():
@@ -406,7 +420,7 @@ def card_costs(part, lines=None, kept=None, dest=None):
                 h = min(h, parts[m][1])
                 parts[m][1] -= h
                 parts[m][2] += h
-            cost = {m: split(k, PRICES[m]) for m, k in parts.items()}
+            cost = {m: split(k, rate_at(m, step.get("time"))) for m, k in parts.items()}
             by = {m: {"usd": round(cost[m], 4), "tokens": k[0] + k[1] + k[2] + k[4]} for m, k in parts.items()}
             return round(sum(cost.values()), 4), max(cost, key=cost.get), None, by
         m = model(step, models)
@@ -414,10 +428,10 @@ def card_costs(part, lines=None, kept=None, dest=None):
             return None, None, "no model recorded", None
         if known(m) is None:
             return None, None, f"no price for its model: {m}", None
-        d = round(split(n, PRICES[known(m)]), 4)
+        d = round(split(n, rate_at(known(m), step.get("time"))), 4)
         return d, known(m), None, {known(m): {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
 
-    table, aliases = {m: list(p) for m, p in PRICES.items()}, dict(ALIASES)
+    table, aliases = {m: list(rate_at(m, None)) for m in globals()["PRICES"]}, dict(globals()["ALIASES"])
     pack = part.pop("prices", None)
     use_prices(pack)
     part["table"], part["aliases"] = table, aliases
@@ -620,8 +634,9 @@ def work_cost(part):
             s.pop("pricedBy", None)
     got = [s["usd"] for s in steps if s.get("usd") is not None]
     n = len(steps) - len(got)
-    basis = {m: dict(zip(PRICE_KEYS + ("cacheWrite",), list(PRICES[m][:3]) + [write_rate(PRICES[m])]))
-             for s in steps for m in (s.get("pricedBy") or {}) if m in PRICES}
+    g = globals()  # dashboard_limit.py's tables, run in this namespace: globals() names them for a linter
+    basis = {m: dict(zip(g["PRICE_KEYS"] + ("cacheWrite",), list(r[:3]) + [write_rate(r)]))
+             for s in steps for m in (s.get("pricedBy") or {}) if m in g["PRICES"] for r in [rate_at(m, s.get("time"))]}
     return {"usd": round(sum(got), 4) if got or not n else None, "state": "known" if not n else "partial" if got else "unknown",
             "unpriced": n, "basis": basis}
 

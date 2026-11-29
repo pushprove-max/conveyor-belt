@@ -36,9 +36,9 @@ t_flakyrerun() {
 
 # A card's files run side by side, so the time limit stops several at once: testfails() lists them all in stopped,
 # and timeout names the one that ran out of time. Bug: b.test, only stopped beside c.test, got an entry as a case that
-# failed and then passed, though run one at a time (#1594) it would not have begun. Only c.test gets one, and a.test,
-# stopped by its own limit (ownLimit) though timeout names only the last, both from the first run alone (notpassed) and
-# from a run again that passed them (passedagain).
+# failed and then passed, though run one at a time (#1594) it would not have begun. Only a.test, stopped by its own
+# limit (ownLimit) though timeout names only the last, gets one, both from the first run alone (notpassed) and from a
+# run again that passed them (passedagain); c.test, stopped by the step's limit, is t_flakyruntimeout's.
 t_flakyrunstopped() {
   setup '[]'
   local w=$T/$CASE/cards/c20260101T000000-repo-7 v=$T/$CASE/cards/c20260101T000000-repo-8
@@ -46,8 +46,30 @@ t_flakyrunstopped() {
   jq -cn '{exit: 124, failures: {files: [], timeout: {sec: 1, file: "c.test"}, stopped: ["a.test", "b.test", "c.test"], ownLimit: ["a.test"]}}' | tee "$v.first" > "$w.first"
   ( STATE=$ST/cards.jsonl; . "$SRC/lib/flaky.sh"; eval "$(sed -n '/^clock() {/p' "$SRC/lib/control.sh"; sed -n "/^NOTPASSED=/,/unique;'\$/p" "$SRC/lib/testrun.sh")"
     flakyrun "$w" && flakyrun "$v" '{"passed":["a.test","b.test","c.test"],"okcases":[],"passcases":[]}' ) || fail "flakyrun failed"
-  [ "$(fl '[.entries[] | [.case, .issue] | join(" ")] | join("|")')" = 'a.test 7|c.test 7|a.test 8|c.test 8' ] \
-    || fail "with b.test only stopped beside c.test, which timed out, and a.test stopped by its own limit, the entries were not a.test's and c.test's alone, from the first run and the run again: $(cat "$ST/flaky.json" 2>&1)"
+  [ "$(fl '[.entries[] | [.case, .issue] | join(" ")] | join("|")')" = 'a.test 7|a.test 8' ] \
+    || fail "with b.test only stopped beside c.test, which the step's limit stopped, and a.test stopped by its own limit, the entries were not a.test's alone, from the first run and the run again: $(cat "$ST/flaky.json" 2>&1)"
+}
+
+# Bug (#1927): a file the step's time limit stopped while it ran (timeout.file) and that passed on the re-run got a
+# flaky entry, and in time a flaky-test issue and a card that found nothing wrong with it. A stop by the step's limit
+# is no failure of the file: x.test gets no entry from the first run alone (card 7) or from a run again that passed it
+# (card 8). A case that failed in it before the stop still counts (card 9): only that case gets an entry.
+t_flakyruntimeout() {
+  setup '[]'
+  local w=$T/$CASE/cards/c20260101T000000-repo-7 v=$T/$CASE/cards/c20260101T000000-repo-8 u=$T/$CASE/cards/c20260101T000000-repo-9
+  mkdir -p "${w%/*}"
+  jq -cn '{exit: 124, failures: {files: [], timeout: {sec: 1, file: "x.test"}, stopped: ["x.test"]}}' | tee "$v.first" > "$w.first"
+  jq -cn '{exit: 124, failures: {files: [{file: "x.test", cases: [{name: "one"}]}], timeout: {sec: 1, file: "x.test"}, stopped: ["x.test"]}}' > "$u.first"
+  ( STATE=$ST/cards.jsonl; . "$SRC/lib/flaky.sh"; eval "$(sed -n '/^clock() {/p' "$SRC/lib/control.sh"; sed -n "/^NOTPASSED=/,/unique;'\$/p" "$SRC/lib/testrun.sh")"
+    flakyrun "$w" && flakyrun "$v" '{"passed":["x.test"],"okcases":[],"passcases":[]}' && flakyrun "$u" '{"passed":["x.test"],"okcases":[],"passcases":[]}' ) || fail "flakyrun failed"
+  [ "$(fl '[.entries[]? | [.case, .issue] | join(" ")] | join("|")' 2>/dev/null)" = 'x.test: one 9' ] \
+    || fail "of x.test stopped by the step's limit and passing on re-run (cards 7 and 8), and x.test failing case one before that stop (card 9), the entries were not card 9's x.test: one alone: $(cat "$ST/flaky.json" 2>&1)"
+  [ "$(flakyfiled)" = 0 ] || fail "a file stopped by the step's limit filed a flaky-test issue: $(cat "$STUB/filed")"
+  # The pass line (firstrun()) still names x.test as stopped, with no flaky verdict for it; card 9's case keeps its own.
+  local r
+  r=$(eval "$(sed -n '/^NOTPASSED=/,/unique;.$/p; /^firstrun() {/,/^}/p' "$SRC/lib/testrun.sh")"; firstrun "$w" pass; firstrun "$u" pass)
+  [ "$(jq -sc 'map([.reason, .verdicts])' <<<"$r")" = '[["passed on re-run: x.test",[]],["passed on re-run: x.test, x.test: one",[{"case":"x.test: one","verdict":"flaky"}]]]' ] \
+    || fail "the pass lines of x.test stopped by the step's limit (card 7) and of its case one failed before (card 9) do not name x.test with a flaky verdict for case one alone: $r"
 }
 
 # Bug (O196): flakyrun() gave jq the run again's testfails() as one argument (--argjson); over 128 KiB (here 900 cases

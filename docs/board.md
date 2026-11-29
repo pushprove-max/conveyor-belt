@@ -89,6 +89,10 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
+  - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
+    a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
+    declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
+    Split check row of Health counts its first-review GO rate the same way.
   - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
@@ -100,8 +104,8 @@ the note under **Pause all projects** say what the button does, at each width.
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-- **Rules**: the panels **Rules**, **Projects and Foremen** (closed to its heading until you open it), **Presets**,
-  **Preview**, **Edit preset**, **Presets on this machine** and **Model prices**. Projects and Foremen shows each
+- **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
+  **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it.
@@ -184,6 +188,8 @@ The status mark in the head tells you how new the data is:
 When the mark says **Stale**, **No data** or **Feed stopped**, a line under the head tells you what to do. When it
 says **Live** or **Polling**, there is no line.
 
+The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too.
+
 **Restart the Board's feed** is in each place that tells you to press it:
 
 - A panel that could not read its data shows the button next to its error text.
@@ -229,6 +235,9 @@ is.
 
 ## Needs you
 
+- **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
+  is lost.`, the card shows the level (P0 to P3) as a chip, then the sentence, then the file and line as code. This
+  is the same in each list of cards and on the Board.
 - **Issues from others.** A held issue that a collaborator or someone outside the project opened waits for your yes.
   Needs you shows one line for each project, such as "2 issues from collaborators wait for your yes", with **Read
   them** and **Later**. The top band's Needs you count includes the line. **Read them** shows one issue at a time,
@@ -320,6 +329,10 @@ is.
 
 ## Health and Lanes
 
+- A row's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
+  one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
+  tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
+  code of more than 56 characters shows in its own box.
 - **Flaky tests** in Health lists each test case on its own row under **Show output**. A row shows the name, a count
   ("3 times") and the issue filed for it, as a link, when there is one.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
@@ -387,9 +400,10 @@ is.
 
 ## Set up a new repository
 
-The first time the Board opens for a repository, a box asks you to set each project rule. It asks every project rule
-that the Rules tab shows for the project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names
-each step:
+Until you set up a repository, the **Rules** tab shows its setup above the panels, and the tab's mark shows 1. No other
+tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
+Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
+project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step:
 
 1. **What to build**: Build issues, Never build, Split large issues and its limits, Settings by card group, Self-heals
    expiry and Automatic docs sweeps.
@@ -405,11 +419,11 @@ each step:
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
-selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
+selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
-**Copy from a project**, at the top of the box, lists the other projects on the Board. Pick one, and each step shows
+**Copy from a project**, at the top of the setup, lists the other projects on the Board. Pick one, and each step shows
 that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
-Test step runs tests** is already On in this project, and the box does not ask that rule, **Test step** shows this
+Test step runs tests** is already On in this project, and the setup does not ask that rule, **Test step** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default. A rule that has the same value in both
@@ -426,23 +440,27 @@ else its default, else its value now. Then it shows the next step. On the last s
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
 If Lanes and Cards at once are both not set, no Cards at once is copied from a project, and a lane past the default of
-Cards at once has kinds, **Next** does not set them. The default would remove that lane. The box names the lane. Click
+Cards at once has kinds, **Next** does not set them. The default would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
 and each change there removes the lanes past the value it saves.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
-**Settings by card group**, **Keep this value** and **Next** do not set it. The box tells you to save or cancel that change
+**Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
 first.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
-**Set up later**, or Escape, closes the box until the next time the Board opens. While the repository is not set up, a line
-at the top says **Conveyor is not set up for this repository yet**. Its **Set up** button opens the box again.
+**Set up later** hides the setup until the next time the Board opens, and moves the focus to the heading of the first
+panel. While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
+this repository yet**. Its **Set up** button shows the setup again and moves the focus to its title.
 
-**Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
-rule that you did not set, the box does not open by itself. A line at the top says **<n> new rules to review**. Its
-**Review** button opens the box, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
+**Finish** records the setup in the project's control record. The setup then goes, and the focus moves to the heading
+of the first panel. When a newer Conveyor has a
+rule that you did not set, the setup does not show by itself. A line on the Rules tab says **<n> new rules to review**. Its
+**Review** button shows the setup, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
 
-The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for Outside issues, which has one
+On a phone, each rule's controls are below its name and help, and the steps wrap.
+
+The setup does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for Outside issues, which has one
 choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
@@ -460,7 +478,8 @@ Each row shows the rule name, one short line on what it does, and its control. A
 one control, and the value in force is the selected part.
 
 1. **Models**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a model,
-   then an effort ([Models](configuration.md#models)). The Judge is also On or Off. **May decline as a rare case**
+   then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity (`agy`).
+   For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models. The Judge is also On or Off. **May decline as a rare case**
    has one switch for each level, P0 to P3. Turn a level on to let the Judge decline a finding at that level as a rare
    case. **Findings the Judge always accepts** lists the
    finding kinds the Judge accepts every time. **Account** and **Review account** pick the accounts
@@ -493,7 +512,8 @@ one control, and the value in force is the selected part.
    The Board reads the login again with each refresh, so the button comes on after you log in. For a Linux box, type
    the **ssh target** and the **Folder there**, then press **Use this box**. **Check the box** stays off while you
    edit the target and has not saved it. **Check the
-   box** shows each line of `suite-machine check` with "ok" or "missing". For a devbox with a box named, the check reads
+   box** shows each line of `suite-machine check` with "ok" or "missing". When the host does not run the check, the row
+   shows its reply one line a row, with **Copy the reply**. For a devbox with a box named, the check reads
    the account's list and does not ask for a box. With no box named, an admin's check also asks the account for a box
    under the tag, which can create one; a member's check does not. A missing tool shows **Set up now**, which
    is off until Conveyor can run `.conveyor/test-machine.sh` from the Board
@@ -507,7 +527,8 @@ one control, and the value in force is the selected part.
    command. Off, the sessions get the usual
    rules and run the tests of their change. **Skip the Test step** is Off by default. On, a card's Test step runs
    no test, and the run of its tests before its first review does not run either. The card lands after its
-   review, and its test line says that no test ran. The build and fix sessions still run their own tests. Off, the
+   review, and its test line says that no test ran. The track of each card of the project shows five steps, with
+   no Test step, unless its Test step failed or is in work. The build and fix sessions still run their own tests. Off, the
    step runs the tests of the change. **Reserved cores**
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
@@ -532,33 +553,47 @@ Queue column also shows each pinned card ID, after the pinned issues, with **Mov
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.
 
-**Model prices** lists the price of each model the Board knows, in dollars per million tokens: input, output, cache
-read and cache write. Each release updates the built-in prices. With no cache write price, a 5-minute cache write
-costs 1.25 times the input price. A 1-hour cache write costs twice the input price.
+**Model prices** shows what each model in use costs, in dollars per million tokens, where each price comes from, and
+how to change it. Conveyor prices each step of a card with these prices. Each release updates the built-in prices.
+With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice
+the input price. A price shows up to 4 decimal places.
 
-- **Search** finds a model by its ID, its display name or one of its other IDs.
-- **Seen but not priced** lists each model ID that this project's card sessions used in the last 30 days and that no
-  model or alias prices, with its session count. **This is…** marks the ID as a known model: pick the model (the Board
-  picks the likely one first). **Add as new model** opens Add model with the ID filled in. Needs you counts these
-  models ([Models](configuration.md#models)).
-- **Offered with no price** lists each model that a seat runs, or that the project's model list has
-  ([Models](configuration.md#models)), and that no model
-  or alias prices, with the seats that use it. It also lists each model that Needs you counts and that no other row
-  shows, such as the Codex model that a family name (`sol`) runs. It has the same two buttons. Needs you counts these
-  models too.
-- **In use by this project** comes first. Each row has a mark: builder, reviewer, judge, Tests or research lane, or the
-  number of sessions that used it in the last 30 days.
-- Then **Claude**, **OpenAI** and **Other**, by family, newest first. Older versions fold under "Older Claude models".
-  A model's fast mode is the second line of its row. A fast mode whose model has no price is a row of its own, with
-  its own marks and session count.
-- **OpenCode** lists the models that OpenCode can run on the build machine. Each says where its price comes from:
-  "as OpenCode reports" (the default), "your price" (**Set my price**; **Back to OpenCode's** undoes it), or the
-  price of a known model, when you mark the ID with **This is…**. Those not in use and not priced fold under "All
-  OpenCode models". An OpenCode model you add with **Add model** has a row like any added model.
+- The head line has one chip: "Each model in use has a price", or how many models in use have no price.
+- One tile for each seat: **Builder**, **Reviewer** and **Judge**. A tile shows the model of that seat, its ID, its
+  input and output price in large figures ("$4 in", "$20 out"), and its cache read and cache write prices. A chip
+  shows where the price comes from: "Built-in", "Set here" (your price, in the pack) or "No price" (each figure is
+  a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
+- **Also ran in the last 30 days** has one line for each model that this project's card sessions used and that no seat
+  has. A model that the Tests step or the research lane is set to, and that no card session used, is in the fold
+  below. A line shows the model's name, its input and
+  output price ("$2 / $10") and the chip of where its price comes from. Press a line to open it: its ID, its marks
+  (Tests, research lane, or the number of sessions in the last 30 days), its other IDs, and its buttons.
+- **N other models, not in use** is a fold. Open it to see **Find a model**, **+ Add model** and the first 8 models.
+  Type a model's ID, display name or one of its other IDs in **Find a model** to see up to 40 models that match. The
+  fold lists first each model that a seat or the project's model list offers with no price
+  ([Models](configuration.md#models)), then **Claude**, **OpenAI**, **Antigravity** and **Other** models by family,
+  newest first, then the models that OpenCode can run on the build machine.
+- **Antigravity** lists the Gemini models that antigravity (`agy`) runs. An `agy` model ID that ends in an effort, such
+  as `gemini-4-neon-high` or `claude-opus-5-5-high`, has the price of its model, `gemini-4-neon` or `claude-opus-5-5`.
+  When Google changes a model's price on a given day, a step has the price of the day it ran, and the Board shows
+  today's price.
+- A model ID that card sessions used and that no model or alias prices is a line under **Also ran**, with "No price"
+  and its session count. Needs you counts it ([Models](configuration.md#models)). So does a model with no price that a
+  seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
+  runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
+  likely one first). **Add as new model** opens Add model with the ID filled in.
+- A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
+  has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
+  price in its tile, and **Change this price** changes that price. When card sessions used that model at its
+  standard price, the model is a line under **Also ran**.
+- An OpenCode model says where its price comes from: "As OpenCode reports" (the default), "Set here" (**Set my
+  price**; **Back to OpenCode's** undoes it), or the price of a known model, when you mark the ID with **This is…**.
+  An OpenCode model that you add with **Add model** is like any added model.
 
-**Edit** opens a row in place: the display name, other IDs, and the four prices. **Save** saves the changes and
-**Cancel** drops them. A row with your price says "Saved, from the pack" and has **Reset to built-in**, which puts back
-the built-in price. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
+**Change this price** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
+(Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
+price set here has **Reset to built-in**, which puts back the built-in price. When two seats have one model, a change
+shows in both tiles at once. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
 the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast**.
 **Reset :fast** takes that price off: fast mode costs twice your price again, or the built-in price when the model
 has no price of yours. The button shows that price. A step priced from your price says "priced from your
@@ -571,7 +606,7 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. An added model is priced like a built-in one, has
-an "added" mark, and has **Remove**.
+an "added" mark when its line is open, and has **Remove**.
 
 Other IDs (aliases) are for a model that comes back under another ID, for example through a proxy or another
 provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as its model and shows the model's display
@@ -641,7 +676,7 @@ the three seats side by side under the setting (one under another on a narrow sc
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
 **Remove** to take a model off the list. The **Add a model** menu under the table lists the other models that the seat
-allows. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
+allows, antigravity models too. The effort menus of a model show the efforts of its CLI. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
 changes" beside them. **Save** sends each seat that changed, and no other. **Cancel** puts back the saved lists. If you
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
@@ -694,7 +729,40 @@ A card with no GitHub issue builds, is reviewed, is tested and lands as other ca
 steps and its result, and **Card text** shows the text that it came from. **File on GitHub** files an issue with the
 title and text of the card. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
-no **File on GitHub**.
+no **File on GitHub**. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
+commit to push, so its row has no **File on GitHub** either.
+
+### Rules presets
+
+The **Presets** panel is the first panel of the Rules tab, above the **Rules** panel. It holds every preset on the
+machine ([Rules presets](configuration.md#rules-presets)).
+
+The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
+preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no
+longer in the list, the line names it by its id and says **no longer in the list**. **Put back the preset** still
+works. The buttons **Save current
+rules as a preset**, **Export current rules**, **Import** and **New preset** follow.
+
+The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
+the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. A row shows the name,
+the kind, one line on what the preset does, its changes against the rules now (**Same as now** when it has none) and
+the projects on this machine that use it. Click a row to pick the preset. A long list scrolls in its place.
+
+The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
+now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
+reason. Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
+changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
+what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
+on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
+or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
+downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
+the projects that use the preset.
+
+In the editor, each rule has its own control and an **In preset** box. **Save** saves the preset. **Save as a new
+preset** saves a copy. **Cancel** closes the editor and saves nothing.
+
+In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
+above the list says so, and the list has only the built-in presets.
 
 ## Queued cards with no GitHub issue
 
@@ -743,9 +811,9 @@ in Held until each slice lands, and then Conveyor closes it. Its card says "Spli
 and lists each slice with its state: landed, building, blocked, waiting or held. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
 #20, #21)". When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
-for <card ids>" in place of **Held by you**, and has no **Queue**. After you release the umbrella with `conveyor.sh
-control release <umbrella issue>`, its closed card still holds it, and the same text shows in place of **Card
-closed**. A shut slice has "(shut)" after its id. Its card is
+for <card ids>" in place of **Held by you**, and has no **Queue**. While the split holds the umbrella,
+`conveyor.sh control release <umbrella issue>` refuses it and changes nothing, as does a **Queue** pressed on the Board
+before it showed the split, and a release that names the umbrella with card ids: it says "#<umbrella issue> is the umbrella of the split of card <card id>", and you queue its slices instead. A shut slice has "(shut)" after its id. Its card is
 in the group of its closed card, not in **Held by you**, and All open issues does not list it as held by you. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn".
 
@@ -989,6 +1057,12 @@ issue number, as a link, and the issue title.
 
 - In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
   axis.
+- An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
+  its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
+  sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what
+  blocked it. Open the line to see the full reason and the attempt's own steps.
+- In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
+  each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
   time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
   the name, chip and time are on one line and the bar is under them.
@@ -1628,7 +1702,7 @@ the list is for.
   another project, the filter ends.
 - **Entries**: a search (finding, file or card), **Sort** (**Leaves soonest**, **Newest**, **Seen most**, **Area**)
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
-  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Each row shows the
+  work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
   with no GitHub issue) and, when it was seen again, "seen N×". At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. Under
   the list, "Showing N of M" and **Dropped entries (M)**, which opens the M entries that left the list, each with its
@@ -1642,7 +1716,9 @@ the list is for.
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
   for your yes, as a review follow-up is. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm** and **Clear**.
+  **File a batch card**, **Move up to harm** and **Clear**. **Select all shown (N)**, above the rows, checks each
+  row that the search, the kind chip and the tile show now. Clear it to uncheck those rows. Rows that the filter
+  hides keep their checks.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Automatic docs sweeps**, in
@@ -1660,8 +1736,9 @@ the sheet shows No area, and the card gets the area of the file that its first e
 `other` area. When you check rows of two projects, **File a batch card** is off, and
 the bar says to check the entries of one project only.
 
-- **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File and queue ·
-  N entries**. **Cancel** and **Self-heals list** go back to the page.
+- **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
+  queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
+  **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
   shows no kind and no days left: each is docs drift, and the docs list never expires. Clear the checkbox to leave an entry out. The entry stays in
@@ -1672,14 +1749,16 @@ the bar says to check the entries of one project only.
   label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
   says when an entry is done, and a note says what happens when the card lands or you shut it.
 
-**File and queue** files the card with only the entries you keep, and the loop builds it in its turn, also when new
-issues start in Held. **File held**
-files it held: the loop does not build it until you release it. Click the button, then click it again. With
-`followupissues` off in Rules, the card has no GitHub issue. Filed entries leave the list with the next read. An
+**File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
+also when new issues start in Held. **File held**
+files them held: the loop does not build them until you release them. Click the button, then click it again. With
+`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than 10 entries files cards of
+at most 10 entries. The entries of one file go in one card when they fit. Each card gets the title with "(1 of 2)" and the
+next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
-The kind of a Cleanup or Already guarded entry is the judge's. For a self-heals entry, the Board reads the kind from
+The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the Board reads the kind from
 the judge's reason. A reason that names no kind, or an entry with no date, shows "not read".
 
 ## Accounts

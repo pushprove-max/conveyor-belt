@@ -249,13 +249,13 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .sheet-restore .sheet-note { margin-bottom: 0; }
 .keys-list { padding-left: var(--sp-4); }
 
-/* ---- the setup of a repository not yet onboarded (rules.js): the line above the panels, and the box over the page ---- */
+/* ---- the setup of a repository not yet onboarded (rules.js): the line and the setup, in the page above the panels,
+   as wide as the grid of panels. A row has its label and help on the left, its controls on the right (.rules-row). ---- */
 .onboard-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-3) var(--sp-4);
   border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-.onboard-back { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: var(--sp-4); background: rgba(12, 15, 21, .55); }
-.onboard-back[hidden] { display: none; }
-.onboard { display: flex; flex-direction: column; gap: var(--sp-3); width: min(760px, 100%); max-height: calc(100vh - 2 * var(--sp-4)); overflow: auto; padding: var(--sp-5);
-  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); animation: rise var(--motion) var(--ease); }
+.onboard { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-5);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); }
+.onboard[hidden] { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
 .onboard-steps { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .onboard-step[aria-current="step"] { color: var(--text); font-weight: 700; }
@@ -492,7 +492,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .output-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
 .output-note { color: var(--muted); }
 
-/* A card's track: the six steps Build, Review, Fix, Test, Land, Push in a row, joined by bars that fill as
+/* A card's track: the six steps Build, Review, Fix, Test, Land, Push (no Test for a project that skips it) in a row, joined by bars that fill as
    the card moves on, so the track reads as one bar of progress from left to right. Each state has a mark of its own
    shape (never colour alone): done ✓ with its time, now ▶ lit with its running time, to come · muted, skipped – and
    failed ✗. The step in progress beats now and then (belt.js); never under reduced motion. */
@@ -655,6 +655,15 @@ summary.tl-review { cursor: pointer; }
 /* A failing row's next step and its output each take a line of their own under the row's line. */
 .checks dd > .check-next, .checks dd > .output { flex: 1 1 100%; min-width: 0; }
 .check-next { color: var(--text); overflow-wrap: anywhere; }
+/* A long run of text drawn as parts (textParts, parts/app-parts.js): one list item a sentence after its Next: label;
+   a Metrics or Cost cell as one small item a part, the first in bold; an earlier attempt's Ended because under its line. */
+.is-sentences { display: block; }
+.text-sentences { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); list-style: disc; }
+.text-pills { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); }
+/* As mockup B draws them: each part a filled pill in small text; the first (bold) not filled, at the text's own size. */
+.text-pill { padding: 0 var(--sp-2); border-radius: 999px; background: var(--surface-2); font-size: var(--fs-xs); }
+strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight: 700; }
+.earlier-why { margin: var(--sp-1) 0 0; font-weight: 400; }
 .checks-fine { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .checks-fine > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .checks-fine > .checks { margin-top: var(--sp-2); }
@@ -914,9 +923,10 @@ summary.tl-review { cursor: pointer; }
 .rules-menu > summary::-webkit-details-marker { display: none; }
 .rules-menu-acts { position: absolute; right: 0; z-index: 2; display: grid; gap: var(--sp-1); padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .rules-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; }
-/* Pick settings: the row's parts one under another (title, switch, the setting's text, the seats), the three seats side by
-   side in a box each, one under another in a narrow panel. */
-.rules-row[data-rule="pick"] { grid-template-columns: minmax(0, 1fr); align-items: start; }
+/* Pick settings: its label and help on the left as in each row (stacked in a narrow panel, .rules-row), its controls one
+   under another on the right (switch, the setting's text, the seats), the three seats side by side in a box each, one
+   under another in a narrow panel. */
+.rules-row[data-rule="pick"] { align-items: start; }
 .rules-row[data-rule="pick"] .rules-ctl { display: grid; justify-items: start; }
 .rules-row[data-rule="pick"] .rules-ctl > .rules-off { max-width: 80ch; }
 .rules-pick-box { justify-self: stretch; display: grid; gap: var(--sp-2); }
@@ -932,31 +942,77 @@ summary.tl-review { cursor: pointer; }
 .rules-pick-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .rules-would { flex-basis: 100%; font-size: var(--fs-sm); color: var(--warn); }
 .rules-would:empty { display: none; }
-/* Rules presets (parts/rules-presets.js, the mockup the owner approved): the preset bar, the Presets cards, the
-   Preview and machine tables, the editor. Each value is a Board token. */
-.pre-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface-2); }
-.pre-bar .field { flex: 0 1 24ch; }
-.pre-name { font-weight: 700; }
-.pre-grow { flex: 1 1 auto; }
-.pre-cards { display: grid; gap: var(--sp-2); }
-.pre-card { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
-.pre-card[aria-current="true"] { border-color: var(--accent); border-left-width: 4px; background: var(--surface-2); }
-.pre-card-head, .pre-facts, .pre-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.pre-acts { margin-top: var(--sp-1); }
-.pre-acts .btn { min-height: 28px; }
+/* Rules presets: the one Presets panel (parts/rules-presets.js, redesign B the owner approved): the line Preset in
+   use, the list and the preset picked side by side (1.25 to 1), its diff, and the editor. Each value is a Board token. */
+.pre-area { display: grid; gap: var(--sp-3); }
+.pre-bar, .pre-tools, .pre-dhead, .pre-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.pre-grow { flex: 1 1 24ch; }
+.pre-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+.pre-listbox { display: grid; gap: var(--sp-2); min-width: 0; }
+.pre-listbox > .rules-note:empty { display: none; }
+.pre-find { flex: 1 1 20ch; max-width: 40ch; }
+.pre-count { margin-left: auto; }
+/* The list's body: at most 8 rows (348px) and it scrolls in its place, under a head that stays in view. */
+.pre-tscroll { max-height: 348px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pre-list thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); }
+.pre-list td { vertical-align: middle; padding: var(--sp-1) var(--sp-2); }
+.pre-prow { cursor: pointer; }
+.pre-prow:hover td, .pre-prow[data-on="true"] td { background: var(--surface-2); }
+.pre-prow[data-on="true"] td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+.btn.pre-pick { border: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 700; text-align: left; padding: var(--sp-1) 0; min-height: 32px; white-space: nowrap; }
+.pre-sum { color: var(--muted); max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pre-detail { display: grid; gap: var(--sp-3); min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.pre-detail[data-empty="true"] { border-style: dashed; }
+.pre-title { margin: 0; font-size: var(--fs-lg); }
+.pre-what { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.pre-close { margin-left: auto; }
+.pre-acts { padding-top: var(--sp-2); border-top: 1px solid var(--surface-2); }
+.pre-also { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); min-height: 32px; }
+.pre-diff .pre-check input, .pre-also input { width: 18px; height: 18px; }
+/* The box's whole cell is its label: a press anywhere in it sets the box (44px high on a phone). */
+.pre-hit { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.pre-usedby, .pre-none { margin: 0; }
 .pre-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .pre-table th { padding: var(--sp-1) var(--sp-2); text-align: left; font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .pre-table td { padding: var(--sp-2); border-top: 1px solid var(--surface-2); vertical-align: top; }
 .pre-table tr[data-skip="true"] td { opacity: .5; }
+.pre-diff .pre-group th { padding-top: var(--sp-3); }
+.pre-diff .pre-check, .pre-diff .pre-arrow { width: 1%; }
+.pre-diff .pre-now { color: var(--muted); }
 .pre-arrow { color: var(--muted); padding: 0 var(--sp-1); }
 .pre-scroll { overflow-x: auto; }
-.pre-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(24ch, 36ch); gap: var(--sp-5); align-items: start; }
 .pre-inset { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .pre-form label { display: grid; gap: var(--sp-1); }
-.pre-side { display: grid; gap: var(--sp-4); }
-@media (max-width: 1000px) { .pre-edit { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 701px) { .pre-list th, .pre-list td:nth-child(2), .pre-list td:nth-child(4), .pre-list td:nth-child(5) { white-space: nowrap; } }
+/* Tablet: the list, then the preset picked under it; with none picked that side is not drawn. */
+@media (max-width: 1100px) { .pre-two { grid-template-columns: minmax(0, 1fr); } .pre-detail[data-empty="true"] { display: none; } }
+/* Phone: a preset is two lines (its name and chip; its kind, what it does and Used by: only what it does is cut,
+   Used by wraps to show each project), a diff row two lines (the
+   rule; now → with the preset), and each control 44px high. */
+@media (max-width: 700px) {
+  .pre-bar .btn, .pre-acts .btn, .pre-tools .rules-seg, .pre-tools .pre-find { flex: 1 1 auto; }
+  .pre-tools .pre-find { max-width: none; flex-basis: 100%; }
+  .pre-tscroll { max-height: 420px; }
+  .pre-list thead, .pre-diff thead { display: none; }
+  .pre-list tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--sp-2); padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--surface-2); align-items: center; }
+  .pre-list td { border: 0; padding: 0; }
+  .pre-list td[colspan] { grid-column: 1 / -1; }
+  .pre-list td:nth-child(1) { grid-column: 1 / 3; grid-row: 1; } .pre-list td:nth-child(4) { grid-column: 3; grid-row: 1; }
+  .pre-list td:nth-child(2), .pre-list td:nth-child(3), .pre-list td:nth-child(5) { grid-row: 2; font-size: var(--fs-xs); white-space: nowrap; }
+  .pre-list td:nth-child(2) { grid-column: 1; } .pre-list td:nth-child(3) { grid-column: 2; } .pre-list td:nth-child(5) { grid-column: 3; white-space: normal; overflow-wrap: anywhere; text-align: end; }
+  .pre-list td.pre-used::before { content: "Used by "; color: var(--muted); }
+  .pre-sum { max-width: none; }
+  .btn.pre-pick, .pre-also, .pre-find { min-height: 44px; }
+  .pre-diff tr { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; border-top: 1px solid var(--surface-2); padding: var(--sp-1) 0; }
+  .pre-diff tr.pre-group { display: block; border: 0; }
+  .pre-diff td, .pre-diff th { border: 0; padding: 2px var(--sp-1); }
+  .pre-diff .pre-check { grid-row: 1 / 3; width: auto; }
+  .pre-diff .pre-check input { width: 24px; height: 24px; }
+  .pre-diff .pre-hit { min-width: 44px; min-height: 44px; height: 100%; }
+  .pre-diff .pre-rule { grid-column: 2 / -1; }
+}
 .rules-refused { flex-basis: 100%; font-size: var(--fs-sm); color: var(--bad); }
 .rules-suite, .rules-suite-kinds { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-kinds { grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); }
@@ -970,20 +1026,38 @@ summary.tl-review { cursor: pointer; }
 .rules-add { flex: 1 1 22ch; }
 .rules-field { flex: 1 1 12ch; min-height: 32px; }
 .rules-field.rules-load { flex: 0 1 10ch; }
-/* Model prices: the search and Add model on one line, groups of model rows, a fast mode as its row's second line,
-   and a row open in Edit with its fields in place. */
-.rules-prices-top { margin-bottom: var(--sp-3); }
-.rules-price-search { flex: 2 1 24ch; }
-.rules-price-group, .rules-prices-unpriced, .rules-prices-noprice, .rules-price-addform { margin-bottom: var(--sp-4); }
-.rules-price-title { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 700; }
-.rules-prices-unpriced, .rules-prices-noprice { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius-sm); }
-.rules-prices-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-.rules-prices-table th, .rules-prices-table td { padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--surface-2); text-align: left; vertical-align: top; }
-.rules-prices-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rules-price-family th { padding-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.rules-price-name .chip { margin-left: var(--sp-1); }
-.rules-price-fastline { color: var(--muted); font-size: var(--fs-xs); }
+/* Model prices (redesign B): the head line and its chip; one tile a seat, three in a row while each is 220px wide or
+   more; the lines of the other models in one column, each a button that opens it; the fold with Find a model. A price
+   changes in place, in its tile or line. */
+.rules-prices { display: grid; gap: var(--sp-3); }
+.rules-price-head, .rules-price-seathead, .rules-price-pair, .rules-price-linemore, .rules-price-findrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.rules-price-head, .rules-price-seathead { justify-content: space-between; }
+.rules-price-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-3); }
+.rules-price-seat { display: grid; gap: var(--sp-1); align-content: start; min-width: 0; }
+.rules-price-seatname { font-size: var(--fs-lg); }
+.rules-price-id { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.rules-price-pair { gap: var(--sp-1) var(--sp-2); align-items: baseline; }
+.rules-price-big { font-size: var(--fs-xl); font-weight: 750; font-variant-numeric: tabular-nums; }
+.rules-price-sub { margin: 0; }
+.rules-price-lines { list-style: none; margin: 0; padding: 0; display: grid; }
+.rules-price-line { border-top: 1px solid var(--surface-2); min-width: 0; }
+.rules-price-linebtn { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-2); align-items: center; min-height: 40px; padding: var(--sp-1) 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rules-price-linename { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-price-lineprice { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rules-price-linemore { padding-bottom: var(--sp-1); }
+.rules-price-rest { border-top: 1px solid var(--surface-2); padding-top: var(--sp-2); }
+.rules-price-rest > summary { cursor: pointer; font-weight: 700; font-size: var(--fs-sm); min-height: 32px; display: flex; align-items: center; }
+.rules-price-rest[open] { display: grid; gap: var(--sp-2); }
+.rules-price-search { flex: 1 1 20ch; max-width: 40ch; }
+.rules-price-fastline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
 .rules-price-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.rules-price-acts:empty { display: none; }
+.rules-price-seat .rules-price-acts { margin-top: var(--sp-1); }
+@media (max-width: 700px) {
+  .rules-price-linebtn, .rules-price-rest > summary, .rules-prices .btn, .rules-prices .field, .rules-prices select { min-height: 44px; }
+  .rules-price-search { max-width: none; flex-basis: 100%; }
+  .rules-price-seats { grid-template-columns: 1fr; }
+}
 .rules-price-editform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) 0; }
 .rules-price-field { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .rules-price-field .rules-field { flex: 0 1 9ch; min-width: 7ch; }
@@ -1655,10 +1729,13 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .drag { display: none; }
   .step-time { display: none; }
   .help-line { max-width: none; }
-  /* The setup (onboard) fills the screen, one column a rule. */
-  .onboard-back { padding: 0; align-items: stretch; }
-  .onboard { max-height: 100vh; border-radius: 0; padding: var(--sp-4); }
+  /* The setup (onboard): each row stacked, the steps wrap, each control 44px or more, and nothing wider than the screen. */
+  .onboard { margin: var(--sp-3) var(--sp-3) 0; padding: var(--sp-4); overflow-x: hidden; }
   .onboard .rules-row { grid-template-columns: minmax(0, 1fr); }
+  .onboard button, .onboard select, .onboard input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+  .onboard label:has(input[type="checkbox"], input[type="radio"]) { min-height: 44px; }  /* a checkbox's or a radio's target is its label (Serena's roles, Release suite runs on) */
+  .onboard-line { margin: var(--sp-3) var(--sp-3) 0; }
+  .onboard-line button { min-height: 44px; }
   .move { display: inline-flex; }
   .panel-acts { order: 1; flex-basis: 100%; }
   .tabs { padding: var(--sp-2) var(--sp-3) 0; }
@@ -1725,7 +1802,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   :root .panel summary { min-height: 44px; align-content: center; }
 }
 /* A wide table scrolls in its panel, not the page. */
-:is(#panel-rules-preview, #panel-rules-preset-projects, #panel-rules-preset-edit, #panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+:is(#panel-rules-presets, #panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50
    the two fit beside the name and the Live mark; should they still not, the name's column gives way (it may shorten
@@ -1797,6 +1874,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-kind.sh-k-docs { color: var(--k-docs); background: var(--k-docs-bg); }
 .sh-kind.sh-k-cleanup { color: var(--k-cleanup); background: var(--k-cleanup-bg); }
 .sh-kind.sh-k-guarded { color: var(--k-guarded); background: var(--k-guarded-bg); }
+.sh-kind.sh-k-harm { color: var(--bad); background: var(--bad-bg); }
 .sh-p { display: inline-flex; padding: 0 var(--sp-1); border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 700; color: var(--quiet); background: var(--quiet-bg); }
 .sh-p.is-high { color: var(--p1-tag); background: var(--p1-tag-bg); }
 .sh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
@@ -1809,6 +1887,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); color: var(--info); }
 .sh-chip-n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .sh-k-all .sh-dot { background: var(--muted); }
+.sh-k-harm .sh-dot { background: var(--bad); }
 .sh-k-wait .sh-dot { background: var(--k-wait); }
 .sh-k-again .sh-dot { background: var(--k-again); }
 .sh-k-text .sh-dot { background: var(--k-text); }
@@ -1822,6 +1901,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; }
 .sh-list { min-width: 0; }
 .sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
+/* Select all shown, above the rows; on a phone one line with a 44px tap area. */
+.sh-pick { margin-bottom: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
+@media (max-width: 700px) { .sh-pick { min-height: 44px; white-space: nowrap; } }
 .sh-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; }
 .sh-row.is-selected { border-color: var(--accent); background: var(--info-bg); }
 .sh-row-main { flex: 1; min-width: 0; }

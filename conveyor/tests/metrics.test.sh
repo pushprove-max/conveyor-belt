@@ -117,7 +117,7 @@ EOF
   # The snapshot is taken late in the fixture's day, so its steps are all past whatever the hour the test runs at.
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the fixture exited non-zero"
   q() { jq -c "$1" <<<"$out"; }
-  [ "$(q '.metrics.today | del(.waitMaxSec, .pushes)')" = '{"cards":4,"landed":2,"blocked":2,"leadSec":{"p50":7110,"p90":8460},"cycleSec":{"p50":1710,"p90":2160},"firstReviewPass":0.667,"findingsPerCard":1,"followupRate":0.5,"blockRate":0.5,"blocks":{"timeout":1,"visible change":1},"rebuildRate":0,"testFailures":{"card":0,"main":0,"flaky":0,"mainSec":0},"perLanded":{"usd":4.5,"leftOut":0,"estimate":0,"tokens":2250000,"tokensLeftOut":0,"byModel":{"claude-sonnet-5-5":{"usd":3,"leftOut":0,"estimate":0,"tokens":1500000,"tokensLeftOut":0},"gpt-6.1-sol":{"usd":1.5,"leftOut":0,"estimate":0,"tokens":750000,"tokensLeftOut":0}}},"limitPerCard":2,"loop":{"samples":4,"utilisation":0.438,"slotsMax":4,"idleSec":60,"idleUnreadSec":0,"heldSec":60},"host":{"loadMax":4.5,"memUsedMaxKb":1000,"diskFreeMinKb":8996}}' ] \
+  [ "$(q '.metrics.today | del(.waitMaxSec, .pushes)')" = '{"cards":4,"landed":2,"blocked":2,"leadSec":{"p50":7110,"p90":8460},"cycleSec":{"p50":1710,"p90":2160},"firstReviewPass":0.667,"findingsPerCard":1,"followupRate":0.5,"blockRate":0.5,"blocks":{"timeout":1,"visible change":1},"rebuildRate":0,"testFailures":{"card":0,"main":0,"flaky":0,"mainSec":0},"perLanded":{"usd":4.5,"leftOut":0,"estimate":0,"tokens":2250000,"tokensLeftOut":0,"byModel":{"claude-sonnet-5-5":{"usd":3,"leftOut":0,"estimate":0,"tokens":1500000,"tokensLeftOut":0,"steps":["build","fix"]},"gpt-6.1-sol":{"usd":1.5,"leftOut":0,"estimate":0,"tokens":750000,"tokensLeftOut":0,"steps":["review"]}}},"limitPerCard":2,"loop":{"samples":4,"utilisation":0.438,"slotsMax":4,"idleSec":60,"idleUnreadSec":0,"heldSec":60},"host":{"loadMax":4.5,"memUsedMaxKb":1000,"diskFreeMinKb":8996}}' ] \
     || fail "today's totals: $(q '.metrics.today')"
   # Waiting on the owner: the blocked cards, each from its end to the snapshot's time, clipped to the window: card 5,
   # blocked yesterday, counts from midnight today and from its end in the 7 days.
@@ -417,7 +417,7 @@ t_metricsbymodel() {
   recok "$S/cards.jsonl" "the two-model fixture"
   out=$(loop snapshot --fresh) || fail "snapshot of the two-model fixture exited non-zero"
   [ "$(jq -c '.metrics.week.perLanded' <<<"$out")" \
-    = '{"usd":16.5,"leftOut":1,"estimate":0,"tokens":4000000,"tokensLeftOut":1,"byModel":{"claude-opus-5-5":{"usd":12,"leftOut":0,"estimate":0,"tokens":2000000,"tokensLeftOut":0},"claude-sonnet-5-5":{"usd":4.5,"leftOut":1,"estimate":0,"tokens":2000000,"tokensLeftOut":1}}}' ] \
+    = '{"usd":16.5,"leftOut":1,"estimate":0,"tokens":4000000,"tokensLeftOut":1,"byModel":{"claude-opus-5-5":{"usd":12,"leftOut":0,"estimate":0,"tokens":2000000,"tokensLeftOut":0,"steps":["build"]},"claude-sonnet-5-5":{"usd":4.5,"leftOut":1,"estimate":0,"tokens":2000000,"tokensLeftOut":1,"steps":["build","fix"]}}}' ] \
     || fail "the totals by model: $(jq -c '.metrics.week.perLanded' <<<"$out")"
   # Its day in the sparkline: with a step unpriced the day's cost is only part of it, so it has no value, never $16.50.
   [ "$(jq -c '.metrics.days[-2] | [.day, .landed, .perLandedUsd]' <<<"$out")" = "[\"$y\",1,null]" ] \
@@ -439,6 +439,32 @@ t_metricsjudge() {
   # The timeline reads ran first, so the step's own sec is read from the card's row: its judge step is 30 s, not 540.
   [ "$(jq -cs --argjson max 3 --arg nodeps x --arg yes x --arg lintyes x --arg shut x --arg ownshut x --arg engshut x -f "$SRC/jq/rows.jq" "$S/cards.jsonl" \
     | jq -c '[.[0].steps[] | select(.step == "judge") | .sec]')" = '[30]' ] || fail "the judge step's sec is not its own: $(jq -cs --argjson max 3 --arg nodeps x --arg yes x --arg lintyes x --arg shut x --arg ownshut x --arg engshut x -f "$SRC/jq/rows.jq" "$S/cards.jsonl" | jq -c '.[0].steps')"
+}
+
+# Bug: a first review whose findings the judge all declined or ruled outside the card's change counted as a fail, though
+# the card had nothing of its own to fix. Each card's first review is a NO-GO: c1's judge accepted none of its findings
+# (two declined, one outside), so it passes; c2's accepted one (a fail); c3 has no judge and c4's judge failed, so their
+# verdicts count. The rate is 1 of 4, in the snapshot's metrics, the week and the day alike. In health's split check
+# (SPLITM, lib/views.sh) c1 and c3 are kept and c2 and c4 would split, so its counts also say which card passed.
+t_metricsjudgepass() {
+  export TZ=UTC; setup '[]'; S=$ST; mkdir -p "$S"; y=$(date -u -d yesterday +%F)
+  local i f j='[null, {"accepted":[],"declined":[{"n":1,"finding":"a"},{"n":2,"finding":"b"}],"outside":[{"n":3,"finding":"c"}]},
+    {"accepted":[{"n":1,"finding":"a","cost":"x"}],"declined":[{"n":2,"finding":"b"}],"outside":[]}, null, {"failed":"the judge timed out"}]'
+  for i in 1 2 3 4; do
+    f=$(jq -c --argjson i "$i" '.[$i] | if . == null then {} else {judge: .} end' <<<"$j")
+    l "$i" 01:00 picked ok '{"title":"T"}'
+    if [ $((i % 2)) = 1 ]; then l "$i" 01:01 split kept '{"split":{"mode":"shadow","hash":"h","verdict":"keep","why":"","size":{"doneWhen":2,"files":0,"areas":0,"chars":9}}}'
+    else l "$i" 01:01 split split '{"split":{"mode":"shadow","hash":"h","verdict":"split","why":"w","size":{"doneWhen":2,"files":0,"areas":0,"chars":9}}}'; fi
+    l "$i" 01:02 worktree ok; l "$i" 01:10 build ok; l "$i" 01:20 review NO-GO "$f"; l "$i" 01:30 review GO; l "$i" 01:40 landed ok '{"sha":"s1","product":false}'
+  done
+  recok "$S/cards.jsonl" "the judged first reviews"
+  out=$(loop snapshot --fresh) || fail "snapshot of the judged first reviews exited non-zero"
+  [ "$(jq -c --arg y "$y" '[([.metrics.cards[] | [.card, .metrics.firstReview, .metrics.firstReviewOwn]] | sort), .metrics.week.firstReviewPass,
+      (.metrics.days[] | select(.day == $y) | .firstReviewPass)]' <<<"$out")" \
+    = '[[["c1","NO-GO","GO"],["c2","NO-GO","NO-GO"],["c3","NO-GO","NO-GO"],["c4","NO-GO","NO-GO"]],0.25,0.25]' ] \
+    || fail "first reviews judged ${j//$'\n'/} (c1 accepted none, c2 one, c3 no judge, c4 failed): not counted by the judge's ruling: $(jq -c '[[.metrics.cards[] | {card, firstReview: .metrics.firstReview, own: .metrics.firstReviewOwn}], .metrics.week.firstReviewPass, [.metrics.days[] | {day, firstReviewPass}]]' <<<"$out")"
+  [ "$(loop health | jq -c '.split | [.kept, .wouldSplit]')" = '[{"cards":2,"reviewed":2,"go":1,"fixes":0},{"cards":2,"reviewed":2,"go":0,"fixes":0}]' ] \
+    || fail "health's split check, first reviews judged ${j//$'\n'/} (c1, c3 kept; c2, c4 would split): not counted by the judge's ruling: $(loop health 2>&1 | jq -c .split)"
 }
 
 # Waiting on the owner ends when `retry` gives the card back: blocked 10:00, retried 11:00 and picked again 12:00 is one

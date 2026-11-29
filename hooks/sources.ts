@@ -117,11 +117,16 @@ export type Landed = Card & Times & Priced & { closed: boolean; at: number | nul
 // behind). onBelt: the record's
 // cards on the belt; landing: those of them landing or landed, in Push (the cap does not count them). waiting: the
 // loop's count of its cards that wait and do no work, on another card or for main to change (health.waitingCount;
-// while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say.
-export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number }
+// while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say. testSkip:
+// the project's rule Skip the Test step (the snapshot's testSkip), null when the snapshot does not say (an older
+// engine): true leaves the Test column out of its BUILD MATRIX (matrixTable()).
+export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; testSkip?: boolean | null }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
-// is at (start, setup, checkout, run, results, done), given: a devbox's lease went back}), else null.
+// is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
+// "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
+// failed) once it ended; both '' in a record from an older engine.
 export type Suite = { repo: string; kind: string; version: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
+  coverage: string; suiteResult: string
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's push (the snapshot's health): running, the push in progress (pushing: stale when its process is gone and
@@ -321,7 +326,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     loop: { repo, state: one(j.health?.state), reason: one(j.health?.reason), loop: typeof j.health?.loop === 'boolean' ? j.health.loop : null, building: num(j.health?.building),
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
-      onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length },
+      onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length,
+      testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null },
     needs: [
       ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics) })),
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
@@ -374,6 +380,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
+        coverage: one(x.coverage), suiteResult: one(x.suiteResult),
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
@@ -1313,18 +1320,57 @@ const declinedTodayText =(s: State, snap: Snap): string => {
 }
 
 // A whole-suite run (a release's suite, the full test): while it runs, a line with its kind, short commit and time running, and, when there are counts to show, a second
-// line with the cases done and failures so far (none while a box is before or after its tests; the second line holds a rerun's progress while a release reruns failed cases); once it ended, one line with its result for SUITE_SHOWN_MS, then nothing.
+// line with the cases done and failures so far (none while a box is before its tests, or after them until the record has the suite's result; the second line holds a rerun's progress while a release reruns failed cases); while a release's coverage map is made after its suite, its result, that step and its counts; once it ended, one line with its result (a box whose suite ran: its counts under it) for SUITE_SHOWN_MS, then nothing.
 export const SUITE_SHOWN_MS = 10 * 60 * 1000
 // A suite on another machine gives minutes and seconds, as the box's steps are short, and names the machine after the commit.
 const BOX_STEP: Record<string, string> = { start: 'starting the box', setup: 'setting up', checkout: 'checking out', results: 'bringing back results' }
 const mSec = (s: number) => { const n = Math.max(0, Math.floor(s)); return `${Math.floor(n / 60)}m ${n % 60}s` }
+// The suite ended (passed or failed) and its run makes the coverage map (coverage: "running", lib/relcov.sh): its
+// result, else '' (the record's suiteResult, as its state is refused once the map ends when its status could not be
+// posted; a record without it, its state), as the Board's Release panel reads it (panels/release.js).
+const mappingOf = (x: Suite): string => {
+  const said = x.suiteResult === 'passed' || x.suiteResult === 'failed' ? x.suiteResult : x.state
+  return x.coverage === 'running' && (said === 'passed' || said === 'failed') ? said : ''
+}
+// <first> then each part after " · ", wrapped at the width and never cut, each part in its own style: a wrapped line
+// starts with two spaces, and a part wider than such a line is broken at its spaces. A <first> of two spaces alone is
+// the lead of a line that has no part yet.
+const flowSegs = (first: Seg[], parts: Seg[], w: number): Line[] => {
+  const out: Line[] = []
+  let cur = first
+  const wide = (l: Seg[]) => cols(l.map(x => x.t).join(''))
+  const add = (p: Seg, join: string) => {
+    const bare = cur.length === 1 && cur[0]?.t === '  '
+    const next = bare ? [...cur, p] : [...cur, { t: join, d: true }, p]
+    if (!bare && wide(next) > w) { out.push(cur); cur = [{ t: '  ', d: true }, p] } else cur = next
+  }
+  for (const p of parts) {
+    if (cols(`  ${p.t}`) <= w) add(p, ' · ')
+    else p.t.split(' ').forEach((t, i) => add({ ...p, t }, i ? ' ' : ' · '))
+  }
+  out.push(cur)
+  return out.map(l => fitWidth(l, w))
+}
+// The suite's cases done (when the record has them) and its failures, as one part each.
+const countsOf = (x: Suite): Seg[] => [...(x.done === null ? [] : [{ t: `${count(x.done, 'case')} done`, d: true }]), { t: count(x.failed ?? 0, 'failure'), c: C.bad }]
 export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.suites ?? [])
-  .filter(x => x.ended === null || s.now - x.ended < SUITE_SHOWN_MS)
+  .filter(x => x.ended === null || mappingOf(x) || s.now - x.ended < SUITE_SHOWN_MS)
   .flatMap((x): Line[] => {
     const m = x.machine
     const what = `${x.repo ? `${x.repo} ` : ''}${x.kind === 'release' ? `release ${x.version}` : x.kind}${x.sha ? ` · ${x.sha.slice(0, 7)}` : ''}${m ? ` · on ${m.name}` : ''}`
-    // A box's steps before and after its tests have no counts to show: the record holds 0 until the tests run.
-    const counting = !m || x.ended !== null || m.step === 'run'
+    // While the coverage map is made, the suite's result and the step under way, not "running" or an end; its counts
+    // and failures under it, whatever step a box is at (map, results or done: the record keeps the suite's counts).
+    // Both wrap at the pane's width: a long machine name leaves no room for them on one line.
+    const mapping = mappingOf(x)
+    if (mapping) {
+      return [...flowSegs([{ t: what, c: C.work, b: true }], [{ t: mapping, d: true }, { t: 'making the coverage map', d: true }], w),
+        ...flowSegs([{ t: '  ', d: true }], countsOf(x), w)]
+    }
+    // A box's steps before and after its tests have no counts to show: the record holds 0 until the tests run. Once the
+    // record has the suite's result (suiteResult, set with its counts, or kept by release from the run it took over), the
+    // counts are the suite's, whatever step the box is at: hostfinish() writes step done before the run's end.
+    const ran = x.suiteResult === 'passed' || x.suiteResult === 'failed'
+    const counting = !m || x.ended !== null || m.step === 'run' || ran
     const failed = counting && (x.failed || (m && x.ended === null && x.done !== null)) ? [{ t: ` · ${count(x.failed ?? 0, 'failure')}`, c: C.bad }] : []
     const run = x.since === null ? '' : ` ${(m ? mSec : fmtSec)((s.now - x.since) / 1000)}`
     // While a release's failed cases run again, the pass under way and its own progress, not the first pass's counts.
@@ -1352,8 +1398,11 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
     const good = x.state === 'passed' || x.state === 'released'
     const took = m && x.since !== null ? ` ${mSec((x.ended - x.since) / 1000)}` : ''
     const ago = m ? `${Math.max(1, Math.floor((s.now - x.ended) / 60000))} min` : fmtSec((s.now - x.ended) / 1000)
-    return [[{ t: what, c: good ? C.ok : C.bad, b: true }, { t: ` · ${x.state || 'ended'}${took}${m ? ' · ' : ' '}${ago} ago`, d: true }, ...failed,
-      ...(m?.given ? [{ t: ' · box given back', d: true }] : [])]]
+    // A box whose suite ran (the record has its suiteResult and counts) keeps its cases done and failures after the
+    // coverage map, at the steps that follow (results, done), on a line under the end, wrapped at the pane's width.
+    const kept = !!m && ran && x.done !== null
+    return [[{ t: what, c: good ? C.ok : C.bad, b: true }, { t: ` · ${x.state || 'ended'}${took}${m ? ' · ' : ' '}${ago} ago`, d: true }, ...(kept ? [] : failed),
+      ...(m?.given ? [{ t: ' · box given back', d: true }] : [])], ...(kept ? flowSegs([{ t: '  ', d: true }], countsOf(x), w) : [])]
   })
 
 const noteLine = (s: State): Line => [{ t: s.note, c: C.you }]
@@ -1435,20 +1484,24 @@ const withWait = (room: number, text: (wait: boolean) => string) => { const t = 
 // out when fewer than 6 columns are left after Cost. A card with a step not priced has `$4.10+` in Cost, and its known
 // dollars and the gap in full on a line under its row: in the shared column they widened every row, and a narrow pane
 // cut the costs off. Where the row with its Cost column is wider than the pane even without Age, the column is left
-// out and each card's dollars go on the line under its row in full (dollarsLine), so a cost is never cut.
-const matrixTable = (s: State, cards: Belt[], w: number): Line[] => {
+// out and each card's dollars go on the line under its row in full (dollarsLine), so a cost is never cut. A project
+// with the rule Skip the Test step on (its loop's testSkip true) has no Test column: each of its cards' Test step only
+// ever says skipped; with the rule off or not given (an older engine) the column shows.
+const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean): Line[] => {
   const rows = cards.map(b => {
     const all = overallOf(b, s.now)
     return { b, id: beltId(b), age: all === null ? '–' : fmtSec(all), cost: !b.reading ? '–' : cardDollars(b, true) ?? 'partial' }
   })
   const idW = Math.max(2, ...rows.map(r => cols(r.id))), ageW = Math.max(3, ...rows.map(r => cols(r.age))), costW = Math.max(4, ...rows.map(r => cols(r.cost)))
-  const stepsW = STEP_NAMES.length * 2 - 1
+  const shown = (_: unknown, i: number) => !testSkip || STEP_NAMES[i] !== 'Test'
+  const steps = STEP_NAMES.filter(shown)
+  const stepsW = steps.length * 2 - 1
   const costCol = idW + 2 + stepsW + 2 + costW <= w
   const noAge = idW + 2 + stepsW + (costCol ? 2 + costW : 0)
   const age = noAge + 2 + ageW <= w
   const fixed = noAge + (age ? 2 + ageW : 0)
   const titleW = w - fixed - 2 >= 6 ? w - fixed - 2 : 0
-  const head = `${padR('ID', idW)}  ${STEP_NAMES.map(n => n[0]).join(' ')}${age ? `  ${padL('Age', ageW)}` : ''}${costCol ? `  ${padL('Cost', costW)}` : ''}${titleW ? '  Title' : ''}`
+  const head = `${padR('ID', idW)}  ${steps.map(n => n[0]).join(' ')}${age ? `  ${padL('Age', ageW)}` : ''}${costCol ? `  ${padL('Cost', costW)}` : ''}${titleW ? '  Title' : ''}`
   // The card's own name (no project name: the heading has it) goes before its title.
   const text = (b: Belt) => kindOf(b)?.title || [b.issue ? '' : b.name, shortTitle(b.title)].filter(Boolean).join(' ') || (b.issue ? '' : 'a branch with no issue')
   const title = (b: Belt): Line => [{ t: '  ' }, ...fitWidth([{ t: text(b), c: C.name }], titleW)]
@@ -1456,7 +1509,7 @@ const matrixTable = (s: State, cards: Belt[], w: number): Line[] => {
     fitWidth([{ t: head, d: true }], w),
     ...rows.flatMap((r): Line[] => [fitWidth([
       { t: padR(r.id, idW), c: C.name, b: true }, { t: '  ' },
-      ...statesOf(r.b).flatMap((st, i) => [...(i ? [{ t: ' ' }] : []), markOf(r.b)(st)]),
+      ...statesOf(r.b).filter(shown).flatMap((st, i) => [...(i ? [{ t: ' ' }] : []), markOf(r.b)(st)]),
       ...(age ? [{ t: `  ${padL(r.age, ageW)}`, d: true }] : []),
       ...(costCol ? [{ t: '  ' }, { t: padL(r.cost, costW), c: C.cost }] : []),
       ...(titleW ? title(r.b) : []),
@@ -1474,7 +1527,7 @@ export const matrixModel = (s: State, snap: Snap, w: number): Line[] => {
   // section() (spread) drops a right side wider than w - 3 whole.
   const right = (l: Loop) => withWait(w - 3, wait => `${l.repo} · ${slotsOf(l, wait)}`)
   return [
-    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w)])
+    ...(full.length ? full.flatMap((g, i) => [...(i ? [[] as Line] : []), section('BUILD MATRIX', right(g.l), w), ...matrixTable(s, g.cards, w, g.l.testSkip === true)])
       : [section('BUILD MATRIX', idle[0] ? right(idle[0].l) : '', w), empty('nothing on the belt')]),
     ...(full.length ? idle : idle.slice(1)).map(g => fitWidth([{ t: withWait(w, wait => `  ${g.l.repo} ${slotsOf(g.l, wait)}`), d: true }], w)),
   ]

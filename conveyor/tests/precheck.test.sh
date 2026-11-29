@@ -84,6 +84,21 @@ t_precheckdocsreply() {
     || fail "precheck 7 with the reply file docs/reply.md (which names newcmd), on a change that adds 'cmd newcmd', did not list 'newcmd: no page names it' alone and exit 1 (exit $RC): $out"
 }
 
+# Bug it catches: a change that removes one of two `cmd run` usage lines (the other still dispatches run) is said to
+# remove the command, so docs/x.md's line that names run is listed as untrue. Removing the last line still lists it.
+t_precheckdocscmd() {
+  prepages; printf "cmd run run.sh 'run'\ncmd run run.sh 'run --once'\n" > "$W/conveyor/conveyor.sh"; echo 'Type run to start.' >> "$W/docs/x.md"
+  git -C "$W" add -f conveyor/conveyor.sh docs/x.md && git -C "$W" commit -qm usage || fail "the commit of the second usage line"
+  printf "cmd run run.sh 'run'\n" > "$W/conveyor/conveyor.sh"
+  preout
+  [ "$RC" = 0 ] && [ "$out" = 'precheck: passed' ] \
+    || fail "precheck 7, on a change that removes one of two 'cmd run' lines, listed a docs hit (exit $RC): $out"
+  : > "$W/conveyor/conveyor.sh"
+  preout
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''docs/x.md:4: names run, which this change removed' ] \
+    || fail "precheck 7, on a change that removes the last 'cmd run' line, did not list docs/x.md:4 alone and exit 1 (exit $RC): $out"
+}
+
 # Bug it catches: a change that rewrites the read `rule rules.flakyheld` as `rule 'rules["flakyheld"]'` (the rule still read, and
 # still set in lib/c.sh) is said to remove the rule, so docs/x.md's line that names it is listed as untrue.
 t_precheckdocsrule() {

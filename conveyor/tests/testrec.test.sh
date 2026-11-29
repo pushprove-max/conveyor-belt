@@ -130,6 +130,23 @@ t_testrecwhy() {
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
 }
 
+# Bug: a runner logs `TESTRUN case` for each case of a file it runs whole, so the track could not tell that run from a
+# run of some cases, and a case a review fix renamed (one, in no case line now) kept the re-run badge (track.jq).
+# ranWhole names a file whose case lines name every `t_<case>() {` case it holds in the worktree; a run of fewer, a
+# file with no such cases and a file the worktree no longer has are not in it.
+t_testrecwhole() {
+  local l e w=$T/$CASE/wt; mkdir -p "$w"
+  printf 't_two() {\n  :\n}\nt_three() {\n  :\n}\n' > "$w/r.test.sh"; printf 't_x() {\n  :\n}\nt_y() {\n  :\n}\n' > "$w/s.test.sh"; echo 'test(1)' > "$w/u.test.mjs"
+  printf '%s\n' 'printf "TESTRUN case\tr.test.sh\ttwo\nTESTRUN case\tr.test.sh\tthree\nTESTRUN case\ts.test.sh\tx\nTESTRUN case\tu.test.mjs\tone\nTESTRUN case\tgone.test.sh\tone\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
+  l=$(recline pass) || fail "the test line could not be made"
+  jq -e '.ranWhole == ["r.test.sh"]' <<<"$l" >/dev/null \
+    || fail "a run whose case lines name both cases of r.test.sh, x alone of s.test.sh's x and y, a case of a file with no t_ cases and one of a file not in the worktree does not have ranWhole [r.test.sh]: $l"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+  printf '%s\n' 'printf "TESTRUN case\ts.test.sh\tx\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
+  l=$(recline pass) || fail "the test line could not be made"
+  jq -e 'has("ranWhole") == false' <<<"$l" >/dev/null || fail "a run of x alone of s.test.sh's x and y has ranWhole: $l"
+}
+
 # The case total of a finished run (testrec() caseTotal). Jest and node:test print `TESTRUN cases=` to the output only
 # as a file ends, so a one-file run could end before its live record showed the total, and the Board never showed it
 # (E1); and a run's log count of the cases it selected (`TESTRUN cases=8 of=8`, a count of its source's test lines) is
@@ -241,4 +258,28 @@ t_testreckeptpart() {
     && keptadd "$w" 0 "$h") && jq -c . "$w.keptat")
   jq -e --arg h "$h" '. == {"a.test.sh": ["kept from the run at \($h)"], "b.test.sh": (["kept from the run at 0123abc", "kept from the run at \($h)"] | sort)}' <<<"$l" >/dev/null \
     || fail "after a run at $h of a.test.sh whole and b.test.sh's case one, its case two kept, both passed at 0123abc before: the commits kept are not $h for a.test.sh, 0123abc and $h for b.test.sh: $l"
+}
+
+# #1698 D4: a run again's step line names each file it did not run that an earlier run of the card passed
+# (<w>.keptat, keptadd()), with that run's commit. The run ran a.test.sh and its log kept c.test.sh off from the cache.
+# Of .keptat: a.test.sh (it ran) and c.test.sh (the log names it) keep the run's own why; b.test.sh and f.test.sh are
+# named; d.test.sh's reason, e.test.sh's string and f.test.sh's number are of no kept shape and left out. Bug it
+# catches: the line named only the files the run ran or the cache kept, so a pass its list carried showed nowhere.
+# With no .keptat, an empty one or one that is no object, the line is the run's own.
+t_testreckeptline() {
+  local w=$T/$CASE/wt l k e want; mkdir -p "$T/$CASE"
+  printf '%s\n' 'printf "== a.test.sh\nok one\n-- ok a.test.sh\nTESTRUN why\tc.test.sh\tkept from the run at 0123abc\n" > "$CONVEYOR_TEST_LOG/r.log"' > "$T/$CASE/cmd"
+  echo '{"a.test.sh": ["kept from the run at 9999999"], "b.test.sh": ["kept from the run at 1111111"], "c.test.sh": ["kept from the run at 2222222"],
+    "d.test.sh": ["main changed d.txt"], "e.test.sh": "kept from the run at 3333333", "f.test.sh": ["kept from the run at 4444444", 5]}' > "$w.keptat"
+  l=$(recline pass) || fail "the test line could not be made"
+  want='{"b.test.sh":["kept from the run at 1111111"],"c.test.sh":["kept from the run at 0123abc"],"f.test.sh":["kept from the run at 4444444"]}'
+  [ "$(jq -cS '.why' <<<"$l")" = "$want" ] && [ "$(jq -c .ran <<<"$l")" = '["a.test.sh"]' ] \
+    || fail "given .keptat $(jq -c . "$w.keptat"), the line's why is not $want with ran [a.test.sh]: $l"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+  for k in none '' '[]'; do
+    if [ "$k" = none ]; then rm -f "$w.keptat"; else printf '%s' "$k" > "$w.keptat"; fi
+    l=$(recline pass) || fail "the test line could not be made with .keptat '$k'"
+    [ "$(jq -c '.why' <<<"$l")" = '{"c.test.sh":["kept from the run at 0123abc"]}' ] \
+      || fail "with .keptat '$k', the line's why is not the run's own: $l"
+  done
 }

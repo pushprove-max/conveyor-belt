@@ -76,19 +76,62 @@ t_relcovanyway() {
 # Bug (review of a slice of issue 1707): the end written before the map made the run's state refused, so while the map
 # ran the record no longer held the suite's result (the Release panel showed a suite that runs). While the map runs, the
 # record names the step (coverage: "running") and holds the suite's result (suiteResult) and its counts.
+# Bug (review of the slice that keeps the suite's result): the end written before the map still made the state refused
+# when the post failed, so the record read refused while the map ran. The state stays passed until the map is made, and
+# the run still ends refused.
 t_relcovposted() {
   local out rr=$T/$CASE/cards/release/run.json
   covsetup 'echo map > cov.jsonl' \
-    "jq -e '.coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files.failed == []' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
+    "jq -e '.state == \"passed\" and .coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files.failed == []' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
   # stub: gh whose status post fails while the suite passed
   printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
     || fail "the fixture could not be made"
   out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && grep -qF 'could not be posted (the suite passed)' <<<"$out" || fail "release-prep did not fail on the status post: $out"
   [ "$(grep -c . "$STUB/cov-at" 2>/dev/null)" = 1 ] && ! grep -qF 'the whole suite failed, so no coverage map' <<<"$out" \
     || fail "the passed suite's coverage map was skipped when its status could not be posted: $(cat "$STUB/cov-at" 2>&1) $out"
-  [ ! -e "$STUB/cov-bad" ] || fail "while the map ran, the record did not name the step and hold the suite's result and counts: $(cat "$STUB/cov-bad")"
-  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false' "$rr" > /dev/null \
+  [ ! -e "$STUB/cov-bad" ] || fail "while the map ran, the record's state was not passed, or it did not name the step and hold the suite's result and counts: $(cat "$STUB/cov-bad")"
+  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false and has("endState") == false' "$rr" > /dev/null \
     || fail "the ended run's record is not refused with its suite's result kept: $(cat "$rr")"
+}
+# Bug (review of the slice that keeps the suite's state while the map runs): `release-run stop` while the map ran after
+# the status post failed ends the run before its own end writes refused, and the stop took off only the map's mark, so
+# the record stayed a passed release-prep, which the next release-run takes as its suite's pass. The stop makes the state
+# the one the end before the map held: refused.
+t_relcovpoststop() {
+  local O RUN out
+  runsetup true
+  covcmd 'timeout '"$(loadlimit 300)"' sleep 300 & echo $! > "$STUB/map-unit"; wait' # sleep: the map's unit, which only the stop ends
+  # stub: gh whose status post fails while the suite passed
+  printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
+    || fail "the fixture could not be made"
+  out=$(loop release-run prep 1.1.0 2>&1) || fail "release-run prep did not start the run: $out"
+  # wait_until: the map starts in the run's background process; only its note shows when it runs.
+  wait_until '[ -s "$STUB/map-unit" ]' || fail "the map did not start: $(cat "$T/$CASE/cards/release/run.log" 2>&1)"
+  jq -e '.state == "passed" and .endState == "refused" and .coverage == "running"' "$RUN" > /dev/null \
+    || fail "while the map runs after the failed status post, the record is not passed with a refused end held: $(cat "$RUN")"
+  out=$(loop release-run stop 2>&1) || fail "the stop failed: $out"
+  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false and has("endState") == false
+    and (.reasons | index("the coverage map was stopped by the owner"))' "$RUN" > /dev/null \
+    || fail "release-run stop during the map after the failed status post did not leave the run refused: $(cat "$RUN")"
+}
+# Bug (same review): a run killed while the map ran after the status post failed leaves its record passed with the map's
+# mark on. The snapshot showed it as a passed release-prep, and the next release-run took it as the suite's pass and ran
+# release with no suite. The record is as such a kill leaves it (its process gone, the lock free): the snapshot shows it
+# refused, and release-run runs release-prep's suite again.
+t_relcovpostkilled() {
+  local O RUN out p
+  runsetup true
+  true & p=$!; wait "$p" # a process that has ended: the killed run's
+  mkdir -p "${RUN%/*}" && jq -n --arg o "$O" --argjson p "$p" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-29T09:00:00Z",
+    ended: "2026-11-29T10:00:00Z", state: "passed", suiteResult: "passed", endState: "refused", coverage: "running", sha: $o, pid: $p,
+    mode: "serial", atOnce: 1, machine: {kind: "local"}, moved: false, done: 1, failed: 0, cases: [], reasons: []}' > "$RUN" || fail "the fixture could not be made"
+  [ "$(loop snapshot --fresh | jq -r '.suites[] | select(.kind == "release") | "\(.state) \(has("coverage")) \(has("endState"))"')" = "refused false false" ] \
+    || fail "the snapshot of the run killed during the map after the failed status post does not show it refused: $(loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release")')"
+  out=$(loop release-run 1.1.0 2>&1) || fail "release-run did not start: $out"
+  # relwait: the run goes on in its background process; only its record shows when it has ended.
+  relwait "the run did not end released" '.step == "release" and .ended != null'
+  grep -qF 'release-prep 1.1.0 is running, then release' <<<"$out" && [ "$(wc -l < "$STUB/runs")" = 1 ] \
+    || fail "release-run took the killed run's refused prep as the suite's pass: $out; suite runs: $(cat "$STUB/runs" 2>&1)"
 }
 # Bug (review of issue 1712): the skip went by the suite's raw result, so a suite that failed in the whole run and passed
 # once each failed case ran alone (judged flaky: the suite passes) still made no map. The failing case passes alone, the
@@ -200,4 +243,49 @@ t_relcovprivacy() {
   t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') || fail "origin has no tag v1.1.0: $out"
   grep -qF 'the privacy check finds something in the coverage map' <<<"$out" && ! git -C "$R" cat-file -e "$t:cov.jsonl" 2>/dev/null && [ ! -e "$R/cov.jsonl" ] \
     || fail "the release committed a map the privacy check finds a hit in, or did not say why it left it out: $(git -C "$R" show --stat "$t" 2>&1): $out"
+}
+# sincesetup <earlier tags> <passed release suites>: covsetup with a command that notes the form it was given
+# ($STUB/cov-env, `<CONVEYOR_COVERAGE_SINCE> <CONVEYOR_COVERAGE_INPUTS>`, `-` for one not set); that many tags v1.0.1
+# and up on main's head, after covsetup's v1.0.0; a tag v1.0.5, the last one, on a commit that holds a cov.jsonl; and that many passed release
+# suites in the suite record. TAG is that commit.
+sincesetup() {
+  local b
+  covsetup 'echo "${CONVEYOR_COVERAGE_SINCE:--} ${CONVEYOR_COVERAGE_INPUTS:--}" >> "$STUB/cov-env"' 'echo map > cov.jsonl'
+  for ((b = 1; b <= $1; b++)); do git -C "$R" tag "v1.0.$b" HEAD && git -C "$R" push -q origin "v1.0.$b" || fail "the tag v1.0.$b could not be made"; done
+  b=$(echo old | git -C "$R" hash-object -w --stdin) && GIT_INDEX_FILE=$T/$CASE/idx git -C "$R" read-tree HEAD \
+    && GIT_INDEX_FILE=$T/$CASE/idx git -C "$R" update-index --add --cacheinfo "100644,$b,cov.jsonl" \
+    && TAG=$(git -C "$R" commit-tree "$(GIT_INDEX_FILE=$T/$CASE/idx git -C "$R" write-tree)" -p HEAD -m 'Release 1.0.5') \
+    && git -C "$R" tag v1.0.5 "$TAG" && git -C "$R" push -q origin v1.0.5 || fail "the fixture could not be made"
+  for ((b = 0; b < $2; b++)); do
+    jq -cn --arg s "s$b" '{time: "2026-11-01T00:00:00Z", how: "release", sha: $s, files: {"a.test.sh": {result: "ok", sec: 1, cpu: 1}}}' >> "$ST/suiteruns.jsonl"
+  done
+}
+# Issue 1847. Bug: each release traced every unit again (about 50 minutes) though most rows had not changed. A release
+# after one whose tag holds the map runs the command with that tag's commit, and the test results cache as the inputs
+# record, so coverage.sh keeps the rows no change since can affect. Four passed release suites in the record make it no
+# 5th release: two tags (v1.0.0, v1.0.5), so this is the 3rd.
+t_relcovsince() {
+  local O out TAG
+  sincesetup 0 4
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  [ "$(cat "$STUB/cov-env" 2>&1)" = "$TAG $ST/testpasses.tsv" ] && grep -qF "keeps the rows of v1.0.5's map" <<<"$out" \
+    || fail "the coverage command was not given v1.0.5's commit $TAG and the test results cache: '$(cat "$STUB/cov-env" 2>&1)': $out"
+}
+# Issue 1847: a release whose last tag holds no map, and every RELCOVFULL-th release (counted by the release tags, this
+# one too), makes the whole map. Bug it catches: a map kept from release to release forever keeps a row a change could
+# not show stale; and a count of the release suites in the record missed each release that reused a green run (it
+# writes no such line), so the fifth, with no release suite in the record, kept the map.
+t_relcovwhole() {
+  local O out TAG
+  covsetup 'echo "${CONVEYOR_COVERAGE_SINCE:--} ${CONVEYOR_COVERAGE_INPUTS:--}" >> "$STUB/cov-env"' 'echo map > cov.jsonl'
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  [ "$(cat "$STUB/cov-env" 2>&1)" = "- -" ] && grep -qF 'no release tag holds a cov.jsonl, so the whole map is made' <<<"$out" \
+    || fail "with no tag that holds a map, the command was given a form: '$(cat "$STUB/cov-env" 2>&1)': $out"
+}
+t_relcovfifth() {
+  local O out TAG
+  sincesetup 2 0
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed: $out"
+  [ "$(cat "$STUB/cov-env" 2>&1)" = "- -" ] && grep -qF 'as each 5th release does (release 5, by its release tags)' <<<"$out" \
+    || fail "the 5th release (4 tags, no release suite in the record) did not make the whole map: '$(cat "$STUB/cov-env" 2>&1)': $out"
 }

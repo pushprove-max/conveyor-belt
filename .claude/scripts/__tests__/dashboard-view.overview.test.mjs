@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import { read, T0, iso, clone, boot, panel, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// A Metrics step line's parts: a long line is drawn as one small item a part (app-parts.js textParts), a short one is
+// its text joined with " · ".
+const partsOf = (li) => (li.querySelector('.text-pills') ? Array.from(li.querySelectorAll('.text-pill'), (p) => p.textContent) : li.textContent.split(' · '));
 
 test('metrics: a card opens to its step timeline and stays open through a redraw; a reading not taken is "—", never 0', () => {
   const w = boot();
@@ -14,7 +17,7 @@ test('metrics: a card opens to its step timeline and stays open through a redraw
   assert.equal(card('Landed one').open, false, 'a card starts closed');
   card('Landed one').querySelector('summary').click();
   assert.equal(card('Landed one').open, true, 'a click opens it');
-  assert.deepEqual(Array.from(card('Landed one').querySelectorAll('.timeline li'), (li) => li.textContent.split(' · ')[0]), ['build', 'review: changes asked', 'test fail']);
+  assert.deepEqual(Array.from(card('Landed one').querySelectorAll('.timeline li'), (li) => partsOf(li)[0]), ['build', 'review: changes asked', 'test fail']);
   card('Landed one').dispatchEvent(new w.Event('toggle'));
   const again = clone(data); again.panels.metrics.data.cards[0].metrics.usd = 7;
   next(w, again);
@@ -54,6 +57,18 @@ test('metrics: headline tiles, each with its sparkline and its change on the 7 d
   // A day with no value breaks the line: the cycle time has two days with none (two moves).
   assert.equal((tileOf(w, 'cycle').querySelector('path.spark-line').getAttribute('d').match(/M/g) || []).length, 3);
   assert.match(tileOf(w, 'cycle').textContent, /90th: 36 min/);
+});
+
+// Bug caught: the first-review rate counts a NO-GO whose findings the judge accepted none of as a pass
+// (conveyor/jq/metrics.jq firstReviewOwn), and nothing on the Board said so, on the tile or in All numbers.
+test('metrics: Passed first review says, as its tip, that a review the judge accepted no finding of passes', () => {
+  const w = boot();
+  deliver(w, full());
+  const tip = 'A first review counts as a pass when the judge accepted none of its findings.';
+  assert.equal(tileOf(w, 'go').title, tip);
+  const row = Array.from(panel(w, 'metrics').querySelectorAll('details.metrics-all th')).find((th) => th.textContent === 'Passed first review');
+  assert.ok(row, 'All numbers has its Passed first review row');
+  assert.equal(row.title, tip);
 });
 
 test('metrics: a cost with unpriced steps in either period shows no change, so a partial cost never reads as cheaper', () => {
@@ -230,7 +245,7 @@ test('cost: the figures are the priced steps, and the steps left out are counted
   assert.ok(cost.includes('no model recorded') && cost.includes('its token usage could not be read'), cost);
   const card = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   assert.ok(card.textContent.includes('1 step not priced'), card.textContent);
-  assert.equal(card.querySelector('.timeline li').textContent.split(' · ')[3], 'not priced: no model recorded');
+  assert.equal(partsOf(card.querySelector('.timeline li'))[3], 'not priced: no model recorded');
 });
 
 // Bug: a step priced from the owner's override (the pack's prices) read as the built-in list price.
@@ -240,7 +255,7 @@ test('metrics: a step priced from an override says so on its cost line', () => {
   Object.assign(data.panels.metrics.data.cards[0].metrics.timeline[0], { usd: 3, override: true });
   deliver(w, data);
   const card = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
-  const lines = Array.from(card.querySelectorAll('.timeline li'), (li) => li.textContent.split(' · ')[3]);
+  const lines = Array.from(card.querySelectorAll('.timeline li'), (li) => partsOf(li)[3]);
   assert.equal(lines[0], '$3.00 (priced from your override)');
   assert.ok(lines.slice(1).every((x) => !x.includes('override')), lines.join(' | '));
 });

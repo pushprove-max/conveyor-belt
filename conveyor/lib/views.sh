@@ -227,7 +227,8 @@ cards() {
 # nor, from the step it is running, any output (its live record's `last`, which a card waiting at its claim brings up
 # to date each poll, and a session its `progress`: a file or commit of its worktree, watch(); a test run's, its start and
 # its cases beginning or ending; in its test step, its .test file and the run again of its failed tests on main,
-# testouts(); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds;
+# testouts(); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds, but never one
+# that waits in its test step for main to change (its live record's action says so: mainwait(), redholdwait());
 # every open card running a step again after the engine ended the step before it for no progress (since: when its
 # progress stopped; did: "ended and retried", on any stuck entry of such a card); and at once every open
 # card whose process (the pid and start its worktree line names) is gone, as nothing is left to write its line (but for
@@ -398,11 +399,13 @@ UNTIMED='def untimed: [.[] | select(.step == "test" and (.result | IN("pass", "f
 # split (on the records and the retried lines): the cards the rule Split large issues checked (a split line, while it
 # was shadow or on), for the Health view: kept (result kept) and wouldSplit (result split, built whole: in shadow, or
 # slices that could not be filed), each {cards, reviewed (with a first review that said GO or NO-GO), go (that first
-# review said GO), fixes (the fix lines of the reviewed ones)}, and split: the issues split into slices and not built
+# review said GO, or NO-GO with none of its findings accepted by the judge: ownverdict() of jq/metrics.jq, loaded here,
+# on a review line's accepted, HEALTHLINE), fixes (the fix lines of the reviewed ones)}, and split: the issues split into slices and not built
 # (On). null when no card was checked.
-SPLITM='def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
+SPLITM=$(<"$HERE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
     | {r: (map(select(.step == "split")) | last | .result), built: any(.step == "worktree"),
-       first: (map(select(.step == "review" and (.result | IN("GO", "NO-GO")))) | first | .result), fixes: (map(select(.step == "fix")) | length)}]
+       first: (map(select(.step == "review" and (.result | IN("GO", "NO-GO")))) | first
+         | .accepted as $a | .result | ownverdict($a)), fixes: (map(select(.step == "fix")) | length)}]
   | def m: {cards: length, reviewed: (map(select(.first != null)) | length), go: (map(select(.first == "GO")) | length), fixes: (map(select(.first != null) | .fixes) | add // 0)};
     if . == [] then null else {kept: (map(select(.r == "kept")) | m), wouldSplit: (map(select(.r == "split" and .built)) | m),
       split: (map(select(.r == "split" and (.built | not))) | length)} end;'
@@ -411,7 +414,7 @@ SPLITM='def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split
 # were most of the bytes it read. A test line's times only as whether they are an object (untimed).
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
-    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "start" and .replaces then {replaces} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
+    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's
@@ -624,6 +627,12 @@ health() {
     # up to date within STUCK.
     | def atclaim: $live[.card] as $v | .last.step == "start" and .last.of == $v.step
         and ($v.waits.on | type) == "string" and ($v.last | type) == "string" and $now - ($v.last | fromdate) < $stuck;
+      # A card waiting in its test step for main to change (mainred.sh mainwait(), redholdwait()): the live record of
+      # the step it began says so in its action. Its record is not brought up to date while a run on main runs (its own,
+      # or that of another card on the same file, which it waits for), so the wait is never silence: only its process gone, or
+      # stopped, makes it stuck (issue 1802). A live record of another step, or with no such action, is no wait.
+      def mainwaits: $live[.card] as $v | .last.step == "start" and .last.of == "test" and ($v | type) == "object"
+        and $v.step == "test" and ($v.action | type) == "string" and ($v.action | startswith("waiting for main to change: "));
       # A holder that is alive: on the belt, its process there.
       def alive($h): ($h | IN($open[])) and ($h | IN($gone[]) | not);
       # A stuck list with more entries: one for a card the list holds already adds what it says to the entry of that card.
@@ -641,7 +650,7 @@ health() {
            # (the pause before a step runs again, after a stall or a refusal of the model API, or the wait for its CLI).
            | (.last.step == "start" and (.last.of | IN("build", "fix", "rebase"))) as $ses | (.card | IN($gone[])) as $g
            | (.last.of as $o | $live[.card] | if $ses and . != null and .step == $o then . else {} end) as $sl
-           | ($g or $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
+           | ($g or (mainwaits | not) and $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
            | select($late or $stopped.cards[.card])
          | ($live[.card].waits.on // null) as $h
          | {card, issue, step: (if $h then "waiting" else .last | if .step == "start" then .of else .step end end), since} + (if $h then {waitsOn: holder($h)} else {} end)

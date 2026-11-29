@@ -114,6 +114,20 @@ t_branchretryslice() {
   [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
     || fail "the next card of split part $PART, whose landing card $BRC kept no patch, did not start from its branch's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
 }
+# Review E2. Bug it catches: `retry <umbrella> --fresh` said each slice it gave back builds from nothing, and dropped
+# the retry's own line, but a slice landed by hand whose land-branch card was shut starts from its branch's tip
+# (branchback()). Now the slice's line is followed by that retry's line.
+t_branchretryumbrella() {
+  local out
+  brsetup "" part
+  fx_in 'append "$(line "'"$BRC"'" 0 closed ok "{\"reason\": \"shut by the owner\"}")"'
+  jq -cn --arg p "$PART" '{card: "c1-7", issue: 7, step: "split", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main",
+    split: {mode: "on", hash: "h", verdict: "split", why: "", slices: [{title: "A part", doneWhen: ["it is done"]}], cards: [$p], filed: []}}' >> "$ST/cards.jsonl"
+  out=$(loop retry 7 --fresh 2>&1) || fail "retry 7 --fresh of the umbrella of part $PART failed: $out"
+  grep -qxF "conveyor: slice 1 of #7, card $BRC, is given back: it was shut without landing" <<<"$out" \
+    && grep -q "^conveyor: its next card starts from its branch's tip" <<<"$out" && ! grep -q 'builds from nothing' <<<"$out" \
+    || fail "retry 7 --fresh did not say that part $PART, landed by hand by the shut card $BRC, starts from its branch's tip: $out"
+}
 
 # Review F2 of #1853. Bug it catches: the pick (testpick()) holds TACARDS.lock while it gives back a card blocked the
 # first time; for the hand-landed split part with no kept patch, branchback() made the patch and branchrebody() then

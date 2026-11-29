@@ -14,6 +14,52 @@ const rule = (text, sel) => {
   assert.ok(m, `a rule for ${sel}`);
   return m[1];
 };
+// One page with motion on, read by the motion case and the screen-reader case: a boot is most of the file's time.
+const on = boot();
+// The rules of a stylesheet text, by each selector of a list, later declarations over earlier ones. Every
+// declaration is read, the last one with or without its semicolon; one that is not `prop: value` fails, naming its
+// rule, so no declaration is skipped before the box check sees it.
+const rulesOf = (text, into = {}) => {
+  for (const [, sels, body] of text.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const decls = body.split(';').map((s) => s.trim()).filter(Boolean).map((s) => {
+      const m = /^([a-z-]+)\s*:\s*(\S[^]*)$/.exec(s);
+      assert.ok(m, `${sels.trim()} has a declaration this reader does not understand: ${s}`);
+      return [m[1], m[2].trim()];
+    });
+    for (const sel of sels.split(',').map((s) => s.trim())) {
+      into[sel] = { ...into[sel] };
+      for (const [prop, val] of decls) into[sel][prop] = val;
+    }
+  }
+  return into;
+};
+const px = (v, what) => {
+  const m = /^(-?\d*\.?\d+)(px)?$/.exec(v);
+  assert.ok(m && (m[2] || Number(m[1]) === 0), `${what} is a length in px, not ${v}`);
+  return Number(m[1]);
+};
+// The phone rules: the 420 px block that holds the name's rules, to its closing brace.
+const phoneAt = css.indexOf('.brand .word', css.indexOf('@media (max-width: 420px)', css.indexOf(END)));
+const phone = css.slice(css.lastIndexOf('@media (max-width: 420px)', phoneAt), css.indexOf('\n}', phoneAt));
+// The box of an out-of-flow part in a name box `w` wide, from the bottom-left of its padding box: [x0, x1, y0, y1].
+// Every part is border-box (app.css's `* { box-sizing: border-box; }`), so width and height are its whole box.
+// Only the properties below are understood; any other one (a margin, a transform, top, inset) could move the box
+// where this sum does not see it, so it fails the case, naming the rule, rather than being skipped.
+const BOX_PROPS = ['position', 'left', 'right', 'bottom', 'width', 'height', 'overflow', 'border', 'border-radius',
+  'background', 'background-color', 'animation', 'pointer-events'];
+const boxOf = (d, sel, w) => {
+  for (const [prop, val] of Object.entries(d)) {
+    assert.ok(BOX_PROPS.includes(prop), `${sel} sets ${prop}: ${val}, which the box check does not understand`);
+  }
+  assert.equal(d.position, 'absolute', `${sel} is out of flow`);
+  assert.ok(d.left !== undefined || d.right !== undefined, `${sel} sets its left or right`);
+  const len = (p) => (d[p] === undefined ? null : px(d[p], `${sel} ${p}`));
+  const [left, right, width, bottom, height] = ['left', 'right', 'width', 'bottom', 'height'].map(len);
+  assert.ok(bottom !== null && height !== null, `${sel} sets its bottom and height`);
+  assert.ok(width !== null || (left !== null && right !== null), `${sel} sets its width or both its sides`);
+  const x0 = left !== null ? left : w - right - width;
+  return [x0, width !== null ? x0 + width : w - right, bottom, bottom + height];
+};
 // What a screen reader reads: the text outside every aria-hidden part, its spaces collapsed.
 const spoken = (el) => {
   if (el.nodeType === 3) return el.textContent;
@@ -44,33 +90,70 @@ test('the belt\'s motion changes no box: the head and the name are the same size
   assert.match(rule(belt, '.brand .parcel'), /opacity: 0;/);
   assert.doesNotMatch(rule(belt, '.brand .belt'), /animation/, 'the belt itself is drawn with no motion');
   // And the page itself sets nothing on the name by motion: the head's markup is the same either way.
-  const on = boot(), off = boot({ reducedMotion: true });
+  const off = boot({ reducedMotion: true });
   assert.equal(off.document.documentElement.dataset.motion, 'off');
   assert.equal($(off, '.top .brand').outerHTML, $(on, '.top .brand').outerHTML);
 });
 
 test('on a phone under 420 px the belt and rollers stay inside the name\'s box and the name shortens inside it', () => {
-  const small = css.slice(css.indexOf('@media (max-width: 420px)'));
-  const word = rule(small, '.brand .word');
-  // Without this the inline-block name was clipped whole by the head's ellipsis, and the belt and rollers hung
-  // below and beside the name's box, cut off by the h1.
-  assert.match(word, /display: block;[^]*min-width: 0;[^]*padding: 0 6px 10px;[^]*overflow: hidden;[^]*text-overflow: ellipsis;/);
-  assert.match(rule(small, '.brand .belt, .brand .lane'), /left: 6px; right: 6px;/);
-  // The belt, its lane and the rollers sit in the name's bottom padding at every width (issue 347), not below it.
-  assert.match(rule(belt, '.brand .word'), /padding-bottom: 10px;/);
-  assert.match(rule(belt, '.brand .belt'), /bottom: 2px;/);
-  assert.match(rule(belt, '.brand .lane'), /bottom: 8px;/);
-  assert.match(rule(belt, '.brand .roller'), /bottom: 0;/);
-  assert.match(rule(small, '.brand .roller.l'), /left: 0;/);
-  assert.match(rule(small, '.brand .roller.r'), /right: 0;/);
-  // Nothing in the small-phone rules sets a negative offset on the belt's parts.
-  const parts = small.slice(small.indexOf('.brand .word'), small.indexOf('.brand .roller.r'));
-  assert.doesNotMatch(parts, /: -\d/);
+  // jsdom lays nothing out, so each part's box is worked out from the rules that apply to it, the phone rules over
+  // the belt's own, and checked to sit inside the name's box: a negative roller offset or a part below the bottom
+  // padding fails here, as it hung outside the box and was cut off by the h1.
+  assert.ok(phoneAt > 0 && phone.startsWith('@media (max-width: 420px) {'), 'the name has rules for a phone under 420 px');
+  const desk = rulesOf(belt), small = rulesOf(phone.slice(phone.indexOf('{') + 1), rulesOf(belt));
+  const sels = ['.brand .belt', '.brand .lane', ['.brand .roller', '.brand .roller.l'], ['.brand .roller', '.brand .roller.r']];
+  const merged = (r, s) => [s].flat().reduce((o, k) => {
+    assert.ok(r[k], `a rule for ${k}`);
+    return { ...o, ...r[k] };
+  }, {});
+  const pad = (r) => {
+    const d = r['.brand .word'];
+    if (d.padding) {
+      const p = d.padding.split(/\s+/).map((v) => px(v, '.brand .word padding'));
+      return { bottom: p[2] ?? p[0], side: p[1] ?? p[0] };
+    }
+    return { bottom: px(d['padding-bottom'], '.brand .word padding-bottom'), side: 0 };
+  };
+  // At every width the belt, its lane and the rollers sit in the name's bottom padding (issue 347), not below it.
+  for (const [name, r] of [['desktop', desk], ['phone', small]]) {
+    const p = pad(r);
+    for (const s of sels) {
+      const [, , y0, y1] = boxOf(merged(r, s), [s].flat().at(-1), 100);
+      assert.ok(y0 >= 0 && y1 <= p.bottom, `on the ${name}, ${[s].flat().at(-1)} spans ${y0}..${y1} px, outside the name's ${p.bottom} px bottom padding`);
+    }
+  }
+  // On the phone they also stay inside the box's sides, at a narrow and a wide name, so the box's clip cuts none.
+  for (const w of [60, 240]) {
+    for (const s of sels) {
+      const [x0, x1] = boxOf(merged(small, s), [s].flat().at(-1), w);
+      assert.ok(x0 >= 0 && x1 <= w, `on a phone with a ${w} px name, ${[s].flat().at(-1)} spans ${x0}..${x1} px, outside the box`);
+    }
+  }
+  // The name shortens inside its own box: a block that may shrink and cuts its text with an ellipsis. As an
+  // inline-block, the whole name was clipped by the head's ellipsis.
+  const word = small['.brand .word'];
+  assert.equal(pad(small).side, 6, 'the name keeps 6 px each side, where the belt ends');
+  for (const [prop, val] of [['display', 'block'], ['min-width', '0'], ['overflow', 'hidden'], ['text-overflow', 'ellipsis']]) {
+    assert.equal(word[prop], val, `on a phone .brand .word has ${prop}: ${val}`);
+  }
+});
+
+// Catches a reader that drops a declaration with no semicolon: `{ left: 0; margin-left: -6px }` clips the roller,
+// but the margin never reached the box check, so the phone case passed.
+test('the phone check reads every declaration of a rule, the last one with no semicolon too, and refuses one it cannot read', () => {
+  const roller = '.brand .roller { position: absolute; bottom: 0; width: 6px; height: 6px; }\n';
+  const lastNoSemi = rulesOf(`${roller}.brand .roller.l { left: 0; margin-left: -6px }`);
+  assert.deepEqual(lastNoSemi['.brand .roller.l'], { left: '0', 'margin-left': '-6px' }, 'the margin is read');
+  const d = { ...lastNoSemi['.brand .roller'], ...lastNoSemi['.brand .roller.l'] };
+  assert.throws(() => boxOf(d, '.brand .roller.l', 60), /\.brand \.roller\.l sets margin-left: -6px/);
+  // An empty rule, stray semicolons and two rules for one selector, the later one over the earlier.
+  assert.deepEqual(rulesOf('.a { }\n.b { ; left: 0;; right: 1px }\n.b { left: 2px }'), { '.a': {}, '.b': { left: '2px', right: '1px' } });
+  assert.throws(() => rulesOf('.brand .roller.l { left: 0; margin-left -6px }'), /\.brand \.roller\.l has a declaration .*: margin-left -6px/);
+  assert.throws(() => rulesOf('.brand .roller.l { left: 0; margin-left }'), /\.brand \.roller\.l has a declaration .*: margin-left$/);
 });
 
 test('the head\'s name reads "Conveyor Board" to a screen reader; the belt\'s parts are hidden from it', () => {
-  const w = boot();
-  const h1 = $(w, '.top .brand h1');
+  const h1 = $(on, '.top .brand h1');
   assert.equal(spoken(h1).replace(/\s+/g, ' ').trim(), 'Conveyor Board');
   const word = h1.querySelector('.word');
   assert.ok(word, 'the name sits on its belt');

@@ -579,8 +579,9 @@
   // Draws the bar and the two columns. A card that is still on the board, in another column or at another place in
   // its column, glides from where it was to where it is now (transform only), and keeps the keyboard focus; a card new
   // to the board comes in with `enter`.
-  // While a change is out the cards' controls are off, on a page drawn by "Show more" too.
-  const lock = (root) => { if (S.busy) root.querySelectorAll('.bcard button, .board-pin button').forEach((b) => { b.disabled = true; }); };
+  // Ends each draw of the Board's rows (a filter, a page, a timer): their long texts as parts (ctx.textParts), and while
+  // a change is out the card controls off.
+  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('.bcard button, .board-pin button').forEach((b) => { b.disabled = true; }); };
   // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
   const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
   // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),

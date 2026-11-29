@@ -698,10 +698,11 @@ releasewait() { # <card> <issue> <worktree>
 # The push that is owed, as "<card> <issue> <sha>" of the last landing: its commit is in main and not at origin.
 # None while the control record's rule "Push when a card lands" is off (rules.push: land only): the landed commits
 # wait for the Board's Push landed (fulltest()) or Push now (pushnow()). A record that does not read keeps the push on.
+# A landed line with no commit (a split part shut as done on main: partdone(), lib/partwait.sh) is no landing to push.
 owed() {
   local o
   [ "$(ctl 2>/dev/null | jq -r '.rules.push')" != false ] || return 1
-  o=$(stdb ask lines cards 2>/dev/null | jq -r 'select(.step == "landed") | "\(.card) \(.issue) \(.sha)"' 2>/dev/null); o=${o##*$'\n'}
+  o=$(stdb ask lines cards 2>/dev/null | jq -r 'select(.step == "landed" and (.sha | type) == "string" and .sha != "") | "\(.card) \(.issue) \(.sha)"' 2>/dev/null); o=${o##*$'\n'}
   [ -n "$o" ] && git merge-base --is-ancestor "${o##* }" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "${o##* }" && echo "$o"
 }
 # The rule Push after a combined test run (docs/configuration.md): the control record's rules.pushbatch is true. On, the

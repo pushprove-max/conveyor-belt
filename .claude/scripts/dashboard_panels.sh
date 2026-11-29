@@ -7,7 +7,8 @@
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
 # be read at all; a part read in part carries the reason beside the missing piece (cardsError, limitError, ...). A
 # figure that was not read is null, never 0. The parts:
-#   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews and its track,
+#   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
+#           testSkip (as belt's),
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
 #           dependency in another repository that could not be read, so the issue waits; and opened: each held issue a
 #           collaborator or someone outside the project opened: repo, url, issue, title, priority, by, from), tests (for each record whose whole
@@ -21,7 +22,8 @@
 #           entries of it: repo, url, card, issue, title, reason, since).
 #   belt    cards: every open card (but a landed card whose push failed, while Landed today shows it) with its step, the time the step began, model, its effort (null when not known), tokens and usd so far (reading
 #           false and usd null before any token is read), its finished reviews, its track (the six steps Build, Review,
-#           Fix, Test, Land, Push, with every recorded step as its detail) and its times: start (the first pick-up
+#           Fix, Test, Land, Push, with every recorded step as its detail), testSkip (its project's rule Skip the Test
+#           step, which leaves the Test step out of the track drawn; null when not known) and its times: start (the first pick-up
 #           of its work), pickedAt, priorSec and totalSec, as the snapshot gives them. No time is estimated.
 #           A card that has landed stays here (landed true) until it is pushed and its issue is closed (with the rule
 #           "Push when a card lands" off, the snapshot leaves an unpushed one out: Landed today shows it). cap: the card
@@ -58,7 +60,8 @@
 #           heals: each record's self-heals list, {repo, repoUrl, sorted (its last sort of the queued follow-ups, or null), areas
 #           ([{area, count}]), days (its rules.healsdays, or null), entries (each with repo, repoUrl, id, time, card, issue, url,
 #           area, finding, why, effect, from, seen, sightings, expired (the dropped mark it had before a sighting took it
-#           back to the list); docs entries without the last four),
+#           back to the list), file (the file its finding names, as the batch groups it; null for none); docs entries
+#           without the last five),
 #           docs (its docs list, {areas, entries} alike), dropped (the entries that left the list, each with dropped
 #           {time, why} and left, the time it left)}, as its selfheals gives it.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
@@ -137,7 +140,7 @@
 #           1 for Card 1), building (how many cards are on the belt), onBelt
 #           (their issues), beltSteps (every card on the belt, landed ones too: issue, step, landed; the waiting list
 #           says where each issue a card waits on is), splitting (the issues on the belt whose card has filed the slices
-#           of a split: their hold is the split's from then on), blocked (the blocked cards), forecast
+#           of a split, as GitHub issues or as cards: their hold is the split's from then on), blocked (the blocked cards), forecast
 #           (the snapshot's: cards, usd, perCard {usd, pct}, guard, reading, pausesAt; null from a snapshot without one;
 #           no time), prices (the snapshot's: the built-in model prices, the pack's prices, added models and aliases,
 #           each model's display name and the model IDs seen in 30 days, for Model prices and the Board's model names,
@@ -163,7 +166,9 @@
 #           swe_board(), and the versions now, swe_versionsnow()), drift (the snapshot's: the latest drift watch, conveyor/bench/drift.sh)
 #           and guard (its control record's weekly-limit guard: a change reads the runs again);
 #           each null from a snapshot without it. The runs and their results are read when shown (--bench).
-#   metrics records (each record's measured totals, today and week) and cards (each card of the 7 days with
+#   metrics records (each record's measured totals, today and week, and toReset: its cards and dollars to the limit's
+#           reset at its 24-hour rates), limitProjection (limproj(): {ptsPerHour, projectedPct, hoursToReset}, over
+#           every record), limitHistory (the limit's readings since its last reset; null with no limit) and cards (each card of the 7 days with
 #           its metrics: step timeline, seconds, tokens, dollars, findings; null from a snapshot without them), steps
 #           (each card's steps of the last 25 h, uncut: the snapshot's metrics.steps, with its repo and url), and
 #           compare (the 7 days side by side, {projects: a row a project, naming its repo; machine: the machine's}:
@@ -197,7 +202,25 @@ PANELS_JQ='
   # repoUrl too: a card with no GitHub issue (a main-red fix, a Tests page card) has no url to take the repository
   # from, and its review'"'"'s file paths link to their lines in it (the page'"'"'s repoOf).
   def tag($r): . + {repo: $r.repo, repoUrl: ($r.repoUrl // null), url: link($r)};
+  # A card whose track the page draws carries the rule Skip the Test step of its own project (the snapshot'"'"'s
+  # testSkip): true, false, or null when the snapshot does not say (from an older engine).
+  def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
   def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
+  # The weekly limit at its reset, at the pace of the last 24 hours (the limit is the machine one, so every record
+  # counts): ptsPerHour is the limitPts24h of every record (snapshot metrics.projection) over the hours of the 24 to
+  # $nowt in which a bucket of any record (metrics.rates.h24) is a running hour, each hour counted once; every hour
+  # ahead counts as a running hour. hoursToReset is the hours from $nowt to the limit resetsAt, and projectedPct the
+  # usedPct plus ptsPerHour times hoursToReset, 100 at most. Each is null when the usedPct is null or no hour ran.
+  def limproj($R; $l; $nowt):
+    ([$R // [] | .[] | .snap.metrics.rates.h24.buckets? | arrays | .[] | objects | select((.runningHours | numbers) > 0)
+      | .start | strings | fromdate? | select(. > $nowt - 86400 and . <= $nowt)] | unique | length) as $rh
+    | (($l | objects | .usedPct | numbers) // null) as $u
+    | (($l | objects | .resetsAt | strings | fromdate?) // null) as $at
+    | if $u == null or $rh == 0 then {ptsPerHour: null, projectedPct: null, hoursToReset: null}
+      else ([$R[] | .snap.metrics.projection.limitPts24h? | numbers] | add // 0) / $rh as $p
+        | (if $at == null then null else [($at - $nowt) / 3600, 0] | max end) as $h
+        | {ptsPerHour: ($p * 10000 | round / 10000), projectedPct: (if $h == null then null else [$u + $p * $h, 100] | min | . * 10 | round / 10 end),
+           hoursToReset: (if $h == null then null else $h * 1000 | round / 1000 end)} end;
   # The state of the machine of the records (the record list): not read (its host file does not read), paused (the
   # host file says so), running (a loop of one of them runs), else stopped.
   def mstate: ([.[].snap.health.machine | objects][0] // null) as $m
@@ -271,10 +294,13 @@ PANELS_JQ='
   # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
   # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
-  # or landing, or has filed them, or has filed the slices of a split (split.filed, or track.grown).
+  # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown).
+  # sliced: the card has filed the slices of its split, as GitHub issues (split.filed) or as cards with no GitHub
+  # issue (split.cards, with filed []), as halt() reads them.
+  def sliced: any(.split | objects | (.filed, .cards); type == "array" and length > 0);
   def stays: .landed == true or (.done.step | IN("file", "land"))
     or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
-    or (.split.filed | type == "array" and length > 0) or .track.grown != null;
+    or sliced or .track.grown != null;
   def boardOf($r): $r.snap as $s | ([$s.landed[].card]) as $today
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
        guard: $s.health.guard, modelSettings: ($s.modelSettings // null), areaPrefix: ($s.areaPrefix // null), limit: limitOf($s),
@@ -316,14 +342,14 @@ PANELS_JQ='
        issuesError: (if $s.queue.order == null then "GitHub did not list the open issues on \($conv.host)." else null end),
        building: [$s.belt[] | select(.landed != true)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
        beltSteps: [$s.belt[] | {issue, step, landed: (.landed == true)}],
-       splitting: [$s.belt[] | select(.landed != true and (.split.filed | type == "array" and length > 0)) | .issue],
+       splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
        prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)};
   # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
   def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
     | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
   $conv.records as $R | $conv.error as $cerr
-  | ($R // [] | map(. as $r | .snap.belt[] | tag($r))) as $belt
+  | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
   | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed
   # A record whose snapshot is behind its card records (recordsNewer, with recordsNow: conveyor.sh snapshot) has its
   # cards stopped for the owner from the records now, which stay current while a new snapshot takes minutes (#1101): its
@@ -337,10 +363,10 @@ PANELS_JQ='
       | def cards: map(objects | select(.card | type == "string")); {blocked: (.blocked | cards), waiting: (.waiting | cards)}][0];
     def stopped($r): {card, issue, name, title: ((.title | strings) // (.card as $k | first($r.snap.belt[] | select(.card == $k) | .title)) // null), since, fromRecords: true} | tag($r);
     ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r)),
+      | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r) | skips($r)),
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
   | ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card))) | tag($r)),
+      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card))) | tag($r) | skips($r)),
         ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}))) as $blocked
   | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind
   # The issues waiting for the yes of the owner before their build; null when a record could not say (GitHub did not
@@ -429,7 +455,7 @@ PANELS_JQ='
         + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
             days: ($r.snap.control.rules.healsdays // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null),
-              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null)}],
+              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null)}]}) // {areas: [], entries: []},
             dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and Landed today as above, each card with what its
@@ -466,7 +492,8 @@ PANELS_JQ='
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
         records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
-        limit: $lim.limit, limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd,
+        # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
+        limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd,
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads
         # it), so a grouped Foreman'"'"'s show whichever of its projects is picked; the page shows each file once.
         pluginBugs: [$fm.foremen | arrays | .[] | select((.pluginBugs | numbers) > 0) | . as $f | .projects[]
@@ -561,9 +588,15 @@ PANELS_JQ='
    # What Conveyor measured: the totals of each record for today, the 7 days and the 7 before them, each of the 7
    # days and the slots of today by hour, and every card of the 7 days with its own measurements; cards null when the
    # snapshot of a record is from before it carried them (and prev, days and slots null from one before those).
-   metrics: (if $R == null then {error: $cerr, data: null} else {error: null, data: {
+   # toReset: the cards and dollars of each record to the limit reset, at its h24 rates (null where one is null).
+   metrics: (if $R == null then {error: $cerr, data: null} else limproj($R; $lim.limit; $at | fromdate) as $lp | {error: null, data: {
         records: [$R[] | {repo, today: (.snap.metrics.today // null), week: (.snap.metrics.week // null), prev: (.snap.metrics.prev // null),
-          days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null)}],
+          days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null),
+          toReset: ((.snap.metrics.rates.h24? // null) as $h | (($h | objects | .cardsPerHour | numbers) // null) as $c
+            | (($h | objects | .usdPerHour | numbers) // null) as $d
+            | {cards: (if $lp.hoursToReset == null or $c == null then null else $c * $lp.hoursToReset | . * 100 | round / 100 end),
+               usd: (if $lp.hoursToReset == null or $d == null then null else $d * $lp.hoursToReset | . * 100 | round / 100 end)})}],
+        limitProjection: $lp, limitHistory: (($lim.limit | objects | .history | arrays) // null),
         cards: (if any($R[]; .snap.metrics.cards | type != "array") then null
           else [$R[] as $r | $r.snap.metrics.cards[] | tag($r) | {repo, card, issue, title, url, state, at, metrics} + (if .name then {name} else {} end)] end),
         # The steps of the last 25 h of every card, past the newest cards above (snapshot metrics.steps), for the cache-write alert.
@@ -660,10 +693,12 @@ render() {
 
 # panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions,
 # lanes, foremen .json). With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt,
-# null with no limit}), from the same jq run. It fails when the build fails or gives nothing (-e).
+# null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were not read}),
+# from the same jq run. It fails when the build fails or gives nothing (-e).
 panels() {
   local upd two=''
-  [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null)}, .'
+  [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
+    projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
   upd=$(jq -ce 'objects' "$OUT/update.json" 2>/dev/null) || upd=null
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
     --slurpfile fm "$RUN/foremen.json" --argjson upd "$upd" --slurpfile kinds "$HERE/dashboard_needs.json" \

@@ -849,16 +849,20 @@ L='[{"card": "c0-11", "issue": 11, "title": "Filing", "step": "tests", "done": {
   {"card": "c0-99", "issue": 99, "title": "Landed yesterday", "step": "push", "stepAt": "'"$(ago 90000)"'", "landed": true, "usd": 1, "reading": true},
   {"card": "c0-15", "issue": 15, "title": "Split filed", "step": "build", "done": {"step": null}, "split": {"result": "split", "slices": 2, "filed": [100101, 100102]}, "stepAt": "'"$(ago 60)"'", "landed": false, "usd": 1, "reading": true},
   {"card": "c0-16", "issue": 16, "title": "Grown filed", "step": "fix", "done": {"step": "fix"}, "track": {"grown": {"before": 5, "after": 3}}, "stepAt": "'"$(ago 60)"'", "landed": false, "usd": 1, "reading": true},
-  {"card": "c0-17", "issue": 17, "title": "Split kept", "step": "build", "done": {"step": "build"}, "split": {"result": "kept", "slices": 0, "filed": null}, "stepAt": "'"$(ago 60)"'", "landed": false, "usd": 1, "reading": true}]'
+  {"card": "c0-17", "issue": 17, "title": "Split kept", "step": "build", "done": {"step": "build"}, "split": {"result": "kept", "slices": 0, "filed": null}, "stepAt": "'"$(ago 60)"'", "landed": false, "usd": 1, "reading": true},
+  {"card": "c0-18", "issue": 18, "title": "Split cards", "step": "build", "done": {"step": null}, "split": {"result": "split", "slices": 2, "filed": [], "cards": ["c0-18-s1", "c0-18-s2"]}, "stepAt": "'"$(ago 60)"'", "landed": false, "usd": 1, "reading": true},
+  {"card": "c0-19", "issue": 19, "title": "Split empty", "step": "build", "done": {"step": "build"}, "split": {"result": "split", "slices": 0, "filed": [], "cards": []}, "stepAt": "'"$(ago 60)"'", "landed": false, "usd": 1, "reading": true}]'
 answer "$(jq -c --argjson l "$L" '.belt += $l' <<<"$P")" "$P_URL" 1794000000 "$C" "$C_URL" 0
 run
 # Bug: halt() leaves running a card that has filed the slices of a split, at its pick (c0-15) or for its size (c0-16,
-# in its fix session), yet the Board counted it as one Stop now requeues.
-q '.panels.board.data | ([.building[], .review[]] | map(select(.issue | IN(11, 12, 13, 14, 15, 16, 17, 99)) | [.issue, .stays]) | sort) == [[11, true], [12, true], [13, true], [14, false], [15, true], [16, true], [17, false], [99, true]]
-  and ([.building[], .review[]] | map(select(.issue | IN(11, 12, 13, 14, 15, 16, 17, 99) | not) | .stays) | all(. == false))' "a card Stop now leaves running (filing, landing, filed its follow-ups or slices, landed) is marked stays; one it ends is not"
+# in its fix session), yet the Board counted it as one Stop now requeues. Bug (E1): a split into cards with no GitHub
+# issue (c0-18: filed [], the slices in cards) was not marked stays, while halt() leaves it running too.
+q '.panels.board.data | ([.building[], .review[]] | map(select(.issue | IN(11, 12, 13, 14, 15, 16, 17, 18, 19, 99)) | [.issue, .stays]) | sort) == [[11, true], [12, true], [13, true], [14, false], [15, true], [16, true], [17, false], [18, true], [19, false], [99, true]]
+  and ([.building[], .review[]] | map(select(.issue | IN(11, 12, 13, 14, 15, 16, 17, 18, 19, 99) | not) | .stays) | all(. == false))' "a card Stop now leaves running (filing, landing, filed its follow-ups or slices, landed) is marked stays; one it ends (an empty split, 19) is not"
 # Bug: the split holds its umbrella before its card closes; the issue is on the belt then, out of open.held, so the
-# Rules tab's Queue in Open issues saw no split and sent a release that cleared the split's hold.
-q '.panels.rules.data.splitting == [15]' "the Rules part names the belt issue whose card filed a split (15), not one kept whole (17) nor one with no split"
+# Rules tab's Queue in Open issues saw no split and sent a release that cleared the split's hold. Bug (E1): a split
+# into cards with no GitHub issue (18: filed [], the slices in cards) was left out, so Queue still cleared its hold.
+q '.panels.rules.data.splitting == [15, 18]' "the Rules part names the belt issues whose card filed a split as GitHub issues (15) or as cards (18), not one kept whole (17), one with empty filed and cards (19) nor one with no split"
 # A long check run (the pack's checks.progress) shows on the Board as the snapshot gives it, or the Board looks idle
 # while the run holds the loop paused.
 CR='{"name":"nightly","sha":"0123456789ab","started":"'"$(ago 600)"'","ended":null,"result":null,"counts":{"passed":3,"failed":1,"running":2,"queued":4,"reused":0},"done":4,"all":10,"leftSec":225,

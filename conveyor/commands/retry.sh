@@ -2,7 +2,10 @@
 # `conveyor.sh retry <issue | card id>`: a blocked card's issue queued again, or a blocked main-red fix card, Tests
 # page card or land-branch card of issue 0 by its card id (retry(), lib/issues.sh), sourced by conveyor.sh. `retry <issue | card id> --fresh` drops the card's or issue's kept work first (moved
 # to a dated folder under the state folder): its next card builds from nothing (a card of a branch, a land-branch card or
-# a split part landed by hand: from its branch's tip, refused when the branch is gone).
+# a split part landed by hand: from its branch's tip, refused when the branch is gone). `retry <issue> --usd <dollars>`
+# keeps a raised dollar limit for that issue (usdraise(), below) and gives its card back. `retry <umbrella>` of a split
+# into cards with no GitHub issue gives back each of its slices that is blocked, shut or gone from the queue
+# (umbrellaback(), lib/partwait.sh).
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
@@ -23,8 +26,52 @@
 # The record of the cards with no GitHub issue, which a land-branch card given back joins (branchback(), lib/lane.sh).
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/lane.sh" || exit 1
-[[ ${2:-} =~ ^([0-9]+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --fresh ]; }; } \
-  || { echo "usage: conveyor.sh retry <issue | card id> [--fresh]; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
+# --usd <dollars>: the issue's raised dollar limit, a whole number from 1 to 100000 (the range of cardusd), of an issue
+# named by its number of up to 9 digits (the keys ctlcheck(), lib/control.sh, reads: a longer one would make the control
+# record unreadable); USDRAISE holds it for again(), and FRESH the --fresh of the other form.
+USDRAISE='' FRESH=''
+if [ "${3:-}" = --usd ]; then
+  [ $# = 4 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] && [[ $4 =~ ^[1-9][0-9]{0,5}$ ]] && [ "$4" -le 100000 ] \
+    || { echo "usage: conveyor.sh retry <issue> --usd <dollars>; the issue is its number (up to 9 digits), and the dollars a whole number from 1 to 100000; nothing changed" >&2; exit 2; }
+  USDRAISE=$4
+else
+  [[ ${2:-} =~ ^([0-9]+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --fresh ]; }; } \
+    || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
+  [ $# = 2 ] || FRESH=fresh
+fi
+# The check before a raise, which writes nothing: refused when the issue's cards have spent <dollars> or more, or when
+# what they spent is not known: then no card of it could go on. What they spent is spent()'s issue total (live and
+# given-back lines) with the lines of archived cards too: an archived card that was shut is given back by retry(), and
+# its cost counts. The archive run keeps a moved card's end lines in the ended list (endedrecs(), lib/records.sh) and
+# all its lines, its build, fix and rebase lines too, in cards-YYYY-MM.jsonl.gz and retried-YYYY-MM.jsonl.gz
+# (archrecs(), lib/records.sh; archwrite(), lib/archive.sh). A line of the archive files is read from them; its copy
+# (the same card, step and time) in the ended list, or in the retried file once retry() moved it there, is not read
+# again. An archive file that cannot be read leaves the spend not known. Bugs: the archived card's spend was left
+# out, so a raise below it was kept; then its build lines, which go to the archive files alone, were still left out.
+usdcheck() { # <issue> <dollars>
+  local l s f
+  l=$({ stdb ask issue cards "$1" && stdb ask issue retried "$1" && endedrecs; } 2>/dev/null) \
+    && s=$(jq -Rcs --argjson n "$1" --arg repo "$REPO" --slurpfile a <(set -o pipefail
+      { archrecs && for f in "$ARCHIVE"/retried-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || exit 1; done; } 2>/dev/null \
+        | jq -cR --argjson n "$1" --arg repo "$REPO" 'fromjson? | objects | select(.issue == $n and .repo == $repo)' || echo '"unreadable"') \
+      "if \$a | any(type != \"object\") then error(\"an archive file cannot be read\") else (\$a | map(\"\(.card)\t\(.step)\t\(.time)\") | INDEX(.)) as \$k
+        | [split(\"\n\")[] | fromjson? | objects | select(.issue == \$n and .repo == \$repo and \$k[\"\(.card)\t\(.step)\t\(.time)\"] == null)] + \$a | $SPENTSTEPS end" <<<"$l" \
+      | stepsusd | jq -er 'numbers | (. * 100 | round) / 100') \
+    || { echo "conveyor: what the cards of issue #$1 spent is not known (the cost of one of its steps is not known, or its lines could not be read), so the raise cannot be checked; nothing changed" >&2; return 1; }
+  jq -en --argjson s "$s" --argjson u "$2" '$u > $s' >/dev/null \
+    || { echo "conveyor: the cards of issue #$1 spent $(jq -rn --argjson s "$s" "$USDFMT"'$s | usd') already, so a dollar limit of \$$2 lets none of them go on: give more than that; nothing changed" >&2; return 1; }
+}
+# The one writer of the control record's usdraise (usdstop(), lib/records.sh, is the one reader): <dollars> kept for
+# <issue>, in place of the rules cardusd and issueusd for its cards. Called by again() only after retry() gave the card
+# back, under the same lock: a card that retry() refuses (one still open, its session about to read usdstop()) never
+# sees a raised limit, and the issue's next card writes its picked line only after the lock is let go, so its first
+# session reads the raise. Bug: the raise was written before retry() and put back after its refusal, so an open
+# card's session could start over its limit in between.
+usdraise() { # <issue> <dollars>
+  local c new
+  c=$(ctl) && new=$(jq -c --arg n "$1" --argjson u "$2" '.usdraise = ((.usdraise // {}) + {($n): $u})' <<<"$c") && ctlput "$c" "$new" \
+    || { echo "conveyor: issue #$1 is given back, but the control record could not be written, so its dollar limit is not raised: once its card blocks again, run \`conveyor.sh retry $1 --usd $2\` again" >&2; return 1; }
+}
 # The retry by review-land (RETRYBY review-land, needsland(), lib/needsask.sh) is the other way round from
 # review-retry's, and read under the lock too, as needsland() reads its cards before it: the owner's standing order
 # holds now. Auto is on (scope full) with the standing kind review-retry on; the issue's last blocked card is blocked by
@@ -65,7 +112,7 @@ landable() { # <issue> [fresh]
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was.
 again() { # <issue | card id> [fresh]
-  local held=false c hs='' # hs: the issue is held and this retry leaves it held (below)
+  local held=false c u hs='' # hs: the issue is held and this retry leaves it held (below)
   [[ ! $1 =~ ^[0-9]+$ ]] || held=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') \
     || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
   # The standing review-retry's retry (RETRYBY review-retry) gives an issue back once (reviewretried(), lib/views.sh),
@@ -105,8 +152,15 @@ again() { # <issue | card id> [fresh]
     c=$(landable "$@") || { echo "conveyor: $c; nothing changed: it waits for the owner" >&2; return 1; }
   fi
   [ "$held" != true ] || [ "$RETRYBY" = owner ] || hs=1
-  HELDSTAYS=$hs retry "$@" || { [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
+  # A raise is checked before the card is given back and kept only after (usdcheck(), usdraise(), above), all under this lock.
+  [ -z "$USDRAISE" ] || usdcheck "$1" "$USDRAISE" || return 1
+  # The umbrella of a split into cards with no GitHub issue gives back its slices that did not land (umbrellaback(),
+  # lib/partwait.sh): its own card closed when it split. Not with --usd, a raise of the umbrella's own cards.
+  u=1; [ -n "$USDRAISE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
+  { [ "$u" = 0 ] || { [ "$u" = 1 ] && HELDSTAYS=$hs retry "$@"; }; } || { [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
     || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; }
+  [ -z "$USDRAISE" ] || { usdraise "$1" "$USDRAISE" || return 1
+    echo "conveyor: the dollar limit of issue #$1 is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"; }
   [ "$held" = true ] || return 0
   # A retry by the Foreman, by a standing rule (review-retry: the watcher's and needsretry()'s, review-land) or by auto
   # decide's answer to a decision (decision, needsask()) gives the card back and leaves the hold: only the owner's retry
@@ -130,4 +184,4 @@ if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${C
 # writes wait on that lock, and a GitHub call can take as long as the network does. Bug: it ran under the lock.
 RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
 [ "$RETRYBY" != review-land ] || [[ ! $2 =~ ^[0-9]+$ ]] || RLDEPTH=$(fudepth "$(gh issue view "$2" --json number,title,body,labels,milestone)") || RLDEPTH=''
-locked again "$2" ${3:+fresh}
+locked again "$2" ${FRESH:+fresh}

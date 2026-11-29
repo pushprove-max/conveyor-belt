@@ -350,14 +350,11 @@
     run(steps, copy ? `${name}: as in ${OB.from}` : `${name}: the default`);
     OB.rule = null; OB.plain = false;
   }
-  const onbFocusable = () => Array.from(OB.box.querySelectorAll('.onboard button, .onboard select, .onboard input')).filter((x) => !x.disabled && !x.hidden);
+  // Shuts the setup; later: Later pressed, which shuts it for this visit and moves the focus to the first panel's heading.
   function onbClose(later) {
-    if (later) OB.later = true;
     OB.open = false;
     OB.box.hidden = true;
-    // The focus goes back where it was before the box opened, else to Set up while it shows.
-    const to = OB.back && OB.back.isConnected && OB.back !== document.body ? OB.back : !OB.line.hidden ? OB.line.querySelector('button') : null;
-    if (to) to.focus({ preventScroll: true });
+    if (later) { OB.later.add(OB.repo); onbToPanels(); }
   }
   // The first control of the step shown takes the focus.
   function onbFocusStep() {
@@ -395,9 +392,10 @@
     const go = () => {
       todo.forEach((k) => OB.set.add(k));
       if (OB.step < steps.length - 1) { OB.step += 1; onbDraw(); onbFocusStep(); return; }
-      // Finish: the rules confirmed now and those confirmed before, sent as one action.
+      // Finish: the rules confirmed now and those confirmed before, sent as one action; once saved, the focus goes to
+      // the first panel's heading (the setup is gone).
       const c = ctl(), done = list(c && c.onboarded && c.onboarded.rules).filter((k) => typeof k === 'string' && !OB.keys.includes(k));
-      run([['onboarded', done.concat(OB.keys)]], words('onboarded'));
+      run([['onboarded', done.concat(OB.keys)]], words('onboarded')).then((ok) => { if (ok && !OB.open) onbToPanels(); });
     };
     if (!sends.length) { go(); return; }
     S.from = ONB; OB.rule = null;
@@ -405,7 +403,7 @@
   }
   // The step shown: each rule's row as the Rules tab draws it, with its default; the steps, the count and the buttons.
   function onbDraw() {
-    const h = S.ctx.h, c = ctl(), steps = onbSteps(), dlg = OB.box.querySelector('.onboard');
+    const h = S.ctx.h, c = ctl(), steps = onbSteps(), dlg = OB.box;
     OB.step = Math.max(0, Math.min(OB.step, steps.length - 1));
     const [, keys] = steps[OB.step];
     const a = OB.act, set = (k) => OB.set.has(k), n = onbHead(dlg, c, steps, set);
@@ -476,45 +474,55 @@
     next.setAttribute('aria-label', last ? 'Finish the setup' : 'Next step');
     next.disabled = S.busy;
     dlg.querySelector('[data-act="onboard-back"]').disabled = OB.step === 0;
-    // The focus stays in the box: on the control focused last, drawn again; while that one is off (a change out), on
-    // the box itself, so Escape and Tab still work, and back on the control when it is on again.
-    const again = a && dlg.querySelector(`[data-act="${a}"]`);
+    // A focus in the setup stays there: on the control focused last, drawn again (a redraw that replaced it left the
+    // focus on the page's body); while that one is off (a change out), on the title, and back on the control when it is
+    // on again. A focus elsewhere in the page is not taken.
+    const at = document.activeElement, mine = !!a && (!at || at === document.body || dlg.contains(at));
+    const again = mine && dlg.querySelector(`[data-act="${a}"]`);
     if (again && !again.disabled) again.focus({ preventScroll: true });
-    else if (!dlg.contains(document.activeElement)) dlg.focus({ preventScroll: true });
+    else if (mine && !dlg.contains(at)) dlg.querySelector('.onboard-title').focus({ preventScroll: true });
+  }
+  // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later).
+  function onbToPanels() {
+    const head = document.querySelector('#grid .panel:not([hidden]) .panel-title');
+    if (!head) return;
+    if (!head.hasAttribute('tabindex')) head.tabIndex = -1;
+    head.focus({ preventScroll: true });
   }
   // A project set up before (its record confirms at least one rule): rules added later are only listed on the line.
   const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;
-  // The line, while the project is not onboarded; the box over it, unless Later shut it for this visit. ask: Set up (or
-  // Review) was pressed. A project set up before never gets the box by itself: its line names the new rules and Review
-  // opens the box on them (the owner, 2026-11-28).
+  // The line, while the project is not onboarded; the setup below it, unless Later shut it for this visit. Both are on
+  // the Rules tab only, in the page above its panels: no other tab draws them, and neither opens a tab or takes the
+  // focus by itself. ask: Set up (or Review) was pressed. A project set up before never gets the setup by itself: its
+  // line names the new rules and Review opens the setup on them (the owner, 2026-11-28).
   function drawOnboard(ask) {
     if (!S.ctx || !S.d) return;
     if (!OB.box) onbMake();
-    // Another project: the box of the one before is shut (its controls would send to this one), then asked anew.
+    // Another project: the box of the one before is shut (its controls would send to this one), then asked anew. A
+    // project whose setup Later shut stays shut for the visit (OB.later keeps each one).
     if (OB.repo !== S.d.repo) {
-      Object.assign(OB, { repo: S.d.repo, open: false, later: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null });
+      Object.assign(OB, { repo: S.d.repo, open: false, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null });
       OB.box.hidden = true;
     }
+    // On the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
+    if (window.DASH_APP.tab !== 'rules') { OB.line.hidden = true; OB.box.hidden = true; return; }
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
-    // The line is on the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
-    OB.line.hidden = !todo.length || window.DASH_APP.tab !== 'rules';
+    OB.line.hidden = !todo.length;
     if (!todo.length) { if (OB.open) onbClose(false); return; }
     const setUp = onbSetUp(c), open = OB.line.querySelector('button');
     OB.line.querySelector('span').textContent = setUp
       ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.';
     open.textContent = setUp ? 'Review' : 'Set up';
     open.setAttribute('aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
-    if (OB.open) { onbDraw(); return; }
-    if (OB.later || (setUp && !ask)) return;
+    if (OB.open) { OB.box.hidden = false; onbDraw(); return; }
+    if (OB.later.has(S.d.repo) || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false;
-    OB.back = ask ? OB.line.querySelector('button') : document.activeElement;
     onbDraw();
-    onbFocusStep();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
-    return { onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };
+    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };
   });
 })();

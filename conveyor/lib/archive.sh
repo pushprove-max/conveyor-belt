@@ -8,7 +8,8 @@
 # lib/push.sh) still find a landing not pushed yet; when it was pushed to a pull request (its pushed line names one:
 # pr), also one whose landed commit origin's default branch holds (its pull request merged), whatever Land as is now,
 # so Merge PR idle (idleone()) and the run before its merge (pushtests(), lib/pushrun.sh) still find the landings the
-# pull request holds after Land as goes to main and back; or one whose last end line (landed, closed,
+# pull request holds after Land as goes to main and back; or a split part shut as done on main (its landed line holds
+# done "main" and no commit, so no push follows: partdone(), lib/partwait.sh); or one whose last end line (landed, closed,
 # blocked) is a closed one: closed, shut, or blocked and then shut. Its lines in the card records go to
 # cards-YYYY-MM.jsonl.gz and its lines in the retried file to retried-YYYY-MM.jsonl.gz (the month of its last line),
 # each run one gzip member more; a landed card goes to the landed list (LANDEDTSV), and the end lines and test lines
@@ -37,7 +38,8 @@ ARCHPICK='(now - $days * 86400 | todate) as $cut | ($off | split("\n") | map(sel
          . as $h | . + ([$fl[] | select($h[.i] == null and any(.f[]; $h[.] != null)) | .i] | INDEX(.)))) as $hold
   | group_by(.card)
   | map((map(.time) | max) as $t | select($t < $cut and all(.[] | .followups | arrays | .[] | numbers; $hold[tostring] == null)
-      and (if any(.step == "landed") then any(.step == "pushed") and (.[0].issue == 0 or any(.step == "issue"))
+      and (if any(.step == "landed" and .done == "main") then true
+        elif any(.step == "landed") then any(.step == "pushed") and (.[0].issue == 0 or any(.step == "issue"))
           and ((any(.[]; .step == "pushed" and (.pr | numbers)) | not) or all(.[] | select(.step == "landed"); $off[.sha | tostring] == null))
         else ([.[] | select(.step | IN("landed", "closed", "blocked"))] | last | .step) == "closed" end))
       | {card: .[0].card, t: $t, l: (map(select(.step == "landed")) | last)}) | sort_by(.t)

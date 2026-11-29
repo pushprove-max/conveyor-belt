@@ -180,7 +180,7 @@ after a combined test run (`pushbatch`) is on: then the run before the push stil
 
 `conveyor.sh control onboarded <rule>...` records that the owner set up the project on the Board: `onboarded` in the
 record becomes `{at, rules}`, the time and the rules the owner confirmed, each by its key on the Board (`build`,
-`dep-guard`, `review-account`). A new record has `onboarded` null, and the Board opens its setup
+`dep-guard`, `review-account`). A new record has `onboarded` null, and the Board shows its setup on the Rules tab
 ([Set up a new repository](../docs/board.md#set-up-a-new-repository)). A rule that the list does not name opens the
 setup again, at that rule's step.
 
@@ -263,9 +263,11 @@ a card that was given back (by `conveyor.sh retry <card id>`, or by the loop aft
 loop to pick it again. `conveyor.sh retry` refuses such a card and tells you this. `conveyor.sh retry <card id>
 --fresh` moves its kept work out, so its next card builds from nothing (a land-branch card's next card starts from
 its branch's tip). A held card stays held. `shut` refuses a card that is a
-part of a split issue, which that issue waits for: hold it instead. `control hold` and `control
+part of a split issue, which that issue waits for: hold it instead. A split part that is off the record comes back with
+`conveyor.sh retry <card id>`, made again from its split. `control hold` and `control
 release` take issue numbers and card ids in one list and act on each. If one argument does not fit (a card id that is
 not waiting to be picked, or a word that is neither an issue number nor a card id), they name it and change nothing.
+A release that names the umbrella of a split, while the split holds it, changes nothing too: queue its slices instead.
 A card the loop has picked is stopped with `conveyor.sh shut <card id>` as before.
 
 ## The judge
@@ -631,6 +633,8 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds
   its command ran (null when not known: a batch run another card made).
+- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. The running hours of
+  `conveyor.sh snapshot` leave this time out.
 - `slotsFree`: the test slots of the pool free beside its own when its command started.
 - `selected`: `{files, filesOf, cases, casesOf, kept}`, how many test files and cases the runner selected, out of how
   many, and how many cases that passed in the last run it kept as passed and did not run. A runner says so in its log
@@ -875,7 +879,8 @@ to change is brought onto current main in the same way before its test runs agai
 
 The test line keeps them: `verdicts` (`[{case, verdict}]`) and, when the cases ran on main, `mainRun` (`{sha, sec,
 exit}`: main's commit, the seconds that run took, its slot wait included, and its exit). A pass on re-run's line has a
-flaky verdict for each case that had not passed. The Board's Metrics (All numbers, "Test failures") count the card,
+flaky verdict for each case that had not passed. A file that the step's time limit stopped while it ran did not fail:
+the reason names it, but it gets no verdict and no flaky entry, and the Board does not count it as a failure. The Board's Metrics (All numbers, "Test failures") count the card,
 main and flaky verdicts, with the seconds spent running them on main.
 
 The card's test line records both runs: `rerun` holds the first run's exit and failing files and cases, and a pass on
@@ -1168,7 +1173,9 @@ main, keeps off a file whose hash in its worktree matches a kept one: its list g
 only the files on the card's own test list: a file kept off that the card did not select gets no such line. When a card's
 tests run again after main moved, a test file that read a file that main changed runs again, and the cache keeps off
 each test file whose inputs did not change. A file with
-no `TESTRUN inputs` line is never kept off in this way.
+no `TESTRUN inputs` line is never kept off in this way. When the card's test list keeps a file that an earlier run of
+the card passed, and the run does not run that file again, the test line's `why` names it in the same way, with the
+commit of that earlier run.
 A runner can give `TESTRUN reads<TAB><file><TAB><input file>...` in place of the inputs line, when the test file also
 read a path that is not tracked (such as a file in `node_modules`). Conveyor keeps that line too, but never keeps the
 test file off with it. A change to one of its inputs still adds the test file to a card's test list.
@@ -1473,7 +1480,7 @@ the parse check of a merge onto main (`parses`), before the product checks and t
 ratchet run, from the commit the worktree is on after the merge, the same read-only check, `lint` line,
 execution-error block and rule Lint check. After a pass there, a card fitted onto a newer main runs no command at its
 next landing gate while `lintstands` holds: the card's change and the pack's `lint` field are the same as at that
-pass, and main changed none of the change's files, no command's triggers or size exempt file, and no file that a
+pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
 command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass stays the card's result, with no new
 `lint` line. A lint run that finds the change red while the card waits (`lintwait`) or in a batch (`lintleave`) removes
 that pass, so the next landing gate runs the commands again. The card's findings go to one fix session, its reply checked as any fix's
@@ -1540,8 +1547,9 @@ for them.
 
 The flaky-test record (`flaky.json` in the state folder, `lib/flaky.sh`) keeps each time a test case failed and then
 passed when run again with nothing changed. A card whose test run passed on re-run adds one entry for each case that
-had not passed on its first run: the case as `<file>: <case>` (a file that failed naming no case, or ran out of time,
-as the file alone), the card as its source, the card's issue and the time. Each run is recorded as it ends, so a later
+had not passed on its first run: the case as `<file>: <case>` (a file that failed naming no case, or ran past its own
+time limit, as the file alone), the card as its source, the card's issue and the time. A file that the step's time limit stopped
+while it ran did not fail, so its pass on re-run adds no entry; a case that failed in it first still adds one. Each run is recorded as it ends, so a later
 run (its batch's) loses none; a batch's run counts as the card's that ran it. From outside a card,
 `conveyor.sh flaky add <case> <source> <note>` adds one entry with its source and note: a nightly whole test adds a
 case that failed in the full run and passed alone. `conveyor.sh flaky off <case> <source> <note>` adds the entry the
@@ -2265,7 +2273,11 @@ neither is told nothing. The check of an ALREADY-DONE claim is not a review of a
 
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the
-history. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each
+history. `metrics.rates` gives cards and dollars for each running hour: an hour in which a card landed or a model step
+or a test ran. A card that only waits does not make an hour running, and nor does a test's wait for a test slot. `metrics.rates` covers the last 24 hours, the last
+7 days and the period before each, and a 7-day map by hour. `metrics.projection` gives the hours until the queue is
+empty and the day's dollars at midnight at the rates of the last 24 hours. It is null when its rate is null. In the
+totals, each model in `perLanded.byModel` names the steps it ran. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each
 list that grows with every card that lands holds only its newest 20 entries (`landed`, `metrics.cards`, `cost.cards`,
 `cost.unpriced` and `declinedRest`; `landedCount` is how many landed today, which Projects and Foremen shows for each
 project, and `landedUsd` their cost), `branches` its newest 20 landed Fast-lane branches, and `pushedCards` its newest 100

@@ -217,7 +217,8 @@ it up:
   it gives that card's step and last action. For main, it gives each main-red fix card that is open, with its step
   and last action, or blocked, with its reason. It also names each fix card for those failures that is held for your
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
-  time again, the next wake says "still waiting".
+  time again, the next wake says "still waiting". A card that waits for main to change is never reported as stuck
+  while its process runs.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
 
@@ -226,7 +227,9 @@ the card it waits on, the main-red record and the test log. Then it fixes the ca
 rules allow it, it makes a fix by hand. If not, it files an issue.
 
 An issue that the Foreman files is held until you say yes. While the Foreman files it, every record of the host file
-starts new issues held, follow-ups too. A follow-up that review-land files for the finding of the card it gives back
+starts new issues held, follow-ups too. When the last filing in progress ends, they start new issues in the queue
+again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing
+never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. A follow-up that review-land files for the finding of the card it gives back
 is not held, on any file, unless the finding holds a word of `auto.reserved` or an item of your profile
 ([Standing yes](#standing-yes)). If the engine of one record cannot hold a follow-up that way, the filing
 command does not run, even when it files in another project, and the Foreman is told to update that engine. After it files the issue, the Foreman holds it in the record for its GitHub repository. That

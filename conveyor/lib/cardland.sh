@@ -218,7 +218,7 @@ cardtest() {
   # fix round; on the passes after the fix it blocks again.
   if ! out=$(checks "$wt"); then
     [ -n "$tmain" ] || { block "$c" "$n" "$wt" "a product check failed; nothing landed."$'\n'"$out"; return; }
-    norun "$wt" "a product check failed on the change of $c on main as it is now:"$'\n'"$out"; sec=0; trc=1; go=again; return
+    norun "$wt" "a product check failed on the change of $c on main as it is now:"$'\n'"$out"; sec=0; stepwait none; trc=1; go=again; return
   fi
   # The changed tests, before the follow-ups are filed: a card that fails them twice files nothing. The order of the
   # cards that wait on its files is fixed now (orderfix(), lib/claim.sh): each lands after the card its claim names.
@@ -249,7 +249,7 @@ cardtest() {
     sec=0; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; go=''; return
   fi
   mainredhold; rc=$?; [ $rc = 9 ] || return $rc; [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) # main red: the step waits (mainredhold())
-  sec=$SECONDS; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"
+  sec=$SECONDS; stepwait start; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"
   # The times its own run took go on its test line (testlist.sh slowtests()); only a test rule files an issue about a test
   # file (testrulespass(), after the test line is recorded).
   testedhere "$wt" || own=1
@@ -269,7 +269,7 @@ cardtest() {
     [ $t != 2 ] || { block "$c" "$n" "$wt" "the engine fitted the batch of the card onto main, but it could not put the change of the card back in its worktree. Nothing landed. The change is in the patch $wt.bpatch"; return; }
     [ $t != 3 ] || { ran=1; batch "$c" "$wt" "${mates[@]}"; rc=$?; }
   fi
-  sec=$((SECONDS - sec))
+  sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which a batch's run or norun() clears from TEST_WAIT
   # It broke its batch, or its patch did not apply on the cards before it there: the cards that passed land without it,
   # its landing turn ended (landmates(), lib/claim.sh).
   if { [ $rc != 0 ] || [ -n "$apart" ]; } && [ ${#mates[@]} != 0 ]; then
@@ -372,8 +372,8 @@ pretest() {
     # too, so no test runs here: on to the review, with no test line.
     treecheck "$wt" > /dev/null || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
-    sec=$SECONDS; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop" "$wt.pretest"; red='' # <worktree>.pretest: only a pass of this run writes it
-    tests "$wt" '' pretest; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; sec=$((SECONDS - sec))
+    sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop" "$wt.pretest"; red='' # <worktree>.pretest: only a pass of this run writes it
+    tests "$wt" '' pretest; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; sec=$((SECONDS - sec)); stepwait end
     [ -z "$red" ] || { tmain=''; go=''; return 0; } # main went red while it waited for its test slot (pretestok()): no test ran, on to the review
     [ ! -s "$wt.stop" ] || { block "$c" "$n" "$wt" "test: $(<"$wt.stop")"; return; }
     voidrun "$wt" "$rc" > /dev/null || voids=0

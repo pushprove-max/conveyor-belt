@@ -100,7 +100,7 @@
     projects: true,  // filtered to one project, cap is that project's own (the part's byRepo)
     rows: 5,  // a card is four lines: five of them fill the panel's default length
     // Its help lines (app.js, panel()): the steps, the count and the judge, each under the part it explains.
-    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. ▶ marks the step in work.'],
+    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. A project with Skip the Test step on has no Test. ▶ marks the step in work.'],
       ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
       ['.judged', 'afterend', 'The judge decides which review findings the builder must fix.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
@@ -199,7 +199,7 @@
           if (cost.lastChild.textContent !== text) cost.lastChild.textContent = text;
         }
         const t = c.track && typeof c.track === 'object' ? c.track : null;
-        track.hidden = !ctx.track(track, t);
+        track.hidden = !ctx.track(track, t, c.testSkip);
         // The step in progress, measured: how long it has run, how far a running test run has got (its tests, else
         // its files: ctx.testProgress), why a push failed.
         // Each piece is its kind, what it shows and how to draw it. A piece whose kind and value are the ones shown stays

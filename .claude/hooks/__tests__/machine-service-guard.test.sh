@@ -46,6 +46,64 @@ check "a restart after a \$'...' quote with an escaped quote is refused" rc=2 \
 # A look at the service stops no card, so the guard must not cost a session that check.
 check "is-active passes" rc=0 "$(run "systemctl --user is-active conveyor-machine.service")"
 # Bug: a search for the restart command, its text one quoted argument that no shell runs, was refused as a restart.
+# Bug: a backtick or $( that bash passes as data (escaped in double quotes, or in single quotes) made the guard read
+# the search text as a command and refuse the search. A live one still runs, so it is still refused.
+check "a search for the restart command in escaped backticks passes" rc=0 \
+  "$(run 'git grep -nF "\`systemctl --user '"'restart'"' conveyor-machine\`" -- .claude/hooks/machine-service-guard.sh' | tail -n 1)"
+check "a search for the restart command in backticks in single quotes passes" rc=0 \
+  "$(run "git grep -F '\`systemctl restart conveyor-machine\`'" | tail -n 1)"
+check "a search for the restart command in \$( ) in single quotes passes" rc=0 \
+  "$(run "git grep -F '\$(systemctl restart conveyor-machine)'" | tail -n 1)"
+check "a restart in backticks is refused" rc=2 "$(run 'echo `systemctl --user restart conveyor-machine`' | tail -n 1)"
+check "a restart in backticks in double quotes is refused" rc=2 \
+  "$(run 'echo "`systemctl --user restart conveyor-machine`"' | tail -n 1)"
+check "a restart in backticks after a single-quoted word is refused" rc=2 \
+  "$(run "echo 'x' \`systemctl --user restart conveyor-machine\`" | tail -n 1)"
+# Bug: bash runs a $( ) or backtick on a line of an unquoted here-document even with apostrophes round it, but the
+# guard read them as quotes and let the restart through. A quoted end word (<<'EOF') makes the body plain text.
+RQ="'\$(systemctl --user restart conveyor-machine)'"
+check "a restart in \$( ) in apostrophes in an unquoted here-document is refused" rc=2 \
+  "$(run "cat <<EOF"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+check "a stop in backticks in apostrophes in a <<- here-document is refused" rc=2 \
+  "$(run "cat <<-EOF"$'\n\t'"'\`systemctl --user stop conveyor-machine\`'"$'\n\t'"EOF" | tail -n 1)"
+check "a restart after an odd apostrophe in an unquoted here-document is refused" rc=2 \
+  "$(run "cat <<EOF"$'\n'"it's"$'\n'"\$(systemctl --user restart conveyor-machine)"$'\n'"EOF" | tail -n 1)"
+check "a restart in the second, unquoted, of two here-documents is refused" rc=2 \
+  "$(run "cat <<'A' <<B"$'\n'"x"$'\nA\n'"$RQ"$'\n'"B" | tail -n 1)"
+# Bug: the body was followed by segments, which also end at ; and |: a body line `EOF; text` ended the body, and a
+# second << after a | was read as a body line, so the restart on the next body line got through.
+check "a restart after a body line that starts with the end word and a ; is refused" rc=2 \
+  "$(run "cat <<EOF"$'\nEOF; text\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+check "a restart in the body of a here-document opened after a | is refused" rc=2 \
+  "$(run "cat <<A | cat <<B"$'\nx\nA\n'"$RQ"$'\n'"B" | tail -n 1)"
+check "a restart with a quoted verb in \$( ) and text after it in a here-document is refused" rc=2 \
+  "$(run "cat <<EOF"$'\n'"'\$(systemctl --user 'restart' conveyor-machine)' tail words"$'\n'"EOF" | tail -n 1)"
+check "a restart in \$( ) in a quoted here-document passes" rc=0 \
+  "$(run "cat <<'EOF'"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+# A quoted end word expands nothing, so the search beside it is still data.
+check "a search in single quotes after a quoted here-document passes" rc=0 \
+  "$(run "cat <<'EOF'"$'\n'"$RQ"$'\nEOF\n'"git grep -F '\$(systemctl restart conveyor-machine)'" | tail -n 1)"
+# Bug: the guard tracked where a body starts and ends, and each such reader missed a case: a << in quotes taken as the
+# first opener, a line that ends in \ and that bash joins to the end word, and a case pattern's ) taken as the end of
+# the $( ). Each let the restart through.
+check "a restart in a here-document after a quoted << is refused" rc=2 \
+  "$(run "printf '%s\n' '<<IGNORED' | cat <<EOF"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+check "a restart after a line that bash joins to the end word is refused" rc=2 \
+  "$(run "cat <<EOF"$'\nx\\\nEOF\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+# Bug: the opener `<\` newline `<EOF` (as in conveyor/foreman/filing-cause.test.sh) has no `<<` as written, so the
+# body was not read as a here-document and the apostrophes round the restart were taken as quotes.
+check "a restart in a here-document with an opener split by a \\ line end is refused" rc=2 \
+  "$(run "cat <\\"$'\n'"<EOF"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+# Bug: joining every \ line end also joined a comment's `<\` to the next line's `<<EOF`, which made `<<<EOF` (a here-
+# string, no opener), though bash keeps a comment's lines apart and opens the here-document.
+check "a restart in a here-document after a comment that ends in <\\ is refused" rc=2 \
+  "$(run "# <\\"$'\n'"<<EOF cat"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+check "a restart in a case inside \$( ) in a here-document is refused" rc=2 \
+  "$(run "cat <<EOF"$'\n'"'\$(case x in x) systemctl --user restart conveyor-machine;; esac)'"$'\n'"EOF" | tail -n 1)"
+check "a restart with the verb in \$'...' escapes inside \$( ) in a here-document is refused" rc=2 \
+  "$(run "cat <<EOF"$'\n'"'\$(systemctl --user \$'\\x72estart' conveyor-machine)'"$'\n'"EOF" | tail -n 1)"
+check "is-active inside \$( ) in a here-document passes" rc=0 \
+  "$(run "cat <<EOF"$'\n'"'\$(systemctl --user is-active conveyor-machine)'"$'\n'"EOF" | tail -n 1)"
 check "a search for the restart command passes" rc=0 \
   "$(run "git grep -nF 'systemctl --user restart conveyor-machine.service' -- conveyor/lib/machine.sh" | tail -n 1)"
 # Bug: an input redirect against the unit (bash passes only the unit to systemctl) stayed in the word the guard read,

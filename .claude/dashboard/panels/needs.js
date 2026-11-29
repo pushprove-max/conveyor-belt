@@ -15,7 +15,7 @@
 // the ones its records hold blocked now: dashboard.sh; a card only the records hold has fromRecords true, and no track or
 // reviews, so its row has a key of its own and is drawn anew once a snapshot gives the whole card)}. A group that was not read says so; it is never "nothing". A card
 // comes with its reviews and its track, as `conveyor.sh snapshot` gives them: a blocked card is off the
-// belt, so the step it failed at, with the seconds that step ran, is shown here on its six steps. There is no main
+// belt, so the step it failed at, with the seconds that step ran, is shown here on its steps (no Test with testSkip true; the row's key holds testSkip, so a change of the rule draws it anew). There is no main
 // session any more: an answer that is recorded is done, and nothing is listed as unsent. It stays on
 // Overview whatever its cause. A card waiting for the owner's yes is answered here too: the reviewer's sentence,
 // the files it changed, the project's own screenshots of that change when it kept some (shotsOf), and Approve,
@@ -239,7 +239,7 @@ window.DASH_APP.panel({
     // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried,
     // or the whole card read after its records) is drawn anew, and opens it again (blockedRow).
     const opened = new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean));
-    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}${c.fromRecords === true ? ':records' : ''}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}${keyNote(c) ? `:foreman:${keyNote(c).ask === true}@${keyNote(c).since}\n${keyNote(c).note}` : ''}${c.fromRecords === true ? ':records' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}${c.testSkip === true ? ':testskip' : ''}${c.fromRecords === true ? ':records' : ''}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}${keyNote(c) ? `:foreman:${keyNote(c).ask === true}@${keyNote(c).since}\n${keyNote(c).note}` : ''}${c.testSkip === true ? ':testskip' : ''}${c.fromRecords === true ? ':records' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     const items = itemsOf(d);
     // An entry of a kind with no row of its own (entryRow) is drawn once for its key, so the key holds its title and
     // reason: an entry whose text changes under the same since (the counts of a Pick settings decision) is drawn anew.
@@ -280,12 +280,12 @@ window.DASH_APP.panel({
       li.append(meta, ...history(c), yesActions(c));
       return li;
     };
-    // A card's track and reviews: the step it stopped in and how long that step ran, its six steps as the belt panel
-    // draws them, every recorded step on demand, and one line a finished review.
+    // A card's track and reviews: the step it stopped in (counted among the steps drawn) and how long it ran, its steps
+    // as the belt panel draws them (no Test with testSkip), every recorded step on demand, and one line a finished review.
     const history = (c) => {
       const out = [], track = h('ol', 'track6');
-      if (ctx.track(track, c.track)) {
-        const steps = c.track.steps, at = steps.map((s) => s.state).lastIndexOf('failed');
+      const steps = ctx.track(track, c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
+      if (steps) {
         const sec = at >= 0 && typeof steps[at].sec === 'number' && Number.isFinite(steps[at].sec) ? ctx.took(steps[at].sec) : '';
         if (at >= 0) out.push(h('p', 'stopped', `Failed at ${steps[at].name} (step ${at + 1} of ${steps.length})${sec ? ` after ${sec}` : ''}`));
         out.push(track, ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo));

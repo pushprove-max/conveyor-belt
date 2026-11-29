@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+// Runs of text a panel draws as one string, drawn again as parts (textParts, parts/app-parts.js): a long text of two
+// sentences or more as one list item a sentence, a card title that is a finding as its level, sentence and place, a
+// long Metrics step line as one small item a part, and a long code span as its own code block. The earlier attempt's
+// parts are in dashboard-view.cards-track. Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { boot, panel, deliver, full, cases, iso, T0, act, ruled, settle, refresh } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
+const items = (el) => Array.from(el.querySelectorAll(':scope > ul.text-sentences > li'), (li) => li.textContent);
+
+// Bug it catches: a Health next step of several sentences ran on as one paragraph, so the owner read a block of text
+// to find each thing to do. Each sentence is now its own list item after a Next: label; the text itself is kept.
+test("Health: a long 'Next:' text draws one list item a sentence, with its Next: label; a short or one-sentence one stays a line", () => {
+  const data = full(), r = data.panels.health.data.records[0];
+  // The push check's next step while Conveyor's own fix card builds: four sentences, over 150 characters.
+  Object.assign(r, { pushFailingSince: iso(T0 - 480000), pushError: { reason: 'push-checks: FAILED typecheck-web', kind: 'check', check: 'typecheck-web',
+    fix: { card: 'c20261115T115900-sample-0', issue: 0, state: 'build', needsYou: false } } });
+  // One sentence over 150 characters: no list.
+  r.quarantined = [{ line: 3, field: 'step', time: '2026-11-09T01:00:00Z' }];
+  // The feed down: its row's next step is two sentences under 150 characters.
+  data.panels.health.data.stream = { live: false, heardAt: null, since: null, error: null, writtenAt: null };
+  const w = boot({ list: ['health'] });
+  deliver(w, data);
+  const next = dd(w, 'Last push').querySelector('.check-next');
+  const said = "Next: Conveyor's fix card c20261115T115900-sample-0 is at build. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Push on landing is on. If it is off, use Push now.";
+  assert.equal(next.querySelector(':scope > .board-label').textContent, 'Next:', `the label of ${said}`);
+  assert.deepEqual(items(next), ["Conveyor's fix card c20261115T115900-sample-0 is at build. ", 'The push waits until a fix lands on main. ',
+    'When that card lands, Conveyor pushes if Push on landing is on. ', 'If it is off, use Push now.'], `one item a sentence of ${said}`);
+  assert.equal(next.textContent, said, 'the words are kept as written');
+  const one = dd(w, 'Records set aside').querySelector('.check-next');
+  assert.ok(one.textContent.length >= 150 && !one.querySelector('ul'), `one sentence stays a line: ${one.textContent}`);
+  const feed = dd(w, 'Age of the data on this page').querySelector('.check-next');
+  assert.ok(feed.textContent.length < 150 && feed.children.length === 0, `a short text stays a line: ${feed.textContent}`);
+});
+
+// Bug it catches: a panel draw that ran the pass twice over the same rows (a refresh with the same part, same()) made
+// a list of a list, or a second Next: label. The Stuck cards row with one card stopped by a signal and one stuck for
+// another reason says four sentences.
+test("Health: a 'Next:' text drawn again keeps its one list of items, with one Next: label", () => {
+  const data = full(), r = data.panels.health.data.records[0];
+  r.stuck = [{ card: 'c1-12', issue: 12, step: 'build', since: '2026-11-09T16:50:00Z', stopped: { pid: 4321, of: 'card', since: '2026-11-09T16:55:00Z' } },
+    { card: 'c2-13', issue: 13, step: 'review', since: '2026-11-09T16:40:00Z' }];
+  const w = boot({ list: ['health'] });
+  deliver(w, data);
+  const next = () => dd(w, 'Stuck cards').querySelector('.check-next');
+  const want = ["#12: the card's process is stopped by a signal, and nothing retries it. ", 'Send it SIGCONT: kill -CONT 4321. ',
+    'Conveyor stops a stuck session and tries it again by itself. ', "If the session stays stuck, read the card's last step in On the belt."];
+  assert.deepEqual(items(next()), want, `one item a sentence of ${next().textContent}`);
+  r.stuck[0].since = '2026-11-09T16:51:00Z';
+  refresh(w);
+  deliver(w, data);
+  assert.deepEqual(items(next()), want, 'drawn again, the same items, none twice');
+  assert.equal(next().querySelectorAll('.board-label').length, 1, 'one Next: label');
+  // The redraw above replaced the rows (the snapshot changed), so the pass also runs again on the same rows as drawn.
+  const before = next();
+  passOf(w)(panel(w, 'health'));
+  assert.equal(next(), before, 'the pass again on the same rows replaces no row');
+  assert.deepEqual(items(next()), want, `the pass again on the same rows, the same items, none twice: ${next().innerHTML}`);
+  assert.equal(next().querySelectorAll('.board-label').length, 1, `the pass again on the same rows, one Next: label: ${next().innerHTML}`);
+  assert.equal(next().querySelectorAll('ul').length, 1, `the pass again on the same rows, one list: ${next().innerHTML}`);
+});
+
+// The pass (app-parts.js textParts), as app.js hands it to its parts: called on rows drawn here, as a panel's draw
+// calls it on the rows it drew.
+const passOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app.textParts; };
+const three = 'Free space on the disk that holds the cards folder. Picks start again on their own once free space is over the floor. '
+  + 'The Board reads it again in about a minute.';
+
+// Bug it catches (D7 of the parent issue): a Health "Next:" text of three sentences was one paragraph, not three items;
+// and a state's detail, a foot line and a hint of several sentences ran on the same way. Each draws one item a
+// sentence; a text with elements in it (a link) is left as drawn.
+test("a 'Next:' text of three sentences, a state detail, a foot line and a hint of 150 characters or more draw one list item a sentence", () => {
+  const w = boot({ list: ['health'] }), d = w.document, root = d.createElement('div');
+  panel(w, 'health').append(root);
+  const p = (cls, s) => { const el = d.createElement('p'); el.className = cls; el.textContent = s; root.append(el); return el; };
+  const next = p('check-next', `Next: ${three}`), detail = p('state-detail', three), foot = p('foot', three), hint = p('hint', three);
+  const two = p('foot', 'Conveyor stops a stuck session and tries it again by itself. If the session stays stuck, read the card\'s last step in On the belt and its log in the cards folder.');
+  const linked = p('hint', three);
+  linked.append(' ', d.createElement('a'));
+  passOf(w)(root);
+  const want = ['Free space on the disk that holds the cards folder. ', 'Picks start again on their own once free space is over the floor. ', 'The Board reads it again in about a minute.'];
+  assert.ok(three.length >= 150, `the text is ${three.length} characters`);
+  assert.deepEqual(items(next), want, `a Health Next: of three sentences: ${next.textContent}`);
+  assert.equal(next.querySelector(':scope > .board-label').textContent, 'Next:', 'its Next: label');
+  for (const [name, el] of [['state-detail', detail], ['foot', foot], ['hint', hint]]) assert.deepEqual(items(el), want, `the ${name} ${three}`);
+  assert.ok(two.textContent.length >= 150 && items(two).length === 2, `two sentences, two items: ${two.textContent}`);
+  assert.equal(linked.querySelector('ul'), null, 'a text with a link in it stays as drawn');
+});
+
+// Bug it catches: Show 5 more in Metrics' Recent cards drew the next rows by itself, not by the panel's draw, so their
+// long step lines stayed one run of text while the first rows were drawn as parts.
+test("Metrics: Show more draws the next cards' long step lines as parts too", () => {
+  const data = full(), m = data.panels.metrics.data, first = m.cards[0];
+  m.cards = Array.from({ length: 8 }, (_, i) => ({ ...first, card: `c5-${i}`, issue: 100 + i, title: `Card ${i}`, at: iso(T0 - (i + 1) * 60000) }));
+  const w = boot({ list: ['metrics'] });
+  deliver(w, data);
+  const cards = () => Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail'));
+  assert.equal(cards().length, 5, 'one page of cards');
+  act(panel(w, 'metrics'), 'list-more').click();
+  assert.equal(cards().length, 8, 'Show more shows the rest');
+  for (const c of cards()) {
+    const long = Array.from(c.querySelectorAll('ol.timeline > li')).filter((li) => li.textContent.length >= 110);
+    assert.ok(long.length && long.every((li) => li.querySelector('.text-pills')), `the long step lines of ${c.querySelector('.title').textContent} are parts`);
+  }
+});
+
+// Bug it catches: a held card with no GitHub issue drew its title through fill (a code span or link for its file)
+// before the pass read it, so the pass left the finding raw; and a filter typed in Held and queued issues drew the
+// rows again outside the panel's draw, raw too. Its level is a chip, its file still links to the repository.
+test('Held and queued issues: a held card with no GitHub issue whose title is a finding is its level chip, through a filter too', () => {
+  const d = full();
+  d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
+  d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title: '[P2] conveyor/lib/pick.sh:20 Takes a held card.', priority: 'P2', held: true, waitsFor: [], rule: null }];
+  const w = boot({ list: ['board'] });
+  deliver(w, d);
+  const title = () => panel(w, 'board').querySelector('.board-group[data-group="cards"] .board-title');
+  const parts = () => [title().querySelector(':scope > .chip').textContent, title().querySelector(':scope > .title-said').textContent,
+    title().querySelector(':scope > a code.title-at').textContent, title().querySelector(':scope > a').href.startsWith('https://github.com/example/sample-project/')];
+  const want = ['P2', 'Takes a held card.', 'conveyor/lib/pick.sh:20', true];
+  assert.deepEqual(parts(), want, `the title ${title().innerHTML}`);
+  const box = panel(w, 'board').querySelector('[data-filter="text"]');
+  box.value = 'held card';
+  box.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(parts(), want, `filtered by "held card": ${title().innerHTML}`);
+});
+
+// Bug it catches: a card whose title is a review finding showed "[P1] path:line sentence" as raw text, its level and
+// place read only by eye. Its level is a chip, its sentence text and its place a code span, in On the belt and in the
+// Board; a title that is no finding stays its words.
+test('a card title that is a finding is its level chip, its sentence and its place as a code span; another title stays text', () => {
+  const data = full(), cards = data.panels.belt.data.cards, queue = data.panels.board.data.queue;
+  const title = '[P1] conveyor/lib/claim.sh:99 A claim is lost when two cards start at once.';
+  cards[0].title = title;
+  queue[0].title = '[P2] [E1] lib/a.sh:3-9 The retry reads a stale lock.';
+  const w = boot({ list: ['belt', 'board'] });
+  deliver(w, data);
+  const parts = (t) => [t.querySelector(':scope > .chip').className, t.querySelector(':scope > .chip').textContent, t.querySelector(':scope > .title-said').textContent,
+    t.querySelector(':scope > code.why-code.title-at').textContent];
+  const belt = panel(w, 'belt').querySelector(`li[data-key="sample:${cards[0].card}"] .row-main > .title`);
+  assert.deepEqual(parts(belt), ['chip chip-warn', 'P1', 'A claim is lost when two cards start at once.', 'conveyor/lib/claim.sh:99'], `the title ${title}`);
+  const board = Array.from(panel(w, 'board').querySelectorAll('.board-title')).find((t) => t.querySelector('.chip'));
+  assert.deepEqual(parts(board), ['chip chip-quiet', 'P2', 'The retry reads a stale lock.', 'lib/a.sh:3-9'], 'the title [P2] [E1] lib/a.sh:3-9 The retry reads a stale lock.');
+  const plain = Array.from(panel(w, 'board').querySelectorAll('.board-title')).find((t) => !t.querySelector('.chip'));
+  assert.ok(plain && plain.children.length === 0, `a title that is no finding stays text: ${plain && plain.textContent}`);
+});
+
+// Bug it catches: a code span of more than 56 characters ran on inside its line and pushed the row wide; it is its
+// own code block (.finding-code), and one of 56 characters or fewer stays in the line.
+test('a code span of more than 56 characters in these parts is its own code block', () => {
+  const data = full(), cards = data.panels.belt.data.cards, place = 'conveyor/lib/a/very/long/folder/name/that/goes/on/claim.sh:99';
+  cards[0].title = `[P1] ${place} A claim is lost.`;
+  const w = boot({ list: ['belt'] });
+  deliver(w, data);
+  const t = panel(w, 'belt').querySelector(`li[data-key="sample:${cards[0].card}"] .row-main > .title`);
+  assert.ok(place.length > 56);
+  assert.equal(t.querySelector(':scope > code').className, 'finding-code title-at', `the place of ${t.textContent}`);
+  assert.equal(t.querySelector(':scope > code').textContent, place);
+});
+
+// Bug it catches: a finding title whose place fill linked to GitHub (the Lanes preview, a held follow-up) kept a place
+// of more than 56 characters in the line, as the pass left each code span in a link inline.
+test('a linked place of more than 56 characters in a finding title is its own code block, its link kept', () => {
+  const w = boot({ list: ['health'] }), d = w.document, root = d.createElement('div');
+  const place = '.claude/scripts/__tests__/dashboard-view.text-parts.test.mjs:71';
+  root.innerHTML = '<div class="row-main"><span class="title">[P2] <a href="https://github.com/example/sample-project/blob/HEAD/x"><code class="why-code"></code></a> The case misses a pass.</span></div>';
+  root.querySelector('code').textContent = place;
+  panel(w, 'health').append(root);
+  passOf(w)(root);
+  const t = root.querySelector('.title'), code = t.querySelector(':scope > a > code');
+  assert.ok(place.length > 56);
+  assert.equal(code && code.className, 'finding-code title-at', `the linked place of ${t.textContent}`);
+  assert.equal(code.textContent, place);
+});
+
+// Bug it catches: a Metrics step line joined ten readings with " · " in one run of text. Each is its own small item,
+// the first (the step) in bold; a line under 110 characters stays as written.
+test("Metrics: a step line of 110 characters or more joined with ' · ' is one small item a part, the first in bold", () => {
+  const data = full(), rec = data.panels.metrics.data.records[0];
+  // The week's cost per landed card by model, two models joined with "; ": over 110 characters; today's, one model.
+  rec.week = { ...rec.week, perLanded: { ...rec.week.perLanded, byModel: { 'claude-sonnet-5-5': { usd: 3, tokens: 1500000, leftOut: 2 }, 'gpt-6.1-sol': { usd: 1.5, tokens: 750000, tokensLeftOut: 1 } } } };
+  const w = boot({ list: ['metrics'] });
+  deliver(w, data);
+  const byModel = Array.from(panel(w, 'metrics').querySelectorAll('.metrics-table tr')).find((tr) => tr.firstChild.textContent === 'Per landed card, by model');
+  const week = byModel.children[2], today = byModel.children[1];
+  assert.deepEqual(Array.from(week.querySelectorAll('.text-pill'), (p) => [p.tagName, p.textContent.includes('; ')]), [['STRONG', false], ['SPAN', false]], `one item a model: ${week.textContent}`);
+  assert.equal(today.querySelector('.text-pills'), null, `one model, no list: ${today.textContent}`);
+  const lines = Array.from(panel(w, 'metrics').querySelectorAll('ol.timeline > li'));
+  const long = lines.find((li) => li.querySelector('.text-pills'));
+  assert.ok(long, `a long line is parts: ${lines.map((li) => li.textContent).join(' | ')}`);
+  const pills = Array.from(long.querySelectorAll('.text-pill'));
+  assert.equal(pills[0].tagName, 'STRONG', 'the first part in bold');
+  assert.ok(pills.slice(1).every((p) => p.tagName === 'SPAN'), 'the others not');
+  assert.ok(pills.length > 2 && pills.every((p) => !p.textContent.includes(' · ')), `one item a part: ${pills.map((p) => p.textContent).join(' | ')}`);
+  assert.match(pills[0].textContent, /^build/, 'the step first');
+  for (const li of lines.filter((x) => !x.querySelector('.text-pills'))) assert.ok(li.children.length > 0 || li.textContent.length < 110 || !li.textContent.includes(' · '), `a short line stays: ${li.textContent}`);
+});
+
+// Bug it catches: the Lanes rule's words ran on as one paragraph of three sentences, on the Rules tab and in the setup
+// (which draws its rows itself, outside a panel's draw: rules.js lock runs the pass there).
+test("Rules and Setup: a rule's words of three sentences are one list item a sentence in both", async () => {
+  const d = full(), r = d.panels.rules.data;
+  r.control = { ...r.control, cap: 2, lanes: [[], ['test']], onboarded: null };
+  r.repoUrl = 'https://github.com/example/sample-project';
+  const w = boot({ tab: 'rules' }), rec = JSON.stringify(r.control);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(rec) };
+  deliver(w, d);
+  const want = ['in pick order. ', 'A lane with kinds starts the first of its kinds, in its order, that has a card in the queue. ',
+    'A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.'];
+  const what = (root) => root.querySelector('[data-rule="lanes"] .lanes-queue .rules-what');
+  assert.deepEqual(items(what(ruled(w))), want, 'the Rules tab');
+  // The setup's Limits step (the fourth) holds Lanes.
+  const box = w.document.getElementById('onboard');
+  for (let i = 0; i < 3; i += 1) { act(box, 'onboard-next').click(); await settle(); await settle(); }
+  assert.deepEqual(items(what(box.querySelector('.onboard-body'))), want, 'the setup');
+});
