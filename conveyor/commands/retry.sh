@@ -162,6 +162,10 @@ again() { # <issue | card id> [fresh]
   [ -z "$USDRAISE" ] || { usdraise "$1" "$USDRAISE" || return 1
     echo "conveyor: the dollar limit of issue #$1 is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"; }
   [ "$held" = true ] || return 0
+  # An umbrella whose slices umbrellaback() gave back stays held: its split holds it until each slice lands, and
+  # umbrellas() then closes and releases it (splitrefuse(), lib/control.sh, refuses the release). Bug: the retry gave
+  # the slices back, then failed on that refusal of the umbrella's release.
+  [ "$u" != 0 ] || { echo "conveyor: #$1 stays held by its split until each of its slices lands"; return 0; }
   # A retry by the Foreman, by a standing rule (review-retry: the watcher's and needsretry()'s, review-land) or by auto
   # decide's answer to a decision (decision, needsask()) gives the card back and leaves the hold: only the owner's retry
   # releases an issue the owner held, dated in released as the owner's (control()). Bug: they released the hold, so

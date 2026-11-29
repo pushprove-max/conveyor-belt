@@ -84,8 +84,8 @@ t_slicesdoneback() {
     && [ "$(jq -r --arg c "$SDC" '.cards[] | select(.id == $c) | .body | splits("\n") | select(startswith("Depends on:"))' "$ST/testactions/cards.json")" = "Depends on: $SDB" ] \
     || fail "retry 7 did not queue exactly B and C, C keeping its id and its Depends on: $SDB: $(cat "$ST/testactions/cards.json")"
   [ -z "$(jq -c --arg b "$SDB" 'select(.card == $b)' "$ST/cards.jsonl")" ] && [ -n "$(jq -c --arg a "$SDA" 'select(.card == $a and .step == "landed")' "$ST/cards.jsonl")" ] \
-    && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
-    || fail "retry 7 left B's lines in the records, moved A's landed line, or kept #7 held: $(cat "$ST/cards.jsonl") $(jq -c .held "$ST/control.json")"
+    && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    || fail "retry 7 left B's lines in the records, moved A's landed line, or released #7, which its split holds until each slice lands: $(cat "$ST/cards.jsonl") $(jq -c .held "$ST/control.json")"
   cb=$(jq -r --arg b "$SDB" '.cards[] | select(.id == $b) | .card' "$ST/testactions/cards.json"); cc=$(jq -r --arg c "$SDC" '.cards[] | select(.id == $c) | .card' "$ST/testactions/cards.json")
   { sdline "$cb" picked; sdline "$cb" landed "$(jq -cn --arg h "$h" '{sha: $h, product: false}')"
     sdline "$cc" picked; sdline "$cc" landed "$(jq -cn --arg h "$h" '{sha: $h, product: false}')"; } >> "$ST/cards.jsonl"
