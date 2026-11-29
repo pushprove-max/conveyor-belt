@@ -62,7 +62,7 @@ const NEWROW = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r
 // Bug: a rule row added to the Rules tab went unasked until someone added it to the setup's own list too. The box
 // asks it in a last step, Other rules, and Finish records it.
 test('Setup: a new rule row on the Rules tab is asked in Other rules, with no change to rules-setup.js', async () => {
-  const w = boot({ patch: NEWROW });
+  const w = boot({ tab: 'rules', patch: NEWROW });
   deliver(w, snap(null));
   const named = steps(w);
   assert.equal(named.at(-1), `${named.length}. Other rules`, `the last step is Other rules: ${named}`);
@@ -117,7 +117,7 @@ const toLimits = async (w) => { while (!step(w).includes('Limits')) await sent(w
 test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut them', async () => {
   const d = snap(null);
   Object.assign(d.panels.rules.data.control, { cap: 8, lanes: [[], [], [], [], [], [], [], ['test']] });
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   await toLimits(w);
   const kind = () => act(box(w), 'lanes-kind-issue');
@@ -140,7 +140,7 @@ test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut t
 async function limits(cap, lanes) {
   const d = snap(null);
   Object.assign(d.panels.rules.data.control, { cap, lanes });
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   await toLimits(w);
   return w;
@@ -184,7 +184,7 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   r.control.rules.pick = 'shadow';
   r.packPick = { lists: {}, efforts: { claude: ['low', 'medium', 'high'] } };
   Object.assign(r.control, { cap: 8, lanes: [[], [], [], [], [], [], [], ['test']] });
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   const note = () => box(w).querySelector('.rules-note').textContent;
   const add = act(rowOf(w, 'pick'), 'pick-add-builder');
@@ -219,7 +219,7 @@ test('Setup: a Serena box click sends, and an edit to a saved ssh box waits to b
   const d = snap(null);
   d.panels.rules.data.serena = { installed: true, version: '1.0', path: '/usr/local/bin/serena' };
   d.panels.rules.data.control.suiteMachine = { kind: 'ssh', target: 'ci@old.example.com' };
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   while (!step(w).includes('Models')) await sent(w, () => act(box(w), 'onboard-next').click());
   const posts = await sent(w, () => act(box(w), 'serena-build').closest('label').querySelector('span').click());
@@ -235,16 +235,18 @@ test('Setup: a Serena box click sends, and an edit to a saved ssh box waits to b
 });
 
 // Bug: the setup draws every Rules tab row to read them and to show a step, and the Release suite row started its
-// devbox check from each draw: opening Overview for a project with a rule left to confirm could lease a Namespace
-// devbox before the step with that row was shown. The check starts once, on the step that shows the row.
+// devbox check from each draw: opening the Board for a project with a rule left to confirm could lease a Namespace
+// devbox before the step with that row was shown. The setup is drawn on the Rules tab only, whose Rules panel checks
+// the machine of its own Release suite row as it shows: that one check, and no other, through the steps up to the
+// one with the row (a check from a setup draw while the machine is copied: dashboard-view.onboard-copy.test.mjs).
 test('Setup: the Release suite machine check starts only on the step that shows its row', async () => {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   d.panels.rules.data.control.suiteMachine = { kind: 'devbox' };
-  const w = boot({ query: '?tab=overview' });
+  const w = boot({ tab: 'rules' });
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   const checks = (posts) => posts.filter((b) => b.action === 'suite-machine-check').length;
   const seen = [[step(w), checks(await sent(w, () => {}))]];
   while (!step(w).includes('Limits')) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
-  assert.deepEqual(seen, seen.map(([s]) => [s, s.includes('Limits') ? 1 : 0]), 'one suite-machine-check, sent as the Limits step shows');
+  assert.deepEqual(seen, seen.map(([s], i) => [s, i === 0 ? 1 : 0]), 'one suite-machine-check, the Rules panel\'s own as the tab shows');
 });

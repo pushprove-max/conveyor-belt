@@ -6,9 +6,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, h, icon, idsOf,
+  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, icon, idsOf,
     modules, now, panels, partOf, restart, say, tabOf, twice, when;
-  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, h,
+  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
     icon, idsOf, modules, now, panels, partOf, restart, say, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
@@ -171,6 +171,8 @@
   function redrawAll() {
     panels.forEach((p) => { p.json = undefined; });
     if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+    // The tabs' marks too: they count the project in view (the Rules tab's mark of a project not set up).
+    drawTabs();
     drawHead();
     arrangeSoon();
   }

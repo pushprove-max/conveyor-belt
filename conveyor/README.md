@@ -180,7 +180,7 @@ after a combined test run (`pushbatch`) is on: then the run before the push stil
 
 `conveyor.sh control onboarded <rule>...` records that the owner set up the project on the Board: `onboarded` in the
 record becomes `{at, rules}`, the time and the rules the owner confirmed, each by its key on the Board (`build`,
-`dep-guard`, `review-account`). A new record has `onboarded` null, and the Board opens its setup
+`dep-guard`, `review-account`). A new record has `onboarded` null, and the Board shows its setup on the Rules tab
 ([Set up a new repository](../docs/board.md#set-up-a-new-repository)). A rule that the list does not name opens the
 setup again, at that rule's step.
 

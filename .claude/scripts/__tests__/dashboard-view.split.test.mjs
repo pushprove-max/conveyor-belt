@@ -44,7 +44,7 @@ test('Rules: Split large issues, unset, is not sent to an engine that does not k
 // Bug this guards: the setup (#250) asks every project rule, and it left Split large issues unasked. Its default,
 // On, is shown selected until the rule is set, whatever the record holds, and that choice sends it.
 test('Setup: a project not yet onboarded is asked Split large issues, with On as its default', async () => {
-  const w = boot();
+  const w = boot({ tab: 'rules' });
   const d = rules('off');
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);

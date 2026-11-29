@@ -307,7 +307,7 @@
     drawMachine(part);
     drawOverlays(part);
   }
-  // What a panel's file draws over every tab (overlay({part, draw(data, ctx)}): the Rules' setup of a new repository),
+  // What a panel's file draws apart from its panels (overlay({part, draw(data, ctx)}): the Rules' setup of a new repository, on the Rules tab),
   // from that part, whichever tab is open; given null when the part is not read. One that throws takes nothing with it.
   const overlays = [];
   function overlay(mod) {

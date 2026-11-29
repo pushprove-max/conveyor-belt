@@ -67,12 +67,12 @@
 // Open issues: every open issue of the project, each with its state, filtered, sorted, picked and managed (issuesSection).
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
-// The setup (onboard: ONBOARD, drawOnboard), over whichever tab is shown (DASH_APP.overlay): while the project's control
+// The setup (onboard: ONBOARD, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
-// and a modal in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
+// and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
 // the default); Next sets each rule of its step not set yet to its default, or to the value Copy from a project shows
-// (onbCopy, rules-setup.js); Later (or Escape) shuts it for this visit; Finish sends `onboarded` with the keys
+// (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
 // modelSettings, areaPrefix, packPick, limit, held, queue (each with areas), skipped, waits, cards, issuesError, building, onBelt, beltSteps, splitting,
@@ -128,10 +128,10 @@
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
   // later (Later pressed: shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
-  // out, the rule whose change is out; step, the step shown; back, the focus before it opened; act, the control of the
+  // out, the rule whose change is out; step, the step shown; act, the control of the
   // box focused last, focused again when a redraw replaced it; from, the project picked under Copy from a project; plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, back: null, act: null, from: null, plain: false };
+  const OB = { box: null, line: null, open: false, later: false, repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
@@ -507,29 +507,31 @@
     return line;
   }
   const CAP0 = 6;  // the cap of control-defaults.json (CAP0 in paths.sh)
-  // The box and the line, made once: the box over the page, the line above the panels.
+  // The line and the setup, made once, each in the page above the panels (before #grid): the line, then the setup.
+  // Set up (or Review) moves the focus to the setup's title.
   function onbMake() {
     const h = S.ctx.h;
     OB.line = h('p', 'onboard-line');
     OB.line.id = 'onboard-line';
     OB.line.append(h('span', null, 'Conveyor is not set up for this repository yet.'),
-      button('Set up', 'btn-primary', 'onboard-open', 'Set up Conveyor for this repository', () => { OB.later = false; drawOnboard(true); }));
+      button('Set up', 'btn-primary', 'onboard-open', 'Set up Conveyor for this repository', () => {
+        OB.later = false; drawOnboard(true);
+        if (OB.open) OB.box.querySelector('.onboard-title').focus({ preventScroll: true });
+      }));
     const grid = document.getElementById('grid');
-    if (grid) grid.before(OB.line); else document.body.append(OB.line);
-    OB.box = h('div', 'onboard-back');
+    OB.box = h('section', 'onboard');
     OB.box.id = 'onboard';
-    const dlg = h('div', 'onboard'), title = h('h2', 'onboard-title'), note = h('p', 'board-note rules-note');
-    dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-labelledby', 'onboard-title');
-    title.id = 'onboard-title';
+    const dlg = OB.box, title = h('h2', 'onboard-title'), note = h('p', 'board-note rules-note');
+    dlg.setAttribute('aria-labelledby', 'onboard-title');
+    title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
     foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows its default. Press the default to keep it.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => { OB.step -= 1; onbDraw(); onbFocusStep(); }),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, h('label', 'onboard-copy'), h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
-    OB.box.append(dlg);
     OB.box.hidden = true;
-    document.body.append(OB.box);
+    if (grid) grid.before(OB.line, OB.box); else document.body.append(OB.line, OB.box);
     // Every action here says what it did on the box's own line, and a change it sends is on the rule of its row
     // (OB.rule): the rule is set only when the host saved it (run()), so a check that sends nothing, a first click
     // that asks again, a draft or a refusal does not set it.
@@ -544,7 +546,6 @@
       dlg.addEventListener(t, () => { OB.rule = null; });
     });
     // The control focused last, focused again when a redraw replaced it (onbDraw).
-    dlg.tabIndex = -1;
     dlg.addEventListener('focusin', (e) => { if (e.target.dataset && e.target.dataset.act) OB.act = e.target.dataset.act; });
     // A click on the choice shown selected of a rule not yet set, its default (or the value copied from a project),
     // sends that value: the Rules tab's control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
@@ -561,15 +562,6 @@
     // (a list closes when it is replaced; a radio's or a box's change fires after the click, and not once it is replaced).
     body.addEventListener('click', (e) => {
       if (!(e.target.closest && e.target.closest('select, input, label')) && OB.open) onbDraw();
-    });
-    // Escape is Later; Tab stays in the box.
-    dlg.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); onbClose(true); return; }
-      if (e.key !== 'Tab') return;
-      const all = onbFocusable();
-      if (!all.length) return;
-      const at = all.indexOf(document.activeElement);
-      if (e.shiftKey && at <= 0) { e.preventDefault(); all[all.length - 1].focus(); } else if (!e.shiftKey && at === all.length - 1) { e.preventDefault(); all[0].focus(); }
     });
   }
 
@@ -612,7 +604,7 @@
       drawOnboard();
       return;
     }
-    // The setup over every tab is drawn from the same record (a change sent from it or from the tab shows in both).
+    // The setup above the Rules panels is drawn from the same record (a change sent from it or from a panel shows in both).
     // Not while the tab in view shows the project choice: a reply that came back after a switch to it (key 4) opened
     // the setup over the choice.
     if (!only && !(S.choosing && S.choosing())) drawOnboard();
@@ -674,7 +666,7 @@
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbSet, onbConfirm, onbFocusable, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
+    onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
     presetsPanel } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
@@ -707,7 +699,7 @@
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
     take(d, ctx, id, drawn);
   };
-  // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup over every tab (id null).
+  // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup above the Rules panels (id null).
   function take(d, ctx, id, drawn) {
     const view = ctx.project(d), read = readOf(view, ctx);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) {
@@ -776,6 +768,12 @@
     empty(el, ctx) { el.append(ctx.state('empty', 'No rules to show', 'Conveyor did not run on this project on the build machine yet, so it has no rules. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the rules', message)); },
     render: render(id),
+    // The Rules tab's mark: 1 while the project in view is not set up (its record has onboarded null, or one that
+    // confirms no rule); a record with no onboarded key (an older engine) is never asked.
+    attention: id === PART ? (d) => {
+      const c = (S.ctx ? S.ctx.project(d) : d).control;
+      return c && typeof c === 'object' && Object.prototype.hasOwnProperty.call(c, 'onboarded') && !list(c.onboarded && c.onboarded.rules).length ? 1 : 0;
+    } : undefined,
     // A part equal to the one drawn last, in a snapshot begun at another time, is weighed like any other while an
     // answer is shown or a snapshot was turned away (as the Board's).
     same(el, d, ctx) {
@@ -783,8 +781,8 @@
       if ((S.ctl || S.turned || S.moved.size) && read !== S.read) render(id)(el, d, ctx);
     },
   }));
-  // The setup opens over whichever tab is shown: the part the Rules tab drew already is not taken again. A part not
-  // read hides it.
+  // The setup, drawn on each draw of the head whichever tab is shown (drawOnboard shows it on the Rules tab only): the
+  // part the Rules tab drew already is not taken again. A part not read hides it.
   window.DASH_APP.overlay({
     part: PART,
     draw(d, ctx) {

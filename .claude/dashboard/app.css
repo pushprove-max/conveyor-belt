@@ -249,13 +249,13 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .sheet-restore .sheet-note { margin-bottom: 0; }
 .keys-list { padding-left: var(--sp-4); }
 
-/* ---- the setup of a repository not yet onboarded (rules.js): the line above the panels, and the box over the page ---- */
+/* ---- the setup of a repository not yet onboarded (rules.js): the line and the setup, in the page above the panels,
+   as wide as the grid of panels. A row has its label and help on the left, its controls on the right (.rules-row). ---- */
 .onboard-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-3) var(--sp-4);
   border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-.onboard-back { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: var(--sp-4); background: rgba(12, 15, 21, .55); }
-.onboard-back[hidden] { display: none; }
-.onboard { display: flex; flex-direction: column; gap: var(--sp-3); width: min(760px, 100%); max-height: calc(100vh - 2 * var(--sp-4)); overflow: auto; padding: var(--sp-5);
-  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); animation: rise var(--motion) var(--ease); }
+.onboard { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-5);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); }
+.onboard[hidden] { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
 .onboard-steps { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .onboard-step[aria-current="step"] { color: var(--text); font-weight: 700; }
@@ -1728,10 +1728,13 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .drag { display: none; }
   .step-time { display: none; }
   .help-line { max-width: none; }
-  /* The setup (onboard) fills the screen, one column a rule. */
-  .onboard-back { padding: 0; align-items: stretch; }
-  .onboard { max-height: 100vh; border-radius: 0; padding: var(--sp-4); }
+  /* The setup (onboard): each row stacked, the steps wrap, each control 44px or more, and nothing wider than the screen. */
+  .onboard { margin: var(--sp-3) var(--sp-3) 0; padding: var(--sp-4); overflow-x: hidden; }
   .onboard .rules-row { grid-template-columns: minmax(0, 1fr); }
+  .onboard button, .onboard select, .onboard input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+  .onboard label:has(input[type="checkbox"], input[type="radio"]) { min-height: 44px; }  /* a checkbox's or a radio's target is its label (Serena's roles, Release suite runs on) */
+  .onboard-line { margin: var(--sp-3) var(--sp-3) 0; }
+  .onboard-line button { min-height: 44px; }
   .move { display: inline-flex; }
   .panel-acts { order: 1; flex-basis: 100%; }
   .tabs { padding: var(--sp-2) var(--sp-3) 0; }

@@ -400,9 +400,10 @@ is.
 
 ## Set up a new repository
 
-The first time the Board opens for a repository, a box asks you to set each project rule. It asks every project rule
-that the Rules tab shows for the project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names
-each step:
+Until you set up a repository, the **Rules** tab shows its setup above the panels, and the tab's mark shows 1. No other
+tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
+Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
+project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step:
 
 1. **What to build**: Build issues, Never build, Split large issues and its limits, Settings by card group, Self-heals
    expiry and Automatic docs sweeps.
@@ -418,11 +419,11 @@ each step:
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
-selected choice or the **default: <value>** button. A rule with no default in the box shows its value now and a
+selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
-**Copy from a project**, at the top of the box, lists the other projects on the Board. Pick one, and each step shows
+**Copy from a project**, at the top of the setup, lists the other projects on the Board. Pick one, and each step shows
 that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
-Test step runs tests** is already On in this project, and the box does not ask that rule, **Test step** shows this
+Test step runs tests** is already On in this project, and the setup does not ask that rule, **Test step** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default. A rule that has the same value in both
@@ -439,23 +440,27 @@ else its default, else its value now. Then it shows the next step. On the last s
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
 If Lanes and Cards at once are both not set, no Cards at once is copied from a project, and a lane past the default of
-Cards at once has kinds, **Next** does not set them. The default would remove that lane. The box names the lane. Click
+Cards at once has kinds, **Next** does not set them. The default would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
 and each change there removes the lanes past the value it saves.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
-**Settings by card group**, **Keep this value** and **Next** do not set it. The box tells you to save or cancel that change
+**Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
 first.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
-**Set up later**, or Escape, closes the box until the next time the Board opens. While the repository is not set up, a line
-at the top says **Conveyor is not set up for this repository yet**. Its **Set up** button opens the box again.
+**Set up later** hides the setup until the next time the Board opens, and moves the focus to the heading of the first
+panel. While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
+this repository yet**. Its **Set up** button shows the setup again and moves the focus to its title.
 
-**Finish** records the setup in the project's control record. The box then stops opening. When a newer Conveyor has a
-rule that you did not set, the box does not open by itself. A line at the top says **<n> new rules to review**. Its
-**Review** button opens the box, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
+**Finish** records the setup in the project's control record. The setup then goes, and the focus moves to the heading
+of the first panel. When a newer Conveyor has a
+rule that you did not set, the setup does not show by itself. A line on the Rules tab says **<n> new rules to review**. Its
+**Review** button shows the setup, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
 
-The box does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for Outside issues, which has one
+On a phone, each rule's controls are below its name and help, and the steps wrap.
+
+The setup does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for Outside issues, which has one
 choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
@@ -507,7 +512,8 @@ one control, and the value in force is the selected part.
    The Board reads the login again with each refresh, so the button comes on after you log in. For a Linux box, type
    the **ssh target** and the **Folder there**, then press **Use this box**. **Check the box** stays off while you
    edit the target and has not saved it. **Check the
-   box** shows each line of `suite-machine check` with "ok" or "missing". For a devbox with a box named, the check reads
+   box** shows each line of `suite-machine check` with "ok" or "missing". When the host does not run the check, the row
+   shows its reply one line a row, with **Copy the reply**. For a devbox with a box named, the check reads
    the account's list and does not ask for a box. With no box named, an admin's check also asks the account for a box
    under the tag, which can create one; a member's check does not. A missing tool shows **Set up now**, which
    is off until Conveyor can run `.conveyor/test-machine.sh` from the Board
