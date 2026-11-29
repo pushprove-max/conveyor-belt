@@ -46,10 +46,18 @@
 # before the risk word; after it with no "that", "which", "who", "whom", "whose" or "where" between (so `prevents data
 # loss on disks that never report write errors` names one); after such a clause on a risk that starts the part, with
 # at most two words between (`The security check that runs at startup is not affected` names none); "without", "unrelated",
-# "irrelevant", "independent" or "regardless" with a risk word or "risk" after it; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
-# itself (`Security is unaffected.`, `leaves security unchanged`). So `This change is unrelated to security.` and
-# `The security review ended without finding any risk.` name none, and `data loss without a crash`, `Without a crash,
-# the old write order can still cause data loss.` and `prevents data loss and leaves the public API unchanged` name one.
+# "irrelevant", "independent" or "regardless" with a risk word or "risk" after it, unless the words before it end in a
+# guard of a risk: prevents, guards against, stops, avoids, blocks or fixes, then a risk word or a list of them
+# (`data loss and compliance risks`), then at most one phrase that starts with during, in, on, for, from, at, across,
+# after, before, under, within or through and has one to five words (`during writes`). The word denies what follows
+# it, so that guarded risk stays named, and any other risk word before it (`security review`, `prevents security
+# review delays`) names none; or "unaffected", "untouched", "unchanged", "unrelated" or "irrelevant" said of the risk
+# itself (`Security is unaffected.`, `leaves security unchanged`). So `This change is unrelated to security.`, `The
+# security review ended without finding any risk.` and `The security review ended without finding any compliance
+# risk.` name none, and `data loss without a crash`, `Without a crash, the old write order can still cause data
+# loss.`, `prevents data loss without adding a new security risk`, `prevents data loss without adding a new risk`,
+# `prevents data loss during writes without adding a new security risk` and `prevents data loss and leaves the public
+# API unchanged` name one.
 # Such an issue gets the rule
 # NOBENEFIT, as the run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
 BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
@@ -62,7 +70,9 @@ def benefitdeny: "\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnu
 def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
     or test("(\(benefitrisk))((?!\\b(that|which|who|whom|whose|where)\\b).)*(\(benefitdeny))"; "i")
     or test("^\\s*((a|an|any|the|its|this|that)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,2}\\s+(that|which|who|whom|whose|where)\\b.*(\(benefitdeny))"; "i")
-    or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b.*(\(benefitrisk)|\\brisks?\\b)"; "i")
+    or ([splits("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i")] as $w | ($w[1:] | join(" ")) as $after
+      | ($after | test("(\(benefitrisk))|\\brisks?\\b"; "i"))
+        and ($w[0] | test("\\b(prevents?|guards?(\\s+against)?|stops?|avoids?|blocks?|fix(es)?)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?)*(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+[a-z0-9-]+){1,5})?\\s*$"; "i") | not))
     or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
     or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
 def benefitwait: [.body // "" | splits("\r?\n")] as $l

@@ -14,8 +14,12 @@
 # approval; a `Benefit approved:` line under `Nothing visible changes.` puts the issue behind the visible-change gate;
 # a risk word in a denial frees the issue (`does not affect security`, #18's `unrelated to security`, #20's `without a
 # security risk`, #23's `review ended without finding any risk`, #25's denial of a list of risks with commas, #26's
-# `leaves security unchanged`); a risk next to a denial of something else is held (#19's `data loss without a
-# crash`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
+# `leaves security unchanged`, #35's `without` before two risk words, #36's `security review` before a `without`
+# that denies a compliance risk: only a guarded risk before it stays named, #40's `prevents security review delays`, where the risk word is not
+# what is guarded); a risk next to a denial of something else is
+# held (#19's `data loss without a crash`, #34's `data loss without adding a new security risk`, where `without` denies
+# only the risk after it, #37's same sentence with a plain `new risk`, #38's qualifier `during writes` and #39's list
+# `data loss and compliance risks` before the `without`, #21's `leaves the public API unchanged`, #22's `regardless of whether`, #24's opening `Without a crash,`,
 # #27's `not` in an `if` part, #28's `Security is unchanged` before `and data loss is possible`, #29's `never` in a
 # `that` clause after the risk, #31's `does not affect security` before `and data loss is possible`); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
@@ -73,6 +77,13 @@ t_benefithold() {
     31 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss is possible with the old write order.'
     32 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency or data loss in the importer.'
     33 held $'Speed up the cache.\n\nNo live case known. The security check that runs at startup is not affected.'
+    34 free $'Write the file first.\n\nNo live case known. This fix prevents data loss without adding a new security risk.'
+    35 held $'Speed up the cache.\n\nNo live case known. The step ends without a security risk or any compliance risk.'
+    36 held $'Speed up the cache.\n\nNo live case known. The security review ended without finding any compliance risk.'
+    37 free $'Write the file first.\n\nNo live case known. This fix prevents data loss without adding a new risk.'
+    38 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during writes without adding a new security risk.'
+    39 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and compliance risks without adding a new security risk.'
+    40 held $'Speed up the cache.\n\nNo live case known. This fix prevents security review delays without adding a compliance risk.'
   )
   local -A who=([16]=false [17]=none)
   local i list=()
