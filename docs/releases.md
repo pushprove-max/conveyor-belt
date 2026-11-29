@@ -177,6 +177,14 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    when step 4 kept no map, for example when you stopped the run while the map's command ran. The output then tells
    you why. Then the command makes the annotated tag. Then it pins the marketplace entry to the commit of that tag, pushes `main` and the tag,
    and makes the GitHub release with the notes as its text (`gh release create`).
+   When the pack sets `release.after` ([Configuration](configuration.md)), the command runs it once, in the main
+   checkout, after the push and before the GitHub release. It runs only when the suite passed. A release that stops
+   does not run it, and a release over a failed suite does not run it either. The command gets the version in
+   `CONVEYOR_RELEASE_VERSION`, the tagged commit in `CONVEYOR_RELEASE_COMMIT`, the `conveyor/release-suite` state in
+   `CONVEYOR_RELEASE_SUITE` (`success`), and the commit that the suite passed on in `CONVEYOR_RELEASE_TESTED`. It can
+   commit and push a record on top of `main`, for example a record that your deploy reads. The last line of its
+   output goes at the end of the release's last line and into the Foreman's report of the release. When the command
+   fails, both say so, and the release stays made.
 
 With Land as `pr` and the rule Merge PR set to `release` ([Merge PR](configuration.md#merge-pr)), the cards wait in
 the pull request from `conveyor/landing`. While that pull request is open, step 4 runs the suite on the head of

@@ -421,6 +421,9 @@ t_cutpass() {
   [ "$(cat "$STUB/full-at" 2>/dev/null)" = "$O" ] || fail "the suite did not run on the commit to release"
   t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}' 2>/dev/null) && [ "$(git -C "$T/$CASE/origin" cat-file -t v1.1.0)" = tag ] \
     || fail "origin has no annotated tag v1.1.0"
+  # A pack with no release.after (lib/relafter.sh) releases as before: nothing runs after the push, and the last line is as it was.
+  [ "$(tail -n 1 <<<"$out")" = "conveyor: release: v1.1.0 is released at ${t:0:12}" ] && ! grep -q 'release\.after' <<<"$out" \
+    || fail "a release with no release.after in the pack ran or named one (release 1.1.0): $out"
   [ "$(git -C "$R" show "$t:.claude-plugin/plugin.json" | jq -r .version)" = 1.1.0 ] || fail "plugin.json's version at the tag is not 1.1.0"
   [ "$(git -C "$R" show "$t:.claude-plugin/marketplace.json" | jq -c '.plugins[0].source | [.ref, .sha]')" = '["v1.1.0",null]' ] \
     || fail "the marketplace at the tag does not name v1.1.0, or still pins the old sha"

@@ -65,6 +65,9 @@ Some pack settings that this site names:
   the path of the map from the top of your checkout ([Releases](releases.md), step 4). Unset, no release makes a map.
   The release tells the command the commit of the last release's map, so that the command can keep the rows of that
   map that no change can affect. A command that does not use it makes the whole map each time.
+- `release.after`: a command that `conveyor.sh release` runs once, after it pushes `main` and the tag of a release
+  whose suite passed ([Releases](releases.md), step 6). Use it to record the released commit, for example for your
+  deploy. Unset, nothing runs after a release.
 - `test.control`: test files, as paths from the top of your checkout, that tell a broken machine from a broken main.
   When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside
   them. When no test passed before with main's content, as with a test command that records no passes, all of
