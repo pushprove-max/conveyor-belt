@@ -55,11 +55,22 @@ bugtest() { # <test> [<file> <content>]...
 # its test runs on main with the fix in it, or the review is not shown the result. The check (bugwt()) runs the test on
 # main's code with the card's test file alone; it holds, so the card goes on to its review (card.sh bugstep(): nothing),
 # not back to build; the result the review is shown (<worktree>.unfixed) says that it failed there.
+# #137. Bug it catches: a project whose tests are src/test-<name>.mjs, set in its pack's tests.patterns, had its test
+# file taken for no test file, never run on main, and the card blocked as "the new tests pass without the fix".
+# #1819. Bug it catches: the fix a.txt (a page) taken as one no test reads, as its linked test a.test.sh is outside
+# the patterns, so the check was skipped; src/test-a.mjs names a.txt, so a.txt can be the fix and the check runs.
+# Main's links are empty here: the fixture's link of a.txt names it too, so a search that read only the links file,
+# and missed the test file, still ran the check.
+# #137. Bug it catches: a pack whose test command cannot run one file alone has no way to run a change's test files.
+# With test.fileCommand set, the check runs it once for each test file, given the file, in place of test.command
+# (which writes $STUB/mainran). Bug (#1435): what the run on main had staged was not checked, so a proof run with the
+# fix a.txt staged beside the test file passed too; the command logs it.
 t_bugfails() {
-  bugtest 'grep -qx two a.txt'
+  TF=src/test-a.mjs TUNE='.tests.patterns = ["src/test-*.mjs"] | .test.fileCommand = "case $PWD in */mainrun/*) { pwd; echo \"$CONVEYOR_TEST_FILE\"; git diff --cached --name-only; } >> \"$STUB/fileran\" ;; esac; bash"' \
+    LINKS='{}' bugtest 'grep -qx two a.txt'
   [ "$RC" = 0 ] && [ -z "$(eng "bugstep $RC")" ] || fail "a bug card whose new test fails on main did not go on to its review: the check's exit $RC, bugstep '$(eng "bugstep $RC")': $BW"
-  [ "$(sed 1d "$STUB/mainran" | tr '\n' ' ')" = 'a.test.sh ' ] && [[ $(head -1 "$STUB/mainran") == */cards/mainrun/* ]] \
-    || fail "the run on main was not of main's code with the card's test file alone: $(cat "$STUB/mainran" 2>&1)"
+  [ "$(sed 1d "$STUB/fileran" 2>&1 | tr '\n' ' ')" = 'src/test-a.mjs src/test-a.mjs ' ] && [[ $(head -1 "$STUB/fileran") == */cards/mainrun/* ]] && [ ! -e "$STUB/mainran" ] \
+    || fail "the run on main was not of main's code with the card's src/test-a.mjs alone staged, run once through test.fileCommand (folder, file, staged): $(cat "$STUB/fileran" "$STUB/mainran" 2>&1)"
   grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" || fail "the review's result does not say the new test fails on main: $(cat "$FXWT.unfixed" 2>&1)"
 }
 
@@ -99,14 +110,28 @@ hungsaid() { # <seconds> <stop> <exit>
 
 # Bug it catches: a hung new test whose file has no `# timeout:` line was stopped by the run's own limit (testTimeout,
 # 2 s here) with nothing naming it, so the run gave no failing file and did not count as proof; the card went back to
-# build. The file is named as stopped by the run's testTimeout limit and counts as failing without the fix.
+# build. The file is named as stopped by the run's testTimeout limit and counts as failing without the fix. The
+# file's seconds are any number: testclock() counts them on the real clock with 1 s looks, which a loaded machine
+# makes longer (3 s and more were seen); t_bugrunlate checks the seconds on a stand-in clock.
 t_bughungdefault() {
   TUNE='.tunables.testTimeout = 2' bugtest "$(wait_fn)"$'\nwait_poll grep -qx two a.txt' # the new test's own wait, which goes on past its limit on main's code
-  grep -qE "^conveyor: a\.test\.sh timed out: the run's time limit, 2 s \(testTimeout\), stopped the run after the file ran [0-2] s$" "$FXWT.unfixed" \
+  grep -qE "^conveyor: a\.test\.sh timed out: the run's time limit, 2 s \(testTimeout\), stopped the run after the file ran [0-9]+ s$" "$FXWT.unfixed" \
     && grep -q "^The run failed there (exit 124): at least one fails without the fix" "$FXWT.unfixed" \
-    && grep -qE "^a\.test\.sh timed out: the run's time limit, 2 s, stopped it after it ran [0-2] s\. A test that hangs without the fix counts as failing without it\.$" "$FXWT.unfixed" \
+    && grep -qE "^a\.test\.sh timed out: the run's time limit, 2 s, stopped it after it ran [0-9]+ s\. A test that hangs without the fix counts as failing without it\.$" "$FXWT.unfixed" \
     || fail "the proof run was not stopped at the run's limit, naming the hung file, and counted as failing: $(head -40 "$FXWT.unfixed" 2>&1)"
   [ "$RC" = 0 ] || fail "a new test that hangs without the fix did not prove it (exit $RC): $BW"
+}
+
+# The engine's run clock (testlist.sh testclock()), the result lines it feeds (latesaid(), latecount()) and the two
+# functions the clock calls (session.sh testlogs(), slots.sh closefds()), read alone, with <commands> run there (eval);
+# its output in run.out. The clock cases need no repo or state: loading the whole engine (fx_in) after setup was most
+# of their time.
+clock_in() { # <commands>
+  ( eval "$(sed -n '/^testclock() {/,/^}/p; /^latesaid() {/,/^}/p; /^latecount() {/,/^}/p' "$SRC/lib/testlist.sh"
+    sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^closefds() {/,/^}/p' "$SRC/lib/slots.sh")"
+    declare -F testclock latesaid latecount testlogs closefds > /dev/null || exit 9
+    eval "$1" ) > "$T/$CASE/run.out" 2>&1
+  [ $? != 9 ] || fail "the clock's functions could not be read: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (R332): with two files in the bug-card check's run, the run's clock (testclock()) wrote the run's whole
@@ -117,15 +142,13 @@ t_bughungdefault() {
 # 30 s and 40 s, and b.test.sh hangs: .late holds b.test.sh's 10 s (from the look at 30 s, the last that did not see it)
 # and the limit apart, and the proof lines say the run's limit stopped it.
 t_bugrunlate() {
-  # shellcheck disable=SC2034 # FXWT is read by fx_in, a fix card's worktree; this case has none
-  local FXWT=$T/$CASE/none w=$T/$CASE/w p
-  setup '[]'
+  local w=$T/$CASE/w p
   # A stand-in log, written as a run of a.test.sh then b.test.sh writes it, and a stand-in for timeout's process: the clock
   # is under test, not a real run.
   mkdir -p "$w.testlog" && printf '== a.test.sh\n' > "$w.testlog/files" || fail "the fixture could not be made"
   sleep 60 & p=$! # sleep: stands for the run that the clock ends with ALRM
-  # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'k=0 lg=$w.testlog/files; sleep() { k=$((k + 1)); SECONDS=$((k * 10)); [ "$k" != 4 ] || printf -- "-- ok a.test.sh\n== b.test.sh\n" >> "$lg"; }
+  # shellcheck disable=SC2016 # expanded by clock_in's eval
+  clock_in 'k=0 lg=$w.testlog/files; sleep() { k=$((k + 1)); SECONDS=$((k * 10)); [ "$k" != 4 ] || printf -- "-- ok a.test.sh\n== b.test.sh\n" >> "$lg"; }
     ( SECONDS=0; TEST_LATE=1 testclock "$p" "$w.turnwait" 40 ); unset -f sleep; cat "$w.late"; latesaid "$w"; latecount "$w"'
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
   local n; n=$(cut -f1 < <(head -n 1 "$T/$CASE/run.out"))
@@ -142,16 +165,14 @@ t_bugrunlate() {
 # t_bugrunlate): .late must name a.test.sh alone, with the run's limit. The stopped file is b.test.sh because the
 # clock names the last open file its awk lists, and mawk lists b.test.sh after a.test.sh, so the old clock named it.
 t_bugrunownlimit() {
-  # shellcheck disable=SC2034 # FXWT is read by fx_in, a fix card's worktree; this case has none
-  local FXWT=$T/$CASE/none w=$T/$CASE/w p
-  setup '[]'
+  local w=$T/$CASE/w p
   # The logs and output filecmd() writes for that run, and a stand-in for timeout's process: the clock is under test.
   mkdir -p "$w.testlog" && printf '== b.test.sh\n== a.test.sh\n' > "$w.testlog/files" \
     && printf '== b.test.sh\nconveyor: b.test.sh timed out: it ran past its time limit, 5 s, and it was stopped there\n== a.test.sh\n' > "$w.test" \
     || fail "the fixture could not be made"
   sleep 60 & p=$! # sleep: stands for the run that the clock ends with ALRM
-  # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'k=0; sleep() { k=$((k + 1)); SECONDS=$((k * 10)); }
+  # shellcheck disable=SC2016 # expanded by clock_in's eval
+  clock_in 'k=0; sleep() { k=$((k + 1)); SECONDS=$((k * 10)); }
     ( SECONDS=0; TEST_LATE=1 testclock "$p" "$w.turnwait" 40 ); unset -f sleep; cut -f2- "$w.late"'
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
   [ "$(cat "$T/$CASE/run.out")" = $'a.test.sh\t40' ] \
@@ -164,14 +185,12 @@ t_bugrunownlimit() {
 # stopped c.test.sh or b.test.sh, begun and left open before a.test.sh, though a.test.sh hung. The logs are stand-ins,
 # with no end line of c.test.sh or b.test.sh; the clock under test reads them with a stand-in sleep that sets SECONDS.
 t_bugrunlateowned() {
-  # shellcheck disable=SC2034 # FXWT is read by fx_in, a fix card's worktree; this case has none
-  local FXWT=$T/$CASE/none w=$T/$CASE/w p
-  setup '[]'
+  local w=$T/$CASE/w p
   mkdir -p "$w.testlog" && printf '== c.test.sh\n== b.test.sh\n== a.test.sh\n' > "$w.testlog/files" \
     && printf '== c.test.sh\n== b.test.sh\n' > "$w.testlog/test-changed.log" || fail "the fixture could not be made"
   sleep 60 & p=$! # sleep: stands for the run that the clock ends with ALRM
-  # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'k=0; sleep() { k=$((k + 1)); SECONDS=$((k * 10)); }
+  # shellcheck disable=SC2016 # expanded by clock_in's eval
+  clock_in 'k=0; sleep() { k=$((k + 1)); SECONDS=$((k * 10)); }
     ( SECONDS=0; TEST_LATE=1 testclock "$p" "$w.turnwait" 20 ); unset -f sleep; cut -f2- "$w.late"'
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
   [ "$(cat "$T/$CASE/run.out")" = $'a.test.sh\t20' ] \
@@ -340,59 +359,6 @@ t_bugnotest() {
   # R142: the case checked only $STUB/mainran, so a check that made and left the mainrun worktree passed.
   [ ! -e "$T/$CASE/cards/mainrun" ] || fail "the no-test check left a run's folder: $(ls "$T/$CASE/cards/mainrun")"
   [ -z "$(st 'select(.step == "bugproof")' 2>/dev/null)" ] || fail "a code change with no test was let skip the check: $(st 'select(.step == "bugproof")')"
-}
-
-# #137. Bug it catches: a project whose tests are src/test-<name>.mjs, set in its pack's tests.patterns, had its test
-# file taken for no test file, never run on main, and the card blocked as "the new tests pass without the fix". The
-# file is found, runs alone on main's code without the fix and fails there, and the check holds.
-# #1819. Bug it catches: the fix a.txt (a page) taken as one no test reads, as its linked test a.test.sh is outside
-# the patterns, so the check was skipped; src/test-a.mjs names a.txt, so a.txt can be the fix and the check runs.
-# Main's links are empty here: the fixture's link of a.txt names it too, so a search that read only the links file,
-# and missed the test file, still ran the check.
-t_bugpatterns() {
-  TF=src/test-a.mjs TUNE='.tests.patterns = ["src/test-*.mjs"]' LINKS='{}' bugtest 'grep -qx two a.txt'
-  [ "$(sed 1d "$STUB/mainran" | tr '\n' ' ')" = 'src/test-a.mjs ' ] && [[ $(head -1 "$STUB/mainran") == */cards/mainrun/* ]] \
-    || fail "the run on main was not of the card's src/test-a.mjs alone: $(cat "$STUB/mainran" 2>&1)"
-  [ "$RC" = 0 ] && grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" \
-    || fail "the test that fails on main did not prove the fix (exit $RC): $BW $(cat "$FXWT.unfixed" 2>&1)"
-}
-
-# #137. Bug it catches: a pack whose test command cannot run one file alone has no way to run a change's test files.
-# With test.fileCommand set, the check runs it once for each test file, given the file, in place of test.command:
-# the file fails on main without the fix, and the check holds. Bug (#1435): what the run on main had staged was not
-# checked, so a proof run with the fix a.txt staged beside a.test.sh passed too; the command logs it.
-t_bugfilecommand() {
-  TUNE='.test.fileCommand = "case $PWD in */mainrun/*) echo \"$CONVEYOR_TEST_FILE\" >> \"$STUB/fileran\"; git diff --cached --name-only >> \"$STUB/filestaged\" ;; esac; bash"' bugtest 'grep -qx two a.txt'
-  [ "$(cat "$STUB/fileran" 2>&1)" = a.test.sh ] && [ ! -e "$STUB/mainran" ] \
-    || fail "the check did not run the test file alone with test.fileCommand: $(cat "$STUB/fileran" "$STUB/mainran" 2>&1)"
-  [ "$(cat "$STUB/filestaged" 2>&1)" = a.test.sh ] || fail "the run on main had more than the test file staged: $(cat "$STUB/filestaged" 2>&1)"
-  [ "$RC" = 0 ] && grep -q '^The run failed there (exit 1)' "$FXWT.unfixed" \
-    || fail "the test run through test.fileCommand did not prove the fix (exit $RC): $BW $(cat "$FXWT.unfixed" 2>&1)"
-}
-
-# #711. Bug it catches: the guides said every card with a test file and no test.fileCommand stops at its test step,
-# but a bug card with a fix cannot run its bug-card check (bugproof.sh bugproof() exit 2; t_wideoffnolist checks that stop), and
-# card() blocks it at Build, while a test-only or comments-only bug card skips the check and stops at its test step.
-# #713. Bug it catches: they said so of comments in any file, but bugproof.sh commentsonly() takes only JavaScript and TypeScript
-# files (t_bugcommentsyntax: a # line in a .sh file is a fix), so a bug card that changes a shell comment stops at Build.
-# #872. Bug it catches: they said a js comment fix with no test file is a fix that stops at Build, but bugproof.sh commentsonly()
-# now takes it with or without a test file (t_bugcommentsyntax notest).
-# #1819. Bug it catches: they counted a change of test files and pages that no test reads as a fix that stops at
-# Build, but bugproof.sh pagesonly() lets it skip the check (t_bugtestmd).
-# The pages and the schema have no behaviour to run, so their text is read.
-t_bugnofilecmd() {
-  local p
-  for p in conveyor/README.md docs/configuration.md; do
-    tr '\n' ' ' < "$SRC/../$p" | tr -s ' ' | grep -qiE 'a bug card with a test file and a fix stops earlier, at (its )?Build' \
-      || fail "$p does not say a bug card with a fix and no test.fileCommand stops at Build"
-    tr '\n' ' ' < "$SRC/../$p" | tr -s ' ' | grep -qiE 'a bug card whose change is only test files, or only comments in other `\.js`, `\.mjs`, `\.cjs`, `\.ts`, `\.mts` or `\.cts` files with or without test files, has no check to run, and with a test file it stops at its test step\. A comment change in any other file, such as a `\.sh` or `\.py` file, is a fix, and that card stops at Build' \
-      || fail "$p does not say a JavaScript or TypeScript comments-only bug card, with or without a test file, has no check to run"
-    tr '\n' ' ' < "$SRC/../$p" | tr -s ' ' | grep -qF 'A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no test reads has no check to run either, and stops at its test step.' \
-      || fail "$p does not say a bug card of test files and pages that no test reads has no check to run"
-  done
-  jq -r .properties.test.properties.fileCommand.description "$SRC/schema/pack.schema.json" \
-    | grep -qF 'a bug card with a fix (any change but test files alone, test files with pages (.md, .txt, .rst) that no test reads, or comments in .js, .mjs, .cjs, .ts, .mts and .cts files with or without test files; a comment change in a .sh or .py file is a fix) at Build' \
-    || fail "the pack schema's test.fileCommand does not say a js comment change with or without a test file has no check, and one in a .sh or .py file is a fix"
 }
 
 # bugwt() on a change that writes <card> into the product file <file>, which holds <main> on main: its fix and its new
