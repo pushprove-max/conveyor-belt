@@ -192,13 +192,19 @@ t_packcommitbranch() {
 # Bug: commands/setup.md told the session to add --foreman, --pin or --survey to every setup command, step 3's
 # pack-commit too, which refuses them (exit 2), so the question was never asked. setup.md is instructions to a Claude
 # session, so no behaviour of it can run here: the case runs pack-commit as it was told to, and reads the text.
+# Each flag's own sentence is checked, not a count of lines: a count failed when a new flag (--test-progress) was added
+# and passed when one flag's sentence went while another was added, or when a sentence wrapped across two lines.
 t_packcommitflags() {
-  packsetup; local out
+  packsetup; local out page f
   out=$(loop setup pack-commit --foreman 2>&1); [ $? -eq 2 ] || fail "pack-commit took --foreman: $out"
   ! grep -q 'every setup command' "$SRC/../commands/setup.md" || fail "setup.md adds its flags to every setup command"
-  [ "$(grep -c "to each run of step 1's setup command" "$SRC/../commands/setup.md")" -eq 6 ] \
-    && grep -q '^`setup pack-commit` in step 3: it takes no other argument' "$SRC/../commands/setup.md" \
-    || fail "setup.md does not keep --foreman, --pin, --survey, the --size flags, --serena and --lean-settings to step 1's setup command"
+  page=$(tr '\n' ' ' < "$SRC/../commands/setup.md" | tr -s ' ')
+  for f in foreman pin survey test-progress lint size serena lean-settings matt-skills; do
+    grep -qiE -- "add \`--${f}[ \`][^.]*to each run of step 1's setup command" <<<"$page" \
+      || fail "setup.md does not add --$f to each run of step 1's setup command"
+  done
+  grep -q '^`setup pack-commit` in step 3: it takes no other argument' "$SRC/../commands/setup.md" \
+    || fail "setup.md does not say that setup pack-commit in step 3 takes no other argument"
 }
 
 # Bug: a pack with a conflict is committed with its conflict marks, or a question is asked.
