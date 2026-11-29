@@ -52,9 +52,15 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # fills from `--variable`, was read unexpanded, so the post skipped the checks; a name rest_data cannot read (set by
 # `%ENV`, given a function, never set in the command) could name the list, so those posts are refused too: the `%u`
 # case's old value names one issue, so a stale value would let it pass. Bug caught (fix E1): a redirection between
-# `--expand-request-target` and its value hid the target from issue_files, so the post skipped the checks.
+# `--expand-request-target` and its value hid the target from issue_files, so the post skipped the checks. Bug caught
+# (follow-up F1): an `--expand-url` whose issues path curl joins from two variables (`{{a}}{{b}}`, b holding `issues`)
+# has no literal issues path, so files.jq let it pass before rest_data read it. Bug caught (follow-up F2): such a post
+# after a good one started no part of its own (filing_parts), so the good post's part hid it. Bug caught (fix E1): the
+# `&` of `&>/dev/null` or `2>&1` was read as the end of the command (files.jq, filing_parts), so such a post was not
+# read or only `$GOOD` was. Bug caught (fix E2): a `curl` given as an option's value (`--user-agent 'curl'`) started a
+# part, which cut the body from the target, so the post passed.
 t_refused() {
-  local c out dw='\n\n## Done when\n- The row shows.'
+  local c out dw='\n\n## Done when\n- The row shows.' sp="--variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues"
   case_ refused
   for c in "curl --netrc -X POST $U -H 'Content-Type: application/json' -d '{\"title\":\"example\"}'" \
     "curl $U --json '{\"title\":\"example\"}'" "curl $U --data '{\"title\":\"example\"}'" \
@@ -97,7 +103,14 @@ t_refused() {
     "curl --netrc --variable 'v=$U' --variable 'u=$U/7' --variable %u --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
     "curl --netrc --variable 'v=$U' --variable 'u=$U/7' --expand-variable 'u={{v}}' --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
     "curl --netrc --variable 'u=$U' --expand-url '{{u:trim}}' --json '{\"title\":\"example\"}'" \
-    "curl --netrc --variable 'v=$U' --expand-url '{{u}}' --json '{\"title\":\"example\"}'"; do
+    "curl --netrc --variable 'v=$U' --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $sp --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc $sp --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $sp &>/dev/null --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc $sp 2>&1 &>/dev/null --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc &>/dev/null $U --json '{\"title\":\"example\"}'" \
+    "curl --netrc $sp --json '{\"title\":\"example\"}' --user-agent 'curl' --expand-url '{{a}}{{b}}'" \
+    "curl --netrc --json '{\"title\":\"example\"}' -A curl $U"; do
     out=$(hook "$c")
     jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
       || fail "a curl or wget post with no benefit line was not refused for it; command: $c; output: $out"
@@ -112,11 +125,14 @@ t_refused() {
 # Bug caught (E3): the Done-when check did not read a `-d` body, so a post whose JSON body has a benefit line and a
 # `\n`-written Done-when section was refused. Bug caught (E6): two good posts joined with `&&` were read as one request
 # with two bodies and refused; a list read with curl's `-fsS` before a good post was read as a gh api field post.
+# A PATCH to one issue whose `--expand-url` joins its path from variables starts its own part after a good post, and
+# that part files no issue, so the command passes.
 t_passes() {
   local c out
   case_ passes
   for c in "$GOOD" "$GOOD && $GOOD" "curl -fsS '$U?state=open' | jq length; $GOOD" \
-    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD" "curl -sG -d state=open $U --next ${GOOD#curl }"; do
+    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD" "curl -sG -d state=open $U --next ${GOOD#curl }" \
+    "$GOOD && curl --variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues --variable n=7 --expand-url '{{a}}{{b}}/{{n}}' -X PATCH --json '{\"state\":\"closed\"}'"; do
     out=$(hook "$c"); [ -z "$out" ] || fail "a curl post with a benefit line and a Done-when section was refused; command: $c; output: $out"
   done
 }

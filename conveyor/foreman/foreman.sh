@@ -614,8 +614,8 @@ context_state() {
 # repository's issues list or the GraphQL endpoint (`curl https://api.github.com/repos/example/alpha/issues`,
 # `.../graphql`) counts as filing; one issue (`.../issues/7`) does not. \uXXXX, \xXX and %XX escapes are decoded first,
 # so `\u0069ssues` is seen too. A curl or wget whose request is read from a file (`curl --config file`, `wget -i file`)
-# or that writes with an expansion in it cannot be read, so it counts as filing. A read taken for filing only holds new
-# issues until `filed` starts them in the queue again.
+# or that writes with an expansion in it cannot be read, so it counts as filing, as does a curl that writes to an `--expand-url` or
+# `--expand-request-target` with a `{{name}}` (`{{a}}{{b}}` can name the list). A read taken for filing only holds new issues until `filed` starts them in the queue again.
 # Its limit, accepted: it reads the command as written, in the forms above. It does not try to see through deliberate
 # shell indirection beyond them (a command run through eval or a script, a gh or gh-write named through a variable,
 # other quoting tricks), which is out of scope: it checks agents' own commands and is not a security boundary.

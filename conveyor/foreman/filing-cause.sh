@@ -311,7 +311,7 @@ filing_read() {
 # starts at a `gh issue create` (or `new`, with gh's flags before and after `issue`; `issue` or the subcommand may be a word with a `$` or a backquote,
 # as `gh "$noun" "$sub"`; a `$(...)` or backquote part in such a word, as `gh "$(printf %s issue)" create`, is one word
 # with its blanks, with one level of parentheses in it (w); but not the value of `-R` or `--repo`: `gh issue --repo "$repo" list` files none), an `ask <project> testissue` or a curl or
-# wget command or a `gh api` that names an issues list (each post is an issue) that starts a word outside a quote, a comment and a here-document body; text before the second is the first's.
+# wget command or a `gh api` that names an issues list (each post is an issue), or a curl with an `--expand-url` or `--expand-request-target` (whose `{{name}}` parts can name it), that starts a word outside a quote, a comment and a here-document body; text before the second is the first's. The `&` of a redirection (`&>x`, `2>&1`) and the `|` of `>|x` end no command. No part starts in the rest of the command a part starts (up to its `;`, `&`, `|`, newline, `(` or backquote): `--user-agent curl` is a value, not a curl.
 # Each issue's sections and labels are read in its own part, so a `## Cause` or a `## Design` in one issue lets no
 # other issue pass. The places are found in the command with its comments made spaces, its bodies made spaces
 # (heredocs 2) and its quoted text made x (unquoted), all of which keep its length in bytes (LC_ALL=C, as in heredocs).
@@ -338,10 +338,10 @@ filing_parts() {
       v = "([ \t]+-[^ \t\n]+([ \t]+[^- \t\n;&|][^ \t\n;&|]*)?)*"
       e = "([$][(]([^()]|[(][^()]*[)])*[)]|`[^`]*`|[$])"; w = "([^ \t\n;&|()`$]|" e ")*" e "([^ \t\n;&|()`$]|" e ")*"
       f = "(gh(-write)?" v "[ \t]+(issue|" w ")" v "[ \t]+((create|new)|" w ")|(ask[ \t]+[^ \t\n;&|]+|[^ \t\n;&|]*conveyor[.]sh)[ \t]+testissue)([ \t\n;&|)]|$)"
-      f = f "|([^ \t\n;&|]*/)?((curl|wget)|gh(-write)?" v "[ \t]+api)[ \t][^;&|\n)]*repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"
-      for (o = 0; match(substr(t, o + 1), f); o = i) {
-        i = o + RSTART
-        if ((i == 1 || substr(t, i - 1, 1) ~ /[ \t\n;&|(`]/) && substr(t, i, RLENGTH) !~ /[ \t](-R|--repo)[ \t]+[^ \t\n;&|]+[ \t\n;&|)]?$/ && k++) print p[i] - 1 } }')
+      r = "([^;&|\n)]|[<>]&|&>|>[|])*"; f = f "|([^ \t\n;&|]*/)?((curl|wget)|gh(-write)?" v "[ \t]+api)[ \t]" r "repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"; f = f "|([^ \t\n;&|]*/)?curl[ \t]" r "[ \t]--expand-(url|request-target)([ \t\n;&|)<>`]|$)"
+      for (o = 0; match(substr(t, o + 1), f); o = j) {
+        i = o + RSTART; j = i
+        if ((i == 1 || substr(t, i - 1, 1) ~ /[ \t\n;&|(`]/) && substr(t, i, RLENGTH) !~ /[ \t](-R|--repo)[ \t]+[^ \t\n;&|]+[ \t\n;&|)]?$/) { if (k++) print p[i] - 1; if (match(substr(t, i), "^([^;&|\n()`]|[<>]&|&>|>[|])*") && RLENGTH > 1) j = i + RLENGTH - 1 } } }')
   printf '%s\0' "${s:p}"
 }
 # shell_word <text>: the shell word that starts the text, printed as Bash reads it, with its quotes and backslashes taken

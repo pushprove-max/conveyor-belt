@@ -292,7 +292,10 @@ a body file, or the JSON `body` of a curl or wget post to an issues list, given 
 `--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
 curl part after `--next` that goes to one issue, not to the list, files no issue. The value of a curl option is only a
 value: in `--user-agent '--next'`, the `--next` does not start a new part. A redirection such as `>/dev/null` is not
-the value of the option before it. The hook also finds the issues list in the value of `--request-target`. A here-document or here-string is part of the body
+the value of the option before it. The hook also finds the issues list in the value of `--request-target`, and in an
+`--expand-url` or `--expand-request-target` that curl fills from `--variable` values, also when the path is split over
+two of them (`{{a}}{{b}}`). A redirection such as `&>/dev/null` or `2>&1` does not end the command, and a `curl` that
+is the value of an option (`--user-agent 'curl'`) does not start a new post. A here-document or here-string is part of the body
 only when it is in the filing command's own body text (`--body "$(cat <<'EOF' ...)"`), when it is the only stdin
 redirection of a filing command with `--body-file -` (`gh issue create --body-file - <<EOF`), or when it is in a plain `cat` that pipes straight into a filing command with
 `--body-file -`, with no redirection of its output other than `2>file`, `2>>file` or `2>&1`
