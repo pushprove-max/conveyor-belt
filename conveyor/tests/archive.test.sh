@@ -68,6 +68,25 @@ t_archrows() {
     || fail "the history's cost list left out an archived card: $out"
 }
 
+# Bugs: the Declined part read the review lines of the live and retried records alone, so a card whose lines went to
+# the archive lost the round and numbered findings of its judge's declined line (null, null); or a later snapshot
+# reused the archive's kept rows and pushes but not its kept review lines.
+t_archjudged() {
+  local now f out want q='[(.declined + .declinedRest)[] | select(.card == "cA") | [.round, .findings]]'
+  setup '[]'; mkdir -p "$ST/archive"; now=$(date -u +%FT%TZ); f=$ST/archive/cards-${now:0:7}.jsonl.gz
+  { archline cA 1 picked "$now"
+    archline cA 1 review "$now" | jq -c '.judge = {accepted: [{n: 1, finding: "[P1] a.txt:1 wrong word"}], declined: [{n: 2, finding: "[P2] a.txt:2 a nit"}]}'
+    archline cA 1 landed "$now"; } | gzip -c > "$f"
+  : > "$ST/cards.jsonl"
+  loop declined add cA 1 judge 'this is F1 again' '[P2] a.txt:2 a nit' > /dev/null || fail "a declined line was not taken"
+  want='[[1,[{"n":1,"finding":"[P1] a.txt:1 wrong word"},{"n":2,"finding":"[P2] a.txt:2 a nit"}]]]'
+  out=$(loop snapshot --fresh | jq -c "$q") && [ "$out" = "$want" ] \
+    || fail "the archived card's declined line lost its review round and findings: $out"
+  # The archive is unchanged, so this snapshot reads the review lines archrows() kept, not the archive.
+  out=$(loop snapshot --fresh | jq -c "$q") && [ "$out" = "$want" ] \
+    || fail "the second snapshot, from the archive's kept lines, lost the declined line's review round and findings: $out"
+}
+
 # Bugs: an issue whose card landed and whose lines left the live records (it is only in landed.tsv) is picked again, by
 # the pick or a dry pick of a state folder that holds the list; or adopted() keeps it pinned in order as not landed.
 t_landedtsv() {

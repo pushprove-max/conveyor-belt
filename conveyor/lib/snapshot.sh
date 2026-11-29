@@ -653,18 +653,23 @@ ROWLINE='.[] | "\(.[1].k | tojson)\t\(.[0] | tojson)\t\(.[1] | tojson)"'
 # the archive files' names, sizes and times and the rows' key ($STATE.archived): the archive is read only when one of
 # its files changed. Call it after snaprows has set SNAPROWS_K. The archived push lines, as the state database's pushes
 # question gives the live ones (state.py), are written to <pushes to> (nothing with no archive) and kept the same way
-# ($STATE.archpushes): the push totals count them too. The archive files are those snapcopy() noted with the copy
-# (<scratch folder>/archat), read to the sizes they had then.
-archrows() { # <scratch folder> <to> <pushes to>
+# ($STATE.archpushes): the push totals count them too. The archived review and picked lines, as the Declined part
+# reads the live ones (JUDGEDLINE), are written to <judged to> (nothing with no archive) and kept the same way
+# ($STATE.archjudged): an archived card's declined line keeps its review round and findings. The archive files are
+# those snapcopy() noted with the copy (<scratch folder>/archat), read to the sizes they had then.
+archrows() { # <scratch folder> <to> <pushes to> <judged to>
   local f k
   k=$(cat -- "$1/archat") || return 1
-  [ -n "$k" ] || { echo '[]' > "$2" && : > "$3"; return; }
+  [ -n "$k" ] || { echo '[]' > "$2" && : > "$3" && : > "$4"; return; }
   k=$(printf '%s\n%s\n' "$SNAPROWS_K" "$k" | cksum) || return 1
   { read -r f && [ "$f" = "$k" ] && cat > "$2"; } 2>/dev/null < "$STATE.archived" && [ -s "$2" ] \
-    && { read -r f && [ "$f" = "$k" ] && cat > "$3"; } 2>/dev/null < "$STATE.archpushes" && return 0
-  archrecs "$1/archat" > "$1/archived" && snaprows "$1/archived" "$STATE.archrows" "$2" && jq -cR "$ARCHPUSH" "$1/archived" > "$3" || return 1
+    && { read -r f && [ "$f" = "$k" ] && cat > "$3"; } 2>/dev/null < "$STATE.archpushes" \
+    && { read -r f && [ "$f" = "$k" ] && cat > "$4"; } 2>/dev/null < "$STATE.archjudged" && return 0
+  archrecs "$1/archat" > "$1/archived" && snaprows "$1/archived" "$STATE.archrows" "$2" && jq -cR "$ARCHPUSH" "$1/archived" > "$3" \
+    && jq -cR "$JUDGEDLINE" "$1/archived" > "$4" || return 1
   { printf '%s\n' "$k" && cat "$2"; } > "$STATE.archived.$$" 2>/dev/null && mv -f "$STATE.archived.$$" "$STATE.archived" || rm -f "$STATE.archived.$$"
   { printf '%s\n' "$k" && cat "$3"; } > "$STATE.archpushes.$$" 2>/dev/null && mv -f "$STATE.archpushes.$$" "$STATE.archpushes" || rm -f "$STATE.archpushes.$$"
+  { printf '%s\n' "$k" && cat "$4"; } > "$STATE.archjudged.$$" 2>/dev/null && mv -f "$STATE.archjudged.$$" "$STATE.archjudged" || rm -f "$STATE.archjudged.$$"
 }
 # One push or pushed line of the records, as the state database's pushes question gives it: {step, time, sec[, head]}.
 ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {step, time, sec}
@@ -946,7 +951,7 @@ snapshot() (
   # the judge's check of a test file for hollow cases waits after the build line.
   # A running step whose result named the models that ran it keeps their split (stats.byModel, watch()): its live part is priced at each one's rate.
   # The archived cards' rows come first (archrows): the cards are those of allrecs, archive then live records.
-  archrows "$d" "$d/arows" "$d/apushes" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
+  archrows "$d" "$d/arows" "$d/apushes" "$d/ajudged" && cat -- "$d/apushes" >> "$d/pushes" || exit 1
   allrows=$d/rows; [ "$(head -c 2 "$d/arows")" = '[]' ] || { jq -cs 'add' "$d/arows" "$d/rows" > "$d/allrows" && allrows=$d/allrows; } || exit 1
   jq -c --argjson m "$models" --slurpfile livef <(printf '%s' "$LIVEJSON") --argjson proof "$(proofs)" --argjson away "$(aways)" --argjson capoff "$(offcaps)" --argjson red "$(redtitles)" --slurpfile old "$d/old" '$livef[0] as $live | (map($live[.card] as $v | $proof[.card] as $p
       | .title = ($red[.card] // .title) | .gaveWay = ($away[.card].to // null) | .gaveWayFixing = ($away[.card].fixing == true) | .offCap = ($capoff[.card] == true)
@@ -1643,17 +1648,18 @@ snapshot() (
   # count them) and findings, every finding of that review with the number the judge gave it (n, judged(); the judge's
   # record keeps every finding whole, where the review's text in the record is cut short), [{n, finding}] in that
   # order, so the panel can say what an F<n> of its reason means. Both are null when no review of the card's records
-  # declined it, or one of that review's findings has no number (the numbering is then unknown).
-  # The review and picked lines it reads come from summaries kept beside the records (JUDGEDLINE, linesum()).
+  # (the archive's too) declined it, or one of that review's findings has no number (the numbering is then unknown).
+  # The review and picked lines it reads come from summaries kept beside the records (JUDGEDLINE, linesum()), and,
+  # for a card whose lines went to the archive, from those archrows() read and kept ($d/ajudged).
   linesum "$READ" "$STATE.judged" "$d/jrec" "$JUDGEDLINE" && linesum "$READ_OLD" "$RETRIED.judged" "$d/jold" "$JUDGEDLINE" \
-  && jq -cs --slurpfile rec "$d/jrec" --slurpfile old "$d/jold" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
+  && jq -cs --slurpfile rec "$d/jrec" --slurpfile old "$d/jold" --slurpfile arch "$d/ajudged" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
     | def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
     # Each card whose judge declined a finding: its reviews, each with its round, judge and the declined findings in
     # one line each (seen), made once here: made again for each declined line, this part took five times as long.
-    ([$old[], $rec[] | objects | select(.step == "review")] | group_by(.card)
+    ([$arch[], $old[], $rec[] | objects | select(.step == "review")] | group_by(.card)
       | map(select(any(.[]; (.judge.declined // []) | length > 0)) | {key: .[0].card, value: (to_entries | map(.seen = [.value.judge.declined[]? | .finding | strings | one]))}) | from_entries) as $rv
     # Each main-red fix card (issue 0) by its name, as rows.jq names it: its declined lines carry it (name), not #0.
-    | ([$old[], $rec[] | objects | select(.step == "picked" and (.mainRed | type) == "string") | {key: .card, value: "Main is red (\(.mainRed[0:12]))"}]
+    | ([$arch[], $old[], $rec[] | objects | select(.step == "picked" and (.mainRed | type) == "string") | {key: .card, value: "Main is red (\(.mainRed[0:12]))"}]
       | from_entries) as $mr
     | def numbered: [((.judge.accepted | arrays) // []) + ((.judge.declined | arrays) // []) | .[] | {n: ((.n | numbers) // null), finding}]
         | if any(.[]; .n == null) then null else sort_by(.n) end;
