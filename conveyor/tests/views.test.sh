@@ -82,7 +82,8 @@ t_snapshot() { snapshotstart
   # No open issue names a dependency in another repository: farDeps is an empty list (t_fardepsfail holds one), and
   # no issue waits on one whose card was shut: shutDeps is an empty list (deps.test.sh t_depsshut holds one).
   # No Pick settings decision is due: pick is an empty list. No card was picked by that rule: its seats are null (#1047).
-  [ "$(q '.needsYou | del(.before, .pipeline, .engine, .testRules, .prices, .stopped) | map_values(map(del(.reviews, .track, .metrics, .parent, .start, .pickedAt, .priorSec, .totalSec, .earlier)))')" = "{\"waiting\":[{\"card\":\"c7\",\"issue\":7,\"title\":\"T7\",\"sentence\":\"a new button\",\"since\":\"${d}T00:05:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"files\":{\"count\":null,\"paths\":null},\"patch\":null,\"shots\":null}],\"blocked\":[{\"card\":\"c8\",\"issue\":8,\"title\":\"T8\",\"reason\":\"review 1: no answer\",\"tail\":\"\",\"since\":\"${d}T00:04:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0}],\"pick\":[],\"farDeps\":[],\"shutDeps\":[]}" ] \
+  # Issue 8 is open, so the blocked c8 says who opened it (by); issue 7 is not, so the waiting c7 has no by.
+  [ "$(q '.needsYou | del(.before, .pipeline, .engine, .testRules, .prices, .stopped) | map_values(map(del(.reviews, .track, .metrics, .parent, .start, .pickedAt, .priorSec, .totalSec, .earlier)))')" = "{\"waiting\":[{\"card\":\"c7\",\"issue\":7,\"title\":\"T7\",\"sentence\":\"a new button\",\"since\":\"${d}T00:05:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"files\":{\"count\":null,\"paths\":null},\"patch\":null,\"shots\":null}],\"blocked\":[{\"card\":\"c8\",\"issue\":8,\"title\":\"T8\",\"reason\":\"review 1: no answer\",\"tail\":\"\",\"since\":\"${d}T00:04:00Z\",\"doneWhen\":null,\"split\":null,\"seats\":null,\"stalls\":0,\"by\":{\"login\":\"o\",\"role\":\"you\",\"pastContributor\":false}}],\"pick\":[],\"farDeps\":[],\"shutDeps\":[]}" ] \
     || fail "needsYou: $(q .needsYou)"
   [ "$(q '.belt | map("\(.card) \(.issue) \(.title) \(.step) \(.review) \(.of) \(.stepAt[14:16]) \(.model) \(.tokens.claude) \(.tokens.codex) \(.usd) \(.reading)") | join(", ")')" \
     = '"c1 1 T1 brief null 3 00 null 0 0 null false, c2 2 T2 build null 3 02 claude-sonnet-5-5 0 0 null false, c3 3 T3 review 1 3 03 gpt-6.1-sol 1000000 0 2 true, c4 4 T4 fix null 3 04 claude-sonnet-5-5 1000000 500000 3 true, c5 5 T5 tests null 3 04 null 1000000 500000 3 true, c6 6 T6 landing null 3 05 null 1000000 500000 3 true, c10 10 T10 push null 3 10 null 3000000 1500000 9 true"' ] \
@@ -94,7 +95,7 @@ t_snapshot() { snapshotstart
     = '[[false,false,false,false,false,false,true],[14,"pushing",["skipped","done","now","todo"]],[14,"now"]]' ] \
     && [ "$(q '[(.belt[-1].track | [.at, (.steps | map(.state[0:1]) | join(""))]), (.landed[] | select(.card == "c10") | .track | [.at, .steps[5].state])]')" = '[[5,"dddddn"],[5,"now"]]' ] || fail "a landed card that is not pushed yet: $(q '.belt[-1]')"
   [ "$(q '.queue | {next}')" = "$(jq -cn '{next: ([[24, "P3", true], [20, "P1", false], [21, "P2", false]] + ([range(30; 37)] | map([., "P3", false]))
-    | map({issue: .[0], title: "title \(.[0])", priority: .[1], followup: .[2], retried: false, parent: null}))}')" ] || fail "queue: $(q .queue)"
+    | map({issue: .[0], title: "title \(.[0])", priority: .[1], followup: .[2], retried: false, parent: null, by: {login: "o", role: "you", pastContributor: false}}))}')" ] || fail "queue: $(q .queue)"
   # Every open issue: the ones not queued are held, each with why; the four counts add up to the open issues.
   [ "$(q '.open | [.count, .split, (.held | map([.issue, (.reasons | map(.label // .step // .kind) | join(","))]))]')" \
     = '[19,{"queued":13,"you":2,"labelOrRule":4,"landed":0,"belt":0},[[8,"blocked"],[22,"you"],[23,"you"],[27,"awaiting-deploy"],[26,"awaiting-deploy"],[25,"awaiting-deploy"]]]' ] \
@@ -179,7 +180,7 @@ t_snapshotprice() { snapshotstart
   out=$(loop snapshot --fresh 2>/dev/null) || fail "snapshot without gh exited non-zero"
   [ "$(q .awaitingDeploy)" = null ] && [ "$(q .open)" = null ] || fail "awaitingDeploy or open when the issues were not listed: $(q '[.awaitingDeploy, .open]')"
   [ "$(q '[.queue, .cost.today, .cost.todayLeftOut, .cost.week, .cost.weekLeftOut, .cost.perLanded, .cost.perLandedLeftOut, .cost.unpricedSteps, .belt[2].usd, .belt[3].usd, (.needsYou.waiting | length), (.cost.cards | map(select(.week == null) | .issue) | sort)]')" \
-    = '[{"next":null,"order":null,"holding":null,"skipped":null,"waiting":null,"cards":null,"red":[]},26,3,32,3,5.25,0,3,2,null,1,[4,6]]' ] \
+    = '[{"next":null,"order":null,"holding":null,"skipped":null,"waiting":null,"cards":null,"red":[],"unserved":[]},26,3,32,3,5.25,0,3,2,null,1,[4,6]]' ] \
     || fail "unpriced steps or a failed issue list: $(q '[.cost, .belt[3]]')"
   [ "$(q '.cost.unpriced | map("\(.card) \(.step) \(.why)") | sort | join(", ")')" = '"c4 build no model recorded, c4 review no model recorded, c6 build no price for its model: m"' ] \
     || fail "the unpriced steps do not say why: $(q .cost.unpriced)"
