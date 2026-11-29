@@ -449,12 +449,21 @@ warmfix() { # <ctx> <change> [<exit>]
 }
 # What the fix's claude call (line <n> of $STUB/sessions, 2 by default) was given: resumed, or fresh.
 warmcall() { sed -n "${1:-2}p" "$STUB/sessions"; }
+# Fails when the record check (jq/check.jq) refuses the fix's fields ($T/$CASE/fix) on a whole fix step line: a check
+# that did not know resumedFix or resumeLost set each such line aside, and reading the fields alone does not show that.
+# The fields go on the line with `*`, as the step writer puts them on (lib/records.sh).
+warmrecok() {
+  jq -c '{card: "c7", issue: 7, reason: "", result: "ok", sha: "", step: "fix", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} * .' \
+    "$T/$CASE/fix" > "$T/$CASE/fixrec" || fail "the fix's fields are not one JSON object: $(cat "$T/$CASE/fix")"
+  recok "$T/$CASE/fixrec" "the fix step"
+}
 # Bug it catches: the fix started fresh after a warm build (D1), was told another prompt (D3), or its line lacks resumedFix (D7).
 t_warmfixresume() {
   warmfix 60000 'cl ".end -= 100"'
   [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
   [ "$(cat "$STUB/brief")" = "the fix brief" ] || fail "the resumed fix was not told the fix prompt: $(cat "$STUB/brief")"
   [ "$(jq -c '[.resumedFix, .resumed, .resumeLost]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the resumed fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
+  warmrecok
 }
 # Bug it catches: a fix resumed a session whose cache had gone cold (D2).
 t_warmfixlate() {
@@ -501,6 +510,7 @@ t_warmfixlost() {
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
     || fail "a resumed fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+  warmrecok
 }
 # Bug it catches: a resumed fix that a guard failed twice, ending with no result, ran once more fresh, which starts
 # with no guard failure on record, so the guard never blocked the card. The stub's resumed session records the same
@@ -524,6 +534,7 @@ t_warmfixstall() {
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
     || fail "a resumed fix that stalled did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumedFix, .stalls, .resumeLost]' "$T/$CASE/fix")" = '[true,1,null]' ] || fail "the stalled resumed fix's line lost resumedFix: $(cat "$T/$CASE/fix")"
+  warmrecok
 }
 # Bug it catches: tidy() left a card's .claudelast or .ready files behind (two of its paths were joined into one).
 t_warmfixtidy() {
