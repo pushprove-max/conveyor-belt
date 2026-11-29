@@ -57,6 +57,14 @@ mapfile -d '' parts < <(source "$SRC/filing-cause.sh" && filing_parts "$one$two"
 [ "${#parts[@]}" -eq 2 ] && [ "${parts[0]}" = "$one" ] && [ "${parts[1]}" = "$two" ] \
   || fail "filing_parts did not cut the command into one part per issue; command: $one$two; parts: $(printf '[%s] ' "${parts[@]}")"
 filed "sub=create; gh issue \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.\nBenefit: The form works.'; printf '%s\n' done"
+# Bug caught: with `issue` also from a variable (`gh "$noun" "$sub"`), filing_cmd matched no filing command and read the
+# whole line, so the later `printf` gave a body with valid Benefit and Done when sections its Cause. Alone and as the
+# first of two filings; the same command with its own Cause still passes.
+local dw=$'\nBenefit: The form works.\n## Done when\n- The form works.'
+local nv="noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug --body \$'It breaks.$dw'; printf '%s\n' \$'## Cause\nThe cache is stale.'"
+refused "$nv"
+refused "$nv; gh issue create --title second --label bug --body \$'## Cause\nThe file is old.$dw'"
+filed "noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; printf '%s\n' done"
 }
 # A later command's here-document (on the next line, or on the filing command's line after a `;`) is no body.
 t_heredoc() {

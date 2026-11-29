@@ -379,7 +379,7 @@ shell_word() {
   printf '%s' "$w"
 }
 # filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, gh's `issue`
-# with a subcommand set at run time, as `gh issue "$sub"`, which issue_files reads by its body options, or a
+# with a subcommand set at run time, as `gh issue "$sub"`, or with `issue` set at run time too, as `gh "$noun" "$sub"`, which issue_files reads by its body options, or a
 # `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
 # gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
 # when more than one does or one beside a match at a start (`... | xargs gh api ...; gh api ...`); the text whole when
@@ -412,13 +412,15 @@ filing_cmd() {
   r+="|timeout([[:space:]]+(--foreground|--preserve-status|-v|-[ks]${o}))*[[:space:]]+[0-9][^[:space:]]*"
   local c="^[[:space:]]*(${e})*(${p}(${r})[[:space:]]+(${e})*)*" b="(${p}bash[[:space:]]+)?" q='([^-[:space:]][^[:space:]]*)?'
   local G="(${p}gh(-write)?|${b}${q}conveyor\\.sh[[:space:]]+gh-write)"
-  local f="(${G}${v}[[:space:]]+issue${v}[[:space:]]+(create|new)|(${b}${q}foreman\\.sh[[:space:]]+)?ask[[:space:]]+[^[:space:]]+[[:space:]]+testissue|${b}${q}conveyor\\.sh[[:space:]]+testissue)([[:space:]]|\$)"
+  # I: gh's `issue`, or a word with a `$` or a backquote that can be `issue` (`gh "$noun" "$sub"`, as filing_parts reads it).
+  local I='(issue|[^-[:space:]]*[$`][^[:space:]]*)'
+  local f="(${G}${v}[[:space:]]+${I}${v}[[:space:]]+(create|new)|(${b}${q}foreman\\.sh[[:space:]]+)?ask[[:space:]]+[^[:space:]]+[[:space:]]+testissue|${b}${q}conveyor\\.sh[[:space:]]+testissue)([[:space:]]|\$)"
   local g="${G}${v}[[:space:]]+api([[:space:]]|\$)" ex='' loose=''
   # gi: gh's `issue` with a `$` in its subcommand word (`"$sub"`, `$(...)`): it can be `create`, so it files the issue, and the one that starts first of it and f's matches is
   # taken; a written subcommand (`gh issue view 7`) files none. Before it only gh's `issue` option is read: `-R <repo>`, `--repo <repo>`, `-R<repo>`, `--repo=<repo>`; any other option matches no gi.
   # x (ex): any options, then a subcommand word with a `$` or backquote, and a body option (xb); xw: a written subcommand after gi's options (`gh issue -R "$r" comment 7 --body x`), which files none, so a later `gh api` is read.
   local ro="([[:space:]]+(-R|--repo)${o}|[[:space:]]+(-R[^[:space:]]+|--repo=[^[:space:]]*))*" xb='(^|[[:space:]])(--body(-file)?|-b|-F)([[:space:]=]|$)'
-  local gi="${G}${v}[[:space:]]+issue${ro}[[:space:]]+([^-[:space:]][^[:space:]]*)?\\\$" x="${G}${v}[[:space:]]+issue${v}[[:space:]]+[^-[:space:]]*[\$\`]" xw="${G}${v}[[:space:]]+issue${ro}[[:space:]]+[^-\$\`[:space:]][^\$\`[:space:]]*([[:space:]]|\$)"
+  local gi="${G}${v}[[:space:]]+${I}${ro}[[:space:]]+([^-[:space:]][^[:space:]]*)?\\\$" x="${G}${v}[[:space:]]+${I}${v}[[:space:]]+[^-[:space:]]*[\$\`]" xw="${G}${v}[[:space:]]+${I}${ro}[[:space:]]+[^-\$\`[:space:]][^\$\`[:space:]]*([[:space:]]|\$)"
   while read -r a l w; do
     if [[ $w =~ ${c}${f} || $w =~ ${c}${gi} ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
     if [[ $w =~ ${c}${x} && ! $w =~ ${c}${xw} && $w =~ $xb ]] && { [ -z "$ex" ] || [ "$a" -lt "${ex% *}" ]; }; then ex="$a $l"; fi
