@@ -92,6 +92,46 @@ t_attemptsgivenback() {
     || fail "card cNEW-0, given back from cOLD-0 (blocked: OLD-BLOCK), lacks that attempt in its brief or its fix prompt: $(cat "$T/$CASE/brief" "$T/$CASE/fix")"
 }
 
+# Bug it catches: `retry` of a blocked main-red fix card lost its attempts: redpick() gave the commit's new card an id
+# with no link to the old one, so its brief and fix prompts read a record of their own while the block (and a
+# --fresh line) stayed under the old card. The entry names cOLD-0 then cMID-0, both given back (no lines), so the
+# new card is the third of the commit: its key is still the first card's.
+t_attemptsredback() {
+  local s
+  setup '[]'; s=$(git -C "$R" rev-parse HEAD)
+  jq -cn --arg s "$s" '{reds: [{sha: $s, card: "cMID-0", was: ["cOLD-0"], cases: [{case: "lib/tests/x.test.sh: t_one", files: ["lib/tests/x.test.sh"], by: "c1", last: ""}]}]}' > "$ST/mainred.json"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  FXWT=$T/$CASE/none fx_in 'attempt "$(attemptkey 0 cOLD-0)" "{\"card\": \"cOLD-0\", \"kind\": \"block\", \"outcome\": \"OLD-BLOCK\"}" || exit 3
+    c=$(locked redpick) && c=${c%% *} && [ -n "$c" ] && [ "$c" != cMID-0 ] || exit 4; echo "card $c key $(attemptkey 0 "$c")"
+    carried 0 "$CARDS/none" "$c" > "$T/$CASE/brief"; fixprompt "card prompt" "E1 x" "" "$(attemptkey 0 "$c")" > "$T/$CASE/fix"'
+  [ "$RC" = 0 ] && grep -qx 'card c[0-9]\{8\}T[0-9]\{6\}-.*-0 key cOLD-0' "$T/$CASE/run.out" \
+    || fail "redpick(), picking main's commit again after cOLD-0 and cMID-0 were given back, gave a card whose attempts key is not cOLD-0 (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ST/mainred.json")"
+  [ "$(jq -c '.reds[0].was' "$ST/mainred.json")" = '["cOLD-0","cMID-0"]' ] \
+    || fail "redpick(), replacing given-back card cMID-0 (was: cOLD-0), did not keep both in the entry's was: $(cat "$ST/mainred.json")"
+  grep -qxF 'Outcome: OLD-BLOCK' "$T/$CASE/brief" && grep -qxF 'Outcome: OLD-BLOCK' "$T/$CASE/fix" \
+    || fail "the new main-red fix card, given back from cOLD-0 (blocked: OLD-BLOCK), lacks that attempt in its brief or its fix prompt: $(cat "$T/$CASE/brief" "$T/$CASE/fix")"
+}
+
+# Bug it catches: a commit whose cards were given back before the engine kept was (cOLD-0 retried to cMID-0 on the
+# old engine, so the entry names cMID-0 with no was) lost cOLD-0's attempts at the next retry: was held only cMID-0.
+# The retried table's picked lines of the commit name both, and one of another commit is not taken.
+t_attemptsredupgrade() {
+  local s
+  setup '[]'; s=$(git -C "$R" rev-parse HEAD)
+  jq -cn --arg s "$s" '{reds: [{sha: $s, card: "cMID-0", cases: [{case: "lib/tests/x.test.sh: t_one", files: ["lib/tests/x.test.sh"], by: "c1", last: ""}]}]}' > "$ST/mainred.json"
+  jq -cn --arg s "$s" '{card: "cOTHER-0", issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", result: "ok", mainRed: "0000000"},
+    {card: "cOLD-0", issue: 0, step: "picked", time: "2026-11-02T00:00:00Z", result: "ok", mainRed: $s},
+    {card: "cOLD-0", issue: 0, step: "blocked", time: "2026-11-02T01:00:00Z", result: "fail", mainRed: $s},
+    {card: "cMID-0", issue: 0, step: "picked", time: "2026-11-03T00:00:00Z", result: "ok", mainRed: $s}' > "$ST/retried.jsonl"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  FXWT=$T/$CASE/none fx_in 'attempt cOLD-0 "{\"card\": \"cOLD-0\", \"kind\": \"block\", \"outcome\": \"OLD-BLOCK\"}" || exit 3
+    c=$(locked redpick) && c=${c%% *} && [ -n "$c" ] && [ "$c" != cMID-0 ] || exit 4; echo "card $c key $(attemptkey 0 "$c")"'
+  [ "$RC" = 0 ] && grep -qx 'card c[0-9]\{8\}T[0-9]\{6\}-.*-0 key cOLD-0' "$T/$CASE/run.out" \
+    || fail "redpick(), picking main's commit again after cOLD-0 and cMID-0 were given back on an engine with no was, gave a card whose attempts key is not cOLD-0 (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ST/mainred.json")"
+  [ "$(jq -c '.reds[0].was' "$ST/mainred.json")" = '["cOLD-0","cMID-0"]' ] \
+    || fail "redpick(), replacing cMID-0 with retried picked lines of cOLD-0 and cMID-0 (and cOTHER-0 of another commit), did not set was to those two in order: $(cat "$ST/mainred.json")"
+}
+
 # Bug it catches: a retry's brief named a round's diff beside the old worktree after block() had moved it to the
 # card's kept folder, or `retry --fresh` on to kept-dropped. A diff is named where it is now, and not when it is gone.
 # Also catches: each entry here (a 600-character approach, two 300-character reasons and 2000 characters of tests) is

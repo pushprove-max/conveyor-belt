@@ -23,12 +23,14 @@ ATTEND='# End of the earlier attempts'
 ATTMAX=4000 # the characters attempts() prints at most, its two marker lines too
 
 # The key of <card> of <issue number>: the issue number; for a card with no GitHub issue, the first of the cards it was
-# given back from (testcardwas(), lib/testaction.sh: `retry <card id>` gives it back as a new card), else the card
-# itself, so a card given back reads and adds to the record of the cards before it.
+# given back from (testcardwas(), lib/testaction.sh: `retry <card id>` gives it back as a new card; for a main-red fix
+# card, its commit's entry's was, redpick(), lib/mainred.sh), else the card itself, so a card given back reads and adds
+# to the record of the cards before it.
 attemptkey() { # <issue number> <card>
   local w
   [ "${1:-0}" = 0 ] || { printf '%s' "$1"; return 0; }
   w=$(testcardwas "$2" 2>/dev/null | head -n 1)
+  [ -n "$w" ] || [ -z "$2" ] || w=$(jq -r --arg c "$2" 'first(.reds[]? | select(.card == $c)) | (.was // [])[0] // empty | strings' "${MAINRED:-}" 2>/dev/null)
   printf '%s' "${w:-$2}"
 }
 # The file of <key>; fails for a key that is not one issue number or card id (a path, or empty).
