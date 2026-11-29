@@ -70,7 +70,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     what='linked to the landings since the last push'
   fi
   # The files whose last pass in the test results cache read the same inputs as the commit has (cachehits(),
-  # lib/testlist.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
+  # lib/testcache.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
   # commit. With pushbatchtests all every file still runs, but such a file runs untraced: its list of inputs is fresh.
   [ ${#fs[@]} = 0 ] || while IFS= read -r f; do [ -z "$f" ] || hit[$f]=1; done < <(cachehits "$wt" 2>/dev/null)
   if [ -z "$all" ] && [ ${#hit[@]} != 0 ]; then

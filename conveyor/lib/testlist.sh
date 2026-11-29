@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The parts of a card's test run (tests(), lib/testrun.sh) that say what it runs and keep what it ran: the times it
-# records, the test results cache, the cases and runners of the card's list, the bug-card check's run and the run's
+# records, the cases and runners of the card's list, the bug-card check's run and the run's
 # clock, the runner's report and coverage, and the list of what the next run need not run again. Sourced by
 # lib/testrun.sh.
 # The times of a card's own run (README.md, The test step), recorded and shown; no file is held to a CPU time. A

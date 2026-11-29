@@ -2288,7 +2288,7 @@ else TRACE=(); fi
 # line ran no test that fails on it. A trace that read a path here that is not tracked and was there (a dependency
 # folder linked from main, such as node_modules, or a file a test left) gives the same list as a `TESTRUN reads` line:
 # no input names that path's content, so the engine keeps no pass on it (a pass kept could stand after a file in it
-# changed or was deleted), but it still picks the file for a change to one of its inputs (conveyor/lib/testlist.sh
+# changed or was deleted), but it still picks the file for a change to one of its inputs (conveyor/lib/testcache.sh
 # cachekeep()). Bug: such a trace gave no line, so a test that loads jsdom named no input, and adding the package.json
 # that Node looked for beside it picked no test.
 inputsof() {

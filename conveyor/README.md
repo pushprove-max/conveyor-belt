@@ -580,7 +580,8 @@ Both take `--json`.
 
 The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
 
-- `lib/testlist.sh`: the times a run records, the test results cache, and what the next run need not run again.
+- `lib/testlist.sh`: the times a run records, and what the next run need not run again.
+- `lib/testcache.sh`: the test results cache.
 - `lib/testlines.sh`: the lines that a test file ran of a file it read, and the test files that a change reaches by
   them.
 - `lib/mainred.sh`: the run on main of the tests that did not pass, the machine hold, and the fix cards of a red main.
@@ -1651,8 +1652,8 @@ Then the check depends on what the change does:
   name, for each case, the test that still covers it, one line each: `COVERED-BY: <test file>: <case>`. Such a line is
   not a finding, and it stays in the review's record. A case with no test named is a finding.
 - For a merge that removes the file, the test files that the change modifies also run alone on main's code, without the change and with it.
-  They must pass both times. With the change, they may take their CPU seconds without it plus the figure of the removed
-  file. Otherwise the check fails and names the cause.
+  They must pass both times. With the change, they may take their CPU seconds without it plus the CPU seconds of the removed
+  file in its run alone on main's code (its figure when that run fails or gives no CPU seconds). Otherwise the check fails and names the cause.
 
 The card's `bugproof` line names the file and both numbers, as for a speed-up: `after` is the CPU seconds summed of a
 split, or of the files that a merge modifies, with the change, and null for a delete. For a merge, `before` is the

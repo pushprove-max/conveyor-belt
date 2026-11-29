@@ -241,7 +241,7 @@ t_optdeleteland() {
 # Bug it catches (#74): a merge recorded as a delete, so the Tests page could not name the file that took the cases of
 # the file it removed. A change that removes the file and changes another test file is a merge into that file. What
 # it records is the Optimize check's (speedproof.sh optproof()) alone: the check is called on such a change in a card's worktree.
-# g.test.sh takes 4 CPU s with the change and without it: within its 4 plus f's 10 (its median on record).
+# g.test.sh takes 4 CPU s with the change and without it: within its 4 plus f's 10 (its run alone on main's code).
 t_optmerge() {
   optmain 4; echo 4 > "$STUB/cpu-g.test.sh"
   fx_wt 'rm f.test.sh; echo "echo slow" >> g.test.sh' f.test.sh 'echo slow' g.test.sh 'echo other'
