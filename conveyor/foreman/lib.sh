@@ -630,16 +630,16 @@ keptblocked() {
 # blocked as the line says, as `conveyor.sh health` reads it now (retried, landed or shut since the watcher put the
 # wake, or retried and blocked again: a line whose since, or whose reason, is not health's), and each card a wake names
 # as needing the owner's yes ("<repo>: <ref> needs the owner's yes since") that health no longer holds waiting as the line
-# says (the owner answered and the card was retried: #1752), is
-# taken out, its ref with it from the blocked parts of the wake's first line; a wake left with no other line is
-# removed. A record whose health does not read, or gives neither a blocked nor a waiting list, keeps its lines. A
-# question alert the owner answered since its wake was put is taken out first (watch-alerts.sh --fresh). PENDING_DROPPED grows by
-# one for each wake it removes whole, one put while it read health too (the waiter tells by it a watcher that put a wake
-# from one that died).
+# says (the owner answered and the card was retried: #1752), is taken out, its ref with it from the blocked parts of the
+# wake's first line; a wake left with no other line is removed. A record whose health does not read, or gives neither a
+# blocked nor a waiting list, keeps its lines. First a question alert the owner answered since its wake was put is taken
+# out (watch-alerts.sh --fresh), and a flaky push line's held issues are said as the control record holds them now (flaky-fresh.sh).
+# PENDING_DROPPED: +1 a wake it removes whole, one put while it read health too (tells a watcher that put one from one that died).
 PENDING_DROPPED=0
 pending_fresh() {
   local f repos now wnow t
   t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
+  bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
   repos=$(cat "$PENDING"/*.wake 2>/dev/null | sed -nE 's/^([A-Za-z0-9._-]+): (.+ is blocked since |.+ has been blocked for |.+ needs the owner'\''s yes since |not yet reported: blocked ).*/\1/p' | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")

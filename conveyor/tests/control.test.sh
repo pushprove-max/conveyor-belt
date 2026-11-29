@@ -582,3 +582,16 @@ t_controlreleasesplit() {
   [ "$rc" = 1 ] && [ "$err" = 'conveyor: the split line of card c3-7 at 2026-11-01T00:00:07Z for #7 is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed' ] \
     && [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7]' ] || fail "control release 7, its last split line's cards a string, exited $rc: $err; the control record $before -> $(cat "$C")"
 }
+# Bug: `control` with no action (the Foreman's read of the held list, foreman/flaky-fresh.sh, 10 s) waited for the lock
+# that `control start held` holds while GitHub answers, so the read timed out and released #5 was said held. Here
+# start's ask of the newest issue waits on a fifo, under the lock, until the read has ended.
+t_controlreadlock() {
+  controlsetup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01))"
+  loop control hold 5 6 >/dev/null && loop control release 5 >/dev/null || fail "hold 5 6, then release 5, was refused"
+  mkfifo "$STUB/go"; echo ': > "$STUB/listing"; read -r _ < "$STUB/go"' > "$STUB/list-cmd"
+  loop control start held > /dev/null 2>&1 & sp=$!
+  wait_until '[ -e "$STUB/listing" ]' || fail "control start held did not ask GitHub for the newest issue"
+  rc=0; c=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout "$(loadlimit 10)" bash "$SRC/conveyor.sh" control 2>&1) || rc=$?
+  timeout "$(loadlimit 10)" bash -c 'echo go > "$0"' "$STUB/go"; wait "$sp"; rm -f "$STUB/list-cmd"
+  [ "$rc" = 0 ] && [ "$(jq -c .held <<<"$c")" = '[6]' ] || fail "control, read while control start held held the lock, exited $rc (124: it waited for the lock): $c"
+}
