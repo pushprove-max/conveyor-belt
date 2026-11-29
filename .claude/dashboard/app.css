@@ -987,7 +987,8 @@ strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight
 @media (min-width: 701px) { .pre-list th, .pre-list td:nth-child(2), .pre-list td:nth-child(4), .pre-list td:nth-child(5) { white-space: nowrap; } }
 /* Tablet: the list, then the preset picked under it; with none picked that side is not drawn. */
 @media (max-width: 1100px) { .pre-two { grid-template-columns: minmax(0, 1fr); } .pre-detail[data-empty="true"] { display: none; } }
-/* Phone: a preset is two lines (its name and chip; its kind, what it does and Used by), a diff row two lines (the
+/* Phone: a preset is two lines (its name and chip; its kind, what it does and Used by: only what it does is cut,
+   Used by wraps to show each project), a diff row two lines (the
    rule; now → with the preset), and each control 44px high. */
 @media (max-width: 700px) {
   .pre-bar .btn, .pre-acts .btn, .pre-tools .rules-seg, .pre-tools .pre-find { flex: 1 1 auto; }
@@ -999,7 +1000,7 @@ strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight
   .pre-list td[colspan] { grid-column: 1 / -1; }
   .pre-list td:nth-child(1) { grid-column: 1 / 3; grid-row: 1; } .pre-list td:nth-child(4) { grid-column: 3; grid-row: 1; }
   .pre-list td:nth-child(2), .pre-list td:nth-child(3), .pre-list td:nth-child(5) { grid-row: 2; font-size: var(--fs-xs); white-space: nowrap; }
-  .pre-list td:nth-child(2) { grid-column: 1; } .pre-list td:nth-child(3) { grid-column: 2; } .pre-list td:nth-child(5) { grid-column: 3; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+  .pre-list td:nth-child(2) { grid-column: 1; } .pre-list td:nth-child(3) { grid-column: 2; } .pre-list td:nth-child(5) { grid-column: 3; white-space: normal; overflow-wrap: anywhere; text-align: end; }
   .pre-list td.pre-used::before { content: "Used by "; color: var(--muted); }
   .pre-sum { max-width: none; }
   .btn.pre-pick, .pre-also, .pre-find { min-height: 44px; }

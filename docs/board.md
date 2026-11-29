@@ -717,7 +717,9 @@ The **Presets** panel is the first panel of the Rules tab, above the **Rules** p
 machine ([Rules presets](configuration.md#rules-presets)).
 
 The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
-preset after you applied it, the line counts those rules and shows **Put back the preset**. The buttons **Save current
+preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no
+longer in the list, the line names it by its id and says **no longer in the list**. **Put back the preset** still
+works. The buttons **Save current
 rules as a preset**, **Export current rules**, **Import** and **New preset** follow.
 
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
@@ -726,10 +728,12 @@ the kind, one line on what the preset does, its changes against the rules now (*
 the projects on this machine that use it. Click a row to pick the preset. A long list scrolls in its place.
 
 The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
-now and the value with the preset. Clear the box of a row to keep that rule as it is. **Apply** writes the changes to
-this project. Nothing changes until you press it. A line above the list then says what was sent, with **Undo**. **Also
-apply to** applies the preset to the other projects on this machine too, each with its own write and its own Undo.
-When you pick another project, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
+now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
+reason. Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
+changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
+what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
+on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
+or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
 the projects that use the preset.
 

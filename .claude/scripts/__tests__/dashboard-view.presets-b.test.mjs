@@ -4,7 +4,8 @@
 // action of POST control. Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, act, rulesP, panel, order, clone, iso, T0, CONTROL, STORE, css, pickProject } from './dashboard-view.helpers.mjs';
+import fs from 'node:fs';
+import { boot, deliver, next, settle, full, act, rulesP, panel, order, clone, iso, T0, CONTROL, STORE, css, pickProject } from './dashboard-view.helpers.mjs';
 
 // 8 built-in presets and 24 saved ones, the saved ones not in name order, as presets.json can hold them.
 const SET = { cap: 3, guard: 90, rules: { push: false } };
@@ -236,4 +237,87 @@ test('Presets: on a phone a preset row is two lines and a diff row\'s box is 44p
   assert.match(block, /\.pre-list td:nth-child\(4\) \{ grid-column: 3; grid-row: 1; \}/, 'the chip on line 1');
   assert.match(block, /\.pre-list td:nth-child\(2\), \.pre-list td:nth-child\(3\), \.pre-list td:nth-child\(5\) \{ grid-row: 2;/, 'the rest on line 2');
   assert.match(block, /\.pre-diff \.pre-hit \{ min-width: 44px; min-height: 44px;/, 'the box\'s cell is 44px');
+});
+
+// Bug this guards (review F1): Also apply to, checked on sample, came back checked after a visit to other-app, and
+// stayed checked when a project joined the Board: its label named the new project, but Apply wrote only those named
+// at the check.
+test('Presets: Also apply to is cleared on a return to the project and when the other projects change', async () => {
+  const w = open();
+  deliver(w, data());
+  act(pp(w), 'preset-pick-saved-3').click();
+  const also = () => act(pp(w), 'preset-also');
+  also().checked = true; also().dispatchEvent(new w.Event('change'));
+  pickProject(w, 'other-app');
+  pickProject(w, 'sample');
+  assert.equal(also().checked, false, 'checked on sample, then other-app, then sample: the box is not checked again');
+  also().checked = true; also().dispatchEvent(new w.Event('change'));
+  const d = data(), r = d.panels.rules.data;
+  r.others['third-app'] = { ...clone(r.others['other-app']), repo: 'third-app' };
+  r.repos.push('third-app'); d.panels.machine.data.repos.push('third-app');
+  next(w, d);
+  assert.equal(also().checked, false, 'a project joined after the check: the box is cleared, not checked with a new label');
+  assert.match(also().getAttribute('aria-label'), /other-app, third-app$/);
+  const out = await sent(w, () => act(pp(w), 'preset-apply').click());
+  assert.deepEqual(out.map((p) => p.repo), ['sample'], `Apply with the box cleared writes sample alone: ${JSON.stringify(out)}`);
+});
+
+// Bug this guards (review F3): Undo from the line above the list wrote a new change that the panel did not know, so
+// only "Done." was left; and a reload lost the line, as the panel kept what it sent in memory alone.
+test('Presets: the line above the list names the Undo of a preset change, and a reload keeps the line', async () => {
+  const w = open();
+  deliver(w, data());
+  act(pp(w), 'preset-pick-saved-3').click();
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...CONTROL, preset: { id: 'saved-3', version: 1, at: '2026-11-28T19:19:01Z', set: SET, was: {} } })) };
+  await sent(w, () => act(pp(w), 'preset-apply').click());
+  const what = () => pp(w).querySelector('.pre-listbox .rules-last .rules-last-what');
+  const again = boot({ query: '?tab=rules&project=sample', store: Object.fromEntries(Object.keys(w.localStorage).map((k) => [k, w.localStorage.getItem(k)])) });
+  deliver(again, data());
+  const line = pp(again).querySelector('.pre-listbox .rules-last .rules-last-what');
+  assert.match(line ? line.textContent : 'no line', /^Last change here: applied Bug bash \(2 rules\)/, 'after a reload the line still names the apply');
+  await sent(w, () => act(pp(w).querySelector('.pre-listbox .rules-last'), 'preset-undo').click());
+  assert.match(what() ? what().textContent : 'no line', /^Last change here: undid: applied Bug bash \(2 rules\)/, 'after Undo the line names what was undone');
+});
+
+// Bug this guards (review F4): a rule Apply keeps as it is showed only why, not the preset's value. The proof input:
+// the built-in Solo applied, then the built-in Low spend picked, both as Conveyor ships them (conveyor/lib/presets.json).
+test('Presets: a diff row Apply keeps shows the preset\'s value and why it is kept', () => {
+  const shipped = JSON.parse(fs.readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets.map((p) => ({ ...p, builtin: true }));
+  const solo = shipped.find((p) => p.id === 'solo');
+  const w = open();
+  const d = data({ mine: shipped, preset: { id: 'solo', version: solo.version, at: iso(T0), set: solo.set, was: null } }), c = d.panels.rules.data.control;
+  Object.assign(c, { cap: solo.set.cap, pushCheck: solo.set.pushCheck, rules: { ...c.rules, ...solo.set.rules } });
+  deliver(w, d);
+  act(pp(w), 'preset-pick-low-spend').click();
+  const cell = pp(w).querySelector('tr[data-rule="teststeponly"] .pre-after');
+  assert.equal(cell.querySelector('strong').textContent, 'On', `the preset's value is shown: ${cell.textContent}`);
+  assert.match(cell.querySelector('.chip-warn').textContent, /^kept: refused/);
+});
+
+// Bug this guards (review F5): with the applied preset deleted from the list, Preset in use said None and gave no Put
+// back, though `preset putback` needs only the project's control.preset.
+test('Presets: a preset in force no longer in the list is named by its id, with Put back', async () => {
+  const w = open();
+  deliver(w, data({ preset: { id: 'gone-preset', version: 2, at: iso(T0), set: SET, was: null } }));
+  const bar = pp(w).querySelector('.pre-bar');
+  assert.equal(bar.querySelector('.chip-info').textContent, 'gone-preset', `the line names the preset by its id: ${bar.textContent}`);
+  assert.match(bar.textContent, /no longer in the list/);
+  // sample has cap 2 and Push on landing On; the preset applied cap 3 and push off.
+  assert.deepEqual(await sent(w, () => act(bar, 'preset-putback').click()), [{ action: 'preset', args: ['putback', 'cap', 'push'], repo: 'sample' }]);
+});
+
+// Bug this guards (review F2): on a phone Used by was cut with an ellipsis at 40vw, and its cell had no title, so a
+// second project's name could not be read. The cut is a stylesheet rule: jsdom has no layout, so the rule is read.
+test('Presets: on a phone Used by wraps and is not cut, and its cell names each project', () => {
+  const phone = css.slice(css.indexOf('/* Phone: a preset is two lines'));
+  // The rule of Used by alone, not the one it shares with Kind and What it does.
+  const rule = (phone.slice(0, phone.indexOf('\n}\n')).match(/\.pre-list td:nth-child\(5\) \{ grid-column: 3;[^}]*\}/) || ['no rule'])[0];
+  assert.doesNotMatch(rule, /ellipsis|max-width|overflow: hidden/, `Used by is not cut: ${rule}`);
+  assert.match(rule, /white-space: normal/, `Used by wraps: ${rule}`);
+  const w = open();
+  const d = data();
+  d.panels.rules.data.others['other-app'].control.preset.id = 'saved-3';
+  d.panels.rules.data.control.preset = { id: 'saved-3', version: 1, at: iso(T0), set: SET, was: null };
+  deliver(w, d);
+  assert.equal(pp(w).querySelector('tr[data-preset="saved-3"] .pre-used').title, 'Used by sample, other-app');
 });

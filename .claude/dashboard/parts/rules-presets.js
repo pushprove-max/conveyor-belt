@@ -24,10 +24,17 @@
   let S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
-  // projects it named}) or null; sent: each project's last change sent from this panel, in words; edit: the preset open in the
-  // editor ({id, name, what, from, version, set, on: the rules in it, builtin}), or null; other: the editor's seats
-  // with Other… picked; mark: sets the editor's Save on or off from the draft as typed.
-  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, sent: new Map(), edit: null, skipped: null, other: new Set(), mark: () => {} };
+  // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
+  // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin}), or null; other: the
+  // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed.
+  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {} };
+  // Each project's last change sent from this panel, in words, kept in this browser as the line Last change here is,
+  // so a reload keeps the line above the list: {repo: what}. A value that does not read is dropped.
+  const SENT_KEY = 'conveyor-board-presets-sent';
+  function sentAll() {
+    try { const v = JSON.parse(window.localStorage.getItem(SENT_KEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+  }
+  const sentOf = (repo) => { const all = sentAll(); return Object.prototype.hasOwnProperty.call(all, repo) && typeof all[repo] === 'string' ? all[repo] : null; };
   const ID = 'rules-presets';
   const SEATS = ['model', 'reviewer', 'judge', 'tests'];
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
@@ -158,13 +165,15 @@
   }
   // A project's preset in force: {p (null: none of that id now), field, set: the values it applied (the field's set,
   // not a newer version's), changed: the rules of that set it no longer has, ready: a newer version's number}; null
-  // with none applied.
+  // with none applied. A preset no longer in the list is still in force: Put back needs only the field's set.
   function inForce(rec) {
     const f = rec && rec.preset && typeof rec.preset === 'object' ? rec.preset : null;
     if (!f) return null;
     const p = byId(f.id), set = f.set && typeof f.set === 'object' ? f.set : {};
-    return { p, field: f, set, changed: p ? flat(set).filter(([k, v]) => !alike(at(rec, k), v)).map(([k]) => k) : [], ready: p && p.version > f.version ? p.version : null };
+    return { p, field: f, set, changed: flat(set).filter(([k, v]) => !alike(at(rec, k), v)).map(([k]) => k), ready: p && p.version > f.version ? p.version : null };
   }
+  // The name of the preset in force: its id when it is no longer in the list.
+  const named = (f) => (f.p ? f.p.name : typeof f.field.id === 'string' && f.field.id ? f.field.id : 'the preset');
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
 
   // ---- the changes: each is one `preset` action of the tab's run(), with Undo ----
@@ -175,7 +184,12 @@
   // which the host refuses once another apply came since (a shell's, another Board's). With no time in the answer the
   // Undo names none either, and the host refuses it, so it never undoes another apply.
   // A change sent from this panel, kept by project so the line above the list shows it (presetsPanel()).
-  const sent = (what, repo = S.d.repo) => { P.sent.set(repo, what); return what; };
+  const sent = (what, repo = S.d.repo) => {
+    const all = sentAll();
+    all[repo] = what;
+    try { window.localStorage.setItem(SENT_KEY, JSON.stringify(all)); } catch { /* the line then shows for this visit's draws alone */ }
+    return what;
+  };
   const changeTo = (steps, repo, what) => {
     const undo = ['undo', '--at', ''];
     const one = steps.map(([a, args]) => [a, args, (res) => { const t = res && res.rec && res.rec.preset && res.rec.preset.at; undo[2] = typeof t === 'string' ? t : ''; }]);
@@ -184,7 +198,7 @@
   const applyTo = (p, skips, repo, what) => changeTo([['preset', applyArgs(p, skips)]], repo, what);
   // Put back <keys> of the preset in force in <repo> (none: every rule) to the values it applied, never a newer version's.
   function putBack(f, keys, repo = S.d.repo) {
-    const what = keys.length === 1 ? `put ${nameOf(keys[0])} back to ${f.p.name}'s ${fmt(keys[0], at(f.set, keys[0]))}` : `put back the preset ${f.p.name}`;
+    const what = keys.length === 1 ? `put ${nameOf(keys[0])} back to ${named(f)}'s ${fmt(keys[0], at(f.set, keys[0]))}` : `put back the preset ${named(f)}`;
     return changeTo([['preset', ['putback'].concat(keys)]], repo, repo === S.d.repo ? what : `${what} in ${repo}`);
   }
   // The editor, open on preset p (null: a new one): yours to save as its next version, or with opts.copy (a built-in
@@ -239,13 +253,13 @@
   // The mark on each row whose value differs from the preset in force: what the preset has, and Put back.
   function presetMarks(el) {
     const f = inForce(ctlNow());
-    if (!f || !f.p || !f.changed.length) return;
+    if (!f || !f.changed.length) return;
     el.querySelectorAll('.rules-row[data-rule]').forEach((r) => {
       const keys = (ROWS[r.dataset.rule] || []).filter((k) => f.changed.includes(k)), box = r.querySelector('.rules-ctl');
       if (!keys.length || !box) return;
       const got = Object.fromEntries(flat(f.set));
-      box.append(S.ctx.h('span', 'chip chip-warn', `${f.p.name} has ${keys.map((k) => (keys.length > 1 ? `${nameOf(k)} ${fmt(k, got[k])}` : fmt(k, got[k]))).join(', ')}`),
-        button('Put back', 'btn-undo', `preset-putback-${r.dataset.rule}`, `Put ${keys.map(nameOf).join(', ')} back to ${f.p.name}`, () => putBack(f, keys)));
+      box.append(S.ctx.h('span', 'chip chip-warn', `${named(f)} has ${keys.map((k) => (keys.length > 1 ? `${nameOf(k)} ${fmt(k, got[k])}` : fmt(k, got[k]))).join(', ')}`),
+        button('Put back', 'btn-undo', `preset-putback-${r.dataset.rule}`, `Put ${keys.map(nameOf).join(', ')} back to ${named(f)}`, () => putBack(f, keys)));
     });
   }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
@@ -258,9 +272,11 @@
     const note = S.at.has(ID) ? S.at.get(ID).el.querySelector('.rules-note') : null;
     if (!bk) { el.append(h('p', 'board-from', 'This Conveyor gives no presets: update it on the build machine.')); if (note) el.append(note); return el; }
     if (note) left.append(note);
-    // After a change sent from here, the line Last change here says what it was, with its Undo.
-    const last = lastRead();
-    if (last && P.sent.get(S.d.repo) === last.what) left.append(lastLine('preset-undo'));
+    // Also apply to is of the project on screen when it was checked: on another project's view it is dropped.
+    if (P.also && P.also.on !== S.d.repo) P.also = null;
+    // After a change sent from here, or the Undo of one, the line Last change here says what it was, with its Undo.
+    const last = lastRead(), mine = sentOf(S.d.repo);
+    if (last && mine !== null && (last.what === mine || last.what === `undid: ${mine}`)) left.append(lastLine('preset-undo'));
     if (bk.unread) left.append(h('p', 'warn-note', bk.unread));
     list(bk.skipped).forEach((s) => left.append(h('p', 'board-from', `Skipped in ${s.id || 'a preset'}: ${s.key ? `${s.key}: ` : ''}${s.why}`)));
     left.append(...presetList(rec));
@@ -268,15 +284,16 @@
     el.append(inUseLine(rec, inForce(rec)), two);
     return el;
   }
-  // The line Preset in use: its chip (None with none), what this project has, Put back with rules changed since, and
-  // the actions that start from the rules now or from nothing.
+  // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so), what this project
+  // has, Put back with rules changed since, and the actions that start from the rules now or from nothing.
   function inUseLine(rec, f) {
-    const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!(f && f.p);
-    b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(f.p.name, 'info') : S.ctx.chip('None', 'quiet'));
+    const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!f;
+    b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(named(f), 'info') : S.ctx.chip('None', 'quiet'));
+    if (on && !f.p) b.append(S.ctx.chip('no longer in the list', 'warn'));
     if (on && f.ready) b.append(S.ctx.chip(`version ${f.ready} is ready`, 'info'));
     b.append(h('span', 'board-from pre-grow', !on ? `${repo} has its own rules. Pick a preset in the list to see what it changes.`
       : f.changed.length ? `${plural(f.changed.length, 'rule', 'rules')} changed since it was applied.` : `${repo} has this preset's rules.`));
-    if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${f.p.name}`, () => putBack(f, f.changed)));
+    if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${named(f)}`, () => putBack(f, f.changed)));
     const pick = h('input'); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
     b.append(button('Save current rules as a preset', 'btn-quiet', 'preset-save-rules', 'Save the current rules as a preset', () => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
@@ -325,7 +342,9 @@
     tr.dataset.preset = p.id; tr.dataset.on = String(on);
     tr.addEventListener('click', pick);
     name.append(b); what.title = p.what || ''; ch.append(countChip(rec, p));
-    tr.append(name, h('td', 'board-from', kindOf(p)), what, ch, h('td', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'));
+    const used = h('td', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project');
+    used.title = `Used by ${u.length ? u.join(', ') : 'no project'}`;
+    tr.append(name, h('td', 'board-from', kindOf(p)), what, ch, used);
     return tr;
   }
   // The right side: the editor while one is open, the preset picked, or what to do with none picked.
@@ -353,7 +372,7 @@
     return el;
   }
   // The rules the preset changes here, in the editor's groups: Apply (a box: cleared, the rule is skipped), the rule,
-  // its value now, an arrow, and its value with the preset (or why Apply keeps it as it is).
+  // its value now, an arrow, and its value with the preset (and, when Apply keeps it as it is, why).
   function diffTable(d) {
     const h = S.ctx.h;
     if (!d.changes.length) { const r = h('p', 'pre-none'); r.append(S.ctx.chip('Same as now', 'ok'), ' ', h('span', 'board-from', 'This project already has every value of the preset.')); return r; }
@@ -366,14 +385,14 @@
       const gr = h('tr', 'pre-group'), th = h('th', null, g ? G[g] : 'Other rules');
       th.colSpan = 5; gr.append(th); body.append(gr);
       rows.forEach((x) => {
-        const tr = h('tr'), td = (cls, kid) => { const c = h('td', cls); c.append(kid); tr.append(c); }, box = h('input');
+        const tr = h('tr'), td = (cls, ...kids) => { const c = h('td', cls); c.append(...kids); tr.append(c); }, box = h('input');
         tr.dataset.rule = x.key; tr.dataset.skip = String(!!x.kept || P.skip.has(x.key));
         box.type = 'checkbox'; box.checked = !x.kept && !P.skip.has(x.key); box.disabled = !!x.kept; box.dataset.act = `preset-row-${x.key}`;
         box.setAttribute('aria-label', `Apply ${nameOf(x.key)}`);
         box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
         const hit = h('label', 'pre-hit'); hit.append(box);
         td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
-        td('pre-after', x.kept ? S.ctx.chip(x.kept, 'warn') : h('strong', null, fmt(x.key, x.after)));
+        td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []));
         body.append(tr);
       });
     });
@@ -387,6 +406,8 @@
     const h = S.ctx.h, acts = h('div', 'pre-acts'), repo = S.d.repo, others = projects().slice(1).filter(([, rec]) => rec).map(([r]) => r);
     const skips = flat(p.set).map(([k]) => k).filter((k) => P.skip.has(k)), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
     acts.append(button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips)));
+    // A box checked while other projects were named is dropped once they change: Apply writes only those it named.
+    if (P.also && !same(P.also.to, others)) P.also = null;
     if (others.length) {
       const l = h('label', 'pre-also'), cb = h('input');
       cb.type = 'checkbox'; cb.checked = !!P.also && P.also.on === repo; cb.dataset.act = 'preset-also'; cb.setAttribute('aria-label', `Also apply ${p.name} to ${others.join(', ')}`);

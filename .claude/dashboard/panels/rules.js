@@ -491,7 +491,8 @@
     p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.'), lastLine());
     return p;
   }
-  // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act.
+  // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
+  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>".
   function lastLine(act = 'undo') {
     const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
@@ -499,7 +500,7 @@
     if (mine && mine.undo && ctl()) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
-        () => undoAsk(u, () => (u.length === 1 ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));
+        () => undoAsk(u, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null))));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
