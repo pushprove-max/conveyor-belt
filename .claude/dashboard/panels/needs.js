@@ -527,7 +527,7 @@ window.DASH_APP.panel({
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip('Approve before build', 'warn'));
       meta.append(ctx.tag(x.repo), ctx.since(x.since, ' ago'));
       const text = typeof x.section === 'string' && x.section.trim() ? x.section : 'the Board could not read the section';
-      li.append(head, h('p', 'reason', 'What customers or staff will see, as the issue says:'), h('pre', 'seen', text), meta, yesActions(x, true));
+      li.append(head, h('p', 'reason', 'What customers or staff will see, as the issue says:'), ctx.textRows(text, 'seen', 'Copy the section'), meta, yesActions(x, true));
       return li;
     };
     // A follow-up that changes a pipeline file, held until the owner releases it: what its fix costs every card.
@@ -546,7 +546,7 @@ window.DASH_APP.panel({
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip(`Waits on ${x.ref || 'another repository'}`, 'warn'));
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(x.repo));
-      li.append(head, h('pre', 'seen', x.line || 'the Depends on: line was not read'), h('p', 'reason', `GitHub did not give its state: ${x.reason || 'no reason given'}`),
+      li.append(head, ctx.textRows(x.line || 'the Depends on: line was not read', 'seen', 'Copy the line'), h('p', 'reason', `GitHub did not give its state: ${x.reason || 'no reason given'}`),
         h('p', 'hint', 'Conveyor does not build this issue until that issue can be read and is closed. Give gh access to that repository, or remove it from the line.'), meta);
       return li;
     };

@@ -3,7 +3,7 @@
 // failing tests; and what draws the eye: the steps at phone width, numbers that count, a new Needs you item marked once.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, SEEN, iso, clone, boot, panel, deliver, next, settle, P, STEPS, trackOf, counts, full, cases } from './dashboard-view.helpers.mjs';
+import { css, T0, SEEN, iso, clone, boot, panel, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -63,11 +63,15 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   // The file-copy error the issue was raised for is a failure too, folded to one.
   assert.equal(out.querySelector('.output-count').textContent, '3 failures');
   assert.deepEqual(Array.from(out.querySelectorAll('.output-fails li'), (x) => x.textContent), [shown[1], shown[3], shown[4]]);
-  const pre = out.querySelector('pre.output-text');
-  assert.equal(pre.textContent, shown.join('\n'), 'its line breaks kept, the worktree as ./, five identical lines one line ×5');
+  // F2 of the #1883 follow-up: the output is one row a line, never a raw text block; Copy output gives the raw text.
+  const pre = out.querySelector('ol.output-text');
+  assert.equal(out.querySelector('pre'), null, 'no raw text block in Show output');
+  assert.equal(outText(out), shown.join('\n'), 'one row a line, the worktree as ./, five identical lines one line ×5');
   assert.deepEqual(Array.from(pre.querySelectorAll('.output-line.is-fail'), (x) => x.textContent),
     ["cp: cannot stat './conveyor/../.conveyor/hooks.json': No such file or directory ×5", shown[3], shown[4]], 'the failures stand out');
   assert.equal(out.querySelector('a'), null, 'nothing in it is a link');
+  // E4 of the #1883 follow-up: docs/board.md says a path with no line number stays text; this log has one.
+  assert.equal(out.querySelector('code'), null, `no code span in ${JSON.stringify(shown[3])}: its path has no line number`);
   out.querySelector('button.output-copy').click();
   await settle();
   assert.deepEqual(copied, [shown.join('\n')], 'Copy takes the output as shown, as plain text');
@@ -104,7 +108,7 @@ test("a card's steps show a NO-GO review's findings and the blocked step's sente
     x.querySelector('.finding-at').textContent]), [['P1', 'wrong', 'a.sh:1'], ['P2', 'slow', 'b.sh:2']]);
   assert.ok(review.querySelector('button.output-copy'));
   assert.equal(stopped.querySelector('.detail-why').textContent, 'the changed tests failed; nothing landed.');
-  assert.equal(stopped.querySelector('pre.output-text').textContent, "cp: cannot stat './hooks.json' ×2\nFAIL x.test\nERROR:./hooks.json\nPATH=/usr/bin:./bin ran",
+  assert.equal(outText(stopped), "cp: cannot stat './hooks.json' ×2\nFAIL x.test\nERROR:./hooks.json\nPATH=/usr/bin:./bin ran",
     'the whole quoted worktree path is ./; what stands before an unquoted one stays');
   assert.equal(stopped.querySelector('.output-count').textContent, '3 failures');
 });
@@ -142,7 +146,7 @@ test('a failed Tests step names the failing files and cases, and keeps its outpu
   assert.equal(failed.querySelector('.tl-tip').textContent, 'Tests: failed, 1 min: 2 of 41 test files failed');
   assert.equal(toggle.open, false, 'the full output is closed until asked for');
   assert.equal(toggle.querySelector('summary').textContent, 'Show full output');
-  assert.equal(toggle.querySelector('pre.output-text').textContent, log, 'the full output keeps its lines as lines');
+  assert.equal(outText(toggle), log, 'the full output keeps its lines as lines');
   // A run that timed out says so, with the file that was still running.
   assert.equal(timed.querySelector('.test-sum').textContent, 'Timed out after 60 min in conveyor/conveyor.test.sh');
   assert.equal(timed.querySelector('.test-files'), null);
@@ -210,7 +214,7 @@ test("a URL that names the card is not shortened as its worktree, so different U
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
   const stopped = panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
-  assert.equal(stopped.querySelector('pre.output-text').textContent,
+  assert.equal(outText(stopped),
     'https://example.com/cards/c2-13/log\nhttps://other.example.com/cards/c2-13/log\n'
       + 'https://example.com/?path=/one/c2-13/log\nhttps://example.com/?path=/two/c2-13/log\n'
       + "https://example.com/?path='/one/c2-13/log'\nhttps://example.com/?path='/two/c2-13/log'\n"

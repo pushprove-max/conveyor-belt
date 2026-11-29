@@ -35,7 +35,7 @@ const draw = () => {
 
 test('a review output draws one row per finding, in order: chip, bold sentence, place, closed Proof:; code spans and line links; a plain line whole; Copy copies the raw lines', async () => {
   const { out, copied, rows: r } = draw();
-  assert.equal(out.querySelector('pre.output-text'), null, 'no mono block for a review');
+  assert.equal(out.querySelector('.output-text'), null, 'no line rows for a review: its findings are the rows');
   assert.equal(out.querySelector('.output-fails'), null, 'no failures list for a review');
   assert.equal(r.length, 7, 'six findings and the plain line, each a row');
   const want = [

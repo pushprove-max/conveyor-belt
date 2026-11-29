@@ -5,7 +5,7 @@
 // raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.cards-blocked. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, full, cases, outText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const P = 'https://github.com/example/sample/issues';
@@ -22,7 +22,7 @@ test('Health: each flaky case is one row with its name, count chip and issue lin
   deliver(w, data);
   const flaky = Array.from(dd(w, 'Flaky tests').querySelectorAll(':scope > details.output li.output-finding'));
   assert.deepEqual(flaky.map(row), [['b.test: flaky', '3 times', `${P}/16`], ['c.test: other', '1 time', null], ['d.test', '1 time', null]]);
-  for (const li of flaky) assert.equal(li.querySelector('pre.output-text'), null, 'no mono block in a row');
+  for (const li of flaky) assert.equal(li.querySelector('.output-text'), null, 'no output box in a row');
   // Bug #437: a flaky case's file was plain text, unlike a declined finding's paths: each is code
   // linked to the file in the record's repository, a case with no issue filed too, and a whole file the run named no
   // case of (d.test: conveyor/lib/testrun.sh notpassed gives the file alone, with no ": ").
@@ -43,14 +43,14 @@ test('Health: a one-line git error is a plain sentence, the raw line under a clo
   assert.equal(code.querySelector(':scope > .detail').textContent, 'The Board could not get main from GitHub.');
   assert.ok(raw && !raw.open, 'the raw error is folded, closed');
   assert.equal(raw.querySelector('summary').textContent, 'Raw error');
-  assert.equal(raw.querySelector('pre.output-text').textContent, git, 'the raw line, as git gave it, in mono');
+  assert.equal(outText(raw), git, 'the raw line, as git gave it, a row');
   const host = dd(w, 'Host accounts');
   assert.equal(host.querySelector(':scope > .detail').textContent, 'Could not read the host file.');
   assert.equal(host.querySelector(':scope > details.output .output-fails'), null, 'the only line is not said twice as a failure');
   const feed = dd(w, 'Age of the data on this page');
   assert.equal(feed.querySelector(':scope > .detail').textContent, 'The snapshot of buildhost failed.');
   assert.equal(feed.querySelector(':scope > details.output > summary').textContent, 'Raw error');
-  assert.equal(feed.querySelector(':scope > details.output pre.output-text').textContent, 'the snapshot of buildhost failed: jq: parse error');
+  assert.equal(outText(feed.querySelector(':scope > details.output')),'the snapshot of buildhost failed: jq: parse error');
 });
 
 // Bug it catches: an error with no ": " (its sentence is the whole line) and an expired login (HTTP 401, said in the
@@ -68,7 +68,7 @@ test('Health: a one-line error its sentence says whole, and an expired login, st
     const row = dd(w, label), out = row.querySelector(':scope > details.output');
     assert.ok(Array.from(row.querySelectorAll(':scope > .detail'), (s) => s.textContent).includes(sentence), label);
     assert.equal(out && out.querySelector('summary').textContent, 'Raw error', `${label}: the raw error is folded under it`);
-    assert.equal(out.querySelector('pre.output-text').textContent, raw, `${label}: as the host gave it`);
+    assert.equal(outText(out), raw,`${label}: as the host gave it`);
     assert.ok(out.querySelector('button.output-copy'), `${label}: Copy output`);
   }
 });
@@ -85,6 +85,6 @@ test('Lanes: a blocked Fast lane landing shows its reason as one plain line, the
   assert.equal(why.title, reason, 'the whole reason on hover');
   assert.ok(why.compareDocumentPosition(out) & 4, 'the reason line comes before the log');
   assert.equal(out.querySelector('summary').textContent, 'Show output');
-  assert.equal(out.querySelector('pre.output-text').textContent, 'not ok 1 - pays once\nnot ok 2 - refunds');
+  assert.equal(outText(out), 'not ok 1 - pays once\nnot ok 2 - refunds');
   assert.equal(why.previousElementSibling.textContent, 'Landing: blocked', 'the chip line above it carries no reason');
 });

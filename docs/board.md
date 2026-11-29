@@ -381,8 +381,8 @@ is.
   as **(no step recorded)**. One more line shows the cache write tokens of those 24 hours that no card step accounts
   for, such as your own sessions.
   The alert shows what was written. It does not say that a write is waste.
-- A blocked landing in the Fast lane shows its reason on one line. Its log is under **Show output**, as plain text,
-  with **Copy output**.
+- A blocked landing in the Fast lane shows its reason on one line. Its log is under **Show output**, one row for each
+  line, with **Copy output**.
 
 ## Set up a new repository
 
@@ -1001,10 +1001,14 @@ issue number, as a link, and the issue title.
   priority (P0 to P3), the finding, and under it the file and line. Click **Proof** to read the reviewer's proof. Click
   **Reviewed lines** to read the lines that the finding names, as that review read them. When the finding names lines
   that the change or a fix round deleted, you also see the deleted lines. These lines stay after the card's worktree is removed. The
-  file link goes to main, which can show different code. **Show output** on a review step shows the review's text as
-  plain text, closed until you open it. Each other step's output shows as plain text, with its failures first.
+  file link goes to main, which can show different code. **Show output** on a review step shows the review's text
+  one row for each line, closed until you open it. Each other step's output also shows one row for each line, with its
+  failures first. In these rows, code and a file path with a line number show as code. A file path with no line
+  number shows as text. The Board shows no output as a raw text block:
   **Copy output** copies the output as plain text, for a review too. This is the same in On the belt, Landed today and
-  Needs you.
+  Needs you. In Needs you, the section of an issue that waits for your yes, and the `Depends on:` line of an issue that
+  waits on another repository, also show one row for each line that has text, with **Copy the section** or **Copy the
+  line**.
 - A fix session shows what started it: **Fix 2: review findings**, **Fix 1: reply check**, **Fix 3: main changed under it**,
   **Fix 4: tests failed** or **Fix 5: lint findings**. Hover over the label for the full reason. The number is the
   Fix round that the Fix step shows. A fix and the lint fix before the review after it have the same number. A lint fix

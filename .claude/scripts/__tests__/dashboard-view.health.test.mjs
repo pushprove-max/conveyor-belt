@@ -4,7 +4,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases, outText } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -90,7 +90,7 @@ test('Health: a failing push is one plain line with its output under "Show outpu
   const out = push.querySelector(':scope > details.output');
   assert.ok(out && !out.open, 'the output is under a closed toggle');
   assert.equal(out.querySelector('summary').textContent, 'Show output');
-  assert.equal(out.querySelector('.output-text').textContent, PUSH_OUT, 'the output is all there, as the hook printed it');
+  assert.equal(outText(out), PUSH_OUT, 'the output is all there, as the hook printed it');
   const line = Array.from(push.children).filter((n) => n !== out).map((n) => n.textContent).join(' ');
   assert.match(line, /^Failing Push failing for 8 min: typecheck-web failed Next: /);
   assert.ok(!line.includes('error TS2322'), `the row's own line carries none of the output: ${line}`);
@@ -106,7 +106,7 @@ test('Health: a failing push is one plain line with its output under "Show outpu
   const cut = host.querySelector(':scope > .detail').textContent;
   assert.equal(cut.length, 100, 'cut to 100 characters');
   assert.ok(cut.endsWith('…'));
-  assert.equal(host.querySelector(':scope > details.output .output-text').textContent, data.panels.health.data.host.error.trim(), 'the whole reason under Show output');
+  assert.equal(outText(host.querySelector(':scope > details.output')), data.panels.health.data.host.error.trim(), 'the whole reason under Show output');
 });
 
 // Issue 139: a plugin problem a Foreman noted needs the owner, who alone can fix or file it in the plugin's repository.
@@ -264,7 +264,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   es.readyState = 1; es.emit('open');
   const out = dd(w, 'Last push').querySelector(':scope > details.output');
   out.open = true;
-  out.querySelector('pre.output-text').scrollTop = 120;
+  out.querySelector('ol.output-text').scrollTop = 120;
   panel(w, 'health').querySelector('details.checks-fine').open = true;
   const before = dd(w, 'Last push');
   const part = clone(data.panels.health);
@@ -274,7 +274,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   assert.ok(dd(w, 'Last push').querySelector(':scope > details.output').open, "the push's output stays open");
   await Promise.resolve();
   assert.equal(dd(w, 'Last push').querySelector(':scope > details.output'), out, 'the same output keeps the same box');
-  assert.equal(out.querySelector('pre.output-text').scrollTop, 120, 'and its scroll');
+  assert.equal(out.querySelector('ol.output-text').scrollTop, 120, 'and its scroll');
   assert.ok(panel(w, 'health').querySelector('details.checks-fine').open, '"checks fine" stays open');
   assert.equal(dd(w, 'Flaky tests').querySelector(':scope > details.output').open, false, 'a toggle not opened stays shut');
 });

@@ -523,7 +523,7 @@
       const grp = h('section', 'rules-group'); grp.append(h('h5', 'rules-group-name', gname), ...RULES.filter((x) => x[3] === g).map(([k]) => editRow(k))); main.append(grp);
     });
     // The set at the press: a seat's model typed in since the last draw counts.
-    const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]])), set = setNow();
+    const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id] : [])]],
       `saved the preset ${e.name.trim()}`, () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
@@ -544,9 +544,9 @@
     used.forEach((r) => { const rec = (projects().find(([x]) => x === r) || [])[1], f = inForce(rec), tr = h('tr'), a = h('td', null, r), b = h('td');
       b.append(f && f.changed.length ? h('span', 'chip chip-warn', `${plural(f.changed.length, 'rule', 'rules')} changed`) : h('span', 'chip chip-ok', 'as the preset')); tr.append(a, b); utb.append(tr); });
     ut.append(utb); ub.append(h('span', 'board-label', 'Used by'), used.length ? ut : h('p', 'board-from', 'no project'));
-    const fb = h('div'), pre = h('pre', 'pre-json');
-    pre.textContent = JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set }, null, 2);
-    fb.append(h('span', 'board-label', 'The file'), pre, h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
+    // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
+    const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
+    fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
     side.append(ub, fb);
     grid.append(main, side); el.append(grid);
     const head = [h('span', 'chip chip-info', 'Yours')];

@@ -106,7 +106,7 @@
     return el;
   }
   // The end of the output a blocked card failed on (its line's tail), shown under its sentence: closed under "Show
-  // output", in monospace with its line breaks; the card's worktree prefix is ./, identical lines in a row are one line
+  // output", one row a line (no raw text block); the card's worktree prefix is ./, identical lines in a row are one line
   // with ×N, and its FAIL and error lines are counted and listed first (an output of one line has no such list: it would
   // only say that line again, above it). A review's output (a line of it starts [P0] to
   // [P3]) is its findings instead: one row each (findingRows), with no failures list. Copy puts the output as shown on the
@@ -397,7 +397,7 @@
   }
   // The box det that output() gives back, with the scroll of the box it is drawn over (was) and a text selection in it.
   function keptOutput(det, was) {
-    const from = was && was.querySelector('pre.output-text'), pre = det.querySelector('pre.output-text');
+    const from = was && was.querySelector('ol.output-text'), pre = det.querySelector('ol.output-text');
     if (!from || !pre) return det;
     const top = from.scrollTop, left = from.scrollLeft;
     // Each caller takes the box out of the page and puts it back, and that ends a text selection in it. A selection
@@ -441,18 +441,28 @@
     top.append(h('p', 'output-count', `${fails.length} ${fails.length === 1 ? 'failure' : 'failures'}`), list);
     det.append(top);
   }
-  // The output box's text pre, then its Copy output button, which copies the folded lines.
-  function outputCopy(det, pre, folded) {
-    const copy = h('button', 'btn btn-quiet output-copy', 'Copy output'), note = h('span', 'output-note');
+  // The Copy button of a text drawn as rows: the raw text is reachable only through it. It puts text (a string, or a
+  // function that gives it at the press) on the clipboard as plain text, and its note says if it did. label: its words.
+  function copyActs(text, label) {
+    const acts = h('div', 'output-acts'), copy = h('button', 'btn btn-quiet output-copy', label), note = h('span', 'output-note');
     copy.type = 'button';
     note.setAttribute('aria-live', 'polite');
     copy.addEventListener('click', () => {
-      const text = folded.map(shownLine).join('\n'), clip = window.navigator.clipboard;
-      (clip && clip.writeText ? clip.writeText(text) : Promise.reject(new Error('no clipboard')))
+      const s = typeof text === 'function' ? text() : text, clip = window.navigator.clipboard;
+      (clip && clip.writeText ? clip.writeText(s) : Promise.reject(new Error('no clipboard')))
         .then(() => { note.textContent = 'Copied.'; }, () => { note.textContent = 'Not copied: the browser gave no clipboard.'; });
     });
-    det.append(pre, h('div', 'output-acts'));
-    det.lastChild.append(copy, note);
+    acts.append(copy, note);
+    return acts;
+  }
+  // A raw text (an issue's section, the line a dependency was read from) in a box of class cls: one row a line that has
+  // text, its code spans and file paths with a line (path:line) drawn as a finding's (fill), then Copy (copyActs, with
+  // label) for the text as is.
+  function textRows(text, cls, label) {
+    const box = h('div', cls), list = h('ul', 'text-rows'), lines = String(text).split('\n').filter((x) => x.trim());
+    (lines.length ? lines : ['No text.']).forEach((x) => list.append(fill(h('li', 'text-row'), x, null, new Set(), 'text-row')));
+    box.append(list, copyActs(String(text), label));
+    return box;
   }
   // repoUrl: the card's repository on GitHub (repoOf), in which a review finding's file paths link to their lines; none,
   // and they are code with no link. repo: the card's record (its repo), whose findings' places open the lines the review
@@ -468,14 +478,16 @@
     det.dataset.card = typeof card === 'string' ? card : '';
     det.open = Boolean(was && was.open && was.dataset.card === det.dataset.card);
     outputFails(det, fails);
-    const pre = review ? findingRows(folded, repoUrl, card, repo, reviewAt) : h('pre', 'output-text');
-    if (!review) folded.forEach((x, i) => {
-      const line = h('span', FAILLINE.test(x.text) ? 'output-line is-fail' : 'output-line', x.text);
+    // No raw text block: a review is its findings' rows, another output one row a line, its code spans and file paths
+    // with a line (path:line; a path with no line stays text) drawn as a finding's (fill, with no links: a log names no
+    // lines of the repository); Copy gives the text.
+    const rows = review ? findingRows(folded, repoUrl, card, repo, reviewAt) : h('ol', 'output-text');
+    if (!review) folded.forEach((x) => {
+      const line = fill(h('li', FAILLINE.test(x.text) ? 'output-line is-fail' : 'output-line'), x.text, null, new Set(), 'output-text');
       if (x.n > 1) line.append(h('span', 'output-times', ` ×${x.n}`));
-      pre.append(line);
-      if (i < folded.length - 1) pre.append('\n');
+      rows.append(line);
     });
-    outputCopy(det, pre, folded);
+    det.append(rows, copyActs(folded.map(shownLine).join('\n'), 'Copy output'));
     det.outputText = same;
     return keptOutput(det, was);
   }
@@ -639,7 +651,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { keep, PAGE, pageOf, rowsAbove, took, since, list, clock, when, findings, verdictSaid, judged, output, reviewList,
+    return { keep, PAGE, pageOf, rowsAbove, took, since, list, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows,
       codeEl, fill, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

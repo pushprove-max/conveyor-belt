@@ -119,9 +119,19 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
   assert.ok(seen.what.has('Conveyor starts no new card when your weekly Claude use reaches this percent.'), [...seen.what].join(' | '));
   assert.ok(seen.from.has('set in the project files (.conveyor)') && !seen.from.has('set in the pack'), [...seen.from].join(' | '));
   assert.ok(seen.keep.has('Keep this value') && !seen.keep.has('keep as shown'), [...seen.keep].join(' | '));
-  const count = box.querySelector('.onboard-count');
-  assert.equal(count.nextElementSibling.className, 'board-from help-line');
-  assert.equal(count.nextElementSibling.textContent, 'Each rule shows its default. Press the default to keep it.');
+  // F1 of the #1883 follow-up: the setup's help line is counted in the whole box after each draw (a second copy past
+  // the count's next sibling passed when only that sibling was read), and after the same snapshot is drawn again.
+  const setupOnce = (after) => {
+    const at = w.document.getElementById('onboard'), got = Array.from(at.querySelectorAll('.help-line'), (p) => p.textContent);
+    assert.deepEqual(got, ['Each rule shows its default. Press the default to keep it.'], `after ${after}, #onboard draws its help line once: ${JSON.stringify(got)}`);
+    const by = at.querySelector('.help-line').previousElementSibling;
+    assert.ok(by && by.matches('.onboard-count'), `after ${after}, the help line sits after .onboard-count, not ${by && by.outerHTML.slice(0, 80)}`);
+  };
+  setupOnce('the five steps');
+  next(w, d);  // the same snapshot again
+  setupOnce('the same snapshot again');
+  time(w, '24-hour');  // every panel drawn again whole (redrawAll)
+  setupOnce('a draw whole');
 });
 
 // Each help line of the second table: [the panel, the tab it is on, the text]. Where it sits is checked apart (AT).

@@ -319,6 +319,9 @@
         // it says by its ctx.picking(): the overlay draws no project over that choice.
         mod.draw(part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
           since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
+          // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
+          // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js).
+          copyActs: (...a) => app.copyActs(...a),
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }
     });

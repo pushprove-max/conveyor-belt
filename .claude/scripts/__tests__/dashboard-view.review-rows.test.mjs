@@ -2,7 +2,7 @@
 // A card's review step shows one findings list (#1374), from the record's review text. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, counts } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, counts, outText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -29,7 +29,7 @@ function shown(rec) {
 // beside a thin bar; and a declined finding showed as one DECLINED: paragraph. Now the label is the name, one line holds
 // the chips, and the findings are two rows, the declined one dimmed with the judge's reason in its own block.
 test('a review with one accepted and one declined finding: name only in the label, one line of chips, two rows', () => {
-  const { d } = shown({ output: TEXT, counts: counts(0, 0, 0, 1), judge: { ran: true, accepted: 1, declined: 1, go: false } });
+  const { w, d } = shown({ output: TEXT, counts: counts(0, 0, 0, 1), judge: { ran: true, accepted: 1, declined: 1, go: false } });
   const item = Array.from(d.querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Review'));
   assert.equal(item.querySelector('.tl-label').textContent, 'Review 1', 'the label holds the name only');
   const line = item.querySelector(':scope > .tl-review');
@@ -54,7 +54,15 @@ test('a review with one accepted and one declined finding: name only in the labe
   // The raw text is under Show output, closed, in monospace; no DECLINED: paragraph is anywhere else.
   const out = item.querySelector(':scope > details.output');
   assert.equal(out.open, false);
-  assert.equal(out.querySelector('pre.output-text').textContent, TEXT);
+  // E2 of the #1883 follow-up: the lines showed `tl-label` and `one` with their backticks, as plain text. Each code span
+  // and file path is the shared code span now; Copy output still gives the text with its backticks.
+  assert.equal(outText(out), TEXT.replaceAll('`', ''), 'the review text, its code spans drawn without backticks');
+  assert.deepEqual(Array.from(out.querySelectorAll('.output-line code.why-code'), (c) => c.textContent),
+    ['.claude/dashboard/panels/belt.js:76', 'tl-label', '.claude/scripts/__tests__/dashboard-local.test.sh:501', 'one'], `code spans of ${TEXT}`);
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  out.querySelector('button.output-copy').click();
+  assert.deepEqual(copied, [TEXT], 'Copy output gives the text as it is, backticks kept');
   const outside = Array.from(item.querySelectorAll('*')).filter((el) => !out.contains(el) && el.children.length === 0 && el.textContent.includes('DECLINED:'));
   assert.deepEqual(outside, [], 'no DECLINED: text outside Show output');
 });
@@ -67,7 +75,7 @@ test('a review with no parsed findings shows its text under Show output, and no 
   assert.equal(item.querySelector('.tl-review').textContent, 'changes asked', 'the verdict still shows under the bar');
   const out = item.querySelector(':scope > details.output');
   assert.equal(out.open, false);
-  assert.equal(out.querySelector('pre.output-text').textContent, 'The change looks right.\nNothing to report.');
+  assert.equal(outText(out), 'The change looks right.\nNothing to report.');
 });
 
 // Bug it guards (#1374): a redraw of the card (a live update) drew the list again and closed a Proof the reader had opened.

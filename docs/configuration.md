@@ -1317,7 +1317,8 @@ the id of the deleted one.
 
 On the Board, the preset bar on the Rules tab shows the preset in force. The Presets panel lists every preset, and the
 Preview panel shows each rule that would change, with a box to skip it and Also apply to for the other projects. The
-preset editor saves your presets, and Presets on this machine shows each project's preset. The same commands work in a
+preset editor saves your presets, and its **Copy the file** button copies the preset's file as it is now. Presets on
+this machine shows each project's preset. The same commands work in a
 shell:
 
 - `conveyor.sh preset list`, `preset show <id>` and `preset diff <id>`,

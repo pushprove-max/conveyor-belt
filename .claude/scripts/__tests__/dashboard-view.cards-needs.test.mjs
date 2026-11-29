@@ -189,8 +189,10 @@ test('Needs you: a queued kind no lane takes shows as one No lane item that open
 test('Needs you: an issue waiting for the yes before its build shows its section and the three actions', async () => {
   const w = boot();
   const data = full();
-  const section = 'The Pay page: today a grey Pay button.\nIt will show a green one.';
+  const section = 'The Pay page: today a grey `Pay` button.\n\nIt will show a green one.';
   data.panels.needs.data.cards.before = [{ repo: 'sample', issue: 14, title: 'Green Pay', section, since: data.panels.needs.data.cards.waiting[0].since, url: `${P}/14` }];
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
   deliver(w, data);
   const group = panel(w, 'needs').querySelector('[data-group="before"]');
   assert.equal(group.hidden, false);
@@ -198,7 +200,14 @@ test('Needs you: an issue waiting for the yes before its build shows its section
   const row = group.querySelector('li[data-key="before:sample#14"]');
   assert.ok(row, 'the issue is listed');
   assert.match(row.querySelector('.row-main').textContent, /#14.*Green Pay.*Approve before build/s);
-  assert.equal(row.querySelector('pre.seen').textContent, section, 'the section as the issue says it, line breaks kept');
+  // F2 of the #1883 follow-up: the section was a raw text block (pre). Now it is one row a line with text, its code
+  // span drawn as code, and the raw text only through Copy.
+  assert.equal(row.querySelector('pre'), null, `no raw text block for the section ${JSON.stringify(section)}`);
+  assert.deepEqual(Array.from(row.querySelectorAll('.seen .text-row'), (x) => x.textContent), ['The Pay page: today a grey Pay button.', 'It will show a green one.']);
+  assert.equal(row.querySelector('.seen .text-row code.why-code').textContent, 'Pay', 'the backticks are a code span');
+  row.querySelector('.seen button.output-copy').click();
+  await settle();
+  assert.deepEqual(copied, [section], 'Copy the section gives the section as the issue says it');
   const btn = (k) => row.querySelector(`button[data-act="${k}"]`);
   assert.deepEqual(['approve', 'condition', 'decline'].map((k) => btn(k).textContent), ['Approve', 'Approve with this condition', 'Decline']);
   assert.equal(row.querySelector('.yes-files'), null, 'nothing is built yet: no files');
@@ -363,7 +372,9 @@ test('Needs you: a dependency in another repository that cannot be read names th
   const row = group.querySelector('li[data-key="fardep:sample#42:other/repo#600"]');
   assert.ok(row, 'the waiting issue is listed');
   assert.match(row.querySelector('.row-main').textContent, /#42.*Use the new tool.*Waits on other\/repo#600/s);
-  assert.equal(row.querySelector('.seen').textContent, 'Depends on: other/repo#600 landing');
+  assert.equal(row.querySelector('pre'), null, 'no raw text block for the Depends on: line');
+  assert.deepEqual(Array.from(row.querySelectorAll('.seen .text-row'), (x) => x.textContent), ['Depends on: other/repo#600 landing']);
+  assert.equal(row.querySelector('.seen button.output-copy').textContent, 'Copy the line');
   assert.match(row.querySelector('.reason').textContent, /Could not resolve to a Repository with the name 'other\/repo'/);
   assert.equal(count(), was + 1, 'it counts as one thing that needs the owner');
 });
