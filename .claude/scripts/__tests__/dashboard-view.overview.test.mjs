@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import { read, T0, iso, clone, boot, panel, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// A Metrics step line's parts: a long line is drawn as one small item a part (app-parts.js textParts), a short one is
+// its text joined with " · ".
+const partsOf = (li) => (li.querySelector('.text-pills') ? Array.from(li.querySelectorAll('.text-pill'), (p) => p.textContent) : li.textContent.split(' · '));
 
 test('metrics: a card opens to its step timeline and stays open through a redraw; a reading not taken is "—", never 0', () => {
   const w = boot();
@@ -14,7 +17,7 @@ test('metrics: a card opens to its step timeline and stays open through a redraw
   assert.equal(card('Landed one').open, false, 'a card starts closed');
   card('Landed one').querySelector('summary').click();
   assert.equal(card('Landed one').open, true, 'a click opens it');
-  assert.deepEqual(Array.from(card('Landed one').querySelectorAll('.timeline li'), (li) => li.textContent.split(' · ')[0]), ['build', 'review: changes asked', 'test fail']);
+  assert.deepEqual(Array.from(card('Landed one').querySelectorAll('.timeline li'), (li) => partsOf(li)[0]), ['build', 'review: changes asked', 'test fail']);
   card('Landed one').dispatchEvent(new w.Event('toggle'));
   const again = clone(data); again.panels.metrics.data.cards[0].metrics.usd = 7;
   next(w, again);
@@ -230,7 +233,7 @@ test('cost: the figures are the priced steps, and the steps left out are counted
   assert.ok(cost.includes('no model recorded') && cost.includes('its token usage could not be read'), cost);
   const card = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   assert.ok(card.textContent.includes('1 step not priced'), card.textContent);
-  assert.equal(card.querySelector('.timeline li').textContent.split(' · ')[3], 'not priced: no model recorded');
+  assert.equal(partsOf(card.querySelector('.timeline li'))[3], 'not priced: no model recorded');
 });
 
 // Bug: a step priced from the owner's override (the pack's prices) read as the built-in list price.
@@ -240,7 +243,7 @@ test('metrics: a step priced from an override says so on its cost line', () => {
   Object.assign(data.panels.metrics.data.cards[0].metrics.timeline[0], { usd: 3, override: true });
   deliver(w, data);
   const card = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
-  const lines = Array.from(card.querySelectorAll('.timeline li'), (li) => li.textContent.split(' · ')[3]);
+  const lines = Array.from(card.querySelectorAll('.timeline li'), (li) => partsOf(li)[3]);
   assert.equal(lines[0], '$3.00 (priced from your override)');
   assert.ok(lines.slice(1).every((x) => !x.includes('override')), lines.join(' | '));
 });

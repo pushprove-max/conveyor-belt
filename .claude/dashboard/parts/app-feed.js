@@ -10,13 +10,13 @@
     faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject, setProjectSort, setTab,
-    pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, uncounted, undoLine, unread, when, withOlder;
+    pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject,
-    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, tip, toggle, uncounted, undoLine, unread, when,
+    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   function drawnFrom(p, part) {
@@ -33,6 +33,7 @@
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
         helpLines(p, p.state);  // same() can draw the body again, and take a line in it out
+        textParts(p.body);
       }
       return true;
     }
@@ -78,6 +79,7 @@
     const state = drawBody(p, part, fault);
     helpLines(p, state);
     retitle(p.body);
+    textParts(p.body);  // the long runs of text drawn as parts (parts/app-parts.js)
     p.state = state;
     p.el.dataset.state = state;
     if (p.mod.id !== 'health') faultsChanged();
@@ -320,8 +322,9 @@
         mod.draw(part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
           since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
           // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
-          // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js).
-          copyActs: (...a) => app.copyActs(...a),
+          // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
+          // as parts at the end of each draw (lock, panels/rules.js).
+          copyActs: (...a) => app.copyActs(...a), textParts,
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }
     });

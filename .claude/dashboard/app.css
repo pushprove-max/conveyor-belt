@@ -655,6 +655,15 @@ summary.tl-review { cursor: pointer; }
 /* A failing row's next step and its output each take a line of their own under the row's line. */
 .checks dd > .check-next, .checks dd > .output { flex: 1 1 100%; min-width: 0; }
 .check-next { color: var(--text); overflow-wrap: anywhere; }
+/* A long run of text drawn as parts (textParts, parts/app-parts.js): one list item a sentence after its Next: label;
+   a Metrics or Cost cell as one small item a part, the first in bold; an earlier attempt's Ended because under its line. */
+.is-sentences { display: block; }
+.text-sentences { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); list-style: disc; }
+.text-pills { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); }
+/* As mockup B draws them: each part a filled pill in small text; the first (bold) not filled, at the text's own size. */
+.text-pill { padding: 0 var(--sp-2); border-radius: 999px; background: var(--surface-2); font-size: var(--fs-xs); }
+strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight: 700; }
+.earlier-why { margin: var(--sp-1) 0 0; font-weight: 400; }
 .checks-fine { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .checks-fine > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .checks-fine > .checks { margin-top: var(--sp-2); }

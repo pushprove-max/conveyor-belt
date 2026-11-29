@@ -5,9 +5,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, now, num, output,
     parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, since, testFails, tip, took, verdictSaid, when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, fill, findings, form, h, judged, lintRows, list,
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
     now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, since, testFails, tip, took, verdictSaid,
     when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
@@ -236,8 +236,10 @@
     return el;
   }
   // earlier: the earlier cards of the same work (the snapshot's earlier, the first first), each above the steps as one
-  // closed line, "Earlier attempt: <start> to <end>, <time>, ended: <reason>" (a review block: "blocked: the fix did not
-  // hold after <n> rounds"; "blocked: the last review still holds a P0 finding"; any reason longer than its first sentence is cut to it), opening to the reason in full
+  // closed line: one that ended is its parts (earlierLine, app-parts.js: the times, the time, a bad Ended chip and the
+  // part Ended because with its reason); one a review blocked is "Earlier attempt: <start> to <end>, <time>, blocked:
+  // the fix did not hold after <n> rounds" or "..., blocked: the last review still holds a P0 finding". Any reason
+  // longer than its first sentence is cut to it, and the line opens to the reason in full
   // and its own steps: the card's overall time counts their seconds, so the steps it is made of are all here.
   // repoUrl: the card's repository (repoOf), in which its review findings' file paths link to their lines; repo: its
   // record, whose findings' places open the lines the review read (output). filed: the follow-ups filed for the findings
@@ -280,8 +282,10 @@
       d.hidden = false;
       const r = earlierReason(e);
       const { block, last, full } = r;
-      const end = block ? `blocked: the fix did not hold after ${block[2]} ${block[3]}` : last ? `blocked: the last review ${last[1]}` : `ended: ${full ? first(full) : 'no reason recorded'}`;
-      d.firstChild.textContent = `Earlier attempt: ${when(e.start)} to ${when(e.end)}, ${num(e.sec) ? took(e.sec) : 'time not read'}, ${end}`;
+      const times = `${when(e.start)} to ${when(e.end)}`, long = num(e.sec) ? took(e.sec) : 'time not read';
+      // One that ended (not blocked by a review) is drawn as parts: its times, its duration, Ended and Ended because.
+      if (block || last) d.firstChild.textContent = `Earlier attempt: ${times}, ${long}, blocked: ${block ? `the fix did not hold after ${block[2]} ${block[3]}` : `the last review ${last[1]}`}`;
+      else d.firstChild.replaceChildren(...earlierLine(times, long, full ? first(full) : 'no reason recorded'));
       const why = earlierWhy(r, repoUrl, saidLines(e.track));
       if (why) d.firstChild.after(why);
       return d;

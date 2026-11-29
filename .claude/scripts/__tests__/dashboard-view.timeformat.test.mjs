@@ -121,15 +121,17 @@ test('Needs you: a blocked card\'s open "Every step" follows a change of Time at
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records }, earlier: [prior] });
   deliver(w, data);
   const det = () => panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail');
-  const said = () => [det().querySelector(':scope > details.tl-earlier > summary').textContent, det().querySelector(':scope > .tl-total').textContent,
+  // The earlier attempt's line is parts (app-parts.js earlierLine): its times and duration, then why it ended.
+  const said = () => [Array.from(det().querySelectorAll(':scope > details.tl-earlier > summary > .board-from'), (x) => x.textContent).join(', ')
+    + `, ended: ${det().querySelector(':scope > details.tl-earlier > summary .earlier-reason').textContent}`, det().querySelector(':scope > .tl-total').textContent,
     det().querySelector(':scope > ol.timeline > li .tl-tip').textContent];
   det().open = true;
   det().querySelector(':scope > details.tl-earlier').open = true;
-  assert.deepEqual(said(), ['Earlier attempt: 11:00 AM to 11:20 AM, 20 min, ended: tests failed', '20 min from 11:25 AM to 11:45 AM, 10 min of it in steps',
+  assert.deepEqual(said(), ['11:00 AM to 11:20 AM, 20 min, ended: tests failed', '20 min from 11:25 AM to 11:45 AM, 10 min of it in steps',
     'Build: done, 10 min, 11:25 AM to 11:35 AM']);
   w.document.getElementById('customize-open').click();
   pick(w, 'time', '24-hour');
-  assert.deepEqual(said(), ['Earlier attempt: 11:00 to 11:20, 20 min, ended: tests failed', '20 min from 11:25 to 11:45, 10 min of it in steps',
+  assert.deepEqual(said(), ['11:00 to 11:20, 20 min, ended: tests failed', '20 min from 11:25 to 11:45, 10 min of it in steps',
     'Build: done, 10 min, 11:25 to 11:35']);
   assert.equal(det().open, true, '"Every step" stays open');
   assert.equal(det().querySelector(':scope > details.tl-earlier').open, true, 'its earlier attempt stays open');

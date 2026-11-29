@@ -729,7 +729,8 @@ A follow-up holds 8 findings at most. When there are more, the next 8 go in the 
 review. The body has a `## Findings` section with one block for each finding, `### F1`, `### F2` and so on. Each
 block has the lines `Finding:`, `Where:` and `Kind:`, and a `Why:` line when the judge found the finding outside the
 card's change. The `Follow-up depth:` line comes once, after the section. A follow-up with one finding has that
-finding as its title. A follow-up with more is titled "Review follow-ups of #<parent>: <N> findings". It gets the
+finding as its title. The Board shows such a title as the finding's level (P0 to P3) as a chip, its sentence, and its
+file and line as code ([The Board](board.md#needs-you)). A follow-up with more is titled "Review follow-ups of #<parent>: <N> findings". It gets the
 level label of its highest finding, and the area label of the parent, or else the area of the file that its first
 finding names. When the card does not land, each of its follow-ups is withdrawn once, and each of their findings goes
 in the brief of the next card of the parent.

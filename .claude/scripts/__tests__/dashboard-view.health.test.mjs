@@ -589,7 +589,8 @@ test('Metrics: a step that ran through the API proxy says so in the card timelin
   deliver(w, data);
   const det = Array.from(panel(w, 'metrics').querySelectorAll('details.card-detail')).find((d) => d.querySelector('.title').textContent === 'Landed one');
   det.querySelector('summary').click();
-  const lines = Array.from(det.querySelectorAll('.timeline li'), (li) => li.textContent);
+  // A long step line is one small item a part (app-parts.js textParts): its parts joined as the line joined them.
+  const lines = Array.from(det.querySelectorAll('.timeline li'), (li) => (li.querySelector('.text-pills') ? Array.from(li.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ') : li.textContent));
   // '<model> at <effort>', as the Board says it elsewhere: the timeline said 'claude-sonnet-5-5 medium'.
   assert.match(lines[0], /^build · .* · claude-sonnet-5-5 at medium · through the API proxy · /);
   assert.match(lines[1], / · on the subscription login( · |$)/);

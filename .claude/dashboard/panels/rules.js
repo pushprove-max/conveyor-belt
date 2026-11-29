@@ -571,8 +571,8 @@
   // more) stay on while a change is out.
   const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find']
     .concat(IFILTERS, SETS.map(([k]) => `rules-set-${k}`)));
-  // While a change is out every other control is off, a page drawn by "Show more" too.
-  const lock = (root) => { if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
+  // Ends each draw of a Rules panel and the setup: its long texts as parts (ctx.textParts); while a change is out, controls off.
+  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
   // The panels drawn from the one Rules part, in their default order: [id, title, width, its sections, its count,
   // where it is: {tab, order, closed} (the Rules tab when it has none: panel() in app.js)]. Each has its own line
   // (.rules-note: say) under its sections.

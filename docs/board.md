@@ -229,6 +229,9 @@ is.
 
 ## Needs you
 
+- **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
+  is lost.`, the card shows the level (P0 to P3) as a chip, then the sentence, then the file and line as code. This
+  is the same in each list of cards and on the Board.
 - **Issues from others.** A held issue that a collaborator or someone outside the project opened waits for your yes.
   Needs you shows one line for each project, such as "2 issues from collaborators wait for your yes", with **Read
   them** and **Later**. The top band's Needs you count includes the line. **Read them** shows one issue at a time,
@@ -320,6 +323,10 @@ is.
 
 ## Health and Lanes
 
+- A row's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
+  one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
+  tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
+  code of more than 56 characters shows in its own box.
 - **Flaky tests** in Health lists each test case on its own row under **Show output**. A row shows the name, a count
   ("3 times") and the issue filed for it, as a link, when there is one.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
@@ -989,6 +996,12 @@ issue number, as a link, and the issue title.
 
 - In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
   axis.
+- An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
+  its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
+  sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what
+  blocked it. Open the line to see the full reason and the attempt's own steps.
+- In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
+  each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
   time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
   the name, chip and time are on one line and the bar is under them.
