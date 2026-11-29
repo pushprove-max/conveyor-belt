@@ -393,10 +393,12 @@ testproxy() { # <each test file of main's checkout>...
 # card's landed commit (caught, below), as the text of the line names them (so a line that names one in a field of
 # its own counts too). Of each, the fields the part reads and none other: a test line's failures, verdicts and output
 # only when it failed or ran again (failedrun), its output's last 1500 characters (failure), and a review's reason
-# only its COVERED-BY lines (optimize).
+# only its COVERED-BY lines (optimize). A test line also keeps its timed entries (the files the card changed, slowrec(),
+# lib/testlist.sh): the ended list keeps a moved card's test lines in this shape, and Judge and Explain the slowdown
+# read them there (testfacts(), lib/testaction.sh).
 TESTLINE='select(test("\"step\":\"(test|picked|bugproof|blocked|closed|landed|review)\"")) | fromjson? | objects
   | def cut: if type == "string" then .[-1500:] else . end;
-  {card, issue, step, time, result} + if .step == "test" then {times, clocks, carried, partial, reused, wait, run}
+  {card, issue, step, time, result} + if .step == "test" then {times, clocks, timed, carried, partial, reused, wait, run}
       + (if .result == "fail" or .rerun != null then {verdicts, failures, rerun: (.rerun | if type == "object" and has("tail") then .tail |= cut else . end), tail: (.tail | cut)} else {} end)
     elif .step == "landed" then {sha, testedits} elif .step == "bugproof" then {speed} elif .step == "blocked" then {reason}
     elif .step == "review" then {reason: (.reason | if type == "string" then [split("\n")[] | select(test("^COVERED-BY: [^\\s:]+: "))] | join("\n") else . end)}
