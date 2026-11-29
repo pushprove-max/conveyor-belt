@@ -460,34 +460,8 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
   [ "$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null)" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
   relyes "$1" "$2"
 }
-# relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
-# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
-# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
-# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). History that cannot be read whole (more
-# than 100 versions, a version deleted, a newest version that is not the text, a first not saved by the author) adds
-# no line, nor does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
-relyes() { # <issue> <the issue json>
-  local q
-  [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
-  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
-    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
-    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
-  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
-    | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
-    def times($a): [yes[] | select(. == $a)] | length;
-    ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
-    | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
-    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
-      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, text: (if .deletedAt == null then .diff else null end)}) end) as $v
-    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; .text | type == "string")
-        and $v[-1].text == $now and $v[0].by == $i.author.login?
-      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
-        | select([range($v | length) | select(. as $j | ($v[$j].text | times($a)) > (if $j == 0 then 0 else $v[$j - 1].text | times($a) end))] | last as $j | $v[$j].by | IN($who[]))
-        | range($more) as $_ | $a]
-      else [] end) as $add
-    | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
-}
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept().
+# relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The release limit's readers of the issues the owner released (sourced by lib/pick.sh): the fix list reads each one
-# with the text the owner said yes to.
+# with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release.
 # The input of the release limit's fix list (relfixlist(), lib/fulltest.sh: relfixes() and rellimit()), each issue the
 # owner released (released, lib/control.sh) read with the text the owner said yes to, as relbody() gives it to the
 # card: a `Release fix: <version>` line added after the yes makes no fix, open or closed (else an outsider could hold
@@ -74,4 +74,41 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
   done
   [ -n "$add" ] || { printf '%s\n' "$is"; return 0; }
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
+}
+# relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
+# now that the release text has fewer of, as many more as it has, when the version of the text that last added one
+# was saved by the account gh is signed in as (the Board's) or by the repository's owner: who opened or last saved the
+# issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). A version deleted from the history has no
+# text, so the line was last added somewhere after the last version with text that has fewer of it than the next
+# version with text. Each version after the first of the two that may have added it (a deleted version, a version with
+# the line right after a deleted one, a version with more of it than the one before) must be saved by one of the two; a
+# deleted version before it (an outsider's old edit, with a version of fewer lines after it) leaves the yes. History
+# that cannot be read (more than 100 versions, a version with no text that is not deleted, a newest version that is
+# not the text, a first not saved by the author) adds no line, nor does gh failing (said on stderr): the card then
+# waits for the yes, and the next turn reads again.
+relyes() { # <issue> <the issue json>
+  local q
+  [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
+  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
+    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
+    && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
+  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" '$r[0] as $r
+    | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
+    def times($a): [yes[] | select(. == $a)] | length;
+    ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
+    | ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
+    | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, text: $now}]
+      else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end) as $v
+    | (if $v != [] and $n == (if $n == 0 then 0 else $v | length end) and all($v[]; if .gone == true then .text == null else .text | type == "string" end)
+        and $v[-1].text == $now and $v[0].by == $i.author.login?
+      then [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        | select(def c($j): if $j < 0 then 0 elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
+            [-1, (range($v | length) | select(c(.) != null))] as $k
+            | ([range(1; $k | length) | select(c($k[.]) > c($k[. - 1]))] | last) as $r
+            | $r != null and ([range($k[$r - 1] + 1; $v | length)
+                | select(c(.) == null or (c(. - 1) == null and c(.) > 0) or (c(. - 1) != null and c(.) > c(. - 1)))]
+              | all(.[]; $v[.].by | IN($who[]))))
+        | range($more) as $_ | $a]
+      else [] end) as $add
+    | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
 }

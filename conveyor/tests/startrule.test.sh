@@ -284,10 +284,11 @@ t_startoutpicked() {
   [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5 after its hold: $(cat "$C"); $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }
 # #5 (opened outside by n5, released): its text becomes the last of <edits> (a JSON list of [login, text], oldest
-# first, the first as n5 opened it), with that edit history (the gh stub's edits), of [<total>] versions.
+# first, the first as n5 opened it; a third item true: that version deleted from the history, as GitHub then gives it
+# with no text), with that edit history (the gh stub's edits), of [<total>] versions.
 edits5() { # <edits> [<total>]
   jq -c --argjson e "$1" --argjson n "${2:-null}" 'map(if .number == 5 then .body = $e[-1][1] | .editTotal = $n
-    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1]}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+    | .edits = [$e | to_entries[] | {by: .value[0], at: "2026-01-0\(.key + 1)T00:00:00Z", text: .value[1], deleted: (.value[2] == true)}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
 }
 # The card's issue (cardissueof(), as cardopen() gives it to visplan() and lintyes()) of #5, released and then edited
 # as <edits> (edits5()), is the released text 'body of 5' and then <the lines> it should count.
@@ -314,6 +315,29 @@ t_startoutyes() {
   yes5 "$o" '""' "the owner's lines, in a history of 101 versions GitHub gives 2 of" 101
   yes5 "$o" '""' "the owner's lines, with gh api graphql failing" '' 'gh() { [ "$2" != graphql ] || return 1; command gh "$@"; };'
   grep -q 'could not be read (gh api graphql); none is counted' "$T/$CASE/run.out" || fail "gh failing was not said: $(cat "$T/$CASE/run.out")"
+}
+# The owner's yes after the release of #5, with a version deleted from its history. Bug: n5's old edit deleted after
+# the pick (GitHub keeps it with no text) made the whole history unread, so the Board's later yes was lost and the
+# card stopped again for the same yes at every retry. A deleted version that may have added the line (n5 took the
+# owner's line out and wrote it again, and deleted that version; or a deleted version just before the Board's save,
+# which may have held n5's line) still counts no line, nor does a version with no text that is not deleted.
+t_startoutyesdeleted() {
+  local y='"\n\nVisible change approved: o, 2026-01-04 (Board user o)"' l='Visible change approved: o, 2026-01-04 (Board user o)'
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"n5\",\"new text\"],[\"m\",\"new text\\n\\n$l\"]]" "$y" "n5's deleted edit, then n5's change, then the Board's yes"
+  # Bug: n5's older deleted edit was still checked, though n5's version with no line came after it and only o and m
+  # saved after that.
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"n5\",\"new text\"],[\"o\",null,true],[\"m\",\"new text\\n\\n$l\"]]" "$y" "n5's deleted edit, n5's change, o's deleted edit, then the Board's yes"
+  # Only the last version to add the line is checked, so n5's line that the Board took out and wrote again keeps the
+  # yes (no deleted version here: this keeps the rule for deleted versions from checking every earlier add).
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5\\n\\n$l\"],[\"m\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"]]" "$y" "n5's line, the Board took it out, then the Board's yes"
+  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"n5\",null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, then n5's deleted edit, then n5's text with the line"
+  # Bug: only the versions up to the last add seen and the deleted ones were checked, so n5 writing the line again
+  # after o's deleted edit (which took it out) kept the yes o had taken back.
+  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"o\",null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, o's deleted edit, then n5's text with the line"
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"m\",\"body of 5\\n\\n$l\"]]" '""' "n5's deleted edit right before the line"
+  yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null],[\"m\",\"body of 5\\n\\n$l\"]]" '""' "a version with no text that is not deleted"
 }
 # approved() (lib/issues.sh) at the loop's turn: #5's card stopped for the owner's yes, keeping the released text. A
 # line n5 adds to #5 does not give the card back; the Board's yes then does. Bug: approved() counted the open list's
