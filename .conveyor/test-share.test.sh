@@ -88,6 +88,15 @@ got=$(LIMKB=$((df * 2)) SPACE=$T/space SHARE_DIR='' SHARE_WAIT=0 share_run lbl "
 # A command's own exit 75 is 1, so no test file that ran is read as one that did not start.
 SHARE_DIR='' share_run lbl "$T/ft75" bash -c 'exit 75' > /dev/null 2>&1; rc=$?
 [ "$rc" = 1 ] || no "share_run lbl $T/ft75 bash -c 'exit 75' exited $rc, not 1: a test's own 75 reads as a file that did not start"
+# Bug it catches: a file still waiting for its share when the run's limit fired was the last file begun in the log,
+# so testfails() named it as the file that ran out of time, though its tests never started. share_run logs
+# `TESTRUN wait` before the wait and `TESTRUN start` only once the command starts: none for a file that got no share.
+rm -f "$T/sl"
+SHARE_LOG=$T/sl SHARE_FILE=t/a.test.sh SHARE_DIR='' share_run lbl "$T/sa" true > /dev/null 2>&1
+LIMKB=$((df * 2)) SPACE=$T/space SHARE_LOG=$T/sl SHARE_FILE=t/b.test.sh SHARE_DIR='' SHARE_WAIT=0 share_run lbl "$T/sb" true > /dev/null 2>&1
+got=$(paste -sd'|' "$T/sl")
+[ "$got" = $'TESTRUN wait\tt/a.test.sh|TESTRUN start\tt/a.test.sh|TESTRUN wait\tt/b.test.sh' ] \
+  || no "share_run of t/a.test.sh with room, then of t/b.test.sh with none ($((df * 2)) KB asked, $df KB free), did not log a wait and a start for a and a wait alone for b: '$got'"
 
 [ "$fails" = 0 ] && echo "ok - the room check takes the lesser of the free space and the user's quota left, a want of quota names the biggest folders, and the wait for room ends before the file's own limit; a file whose temp folder cannot be made did not start"
 exit $fails

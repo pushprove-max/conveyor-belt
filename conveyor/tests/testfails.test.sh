@@ -419,6 +419,19 @@ EOF
   [ "$f" = '[{"sec":2,"file":"tests/c.test.sh"},["tests/a.test.sh","tests/c.test.sh"],["tests/a.test.sh","tests/c.test.sh"]]' ] \
     || fail "a run (exit 124) where tests/a.test.sh and tests/c.test.sh timed out and tests/b.test.sh passed: stopped and ownLimit do not name both timed-out files alone: $f"
 }
+# Bug it catches: the run's limit fired while tests/b.test.sh, the last file begun, still waited for its temp space
+# (share_run's `TESTRUN wait` line and no `TESTRUN start` line), so the timeout named b, whose tests never started,
+# and a run again that passed b called it flaky (NOTPASSED, PASSEDAGAIN). The timeout names a, which was running.
+t_testfailswaiting() {
+  mkdir -p "$T/$CASE"; cat > "$T/$CASE/cmd" <<'EOF'
+L=$CONVEYOR_TEST_LOG/run.log
+echo "== tests/a.test.sh" | tee -a "$L"; printf 'TESTRUN wait\ttests/a.test.sh\nTESTRUN start\ttests/a.test.sh\n' >> "$L"
+echo "== tests/b.test.sh" | tee -a "$L"; printf 'TESTRUN wait\ttests/b.test.sh\n' >> "$L"
+EOF
+  f=$(logfails 124 2 | jq -c '.timeout') || fail "the failures could not be read"
+  [ "$f" = '{"sec":2,"file":"tests/a.test.sh"}' ] \
+    || fail "a run (exit 124) with tests/a.test.sh running and tests/b.test.sh still waiting for its temp space: the timeout does not name a: $f"
+}
 
 # Bug: a test command that writes no runner log (a pack that runs one test file itself) had its failing cases under
 # no file: the Board could not say what failed. Such a run is one file, the command (the pack's test.command).

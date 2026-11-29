@@ -2247,7 +2247,7 @@ plugintest() { # <test file>
     # file is that file's to report.
     # Its output file is opened inside, so one that cannot be made is SHARE_NOSTART too.
     ( exec > "$o.plugin" 2>&1 || exit "$SHARE_NOSTART"; LIMKB=$((LIMKB * (n > 1 ? n : 1)))
-      failstop --in "$1:" share_run "$p (claude plugin test, a share for each of its $n test files)" "$o.tmp/p" env "${mk[@]}" claude plugin test . ) || s=$?
+      SHARE_LOG=$log SHARE_FILE=$1 failstop --in "$1:" share_run "$p (claude plugin test, a share for each of its $n test files)" "$o.tmp/p" env "${mk[@]}" claude plugin test . ) || s=$?
     # A run that did not start is not kept: the next plugin test file tries it again.
     [ "$s" != "$SHARE_NOSTART" ] || { cat "$o.plugin" 2>/dev/null; rm -f "$o.plugin"; return "$s"; }
   fi
@@ -2262,7 +2262,8 @@ plugintest() { # <test file>
 fshare() { # <test file> <command>...
   local t=$1; shift
   [ -z "${trc:-}" ] || set -- "${TRACE[@]}" "$o.trace" "$@"
-  share_run "test-changed: $t" "$o.tmp/f$fk" "$@"
+  # It logs when the file waits for its temp space and when it starts (SHARE_LOG, .conveyor/test-share.sh).
+  SHARE_LOG=$log SHARE_FILE=$t share_run "test-changed: $t" "$o.tmp/f$fk" "$@"
 }
 # The files a test file reads (issue 1619). In the loop's test step (CONVEYOR_TEST_LOG), on a host where strace can
 # trace this run's children (Linux) and says nothing doing so, each test file run whole runs under strace: a file run
@@ -2521,7 +2522,7 @@ for t in $(printf '%s\n' "${!ecases[@]}" | LC_ALL=C sort); do
   # that did not start, as share_run's folder is.
   ( exec > "$o.e$k" 2>&1 || exit "$SHARE_NOSTART"
     [ -z "$slots" ] || slot_mine
-    share_run "test-changed: $t" "$o.tmp/e$k" "${et[@]}" env CONVEYOR_TEST_FILE="$t" BASH_ENV="$o.hook" CONVEYOR_TEST_TIMES="$o.e$k.times" \
+    SHARE_LOG=$log SHARE_FILE=$t share_run "test-changed: $t" "$o.tmp/e$k" "${et[@]}" env CONVEYOR_TEST_FILE="$t" BASH_ENV="$o.hook" CONVEYOR_TEST_TIMES="$o.e$k.times" \
       CONVEYOR_SHELL_TEST_CASE="${ecases[$t]}" ${FAILFAST:+"CONVEYOR_TEST_FAILFAST=$FAILFAST"} bash conveyor/conveyor.test.sh ) < /dev/null &
   epid[$t]=$!; erun[$!]=$t
   [ -z "$slots" ] || slot_free
