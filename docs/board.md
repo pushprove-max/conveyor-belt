@@ -174,8 +174,9 @@ Click the button, then click it again. The text next to the button shows that th
 
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are
 using it when a field has the cursor, a field has text that you typed (also on another tab), a button or a question
-waits for you to confirm, or a request has no answer yet. Then the page shows **New version.** and a **Reload** button next to the
-status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
+waits for you to confirm, or a request has no answer yet. The read of **Open at start** is the one request that does
+not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
+**Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
 field, or when you go to another browser tab. Click **Reload** to load the new version at once.
 
 When a script file that the whole page needs does not load, the page shows "The page could not load all of its files."

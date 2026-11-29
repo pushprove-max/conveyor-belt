@@ -548,8 +548,9 @@
   }
   // A page left open picks up a newer copy of itself, but only when the owner loses nothing by it: no focused field,
   // no field with text the owner typed, no two-click button or question that waits for its second click, no request
-  // in flight. Until then the head says "New version. Reload" beside the status mark; the page reloads once it is idle
-  // (looked at on each tick and each keystroke) or hidden.
+  // in flight (but for the uncounted open.json read, which the new copy does again). Until then the head says "New
+  // version. Reload" beside the status mark; the page reloads once it is idle (looked at on each tick and each
+  // keystroke) or hidden.
   let newer = false, reloading = false;
   // A field the owner typed in, by its panel, label and place among the panel's fields of that label (each project's
   // version in Release has the same label): a panel draws a field again (with the draft it keeps) as a new element in
