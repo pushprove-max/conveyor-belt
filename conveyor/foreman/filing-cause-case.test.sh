@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# The Foreman's filing hook (foreman.sh filing, filing-cause.sh) reads a `case` in a `$(...)` part as Bash does: the
+# `)` that ends a pattern (`case x in x) :;; esac`) ends no part, so the part ends at its own `)`.
+# Bug caught: each scanner (uncommented, unquoted, filing_cmd, toplevel) took the pattern's `)` as the end of the part,
+# so a `## Cause` shell comment after it in a `"...$(...)..."` body counted as the Cause section and let the issue through.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+# case_ <name>: a project alpha and a host file naming it.
+case_() {
+  T=$B/$1 M=$B/$1/alpha CASE=$1
+  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
+  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
+    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+}
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+# hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
+hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
+# refused <command> [<what>]: the hook refuses it for its missing Cause section; <what> names the issue in the failure.
+refused() {
+  out=$(hook "$1")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause"))' <<<"$out" >/dev/null \
+    || fail "${2:-a fix issue whose only Cause heading is a shell comment} was not refused; command: $1; output: $out"
+}
+# lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check, after the one these cases check
+# (filing-donewhen.test.sh checks that one).
+lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null; }
+# filed <command>: the hook lets it through with no word, or with lastonly.
+filed() { out=$(hook "$1"); [ -z "$out" ] || lastonly || fail "an issue with its own Cause section and benefit line was refused; command: $1; output: $out"; }
+G='gh issue create --label bug --title Example --body "The form fails.'
+
+# uncommented: the issue's proof. The `## Cause` line after the pattern's `)` is a comment in the part, not body text;
+# also after a `(x)` pattern, two cases, a here-document, and an `esac` that is a word of `echo`, not the case's end.
+# A `case` split by a line continuation (`ca\<newline>se`) is still `case` to Bash: the scanners read it as two words.
+# A backslash and a newline in a single quote are text: uncommented joined `es\<newline>ac` there into an `esac`.
+t_comment() {
+case_ comment
+refused "$G"$'\n$(case x in x) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(ca\\\nse x in x) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(case \'x; es\\\nac y\' in *) :;; esac\n## Cause\n)\nBenefit: y"'
+# A substitution in the case word is part of the word: opencase read its `(` where `in` must come and closed the case.
+refused "$G"$'\n$(case $(printf x) in x) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(case `printf x` in x) :;; esac\n## Cause\n)\nBenefit: y"'
+# A backquote part in a quoted case word is quoted text: uncommented read it raw, so the case closed at `x)`.
+refused "$G"$'\n$(case "`printf x`" in x) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(case x in (x) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(case x in x) :;; esac; case y in y) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(cat <<EOF\nx\nEOF\ncase x in x) :;; esac\n## Cause\n)\nBenefit: y"'
+refused "$G"$'\n$(case x in x) echo esac;; esac\n## Cause\n)\nBenefit: y"'
+}
+
+# filing_cmd: the `;;` in the part is no end of the gh command, so a real Cause section after the part's own `)` counts;
+# also after an empty part and after a `case` that is a word of `echo` (no case is open, so its `)` ends the part).
+# With two arms the case stays open after the first `;;`: filing_cmd read only the text after it, so `z)` ended the part.
+t_after() {
+case_ after
+filed "$G"$'\n$(case x in x) echo y;; esac)\n## Cause\nThe cache is stale.\nBenefit: y"'
+filed "$G"$'\n$(case x in x) echo y;; z) :;; esac)\n## Cause\nThe cache is stale.\nBenefit: y"'
+# A `case` in a pattern (`z|case)`) opens no case: filing_cmd counted it, so the part never ended and the Cause section
+# of a later command's here-document was read as the issue's.
+refused "gh issue create --label bug --title Example --body 'The form fails.' \$(case x in x) :;; z|case) :;; esac); cat <<'EOF'"$'\n## Cause\nThe cache is stale.\nBenefit: y\nEOF' 'a fix issue whose only Cause section is in a later command'
+filed "$G"$'\n$()\n## Cause\nThe cache is stale.\nBenefit: y"'
+filed "$G"$'\n$(echo case)\n## Cause\nThe cache is stale.\nBenefit: y"'
+}
+
+# unquoted: a `<<EOF` after the pattern's `)` is a here-document in the part, so its `## Cause` line is body text.
+t_heredoc() {
+case_ heredoc
+filed 'gh issue create --label bug --title Example --body "$(case x in x) :;; esac'$'\ncat <<EOF\n## Cause\nThe cache is stale.\nBenefit: y\nEOF\n)"'
+}
+
+# toplevel: a `--body-file` after the pattern's `)` is in the part, not an option of the gh command, so the command's
+# own body file is read: c.md has a Cause section, n.md has none. The part prints nothing (`:`), so its `--body-file`
+# is no argument of gh at all.
+t_bodyfile() {
+case_ bodyfile
+printf '## What happens now\nx\n## Cause\ny\nBenefit: z\n' > "$M/c.md"
+printf '## What happens now\nx\nBenefit: z\n' > "$M/n.md"
+filed 'gh issue create --label bug --title Example $(case x in x) : --body-file n.md;; esac) --body-file c.md'
+refused 'gh issue create --label bug --title Example $(case x in x) : --body-file c.md;; esac) --body-file n.md'
+}
+
+cases=(comment after heredoc bodyfile)
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [filing-cause-case]"
