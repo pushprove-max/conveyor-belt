@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: the test actions' debug run (lib/testdebug.sh): `testaction debug <test file> <case> <cli>:<model>:<effort>...`
+# starts 1 to 3 root-cause debuggers of one case, each in a writable worktree of main of its own. Their fixture is
+# tdsetup here, on testaction.test.sh's tasetup and tarec.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The setup of a debug run: tasetup's main, its tests/x.test.sh with two cases, one and two, its tests/y.test.mjs with
+# the case "Queue: one", and the pack's test.fileCommand $STUB/td-file, a runner that runs the cases its run list
+# (CONVEYOR_TEST_RERUN) names of the file, or every case when it names none, each case writing its name to
+# $STUB/td-ran.<the worktree's name> (of y.test.mjs, the names the list gives). claude and codex
+# are one debugger, $STUB/td-cli: it keeps its CLI and arguments ($STUB/td-args.<id>), its prompt ($STUB/td-prompt.<id>),
+# where it runs and whether it can write there ($STUB/td-where.<id>); runs the command its prompt names to run the case
+# alone; writes fix.txt; waits for $STUB/td-go; and ends with a report in its CLI's output form.
+tdsetup() {
+  tasetup
+  printf '%s\n' 't_one() { echo one; }' 't_two() { echo two; }' > "$R/tests/x.test.sh" \
+    && printf '%s\n' "test('Queue: one', () => {});" > "$R/tests/y.test.mjs" && git -C "$R" add tests/y.test.mjs && git -C "$R" commit -qam 'two cases' \
+    || fail "the test files' cases could not be committed"
+  # A pass-through timeout that keeps the limit a CLI is started under ($STUB/td-limit.<the worktree's name>).
+  local real; real=$(type -P timeout) || fail "no timeout command"
+  printf '#!/usr/bin/env bash\ncase $3 in claude|codex) printf %%s "$2" > "$STUB/td-limit.${PWD##*/}" ;; esac\nexec %q "$@"\n' "$real" > "$STUB/timeout" \
+    && chmod +x "$STUB/timeout" || fail "the timeout stand-in could not be written"
+  cat > "$STUB/td-file" <<'EOF'
+[[ $1 == *.sh ]] || { awk -F'\t' -v f="$1" '$1 == "fail" && $2 == f { print $3 }' "$CONVEYOR_TEST_RERUN" >> "$STUB/td-ran.${PWD##*/}"; exit 0; }
+. "$1"
+cs=$(awk -F'\t' -v f="$1" '$1 == "fail" && $2 == f && $3 != "" { print $3 }' "$CONVEYOR_TEST_RERUN")
+[ -n "$cs" ] || cs=$(declare -F | sed -n 's/^declare -f t_//p')
+for c in $cs; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done
+EOF
+  tune --arg c "bash $STUB/td-file" '.test.fileCommand = $c'
+  # stub: claude and codex as one debugger, so a case sees what each was given and did, and holds it running.
+  cat > "$STUB/td-cli" <<'EOF'
+#!/usr/bin/env bash
+. "$STUB/wait-poll"
+id=${PWD##*/}
+printf '%s\n' "${0##*/} $*" > "$STUB/td-args.$id"; p=$(cat); printf '%s\n' "$p" > "$STUB/td-prompt.$id"
+{ pwd; git rev-parse HEAD; git symbolic-ref -q HEAD || echo detached; } > "$STUB/td-where.$id"
+eval "$(sed -n 's/^Run the case alone: //p' <<<"$p")"
+{ echo fixed > fix.txt; } 2>/dev/null; echo "write $?" >> "$STUB/td-where.$id"
+wait_poll [ -e "$STUB/td-go" ]
+t="Cause: a shared port"
+if [ "${0##*/}" = codex ]; then jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
+else jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'; echo '{"type":"result","is_error":false,"result":"end"}'; fi
+EOF
+  # stub: the shared claude and codex stubs run no command their prompt names and write no file where they run.
+  chmod +x "$STUB/td-cli" && cp "$STUB/td-cli" "$STUB/claude" && cp "$STUB/td-cli" "$STUB/codex" || fail "the debugger stubs could not be written"
+}
+
+# Bugs it catches: debuggers of one ask that the Board cannot tell as one round (no round, or each its own); a debugger
+# that reads main's checkout, or one shared checkout, or one it cannot write (a judge's), so it cannot try its fix; one
+# that runs the whole file, not the case; a report or fix lost with the worktree; a debugger on the Tests seat in
+# place of the CLI, model and effort it was asked for, or with a judge's read-only tools; debuggers that pass the
+# TAMAX running actions (two others run here, so the second debugger waits as queued).
+t_tadebug() {
+  tdsetup; local ids a b sha wt id out
+  sha=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$ST/testactions" || fail "the test actions' folder could not be made"
+  for id in 0000000000r1 0000000000r2; do
+    jq -cn --arg id "$id" --argjson p "$$" '{id: $id, action: "run", state: "running", pid: $p, asked: 1}' > "$ST/testactions/$id.json"
+  done
+  ids=$(loop testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:low 2>&1) || fail "testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:low was refused: $ids"
+  a=$(sed -n 1p <<<"$ids") b=$(sed -n 2p <<<"$ids")
+  [[ $a =~ ^[0-9a-f]{12}$ && $b =~ ^[0-9a-f]{12}$ ]] && [ "$(wc -l <<<"$ids")" = 2 ] || fail "testaction debug with 2 debuggers did not print 2 ids: $ids"
+  # Polled: each session runs in the background, apart from the ask; its record is the only sign of how far it is.
+  wait_until "[ -s '$STUB/td-where.$a' ]" "cat '$ST/testactions/$a.json' '$ST/testactions/$a.err'" || fail "testaction debug ... claude:m-debug:high: the first debugger did not start"
+  [ "$(tarec "$a" .state):$(tarec "$b" .state)" = running:queued ] && [ ! -e "$T/$CASE/cards/testactions/$b" ] \
+    || fail "testaction debug with 2 debuggers beside 2 running actions: the first does not run and the second wait, as TAMAX (3) allows: $(tarec "$a" .state) $(tarec "$b" .state)"
+  : > "$STUB/td-go"
+  for id in "$a" "$b"; do
+    wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "testaction debug: the debugger $id did not end done"
+  done
+  out=$(jq -sc 'map([.action, .file, .case, .cli, .model, .effort, .commit, .round, .limit])' "$ST/testactions/$a.json" "$ST/testactions/$b.json")
+  [ "$out" = "[[\"debug\",\"tests/x.test.sh\",\"one\",\"claude\",\"m-debug\",\"high\",\"$sha\",\"$a\",2700],[\"debug\",\"tests/x.test.sh\",\"one\",\"codex\",\"x-debug1\",\"low\",\"$sha\",\"$a\",2700]]" ] \
+    || fail "testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:low: the records do not hold each debugger's action, case, CLI, model, effort, main's commit, one round and the 45-minute limit: $out"
+  for id in "$a" "$b"; do
+    wt=$T/$CASE/cards/testactions/$id
+    [ "$(cat "$STUB/td-where.$id")" = "$wt"$'\n'"$sha"$'\ndetached\nwrite 0' ] || fail "the debugger $id did not work in a writable detached worktree of main at $wt: $(cat "$STUB/td-where.$id")"
+    [ "$(cat "$STUB/td-ran.$id" 2>&1)" = one ] || fail "the debugger $id's command to run the case one alone ran: $(cat "$STUB/td-ran.$id" 2>&1)"
+    # tarun() writes the record done before it removes the worktree, so the case waits for the removal.
+    wait_until "[ ! -e '$wt' ] && [ ! -e '$wt.run' ] && [ ! -e '$wt.rerun' ]" "ls -d '$wt'*" || fail "the debugger $id's worktree, run script or run list was left: $(ls -d "$wt"* 2>&1)"
+    [ "$(cat "$STUB/td-limit.$id" 2>&1)" = 2700 ] || fail "the debugger $id's CLI was not started under the 45-minute limit: $(cat "$STUB/td-limit.$id" 2>&1)"
+    [ "$(cat "$ST/testactions/$id.txt")" = 'Cause: a shared port' ] || fail "the debugger $id's report was not kept: $(cat "$ST/testactions/$id.txt" 2>&1)"
+    grep -qxF '+++ b/fix.txt' "$ST/testactions/$id.diff" && grep -qxF '+fixed' "$ST/testactions/$id.diff" || fail "the debugger $id's diff against $sha was not kept: $(cat "$ST/testactions/$id.diff" 2>&1)"
+  done
+  [ "$(git -C "$R" worktree list | wc -l)" = 1 ] || fail "a debugger's worktree is still listed: $(git -C "$R" worktree list)"
+  grep -q -- '--model m-debug --effort high --permission-mode acceptEdits' "$STUB/td-args.$a" && grep -q -- '--tools Read,Grep,Glob,Bash,Edit,Write' "$STUB/td-args.$a" \
+    || fail "the claude debugger was not started on its model and effort with tools that run commands and edit, its edits accepted in its worktree alone: $(cat "$STUB/td-args.$a")"
+  # Its commands run in Claude Code's sandbox, which writes in the worktree and /tmp alone, with no way out of it, and
+  # the session does not start without it.
+  out=$(sed -nE 's/.* --settings (\{.*\}) --strict-mcp-config .*/\1/p' "$STUB/td-args.$a")
+  jq -e '.sandbox | .enabled == true and .failIfUnavailable == true and .autoAllowBashIfSandboxed == true and .allowUnsandboxedCommands == false
+    and (.filesystem.allowWrite | index("/tmp"))' <<<"$out" > /dev/null || fail "the claude debugger's commands do not run in a sandbox that holds them in its worktree: $(cat "$STUB/td-args.$a")"
+  grep -q -- '-s workspace-write .*-m x-debug1 -c model_reasoning_effort="low"' "$STUB/td-args.$b" || fail "the codex debugger was not started on its model and effort in a sandbox it may write: $(cat "$STUB/td-args.$b")"
+  # The brief asks for the report's headings in their order, in at most 80 lines, and names the case.
+  out=$(cat "$STUB/td-prompt.$a")
+  [ "$(grep -oE '^(Cause|Evidence|Fault|Runs|Fix):' <<<"$out" | paste -sd ' ')" = 'Cause: Evidence: Fault: Runs: Fix:' ] && grep -qF 'at most 80 lines' <<<"$out" \
+    && grep -qxF 'Test file: tests/x.test.sh' <<<"$out" && grep -qxF 'Case: one' <<<"$out" || fail "the debugger's brief does not ask for Cause, Evidence, Fault, Runs and Fix in that order in at most 80 lines, for the case one: $out"
+}
+
+# Bugs it catches: a 4th debugger started past the limit of 3; a case the file does not define, or the first word of
+# one ("Queue" of "Queue: one", which a runner runs as no case), sent to debuggers, who would each spend their time on
+# nothing. Each is refused, saying why, before any record, worktree or session.
+t_tadebugrefuse() {
+  tdsetup
+  tdrefused '1 to 3 debuggers, not 4' tests/x.test.sh one claude:m:low claude:m:low claude:m:low claude:m:low
+  tdrefused 'has no case "three"' tests/x.test.sh three claude:m:low
+  tdrefused 'has no case "Queue"' tests/y.test.mjs Queue claude:m:low
+}
+
+# Bug it catches: a debugger whose diff could not be written (a full disk) marked done and its worktree, the one copy
+# of its fix, removed. Here the diff's file cannot be made, as a folder holds its name. A case of a node test file,
+# by its whole name, is a case to debug.
+t_tadebugkeep() {
+  tdsetup; local id wt out
+  id=$(loop testaction debug tests/y.test.mjs 'Queue: one' claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
+    || fail "testaction debug tests/y.test.mjs 'Queue: one' claude:m:low did not start one debugger: $id"
+  wt=$T/$CASE/cards/testactions/$id
+  mkdir "$ST/testactions/$id.diff.new" && : > "$STUB/td-go" || fail "the debugger's diff could not be blocked"
+  wait_until "[ \"\$(tarec $id .state)\" = failed ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "testaction debug: the debugger $id whose diff was not kept did not end failed"
+  out=$(tarec "$id" .reason)
+  [[ $out == *"its diff could not be kept: its worktree $wt is left"* ]] || fail "the debugger $id's record does not say its diff was not kept and where its worktree is: $out"
+  [ "$(cat "$wt/fix.txt" 2>&1)" = fixed ] && [ ! -e "$ST/testactions/$id.diff" ] || fail "the debugger $id's worktree with its fix was not kept: $(ls -a "$wt" "$ST/testactions" 2>&1)"
+  [ "$(cat "$STUB/td-ran.$id" 2>&1)" = 'Queue: one' ] || fail "the debugger $id's run list did not name the case 'Queue: one' alone: $(cat "$STUB/td-ran.$id" 2>&1)"
+}
+tdrefused() { # <the reason> <the words of testaction debug>...
+  local why=$1 out; shift
+  out=$(loop testaction debug "$@" 2>&1); [ $? = 2 ] && grep -qF -- "$why" <<<"$out" || fail "testaction debug $* was not refused (exit 2) with the reason $why: $out"
+  [ ! -d "$ST/testactions" ] && ! compgen -G "$STUB/td-args.*" > /dev/null && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] \
+    || fail "testaction debug $* started something: $(ls "$ST/testactions" "$STUB" 2>&1)"
+}

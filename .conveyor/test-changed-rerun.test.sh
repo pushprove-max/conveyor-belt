@@ -120,6 +120,11 @@ p_nodecases() {
   printf 'fail\t%s\ttwo (x) [y]\n' "$n" > "$T/rerun"
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | tr '\n' ' ')
   [ "$got" = "two " ] && [ "$(cat "$T/rc")" = 0 ] && ok "on a clean tree, a node test file runs only the list's failed case" || no "node, clean tree: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
+  # Catches a one-file run (test.fileCommand, as a debugger's run of one case: conveyor.sh testaction debug) that ran
+  # the whole node file: the file was chosen before the list was read, so its `fail` case was taken as no filter.
+  rm -f "$R/ran"; (cd "$R" && CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun bash .conveyor/test-changed.sh --file "$n") > "$T/out" 2>&1; echo $? > "$T/rc"
+  got=$(ranlines "$R/ran" | tr '\n' ' ')
+  [ "$got" = "two " ] && [ "$(cat "$T/rc")" = 0 ] && ok "a one-file run of a node test file runs only the list's failed case" || no "node, --file $n: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
   echo 'void 0;' >> "$R/$n"
   printf 'ok\t%s\tone\nok\t%s\ttwo (x) [y]\n' "$n" "$n" > "$T/rerun"
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | tr '\n' ' ')

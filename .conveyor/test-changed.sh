@@ -1926,10 +1926,11 @@ if [ -s "$RERUN" ]; then
   # A file the list names failed cases of runs though no change selects it: the loop runs a card's failing cases on
   # main (mainred.sh verdicts()), where nothing changed. Of the engine's runner, only when a case it names is one; of
   # a node test file, those cases alone (only, below). A `fail` line naming no case (a file that failed naming none, or
-  # ran out of time) runs its file whole, the runner too.
+  # ran out of time) runs its file whole, the runner too. In one-file mode the file is chosen already, and a `fail` line
+  # naming a case of it (conveyor.sh testaction debug) still runs that case alone.
   whole=$(awk -F'\t' '$1 == "fail" && $3 == "" {print $2}' "$RERUN")
   while IFS=$'\t' read -r k f c; do
-    [ "$k" = fail ] && [ -f "$f" ] && [ -z "${run[$f]:-}" ] || continue
+    [ "$k" = fail ] && [ -f "$f" ] && { [ -z "${run[$f]:-}" ] || [ "$f" = "$ONE" ]; } || continue
     case $f in conveyor/tests/*.test.sh) ! grep -qxF -- "$f" <<<"$whole" || { [ -z "$again" ] || { run[conveyor/conveyor.test.sh]=1; cases=$again; }; continue; }
       # A case the file does not have (the split check's run with no case selected, lib/speedproof.sh splitstart():
       # conveyor-no-case) runs the file's start-up alone: the runner with no case, timed as the file.

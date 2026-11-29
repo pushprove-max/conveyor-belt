@@ -596,27 +596,27 @@ directcases() { # <card> <worktree> <issue json> <test file>
 # with no row) holds it as a whole name: no letter or digit just before it (a prefix such as t_ may be), and no letter,
 # digit or _ just after it, so t_slotwholeclock does not hold the case slotwhole. The name is the start line's head
 # (t_x(), @test "x", the first argument of test( or it(), not the rest of the line, so a case of one line that calls a
-# helper (t_autoreruledn() { autoreruled narrow; }) does not hold a case named as the helper. Every case is gone when
-# the file is.
+# helper (t_autoreruledn() { autoreruled narrow; }) does not hold a case named as the helper (casenames(): those heads,
+# one a line, quotes and all; it fails for a language with no row). Every case is gone when the file is.
 casesgone() { # <worktree> <test file> <cases>
-  local st kept
+  local kept
   [ -e "$1/$2" ] || { awk 'NF' <<<"$3"; return 0; }
-  st=$(casestarts "$1" "$2")
-  if [ "$(head -n 1 <<<"$st")" = row ]; then
-    # The name is read from the start line as the file holds it, escapes and all, and unescaped after: on the plain line
-    # an escaped quote (test('the project\'s rows')) would end the name early, so the case would read as gone.
-    kept=$(tail -n +2 <<<"$st" | cut -f1 | awk 'NR == FNR { n[$1]; next } FNR in n' - "$1/$2" \
-      | sed -E -e 's/^[[:space:]]*(function[[:space:]]+)?((t_|test)[A-Za-z0-9_]*)[[:space:]]*\(\).*/\2/' -e t \
-      -e 's/^[[:space:]]*@test[[:space:]]+("(\\.|[^"\\])*"|[^[:space:]]+).*/\1/' -e t \
-      -e "s/^[[:space:]]*[xf]?(it|test)(\\.[A-Za-z]+)?[[:space:]]*\\([[:space:]]*(\"(\\\\.|[^\"\\\\])*\"|'(\\\\.|[^'\\\\])*'|\`(\\\\.|[^\`\\\\])*\`).*/\\3/" -e t -e 's/,.*//' \
-      | sed 's/\\\(.\)/\1/g')
-  else kept=$(sed 's/\\\(.\)/\1/g' "$1/$2" 2>/dev/null); fi
+  kept=$(casenames "$1" "$2") || kept=$(sed 's/\\\(.\)/\1/g' "$1/$2" 2>/dev/null)
   K=$kept awk 'function held(c,   s, i, n, b, a) { n = length(c); s = ENVIRON["K"]
       while ((i = index(s, c)) > 0) { b = substr(s, i - 1, 1); a = substr(s, i + n, 1)
         if ((i == 1 || b !~ /[A-Za-z0-9]/) && a !~ /[A-Za-z0-9_]/) return 1
         s = substr(s, i + 1) }
       return 0 }
     $0 != "" && !held($0)' <<<"$3"
+}
+casenames() { # <worktree> <test file>
+  local st; st=$(casestarts "$1" "$2"); [ "$(head -n 1 <<<"$st")" = row ] || return 1
+  # Read with its escapes, unescaped after: on the plain line an escaped quote (test('a\'b')) would end the name early.
+  tail -n +2 <<<"$st" | cut -f1 | awk 'NR == FNR { n[$1]; next } FNR in n' - "$1/$2" \
+    | sed -E -e 's/^[[:space:]]*(function[[:space:]]+)?((t_|test)[A-Za-z0-9_]*)[[:space:]]*\(\).*/\2/' -e t \
+    -e 's/^[[:space:]]*@test[[:space:]]+("(\\.|[^"\\])*"|[^[:space:]]+).*/\1/' -e t \
+    -e "s/^[[:space:]]*[xf]?(it|test)(\\.[A-Za-z]+)?[[:space:]]*\\([[:space:]]*(\"(\\\\.|[^\"\\\\])*\"|'(\\\\.|[^'\\\\])*'|\`(\\\\.|[^\`\\\\])*\`).*/\\3/" -e t -e 's/,.*//' \
+    | sed 's/\\\(.\)/\1/g'
 }
 hollowproof() { # <card> <worktree> <issue json> <test file>
   local wt=$2 f=$4 c x cs starts='' gone=() uncov=() cov s j why='' found='' old='' sc d
