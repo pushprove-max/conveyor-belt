@@ -164,7 +164,8 @@ Cards:
   next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
   later commit's `Depends on:` line does not hold it. When `land-branch` landed the card before it kept that tip, or git
   no longer has that tip, `retry <card id>` and Approve refuse the card and name `retry <card id> --fresh`, which lands
-  the branch's tip now. With no kept patch, the card starts from the branch's tip. A card that lands
+  the branch's tip now. When the branch is gone too, put the branch back before `--fresh`, or shut the card. With no
+  kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
   change is already on main, Needs you says so.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
@@ -234,7 +235,7 @@ Tests:
   card's text. The card's next build reads the approval from there. The Board then retries the card (Approve) or
   shuts it (Decline). For a `land-branch` card whose kept patch `retry <card id>` refuses (see `retry` above), Approve
   refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
-  takes the commit messages of the branch's tip now.
+  takes the commit messages of the branch's tip now. When the branch is gone, the card's text takes no commit messages.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
   stops that build ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up

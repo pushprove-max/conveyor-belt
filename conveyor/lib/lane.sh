@@ -211,22 +211,22 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
 # The commit whose messages stand in for the issue of land-branch card <card> (branchjoin()) when the next card lands
 # the patch its block kept: the tip its picked line names (landbranch() read it once, and the card's work was built on
 # it), not the branch's tip now. A commit the branch gained since is not in that patch, and its `Depends on:` line
-# would make the next card wait for an issue the patch does not need (testpick()). With the branch gone (<tip now>
-# ""), "": nothing of it can be read. With the branch there, a picked line that names no tip (a card picked before the
-# line named one) or a tip git no longer has is refused (exit 1) with a line that names the card: the branch can have
-# been amended since, before or after the pick, so neither its tip now nor its reflog tells which tip the patch was
-# made from, and the wrong one can lose a `Depends on:` line the patch needs. `retry --fresh` lands the branch's tip
-# now instead. A tip of any other shape is refused with a line that names it. Nothing changes on a refusal.
+# would make the next card wait for an issue the patch does not need (testpick()). A picked line that names no tip (a
+# card picked before the line named one) or a tip git no longer has is refused (exit 1) with a line that names the
+# card, the branch there or gone (<tip now> ""): the branch can have been amended or renamed since, before or after the
+# pick, so neither its tip now nor its reflog tells which tip the patch was made from, and the wrong one, or none, can
+# lose a `Depends on:` line the patch needs. `retry --fresh` lands the branch's tip now instead; with the branch gone,
+# once it is back. A tip of any other shape is refused with a line that names it. Nothing changes on a refusal.
 branchkepttip() { # <card> <its lines> <tip now>
-  local t
+  local t fresh="\`retry $1 --fresh\` lands the branch's tip now"
+  [ -n "$3" ] || fresh="its branch is gone: put the branch back, then \`retry $1 --fresh\` lands its tip, or shut the card"
   t=$(jq -rs 'map(select(.step == "picked")) | first | .tip // "" | strings' <<<"$2") || t=''
-  [ -n "$t" ] || [ -z "$3" ] || { echo "conveyor: card $1 was picked before its picked line named the tip of its branch: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. \`retry $1 --fresh\` lands the branch's tip now" >&2; return 1; }
-  if [ -z "$t" ]; then echo ""
+  if [ -z "$t" ]; then
+    echo "conveyor: card $1 was picked before its picked line named the tip of its branch: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. $fresh" >&2; return 1
   elif ! [[ $t =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
     echo "conveyor: the picked line of card $1 names tip $t, which is no commit id; nothing changed" >&2; return 1
   elif git cat-file -e "$t^{commit}" 2>/dev/null; then echo "$t"
-  elif [ -z "$3" ]; then echo ""
-  else echo "conveyor: the picked line of card $1 names tip $t, which git no longer has: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. \`retry $1 --fresh\` lands the branch's tip now" >&2; return 1; fi
+  else echo "conveyor: the picked line of card $1 names tip $t, which git no longer has: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. $fresh" >&2; return 1; fi
 }
 # The body of the entry of TACARDS that land-branch card <card> joined as "Branch: <branch>" set to the body of
 # <issue>, branchissue()'s json, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()

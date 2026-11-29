@@ -113,7 +113,9 @@ t_branchareas() {
 # tip git has not gave the branch's tip now, or a tip from the branch's reflog, and an amend before or after the pick
 # can have stripped either of a `Depends on:` line the kept patch needs. It gives the picked line's tip (NEW, the
 # amended tip now, is never given). Refused (nothing, exit 1, a line that names it): no tip, a tip that is no commit
-# id and one git has not. With the branch gone (tip now ""), nothing, exit 0.
+# id and one git has not. A second bug: with the branch gone (tip now "", renamed or deleted), no tip and a tip git has
+# not gave "" with exit 0, so branchjoin() wrote a body with no `Depends on:` line at all. Both are refused too, with
+# a line that says the branch is gone; a tip git still has is given as with the branch there.
 t_branchkepttip() {
   local tip new
   branchsetup; lane one o.txt oh; tip=$(git -C "$R" rev-parse one)
@@ -121,15 +123,37 @@ t_branchkepttip() {
     && [ "$new" != "$tip" ] || fail "branch one could not be amended"
   fx_in 'lp() { line c1-0 0 picked ok "$1"; }
     for p in "{\"branch\":\"one\",\"tip\":\"'"$tip"'\"}|'"$new"'" "{\"branch\":\"one\"}|'"$new"'" "{\"branch\":\"one\",\"tip\":\"one\"}|'"$new"'" "{\"branch\":\"one\",\"tip\":\"'"${tip//?/0}"'\"}|'"$new"'" \
-      "{\"branch\":\"one\"}|" "{\"branch\":\"one\",\"tip\":\"'"${tip//?/0}"'\"}|"; do
+      "{\"branch\":\"one\"}|" "{\"branch\":\"one\",\"tip\":\"'"${tip//?/0}"'\"}|" "{\"branch\":\"one\",\"tip\":\"'"$tip"'\"}|"; do
       t=$(branchkepttip c1-0 "$(lp "${p%|*}")" "${p##*|}" 2>> "$ST/kt.err"); echo "[$t] $?"; done; cat "$ST/kt.err"'
-  local want="[$tip] 0"$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n''[] 0'$'\n''[] 0'
-  [ "$RC" = 0 ] && [ "$(head -n 6 "$T/$CASE/run.out")" = "$want" ] \
-    && sed -n 7p "$T/$CASE/run.out" | grep -qF "card c1-0 was picked before its picked line named the tip of its branch" \
-    && [ "$(sed -n 8p "$T/$CASE/run.out")" = "conveyor: the picked line of card c1-0 names tip one, which is no commit id; nothing changed" ] \
-    && sed -n 9p "$T/$CASE/run.out" | grep -qF "names tip ${tip//?/0}, which git no longer has" \
-    && [ "$(wc -l < "$T/$CASE/run.out")" = 9 ] \
-    || fail "branchkepttip c1-0 <tip now> of picked lines (tip now NEW=$new, branch one amended from $tip): tip $tip, no tip, tip 'one', tip ${tip//?/0}, then with the branch gone no tip and tip ${tip//?/0}, gave (want $(tr '\n' ' ' <<<"$want")then the three refusals naming no tip, tip one and tip ${tip//?/0}; exit $RC): $(cat "$T/$CASE/run.out")"
+  local want="[$tip] 0"$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n'"[$tip] 0"
+  [ "$RC" = 0 ] && [ "$(head -n 7 "$T/$CASE/run.out")" = "$want" ] \
+    && sed -n 8p "$T/$CASE/run.out" | grep -qF "card c1-0 was picked before its picked line named the tip of its branch" \
+    && [ "$(sed -n 9p "$T/$CASE/run.out")" = "conveyor: the picked line of card c1-0 names tip one, which is no commit id; nothing changed" ] \
+    && sed -n 10p "$T/$CASE/run.out" | grep -qF "names tip ${tip//?/0}, which git no longer has" \
+    && sed -n 11p "$T/$CASE/run.out" | grep -F "card c1-0 was picked before its picked line named the tip of its branch" | grep -qF "its branch is gone: put the branch back" \
+    && sed -n 12p "$T/$CASE/run.out" | grep -F "names tip ${tip//?/0}, which git no longer has" | grep -qF "its branch is gone: put the branch back" \
+    && [ "$(wc -l < "$T/$CASE/run.out")" = 12 ] \
+    || fail "branchkepttip c1-0 <tip now> of picked lines (tip now NEW=$new, branch one amended from $tip): tip $tip, no tip, tip 'one', tip ${tip//?/0}, then with the branch gone no tip, tip ${tip//?/0} and tip $tip, gave (want $(tr '\n' ' ' <<<"$want")then the five refusals naming no tip, tip one, tip ${tip//?/0}, then no tip and tip ${tip//?/0} with the branch gone; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# The issue's proof, through the real callers. Bug it catches: a land-branch card picked before picked lines named
+# their tip, whose kept patch was made from a commit that says `Depends on: #7`, was given back by `retry`
+# (branchback()) or the Board's Approve (cardyeson()) after its branch was renamed, with a body that has no
+# `Depends on:` line (branchkepttip() gave "" for a gone branch): testpick() could pick the patch while #7 was open.
+# Both now refuse the card with a line that says the branch is gone, and add no entry.
+t_branchgonetip() {
+  branchsetup; lane dep d.txt dee 'fix(tooling): dep'$'\n\n''Depends on: #7'
+  fx_in 'mkdir -p "$ST/kp" "$TESTACTS" && git diff main dep > "$ST/kp/c1-0.patch" && cp "$ST/kp/c1-0.patch" "$ST/kp/c2-0.patch" && echo "{\"cards\":[]}" > "$TACARDS" \
+      && git branch -m dep dep-renamed || exit 3
+    lns() { line "$1" 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"}"; line "$1" 0 blocked fail "$(jq -cn --arg r "${YES}x" "{reason: \$r, kept: \"kp\"}")"; }
+    branchback c1-0 "$(lns c1-0)" 2>&1; echo "back $?"
+    . "$SRC/lib/testcardact.sh"; while read -r l; do append "$l"; done < <(lns c2-0); cardyeson c2-0 "Visible change approved: x" 2>&1; echo "yes $?"
+    jq -c "[.cards[].card]" "$TACARDS"; ls "$ST/kp"'
+  local o; o=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'back 1' <<<"$o" && grep -qx 'yes 1' <<<"$o" && grep -qx '\[\]' <<<"$o" \
+    && [ "$(grep -c "card c[12]-0 was picked before its picked line named the tip of its branch.*its branch is gone: put the branch back" <<<"$o")" = 2 ] \
+    && grep -qx 'c1-0.patch' <<<"$o" && grep -qx 'c2-0.patch' <<<"$o" \
+    || fail "branchback c1-0 and cardyeson c2-0 (approve) of picked lines with no tip and a kept patch whose commit says Depends on: #7, branch dep renamed to dep-renamed, gave (want back 1 and yes 1 refused with a line saying the branch is gone, no entry [], both kept patches in place; exit $RC): $o"
 }
 
 # Review E1, and E2 of #1853's follow-up. Bug it catches: a land-branch card picked before picked lines named their
