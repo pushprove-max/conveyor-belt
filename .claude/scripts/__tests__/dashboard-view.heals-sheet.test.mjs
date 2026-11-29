@@ -361,3 +361,26 @@ test('Batch sheet: a refresh while the owner edits the title keeps the field, it
   assert.equal(q(w, `.sh-sheet-row[data-key="sample:${A1}"]`), row, 'the row of A1 is the node it was');
   assert.match(row.querySelector('.sh-row-title').textContent, /two turns/, 'the row shows its new text in place');
 });
+// Bug it catches: a refresh that takes a sheet row out (its entry expired) or puts a row in and takes one out of the
+// open "Add from other areas" list must change those rows alone: each other row stays the node it was, in its place.
+test('Batch sheet: a refresh in which a sheet entry expires and another area\'s entries come and go changes those rows alone', async () => {
+  const w = open();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  act(w, 'sheet-more').click();
+  const sheet = q(w, '.sh-sheet'), name = q(w, '.sh-sheet-name'), row = q(w, `.sh-sheet-row[data-key="sample:${A1}"]`);
+  const moreIds = () => qa(w, '.sh-sheet-more li').map((li) => li.dataset.key.split(':')[1]), other = q(w, `.sh-sheet-more li[data-key="sample:${A3}"]`);
+  assert.deepEqual([sheetIds(w), moreIds()], [[[A2, false], [A1, false]], [A3, A4]], 'the sheet before the refresh');
+  name.focus();
+  // A2 (this sheet's) and A4 (another area's) expire; A6 of area:board comes.
+  const A6 = 'h0000000000a6', a6 = entry(A6, { time: iso(T0 - DAY), area: 'area:board', effect: 'self-heals', why: 'a slower redraw', finding: '[P2] web/c.js:2 a late paint' });
+  next(w, later(ENTRIES.filter((e) => e.id !== A2 && e.id !== A4).concat(a6)));
+  await settle();
+  assert.equal(q(w, '.sh-sheet'), sheet, 'the sheet is the node it was');
+  assert.deepEqual(sheetIds(w), [[A1, false]], 'the row of the expired A2 left the sheet, and only it');
+  assert.equal(q(w, `.sh-sheet-row[data-key="sample:${A1}"]`), row, 'the row of A1 is the node it was');
+  assert.match(q(w, '.sh-sheet-n').textContent, /Entries in this card 1 of 1/, 'the count says the row that left');
+  assert.deepEqual(moreIds(), [A3, A6], 'A4 left the other areas\' list and A6 came');
+  assert.equal(q(w, `.sh-sheet-more li[data-key="sample:${A3}"]`), other, 'the row of A3 is the node it was');
+  assert.equal(w.document.activeElement, name, 'the title field keeps the focus');
+});

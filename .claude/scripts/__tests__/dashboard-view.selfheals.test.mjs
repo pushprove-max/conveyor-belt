@@ -482,6 +482,36 @@ test('Self-heals: one of two checked entries leaving writes the selection bar in
   batch.click();
   assert.deepEqual(qa(w, '.sh-sheet-row').map((r) => r.dataset.key), ['sample:h0000000000a2'], 'the kept button opens the sheet with the entry checked now');
 });
+// Bug it catches: Move up to harm on the bar is keyed by its count, so a checked entry leaving puts in a new button;
+// with no data-focus the focus the owner had on it was lost.
+test('Self-heals: the focused Move up to harm on the bar keeps the focus when one of two checked entries leaves', () => {
+  const { w, data } = open();
+  ['h0000000000a2', 'h0000000000a3'].forEach((id) => { const b = q(w, `.sh-row[data-key="sample:${id}"] .sh-check`); b.checked = true; b.dispatchEvent(new w.Event('change')); });
+  const up = q(w, '.sh-bar [data-act="harm"]');
+  up.focus();
+  next(w, redata(data, (x) => { x.entries.splice(2, 1); }));
+  const now = q(w, '.sh-bar [data-act="harm"]');
+  assert.equal(now.dataset.key, 'harm:1', 'the button put in is of the new count');
+  assert.equal(w.document.activeElement, now, 'the focus goes to the Move up to harm button put in its place');
+});
+// Bug it catches: a new sighting that judges the entry picked already guarded puts the Guarded by block in the detail;
+// it moved the parts after it, so patch() put in new actions and the focus on Drop now was lost.
+test('Self-heals: the focused Drop now keeps its node and the focus when a refresh puts Guarded by in or takes it out', () => {
+  const { w, data } = open();
+  q(w, '.sh-row[data-key="sample:h0000000000a2"]').click();
+  const drop = q(w, '.sh-detail [data-act="drop"]');
+  assert.equal(q(w, '.sh-detail .sh-guard'), null, 'a2 (cleanup) has no Guarded by block');
+  drop.focus();
+  const guarded = redata(data, (x) => { Object.assign(x.entries[1], { effect: 'already guarded', why: 'the check at lib/guard.sh:12 refuses it first', sightings: 1, seen: iso(T0 - DAY) }); });
+  next(w, guarded);
+  assert.ok(q(w, '.sh-detail .sh-guard'), 'the Guarded by block is put in');
+  assert.equal(q(w, '.sh-detail [data-act="drop"]'), drop, 'Drop now is the node it was after Guarded by came');
+  assert.equal(w.document.activeElement, drop, 'Drop now keeps the focus after Guarded by came');
+  next(w, redata(data, (x) => { Object.assign(x.entries[1], { sightings: 2, seen: iso(T0 - DAY) }); }));
+  assert.equal(q(w, '.sh-detail .sh-guard'), null, 'the Guarded by block is taken out');
+  assert.equal(q(w, '.sh-detail [data-act="drop"]'), drop, 'Drop now is the node it was after Guarded by left');
+  assert.equal(w.document.activeElement, drop, 'Drop now keeps the focus after Guarded by left');
+});
 // Bug it catches: an entry that came to the dropped entries drew the whole list anew, its kept rows with it.
 test('Self-heals: an entry that is dropped adds its row to the open dropped entries, and one that left takes its row out', () => {
   const { w, data } = open();

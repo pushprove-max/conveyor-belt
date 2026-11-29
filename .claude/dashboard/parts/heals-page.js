@@ -483,8 +483,10 @@
       const top = Array.from(by.values()).sort((x, y) => y.length - x.length)[0][0];
       openSheet('batch', top.e.repo, top.e.area || null, now.map((r) => r.key));
     });
-    // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it.
-    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.disabled = S.busy;
+    // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it. Each
+    // button has its data-focus, so the focus goes to the button put in its place (refocus).
+    batch.dataset.focus = 'bar-batch'; clear.dataset.focus = 'bar-clear';
+    up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
     S.ctx.twice(up, 'spend', `Click again to file ${plural(rs.length, 'follow-up card', 'follow-up cards')}`, () => { const now = checkedNow(); if (now.length) send(now, 'harm'); });
     clear.type = 'button'; clear.dataset.act = 'clear';
     clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
@@ -510,7 +512,10 @@
     why.append(h('p', 'sh-label', 'Why it self-heals'), said(h('p', null), e.why || 'The judge gave no reason.', e));
     out.push(why);
     if (r.kind === 'guarded') {
+      // Keyed: a refresh that puts it in or takes it out does not move the parts after it (patch() matches the others by
+      // their place), so the actions are kept, with the focus and an armed button.
       const g = placeOf(e.why), box = h('div', 'sh-guard');
+      box.dataset.key = 'guard';
       box.append(h('p', 'sh-label', 'Guarded by'), g ? window.DASH_APP.text.codeEl(e.repoUrl, g, new Set(), 'sh-file').el : h('span', null, `the guard is ${NOT_READ}`));
       out.push(box);
     }
