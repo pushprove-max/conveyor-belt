@@ -20,8 +20,11 @@ top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
 pack=$top/.conveyor/project.json
 # A lane (the research lane's hooks name it, CONVEYOR_LANE; the fast lane has its push refusal in its own config,
 # lib/lane.sh laneseal) made by the first setup, before the pack was committed, has no pack of its own: its project's
-# pack is the main checkout's. Bug (issue 1641): its start and guards were skipped there.
-if [ ! -f "$pack" ] && [ -n "$top" ] && { [ -n "${CONVEYOR_LANE:-}" ] || [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ]; }; then
+# pack is the main checkout's. Bug (issue 1641): its start and guards were skipped there. A lane made earlier and
+# never moved to newer main has a pack of its own, but an old one (no plugin commit or follow): a lane reads the main
+# checkout's pack always, which the loop and the Foreman read. Bug (issue 1907): its start and guards were off there.
+# A card's worktree keeps its own pack.
+if [ -n "$top" ] && { [ -n "${CONVEYOR_LANE:-}" ] || [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ]; }; then
   pack=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && pack=${pack%/.git}/.conveyor/project.json
 fi
 if [ -n "${CONVEYOR_HOOK:-}" ]; then
