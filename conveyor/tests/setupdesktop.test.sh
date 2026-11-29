@@ -14,7 +14,7 @@
 desktopcheck() { # <the command's output>
   local b=$ST/desktop/conveyor-units.mcpb names m
   names=$(python3 -I -c 'import sys, zipfile; print(" ".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))' "$b" 2>&1) \
-    && [ "$names" = 'manifest.json server.py view.html' ] || fail "setup desktop did not build a zip of manifest.json, server.py and view.html at $b: $names; its output: $1"
+    && [ "$names" = 'manifest.json server.py units.tsx view.html' ] || fail "setup desktop did not build a zip of manifest.json, server.py, units.tsx and view.html at $b: $names; its output: $1"
   m=$(python3 -I -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("manifest.json").decode())' "$b")
   jq -e --arg r "$R" '.server.type == "python" and .server.entry_point == "server.py" and (.user_config | keys) == ["checkout"]
     and .user_config.checkout.default == $r and (.server.mcp_config.args | index("${user_config.checkout}") != null)' <<<"$m" >/dev/null \
@@ -47,4 +47,21 @@ t_setupdesktoplinux() {
   desktopcheck "$out"
   grep -qF "$ST/desktop/conveyor-units.mcpb" <<<"$out" || fail "setup desktop on Linux did not print the bundle's path: $out"
   [ ! -e "$T/$CASE/opened" ] || fail "setup desktop on Linux called open: $(cat "$T/$CASE/opened")"
+}
+
+# Bug: the bundle held no units.tsx, and the server, extracted as Desktop extracts it (away from the plugin), looked
+# for it only two folders up, so it never named the Board's folder and Chat always said `weekly limit not read`.
+t_setupdesktoplimit() {
+  [ "$(uname -s)" = Linux ] || return 0
+  setup '[]'; local x=$T/$CASE/installed h=$T/$CASE/home board=$T/$CASE/board out got
+  out=$(cd "$R" && loop setup desktop 2>&1) || fail "setup desktop exited non-zero: $out"
+  mkdir -p "$x" "$h/.config/systemd/user" "$board" && python3 -I -m zipfile -e "$ST/desktop/conveyor-units.mcpb" "$x" || fail "the bundle $ST/desktop/conveyor-units.mcpb was not extracted"
+  # The Board's job names its folder, which holds a weekly limit: 42.6% used, reset well ahead.
+  printf 'Environment="CONVEYOR_DASHBOARD_DIR=%s"\n' "$board" > "$h/.config/systemd/user/dashboard.service" \
+    && printf '{"limit": {"usedPct": 42.6, "resetsAt": "2999-01-01T00:00:00Z"}}\n' > "$board/limit.json" || fail "the Board's files were not written"
+  got=$(cd "$x" && HOME=$h python3 -I -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("server", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.read_limit(sys.argv[2]))' "$x/server.py" "$R" 2>&1)
+  [ "$got" = "{'pct': 42.6, 'resetsAt': datetime.datetime(2999, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)}" ] \
+    || fail "the server extracted from the bundle at $x did not read the weekly limit in $board/limit.json for the checkout $R: read_limit gave $got"
 }
