@@ -8,23 +8,59 @@
 # `-b`, the title of `ask <project> testissue` or a `<<<`, or the word `body=<text>` after `-f`, `-F`, `--field` or
 # `--raw-field`, read as Bash reads it (shell_word): the text after the quote that closes it (`' --title x`) is none of
 # it. Only the last body counts, as gh files the last of a repeated `--body` or `body=` field: an earlier one with a
-# section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text.
+# section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text;
+# a last `"$(cat <file>)"` body prints none and exits 3, so filing_part adds that file's text, and no other.
 # The words before the option are matched whole from the text start (pre), as in inline_bodies, so an option written
 # inside a quote (a title's `--body "`) is text. A body in any other place (a `printf` piped in) is not read, so the
-# check refuses it.
+# check refuses it. A word Bash reads as a body option (`-b<v>`, `--body`, `--body=<v>`) that is not written bare from
+# its first character (`'-bText'`, `"--body"`, `\-b`) is a shape this reader does not read: it prints that word and
+# exits 4, unless the word before it is an option with no `=`, whose value it may be (`--title '-b is a flag'`).
 dw_bodies() {
-  local rest=${1//$'\\\n'/} pre=$2 ask=$3 w=$4 fo='(-f|-F|--field|--raw-field)[[:space:]=]+' at n v
+  local rest=${1//$'\\\n'/} pre=$2 ask=$3 w=$4 fo='(-f|-F|--field|--raw-field)[[:space:]=]+' at n v s m p=''
+  s=$rest
+  while [ -n "$s" ]; do
+    s=${s#"${s%%[![:space:];&|]*}"}; [ -n "$s" ] || break
+    if [[ $s =~ ^${w} ]]; then m=${BASH_REMATCH[0]}; else m=${s:0:1}; fi
+    s=${s:${#m}}
+    if [[ $m == *[\'\"\\]* ]] && [[ $(shell_word "$m") =~ ^(-b|--body(=|$)) ]] && ! [[ $m =~ ^(-b|--body(=|$)) ]] \
+      && ! [[ $p =~ ^-[^=]+$ ]]; then
+      printf '%s\n' "$m"; return 4
+    fi
+    if [[ $m == *[\'\"\\]* ]]; then p=$(shell_word "$m"); else p=$m; fi
+  done
   # The longest match finds the last option first; the text before it is searched again only past a field that is no
-  # body (`-f title=x`).
-  while [[ $rest =~ ${pre}(${ask}|(--body|-b)[[:space:]=]+|${w}?<<<[[:space:]]*|${fo})[^[:space:]] ]]; do
+  # body (`-f title=x`). The option takes its value as gh's flag parser does: `--body <v>`, `--body=<v>`, `-b <v>`,
+  # `-b=<v>` or `-b<v>`. A value after `=` starts there, so a `--body=` at the end or before a blank is an empty body.
+  while [[ $rest =~ ${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=|${w}?<<<[[:space:]]*|${fo}) ]]; do
     # n: the length of the text before the option, kept now, as the field match below sets BASH_REMATCH again (and a
     # failed one unsets it, which set -u makes an error).
-    at=$((${#BASH_REMATCH[0]} - 1)) n=${#BASH_REMATCH[1]}; v=$(shell_word "${rest:at}")
-    if ! [[ ${rest:0:at} =~ ${fo}$ ]]; then printf '%s\n' "$v"; return 0
+    at=${#BASH_REMATCH[0]} n=${#BASH_REMATCH[1]}; v=$(shell_word "${rest:at}")
+    if ! [[ ${rest:0:at} =~ ${fo}$ ]]; then
+      # A last body `"$(cat <file>)"` or `"$(< <file>)"` is the file's text, which filing_part reads (exit 3, no text).
+      [[ ${rest:at} =~ ^\"?[\$][\(](cat[[:space:]]|[<]) ]] && return 3
+      printf '%s\n' "$v"; return 0
     elif [[ $v == body=@* ]]; then return 0
     elif [[ $v == body=* ]]; then printf '%s\n' "${v#body=}"; return 0; fi
     rest=${rest:0:n}
   done
+}
+# dw_part <text> <pre> <ask> <word> <k> <file> <dir> <before> <before in part> <last cat word>: dw_bodies for
+# filing_part (filing-cause.sh), with its k, f, d, bo, ja and jc up to the last `"$(cat <file>)"` word, and that word
+# (cats). It sets filing_part's dw and dl (1 for a last `"$(cat <file>)"` body) and FT_DWODD. A body option word
+# dw_bodies cannot read (exit 4) leaves no body to check: FT_DWODD names it for the refusal; with a `--body-file`
+# (<file>, and no `"$(cat <file>)"` word) the file is the body, so such a word is no body option of gh's. Each entry k
+# of a part with a last `"$(cat <file>)"` body checks the file gh files, the last one, not its own: an earlier
+# `--body "$(cat old.md)"` is overridden. The last entry reads that file as its own, in filing_part.
+dw_part() {
+  local rc=0 k=$5 f=$6 lw lb lf lc
+  dw=$(dw_bodies "$1" "$2" "$3" "$4") || rc=$?
+  [ "$rc" != 3 ] || dl=1
+  if [ "$rc" = 4 ]; then { [ "$FT_NCAT" -gt 0 ] || [ -z "$f" ]; } && FT_DWODD=$dw; dw=''; fi
+  if [ -n "$dl" ] && [ "$k" -lt $((FT_NCAT - 1)) ]; then
+    lw=$(shell_word "${10-}") lb=$(cd_dir "$7" "$9" '' "$8")
+    if lf=$(at_dir "$lb" "$lw") && [ -f "$lf" ] && lc=$(cat "$lf" 2>/dev/null); then dw+=$'\n'$lc; fi
+  fi
+  return 0
 }
 # no_donewhen: 0 when the command filing (read by filing_read) files an issue in a form that can be read (issue_files)
 # whose body, as gh is given it (FT_DW: filing_part, dw_bodies), does not pass gh_write's issueform (lib/issueform.sh):
@@ -35,12 +71,16 @@ dw_bodies() {
 no_donewhen() { filing_each issue_no_donewhen; }
 issue_no_donewhen() {
   issue_files || return 1
+  [ -z "$FT_DWODD" ] || return 0
   ! issueform "$FT_DW" > /dev/null
 }
 # donewhen_refusal: the refusal text of no_donewhen: ISSUEFORM_WHY (lib/issueform.sh, which lib.sh sources), the text
-# gh_write gives, or, when the body file the command names cannot be read, a text that names its path (FT_UNREAD).
+# gh_write gives, or, when the body file the command names cannot be read, a text that names its path (FT_UNREAD), or,
+# for a body option word dw_bodies cannot read, a text that names that word (FT_DWODD).
 donewhen_refusal() {
   if [ -n "$FT_UNREAD" ]; then
     printf 'Not run: the body file %s cannot be read, so its "## Done when" section could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
+  elif [ -n "$FT_DWODD" ]; then
+    printf 'Not run: the body option %s is written with a quote or a backslash, so its "## Done when" section could not be checked. Write it as --body <text> or -b <text>, and run the command again.' "$FT_DWODD"
   else printf '%s' "$ISSUEFORM_WHY"; fi
 }

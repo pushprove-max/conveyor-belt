@@ -33,6 +33,11 @@ nodonewhen() { # <command>: the hook refuses it with the Done-when refusal
   jq -e --arg w "$WHY" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith($w))' <<<"$out" >/dev/null \
     || fail "an issue with no Done-when section was not refused for it; command: $1; output: $out"
 }
+oddbody() { # <command> <word>: the hook refuses it by the body option word it cannot read
+  out=$(hook "$1")
+  jq -e --arg w "$2" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("body option " + $w + " ") and contains("## Done when"))' <<<"$out" >/dev/null \
+    || fail "a quoted body option word was not refused by name; command: $1; output: $out"
+}
 filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with a Done-when section was refused; command: $1; output: $out"; }
 
 t_hook() {
@@ -100,6 +105,13 @@ nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n-
 nodonewhen "gh issue create --title x -b \$'Benefit: a row.\n## Done when\n- The row shows.' -b 'Benefit: a row.'"
 nodonewhen "gh api repos/example/alpha/issues -f \$'body=Benefit: a row.\n## Done when\n- The row shows.' -f title=x -f 'body=Benefit: a row.'"
 filed "gh issue create --title x --body 'Benefit: a row.' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
+# Bug caught: dw_bodies read `--body` and `-b` only with a blank or `=` and a character after, but gh's flag parser also
+# takes `-b<v>`, `-b=<v>` and an empty `--body=`, so an earlier body with a section passed a last one without.
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' -b'Benefit: a row.'"
+nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' -b='Benefit: a row.'"
+nodonewhen "gh issue create --title 'Benefit: a row.' --body \$'Benefit: a row.\n## Done when\n- The row shows.' --body="
+nodonewhen "gh issue create --title 'Benefit: a row.' --body= \$'Benefit: a row.\n## Done when\n- The row shows.'"
+filed "gh issue create --title x --body 'Benefit: a row.' -b\$'Benefit: a row.\n## Done when\n- The row shows.'"
 # A command taken for filing whose body cannot be read (another client, a subcommand made by an expansion with no body)
 # is held, not refused, as the benefit check leaves it: refusing it would block the Foreman's reads of the issues list.
 filed "curl --netrc https://api.github.com/repos/example/alpha/issues"
@@ -111,6 +123,32 @@ local c="gh issue create --title 'Benefit: a row.' --body-file none.md"
 out=$(hook "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("none.md") and contains("cannot be read") and contains("## Done when"))' <<<"$out" >/dev/null \
   || fail "an unreadable body file was not refused by its path for its Done-when section; command: $c; output: $out"
+}
+# Only the last body counts, as gh files the last of a repeated `--body` or `-b`.
+t_lastbody() {
+case_ lastbody
+# Bug caught: filing_part added a `"$(cat <file>)"` body's file to the Done-when text even when a later `--body`
+# overrode it, so the file's section passed a last body without one.
+printf 'Benefit: a row.\n## Done when\n- The row shows.\n' > "$M/good.md"
+nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body '\''Benefit: a row.'\'
+nodonewhen 'gh issue create --title x -b"$(< good.md)" -b'\''Benefit: a row.'\'
+filed 'gh issue create --title x --body '\''Benefit: a row.'\'' -b"$(cat good.md)"'
+filed 'gh issue create --title x --body '\''Benefit: a row.'\'' --body="$(cat good.md)"'
+filed 'gh issue create --title x -b'\''Benefit: a row.'\'' -b "$(< good.md)"'
+# Bug caught (review E1): with a last `"$(cat <file>)"` body each such body's entry checked its own file, so an earlier,
+# overridden `"$(cat old.md)"` with no section refused a last file gh files whole; an earlier one with a section still
+# passes no last file without one.
+printf 'Benefit: a row.\n' > "$M/old.md"
+filed 'gh issue create --title x --body "$(cat old.md)" -b"$(cat good.md)"'
+filed 'gh issue create --title x --body "$(cat old.md)" --body "$(cat old.md)" --body "$(< good.md)"'
+nodonewhen 'gh issue create --title x --body "$(cat good.md)" -b"$(cat old.md)"'
+nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body "$(cat good.md)" --body "$(cat old.md)"'
+# Bug caught (review E2): dw_bodies took a quoted body option word (`'-bText'`) for text, though Bash takes its quotes
+# out and gh files it as the last body; such a word is refused by name. One that is the value of an option is text.
+oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"
+oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' \"--body\" 'Benefit: a row.'" '"--body"'
+oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' \\-b'Benefit: a row.'" "\\-b'Benefit: a row.'"
+filed "gh issue create --title '-b is a flag' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
 }
 
 # askd <ask arguments>: foreman/lib.sh ask alpha M <arguments> with the real ask (no seam), where M's engine is a stub
@@ -143,7 +181,7 @@ askd parts 7 --new "Part one" "$yes" "Part two" "$no" "Part three" "$yes"
   || fail "ask alpha parts 7 --new, part two with no Done-when section, did not end 2 naming part 2 with nothing filed (exit $rc): $err"
 }
 
-cases=(hook ask)
+cases=(hook lastbody ask)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

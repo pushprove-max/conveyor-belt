@@ -276,8 +276,8 @@ heredocs() {
 }
 # filing_read <hook input>: reads the issue text of a filing command, once, for no_cause and no_design: 0 when the
 # command files an issue, with one entry for each issue it files (filing_parts) in FT_TEXTS, FT_TIS, FT_OS,
-# FT_UNREADS and FT_DWS, each as filing_part reads it; 1 when it files none (the five are then not set).
-FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=()
+# FT_UNREADS, FT_DWS and FT_DWODDS, each as filing_part reads it; 1 when it files none (the six are then not set).
+FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=()
 filing_read() {
   local cmd t p k n d pre='' bo parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
@@ -289,14 +289,14 @@ filing_read() {
   d=$(jq -r '.cwd // empty | strings' <<<"$1" 2>/dev/null); [ -n "$d" ] || d=$PWD
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
-  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=()
+  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=()
   mapfile -d '' parts < <(filing_parts "$cmd")
   # A part with more than one `"$(cat <file>)"` body word is read once for each, so each file is checked alone.
   for p in "${parts[@]}"; do
     k=0 bo=$(heredocs "$pre" 0); [[ $pre != *$'\n' ]] || bo+=$'\n'
     while :; do
       filing_part "$p" "$k" "$d" "$bo"
-      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW")
+      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW") FT_DWODDS+=("$FT_DWODD")
       n=$FT_NCAT k=$((k + 1))
       [ "$k" -lt "$n" ] || break
     done
@@ -604,12 +604,12 @@ inline_bodies() {
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
 # path of the body file it names when that file cannot be read (else empty), FT_DW the body text the Done-when check
-# reads (issue_no_donewhen). FT_NCAT: how many `"$(cat <file>)"` body
+# reads (issue_no_donewhen), FT_DWODD a body option word it cannot read (dw_bodies). FT_NCAT: how many `"$(cat <file>)"` body
 # words the part has; the text read carries the file of the one numbered k (from 0, the default). A relative body file
 # is read from <dir> (the folder the command starts in, the current one by default) moved by the `cd` commands before
 # it (cd_dir), in <before> (the command text before the part, with its comments and here-document bodies left out, as
 # in FT_O) and in the part.
-FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW=''
+FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW='' FT_DWODD=''
 filing_part() {
   local cmd=$1 k=${2:-0} d=${3-$PWD} f t ti=0 fc='' bd r='' bo=${4-}
   # u: the command with its shell comments made spaces (uncommented), as bash reads no word in them. o: u with its
@@ -621,7 +621,7 @@ filing_part() {
   o=$(heredocs "$cmd" 0)
   # j: o with its line continuations (a backslash before a newline) taken out, as Bash reads its words.
   local j=${o//$'\\\n'/}
-  FT_UNREAD='' FT_NCAT=0 f=''
+  FT_UNREAD='' FT_NCAT=0 FT_DWODD='' f=''
   # jc: the command in j that files the issue (filing_cmd): its body options are read there, not in a later command.
   local jc ja
   jc=$(filing_cmd "$j"); ja=${j%%"$jc"*}
@@ -658,7 +658,7 @@ filing_part() {
   ps=$(pipe_start "$(unquoted "$h2")" "${sp% *}"); uq=$(unquoted "$u"); bcut "$uq" "$ps" $((se - ps)); uq=${BCUT//$'\\\n'/}
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the
   # inline bodies read as Bash reads them (dw_bodies) and a body file whole, each with its fenced blocks kept.
-  local dw=''
+  local dw='' dl=''
   if [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 "$ps" "$se"); hc=$(unfenced 0 "" "$dw")
   else
     bcut "$u" "$ps" $((se - ps)); us=$BCUT
@@ -678,7 +678,7 @@ filing_part() {
     # how many there are, so filing_read reads each one as its own entry: a second one (a later
     # `--body "$(cat good.md)"`) never stands in for the body that lacks a section.
     local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
-    local cb="${pre}(${ask}|(--body|-b)[[:space:]=]+)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
+    local cb="${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
     # cpos: where each one's `ask` or `--body` word starts in jc, as its file is read from the folder of the `cd`
     # commands before it, in ja and in jc up to there. One inside a `(...)` (nested: a title's `$(printf %s --body "$(cat x.md)" | wc -c)`) is none.
     local cats=() cpos=() cr=$jc cf tl
@@ -697,12 +697,12 @@ filing_part() {
     fi
     # The quotes are found and read in us, u up to the end of the filing command.
     inline_bodies "$us" "$pre" "$ask" "$w"; hc+=$IB_TEXT
-    dw=$(dw_bodies "$us" "$pre" "$ask" "$w")
+    dw_part "$us" "$pre" "$ask" "$w" "$k" "$f" "$d" "$bo" "$ja${jc:0:FT_NCAT ? cpos[FT_NCAT - 1] : 0}" "${cats[@]: -1}"
   fi
-  hc=${hc//$'\002'/\\n}
-  [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc") dw+=$'\n'$fc
+  hc=${hc//$'\002'/\\n} # A `"$(cat <file>)"` body's file is in dw only when it is the last body (dl), as gh files the last.
+  [ -z "$fc" ] ||{ hc+=$'\n'$(unfenced 0 "" "$fc"); { [ "$k" -lt "$FT_NCAT" ] && { [ -z "$dl" ] || [ "$k" -lt $((FT_NCAT - 1)) ]; }; } || dw+=$'\n'$fc; }
   # A curl or wget post of a body written in jc gives GitHub its JSON `body` only: the checks read it (rest_body).
-  if rest_data "$jc" && rest_post; then dw=$(rest_body) && hc=$(unfenced 0 "" "$dw"); fi
+  if rest_data "$jc" && rest_post; then dw=$(rest_body) && hc=$(unfenced 0 "" "$dw") FT_DWODD=''; fi
   FT_TEXT=$hc FT_TI=$ti FT_O=$o FT_DW=$dw
 }
 # has_heading <title>: 0 when FT_TEXT has a `## <title>` heading: the line whole, exactly two hashes, at a line start (up
@@ -713,11 +713,11 @@ has_heading() {
   [[ $FT_TEXT =~ ${hs}${t}${he} ]]
 }
 # filing_each <check>: 0 when the check is 0 for one issue of the command filing (read by filing_read), with FT_TEXT,
-# FT_TI, FT_O, FT_UNREAD and FT_DW set to that issue's; 1 when it is 0 for none.
+# FT_TI, FT_O, FT_UNREAD, FT_DW and FT_DWODD set to that issue's; 1 when it is 0 for none.
 filing_each() {
   local i
   for i in "${!FT_TEXTS[@]}"; do
-    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]}
+    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]} FT_DWODD=${FT_DWODDS[i]-}
     "$1" && return 0
   done
   return 1
@@ -780,6 +780,6 @@ benefit_refusal() {
     printf 'Not run: the body file %s cannot be read, so its "Benefit:" line could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD"
   else printf '%s' "$NO_BENEFIT"; fi
 }
-# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, dw_bodies, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
+# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, dw_bodies, dw_part, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" && . "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/filing-exceptions.sh" || return 1

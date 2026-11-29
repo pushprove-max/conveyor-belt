@@ -289,7 +289,9 @@ only when it is in the filing command, or in the command that pipes straight int
 output other than `2>file`, `2>>file` or `2>&1` (`cat <<EOF | gh issue create --body-file -`). One in an earlier command
 (`cat <<EOF; gh issue create ...`), two steps back in the pipe, or in a command that sends its output away (`>file`,
 `&>file`, `>&2`) is not part of the body. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
-files only that one. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the
+files only that one. When the last one is a `"$(cat <file>)"` body, the hook reads only that file for this section. A body
+option with a quote or a backslash in it (`'-b<text>'`, `"--body"`, `\-b`) is refused, and the Foreman is told that
+option: write it as `--body <text>` or `-b <text>`. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
 `foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends
