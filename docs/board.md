@@ -804,9 +804,9 @@ in Held until each slice lands, and then Conveyor closes it. Its card says "Spli
 and lists each slice with its state: landed, building, blocked, waiting or held. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
 #20, #21)". When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
-for <card ids>" in place of **Held by you**, and has no **Queue**. After you release the umbrella with `conveyor.sh
-control release <umbrella issue>`, its closed card still holds it, and the same text shows in place of **Card
-closed**. A shut slice has "(shut)" after its id. Its card is
+for <card ids>" in place of **Held by you**, and has no **Queue**. While the split holds the umbrella,
+`conveyor.sh control release <umbrella issue>` refuses it and changes nothing, as does a **Queue** pressed on the Board
+before it showed the split, and a release that names the umbrella with card ids: it says "#<umbrella issue> is the umbrella of the split of card <card id>", and you queue its slices instead. A shut slice has "(shut)" after its id. Its card is
 in the group of its closed card, not in **Held by you**, and All open issues does not list it as held by you. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn".
 

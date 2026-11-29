@@ -43,6 +43,12 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:*) [[ " $CLINA
     for tcx in "${tcnums[@]}"; do [[ $tcx =~ ^[1-9][0-9]{0,8}$ ]] || { echo "conveyor: control $tcact: \"$tcx\" is neither an issue number nor a card id of a card with no GitHub issue; nothing changed" >&2; exit 2; }; done
     . "$HERE/lib/testaction.sh" || exit 1
     . "$HERE/lib/testcardact.sh" || exit 1
+    # An owner's release of an umbrella a split holds is refused before a card is released, so nothing changes
+    # (splitrefuse(), lib/control.sh); control() checks it again under the lock.
+    if [ "$tcact" = release ] && [ ${#tcnums[@]} != 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
+      tcc=$(ctl) || exit 1
+      splitrefuse "$tcc" "${tcnums[@]}" || exit $?
+    fi
     testcardact "$tcact" "${tcids[@]}" || exit $?
     # The loop's wait ends, so its next turn reads the record now. With issue numbers, control() wakes it once it has
     # saved their hold or release: a wake before that could let the woken pick take an issue this holds. A control

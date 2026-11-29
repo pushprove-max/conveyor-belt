@@ -267,6 +267,7 @@ part of a split issue, which that issue waits for: hold it instead. A split part
 `conveyor.sh retry <card id>`, made again from its split. `control hold` and `control
 release` take issue numbers and card ids in one list and act on each. If one argument does not fit (a card id that is
 not waiting to be picked, or a word that is neither an issue number nor a card id), they name it and change nothing.
+A release that names the umbrella of a split, while the split holds it, changes nothing too: queue its slices instead.
 A card the loop has picked is stopped with `conveyor.sh shut <card id>` as before.
 
 ## The judge

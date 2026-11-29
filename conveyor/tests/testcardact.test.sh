@@ -67,6 +67,18 @@ t_tcmix() {
     || fail "control release 7 $TKF did not release both: $(loop control | jq -c .held) $(tkheld)"
 }
 
+# Bug it catches: `control release <umbrella> <card id>` released the held card, and only then refused the umbrella a
+# split holds (splitrefuse(), lib/control.sh), saying nothing changed. The refusal comes first: both stay held.
+t_tcmixsplit() {
+  tkcards; local out rc=0
+  loop control hold 7 "$TKF" > /dev/null || fail "control hold 7 $TKF failed"
+  jq -cn '{card: "c1-7", issue: 7, step: "split", time: "2026-11-01T00:00:07Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", filed: [101]}}' >> "$ST/cards.jsonl"
+  out=$(loop control release 7 "$TKF" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [ "$out" = 'conveyor: #7 is the umbrella of the split of card c1-7: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed' ] \
+    && [ "$(loop control | jq -c .held)" = '[7]' ] && [ "$(tkheld)" = '[["f.test.sh",true],["g.test.sh",false]]' ] \
+    || fail "control release 7 $TKF, #7 the umbrella of a split, exited $rc: $out; held $(loop control | jq -c .held) $(tkheld)"
+}
+
 # Bug it catches (#1579): a hold, a release or a shut that does not take the picker's lock (testpick(), lib/testaction.sh)
 # can write the record from a read the pick has made stale, so a card held or shut is picked all the same, or the pick's
 # own write puts it back. Here this shell holds that lock, as a pick in its middle does: each of the three commands waits for

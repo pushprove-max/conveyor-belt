@@ -552,3 +552,29 @@ t_controlreleasenothing() {
   [ -z "$err" ] || fail "control release 6, held, printed on stderr: $err"
   [ "$(loop control | jq -c .held)" = '[]' ] || fail "control release 6 did not release #6: $(loop control)"
 }
+# Bug: the Board's Queue, sent from a snapshot read before a split took the hold of its umbrella, released it, as
+# `control release` cleared the hold with no look at the split. An owner's release of an umbrella whose last split
+# line names slices (cards, or filed issues) is refused and changes nothing; one whose last split line kept the issue
+# whole, and the engine's own release (CONVEYOR_RELEASEBY), still release; a split line of another shape is refused.
+# The split of #8 is in the ended list (archive/ended.jsonl), where the archive run moves a finished card's lines.
+t_controlreleasesplit() {
+  controlsetup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-02-01) <(issue 9 2026-03-01))"
+  loop control hold 7 8 9 >/dev/null || fail "hold 7 8 9 was refused"
+  spl() { jq -cn --argjson n "$1" --arg c "$2" --argjson s "$3" '{card: $c, issue: $n, step: "split", time: "2026-11-01T00:00:0\($n)Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: $s}'; }
+  { spl 7 c1-7 '{"verdict":"split","filed":[],"cards":["c1-7-s1"]}'; spl 9 c1-9 '{"verdict":"split","filed":[103]}'
+    spl 9 c2-9 '{"verdict":"kept"}'; } > "$ST/cards.jsonl"
+  mkdir -p "$ST/archive" && spl 8 c1-8 '{"verdict":"split","filed":[101,102]}' > "$ST/archive/ended.jsonl" || fail "the ended list"
+  before=$(cat "$C")
+  for a in '7 c1-7' '8 c1-8' '9 7 c1-7'; do rc=0; err=$(loop control release ${a% *} 2>&1 >/dev/null) || rc=$? # one issue number a word
+    n=${a% *}; n=${n##* }
+    [ "$rc" = 2 ] && [ "$err" = "conveyor: #$n is the umbrella of the split of card ${a##* }: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed" ] \
+      || fail "control release ${a% *}, a split holding #$n, exited $rc: $err"
+  done
+  [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7,8,9]' ] || fail "a refused release of an umbrella changed the control record: $before -> $(cat "$C")"
+  err=$(loop control release 9 2>&1 >/dev/null) || fail "control release 9, whose last split line kept it whole, failed: $err"
+  CONVEYOR_RELEASEBY=closed loop control release 8 >/dev/null || fail "the engine's release of #8 (CONVEYOR_RELEASEBY=closed) failed"
+  [ "$(loop control | jq -c .held)" = '[7]' ] || fail "control release 9, then the engine's release of 8, left held: $(loop control)"
+  spl 7 c3-7 '{"verdict":"split","cards":"c3-7-s1"}' >> "$ST/cards.jsonl"; before=$(cat "$C"); rc=0; err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 1 ] && [ "$err" = 'conveyor: the split line of card c3-7 at 2026-11-01T00:00:07Z for #7 is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed' ] \
+    && [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7]' ] || fail "control release 7, its last split line's cards a string, exited $rc: $err; the control record $before -> $(cat "$C")"
+}

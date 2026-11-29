@@ -1397,6 +1397,9 @@ control() { # [action [arguments]]
     # dates none, as it is no act of the owner. Each hold it drops, the owner's or the engine's, has a line in HOLDLOG
     # that names who (ctlput()). An issue it dates that is not the owner's is dated with the sum of its body (relsums()).
     release) [ $# != 0 ] && nums "$@" || { bad; return; }
+      # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
+      # the Board showed when Queue was pressed: the umbrella is never queued; its slices are.
+      [ -n "${CONVEYOR_RELEASEBY:-}" ] || splitrefuse "$c" "$@" || return
       f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || { p=$(relsums "$c" "$@") || return 1
         f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h | ($p | fromjson) as $s
@@ -1851,6 +1854,37 @@ relsums() { # <control record> <issue>...
       || { echo "conveyor: cannot keep the text of #$n in $RELBODIES; nothing changed" >&2; return 1; }
   done
   printf '%s\n' "$out"
+}
+# The issues given that the control record holds and a split holds too (splitcheck(), lib/slices.sh: the umbrella,
+# held with `control hold` once its slices were filed or made), one "<issue>\t<card of the split>" a line: the last
+# split line of the issue in the card records (the ended list first, as umbrellas() reads them) names slices. An
+# owner's release of one is refused (control release): the Board's Queue sent from a snapshot read before the split
+# took the hold would clear it. A split line of a shape not read here (its split not an object, its filed or cards
+# neither absent nor a list), or card records that cannot be read, fail with the line named: nothing is released.
+splitholds() { # <control record> <issue>...
+  local d cs x
+  d=$(jq -c '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]))]' --args "${@:2}" <<<"$1") || return 1
+  [ "$d" != '[]' ] || return 0
+  cs=$(endedrecs && echo && turncards) || { echo "conveyor: cannot read the card records, so whether a split holds the issues is not known; nothing changed" >&2; return 1; }
+  [[ $cs == *'"split"'* ]] || return 0
+  x=$(jq -Rrn --argjson d "$d" 'reduce (inputs | fromjson? | objects | select(.step == "split" and (.issue | IN($d[])))) as $l ({}; .[$l.issue | tostring] = $l)
+    | .[] | if (.split | type) != "object" or any(.split.filed, .split.cards; . != null and type != "array")
+      then "bad\tthe split line of card \(.card) at \(.time) for #\(.issue)" elif (.split.filed // []) + (.split.cards // []) != [] then "\(.issue)\t\(.card)" else empty end' <<<"$cs") \
+    || { echo "conveyor: cannot read the split lines of the card records, so whether a split holds the issues is not known; nothing changed" >&2; return 1; }
+  [[ $x != bad$'\t'* && $x != *$'\n'bad$'\t'* ]] || { echo "conveyor: $(grep -m1 '^bad' <<<"$x" | cut -f2) is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed" >&2; return 1; }
+  [ -z "$x" ] || printf '%s\n' "$x"
+}
+# The refusal of an owner's release of an umbrella a split holds (splitholds()): a line on stderr for each, and 2; 1
+# when the split lines cannot be read; 0 when none of the issues is one. control release runs it under the lock, and
+# commands/control.sh before it releases a card id given with the issue numbers, so a refusal changes nothing.
+splitrefuse() { # <control record> <issue>...
+  local x p ag
+  x=$(splitholds "$@") || return 1
+  [ -n "$x" ] || return 0
+  while IFS=$'\t' read -r p ag; do
+    echo "conveyor: #$p is the umbrella of the split of card $ag: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed" >&2
+  done <<<"$x"
+  return 2
 }
 # What landedissues reads of each line of the card records (linesum(), lib/records.sh): the issue of a landed line.
 LANDEDLINE='fromjson? | objects | select(.step == "landed") | .issue'
