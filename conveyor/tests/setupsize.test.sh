@@ -93,6 +93,31 @@ t_setupsizemachine() {
   [ "$(wc -l < "$S/.conveyor/test-machine.sh")" -gt 1 ] || fail "setup wrote no .conveyor/test-machine.sh of more than the limit's 1 line, so this case proves nothing: $out"
   sizelint "--test-machine yes --size 1 --size-files '*'"
 }
+# Bug it catches (follow-up of #1715): the second run of commands/setup.md, which adds --test-machine yes to the same answers,
+# found the size entry there and returned before it counted the script it then wrote, so the first lint reported the script.
+# The first run leaves the exempt file at the limit (big.txt alone), so the script's line also takes the exempt file over it.
+# machinelater <size flags of the second run>...: the first run with the size flags, the second with --test-machine yes and these.
+machinelater() {
+  local out call
+  call=(setup --fast-lane no --research-lane no --size 1 --size-files big.txt --size-files .conveyor/test-machine.sh --size-files .conveyor/size-exempt.txt)
+  printf '1\n2\n' > "$S/big.txt"; git -C "$S" add big.txt
+  out=$(cd "$S" && bash "$X" "${call[@]}" 2>&1) || fail "${call[*]} exited non-zero: $out"
+  [ ! -e "$S/.conveyor/test-machine.sh" ] && [ "$(cat "$S/.conveyor/size-exempt.txt")" = big.txt ] \
+    || fail "the first run ${call[*]} wrote .conveyor/test-machine.sh, or an exempt file other than big.txt alone, so this case proves nothing: $(cat "$S/.conveyor/size-exempt.txt") $out"
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --test-machine yes "$@" 2>&1) || fail "setup --test-machine yes $* run second exited non-zero: $out"
+  [ "$(wc -l < "$S/.conveyor/test-machine.sh")" -gt 1 ] || fail "the second run wrote no .conveyor/test-machine.sh of more than the limit's 1 line, so this case proves nothing: $out"
+  sizelint "${call[*]:1}, then --test-machine yes $*"
+}
+t_setupsizemachinelater() {
+  local X; setupdone
+  machinelater --size 1 --size-files big.txt --size-files .conveyor/test-machine.sh --size-files .conveyor/size-exempt.txt
+}
+# Bug it catches (review of the follow-up of #1715): a second run with --test-machine yes and no size flags never counted the
+# script, as only setupsize() (run for --size-files) named it, so the first lint reported the script.
+t_setupsizemachinelaternoflags() {
+  local X; setupdone
+  machinelater
+}
 # Bug it catches (R304): an exempt file whose last line had no newline got the next name glued on ('keep.txtbig.txt').
 t_setupsizenl() {
   local X out; setupdone

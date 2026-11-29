@@ -55,7 +55,8 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
 # limit, setupsize() writes a size entry in the pack's lint.commands, the exempt file .conveyor/size-exempt.txt naming
 # each file the entry reads that is over the limit now, and that file in lint.policy; at its end each run, setup names the
 # pack and that file there too when the entry reads them and they are over the limit by then (sizeself()). The entry is
-# written last, after every other file setup writes, and only on the run that finds the pack with none.
+# written last, after every other file setup writes, and only on the run that finds the pack with none; a later run names
+# only a file it creates itself (.conveyor/test-machine.sh) that the entry finds over the limit, as it writes it (sizenew()).
 # Before the host file names the project, the control record is written when there is none, with new issues and every
 # open issue held (heldstart()).
 # With --foreman it then sets up Foreman mode (foreman/foreman.sh setup), which `conveyor.sh foreman` starts.
@@ -565,7 +566,7 @@ exemptadd() {
 # stops only what grows past it. A file under a folder that a pathspec excludes is not read, so it is not named. A line
 # already in SIZE_EXEMPT stays. The pack and SIZE_EXEMPT are counted last, once the entry is written (sizeself(), which
 # setupsize() runs). A pathspec git refuses writes nothing. A pack that already has a size entry is left as it is, and
-# so is its exempt file: a later run never names a file the owner's edits made grow.
+# so is its exempt file: a later run never names a file the owner's edits made grow, only a file it writes itself (sizenew(), which machineoffer() runs).
 setupsize() {
   local p=$1 lim=$2 out rc f t new=''; shift 2
   local -a fs
@@ -601,6 +602,23 @@ sizeself() {
     grep -qxF -- "$f" <<<"$l" || continue
     exemptadd "$f" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
   done
+}
+# sizenew <file>: the file setup has just created (.conveyor/test-machine.sh: machineoffer()), which a size entry an
+# earlier run wrote has not counted, named in SIZE_EXEMPT when a size entry of the pack that has SIZE_EXEMPT as its
+# exempt file reads it and it is over its limit (lintsizelist()); then SIZE_EXEMPT too, when that line took it over the
+# limit. Run as the file is written, so a stop later in the run (after which the next run finds the file there and
+# leaves it) does not leave it unnamed. SIZE_EXEMPT is not named when it was over the limit before: that growth is the
+# owner's, which the size check must report.
+sizenew() { # <file>
+  local l
+  jq -e --arg e "$SIZE_EXEMPT" 'any(.lint.commands[]?; .size.exempt == $e)' "$PACK" >/dev/null || return 0
+  l=$(lintsizelist "$MAIN") || return 1
+  grep -qxF -- "$1" <<<"$l" && ! grep -qxF -- "$1" "$MAIN/$SIZE_EXEMPT" 2>/dev/null || return 0
+  exemptadd "$1" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
+  ! grep -qxF -- "$SIZE_EXEMPT" <<<"$l" || return 0
+  l=$(lintsizelist "$MAIN") || return 1
+  grep -qxF -- "$SIZE_EXEMPT" <<<"$l" || return 0
+  exemptadd "$SIZE_EXEMPT" || { echo "conveyor: $SIZE_EXEMPT could not be written" >&2; return 1; }
 }
 # lintlangs: the languages with no ready lint entry of the paths on stdin, one a line, as one list "Go, Rust".
 lintlangs() {
@@ -1327,6 +1345,8 @@ machineoffer() { # <yes|no|empty>
     printf 'set -euo pipefail\n'
   } > "$f.new" 2>/dev/null && mv "$f.new" "$f" || { rm -f "$f.new"; echo "conveyor: .conveyor/test-machine.sh could not be written" >&2; return 1; }
   n=${#t[@]}
+  # A script left unnamed would be kept as it is by the next run, so it goes when it cannot be named.
+  sizenew .conveyor/test-machine.sh || { rm -f "$f"; return 1; }
   echo "conveyor: wrote .conveyor/test-machine.sh with $n # needs: line(s) from the pack's test commands; it installs nothing yet: the project must finish it with the commands that install what the suite needs, and commit it"
 }
 # Doctor's warning of a pack whose cards cannot run their test files (listcmd(), lib/testrun.sh): a card runs each
