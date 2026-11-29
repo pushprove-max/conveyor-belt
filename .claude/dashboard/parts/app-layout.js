@@ -174,7 +174,8 @@
 
   // ---- a panel's length ----
   // The rows of a panel: what its module counts as one (rowSelector), shown ones only. A panel with none of them (Cost
-  // with its figures and empty lists) is measured by the blocks of its body, so its length can still be set.
+  // with its figures and empty lists) is measured by the blocks of its body, so its length can still be set, unless
+  // its module counts only its rows (rowsOnly: Metrics, whose charts always show): it then has no rows to cut.
   // A row inside a closed group (a <details> not open, as the Board's long Held groups start) is not drawn: its box
   // is empty, so it is not counted, nor measured to as the last row shown.
   const shownOnly = (els) => Array.from(els).filter((r) => !r.closest('[hidden], details:not([open]) > :not(summary)'));
@@ -183,7 +184,7 @@
   const rowsOf = (p) => {
     const all = Array.from(p.body.querySelectorAll(p.mod.rowSelector || ROW_SEL));
     const rows = shownOnly(listsOf(p).length ? all.filter((r) => !inRow(p, r)) : all);
-    return rows.length ? rows : shownOnly(p.body.children);
+    return rows.length || p.mod.rowsOnly ? rows : shownOnly(p.body.children);
   };
   const inRow = (p, el) => !!(el.parentElement && el.parentElement.closest(p.mod.rowSelector || ROW_SEL));
   // A panel with a shared long list (ctx.more) of more than one page is not cut by default: that list is its length

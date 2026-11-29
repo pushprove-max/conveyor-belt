@@ -428,6 +428,8 @@ grep -qx 'alpha control adopt 31' "$T/calls" || fail "a quoted filing command's 
 # escape (\u, \x, %) spells the endpoint or createIssue all the same. So naming either endpoint is held, and so is a
 # request read from a file (a curl config, a wget input file) or made by an expansion.
 bs='\'
+# A curl POST of a body written in the command to an issues list is refused before it runs (filing-cause-rest.test.sh
+# t_refused), so it is not in this list.
 for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue ${sub} --title example' 'gh issue $(echo create) --title example' 'gh issue `echo new` --title example' \
   'sub=create; gh issue --repo example/alpha "$sub" --title example' 'gh issue -R example/alpha $sub' 'gh issue --repo=example/alpha $sub' \
   "gh issue --repo example/alpha create --title example --body $b" "gh issue -R example/alpha new --body $b" \
@@ -436,11 +438,9 @@ for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue 
   'gh -Rexample/alpha issue $sub' 'gh -Rexample/alpha $noun create' "gh api repos/example/alpha/issues -f title=example -f \$'body=Benefit: example\n## Done when\n- It shows.'" \
   "gh api graphql -f query='mutation { createIssue(input: {repositoryId: \"x\", title: \"example\"}) { issue { url } } }'" \
   'gh api graphql -F query=@reports/create.graphql' 'gh api graphql --input reports/create.json' 'gh api graphql -f query="$q"' \
-  "curl --netrc -X POST https://api.github.com/repos/example/alpha/issues -H 'Content-Type: application/json' -d '{\"title\":\"example\"}'" \
   'wget --post-data=title=example "https://api.github.com/repos/$repo/issues"' 'curl -d @reports/create.json https://api.github.com/graphql' \
   "python3 -c 'import urllib.request as u; u.urlopen(u.Request(\"https://api.github.com/repos/example/alpha/issues\", b\"{}\", method=\"POST\"))'" \
   'curl --netrc --config reports/create.curl' 'curl --netrc -Kreports/create.curl' 'wget -i reports/urls.txt' 'curl -X POST "$url" -d @reports/create.json' \
-  "curl --netrc https://api.github.com/repos/example/alpha/issues -H 'Content-Type: application/json; charset=utf-8' -d '{\"title\":\"example\"}'" \
   "python3 -c 'import urllib.request as u; u.urlopen(u.Request(\"https://api.github.com/repos/example/alpha/issues\", b\"{}\", headers={\"Authorization\":\"Bearer TOKEN\"}))'" \
   "curl --netrc https://api.github.com/graphql --json '{\"query\":\"mutation { create${bs}u0049ssue(input:{repositoryId:\\\"ID\\\",title:\\\"example\\\"}) { issue { id } } }\"}'" \
   "gh api graphql -f query='mutation { create${bs}u0049ssue(input: {repositoryId: \"x\", title: \"example\"}) { issue { url } } }'" \

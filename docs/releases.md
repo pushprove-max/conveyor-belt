@@ -169,14 +169,18 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
      mod on the oldest Claude Code version (step 4). When that check fails, the command stops with the validate
      output and does not run the suite. To release over a failed suite,
      see [A release over a failed suite](#a-release-over-a-failed-suite).
+   - the commit has only one of `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. A Claude Code
+     plugin has both, and a project that is not a plugin has neither.
 
    The output gives the reason.
-6. When all checks pass, the command sets the version in `plugin.json` and the tag in the marketplace entry. When
+6. When all checks pass, the command sets the version in `plugin.json` and the tag in the marketplace entry. It does
+   this only for a plugin. When
    step 4 kept a coverage map for this commit, the same commit adds the map. The release adds no map when the privacy
    check finds something in it, or when your checkout has a map at that path that is not committed. It also adds none
    when step 4 kept no map, for example when you stopped the run while the map's command ran. The output then tells
-   you why. Then the command makes the annotated tag. Then it pins the marketplace entry to the commit of that tag, pushes `main` and the tag,
-   and makes the GitHub release with the notes as its text (`gh release create`).
+   you why. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
+   that the suite checked. For a plugin, it then pins the marketplace entry to the commit of that tag. It pushes
+   `main` and the tag, and makes the GitHub release with the notes as its text (`gh release create`).
    When the pack sets `release.after` ([Configuration](configuration.md)), the command runs it once, in the main
    checkout, after the push and before the GitHub release. It runs only when the suite passed. A release that stops
    does not run it, and a release over a failed suite does not run it either. The command gets the version in
@@ -264,8 +268,8 @@ from a box, so the suite runs on this machine.
 ## Cards during a release
 
 From the start of `release-prep` to the end of `release`, no card lands on `main`, and Conveyor holds the pushes of
-cards. In that time, only the release itself changes `main` on GitHub. Step 6 pushes the two release commits (the
-version and the marketplace pin) and the tag. With Merge PR `release`, step 5 also merges the pull request.
+cards. In that time, only the release itself changes `main` on GitHub. Step 6 pushes the release commits and the
+tag. Only a plugin gets the commits with the version and the marketplace pin. With Merge PR `release`, step 5 also merges the pull request.
 When `conveyor.sh release-run` runs the two commands, this is also true between them. Thus `main` does not move
 while the suite runs, and the release does not stop because `main` moved. Cards continue to build, get reviews and run
 their tests. A card that gets to its land step waits there, and the Board shows it as "waiting for the release". A

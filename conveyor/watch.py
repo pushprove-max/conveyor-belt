@@ -11,11 +11,14 @@ ends). Every line has `type` and `at` (when it was printed):
             lastPushAt (when the last push that worked was recorded, null for none)}. The first line is one; a new one
             follows a new kept snapshot put in place by its writer when the last line's was built too early to read
             the change it was asked for (as that change), a new record line, a retry, a push, a new guard reading, the
-            test map's run or map (record), a control change (control), the loop's
-            process starting or ending (loop), and a new answer from GitHub (github).
+            test map's run or map, a change to loop.json, as the loop starts (record), a control change (control), the
+            loop's process ending, which changes no file (loop), and a new answer from GitHub (github). None is
+            built fresh: the snapshot's health.loop is read from loop.json and its process at each print (snapprint).
             Changes that come while one is built give one more after it, not one each. With no other for REFRESH
             seconds, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
             today's totals at midnight, a loop that ended in a way no notification shows) never stands still.
+            A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
+            of the snapshot last sent, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
   live      {cards: {<card>: {tokens, usd, usdKnown, notPriced, reading, atEnd, live: {turns, lastOutputAt, action}, files}}}: the running steps'
             live records (conveyor.sh keeps <worktree>.live up to date every LIVE seconds), laid over the last
             snapshot's belt as that snapshot would have them (tokens and dollars so far, the step's own included).
@@ -29,7 +32,8 @@ ends). Every line has `type` and `at` (when it was printed):
             follows: after a retry rewrote the card records, that snapshot reads them whole and can take long, and until it comes the Board shows a card
             retry gave back as retried, not as blocked, and one held as blocked, with no Foreman's note.
   beat     nothing more, every BEAT seconds: the stream is alive though nothing changed.
-  error     {error}: a snapshot failed (the end of what it said); the stream goes on, and the next change tries again.
+  error     {error}: a snapshot failed (the end of what it said), or timed out with no kept snapshot; the stream goes
+            on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
 limit.jsonl, snapshot.json: the kept snapshot, and loop.json: what the running loop makes of the control record), the cards folder (each *.live), the
@@ -75,8 +79,9 @@ RETRIED_KEEP = 50
 PROOF_LIVE = '.unfixed.live'  # mainrun/<card>.unfixed.live: the live record of a bug card's proof run (testrun.sh)
 POLL = 0.5
 SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
+KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
-               'issues.json': 'record', 'loop.json': 'loop', 'snapshot.json': 'kept'}
+               'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath()): a run's progress, rewritten at each
 # test file, and the map it makes. Each change asks for a snapshot (record), so the snapshot's testMap, which /units
 # reads from the live feed, follows the run.
@@ -84,6 +89,80 @@ MAP_FILES = ('test-map.run.json', 'test-map.json')
 # Asked for while another waits, the one that says more is kept: a refresh is the least, then GitHub's.
 RANK = {None: 0, 'refresh': 1, 'github': 2}
 GITHUB_URL = re.compile(r'github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\.git)?$')
+
+
+# The leader of a snapshot's session: it runs the snapshot (argv[3:]) and holds the read end of a pipe (argv[1]) whose
+# write end only the watch process holds. The Board ends a feed with SIGKILL to the watch's process group, which no
+# longer holds the snapshot: so when that pipe ends (the watch process is gone), the guard sends SIGTERM to its own
+# group, then SIGKILL after the grace (argv[2] s). It stays for that SIGKILL: SIGTERM to the group is for the snapshot.
+GUARD = r'''
+import os, signal, subprocess, sys, threading, time
+fd, grace = int(sys.argv[1]), float(sys.argv[2])
+gone = threading.Event()
+signal.signal(signal.SIGTERM, lambda *_: None)
+c = subprocess.Popen(sys.argv[3:], stdin=subprocess.DEVNULL)
+def watch_gone():
+    while os.read(fd, 64):
+        pass
+    gone.set()
+    os.killpg(0, signal.SIGTERM)
+    time.sleep(grace)
+    os.killpg(0, signal.SIGKILL)
+t = threading.Thread(target=watch_gone, daemon=True)
+t.start()
+rc = c.wait()
+if gone.is_set():
+    t.join()
+sys.exit(rc if rc >= 0 else 128 - rc)
+'''
+
+
+def run_snapshot(env):
+    """`conveyor.sh snapshot` in a session of its own, led by GUARD. Past SNAPSHOT_LIMIT its whole process group is
+    ended (end_group) and TimeoutExpired is raised: a child it started (a gh or git read) does not live on and hold its
+    pipes. When this process ends first, GUARD ends the group."""
+    cmd = ['bash', SH, 'snapshot']
+    r, w = os.pipe()  # both ends close on exec: only GUARD, through pass_fds, gets r
+    try:
+        p = subprocess.Popen([sys.executable, '-I', '-c', GUARD, str(r), str(KILL_GRACE)] + cmd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True, pass_fds=(r,))
+    except BaseException:
+        os.close(w)
+        raise
+    finally:
+        os.close(r)
+    try:
+        out, err = p.communicate(timeout=SNAPSHOT_LIMIT)
+    except subprocess.TimeoutExpired as e:
+        end_group(p)
+        e.cmd = cmd  # the feed's error line names the snapshot, not GUARD's text
+        raise
+    finally:
+        os.close(w)
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def end_group(p):
+    """SIGTERM to p's process group, then SIGKILL to what is left of it after KILL_GRACE seconds; p is reaped."""
+    def signal_group(sig):
+        try:
+            os.killpg(p.pid, sig)
+            return True
+        except ProcessLookupError:  # the group has no process left
+            return False
+    alive = signal_group(signal.SIGTERM)
+    end = time.monotonic() + KILL_GRACE
+    while alive and time.monotonic() < end:
+        time.sleep(0.1)
+        p.poll()  # reaped, the leader no longer counts as a member of its group
+        alive = signal_group(0)
+    if alive:
+        signal_group(signal.SIGKILL)
+    try:
+        p.communicate(timeout=KILL_GRACE)  # reaps p and closes its pipes
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
 
 
 def iso(t=None):
@@ -173,6 +252,7 @@ class Stream:
         self.loop_pid = None  # the pid of loop.json whose start time ps last confirmed
         self.loop = self.loop_runs(True)  # whether the loop's process ran when last looked
         self.snapped = time.monotonic()  # when the last snapshot began: REFRESH counts from it
+        self.sent_at = self.kept_at()  # the snapshotAt of the snapshot the reader has (kept_lag)
 
     # ---- the pieces of a snapshot line that conveyor.sh snapshot does not give ----
     def origin(self):
@@ -236,12 +316,20 @@ class Stream:
                 why, self.pending = self.pending, None
                 self.snapped = began = time.monotonic()
             try:
-                # The loop's process starting or ending changes no file the kept snapshot is made from, so no writer
-                # would make a new one for it: that one is built fresh.
-                run = subprocess.run(['bash', SH, 'snapshot'] + (['--fresh'] if why == 'loop' else []), capture_output=True, text=True, env=self.env, timeout=SNAPSHOT_LIMIT,
-                                     stdin=subprocess.DEVNULL)
+                # Never --fresh: the reader's print sets health.loop from loop.json and its process (snapprint), so
+                # the loop's process ending, which changes no file, shows without a build of the whole snapshot.
+                run = run_snapshot(self.env)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
-            except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+            except subprocess.TimeoutExpired as e:
+                # A rebuild past the limit: the reader's board stays the last snapshot it got, and the line says how
+                # far the kept one is behind (lag). With no kept snapshot there is none to be behind: an error line.
+                lag = self.kept_lag()
+                if lag is not None:
+                    Out.send('snapshot', why=why, lag=lag)
+                    continue
+                run, snap = None, None
+                err = str(e)
+            except (OSError, ValueError) as e:
                 run, snap = None, None
                 err = str(e)
             if not isinstance(snap, dict):
@@ -264,8 +352,26 @@ class Stream:
                 if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
                     self.owed = why if age > took else None
                     took = age
+                self.sent_at = time.time() - took
                 Out.send('snapshot', why=why, took=round(took, 3), snap=snap, **extra)
                 self.send_live()
+
+    def kept_at(self):
+        """The kept snapshot's snapshotAt as a time: snapshot.json's mtime, as commands/snapshot.sh dates it; None when
+        there is none."""
+        try:
+            return os.stat(os.path.join(self.state, 'snapshot.json')).st_mtime
+        except OSError:
+            return None
+
+    def kept_lag(self):
+        """The whole seconds since the snapshotAt of the snapshot the reader shows: the last one this feed sent, or,
+        before it sent one, the one kept when it started (sent_at). Never snapshot.json as it is now: the read that
+        timed out can have replaced it, and the reader does not have that one. None with no snapshot; a snapshotAt
+        after now is 0 behind."""
+        if self.sent_at is None:
+            return None
+        return max(0, int(time.time() - self.sent_at))
 
     # ---- GitHub, on its own timer ----
     def read_github(self):

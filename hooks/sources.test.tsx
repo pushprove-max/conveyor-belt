@@ -1165,6 +1165,37 @@ test('a live feed\'s snapshot 90 s old adds no age note; with the stream down, o
   expect(ageNotes(feedState(feed(false)))).toEqual([note])
 })
 
+// Issue 1933: a snapshot that timed out on the host (watch.py: a snapshot line with lag) keeps the feed live, and
+// dashboard_stream.py lists the record in stream.rebuilding. Bug it catches: the timeout was an error line, so /units
+// said "the live stream is down" of a feed that was up; and a lag of a minute or less, or an entry that is not
+// {repo, lag of 0 or more}, gave a note too.
+test('a feed whose snapshot is rebuilding says how far behind it is, and never that the live stream is down', () => {
+  const snap = JSON.parse(snapshot({}))
+  const text = (live: boolean, rebuilding: unknown) => JSON.stringify({ host: 'buildbox', local: false, ssh: 'owner@buildbox',
+    stream: { live, heardAt: new Date(NOW).toISOString(), error: live ? null : 'buildbox: no line in 30 s', rebuilding },
+    records: [{ repo: 'bookstore', main: '/r/main', snap }, { repo: 'bakery', main: '/r/bakery', snap }] })
+  const notesOf = (live: boolean, rebuilding: unknown) => {
+    const f = parseStream(text(live, rebuilding))
+    if (!f) throw new Error(`parseStream gave null for the feed ${text(live, rebuilding)}`)
+    return boardOfFeed(f, 'bookstore', '', null).notes
+  }
+  const two = [{ repo: 'bookstore', lag: 300 }, { repo: 'bakery', lag: 61 }]
+  const notes = notesOf(true, two)
+  expect(notes, `rebuilding ${JSON.stringify(two)}`).toContain('units: the bookstore snapshot is rebuilding (5m behind; counts are live)')
+  expect(notes, `rebuilding ${JSON.stringify(two)}`).toContain('units: the bakery snapshot is rebuilding (1m behind; counts are live)')
+  expect(notes.join('\n'), `rebuilding ${JSON.stringify(two)}`).not.toContain('the live stream is down')
+  for (const odd of [undefined, [], 'x', [{ repo: 'bookstore', lag: 60 }], [{ repo: 'bookstore', lag: -5 }], [{ repo: 'bookstore', lag: '300' }],
+    [{ repo: 'bookstore', lag: true }], [{ lag: 300 }], [{ repo: '', lag: 300 }], [null]])
+    expect(notesOf(true, odd).join('\n'), `rebuilding ${JSON.stringify(odd)}`).not.toMatch(/rebuilding|live stream is down/)
+  // A feed that is down says so. Bug (#1933 review): the down note hid the rebuilding note of a record whose own stream
+  // is up (dashboard_stream.py lists only those), so one repo's lost ssh hid another repo's lag.
+  const one = [{ repo: 'bookstore', lag: 300 }]
+  const down = notesOf(false, one)
+  expect(down[0], `a down feed with rebuilding ${JSON.stringify(one)}`).toMatch(/^units: the live stream is down \(buildbox: no line in 30 s\)/)
+  expect(down, `a down feed with rebuilding ${JSON.stringify(one)}`).toContain('units: the bookstore snapshot is rebuilding (5m behind; counts are live)')
+  expect(notesOf(false, []).join('\n'), 'a down feed with rebuilding []').not.toContain('rebuilding')
+})
+
 // Issue 1667: the feed's map is taken only from a feed of the machine the fetch's maphost line names (the ssh target
 // the fetch reads the map at, or, empty, this machine), as another build machine can keep its checkout at the same
 // path. Bugs it catches: with the Board on another build machine, /units showed that machine's map for this session's

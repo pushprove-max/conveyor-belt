@@ -29,8 +29,18 @@ const act = (w, a) => q(w, `[data-act="${a}"]`);
 const DOC1 = entry(D1, { time: iso(T0 - 40 * DAY), area: 'area:docs', effect: 'docs drift', why: 'the page omits it', finding: '[P3] docs/board.md:9 omits the Self-heals tab' });
 // The page's lists: the sample project's, with <docs> as its docs entries, then <more> (other projects' lists).
 const heals = (docs = [DOC1], more = []) => [{ repo: 'sample', repoUrl: REPO, sorted: null, days: 30, areas: [], entries: ENTRIES, dropped: [], docs: { areas: [], entries: docs } }, ...more];
+// The build machine's answer to the sheet's card count (`heals batch <area> --count <id>...`): w.count(ids), a number,
+// null for a refusal, or a promise of one; 1 by default. Each ask's args go to w.counts, not to w.posts (the filings).
 function open(docs, more) {
-  const w = boot({ tab: 'selfheals' }), data = full();
+  const w = boot({ tab: 'selfheals' }), data = full(), post = w.fetch;
+  w.counts = []; w.count = () => 1;
+  w.fetch = (url, opt) => {
+    const b = url === 'control' && opt && opt.body ? JSON.parse(opt.body) : null;
+    if (!b || !b.args.includes('--count')) return post(url, opt);
+    w.counts.push(b.args);
+    return Promise.resolve(w.count(b.args.slice(3))).then((n) => (n === null ? { ok: false, status: 409, text: () => Promise.resolve('conveyor: the self-heals list has no open entry') }
+      : { ok: true, status: 200, text: () => Promise.resolve(`${n}\n`) }));
+  };
   data.panels.declined.data.heals = heals(docs, more);
   deliver(w, data);
   return w;
@@ -46,6 +56,7 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   assert.equal(w.document.activeElement, q(w, '.sh-sheet-title'), 'the focus goes to the sheet');
   assert.equal(q(w, '.sh-crumb').textContent, 'Self-heals list › Engine › review');
   assert.equal(q(w, '.sh-sheet-title').textContent, 'File a batch card');
+  await settle();
   assert.deepEqual(qa(w, '.sh-sheet-head .sh-acts button').map((b) => b.textContent), ['Cancel', 'File held', 'File 1 batch card and queue']);
   assert.equal(q(w, '.sh-sheet-n').textContent, 'Entries in this card 2 of 2');
   assert.deepEqual(sheetIds(w), [[A2, false], [A1, false]], 'the area\'s entries, leaving soonest first, each kept');
@@ -73,6 +84,7 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   for (const el of [out, ...out.querySelectorAll('*')]) assert.equal(w.getComputedStyle(el).opacity, '1', `opacity of ${el.className || el.tagName} in the left-out row`);
   assert.notEqual(w.getComputedStyle(out).backgroundColor, w.getComputedStyle(kept).backgroundColor, 'a left-out row looks apart from a kept one');
   assert.equal(q(w, '.sh-sheet-n').textContent, 'Entries in this card 1 of 2');
+  await settle();
   assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue');
   assert.equal(q(w, '.sh-sheet-name').value, 'Self-heals batch: review (1 entry)', 'the title follows the entries kept until it is edited');
   assert.deepEqual(qa(w, '.sh-files li').map((li) => li.textContent), ['lib/a.sh1 entry'], 'a left-out entry touches no file');
@@ -85,6 +97,7 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   const row4 = q(w, `.sh-sheet-row[data-key="sample:${A4}"]`);
   assert.equal(row4.querySelector('.sh-fix').textContent, 'Fix: read it after the write', "an audit entry's Fix: line");
   assert.equal(q(w, '.sh-sheet-n').textContent, 'Entries in this card 2 of 3');
+  await settle(); // the count of the ids now kept comes and redraws the sheet
 
   act(w, 'sheet-queue').click();
   await settle();
@@ -96,6 +109,82 @@ test('Batch sheet: Review batch on an area card keeps and leaves out entries, ad
   assert.equal(q(w, '.sh-sheet'), null, 'filed, the sheet closes');
   assert.equal(q(w, '.sh-note').textContent, 'Filed: sent to main');
   assert.equal(q(w, `.sh-entries .sh-row[data-key="sample:${A2}"] .sh-left`).textContent, '5 d left', 'the entry left out is still on the list with its days left');
+});
+
+// Bug (issue 1922): the sheet counted its cards in the page, by a copy of the engine's packing that did not know which
+// entries wait for their card, so the button named another number than the cards the batch filed. The count is the
+// build machine's (`heals batch --count` of the ids kept): none until it answers, asked again when the ids change, an
+// answer for ids no longer kept dropped, no number after a refusal, and no ask with no entry kept.
+test('Batch sheet: the button names the card count heals batch --count gives for the entries kept', async () => {
+  const w = open(), late = [];
+  w.count = () => new Promise((ok) => late.push(ok));
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File batch cards and queue', 'no number until the build machine answers');
+  assert.deepEqual(w.counts, [['batch', 'area:engine/review', '--count', A2, A1]], 'the sheet asks for the count of the ids it keeps');
+  late.shift()(3);
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 3 batch cards and queue', 'the build machine\'s count, where the page\'s copy said 1');
+  w.counts.length = 0;
+  act(w, 'sheet-keep-all').click();
+  await settle();
+  assert.deepEqual(w.counts, [], 'the same ids kept: the count is not asked again');
+  keep(w, A2, false);
+  assert.deepEqual(w.counts, [['batch', 'area:engine/review', '--count', A1]], 'a change of the ids kept asks again');
+  assert.equal(act(w, 'sheet-queue').textContent, 'File batch cards and queue');
+  keep(w, A2, true);
+  late.pop()(2);
+  await settle();
+  late.pop()(1);
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 2 batch cards and queue', 'the late answer for A1 alone, no longer kept, is dropped');
+  w.count = () => null;
+  keep(w, A1, false);
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File batch cards and queue', 'a refusal names no number');
+  w.counts.length = 0;
+  keep(w, A2, false);
+  await settle();
+  assert.deepEqual(w.counts, [], 'with no entry kept, no ask: the command would count the whole area');
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 0 batch cards and queue');
+  assert.equal(w.posts.length, 0, 'a count files nothing');
+});
+
+// Bug: the count was kept for its ids alone, so a sheet open while a kept entry's card landed kept saying 0 cards (the
+// entry waited when it was asked) though the filing then filed one. A new snapshot asks again, and the last count
+// stays until the answer comes.
+test('Batch sheet: a new snapshot asks the card count again', async () => {
+  const w = open(), late = [];
+  w.count = () => 0;
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 0 batch cards and queue', 'the kept entries wait for their card');
+  w.count = () => new Promise((ok) => late.push(ok));
+  const d = full(T0 + 5000);
+  d.panels.declined.data.heals = heals();
+  next(w, d);
+  assert.equal(w.counts.length, 2, `the new snapshot asks the count again: ${JSON.stringify(w.counts)}`);
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 0 batch cards and queue', 'the last count stays while the ask is on its way');
+  late.shift()(1);
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue', 'the card landed: the entry no longer waits');
+});
+
+// Bug: the count's answer drew the sheet anew, so a filing button armed by its first click lost its arming and the
+// focus, and the second click asked again in place of filing. File held is made by the same lines (sheetEl()).
+test('Batch sheet: a count that comes between the two clicks keeps the button armed and focused', async () => {
+  const w = open(), late = [];
+  w.count = () => new Promise((ok) => late.push(ok));
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  act(w, 'sheet-queue').focus();
+  act(w, 'sheet-queue').click();
+  assert.ok(act(w, 'sheet-queue').hasAttribute('data-armed'), 'the first click arms it');
+  late.shift()(2);
+  await settle();
+  assert.ok(act(w, 'sheet-queue').hasAttribute('data-armed'), 'the count\'s answer kept it armed');
+  assert.equal(w.document.activeElement, act(w, 'sheet-queue'), 'the count\'s answer kept the focus on it');
+  act(w, 'sheet-queue').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.slice(0, 3)), [['batch', 'area:engine/review', '--queue']], 'the second click files');
 });
 
 // Bugs: Add to the <area> batch in the detail panel did nothing; File held queued the card; an edited title or level was
@@ -206,4 +295,5 @@ test('Batch sheet: File docs sweep card files a docs sweep card of the docs entr
   act(w, 'sheet-queue').click(); act(w, 'sheet-queue').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['docs', 'area:docs', '--queue', '--prio', 'P3', '--title', 'Docs sweep: docs (1 entry)', D1]]);
+  assert.deepEqual(w.counts, [], 'a docs sweep is one card: no count is asked (the server refuses one for docs)');
 });

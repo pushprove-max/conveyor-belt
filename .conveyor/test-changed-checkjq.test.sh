@@ -11,6 +11,7 @@
 # - A fix that listed linked files first pushed the area's own case files out of the few for other files: a card that
 #   changed conveyor/jq/upnext.jq alone ran metrics.test.sh (its link) in place of deps.test.sh, whose t_dependsforms
 #   calls upnext() directly.
+# - With the links by name, deps.test.sh still sorted eighth of the pick area's case files, past the cap of five.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -54,11 +55,13 @@ if listing conveyor/jq/check.jq; then
     echo "ok - a change to conveyor/jq/check.jq alone lists all $(wc -l < "$T/files") of its test files in the first $n (test.cardFiles) a card runs"
   else echo "not ok - a change to conveyor/jq/check.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', missing '$(paste -sd' ' <<< "$missing")' (batch.test.sh and testruns.test.sh must both be given)"; rc=1; fi
 else rc=1; fi
-# upnext.jq: its area's case files and its link (metrics.test.sh) come by name, so a linked file does not push a case
-# file of the area out of the first n.
+# upnext.jq: deps.test.sh, its test (TESTS_OF), comes first, then its area's case files and its link (metrics.test.sh)
+# by name, so a linked file does not push a case file of the area out of the first n. Bug: by name alone, deps.test.sh
+# sorted eighth of the pick area and the cap left it out.
 if listing conveyor/jq/upnext.jq; then
-  if [ "$(head -n "$n" "$T/list")" = "$(head -n "$n" "$T/files")" ]; then
-    echo "ok - a change to conveyor/jq/upnext.jq alone lists its first $n test files by name, the linked one not first"
-  else echo "not ok - a change to conveyor/jq/upnext.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', not by name"; rc=1; fi
+  want=$({ echo conveyor/tests/deps.test.sh; grep -vxF conveyor/tests/deps.test.sh "$T/files"; } | head -n "$n")
+  if grep -qxF conveyor/tests/deps.test.sh "$T/files" && [ "$(head -n "$n" "$T/list")" = "$want" ]; then
+    echo "ok - a change to conveyor/jq/upnext.jq alone lists deps.test.sh first, then its test files by name, the linked one not first"
+  else echo "not ok - a change to conveyor/jq/upnext.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', not '$(paste -sd' ' <<< "$want")' (deps.test.sh first, then by name)"; rc=1; fi
 else rc=1; fi
 exit "$rc"

@@ -44,6 +44,10 @@ and saves its settings: the project's settings in `.conveyor/project.json`, and 
 folder. It gives the command that commits `.conveyor/project.json`. Commit that file on your default branch. Last,
 setup runs doctor, which checks the setup ([Setup](docs/setup.md#setup)).
 
+Then open the Board's **Rules** tab. Until you set up the project, the tab shows its setup above the panels. Start
+from a preset or another project, or from the defaults, and confirm the rules in each step
+([Set up a new repository](docs/board.md#set-up-a-new-repository)).
+
 ## The test map
 
 The test map tells which test files cover which source files. Setup makes it with the coverage tool of your language.

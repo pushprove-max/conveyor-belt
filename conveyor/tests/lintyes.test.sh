@@ -398,6 +398,29 @@ t_lintyesfastfit() {
   jq -e --arg h "$ph" '(.policy | type) == "string" and .policy != $h' "$ST/kept/c7/c7.body" > /dev/null \
     || fail "the stop's kept body does not hold the merged diff's hash, apart from the approved $ph: $(cat "$ST/kept/c7/c7.body" 2>&1)"
 }
+# Bug (self-heal follow-up): the fast merge's new stop saved the hash at the approved width (ph's), not the width the
+# merged diff needs. The card edits the first of two `# Limits` lines (width 1 tells them apart); main renames that
+# line and removes the second copy, so the merged edit is unique at width 0. Saved at width 1, its approval asked for
+# the yes again at the next main edit of the line next to it. The stop saves .lintrc's own width 0.
+t_lintyesfastwidth() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: [".lintrc"]}'
+  fx_wt 'printf "# Limits for Python\nx\ny\nz\n# Limits\nw\n" > .lintrc' .lintrc $'# Limits\nx\ny\nz\n# Limits\nw'
+  landed 7 | jq -c '.card = "c7" | .step = "picked"' >> "$ST/cards.jsonl"
+  printf '# Ruff limits\nx\ny\nz\nw\n' > "$R/.lintrc" && git -C "$R" commit -qam "main renames the first copy, drops the second" || fail "main's change of .lintrc"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
+    packget lint l && ph=$(lintpolicy "$FXWT" "$(git -C "$FXWT" rev-parse HEAD)" "$l") && ph=$(head -n 1 <<<"$ph") && [ -n "$ph" ] || exit 7
+    echo "approved: $ph"
+    judgeon() { echo true; }
+    judgecall() { jq -cn "{\"1\": \"# Ruff limits for Python\"}" > "$1.judge"; } # judgecall: the stub judge merges both sides
+    settle c7 7 "$FXWT" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"'
+  local ph; ph=$(sed -n 's/^approved: //p' "$T/$CASE/run.out")
+  [[ $ph == *' {".lintrc":1}' ]] || fail "the card's own .lintrc edit did not need the width 1 before the merge: $ph; $(cat "$T/$CASE/run.out")"
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = 'settle: 1' ] && grep -q '^conveyor: card c7: the fast resolver merged' "$T/$CASE/run.out" \
+    || fail "the fast-merged policy change did not stop for the yes: $(cat "$T/$CASE/run.out")"
+  jq -e --arg h "$ph" '.policy != $h and (.policy | test("^[0-9a-f]{40} [{]\".lintrc\":0[}]$"))' "$ST/kept/c7/c7.body" > /dev/null \
+    || fail "the stop after the fast merge (approved $ph) did not keep the merged diff's own width 0: $(cat "$ST/kept/c7/c7.body" 2>&1)"
+}
 
 # Bug (review of #1853, E1): a main-red fix card that `retry` gives back is built from nothing (resumeplan()), so its
 # next card had no card to resume, the lint gate read no kept policy hash, and the Board's Approve (cardyes() puts the

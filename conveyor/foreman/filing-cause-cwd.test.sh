@@ -69,6 +69,22 @@ filed "gh issue create --title \"\`true; cd $O; printf x\`\" --label bug --body-
 # `cd` right after the opening backquote was not seen as a cd at all.
 refused "u=\`true; cd $O; gh issue create --repo OWNER/REPO --title x --label bug --body-file body.md\`" "$M"
 refused "u=\`cd $O; gh issue create --title x --label bug --body \"\$(cat body.md)\"\`" "$M"
+# Bug (self-heal moved up to harm): a backquote part holding a `cd` and two filings is cut into two parts, so the
+# first part ends with the backquote still open; that part's cd then moved the folder for a third filing after the
+# closing backquote. The hook checked $M/body.md, while Bash files $O/body.md, which has no Cause section.
+refused "u=\`cd $M; gh issue create --title a --label bug --body-file $M/body.md; gh issue create --title b --label bug --body-file $M/body.md\`; gh issue create --title c --label bug --body-file body.md" "$O"
+# Bug (the same self-heal): an older backquote check made every cd in a still-open part unknown, so the two filings in
+# the part, which Bash reads from $M, had their good relative body.md refused as unread.
+filed "u=\`cd $M; gh issue create --title a --label bug --body-file body.md; gh issue create --title b --label bug --body-file body.md\`; gh issue create --title c --label bug --body-file $M/body.md" "$O"
+# Bug (review E2): a cd in a part nested with escaped backquotes runs in its own subshell, yet the count dropped the
+# escaped ones, so the hook read $M/body.md where Bash reads $O/body.md. The folder is unknown: refused as unread.
+local c
+for c in "u=\`x=\\\`cd $M; pwd\\\`; gh issue create --title x --label bug --body-file body.md\`" \
+  "u=\`x=\\\`cd $M; pwd\\\`; gh issue create --title x --label bug --body \"\$(cat body.md)\"\`"; do
+  out=$(hook "$c" "$O")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("cannot be read"))' <<<"$out" >/dev/null \
+    || fail "a cd in a nested backquote part let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
+done
 }
 # `--body-file` (and its `< file` for `-`) is read from the folder of the `cd` before it.
 t_cdfile() {
@@ -93,6 +109,8 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 # Bug (review E2): a `{` touching a redirection (`{>/dev/null :`) was not read as a group, so its cd counted.
 # Bug (review E4): a cd after a line break or `;` inside a backquote substitution (``: "`:<newline>cd $M<newline>`"``)
 # counted, though it runs in a subshell; the parentheses check saw no backquote.
+# Bug (review E4, again): a comment in an earlier backquote part outside a quote (``: `: # note` ``) hid that part's
+# closing backquote, so the count before the cd came out even and the cd counted.
 t_unsure() {
 case_ unsure
 local c
@@ -108,14 +126,29 @@ for c in "(cd $M) && gh issue create --title x --label bug --body-file body.md" 
   "gh issue create --title a --label bug --body-file $M/body.md; if false; then :; cd $M; fi; gh issue create --title b --label bug --body-file body.md" \
   "gh issue create --title a --label bug --body-file $M/body.md; if false; then gh issue create --title b --label bug --body-file $M/body.md; :; cd $M; fi; gh issue create --title c --label bug --body-file body.md" \
   "gh issue create --title a --label bug --body-file $M/body.md; if false; then gh issue create --title b --label bug --body-file $M/body.md; :; cd $M; fi; gh issue create --title c --label bug --body \"\$(cat body.md)\"" \
-  "false && {>/dev/null :; cd $M; }; gh issue create --title x --label bug --body-file body.md" \
-  ": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
-  ": \"\`:; cd $M\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
-  "gh issue create --title a --label bug --body-file $M/body.md; : \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md"; do
+  "false && {>/dev/null :; cd $M; }; gh issue create --title x --label bug --body-file body.md"; do
+  # Refused with the folder unknown, never only for the Done-when section: a hook that read $M/body.md passes the Cause
+  # check, and $M/body.md has no Done-when section either.
   out=$(hook "$c" "$O")
-  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null && ! lastonly \
     || fail "a cd that may not move the filing shell let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
 done
+# A cd in a backquote part that closes before the filing leaves the folder known as $O.
+for c in ": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
+  ": \"\`:; cd $M\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; : \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md" \
+  ": \`: # note\`"$'\n'": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body-file body.md" \
+  ": \`: # note\`"$'\n'": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; : \`: # note\`"$'\n'": \"\`:"$'\n'"cd $M"$'\n'"\`\"; gh issue create --title b --label bug --body-file body.md"; do
+  # The Cause refusal for $O/body.md, not any refusal (review E2): a hook that read $M/body.md passes the Cause check
+  # and is refused only for its missing Done-when section.
+  refused "$c" "$O"
+done
+# Bug: the same hidden backquote made the rest of the line a comment, so the hook saw no filing at all and let it run.
+refused ": \`: # note\`; gh issue create --title x --label bug --body-file body.md" "$O"
+# Bug (review E1): a `#` touching the closing backquote (`` `...`#tag ``) is part of that word, not a comment, but the
+# hook read it as one and so saw no filing after it.
+refused ": \`: # note\`#tag; gh issue create --title x --label bug --body-file body.md" "$O"
 # A cd after a backquote substitution that has closed still moves the filing shell: the check counts backquotes.
 filed ": \"\`:\`\"; cd $M; gh issue create --title x --label bug --body-file body.md" "$O"
 }
@@ -152,6 +185,22 @@ for c in "cd>/dev/null $O; gh issue create --title x --label bug --body-file bod
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
     || fail "a cd with a redirection let another folder's body.md stand in; command: $c; cwd: $M; output: $out"
 done
+# Bug (self-heal moved up to harm): a redirection after the cd's folder was not read, so `cd $M >/dev/null/out` moved
+# the hook to $M, though Bash cannot open /dev/null/out, skips the cd and files $O/body.md, which has no Cause section;
+# the same for a `"$(cat ...)"` body and for a later filing in the batch. The folder is unknown, so the relative file
+# is refused as unread; a deny for $M/body.md's missing Done-when section alone is the bug.
+for c in "cd $M >/dev/null/out; gh issue create --title x --label bug --body-file body.md" \
+  "cd $M 2>/dev/null/out; gh issue create --title x --label bug --body-file body.md" \
+  "cd $M </dev/null/in; gh issue create --title x --label bug --body-file body.md" \
+  "cd $M>/dev/null/out; gh issue create --title x --label bug --body \"\$(cat body.md)\"" \
+  "gh issue create --title a --label bug --body-file $M/body.md; cd $M >/dev/null/out; gh issue create --title b --label bug --body-file body.md"; do
+  out=$(hook "$c" "$O")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("the body file body.md cannot be read"))' <<<"$out" >/dev/null \
+    || fail "a cd that a failed redirection skips let its folder's body.md stand in; command: $c; cwd: $O; output: $out"
+done
+# A quoted `>` in the folder name is no redirection: the cd still moves the folder.
+mkdir -p "$T/a>b" && cp "$O/body.md" "$T/a>b/body.md" || fail "the fixture was not made"
+refused "cd '$T/a>b'; gh issue create --title x --label bug --body-file body.md" "$M"
 }
 
 cases=(cdcat cwd cdfile unknown unsure utf8 parts redir)

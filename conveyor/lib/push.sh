@@ -396,7 +396,7 @@ prstate() { # <number> <jq filter, with $t the time> [jq arguments]
 # from LANDING is named there, with its link (one opened before $LANDPR was kept too), and with none open, the one it
 # names as open is closed (merged or closed on GitHub, not here), so the Board shows no Merge for it, and merged, with
 # GitHub's time, when GitHub shows it merged (closed unmerged, the one from LANDING merged on GitHub after that close is
-# named merged instead, with its cards carried); one open that $LANDPR does not name has its carried cards worked out
+# named merged instead, with its cards carried, at this sync or a later one); one open that $LANDPR does not name has its carried cards worked out
 # (prcarried()). Skipped while a push or a merge holds the push lock (each writes $LANDPR itself), and when GitHub does not answer. With Land as main
 # it still asks while $LANDPR names one open: a pull request left open when the rule changed is merged or closed on
 # GitHub later, and the Board must not keep showing it.
@@ -412,17 +412,20 @@ prsync() {
         # the record starts anew; when they cannot be read, $LANDPR is left as it is, and the next sync tries again.
         car=keep; [ "$n" = "$(jq -r 'objects | .number' "$LANDPR" 2>/dev/null)" ] || car=$(prcarried "$n" {lk}>&-) \
           && prstate "$n" '.closed = null | .url = (if $u == "" then .url else $u end) | if $c == "keep" then . else .carried = ($c | fromjson) end' --arg u "$u" --arg c "$car"
-      elif n=$(jq -er 'objects | select(.merged == null and .closed == null) | .number | numbers' "$LANDPR" 2>/dev/null); then
+      # One recorded closed unmerged is asked of again too: another from LANDING (one reopened) can merge after the
+      # sync that saw the close.
+      elif n=$(jq -er 'objects | select(.merged == null) | .number | numbers' "$LANDPR" 2>/dev/null); then
         prclosed "$n"
       fi
     fi
   fi
   exec {lk}>&-
 }
-# prsync() with none open from LANDING: pull request <n>, which $LANDPR names open, brought to GitHub's state, under
-# prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too, with GitHub's time,
-# so health's landingMerged names it (lib/views.sh). A lookup that fails (GitHub does not answer, or the card records
-# cannot be read) leaves $LANDPR as it is, so the next sync asks again: one recorded closed is not asked of again.
+# prsync() with none open from LANDING: pull request <n>, which $LANDPR names open or closed unmerged, brought to
+# GitHub's state, under prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
+# with GitHub's time, so health's landingMerged names it (lib/views.sh). A lookup that fails (GitHub does not answer, or
+# the card records cannot be read) leaves $LANDPR as it is, so the next sync asks again. One recorded closed is asked
+# of again at each sync until a merge is found, and keeps the time it was first recorded closed.
 prclosed() { # <n>
   local n=$1 out u c m=null car
   out=$(timeout 20 gh pr view "$n" --json state,mergedAt,closedAt {lk}>&- 2>/dev/null) \
@@ -437,7 +440,7 @@ prclosed() { # <n>
       && m=$(jq -c --arg c "$c" 'arrays | map(select(.isCrossRepository == false and (.mergedAt | strings) >= $c)) | max_by(.mergedAt)
         | if . == null then . else {number, mergedAt} end' <<<"$m" 2>/dev/null) && [ -n "$m" ] || return 0
   fi
-  if [ "$m" = null ]; then prstate "$n" '.closed = $t | .merged = (if $m == "" then null else $m end)' --arg m "$u"; return; fi
+  if [ "$m" = null ]; then prstate "$n" '.closed = (.closed // $t) | .merged = (if $m == "" then null else $m end)' --arg m "$u"; return; fi
   car=$(stdb ask lines cards 2>/dev/null) && car=$(jq -cs --argjson n "$n" --slurpfile x "$LANDPR" \
     '[.[] | select(.step == "pushed" and .pr == $n) | .card] + ($x[0].carried // [] | arrays) | unique' <<<"$car" 2>/dev/null) || return 0
   prstate "$(jq -r .number <<<"$m")" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car"

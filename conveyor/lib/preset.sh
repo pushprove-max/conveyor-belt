@@ -113,25 +113,28 @@ presetget() { # <id>
 # What applying <preset> to the record <c> would change: {id, name, version, changes: [{key, path, now, after, kept}],
 # same: [keys], notin: the rules a preset can set that this one does not}. kept: why a change is left as it is (a
 # seat whose CLI this machine has not installed; or the change the record's checks refuse with the record's own
-# rules: teststep solo onto teststeponly on, or teststeponly on onto teststep solo, SOLOBAD), which Apply leaves as
-# it is and applies the others.
+# rules: teststep solo or testskip on onto teststeponly on, or teststeponly on onto either, SOLOBAD and TESTSKIPBAD),
+# which Apply leaves as it is and applies the others.
 presetdiff() { # <control record> <preset>
   local cl=() x
   for x in $CLINAMES; do command -v "${CLIBIN[$x]:-$x}" >/dev/null || cl+=("$x"); done
-  jq -c --argjson p "$2" --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" --arg sb "$SOLOBAD" --args "$PRESETJQ$PRESETSOLO"'. as $c | ($p.set | pflat) as $f
+  jq -c --argjson p "$2" --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" --arg sb "$SOLOBAD" --arg tb "$TESTSKIPBAD" --args "$PRESETJQ$PRESETSOLO"'. as $c | ($p.set | pflat) as $f
     | {id: $p.id, name: $p.name, version: $p.version,
        changes: ([$f[] | . as $e | ($c | getpath($e.path)) as $now | select($now != $e.value)
          | {key, path, now: $now, after: .value, kept: (if pseat and .value != null and (.value.cli | IN($ARGS.positional[])) then "kept: the CLI is not installed" else null end)}]
-         | solokept($c; .; "kept: refused, \($sb)")),
+         | solokept($c; .; "kept: refused, \($sb)") | testskipkept($c; .; "kept: refused, \($tb)")),
        same: [$f[] | . as $e | select(($c | getpath($e.path)) == $e.value) | .key],
        notin: (($t | length) + ($r | length) - ($f | length))}' "${cl[@]}" <<<"$1"
 }
-# solokept($c; changes; why): <changes> ([{path, after, kept}]) with each one that would make the record $c hold
-# teststep solo and teststeponly on together kept, with <why>; the others as they are.
-PRESETSOLO='def solokept($c; $x; $why): def aft($k): ($x | map(select(.kept == null and .path == ["rules", $k]))) as $m | if $m == [] then $c.rules[$k] else $m[0].after end;
-    if aft("teststep") == "solo" and aft("teststeponly") == true
-    then $x | map(if .kept == null and ((.path == ["rules", "teststep"] and .after == "solo") or (.path == ["rules", "teststeponly"] and .after == true)) then .kept = $why else . end)
+# pairkept($c; changes; rule; value; why): <changes> ([{path, after, kept}]) with each one that would make the record
+# $c hold <rule> at <value> and teststeponly on together kept, with <why>; the others as they are. solokept: teststep
+# solo (SOLOBAD); testskipkept: testskip on (TESTSKIPBAD, lib/control.sh).
+PRESETSOLO='def pairkept($c; $x; $k; $v; $why): def aft($r): ($x | map(select(.kept == null and .path == ["rules", $r]))) as $m | if $m == [] then $c.rules[$r] else $m[0].after end;
+    if aft($k) == $v and aft("teststeponly") == true
+    then $x | map(if .kept == null and ((.path == ["rules", $k] and .after == $v) or (.path == ["rules", "teststeponly"] and .after == true)) then .kept = $why else . end)
     else $x end;
+  def solokept($c; $x; $why): pairkept($c; $x; "teststep"; "solo"; $why);
+  def testskipkept($c; $x; $why): pairkept($c; $x; "testskip"; true; $why);
   '
 
 # The record <c> with <entries> ([{path, after}]) written into it, each start through its span (as `control start`
@@ -148,10 +151,11 @@ presettop() { # <control record> <entries>
   timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers' \
     || { echo "conveyor: cannot read the newest issue number, which New issues start in needs; nothing changed" >&2; return 1; }
 }
-# The new record, checked as control checks one (ctlcheck(), solobad()), written once (ctlput()); then the loop wakes.
+# The new record, checked as control checks one (ctlcheck(), testrulesbad()), written once (ctlput()); then the loop wakes.
 presetwrite() { # <the record as read> <the new record> <what>
+  local x
   [ -n "$2" ] && ctlcheck <<<"$2" >/dev/null || { echo "conveyor: preset $3: the control record it would make is refused by the record's checks; nothing changed" >&2; return 2; }
-  ! solobad "$2" || { echo "conveyor: preset $3: $SOLOBAD; nothing changed" >&2; return 2; }
+  x=$(testrulesbad "$2" "$1"); [ -z "$x" ] || { echo "conveyor: preset $3: $x; nothing changed" >&2; return 2; }
   ctlput "$1" "$2" "preset $3" || return 1
   wakeloop
   printf '%s\n' "$2"
@@ -191,9 +195,10 @@ presetapply_() { # <preset> <apply|putback> [<rule to skip>]...
   local p=$1 w=$2 c d x top new pf; shift 2
   c=$(ctl) || return 1
   d=$(presetdiff "$c" "$p") || return 1
-  # A rule skipped can leave a change the record refuses with another (teststep solo applied, teststeponly on kept): it is kept too.
+  # A rule skipped can leave a change the record refuses with another (teststep solo or testskip on applied,
+  # teststeponly on kept): it is kept too.
   x=$(jq -c --argjson c "$c" --args "$PRESETSOLO"'[.changes[] | select(.kept == null) | .kept = (if .key | IN($ARGS.positional[]) then "skipped" else null end)]
-    | [solokept($c; .; "refused")[] | select(.kept == null) | {key, path, after}]' "$@" <<<"$d") || return 1
+    | [solokept($c; .; "refused") | testskipkept($c; .; "refused") | .[] | select(.kept == null) | {key, path, after}]' "$@" <<<"$d") || return 1
   top=$(presettop "$c" "$x") || return 1
   pf=$(jq -c --argjson p "$p" --argjson x "$x" --argjson d "$d" --arg w "$w" --arg at "$(clock)" "$PRESETJQ"'
     (if $w == "apply" then ([$d.changes[].path] - [$x[].path]) as $left | [$p.set | pflat[] | select(.path as $q | $left | index([$q]) | not)] | pset else $p.set end) as $set

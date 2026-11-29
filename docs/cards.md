@@ -604,7 +604,7 @@ whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
   instead, unless it names one of the pack's `pipelineFiles` and the card is below the follow-up depth cap (Declined
-  findings and follow-ups, below). At the cap, each finding goes to the self-heals list. Such a finding keeps the
+  findings and follow-ups, below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
   kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, except on a line that the card changed (below). No follow-up is filed for them. On a follow-up card, they also get no fix round. The
@@ -646,7 +646,7 @@ them. A later review that rules an entry of a batch card `harm` files no second 
 When the sort moves findings of an audit issue to the self-heals list or the docs list, the issue's body still names them. The card of that issue
 is told that they are out of its scope, also after they expire (below).
 An entry that no batch card holds and that nobody fixes or sees again leaves the self-heals list after the days of the rule
-`healsdays` (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](configuration.md#self-heals-expiry)). A finding is seen again when the judge rules the same
+`healsdays` (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](configuration.md#self-heals-expiry)). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same
 finding on a later card (its Proof aside), or rules it `harm` because its Proof names the logs: that starts the days over, and
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
@@ -732,7 +732,10 @@ for a `harm` P0 or P1. Its `harm` P2 and P3 findings go on the self-heals list, 
 reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names one of the pack's `pipelineFiles` is
 the exception: it gets a follow-up, filed held unless the standing kind `review-followup` lets it through, as below. If a finding cannot be written to the list, the card does not land. If the depth of the
 issue cannot be read, the card counts as at the cap. A card whose issue is at depth 2 files no
-follow-ups: its leftover findings go on the self-heals list, and the reason names the cap. A follow-up that changes one of the pack's `pipelineFiles` is filed held.
+follow-ups. Each `harm` P0 or P1 that is left gets a card of its own, at once: it has the follow-up label, the type
+label and its priority, and it goes in the queue. It is not on the self-heals list, and the card's filed line does not name it. A finding that names one of the pack's `pipelineFiles` is filed held,
+with its `Cost to every card:` line, as **Move up to harm** files one ([Harm or self-heals](#harm-or-self-heals)).
+Its `harm` P2 and P3 findings go on the self-heals list with the kind `harm`, and the reason names the cap. A follow-up that changes one of the pack's `pipelineFiles` is filed held.
 It builds only once you release it. When the standing kind `review-followup` is on, a follow-up whose finding names
 only files of its parent card's change, and no word of `auto.reserved`, is not held
 ([Standing yes](foreman.md#standing-yes)). When that kind is off, it is held as above.

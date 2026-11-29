@@ -155,10 +155,10 @@ def control_ok(body):
         return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
     if a in ('dep-guard', 'push-check'):  # the dependency guard; the run before a push (default: the pack's holds)
         return v in (['on'], ['off']) or (a == 'push-check' and v == ['default'])
-    if a == 'land-as':  # Land as: the push to main, or to one pull request
-        return v in (['main'], ['pr'])
-    if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr
-        return v in (['button'], ['release'], ['idle'])
+    if a == 'land-as':  # Land as: the push to main, or to one pull request (default: the pack's holds)
+        return v in (['main'], ['pr'], ['default'])
+    if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)
+        return v in (['button'], ['release'], ['idle'], ['default'])
     if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now
         return n == 0
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
@@ -182,6 +182,8 @@ def control_ok(body):
             return False
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
+        if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
+            return v[0] == 'batch' and 1 <= len(rest) - 1 <= 400 and all(globals()['HEALS_ID'].fullmatch(x) for x in rest[1:])  # the base part's
         if rest[:1] in (['--held'], ['--queue']):
             rest = rest[1:]
         if rest[:1] == ['--prio']:

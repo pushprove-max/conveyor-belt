@@ -153,6 +153,24 @@ t_relcovundo() {
   [ ! -e "$R/cov.jsonl" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] && [ -z "$(git -C "$R" status --porcelain --untracked-files=no)" ] \
     || fail "the undone release left the map or a change in the checkout: $(git -C "$R" status --porcelain 2>&1) $(git -C "$R" log --oneline -2)"
 }
+# Bug (issue 1943): in a project that is not a plugin (no .claude-plugin/, plainsetup in releaseafter.test.sh), the
+# release commit holds only the map; it is tagged and is the main pushed, with no marketplace commit after it.
+t_relcovplain() {
+  local O out t; covsetup 'git rev-parse HEAD > cov.jsonl'; plainsetup .claude-plugin
+  out=$(loop release 1.1.0 2>&1) || fail "release refused a project with no .claude-plugin/ (release 1.1.0): $out"
+  t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$t" ] \
+    && [ "$(git -C "$R" rev-parse "$t^")" = "$O" ] && [ "$(git -C "$R" diff --name-only "$O" "$t")" = cov.jsonl ] \
+    || fail "the tag and main are not one release commit on $O holding only cov.jsonl (release 1.1.0): $(git -C "$R" log --stat --oneline -2 2>&1) $out"
+}
+# Bug (issue 1943): the undo of a failed push in a project that is not a plugin restores the plugin's two files, which
+# it does not track, so git fails on them (its pathspec error). It undoes the map alone.
+t_relcovplainundo() {
+  local O out
+  covsetup 'echo map > cov.jsonl' 'git commit -q --allow-empty -m landed && git push -q origin HEAD:refs/heads/main'; plainsetup .claude-plugin
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] && grep -qF 'could not be pushed' <<<"$out" || fail "the release's push did not fail (release 1.1.0): $out"
+  ! grep -qF 'pathspec' <<<"$out" && [ ! -e "$R/cov.jsonl" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] && [ -z "$(git -C "$R" status --porcelain --untracked-files=no)" ] \
+    || fail "the undone release failed on the plugin's files, or left the map or a change in the checkout (release 1.1.0): $out $(git -C "$R" status --porcelain 2>&1)"
+}
 # Bugs: a suite run on a devbox (or a box over ssh) made no map; then (issue 1708) it made it on the build machine, 4
 # units at a time, after the box was given back and before the suite's result was posted or reported. The command runs
 # on the devbox, in its checkout of the tested commit, with the lease still held and the suite's status posted; the

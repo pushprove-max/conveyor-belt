@@ -22,6 +22,34 @@ aftersetup() {
     'echo "some output"' 'echo "recorded $CONVEYOR_RELEASE_COMMIT"' 'echo' "exit $2" > "$STUB/after-cmd"
   tune '.release.after = ". \"$STUB/after-cmd\""' || fail "the fixture could not be made"
 }
+# plainsetup <path>...: after cutsetup, a commit on main that untracks <path> (git rm -r), pushed; O is that commit.
+plainsetup() {
+  git -C "$R" rm -rq -- "$@" && git -C "$R" commit -qm "untrack $*" && git -C "$R" push -q origin main || fail "the fixture could not be made"
+  O=$(git -C "$R" rev-parse HEAD)
+}
+# Bug (issue 1943): a project that is not a Claude Code plugin (no .claude-plugin/) could not release: release refused
+# it at the marketplace check, so nothing was tagged and its release.after (its deploy) never ran. It tags the commit
+# released (no version or marketplace file to write, so no release commit), pushes, and runs release.after once.
+t_relafterplain() {
+  local O RUN t out; aftersetup true 0; plainsetup .claude-plugin
+  out=$(loop release 1.1.0 2>&1) || fail "release refused a project with no .claude-plugin/ (release 1.1.0): $out"
+  t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') && [ "$t" = "$O" ] && [ "$(git -C "$T/$CASE/origin" rev-parse 'main^')" = "$O" ] \
+    || fail "origin's tag v1.1.0 ($t) or main under the deploy record is not the commit released, $O (release 1.1.0): $(git -C "$T/$CASE/origin" log --oneline -3 main) $out"
+  [ ! -e "$R/.claude-plugin" ] || fail "the release wrote .claude-plugin/ in a project that is not a plugin (release 1.1.0): $(ls -A "$R/.claude-plugin")"
+  [ "$(cat "$STUB/after-calls" 2>/dev/null)" = "$(cd "$R" && pwd -P) 1.1.0 $O success $O $O $O" ] \
+    || fail "release.after did not run once after the push, told the tagged commit $O and the suite's success (release 1.1.0): $(cat "$STUB/after-calls" 2>&1); $out"
+  grep -q '^release create v1.1.0 ' "$STUB/gh-calls" || fail "no GitHub release was made (release 1.1.0): $(cat "$STUB/gh-calls" 2>&1); $out"
+}
+# Bug (issue 1943): a project that tracks one of the plugin's two files is half a plugin; released as a project that
+# is not one, its plugin.json version or marketplace pin goes stale. Refused, naming the file it does not track, each
+# way round, and release.after does not run.
+t_relafterhalf() {
+  local O RUN; aftersetup true 0; plainsetup .claude-plugin/marketplace.json
+  cutrefused 1.1.0 'tracks \.claude-plugin/plugin\.json but not \.claude-plugin/marketplace\.json'
+  git -C "$R" checkout -q HEAD^ -- .claude-plugin/marketplace.json || fail "the fixture could not be made"; plainsetup .claude-plugin/plugin.json
+  cutrefused 1.1.0 'tracks \.claude-plugin/marketplace\.json but not \.claude-plugin/plugin\.json'
+  [ ! -e "$STUB/after-calls" ] || fail "release.after ran for a refused release (release 1.1.0): $(cat "$STUB/after-calls")"
+}
 
 # Bug: a release that passes runs no command after it, so a project cannot record the released commit for its deploy
 # gate (it stays not deployable); or the command runs before the push (the tag is not on origin yet), runs twice, is not

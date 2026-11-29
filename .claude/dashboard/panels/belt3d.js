@@ -48,7 +48,7 @@
 
   // One panel on the page: its elements and its scene live from one refresh to the next.
   const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', counts: {}, steps: [], tip: null, detail: null, close: null, detailSig: '', note: null, heads: [], bayHeads: [],
-    rows: [], tags: new Map(), badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
+    rows: [], rowOf: new Map(), tags: new Map(), badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
     ctx: null, scene: null, loading: false, failed: false, raf: null, last: 0, still: false, seenAt: 0, resized: false, inView: true, filled: null, deck: null, ro: null };
 
   // ---- the cards: one flat list, each with its kind (run, blocked, queued, waiting, held, landed) ----
@@ -194,9 +194,9 @@
   }
 
   // ---- writes that touch the page only when something changed ----
-  const txt = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const txt = (el, t) => view.ctx.setText(el, t);
   const cls = (el, name) => { if (el.className !== name) el.className = name; };
-  const attr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+  const attr = (el, k, v) => view.ctx.setAttr(el, k, v);
   // A bar filled to a share (0 to 1), by its transform, so its fill glides without laying the page out again.
   const fill = (el, share) => { const v = `scaleX(${Math.round(Math.min(1, Math.max(0, share)) * 1000) / 1000})`; if (el.style.transform !== v) el.style.transform = v; };
 
@@ -210,7 +210,7 @@
     const marks = NAMES.map(() => h('div', 'b3-lb b3-mk'));
     // "← back to Review", over the stretch of belt a card went back along.
     const back = h('div', 'b3-lb b3-bk off');
-    view.labels.append(name, now, ...marks, back);
+    // Put on the page at its lane's place (drawRows).
     return { name, now, marks, back, text: l1.lastChild, ret, bar: bar.firstChild, why };
   }
   function lanes() {
@@ -226,7 +226,8 @@
   // depth's height follows its width, so a window taller for its width than a desktop's (an iPad's) was left empty below
   // the floor with fewer than 4 lanes. The room is the window's height less the page above the stage, the panel below
   // the floor, and the grid's bottom padding, gap and one of its rows (app.js rounds a panel up to whole rows), so the
-  // page never scrolls for it. Measured at each draw, and at the floor's next frame after a resize of the window, so the
+  // page never scrolls for it. Measured at each draw, and at the floor's next frame after a resize of the window (one
+  // that changed more than its height), so the
   // page above settling after the first draw is followed at the next refresh, and a turn of the tablet or a resized
   // window at once. Full screen or filling the window the
   // stage fills the panel anyway, and the room is left as it was, to be measured again in the page.
@@ -243,9 +244,20 @@
     if (s.style.getPropertyValue('--b3-room') !== v) s.style.setProperty('--b3-room', v);
   }
   function drawRows(list) {
-    const h = view.ctx.h;
-    while (view.rows.length < list.length) view.rows.push(rowEls(h));
-    while (view.rows.length > list.length) { const r = view.rows.pop(); [r.name, r.now, ...r.marks, r.back].forEach((el) => el.remove()); }
+    const h = view.ctx.h, live = new Set(list.map((c) => c.key)), els = (r) => [r.name, r.now, ...r.marks, r.back];
+    // A card's labels are its own (view.rowOf, by its key): a card that leaves takes only its own labels with it, and
+    // the others keep theirs, their text changed in place.
+    view.rowOf.forEach((r, k) => { if (!live.has(k)) { els(r).forEach((el) => el.remove()); view.rowOf.delete(k); } });
+    view.rows = list.map((c) => { if (!view.rowOf.has(c.key)) view.rowOf.set(c.key, rowEls(h)); return view.rowOf.get(c.key); });
+    // The labels stay in the lanes' order (a screen reader reads them so): a new lane's labels go in at its place, after
+    // the lane before it (the first, before the next lane on the page), and only a kept lane out of place is moved.
+    view.rows.forEach((r, i) => {
+      const at = i ? view.rows[i - 1].back : null;
+      if (r.name.isConnected && (!at || r.name.previousSibling === at)) return;
+      if (at) { at.after(...els(r)); return; }
+      const next = view.rows.find((x, j) => j > i && x.name.isConnected);
+      if (next) next.name.before(...els(r)); else view.labels.append(...els(r));
+    });
     // The stage is as deep as the floor (2.6 of its lengths a lane and 12.4 for the heads and the bays, belt3d-scene.js), set
     // only when the number of lanes changes.
     if (view.lanes !== list.length) { view.lanes = list.length; view.stage.style.setProperty('--b3-depth', String(2.6 * list.length + 12.4)); }
@@ -279,16 +291,24 @@
     const h = view.ctx.h;
     // A card in its test run says how far it has got, as its lane on the floor does (progress(): the file that runs now).
     const said = (c) => { const p = c.kind === 'run' ? progress(c) : null; return p ? `${stepName(c)} · ${p.text}` : stepName(c); };
-    const rows = list.map((c) => [c.kind === 'blocked', named(c), c.title || 'untitled',
-      c.kind === 'blocked' ? (c.yes ? 'Waiting for your yes' : `Stuck at ${NAMES[c.at]}`) : said(c), Number.isNaN(c.since) ? '' : minutes(mins(c))]);
-    const sig = JSON.stringify(rows);
+    const rows = list.map((c) => ({ key: `card:${c.key}`, bad: c.kind === 'blocked', text: [named(c), c.title || 'untitled',
+      c.kind === 'blocked' ? (c.yes ? 'Waiting for your yes' : `Stuck at ${NAMES[c.at]}`) : said(c), Number.isNaN(c.since) ? '' : minutes(mins(c))] }));
+    const shown = rows.length ? rows : [{ key: 'none', bad: false, text: null }];
+    const sig = JSON.stringify(shown);
     if (view.listSig === sig) return;
     view.listSig = sig;
-    view.list.replaceChildren(...(rows.length ? rows.map(([bad, no, title, step, min]) => {
-      const li = h('li', bad ? 'b3-row bad' : 'b3-row');
-      li.append(h('b', null, no), h('span', 'b3-row-title', title), h('span', 'b3-row-step', step), h('span', 'b3-row-min', min));
+    // A card's row is kept by its card (ctx.list): a refresh changes its words in place, and adds or takes out only the
+    // rows of the cards that came or left.
+    view.ctx.list(view.list, shown, (r) => r.key, (r) => {
+      if (!r.text) return h('li', 'b3-row-none', 'No card is on the belt or stuck.');
+      const li = h('li', 'b3-row');
+      li.append(h('b'), h('span', 'b3-row-title'), h('span', 'b3-row-step'), h('span', 'b3-row-min'));
       return li;
-    }) : [h('li', 'b3-row-none', 'No card is on the belt or stuck.')]));
+    }, (li, r) => {
+      if (!r.text) return;
+      view.ctx.toggle(li, 'bad', r.bad);
+      r.text.forEach((t, i) => txt(li.children[i], t));
+    });
   }
   // ---- the round badge a crate carries ("2", "3", …) once its card is past its first round in a step ----
   function drawBadges() {
@@ -555,7 +575,15 @@
   // from the header to the header strip's right end (issue 421), and back on leaving.
   // Where that API is missing or refuses, the same button makes the panel fill the browser window instead (app.css
   // .b3-fill), the page behind it held still. The button, Esc or the browser's own way out bring it back; on the way
-  // in and out, and on each resize of the window (a turn of the phone) while it fills it, the floor is fitted anew.
+  // in and out, and on each resize of the window (a turn of the phone; not one of the height alone) while it fills it,
+  // the floor is fitted anew.
+  // A watch of the window's size for one resize listener: true when this resize changed the height alone (a phone's
+  // address bar shown or hidden as the reader scrolls, issue 1929). The floor is not fitted again for it: a canvas
+  // resized mid-scroll shows black until its next frame.
+  function heightOnlyWatch() {
+    let w = window.innerWidth, h = window.innerHeight;
+    return () => { const only = window.innerWidth === w && window.innerHeight !== h; w = window.innerWidth; h = window.innerHeight; return only; };
+  }
   function fullTool(ctx, el) {
     const panel = el.closest('.panel'), bar = panel && panel.querySelector('.panel-tools');
     if (!bar) return;
@@ -610,7 +638,8 @@
       if (p && typeof p.catch === 'function') p.catch(() => fill(true));
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && view.filled === panel) fill(false); });
-    window.addEventListener('resize', () => { if (view.filled === panel && view.scene) view.scene.resize(); });
+    const heightOnly = heightOnlyWatch();
+    window.addEventListener('resize', () => { if (!heightOnly() && view.filled === panel && view.scene) view.scene.resize(); });
     if (api) document.addEventListener('fullscreenchange', refit);
     show();
   }
@@ -674,7 +703,8 @@
       new window.IntersectionObserver((es) => { view.inView = es.some((e) => e.isIntersecting); wake(); }).observe(root);
     }
     document.addEventListener('visibilitychange', wake);
-    window.addEventListener('resize', () => { view.resized = true; run(); });
+    const heightOnly = heightOnlyWatch();
+    window.addEventListener('resize', () => { if (heightOnly()) return; view.resized = true; run(); });
   }
 
   window.DASH_APP.panel({

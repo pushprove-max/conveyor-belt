@@ -13,9 +13,9 @@
 // {cards: {waiting, blocked} | null, cardsError, decisions | null, decisionsError, retrying, retried, kinds, entries,
 // behind ([{repo, at}]: a project whose snapshot is behind its card records, whose waiting and blocked cards are then
 // the ones its records hold blocked now: dashboard.sh; a card only the records hold has fromRecords true, and no track or
-// reviews, so its row has a key of its own and is drawn anew once a snapshot gives the whole card)}. A group that was not read says so; it is never "nothing". A card
+// reviews, and its row shows them in place once a snapshot gives the whole card)}. A group that was not read says so; it is never "nothing". A card
 // comes with its reviews and its track, as `conveyor.sh snapshot` gives them: a blocked card is off the
-// belt, so the step it failed at, with the seconds that step ran, is shown here on its steps (no Test with testSkip true; the row's key holds testSkip, so a change of the rule draws it anew). There is no main
+// belt, so the step it failed at, with the seconds that step ran, is shown here on its steps (no Test with testSkip true; a change of the rule shows in the kept row). There is no main
 // session any more: an answer that is recorded is done, and nothing is listed as unsent. It stays on
 // Overview whatever its cause. A card waiting for the owner's yes is answered here too: the reviewer's sentence,
 // the files it changed, the project's own screenshots of that change when it kept some (shotsOf), and Approve,
@@ -208,10 +208,8 @@ window.DASH_APP.panel({
     const groupOf = (key) => Array.from(el.children).find((g) => g.dataset.group === key);
     for (const { kind: key, title } of [...kindsOf(d), { kind: 'decisions', title: 'Open decisions' }]) {
       if (groupOf(key)) continue;
-      const group = h('section', 'group');
-      group.dataset.group = key;
+      const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
-      const decisions = groupOf('decisions');
       if (decisions) el.insertBefore(group, decisions); else el.append(group);
     }
     // A blocked card its host already gave back (retried: the record's retried lines, read at once, before the
@@ -226,24 +224,16 @@ window.DASH_APP.panel({
     const isGiven = (c) => given.has(`${c.repo}\n${c.card}`);
     const noteOf = (c) => (isGiven(c) ? null : foremanOf(c));
     const hasNote = (c) => !isGiven(c) && foremanHas(c);
-    // The row's key holds the note as it was before a Hold (keyNote), so the row held keeps its node, with the Undo of
-    // the Hold (a row drawn anew loses it), and its note is taken off in place (heldNote, at each draw).
-    const keyNote = (c) => (isRetried(c) ? null : foremanOf(c));
+    // A row held, or whose note changes, keeps its node, with the Undo of the Hold (a row drawn anew loses it): its note
+    // and its chip are set in place (show).
     const foremanChip = () => { const x = ctx.chip('Foreman has it', 'info'); x.dataset.foreman = ''; return x; };
-    const heldNote = (li, c) => {
-      if (!isGiven(c)) return;
-      li.classList.remove('is-foreman');
-      li.querySelectorAll(':scope > .foreman-note').forEach((p) => p.remove());
-      li.querySelectorAll(':scope > .row-main > .chip[data-foreman]').forEach((x) => x.replaceWith(ctx.chip('Blocked', 'bad')));
-    };
-    // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried,
-    // or the whole card read after its records) is drawn anew, and opens it again (blockedRow).
+    // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried)
+    // is drawn anew, and opens it again (blockedRow).
     const opened = new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean));
-    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}${c.testSkip === true ? ':testskip' : ''}${c.fromRecords === true ? ':records' : ''}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}${keyNote(c) ? `:foreman:${keyNote(c).ask === true}@${keyNote(c).since}\n${keyNote(c).note}` : ''}${c.testSkip === true ? ':testskip' : ''}${c.fromRecords === true ? ':records' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     const items = itemsOf(d);
-    // An entry of a kind with no row of its own (entryRow) is drawn once for its key, so the key holds its title and
-    // reason: an entry whose text changes under the same since (the counts of a Pick settings decision) is drawn anew.
-    for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}\n${x.title}\n${x.reason}`;
+    // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
+    for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
     const isNew = new Set(ctx.fresh(Object.keys(items).flatMap((k) => items[k].map(keyOf[k]))));
     const errors = {
       before: d.cards && d.cards.before === null ? 'The Board could not read the issues that wait for your yes before their build: GitHub did not list the open issues.' : null,
@@ -730,8 +720,7 @@ window.DASH_APP.panel({
       const li = h('li', 'row'), head = h('div', 'row-main');
       if (Number.isInteger(x.issue) && x.issue > 0) head.append(ctx.issueLink(x));
       head.append(h('span', 'title', typeof x.title === 'string' && x.title ? x.title : 'untitled'));
-      const meta = h('p', 'row-meta');
-      meta.append(ctx.tag(x.repo));
+      const meta = h('p', 'row-meta'); meta.append(ctx.tag(x.repo));
       if (x.since) meta.append(ctx.since(x.since, ' ago'));
       li.append(head);
       if (typeof x.reason === 'string' && x.reason) li.append(h('p', 'reason', x.reason));
@@ -751,8 +740,7 @@ window.DASH_APP.panel({
       if (key === 'waiting' && errors.waiting) { if (!restart) warn.after(ctx.restartButton()); } else if (restart) restart.remove();
       g.hidden = items[key].length === 0 && !errors[key];
       // A new item draws the eye once: the mark goes with the next change of this panel's data.
-      // A card's row whose key changes is drawn anew (first drawn from its records, key ':records', then the whole card;
-      // a blocked card whose Foreman's note changes: keyOf), and list() removes the old row: the focus (a link, a field or a button) and a button clicked once (data-armed) go
+      // A card's row whose key changes is drawn anew (a blocked card retried: keyOf), and list() removes the old row: the focus (a link, a field or a button) and a button clicked once (data-armed) go
       // to the same control in the new row, the nth of its tag, data-act and class there as in the old row. A button
       // armed for a time (twice(): Close, Retry) keeps the end of the first click's window (data-arm-end), not a new one.
       const rows = g.querySelector('.rows');
@@ -763,13 +751,16 @@ window.DASH_APP.panel({
         return same(now)[same(was).indexOf(x)] || null;
       };
       const show = (xs) => {
-        // The same card: a blocked row's card (data-card), else the row's key less ':records'.
-        const idOf = (n) => n.dataset.card || n.dataset.key.replace(/:records$/, '');
+        // The same card: a blocked row's card (data-card), else the row's key.
+        const idOf = (n) => n.dataset.card || n.dataset.key;
         const recs = new Map(Array.from(rows.children).filter((n) => n.dataset.key).map((n) => [idOf(n), n]));
         const a = document.activeElement;
-        ctx.list(rows, xs, keyOf[key], make[key], (li, x) => {
-          li.classList.toggle('is-new', isNew.has(keyOf[key](x)));
-          if (key === 'blocked') { outputOf(li, x); onMainOf(li, x); heldNote(li, x); } else if (key === 'waiting') shotsIn(li, x);
+        // A kept row shows the row drawn anew from its new part, and stays the node it is (ctx.renew): its new title,
+        // note, section or steps show in it, and its typed text and open folds stay.
+        ctx.list(rows, xs, keyOf[key], (x) => Object.assign(ctx.marked(make[key](x)), { fresh: true }), (li, x) => {
+          if (li.fresh) li.fresh = false; else ctx.renew(li, make[key](x));
+          ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
+          if (key === 'blocked') { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
           if (key === 'blocked' || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });
         recs.forEach((was, k) => {

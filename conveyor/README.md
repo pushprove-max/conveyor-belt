@@ -85,10 +85,11 @@ its own, and the Board's Rules tab sets them in its Judge row.
   waits to land, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
   The card's test line has the result `skipped` and the reason `the rule Skip the Test step is on: no test ran`, and
   the card goes on to land. Lint, the product checks, the project's checks, the reviews, the landing, the run before
-  a push and a release's suite do not change. A card's sessions do not read the rule: a build or fix session keeps
-  its own test runs, its card rules and its command guard as they are, and only `teststeponly` changes them. The
-  check of a Tests page card on its test file still runs, and so does the run of a main-red fix card's cases on main
-  when its session made no change.
+  a push and a release's suite do not change. A build or fix session keeps its own test runs, its card rules and its
+  command guard as they are, and only `teststeponly` changes them; its brief says that the Test step does not run the
+  changed tests before the card lands. The project's checks still run, as do the check of a Tests page card on its
+  test file and the run of a main-red fix card's cases on main when its session made no change. `testskip` on with `teststeponly` on is refused,
+  in either order; a preset apply keeps the rule that would make the pair as it is.
 - `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), a card has no
   Test step while Cards at once is one, as with `testskip` on, and its test line's reason is `the rule Test step is
   Off with 1 card and Cards at once is 1: no test ran`. When Cards at once is more than one, or off, the Test step
@@ -159,12 +160,12 @@ replaces the list, so give every issue that is to stay on it. It takes issue num
 is refused and the list stays as it was; `conveyor.sh control` prints the list. `conveyor.sh control unpin <issue>...`
 takes issues out of the list and leaves the others in their order.
 
-`conveyor.sh control land-as main|pr` sets Land as (`landAs` in the record; null, the default, is the pack's
-`push.landAs`). With `pr`, the push sends main to `conveyor/landing` and keeps one pull request open from it into the
+`conveyor.sh control land-as main|pr|default` sets Land as (`landAs` in the record; null, the default, is the pack's
+`push.landAs`; `default` clears it). With `pr`, the push sends main to `conveyor/landing` and keeps one pull request open from it into the
 default branch ([Land as](../docs/configuration.md#land-as)).
 
-`conveyor.sh control pr-merge button|release|idle` sets Merge PR (`prMerge` in the record; null, the default, is the
-pack's `push.prMerge`): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).
+`conveyor.sh control pr-merge button|release|idle|default` sets Merge PR (`prMerge` in the record; null, the default, is the
+pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).
 
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up
@@ -281,9 +282,12 @@ reason. It declines a finding only when its proof cannot happen with what the pr
 runs, its claim is wrong, its defect is already fixed on main, or, at a level that `control judge rare` names (below), it is a rare case. A real defect in code that the card neither changed nor broke is never
 declined for that: the judge marks it outside. It becomes an `OUTSIDE:` line of the review, with no fix round for
 this card, and a review with no accepted finding is a GO. When the card lands, each outside finding is filed as a
-follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is; a card
-at the follow-up depth cap puts it on the self-heals list instead, as does a card whose issue is a follow-up when the
-outside finding is of level P2 or P3 and names no pipeline file. The card's filed line names the follow-up of each
+follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is. A card
+at the follow-up depth cap files no follow-up: a P0 or P1 gets a card of its own, which the card's filed
+line does not name. That card goes in the queue, or is filed held with its `Cost to every card:` line when the finding
+names a pipeline file. A P2 or P3 goes on the self-heals list. A card whose issue is a follow-up also puts an
+outside finding on the self-heals list when it is of level P2 or P3 and names no pipeline file. For each other
+outside finding, the card's filed line names its follow-up
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. The findings of a
 card are filed together: one follow-up holds each finding that is filed the same way (held, released by the owner's
 standing order, or neither), 8 findings at most, each in its own block with its `Kind:` line (docs/cards.md,
@@ -364,7 +368,7 @@ When the judge fails, the review stays as the reviewer wrote it, and its finding
 `healssort.jsonl` of the state folder logs a sort. That file logs each run with each item, its kind and the judge's
 reason. A sort that cannot read the open issues logs nothing, so the loop tries again.
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
-(`conveyor.sh control rules healsdays=<1-3650>`). A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
+(`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
 
@@ -2297,7 +2301,9 @@ When this machine has no `loop.json`, the loop does not run here, and `recordsNo
 has it. When `recordsNewer` is true, `conveyor.sh foreman status`, and the Board's Needs you and On the belt, say "as
 of <time>, the belt has changed since" and take their blocked and waiting cards from `recordsNow`, and the Board takes
 its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.
-When no loop runs, the Board counts no card building. When a record line, the control record, a card's live record or the
+When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
+time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
+/units and on the Board before the next snapshot is made. When a record line, the control record, a card's live record or the
 list of issues changes, one process makes a new snapshot in the background and puts it in place whole. It also does
 this when the snapshot is more than 30 seconds old. But while no card runs and GitHub gives the same answers, it does
 not make a new snapshot for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and

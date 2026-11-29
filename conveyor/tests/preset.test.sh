@@ -64,6 +64,32 @@ t_presetapply() {
     || fail "apply of Solo with its teststeponly off skipped did not keep teststep on and apply the rest: $out"
 }
 
+# Bug it catches: a preset apply turned on teststeponly while the record had testskip on (Full belt), or testskip
+# while it had teststeponly on, so no test ran before a card landed; or its diff showed that change as one Apply
+# makes (the preview and the apply did not agree); or the refused change took the preset's other rules with it.
+t_presettestskip() {
+  local out
+  setup '[]'
+  loop control rules testskip=on > /dev/null || fail "control rules testskip=on was refused"
+  out=$(loop preset diff full-belt) && [[ $(jq -r '.changes[] | select(.key == "teststeponly") | .kept' <<<"$out") == "kept: refused, testskip=on with teststeponly=on is refused"* ]] \
+    || fail "preset diff of Full belt (teststeponly on) onto testskip on does not mark the row refused: $out"
+  out=$(loop preset apply full-belt) && [ "$(jq -c '[.rules.testskip, .rules.teststeponly, .rules.pushbatch, .preset.id]' <<<"$out")" = '[true,false,true,"full-belt"]' ] \
+    || fail "apply of Full belt onto testskip on wrote teststeponly on, or not its other rules: $(jq -c '{rules, preset}' <<<"$out")"
+  loop control rules testskip=off > /dev/null && loop control rules teststeponly=on > /dev/null || fail "control rules testskip=off teststeponly=on was refused"
+  loop preset save 'Skip tests' --set '{"rules": {"testskip": true}}' > /dev/null || fail "preset save of testskip on alone failed"
+  out=$(loop preset diff skip-tests) && [[ $(jq -r '.changes[] | select(.key == "testskip") | .kept' <<<"$out") == "kept: refused, testskip=on with teststeponly=on is refused"* ]] \
+    || fail "preset diff of testskip=on onto teststeponly on does not mark the row refused: $out"
+  out=$(loop preset apply skip-tests) && [ "$(jq -c '[.rules.testskip, .rules.teststeponly, .preset.id]' <<<"$out")" = '[false,true,"skip-tests"]' ] \
+    || fail "apply of testskip=on onto teststeponly on wrote testskip on: $(jq -c '{rules, preset}' <<<"$out")"
+  # Bug it catches too (review E12): with testskip on, a preset's testskip off skipped (--skip testskip) left its
+  # teststeponly on to be applied, so the whole apply was refused (testskipkept() after --skip, presetapply_()); the
+  # teststeponly change is kept and the preset's other rules apply.
+  loop control rules teststeponly=off pushbatch=off > /dev/null && loop control rules testskip=on > /dev/null || fail "control rules teststeponly=off pushbatch=off testskip=on was refused"
+  loop preset save 'Only step' --set '{"rules": {"testskip": false, "teststeponly": true, "pushbatch": true}}' > /dev/null || fail "preset save of testskip off, teststeponly on and pushbatch on failed"
+  out=$(loop preset apply only-step --skip testskip) && [ "$(jq -c '[.rules.testskip, .rules.teststeponly, .rules.pushbatch, .preset.id]' <<<"$out")" = '[true,false,true,"only-step"]' ] \
+    || fail "apply of only-step --skip testskip onto testskip on did not keep teststeponly off and apply pushbatch: $out"
+}
+
 # Bug it catches (the review's case): apply recorded a rule the owner skipped as one the project took, so at once the
 # Board said a rule changed since Apply, and Put back wrote the value whose row was cleared.
 t_presetskipset() {

@@ -273,8 +273,9 @@ again. This check also covers `foreman.sh ask <project> card` and `foreman.sh as
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
-fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string or
-a body file. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
+fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
+a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
+`--json`, `--post-data`). It reads each such post as its own issue. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
 files only that one. It cannot read a body that another command pipes in, so it refuses that issue. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
@@ -508,8 +509,8 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
 - `fixed-block`: a fix that landed removed the cause of a blocked card. The Foreman adds `Depends on: #<fix>` to the
   card's issue and runs `conveyor.sh retry <issue> --fresh`.
 - `review-retry`: the review blocks no card on a finding. The card lands, and each open finding becomes a follow-up
-  ([When the fix loop ends](cards.md#when-the-fix-loop-ends)). For an issue at the follow-up depth cap, a finding goes
-  on the self-heals list in place of a follow-up. This kind acts only on a card that the card records
+  ([When the fix loop ends](cards.md#when-the-fix-loop-ends)). For an issue at the follow-up depth cap, a P0 or P1 gets a card
+  of its own and a P2 or P3 goes on the self-heals list, in place of a follow-up. This kind acts only on a card that the card records
   still show blocked because the fix for a finding did not hold after its fix rounds. The Foreman's watcher runs
   `conveyor.sh retry <issue>` for that card on the host itself, one time for each issue, and logs the step in the
   ruling log. While auto is on, the engine on the host does this step too, also when the watcher is not running. The

@@ -598,17 +598,17 @@
     return { sh, pool, rs, kept, docs, auto: `${docs ? 'Docs sweep' : 'Self-heals batch'}: ${name} (${plural(kept.length, 'entry', 'entries')})` };
   }
   const titleSaid = (v) => (v.sh.title === null ? v.auto : v.sh.title.trim());
-  function drawSheet() {
-    const k = document.activeElement && document.activeElement.closest && document.activeElement.closest('.sh-sheet') ? document.activeElement.dataset.focus || null : null;
+  function drawSheet() { // keeps the focus, and a filing button armed by a first click, in its window (twice(), app.js)
+    const a = document.activeElement, k = a && a.closest && a.closest('.sh-sheet') ? a.dataset.focus || null : null, armed = Array.from(S.el.querySelectorAll('.sh-sheet [data-armed][data-act]')).map((b) => [b.dataset.act, b.dataset.armEnd]);
     S.el.replaceChildren(sheetEl(S.m));
-    const el = k && Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k);
-    if (el) el.focus({ preventScroll: true });
+    armed.map(([x, end]) => [S.el.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
+    if (k) Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k)?.focus({ preventScroll: true });
   }
   // The two filing buttons: off with no entry kept, no title or a filing on its way.
   const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
   function sheetEl(m) {
-    // n: the cards it files, by healsgroups()'s rule (parts/heals-cards.js); a docs sweep is one card.
-    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = window.DASH_APP.use('heals-cards').cardsOf(v.kept.map((r) => r.e)).length;
+    // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card.
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : window.DASH_APP.use('heals-cards').countOf(sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post,() => { if (S.sheet === sh) drawSheet(); });
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
     crumb.setAttribute('aria-label', 'Where this sheet is');
@@ -619,10 +619,10 @@
     title.tabIndex = -1;
     main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
       : 'One card fixes the entries you keep here together. An entry you leave out stays on the list.'));
-    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${plural(n, 'batch card', 'batch cards')} and queue`);
+    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
-      b.type = 'button'; b.dataset.act = `sheet-${how}`; b.disabled = fileOff(v);
+      b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.disabled = fileOff(v);
       S.ctx.twice(b, 'spend', ask, () => fileSheet(how === 'held'));
     });
     acts.append(cancel, held, queue);

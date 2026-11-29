@@ -300,3 +300,96 @@ test('a Health warning with On the belt beside Health leaves the page where it w
   assert.deepEqual(w.scrolls, [], 'the page is not scrolled');
   assert.equal(topOf(belt), before, 'On the belt stays at the same height on screen');
 });
+
+// Issue 1929: on a phone, a scroll up of the Overview page showed black and jumped back to the bottom. The phone's
+// events: the finger's touches and the page's scroll, and a window `resize` of the height alone as the address bar
+// shows or hides. A phone-sized page (390 px wide, one column) laid out as above.
+function phoneLaidOut() {
+  const w = boot({ feed: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  resizeTo(w, 390, 700);
+  frames(w);
+  laidOut(w);
+  es.emit('snapshot', full());
+  frames(w);
+  return w;
+}
+// The reader's finger moves the page to y: the browser's touch and scroll events, each named.
+const swipe = (w, y, events = ['touchmove', 'scroll']) => { w.y = y; events.forEach((t) => w.dispatchEvent(new w.Event(t))); };
+// The window's size now (jsdom's own innerWidth and innerHeight replaced), and its resize event.
+const resizeTo = (w, width, height) => {
+  Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
+  Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
+  w.dispatchEvent(new w.Event('resize'));
+};
+
+// Bug: each resize of the height alone (the address bar shown again on a scroll up) laid every panel out again and
+// fitted the head and the tab list, mid-scroll: the page jumped. A height-only resize now changes nothing; a new width
+// still lays the page out (which shows the watch below would see a layout).
+test('on a phone, a scroll down then up keeps the place the reader scrolled to; a height-only resize between moves and lays out nothing', () => {
+  const w = phoneLaidOut();
+  const grid = w.document.getElementById('grid'), seen = new w.MutationObserver(() => {});
+  seen.observe(grid, { attributes: true, subtree: true });
+  const W0 = w.innerWidth, H0 = w.innerHeight;
+  swipe(w, 900);
+  frames(w);
+  swipe(w, 500);
+  resizeTo(w, W0, H0 - 60);  // during the scroll up: the address bar shows
+  frames(w);
+  const input = `scroll to 900, then to 500, resize ${W0}x${H0} -> ${W0}x${H0 - 60}`;
+  assert.equal(w.y, 500, `${input}: the page stays where the finger left it (scrolls: ${JSON.stringify(w.scrolls)})`);
+  assert.deepEqual(w.scrolls, [], `${input}: the page is not scrolled`);
+  assert.deepEqual(seen.takeRecords().map((r) => r.attributeName), [], `${input}: no panel is laid out again`);
+  w.clock += 1000;  // after the scroll ended: the address bar hides again
+  resizeTo(w, W0, H0);
+  frames(w);
+  assert.equal(w.y, 500, `then resize ${W0}x${H0 - 60} -> ${W0}x${H0}: the page stays`);
+  assert.deepEqual(seen.takeRecords().map((r) => r.attributeName), [], `then resize ${W0}x${H0 - 60} -> ${W0}x${H0}: no panel is laid out again`);
+  resizeTo(w, W0 - 20, H0);
+  frames(w);
+  assert.ok(seen.takeRecords().length > 0, `then resize ${W0}x${H0} -> ${W0 - 20}x${H0}: a new width lays the panels out again`);
+});
+
+// Bug: a live round that grew a panel above, put back after the round as #1915 does, scrolled the page back to the
+// place held before the reader's own scroll. While a touch, wheel or scroll is under 500 ms old the held place is
+// dropped; from 500 ms on it is kept again.
+test('on a phone, a refresh round during a touch or wheel scroll does not scroll the page; one 500 ms after it keeps the place', () => {
+  const w = phoneLaidOut(), es = w.sources[0];
+  const anchor = scrolledTo(w), y = w.y;
+  const round = (part) => { es.emit('panel', { id: 'belt', part, updatedAt: full().updatedAt }); frames(w); };
+  swipe(w, y, ['touchstart']);
+  round(grown());
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), 'the panels still update');
+  assert.equal(w.y, y, `touchstart at ${y}, then Belt grown in a round at once: the page is not scrolled (scrolls: ${JSON.stringify(w.scrolls)})`);
+  swipe(w, y, ['wheel']);
+  w.clock += 499;
+  round(clone(full().panels.belt));
+  assert.ok(!panel(w, 'belt').textContent.includes(GROWN), 'the panels still update');
+  assert.equal(w.y, y, `wheel at ${y}, then Belt back to its height in a round 499 ms on: the page is not scrolled (scrolls: ${JSON.stringify(w.scrolls)})`);
+  w.clock += 1;  // exactly 500 ms after the wheel: the cutoff itself (review E3)
+  const before = topOf(anchor);
+  round(grown());
+  assert.equal(w.scrolls.length, 1, `wheel, then Belt grown in a round 500 ms on: the place is kept (scrolls: ${JSON.stringify(w.scrolls)})`);
+  assert.equal(topOf(anchor), before, `wheel, then Belt grown in a round 500 ms on: ${anchor.dataset.panel} stays on screen`);
+});
+
+// Bug (review E2): the browser's scroll event for putPlace()'s own scrollBy() was taken for the reader's, so a second
+// live round within 500 ms that moved the place was left uncorrected. Here scrollBy() sends that event at the next
+// frame, as a browser does.
+test('on a phone, the Board\'s own scroll correction is not a reader scroll: a second round 100 ms on keeps the place', () => {
+  const w = phoneLaidOut(), es = w.sources[0];
+  const anchor = scrolledTo(w);
+  const by = w.scrollBy;
+  w.scrollBy = (o) => { by(o); w.frames.push(() => w.dispatchEvent(new w.Event('scroll'))); };
+  const round = (part) => { es.emit('panel', { id: 'belt', part, updatedAt: full().updatedAt }); frames(w); };
+  w.clock += 1000;
+  const before = topOf(anchor);
+  round(grown());
+  assert.equal(w.scrolls.length, 1, `no reader input, then Belt grown in a round: the place is kept (scrolls: ${JSON.stringify(w.scrolls)})`);
+  w.clock += 100;
+  round(clone(full().panels.belt));
+  assert.equal(w.scrolls.length, 2, `Belt back to its height in a round 100 ms after the Board's own scroll: the place is kept again (scrolls: ${JSON.stringify(w.scrolls)})`);
+  assert.equal(topOf(anchor), before, `after both rounds: ${anchor.dataset.panel} stays on screen`);
+});

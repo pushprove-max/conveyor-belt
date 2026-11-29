@@ -15,8 +15,8 @@
 # never reads half a file; then it builds again while an input changed meanwhile, at most once every SNAPGAP seconds.
 # A writer started on the clock alone builds nothing while the kept snapshot is still what a build would make
 # (snapsame): it dates KEPT when it looked, so snapshotAt and snapshotAge then count from that look.
-# With no kept snapshot yet, and with --fresh (a caller that needs the view after its own change, as a test does, or
-# after a change no input shows: the stream's loop process ending), the snapshot is built here, under the same lock,
+# With no kept snapshot yet, and with --fresh (a caller that needs the view after its own change, as a test does; the
+# loop's process ending changes no input, and snapprint reads it at each print), the snapshot is built here, under the same lock,
 # kept and printed. A call that waited for the lock prints the build another call began after this one asked (its
 # asked marker still there: a build that took its pid for gone removed it), and makes none of its own: the calls that
 # came while one build ran make one build between them, after it. One never prints a build that began before it
@@ -218,6 +218,20 @@ snapprint() {
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
   if { read -r pf < "$KEPT.notes"; } 2>/dev/null; then [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ] || jf='.priceNotes = []'
   else jf='.priceNotes = []'; fi
+  # health.loop as loop.json (SAYS) says now, as recordsNow is: true while the process it names runs and started when
+  # it says (p_alive), else false. A loop that starts writes loop.json, and one that ends changes no file, so the kept
+  # snapshot can say either wrong until the next build, and the stream built one with --fresh for each (watch.py).
+  # Only the shape the loop writes is read (run.sh: {"pid":<n>,"started":"<ps lstart>",...}, jq -c): with no
+  # loop.json, or any other shape, the kept health.loop stands. The kept value is set only when it can differ: loop.json
+  # is newer than the build (a loop started since), or no loop runs and the kept snapshot says true somewhere (one
+  # grep: an idle machine's reads run no jq for it). A loop that ran at the build and still runs is the build's true.
+  # Programs more, only while loop.json has that shape: p_alive's ps (two while the process lives), and that grep.
+  local lj lv=''
+  { lj=$(< "$SAYS"); } 2>/dev/null && [[ $lj =~ ^\{\"pid\":([1-9][0-9]*),\"started\":\"([^\"\\]+)\"[,}] ]] \
+    && { lv=false; ! p_alive "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || lv=true; }
+  if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
+    jf+=" | (.health | objects | .loop) = $lv"
+  fi
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the

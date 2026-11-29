@@ -143,6 +143,19 @@ t_landmain() {
   [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$sha" ] || fail "the push did not go to origin's default branch"
   [ ! -e "$STUB/pr-calls" ] && ! git -C "$T/$CASE/origin" rev-parse -q --verify refs/heads/conveyor/landing >/dev/null || fail "Land as main touched a pull request or conveyor/landing: $(cat "$STUB/pr-calls" 2>/dev/null)"
 }
+# Bug it catches: no `default` for `control land-as` and `control pr-merge`, so the Board's setup saved the pack's
+# value as a fixed setting and a later change to push.landAs or push.prMerge did not take effect; a word not listed is refused.
+t_landdefault() {
+  setup '[]'; tune '.push.landAs = "main" | .push.prMerge = "button"'
+  loop control land-as pr > /dev/null && loop control pr-merge idle > /dev/null || fail "control land-as pr or control pr-merge idle was refused"
+  loop control land-as default > /dev/null && loop control pr-merge default > /dev/null || fail "control land-as default or control pr-merge default was refused"
+  # The pack still says main and button, unlike the record's pr and idle: only a cleared record gives main:button.
+  [ "$(loop snapshot --fresh | jq -c '[.control.landAs, .control.prMerge]')" = '[null,null]' ] || fail "land-as default or pr-merge default left a value in the control record: $(loop snapshot --fresh | jq -c '[.control.landAs, .control.prMerge]')"
+  [ "$(la_eng landas):$(la_eng prmergerule)" = main:button ] || fail "after land-as default and pr-merge default, the pack's main and button do not hold: $(la_eng landas):$(la_eng prmergerule)"
+  tune '.push.landAs = "pr" | .push.prMerge = "release"'
+  [ "$(la_eng landas):$(la_eng prmergerule)" = pr:release ] || fail "after land-as default and pr-merge default, the pack's pr and release do not hold: $(la_eng landas):$(la_eng prmergerule)"
+  ! loop control land-as maybe 2>/dev/null && ! loop control pr-merge maybe 2>/dev/null || fail "control land-as maybe or control pr-merge maybe was not refused"
+}
 
 # The state of pull request <n> in the stub (OPEN or MERGED).
 la_prst() { jq -r .state "$STUB/pr.$1" 2>/dev/null; }

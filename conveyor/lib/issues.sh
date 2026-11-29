@@ -227,16 +227,16 @@ signinback() {
 # Under the lock: the lines the jq test picks (asked of each record, with the jq arguments given) move from the card
 # records, and from the ended list (ENDED, lib/records.sh: an archived card's), to the retried file; MOVETAG, when set, is a jq filter each moved line goes through ($at: now).
 moveout() { # <jq test> <jq arguments>...
-  local t=$1 e=/dev/null; shift; [ ! -e "$ENDED" ] || e=$ENDED
+  local t=$1 e=/dev/null w; shift; [ ! -e "$ENDED" ] || e=$ENDED
   # The records as the state database (state.py) holds them, read once; both files are written through it.
   stdb ask -o "$STATE.all" lines cards \
     && { if [ -n "${MOVETAG:-}" ]; then jq -c "$@" --arg at "$(date -u +%FT%TZ)" "select($t) | $MOVETAG" "$STATE.all" "$e"; else jq -Rr "$@" "select(fromjson | $t)" "$STATE.all" "$e"; fi; } > "$STATE.moved" \
     && jq -Rr "$@" "select(fromjson | $t | not)" "$STATE.all" > "$STATE.rest" && { [ "$e" = /dev/null ] || jq -Rr "$@" "select(fromjson | $t | not)" "$e" > "$ENDED.rest"; } \
     || { rm -f "$STATE.all" "$STATE.moved" "$STATE.rest" "$ENDED.rest"; echo "conveyor: cannot read the card records; nothing changed" >&2; return 1; }
   rm -f "$STATE.all"
-  # The files change under the one lock a snapshot's copy takes (snapcopy), so it never holds a moved line twice.
-  ( flock 5 || exit 1; stdb append retried < "$STATE.moved" || exit 1; stdb rewrite cards < "$STATE.rest" || exit 2; [ "$e" = /dev/null ] || mv -f -- "$ENDED.rest" "$ENDED" || exit 2 ) 5>>"$STATE.checked.lock"
-  case $? in 0) ;; 1) rm -f "$STATE.moved" "$STATE.rest" "$ENDED.rest"; echo "conveyor: cannot write $RETRIED; the card records are unchanged" >&2; return 1 ;; *) false ;; esac || { echo "conveyor: the card records or the ended list were not rewritten whole; what they held is in $STATE.rest and $ENDED.rest, and the moved lines are in $RETRIED" >&2; return 1; }
+  # The files change under the one lock a snapshot's copy takes (snapcopy), so it never holds a moved line twice. The moved lines are on disk (append ... sync) before the records lose them: one can be a synced line (a split's plan, a grown filing's record), which a power cut that kept the rewrite and lost the append would leave in neither file. An append that fails (1, or 3: a sync that fails) leaves the records unchanged, and the retried file goes back to what it held before it ($STATE.was): a moved line left there marks the blocked card as given back (review-retry), and a later retry would move its history again, counted twice (spent()). Exit 4: that rewrite failed too.
+  ( flock 5 || exit 1; stdb ask -o "$STATE.was" lines retried || exit 1; stdb append retried sync < "$STATE.moved" || { w=$?; stdb rewrite retried < "$STATE.was" || exit 4; [ "$w" = 3 ] && exit 3; exit 1; }; stdb rewrite cards < "$STATE.rest" || exit 2; [ "$e" = /dev/null ] || mv -f -- "$ENDED.rest" "$ENDED" || exit 2 ) 5>>"$STATE.checked.lock"
+  w=$?; rm -f "$STATE.was"; [ "$w" != 3 ] || set -- "the moved lines could not be synced to disk and were taken out of $RETRIED again"; [ "$w" != 1 ] || set -- "cannot write $RETRIED"; [ "$w" != 4 ] || set -- "the moved lines could not be written to $RETRIED whole and synced, nor taken out of it again: take them out of $RETRIED by hand"; case $w in 0) ;; 1|3|4) rm -f "$STATE.moved" "$STATE.rest" "$ENDED.rest"; echo "conveyor: $1; the card records are unchanged" >&2; return 1 ;; *) false ;; esac || { echo "conveyor: the card records or the ended list were not rewritten whole; what they held is in $STATE.rest and $ENDED.rest, and the moved lines are in $RETRIED" >&2; return 1; }
   rm -f "$STATE.moved" "$STATE.rest"
 }
 

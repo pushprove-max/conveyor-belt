@@ -93,6 +93,22 @@ the note under **Pause all projects** say what the button does, at each width.
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
     Split check row of Health counts its first-review GO rate the same way.
+  - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
+    hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
+    trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
+    hour yet". The sections are, in this order: six tiles, the two trend charts, **Cost by step**, **Time in each step, per
+    landed card**, **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
+    with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
+    side-by-side table and **Recent cards** come under them. The panel's length counts only the rows of **Recent
+    cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and
+    the 23 hours before it, by hour. **7 days** is today and the 6 days before it, by day. A day's rate is that day's
+    sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
+    7 days before those. **Projection** gives four figures: when the queue is empty, the day's spend at midnight, the
+    weekly limit at the reset, and the cards before the reset, with a chart of the weekly limit since the last reset.
+    The projection is the one estimate of what is to come in the panel. A `~` before dollars shows a price that is an
+    estimate. It uses the rates of the last 24 hours, in both tabs, and
+    counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
+    in their place.
   - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
@@ -188,7 +204,12 @@ The status mark in the head tells you how new the data is:
 When the mark says **Stale**, **No data** or **Feed stopped**, a line under the head tells you what to do. When it
 says **Live** or **Polling**, there is no line.
 
-The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too.
+Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
+this page** row in Health says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
+more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
+snapshot.
+
+The Board keeps your place on screen when it refreshes, and when you come back to its browser tab: the panel you read, and the scroll inside a panel, stay where they were while the new data shows. When the panels are in one column, the Health check you read stays where it was too. While you scroll (a touch, a swipe or the mouse wheel), a refresh does not move the page: the page stays where you scroll it. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor. In Needs you, On the belt and the 3D View, a refresh changes the words and figures in the rows you see: each row stays, with the text you typed, the folds you opened and the link or button you are on, and only the rows of cards that came or left are added or removed. A new Foreman note, a new step or a new review shows in the row that is there. A card you retry is shown again as **Retried**.
 
 **Restart the Board's feed** is in each place that tells you to press it:
 
@@ -403,25 +424,33 @@ is.
 Until you set up a repository, the **Rules** tab shows its setup above the panels, and the tab's mark shows 1. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
 Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
-project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step:
+project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
+the Rules tab, with the same name and the rules of that group:
 
-1. **What to build**: Build issues, Never build, Split large issues and its limits, Settings by card group, Self-heals
-   expiry and Automatic docs sweeps.
-2. **Landing**: Send landed cards to, Push on landing, Merge PR, Test before a push, Push after a combined test run, Lint check,
-   Wait for the issues it depends on, Your issues start in and Collaborators' issues start in.
+1. **Which issues to build**: Build issues, Never build, Your issues start in, Collaborators' issues start in, Wait
+   for the issues it depends on, Split large issues and its limits, Settings by card group, Self-heals expiry,
+   Automatic docs sweeps and the dollar limits.
+2. **Landing and push**: Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined
+   test run, Lint check and Approve visible changes.
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
-4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release suite runs on,
-   Stop a card's tests at the first failure, Test step, Only the Test step runs tests, Skip the Test step and the
-   dollar limits.
-5. **What needs your yes**: Approve visible changes, the rules of Done without asking, the switches of Cards with no GitHub
-   issue and Flaky-test issues start held.
-6. **Other rules**: a rule of the Rules tab that no step above names. This step shows only when there is such a rule.
+4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release
+   suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Run the Test step (the rule
+   Skip the Test step) and Test step.
+5. **Done without asking**: the rules of Done without asking, the switches of Cards with no GitHub issue and
+   Flaky-test issues start held.
+6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
-**Copy from a project**, at the top of the setup, lists the other projects on the Board. Pick one, and each step shows
+**Start from a preset or a project**, at the top of the setup, lists **None: the defaults**, the other projects on
+this machine and each preset of the **Presets** panel. With no other project and no preset, it lists **None: the
+defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. Each other rule shows the
+same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
+preset holds only one of **Test step** and **Only the Test step runs tests**, and the other has a value now that the
+engine does not accept with it, the other shows the value that it accepts: **Test step** On, or **Only the Test step
+runs tests** Off. Pick a project, and each step shows
 that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
 Test step runs tests** is already On in this project, and the setup does not ask that rule, **Test step** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
@@ -435,13 +464,17 @@ another build machine, a line in the step says that these rules keep their defau
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
 A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
-of the step that is not set yet to the value shown: the value of the project picked under **Copy from a project**,
-else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+of the step that is not set yet to the value shown: the value of the preset or the project picked under **Start from
+a preset or a project**, else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
+The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
+A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set.
-If Lanes and Cards at once are both not set, no Cards at once is copied from a project, and a lane past the default of
-Cards at once has kinds, **Next** does not set them. The default would remove that lane. The setup names the lane. Click
-**Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows the default,
+If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
+them. This occurs when Cards at once shows its default, or a value from a preset, which holds no lanes. That value
+would remove that lane. The setup names the lane. Click
+**Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
@@ -465,6 +498,9 @@ choice only. The test
 command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
+
+Until you set up the project, the setup is part of the Rules tab, above its panels
+([Set up a new repository](#set-up-a-new-repository)).
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**.
@@ -525,11 +561,18 @@ one control, and the value in force is the selected part.
    by default. On, the rules that a card's sessions get do not tell them to run tests. The rules say that the Test
    step runs the tests, and that a session reads the result of the last Test step. A session cannot run a test
    command. Off, the sessions get the usual
-   rules and run the tests of their change. **Skip the Test step** is Off by default. On, a card's Test step runs
-   no test, and the run of its tests before its first review does not run either. The card lands after its
-   review, and its test line says that no test ran. The track of each card of the project shows five steps, with
-   no Test step, unless its Test step failed or is in work. The build and fix sessions still run their own tests. Off, the
-   step runs the tests of the change. **Reserved cores**
+   rules and run the tests of their change. The next row, **Run the Test step**, sets the rule Skip the Test step
+   ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). Its help says "Off: a card lands after its review; only its
+   sessions' own tests run". It is On by default, and On is the rule Skip the Test step off: a card's Test step runs the
+   tests of the change. Off is the rule on: a card's Test step runs no test, and the run of its tests before its first
+   review does not run either. The card lands after its review, and its test line says that no test ran. The track of
+   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. The build and
+   fix sessions still run their own tests. Conveyor refuses Skip the Test step on while Only the Test step runs tests is
+   on. So while **Only the Test step runs tests** is On, the **Off** button of **Run the Test step** is off, and while
+   **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a
+   button to see the reason. A project whose Conveyor does not have the rule shows the row with no choice selected and
+   both buttons off, with "needs a newer Conveyor".
+   **Reserved cores**
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
    limits.
@@ -908,7 +951,9 @@ the state folder ([Push](cards.md#push)).
 
 **Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge PR says. Beside it are the
 pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
-merges the pull request at once, with a merge commit. When GitHub refuses the merge (a failed check, a conflict), the
+merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
+it, the pull request and its button go from Push and tests at once, and a snapshot read before the merge does not
+bring them back. When GitHub refuses the merge (a failed check, a conflict), the
 pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
 
 ## Release
@@ -1676,7 +1721,8 @@ does not build them one by one. A batch card fixes the entries of an area togeth
 the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Under them,
+  days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of
+  kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
   has not run yet. The page shows this line also when the lists are empty.
@@ -1738,6 +1784,10 @@ the bar says to check the entries of one project only.
 
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
+  The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
+  each time they change, and again each time the Board reads the list, because an entry's card can land while the
+  sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
+  answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
@@ -1753,8 +1803,24 @@ the bar says to check the entries of one project only.
 also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
 `followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than 10 entries files cards of
-at most 10 entries. The entries of one file go in one card when they fit. Each card gets the title with "(1 of 2)" and the
-next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
+at most 10 entries. Each card holds entries that touch the same code:
+
+- Entries close together in one file go in one card. A run of entries, each within 40 lines of the one before, is cut
+  only when it has more than 10 entries, in line order.
+- The entries of a source file go in one card with the entries of the test files that the pack's `test.map` gives it,
+  the source file's entries first.
+- A card then takes the entries in the same folder first, then the entries that leave the list soonest.
+- An entry with no file and line, or in a file that the test map does not name, goes with the other entries of its file.
+
+The card merges duplicate findings. When two or more entries in a card name the same file:line first, and have the
+same text after it when you ignore case, punctuation and extra spaces, the card shows one finding line with the ids of
+all of them. A clock time, such as 10:02, is not a file:line. A path in a card's worktree is the same file as its
+path from the repository root. Each of these entries goes in the card and leaves the list. The note on the page counts
+the finding lines, not the entries.
+
+**File N batch cards and queue** shows the number of cards that the batch files by these rules, for the entries you
+keep. An entry whose card has not landed or closed is not in that number. Each card gets the title with
+"(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 

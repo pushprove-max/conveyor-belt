@@ -326,8 +326,14 @@ product checks, the project's checks, the reviews, the landing and the push run 
 release's suite do not change. The rule leaves the test runs of the build and fix sessions as they are: a session
 runs the tests of its change while it works, unless the rule **Only the Test step runs tests** is on. Two checks
 still run tests with the rule on: the check of a Tests page card on its test file, and the run of a main-red fix
-card's cases on main when its session made no change. The Rules tab's row in Capacity sets the rule, as do
-`conveyor.sh control rules testskip=on` and `testskip=off`.
+card's cases on main when its session made no change. The rule is refused while **Only the Test step runs tests** is
+on, and that rule is refused while this one is on: neither the Test step nor the session would run the card's
+tests. The refusal names the
+other rule. When a preset would turn on one of the two while the other is on, its preview marks that rule `kept:
+refused`, and Apply leaves it as it is and applies the others. When the rule is on, the brief of a build or fix
+session says that the Test step does not run the changed tests before the card lands. [Push](cards.md#push)
+tells when tests run before a push. The Rules tab's row in Capacity sets the
+rule, as do `conveyor.sh control rules testskip=on` and `testskip=off`.
 
 The rule **Test step** is On in a new project. Its other choice is **Off with 1 card** (`teststep=solo`). With it, a
 card has no Test step while Cards at once is one. With one card on the belt, no other card lands between the card's
@@ -464,7 +470,7 @@ again.
 ## Self-heals expiry
 
 The rule `healsdays` sets how many days an entry of the Self-heals list can go unfixed and unseen
-before it leaves the list. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
+before it leaves the list. An entry of effect harm does not expire. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
 
 An entry that a batch card holds does not expire. An entry that nobody has seen again for that many days moves to a record
 of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again later takes its entry back from the record. A finding seen again
@@ -554,11 +560,17 @@ records the verdict, the slices and the reason.
 
 A card can stop while it files the slices of a split. Then the next card of the issue files the slices that are
 missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also
-gets `Depends on:` the new slice. In all other cases, the issue gets back the place of the slices that the stopped
+gets `Depends on:` the new slice. Conveyor does not pick a slice that the stopped card filed until the next card of
+the issue records the split or withdraws that slice. It does not pick a kept slice until its `Depends on:` lines name
+each new slice that it depends on. The Board and a run with `--only` show the split as the reason. An issue that
+only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
 already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
-confirm that it closed the slices filed before it.
+confirm that it closed the slices filed before it. GitHub can save a slice although its create fails, for example
+when it times out. Conveyor then looks for that slice in the open issues and withdraws it with the others. If Conveyor
+cannot read the open issues, or the slice is not in them yet, it blocks the card, because GitHub can still save it.
+When the privacy check stops a slice before Conveyor sends it, Conveyor does not block the card for that slice.
 
 The Health panel shows the cards that Conveyor checked while the rule was Shadow or On: how many it kept and how many
 would split, and the first-review GO rate and the fix rounds of each group. A first review whose findings the judge
@@ -590,16 +602,25 @@ example a fix card of a red main, are not counted.
   slices that take its files are held too. An open issue that has `Depends on:` an earlier slice gets `Depends on:`
   the issue before Conveyor closes that slice, and then `Depends on:` the new slices that take its files. Until the
   issue lands, each issue that has `Depends on:` a closed earlier slice waits on the issue, also if it got that line
-  while Conveyor closed the slice. This is also
+  while Conveyor closed the slice. A released card with no GitHub issue that has `Depends on:` a closed earlier slice
+  waits on the issue, and on each new slice that takes a file of that slice, until each lands or closes. This is also
   true when the card that closed the earlier slice stopped before it filed the new slices. If that card stopped after
   it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
-  Conveyor blocks that card. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
+  Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
+  slice that is still open or that you opened again, or another slice that you edited to take the same files, does not
+  get the hold. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
   issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices
   or change those `Depends on:` lines, it withdraws the new slices, and the change stays whole. The `grown` line tells
   why, and the card's track on the Board shows "kept whole: <n> files" with the judge's why and the reason. If GitHub
   does not confirm that it closed a new slice, Conveyor blocks the card.
+
+A card can start after an earlier card of the issue stopped while it filed slices. If a slice that the stopped card
+filed is still open and takes files of the change, and the card files no slices of its own, Conveyor blocks the card
+before its review. This is true with each setting of Split large issues, also when the judge keeps the change. A slice
+whose text no longer names the card that filed it counts too. The blocked line names the slice and its files. Close
+the slice, and then retry the card.
 
 Conveyor does not count the files of a follow-up or of a fix card that has no issue.
 
@@ -1368,7 +1389,8 @@ At each push, Conveyor writes the pull request's body again. It lists every card
 reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
-Rules tab, sets it in the control record, and the record wins over the pack. The rule Push on landing still
+Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`
+clears it, so the pack's value holds again. The rule Push on landing still
 decides when a push happens.
 
 ## Merge PR
@@ -1404,7 +1426,8 @@ When GitHub refuses a merge (a failed check, a conflict), the pull request stays
 beside **Merge**, and the Foreman gets the same reason.
 
 The pack's `push.prMerge` sets the rule for the project. `conveyor.sh control pr-merge button|release|idle`, or Merge
-PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack.
+PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control
+pr-merge default` clears it, so the pack's value holds again.
 
 ## Models
 

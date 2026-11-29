@@ -294,6 +294,20 @@ test('Presets: a diff row Apply keeps shows the preset\'s value and why it is ke
   assert.match(cell.querySelector('.chip-warn').textContent, /^kept: refused/);
 });
 
+// Bug this guards: with Skip the Test step on, the built-in Full belt's preview counted Only the Test step runs tests
+// On as a change Apply makes, while the engine keeps it (testskipkept, lib/preset.sh). The proof input: testskip on,
+// then Full belt picked as Conveyor ships it.
+test('Presets: with Skip the Test step on, Full belt keeps Only the Test step runs tests as it is', () => {
+  const shipped = JSON.parse(fs.readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets.map((p) => ({ ...p, builtin: true }));
+  const w = open();
+  const d = data({ mine: shipped }), c = d.panels.rules.data.control;
+  Object.assign(c, { rules: { ...c.rules, testskip: true, teststeponly: false } });
+  deliver(w, d);
+  act(pp(w), 'preset-pick-full-belt').click();
+  const cell = pp(w).querySelector('tr[data-rule="teststeponly"] .pre-after');
+  assert.match(cell ? cell.querySelector('.chip-warn').textContent : 'no row', /^kept: refused, testskip=on with teststeponly=on is refused/, `the row is kept with why: ${cell && cell.textContent}`);
+});
+
 // Bug this guards (review F5): with the applied preset deleted from the list, Preset in use said None and gave no Put
 // back, though `preset putback` needs only the project's control.preset.
 test('Presets: a preset in force no longer in the list is named by its id, with Put back', async () => {

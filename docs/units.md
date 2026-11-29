@@ -12,7 +12,8 @@ host file (its settings file), whether or not the session's project is the plugi
 ## What it shows
 
 This list is what `/units` prints. The pane shows the same board in a different layout: [The pane](#the-pane) tells
-how. No time is estimated from past cards: only what was measured is shown. A figure is never cut: figures are
+how. The projection line of METRICS is the one estimate of what is to come: every other figure was measured. A `~` before
+dollars shows a price that is an estimate ([Estimates and gaps](#estimates-and-gaps)). A figure is never cut: figures are
 right-aligned and the title is what gives way.
 
 - A head: `CONVEYOR`, dollars today and the Conveyor host (`● buildbox`; when the view is too narrow for
@@ -29,6 +30,28 @@ right-aligned and the title is what gives way.
   dim line under the head gives how many findings the review's judge declined today (`judge declined 3 findings today`), from the
   snapshot's declined list (its `declined` and `declinedRest` lines by the judge, by this machine's day, each line
   once).
+- **METRICS**, in `/units` only, under the head and above `NEEDS YOU`: two blocks, the last 24 hours and then the last
+  7 days. Each rate is per running hour. A running hour is a clock hour in which a step ran, priced or not, or a card
+  landed. A paused loop does not make an hour idle while a card in work spends. Every other hour is idle, and no rate
+  counts it. Each block has these lines:
+  - A head: `METRICS  24h · per running hour · 21 of 24 h running · vs previous 24 hours`. With more than one
+    project, each project has its two blocks, in the host file's order, and its name follows `METRICS`.
+  - `cards/h`, `cost/h` and `per card`: the figure, the change on the period before as a whole percent (`▲ 12%`),
+    and a sparkline with one block character for each hour (24 hours) or day (7 days). An idle hour or day is a
+    space. `▲` shows a rise and `▼` a fall. When either period has a step with no price or a price that is an
+    estimate, `cost/h` and `per card` show no change. Where the sparkline does not fit beside its figure, it goes on
+    a line of its own.
+  - The counts: cards landed, dollars, median cycle time, the share that passed the first review, and the share
+    that blocked.
+  - The share of the dollars of each step that runs a model: build, review, judge and fix.
+  - In the 24-hour block only, `projection`: when the queue is empty, the day's spend at midnight, and the weekly
+    limit at the reset (`projection  queue empty in about 6h 18m · day spend about $140.50 · weekly limit about 86% at
+    the reset`). It uses the rates of the last 24 hours, and counts every hour to come as a running hour. When the
+    Board's `limit.json` gives no projection, or its reset has passed, the line leaves out the weekly limit. In a
+    narrow view, a figure that does not fit beside `projection` goes under it, on a line of its own.
+
+  A window with no running hour shows `no running hours`. A dollar figure has `~` when a step is priced as an
+  estimate, and `+` when a step has no price. A snapshot from an engine that gives no rates shows no METRICS lines.
 - **The Foreman**, under the head: `Foreman listening`, or `Foreman not listening` with the reason (`not the Foreman
   session`, `waiter starting again`, `waiter down: <why>`, `no waiter running`, `waiter on an old install`, `watcher
   down: <name>`; `docs/foreman.md` says what each one means). In `/units` (in the pane, under Machine details) a dim
@@ -361,7 +384,7 @@ The fetch is
 `hooks/units-fetch.sh`, run in the main checkout. It reads the machine's host file, `~/.config/conveyor/host.json`
 (under `$XDG_CONFIG_HOME` when that is set; else the checkout's `conveyor/host.json`), as the Board reads it:
 
-- `conveyor.sh snapshot` of every record the host file names, from the clone its `main` names, in one command, each snapshot cut on that machine to the parts the pane draws. The
+- `conveyor.sh snapshot` of every record the host file names, from the clone its `main` names, in one command, each snapshot cut on that machine to the parts `/units` and the pane draw. The
   command runs on this machine when the session's checkout is a record of the host file, or that clone; else over ssh
   to the host file's `ssh` target. Each record's snapshot is the last one Conveyor made, or a new one after a check
   found that record changed; when it is more than a minute
@@ -376,7 +399,7 @@ The fetch is
 
 The live feed. Where the Board runs, it keeps `stream.json` in its own folder from one long-lived `conveyor.sh watch`
 per record, the same stream the Board shows, and beside it `units-feed.json`: the same, with each snapshot cut to the
-parts the pane draws, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way
+parts `/units` and the pane draw, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way
 `.claude/scripts/dashboard.sh` does, from the Board job installed on this machine (the Mac's
 `~/Library/LaunchAgents/com.conveyor.dashboard.plist`, else `~/.config/systemd/user/dashboard.service`), with the job's
 own settings, not the session's: the Board's folder in its project's state folder. When it cannot be named (no Board
@@ -386,13 +409,17 @@ While that file is fresh (written in the last 30 s), the board is read from it: 
 a file that changed is drawn at once (a rewrite that only moved its heartbeat, `stream.heardAt`, is not built into a
 board again), so a card's step or a control change is in the views within about 2 seconds; the minute's fetch then
 asks no host for the snapshots, nor for the test map when the feed has it (below); it still reads the lanes. A stream that is down keeps its last board, with a note under it:
-`units: the live stream is down (<why>); the board is as <host> was at <time>`. With no fresh file the fetch reads the
-snapshot as above.
+`units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
+that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
+more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
+when the feed of another project is down. With no
+fresh file the fetch reads the snapshot as above.
 
 Then three reads on this machine:
 
 - The 7-day limit, from the Board's limit file `limit.json` in the same folder as the feed (the `usedPct` and
-  `resetsAt` of its health panel's limit, which the Board writes there each time it writes `data.js`), read again only
+  `resetsAt` of its health panel's limit, and the `projectedPct` of its projection for the METRICS projection line,
+  which the Board writes there each time it writes `data.js`), read again only
   when the file's write time changes. `/units` never reads `data.js`, whatever its size. With no folder named, or a
   `limit.json` that holds no limit, `weekly limit not read`. A folder with `data.js` and no `limit.json` comes from a
   Board on an older engine: the limit shows as not read, and a line under the board says

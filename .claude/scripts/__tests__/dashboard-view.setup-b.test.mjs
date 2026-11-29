@@ -4,6 +4,7 @@
 // Finish and Later move the focus; the Rules tab's mark counts it; with All projects there is none. The steps and
 // what each sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { clone, boot, deliver, next, settle, full, act, record, tabBtn, css, cases, pickProject } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -132,6 +133,121 @@ test('Setup B: with All projects chosen, the Rules tab draws no setup and no lin
   assert.ok(w.document.querySelector('#grid [data-act="pick-project"]'), 'the Rules tab shows the project choice');
   assert.ok(!shown(w), 'no setup');
   assert.ok(!line(w) || line(w).hidden, 'no line');
+});
+
+// The step shown (its name, without its number) and the rules of its rows (Always accept is part of the Judge's).
+const stepName = (w) => box(w).querySelector('[aria-current="step"]').textContent.replace(/^\d+\. /, '');
+const stepRows = (w) => Array.from(box(w).querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule).filter((k) => k !== 'judge-always');
+// Each group of the Rules panel's index, by its name: the rules of the rows the panel shows for it, read from the one
+// group not hidden once its index button is clicked (the hidden groups' rows are in #grid too).
+function groups(w) {
+  const out = {};
+  for (const b of Array.from(w.document.querySelectorAll('#grid [data-act^="rules-set-"]'), (x) => x.dataset.act)) {
+    const btn = act(w.document.getElementById('grid'), b);
+    btn.click();
+    const open = w.document.querySelectorAll('#grid .rules-set:not([hidden])');
+    assert.equal(open.length, 1, `${b} shows one group: ${Array.from(open, (s) => s.dataset.set)}`);
+    out[btn.textContent] = Array.from(open[0].querySelectorAll('.rules-row'), (r) => r.dataset.rule);
+  }
+  return out;
+}
+
+// #1887 D2. Bug it catches: the setup kept its own list of steps and rules (ONBOARD), apart from the Rules groups, so
+// its steps had other names and a rule sat in a step of another group (Approve visible changes in "What needs your
+// yes", Start in Landing). The steps are the Rules groups, in this order, each with rows of its group only.
+test('Setup B: the steps are the Rules groups in order, each drawing rows of its group only', async () => {
+  const w = boot({ tab: 'rules' });
+  // With a rule of each group: Push on landing, Approve visible changes and Land as (Landing and push), a standing
+  // kind (Done without asking).
+  const d = snap(null), r = d.panels.rules.data;
+  r.control = { ...r.control, rules: { ...r.control.rules, push: false, visible: false }, landAs: null, pushCheck: null };
+  Object.assign(r, { standing: ['asked-fix'], pushCheck: true });
+  deliver(w, d);
+  const names = Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
+  assert.deepEqual(names, ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits', '5. Done without asking'],
+    'the steps of a project with no onboarded and a standing kind on');
+  const seen = [];
+  for (let i = 0; i < names.length; i += 1) {
+    seen.push([stepName(w), stepRows(w)]);
+    if (i < names.length - 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  }
+  const of = groups(w);
+  for (const [name, rows] of seen) {
+    assert.ok(of[name], `the step ${name} is a group of the Rules panel: ${Object.keys(of).join(' | ')}`);
+    const out = rows.filter((k) => !of[name].includes(k));
+    assert.ok(rows.length && !out.length, `the step ${name} draws rows of its group only; not in it: ${out.join(', ')}; the group: ${of[name].join(', ')}`);
+  }
+  assert.ok(seen.find(([n]) => n === 'Landing and push')[1].includes('visible'), 'Approve visible changes is in Landing and push, its group');
+  assert.ok(seen.find(([n]) => n === 'Which issues to build')[1].includes('start'), 'Your issues start in is in Which issues to build, its group');
+});
+
+// #1887 D3. Bug it catches: a rule added to a Rules group (SETS of panels/rules.js) was not in that group's step: the
+// setup's own list did not name it, so it went to Other rules. The test adds a row, newrule, to the Models group.
+const NEW = "el.append(row('newrule', 'New rule', 'a rule in the Models group', seg('New rule', choice('On', 'newrule-on', 'New rule: on', true, () => send('rules', ['newrule=on'])))));";
+const IN_MODELS = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`)
+  .replace('return { rules, index, pickModels };', "SETS.find(([k]) => k === 'models')[3].push('newrule'); return { rules, index, pickModels };") };
+test('Setup B: a rule key added to a group of SETS shows in that group\'s step', async () => {
+  const w = boot({ tab: 'rules', patch: IN_MODELS });
+  deliver(w, snap(null));
+  const seen = {};
+  for (let i = 0; i < 10; i += 1) {
+    seen[stepName(w)] = stepRows(w);
+    const nx = act(box(w), 'onboard-next');
+    if (nx.textContent === 'Finish') break;
+    nx.click(); await settle(); await settle();
+  }
+  assert.ok(seen.Models && seen.Models.includes('newrule'), `newrule, added to the Models group, is in the Models step: ${JSON.stringify(seen)}`);
+  assert.ok(!seen['Other rules'], `no Other rules step: ${JSON.stringify(seen)}`);
+});
+
+// #1887 D2. Bug it catches: a row that no group of SETS has went unasked, or into a step of a group it is not in, or
+// unrecorded. The test adds the row newrule to the Rules tab and to no group: it is asked in a last step, Other rules,
+// alone, and Finish records it.
+const UNGROUPED = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`) };
+test('Setup B: a row no group of SETS has is in a last step, Other rules', async () => {
+  const w = boot({ tab: 'rules', patch: UNGROUPED });
+  // With a rule of each group, as in the D2 case above.
+  const d = snap(null), r = d.panels.rules.data;
+  r.control = { ...r.control, rules: { ...r.control.rules, push: false, visible: false }, landAs: null, pushCheck: null };
+  Object.assign(r, { standing: ['asked-fix'], pushCheck: true });
+  deliver(w, d);
+  const names = Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
+  assert.deepEqual(names, ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits', '5. Done without asking', '6. Other rules'],
+    'the Rules groups in order, then Other rules');
+  const seen = {};
+  for (let i = 0; i < names.length; i += 1) {
+    seen[stepName(w)] = stepRows(w);
+    if (i < names.length - 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  }
+  assert.deepEqual(seen['Other rules'], ['newrule'], `Other rules asks newrule alone: ${JSON.stringify(seen)}`);
+  assert.ok(Object.entries(seen).every(([n, rows]) => n === 'Other rules' || !rows.includes('newrule')), `no group's step asks newrule: ${JSON.stringify(seen)}`);
+  w.posts.splice(0);
+  act(box(w), 'onboard-keep-newrule').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0), [], 'newrule kept as shown sends nothing');
+  act(box(w), 'onboard-next').click(); await settle(); await settle();
+  const fin = w.posts.splice(0).map((p) => p.body).at(-1);
+  assert.ok(fin && fin.action === 'onboarded' && fin.args.includes('newrule'), `Finish records newrule: ${JSON.stringify(fin)}`);
+});
+
+// #1887 D6. Bug it catches: with one rule not confirmed, Review opened a step that was not that rule's group, or left
+// the focus on its button. Your issues start in (start) is the rule left out: its group is Which issues to build,
+// where the setup's own list had it in Landing.
+test('Setup B: with onboarded listing each rule but one, the line reads "1 new rule to review." and Review opens that rule\'s step, the focus on the title', async () => {
+  const all = boot({ tab: 'rules' });
+  deliver(all, snap(null));
+  const asked = await walk(all);
+  assert.ok(asked.includes('start') && asked.length > 1, `the setup asks start and more: ${asked}`);
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: asked.filter((k) => k !== 'start') }));
+  assert.ok(!shown(w), 'a project set up before gets no setup by itself');
+  assert.equal(line(w).querySelector('span').textContent, '1 new rule to review.');
+  const open = act(line(w), 'onboard-open');
+  assert.equal(open.textContent, 'Review');
+  open.click();
+  assert.ok(shown(w), 'Review shows the setup');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Which issues to build'], 'the one step, the group of start');
+  assert.deepEqual(stepRows(w), ['start']);
+  assert.equal(w.document.activeElement, box(w).querySelector('.onboard-title'), 'Review: the focus is on the setup\'s title');
 });
 
 // Bug it catches: a step's output drawn as a raw text block (a <pre> or a text area) in place of the Board's parts.
@@ -281,4 +397,190 @@ test('Setup B: app.css lays the setup out at the grid\'s width on a desktop and 
   assert.match(rule('.onboard label:has(input[type="checkbox"], input[type="radio"])', block) || '', /min-height: 44px/, 'phone: a checkbox\'s or radio\'s label (Serena\'s roles) 44px or more');
   assert.match(rule('.onboard', block), /overflow-x: hidden/, 'phone: no sideways scroll');
   assert.match(rule('.onboard', block), /margin: var\(--sp-3\) var\(--sp-3\) 0/, 'phone: as wide as the grid (its padding, var(--sp-3))');
+});
+
+// ---- Start from a preset or a project (#1887, slice 3) ----
+const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
+// Careful holds Cards at once, Land as, the Judge's switch, P3 and Push on landing; Quick holds Lint check alone.
+const PRESETS = [
+  { id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2, landAs: 'pr', judgeOn: false, rules: { P3: false, push: true } } },
+  { id: 'quick', name: 'Quick', from: null, version: 1, set: { rules: { lint: false } } },
+];
+// sample, not set up, every rule at control-defaults.json; presets: the snapshot's presets.presets[] (null: an
+// older Conveyor's snapshot, with no presets key); other: widgetshop, a second project on the machine.
+function startSnap({ presets = PRESETS, other = true } = {}) {
+  const d = snap(null), r = d.panels.rules.data;
+  r.control = { ...clone(DEFAULTS), onboarded: null };
+  if (presets !== null) r.presets = { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null };
+  else delete r.presets;
+  if (other) {
+    const theirs = { ...clone(DEFAULTS), onboarded: { at: '2026-11-01T00:00:00Z', rules: ['build'] } };
+    Object.assign(r, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(r), repo: 'widgetshop', control: theirs } } });
+    d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  }
+  return d;
+}
+const START = { query: '?tab=rules&project=sample' };
+const choice = (w) => act(box(w), 'onboard-copy');
+const options = (w) => Array.from(choice(w).options, (o) => [o.value, o.textContent]);
+const pick = (w, v) => { choice(w).value = v; choice(w).dispatchEvent(new w.Event('change', { bubbles: true })); };
+const pressedIn = (w, a) => { const b = act(box(w), a); return b ? b.getAttribute('aria-pressed') : null; };
+const buildWords = (w) => box(w).querySelector('.onboard-body .rules-row[data-rule="build"] .rules-key .board-from');
+// Each step's Next up to the last step (Finish, not pressed), look() called on each step first; what they sent.
+async function nextAll(w, look = () => {}) {
+  const sends = [];
+  for (let i = 0; i < 10; i += 1) {
+    look();
+    const nx = act(box(w), 'onboard-next');
+    if (nx.textContent === 'Finish') return sends;
+    nx.click();
+    await settle(); await settle();
+    sends.push(...w.posts.splice(0).map((p) => p.body));
+  }
+  throw new Error('the setup never reached Finish');
+}
+// The choice of a setup with no other project and the presets given: drawn, and None alone in it.
+function noneOnly(presets) {
+  const w = boot(START);
+  deliver(w, startSnap({ presets, other: false }));
+  assert.ok(shown(w), `the setup is drawn (presets ${JSON.stringify(presets)})`);
+  assert.equal(box(w).querySelector('.onboard-copy').hidden, false, `the choice shows (presets ${JSON.stringify(presets)})`);
+  assert.deepEqual(options(w), [['', 'None: the defaults']], `None alone (presets ${JSON.stringify(presets)})`);
+}
+
+// Bug it catches: the choice was "Copy from a project" and listed only the other projects, no preset. It is titled
+// "Start from a preset or a project" and lists None, each other project and each preset of presets.presets[]; an
+// entry with no id or no set object is not listed, and a preset with no name shows its id.
+test('Setup B: Start from a preset or a project lists None, each other project and each preset', () => {
+  const w = boot(START);
+  const odd = [null, { id: 7, set: {} }, { id: 'arr', set: [] }, { id: 'noset' }, { id: 'unnamed', name: '', set: {} }];
+  deliver(w, startSnap({ presets: [...PRESETS, ...odd] }));
+  assert.ok(shown(w), 'the setup is drawn');
+  assert.equal(box(w).querySelector('.onboard-copy .board-from').textContent, 'Start from a preset or a project');
+  assert.equal(choice(w).getAttribute('aria-label'), 'Start from a preset or a project');
+  assert.deepEqual(options(w), [['', 'None: the defaults'], ['widgetshop', 'widgetshop'], ['preset:careful', 'Careful'], ['preset:quick', 'Quick'],
+    ['preset:unnamed', 'unnamed']], 'None, the other project, then each well-formed preset');
+  assert.equal(choice(w).value, '', 'None is picked at first');
+});
+
+// Bug it catches: with no other project the choice was hidden; with an empty preset list it lists None alone, and shows.
+test('Setup B: with no other project and an empty preset list, the choice has None: the defaults only', () => noneOnly([]));
+
+// Bug it catches: an older Conveyor's snapshot has no presets key: the choice must not break, and lists None alone.
+test('Setup B: with no other project and no presets key, the choice has None: the defaults only', () => noneOnly(null));
+
+// Bug it catches: a preset could not fill the setup: each row had to be set again by hand. Picking Careful shows,
+// in every step, each row it holds at its value (P3 off, Push on landing on, Land as Pull request, the Judge off,
+// Cards at once 2) and each row it does not hold at the default (P2 on, Lint check on); it sends nothing, and each
+// step's Next sends those values.
+test('Setup B: choosing a preset sets each row that the preset holds to the preset\'s value', async () => {
+  const w = boot(START);
+  deliver(w, startSnap());
+  await settle();
+  assert.equal(pressedIn(w, 'rule-P3'), 'true', 'before the pick, P3 shows its default: on');
+  w.posts.splice(0);
+  pick(w, 'preset:careful');
+  await settle();
+  assert.deepEqual(w.posts, [], 'picking a preset saves nothing: only Next or a click confirms');
+  assert.equal(choice(w).value, 'preset:careful');
+  const WANT = ['rule-P3', 'rule-P2', 'push-on', 'land-as-pr', 'judge-off', 'lint-on'], seen = {};
+  let cap = null, words = null;
+  const sends = await nextAll(w, () => {
+    WANT.forEach((a) => { const v = pressedIn(w, a); if (v !== null) seen[a] = v; });
+    const capRow = box(w).querySelector('.onboard-body .rules-row[data-rule="cap"] .board-value');
+    if (capRow) cap = capRow.textContent;
+    if (buildWords(w)) words = buildWords(w).textContent;
+  });
+  assert.deepEqual(seen, { 'rule-P3': 'false', 'rule-P2': 'true', 'push-on': 'true', 'land-as-pr': 'true', 'judge-off': 'true', 'lint-on': 'true' },
+    'the rows Careful holds show its values; the rows it does not hold, their defaults');
+  assert.equal(cap, '2', 'Cards at once shows Careful\'s 2');
+  assert.equal(words, 'As in Careful: click a choice to change it', 'the row says where its value is from');
+  const rules = sends.filter((p) => p.action === 'rules').flatMap((p) => p.args);
+  // Lint check, a row with no default the setup sends, is kept as shown: nothing to send.
+  assert.ok(['P3=off', 'P2=on', 'push=on'].every((x) => rules.includes(x)) && !rules.some((x) => x.startsWith('lint=')), `Next sends the rows as shown: ${JSON.stringify(rules)}`);
+  assert.deepEqual(sends.filter((p) => p.action === 'land-as').map((p) => p.args), [['pr']], 'Land as: Pull request');
+  assert.deepEqual(sends.filter((p) => p.action === 'cap').map((p) => p.args), [['2']], 'Cards at once: 2');
+  assert.ok(sends.some((p) => p.action === 'judge' && p.args[0] === 'off'), `the Judge: off (${JSON.stringify(sends.filter((p) => p.action === 'judge'))})`);
+});
+
+// Bug it catches: a preset's seat on a CLI the build machine has not installed was sent, and the host refused it, so
+// Next on Models could not move on. That seat keeps its default; the preset's installed seat is sent.
+test('Setup B: a preset seat whose CLI is not installed keeps its default', async () => {
+  const w = boot(START);
+  const away = [{ id: 'away', name: 'Away', from: null, version: 1,
+    set: { reviewer: { cli: 'nocli', model: 'some-model' }, model: { cli: 'claude', model: 'claude-opus-5-5' } } }];
+  deliver(w, startSnap({ presets: away }));
+  pick(w, 'preset:away');
+  await settle();
+  const sends = await nextAll(w);
+  assert.deepEqual(sends.filter((p) => p.action === 'reviewer').map((p) => p.args), [['default']], 'Reviewer: its default, not the CLI nocli');
+  assert.deepEqual(sends.filter((p) => p.action === 'model').map((p) => p.args), [['claude', 'claude-opus-5-5']], 'Builder: the preset\'s installed seat');
+});
+
+// Bug it catches: a preset picked and then gone from presets.presets[] (deleted on another Board) kept filling the
+// rows from a preset no longer listed; and a project picked after a preset kept the preset's values.
+test('Setup B: a preset gone from the list falls back to None; a project picked after a preset drops it', async () => {
+  const w = boot(START);
+  deliver(w, startSnap());
+  pick(w, 'preset:careful');
+  await settle();
+  assert.equal(pressedIn(w, 'rule-P3'), 'false', 'Careful: P3 off');
+  next(w, startSnap({ presets: [PRESETS[1]] }));
+  await settle();
+  assert.equal(choice(w).value, '', 'the choice is back on None');
+  assert.deepEqual(options(w).map(([v]) => v), ['', 'widgetshop', 'preset:quick'], 'Careful is no longer listed');
+  assert.equal(pressedIn(w, 'rule-P3'), 'true', 'P3 shows its default again');
+  pick(w, 'preset:quick');
+  pick(w, 'widgetshop');
+  await settle();
+  assert.equal(choice(w).value, 'widgetshop', 'the project is picked');
+  assert.equal(buildWords(w).textContent, 'As in widgetshop: click a choice to change it', 'the rows come from the project, not Quick');
+});
+
+// sample's record with the values given (rules: its rules), the preset picked, and the setup moved on to Limits; the
+// changes sent before Limits dropped.
+async function presetLimits(control, preset) {
+  const w = boot(START), d = startSnap({ presets: [preset] }), c = d.panels.rules.data.control;
+  Object.assign(c, control, { rules: { ...c.rules, ...control.rules } });
+  deliver(w, d);
+  pick(w, `preset:${preset.id}`);
+  await settle();
+  for (let i = 0; i < 6 && !/Limits/.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
+    act(box(w), 'onboard-next').click();
+    await settle(); await settle();
+  }
+  w.posts.splice(0);
+  return w;
+}
+const limitsNext = async (w) => { act(box(w), 'onboard-next').click(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+
+// Bug it catches: a preset's Cards at once below the lanes kept here skipped the lane-cut check (it held for a
+// project's copy, which brings its lanes): Next sent cap 2, and the engine cut Card 3 with its Test fixes, with no Undo.
+test('Setup B: Next on Limits does not cut a lane with kinds past a preset\'s Cards at once', async () => {
+  const w = await presetLimits({ cap: 3, lanes: [[], [], ['test']] }, PRESETS[0]);
+  const sends = await limitsNext(w);
+  assert.deepEqual(sends.filter((p) => p.action === 'cap'), [], `Next on Limits with cap 3, Card 3 at Test fixes and Careful's cap 2 sends no cap: ${JSON.stringify(sends)}`);
+  assert.equal(box(w).querySelector('.rules-note').textContent,
+    'Lanes: Cards at once as in Careful, 2, cuts the kinds of Card 3. Click Keep this value on Lanes first.',
+    'Next on Limits with cap 3, Card 3 at Test fixes and Careful\'s cap 2 names the lane and the way on');
+});
+
+// Bug it catches: a preset holding Only the Test step runs tests On and no Test step left this project's Off with 1
+// card (solo) in place, and the engine refused the pair (solobad in lib/control.sh), so Next on Limits could not move on.
+test('Setup B: a preset with Only the Test step runs tests On sets Test step On first', async () => {
+  const low = { id: 'low', name: 'Low spend', from: null, version: 1, set: { rules: { teststeponly: true } } };
+  const w = await presetLimits({ rules: { teststep: 'solo', teststeponly: false } }, low);
+  const rules = (await limitsNext(w)).filter((p) => p.action === 'rules').flatMap((p) => p.args);
+  assert.ok(rules.includes('teststep=on') && rules.indexOf('teststep=on') < rules.indexOf('teststeponly=on'),
+    `Next on Limits with teststep solo here and Low spend's teststeponly on: Test step On before Only the Test step runs tests On: ${JSON.stringify(rules)}`);
+});
+
+// Bug it catches: a preset holding Test step solo and not Only the Test step runs tests kept this project's On, which
+// the engine refuses with solo.
+test('Setup B: a preset with Test step solo sets Only the Test step runs tests Off first', async () => {
+  const one = { id: 'one', name: 'One card', from: null, version: 1, set: { rules: { teststep: 'solo' } } };
+  const w = await presetLimits({ rules: { teststep: 'on', teststeponly: true } }, one);
+  const rules = (await limitsNext(w)).filter((p) => p.action === 'rules').flatMap((p) => p.args);
+  assert.ok(rules.includes('teststeponly=off') && rules.indexOf('teststeponly=off') < rules.indexOf('teststep=solo'),
+    `Next on Limits with teststeponly on here and One card's teststep solo: Only the Test step runs tests Off before Test step solo: ${JSON.stringify(rules)}`);
 });

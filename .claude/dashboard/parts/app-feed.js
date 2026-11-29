@@ -445,7 +445,16 @@
   // line or below it: it is found again by its key in the panel drawn anew, as a row put in above it (a new warning)
   // moves it and not the panel's top. A row no longer shown, or gone, leaves the panel as the place. So does another panel on screen in another column: the
   // reader can be reading that one, which a row of this panel that moved did not move.
-  let held = null;
+  // The reader scrolling now (a touch, a wheel or a scroll of the page in the last SCROLLING_MS, issue 1929): the page
+  // is theirs, and a place held from before the scroll is dropped, not put back, or it scrolled them back to it. The
+  // scroll event of putPlace()'s own scrollBy() (the page at the place it put, putY) is not the reader's.
+  let held = null, scrolledAt = -Infinity, putY = null;
+  const SCROLLING_MS = 500;
+  ['touchstart', 'touchmove', 'wheel', 'scroll'].forEach((t) => window.addEventListener(t, () => {
+    if (t === 'scroll' && putY !== null && window.scrollY === putY) { putY = null; return; }
+    putY = null;
+    scrolledAt = Date.now();
+  }, { passive: true }));
   const ROW_KEY = 'data-check';
   const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
   const pageTop = (el) => el.getBoundingClientRect().top + window.scrollY;
@@ -482,10 +491,12 @@
     // length again, unless the reader scrolled it since.
     was.inner.forEach((e) => { if (e.p.el.isConnected && e.p.body.scrollTop === e.got) e.p.body.scrollTop = e.y; });
     const p = was.anchor;
-    if (!p || !p.el.isConnected || p.el.hidden || window.scrollY <= 0) return;
+    if (!p || !p.el.isConnected || p.el.hidden || window.scrollY <= 0 || Date.now() - scrolledAt < SCROLLING_MS) return;
     const moved = rowMoved(p, was.row);
     const by = moved === null ? pageTop(p.el) - was.at : moved;
-    if (by) window.scrollBy({ top: by, left: 0, behavior: 'instant' });
+    if (!by) return;
+    window.scrollBy({ top: by, left: 0, behavior: 'instant' });
+    putY = window.scrollY;
   }
   // After the arrange() that arrangeSoon() and the head draw that headSoon() queued: a frame asked for later runs after
   // them in the same frame.

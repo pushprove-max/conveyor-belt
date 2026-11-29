@@ -1,32 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // How many cards a batch of the self-heals list files, for the batch sheet's button (parts/heals-page.js, which asks
-// for it by name: DASH_APP.use). The rule is healsgroups()'s (lib/heals.sh): the entries grouped by the file each
-// finding names, the groups and the entries in each soonest to leave the list first, packed in that order into cards
-// of at most MAX entries. A group that does not fit in the card being filled starts the next card; a group of more than
-// MAX is cut into cards of MAX, its last part the card being filled.
-// The file is the entry's file, which the snapshot gives (healssnap(), lib/snapshot.sh) by the engine's own fileof()
-// (lib/areas.sh) with the pack's area map, so a root file the map names counts as the engine counts it. An entry with
-// no file (null, missing or not a text) is in the group of no file, as in the engine.
+// for it by name: DASH_APP.use). The page does not count them: it asks the build machine, `conveyor.sh heals batch
+// <area | -> --count <id>...` (healsbatch(), lib/heals.sh), which prints the number from the batch's own packing and
+// waits, and files nothing. An answer is kept for its sheet, the snapshot it was asked in and the ids it was asked for:
+// a change of the ids kept or a new snapshot (an entry's card may have landed, so the entry no longer waits) asks again,
+// and an answer for an ask the sheet no longer has is dropped.
 (() => {
   'use strict';
-  const MAX = 10;
-  const fileOf = (e) => (typeof e.file === 'string' && e.file !== '' ? e.file : null);
-  // healsexpiry()'s order: oldest seen, else time; an entry with neither last.
-  const leave = (e) => { const t = Date.parse(e.seen || e.time); return Number.isFinite(t) ? t : Infinity; };
-  // The cards of the entries es (the list's entries as the snapshot gives them): a list of lists of entries.
-  function cardsOf(es) {
-    const groups = new Map();
-    es.forEach((e) => { const f = fileOf(e); if (!groups.has(f)) groups.set(f, []); groups.get(f).push(e); });
-    // As jq's group_by: the groups by file (no file first), so groups that leave at once keep that order.
-    const byFile = ([a], [b]) => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
-    const byLeave = (a, b) => leave(a) - leave(b) || 0;
-    const gs = Array.from(groups).sort(byFile).map(([, g]) => g.slice().sort(byLeave)).sort((a, b) => byLeave(a[0], b[0]));
-    return gs.reduce((cards, g) => {
-      if (g.length > MAX) for (let i = 0; i < g.length; i += MAX) cards.push(g.slice(i, i + MAX));
-      else if (cards.length && cards[cards.length - 1].length + g.length <= MAX) cards[cards.length - 1].push(...g);
-      else cards.push(g.slice());
-      return cards;
-    }, []);
+  const asked = new WeakMap(); // a sheet -> { at: the snapshot, ids: the ids asked for, n: their count, null until a count comes }
+  // The count for the sheet sh, which keeps the entry ids ids in the snapshot at (its time, or null): a number, or null
+  // while it is asked or when the answer was no count (a refusal, no answer or other text). While a new snapshot's ask
+  // for the same ids is on its way, the last count stays. post: the page's POST; redraw: called when the answer
+  // changes the count of the ask the sheet still has. No id kept is 0 cards, asked of no one: with no id the command
+  // counts the whole area.
+  function countOf(sh, ids, at, post, redraw) {
+    if (!ids.length) return 0;
+    const key = ids.join(' '), had = asked.get(sh);
+    if (had && had.ids === key && had.at === at) return had.n;
+    const c = { at, ids: key, n: had && had.ids === key ? had.n : null };
+    asked.set(sh, c);
+    post('control', { action: 'heals', args: ['batch', sh.area || '-', '--count', ...ids], repo: sh.repo })
+      .then((res) => res.text().then((t) => (res.ok && /^[0-9]+$/.test(String(t).trim()) ? Number(String(t).trim()) : null)))
+      .catch(() => null)
+      .then((n) => { if (asked.get(sh) === c && c.n !== n) { c.n = n; redraw(); } });
+    return c.n;
   }
-  window.DASH_APP.part('heals-cards', () => ({ cardsOf }));
+  window.DASH_APP.part('heals-cards', () => ({ countOf }));
 })();

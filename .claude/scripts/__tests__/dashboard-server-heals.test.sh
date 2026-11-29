@@ -61,6 +61,17 @@ for args in (['batch', 'area:engine', D1], ['docs', 'area:docs', H1], ['batch', 
     check('refuses_sheet_%s' % '_'.join(a[:12] for a in args[2:4]), not ok(args), args[:6])
 cmd = ds.control_script('heals', ['batch', 'area:engine', '--held', '--title', 'A b', H1], '/m', '2026-11-23', '/r', 'u')
 check('runs_heals_batch_sheet_on_the_record', cmd.startswith('CONVEYOR_MAIN=/r ') and cmd.endswith(" heals batch area:engine --held --title 'A b' %s" % H1), cmd)
+# The batch sheet's card count: --count, then the 1 to 400 self-heals entries it keeps, of a batch alone. Bug each
+# catches: the count refused (the sheet could show no number); with no id (the whole area's count, not the sheet's), a
+# docs id, a docs sweep, more than 400 ids, or a filing flag beside it let through.
+for args in (['batch', 'area:engine', '--count', H1], ['batch', '-', '--count', H1, H2], ['batch', 'area:engine', '--count'] + ['h%012x' % i for i in range(400)]):
+    check('takes_count_%s_%d' % (args[1], len(args) - 3), ok(args), args[:5])
+for args in (['batch', 'area:engine', '--count'], ['docs', 'area:docs', '--count', D1], ['batch', 'area:engine', '--count', D1],
+             ['batch', 'area:engine', '--count', '--held', H1], ['batch', 'area:engine', '--held', '--count', H1], ['batch', 'area:engine', '--count', '--prio', 'P2', H1],
+             ['batch', 'area:engine', '--count', 'h0123;id'], ['batch', 'area:engine', '--count'] + ['h%012x' % i for i in range(401)]):
+    check('refuses_count_%s' % '_'.join(a[:12] for a in args[:5]), not ok(args), args[:6])
+cmd = ds.control_script('heals', ['batch', 'area:engine', '--count', H1, H2], '/m', '2026-11-23', '/r', 'u')
+check('runs_heals_batch_count_on_the_record', cmd.startswith('CONVEYOR_MAIN=/r ') and cmd.endswith(' heals batch area:engine --count %s %s' % (H1, H2)), cmd)
 cmd = ds.control_script('heals', ['harm', H1, H2], '/m', '2026-11-23', '/r', 'u')
 check('runs_heals_harm_on_the_record', cmd.startswith('CONVEYOR_MAIN=/r ') and cmd.endswith(' heals harm %s %s' % (H1, H2)), cmd)
 cmd = ds.control_script('heals', ['drop', H1], '/m', '2026-11-23', '/r', 'u')
@@ -116,6 +127,26 @@ if said != (200, SAID.strip()):
     print('FAIL [heals_batch_answers_every_line]: POST /control heals %s answered %r, not the whole receipt %r' % (' '.join(args), said, SAID.strip()), file=sys.stderr)
     sys.exit(1)
 print('dashboard-server-heals: the batch sheet gets the whole receipt')
+# Bug it catches: each count the batch sheet asks (on open, on each change of the entries kept and each snapshot)
+# wrote a "Board control: heals batch ... --count" ruling row under the user, though it files nothing. The filing above
+# writes its row, so the log is read.
+def rows():
+    try:
+        return [json.loads(x)['question'] for x in open(T + '/rulings.jsonl')]
+    except FileNotFoundError:
+        return []
+before = rows()
+ds.run_script = lambda args, timeout, env=None: subprocess.CompletedProcess(args, 0, '2\n', '')
+args = ['batch', 'area:engine', '--count', 'h0123456789ab', 'hba9876543210']
+c = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=60)
+c.request('POST', '/control', body=json.dumps({'action': 'heals', 'args': args, 'repo': 'proj'}),
+          headers={'Host': 'localhost:%d' % srv.server_address[1], 'Origin': 'https://localhost:%d' % srv.server_address[1], 'Content-Type': 'application/json'})
+r = c.getresponse()
+said = (r.status, r.read().decode())
+if said != (200, '2') or not any('--held' in x for x in before) or rows() != before:
+    print('FAIL [heals_count_writes_no_ruling]: POST /control heals %s answered %r; ruling rows before %r, after %r' % (' '.join(args), said, before, rows()), file=sys.stderr)
+    sys.exit(1)
+print('dashboard-server-heals: a card count writes no ruling row')
 # Bug it catches: a dollar limit that is no number answered as taken, or sent on to the host's command.
 ran = []
 ds.run_script = lambda args, timeout, env=None: ran.append(args) or subprocess.CompletedProcess(args, 0, '', '')

@@ -101,9 +101,8 @@ test("Overview's Needs you panel shows no Foreman note on a card its host alread
   assert.ok(!again.classList.contains('is-foreman'));
 });
 
-// Bug it catches: a new Foreman note changes the row's key, so the row is drawn anew; only a row first drawn from its
-// records (':records') got its focus and a button clicked once back, so a Retry clicked once was cancelled and the
-// focus was lost when the note changed.
+// Bug it catches: a new Foreman note drew the row anew, so a Retry clicked once was cancelled and the focus was lost
+// when the note changed. The row is kept, with its new note set in it (#1935).
 test("Overview's Needs you panel keeps a Retry clicked once, and the focus on it, when the card's Foreman note changes", async () => {
   const w = boot({ list: ['needs'] });
   deliver(w, withNotes());
@@ -117,9 +116,9 @@ test("Overview's Needs you panel keeps a Retry clicked once, and the focus on it
   const d = withNotes();
   d.panels.needs.data.cards.blocked.find((x) => x.card === 'c2-13').foreman = { note: 'fix card filed', ask: false, since: iso(T0 - 10000) };
   next(w, d);
-  assert.notEqual(row(), was, 'the row was drawn anew for the new note');
+  assert.equal(row(), was, 'the row is kept through the new note');
   assert.match(row().querySelector('.foreman-note').textContent, /^Foreman: fix card filed · /);
-  assert.equal(w.document.activeElement, retry(), 'the focus is on the new row\'s Retry');
+  assert.equal(w.document.activeElement, retry(), 'the focus is on the row\'s Retry');
   retry().click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'retry', args: ['13'], repo: 'sample' } }], 'the second click retries');

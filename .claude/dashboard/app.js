@@ -455,7 +455,7 @@
       },
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, get answerer() { return answerer(); }, details, since, clock, when, stamp, dur, took, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked, copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
+      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), setAttr: (...a) => app.setAttr(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
@@ -588,6 +588,7 @@
 
   // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
+  // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
   // render, empty, error, isEmpty, and optionally count, tick, same and attention(data) (how many things on it need
   // the owner: the count on its tab), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
@@ -664,6 +665,17 @@
       if (r && (r.ok || r.status === 409)) try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
     }).catch(() => {});
   }
+  // A resize that changed the window's height alone (a phone's address bar shown or hidden as the reader scrolls,
+  // issue 1929) changes nothing the page lays out by: it is left alone, so it does not move the page mid-scroll.
+  function watchResize() {
+    let seenW = window.innerWidth, seenH = window.innerHeight;
+    window.addEventListener('resize', () => {
+      const heightOnly = window.innerWidth === seenW && window.innerHeight !== seenH;
+      seenW = window.innerWidth; seenH = window.innerHeight;
+      if (heightOnly) return;
+      app.refit(true); showTab(); arrangeSoon();
+    });
+  }
   function start() {
     if (!byId('grid')) { startHead(); return; }
     watchMotion();
@@ -700,7 +712,7 @@
       if (tab === was && last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); }
       drawHead();
     });
-    window.addEventListener('resize', () => { app.refit(true); showTab(); arrangeSoon(); });
+    watchResize();
     // A restart costs the collector's time: it asks for a second click.
     twice(byId('restart'), 'spend', 'Click again to restart the Board\'s feed', restart);
     tick();

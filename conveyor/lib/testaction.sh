@@ -152,7 +152,7 @@ testissue() { # <test file> <title> <body>
 # `control release <id>`: testcardact(), lib/testcardact.sh), was (the cards of it given back, oldest first) and filed and filedUrl (the
 # issue File on GitHub filed from it: cardissue()). One writer at a time (a lock of its own). It keeps every card not
 # picked yet, the newest 200 picked ones (card() reads a picked card's record while it builds, and the Board's Landed
-# today shows a landed one's) and the older ones tcadd() keeps. Prints that the card is queued; one held also says on
+# today shows a landed one's) and the older ones tcadd() keeps (each split part among them). Prints that the card is queued; one held also says on
 # stderr how to release it.
 TACARDS=$TESTACTS/cards.json
 testcard() { # <test file> <title> <body> [held [<why it is held>]]
@@ -174,9 +174,9 @@ tcadd() { # <test file> <title> <body> <"held" or ""> [<label> [<labels json> [<
 }
 tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]' # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
   id=$(tcfree "$rec")
-  # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose
-  # proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()). A card
-  # blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()).
+  # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
+  # (label "Split part of #<n>"), which the next card of a stopped split finds here alone (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again).
+  # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()).
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
@@ -189,7 +189,7 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
          else {labels: (($l // [$ty, $pr[-1]]) + [$area])} end)
       + (if $parent == "" then {} else {parent: ($parent | tonumber)} end)]
     | ([to_entries[] | select(.value.card != null) | .key] | .[:-200]) as $old
-    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
+    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the Tests page's cards could not be written; no card started" >&2; return 1; }
   echo "$id"
 }
@@ -264,9 +264,9 @@ TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut
 # A run limited by --only (ONLY, a json list of issues) takes only the cards that follow up one of them (parent: a review follow-up
 # or a split part), as it takes their issues': an issue it names grows to its GitHub parts (an open parent's, and each open issue whose umbrella it is) and the follow-ups of its cards, as
 # upnext() grows it (jq/upnext.jq), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
-# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards.
+# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq), and from each slice a grown line of that parent filed that takes one of its files ($nw): a card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open.
 testpick() { # <the open issues json> [the first ready issue]
-  local lock rec i k l card have h=1 old fuoff never open cards c far parts ord rl
+  local lock rec i k l card have h=1 old fuoff never open cards gone c far parts ord rl
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
@@ -283,7 +283,7 @@ testpick() { # <the open issues json> [the first ready issue]
     | $r | map(if (.held | not) and $landed[.card // ""] == null then {body} else {} end)')") \
     && rec=$(printf '%s\n%s\n' "$rec" "$far" | jq -cs 'transpose | map(.[0] + (.[1] | if .far then {far} else {} end))') \
     || { exec {lock}>&-; echo "conveyor: the issues of other repositories the Tests page's cards depend on could not be read; its cards wait" >&2; return 1; }
-  cards=$(recs) || { exec {lock}>&-; return 1; }
+  cards=$(recs) && gone=$(olds) || { exec {lock}>&-; return 1; }
   if [ "$h" = 1 ] && [ -z "${ONLY:-}" ]; then
     mapfile -t rl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries) as $end
@@ -307,10 +307,10 @@ testpick() { # <the open issues json> [the first ready issue]
     exec {lock}>&-; echo "$card 0 false"; return 0
   # The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB.
   done < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" --argjson only "${ONLY:-null}" --argjson rf "${REDFILES:-null}" --argjson rel "${RELONLY:-null}" --argjson fuoff "${fuoff:-false}" --argjson never "${never:-[]}" --argjson open "${open:-[]}" --argjson parts "$parts" \
-    --slurpfile cards <(printf '%s' "$cards") --arg fu "$FOLLOWUP" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson ord "${ord:-[]}" --argjson first "${2:-null}" \
+    --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$gone") --arg fu "$FOLLOWUP" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson ord "${ord:-[]}" --argjson first "${2:-null}" \
     "$DEPS$CARDKIND"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
     | ($l | map(.card | strings) | INDEX(.)) as $have | ($l | map(select('"$TADONE"') | .card) | INDEX(.)) as $landed
-    | landed($cards) as $idone | ($cards | map(select(.followups))) as $fc
+    | landed($cards) as $idone | ($cards | map(select(.followups))) as $fc | ($cards + $retried) as $al | [$al[] | select(.step == "grown") | .issue as $p | .grown.filed as $f | .grown.slices // [] | arrays | to_entries[] | {p: $p, n: ($f[.key]? // null), f: (.value.files? // [] | arrays)} | select(.n | numbers)] as $nw | ($fc + [$al[] | .issue as $p | .replaces // empty | arrays | .[] | objects | (.files // [] | arrays) as $o | {issue: .n, followups: ([$p] + [$nw[] | select(.p == $p and any(.f[]; IN($o[]))) | .n])}]) as $fw
     | def withparts: . as $o | . + [$o[] | $parts[tostring] // [] | .[]] | unique;
       def grow: . as $o | (ups($fc; $o) | withparts) as $n | if $n == ($o | unique) then $n else $n | grow end;
       (if $only == null then null else $only | grow end) as $only
@@ -318,7 +318,7 @@ testpick() { # <the open issues json> [the first ready issue]
     [$r | to_entries[] | select((.value.held | not) and (.value.card == null or ($h == 1 and $have[.value.card] == null))
       and ($only == null or (.value.parent | IN($only[]))) and ($rf == null or (.value.file | IN($rf[]))) and ($rel == null or ([.value.id, .value.card, (.value.was // [])[]] | any(IN($rel.cards[])))) and (($fuoff | not) or ((.value.labels // []) | index($fu) == null))
       and ((.value.labels // []) | any(IN($never[])) | not)
-      and (.value | [ups($fc; needs)[] | select(IN($open[]) and (IN($idone[]) | not))] == [])
+      and (.value | [ups($fw; needs)[] | select(IN($open[]) and (IN($idone[]) | not))] == [])
       and (.value | [farneeds[] as $x | select(.far[$x].open != false) | $x] == [])
       and all(.value.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])"); cardlanded(.)))] | map(.place = (.value as $e | [($e.id, $e.card, ($e.was // [])[] | strings), ($e.parent | numbers | . as $p | ., ($parts | to_entries[] | select(.value | index([$p])) | .key | tonumber)) | . as $x | $ord | index($x) | numbers] | min)) | (if $first == null then null else $ord | index($first) end) as $below | map(select($below == null or (.place != null and .place < $below))) | sort_by([.place == null, .place]) | .[] | "\(.key) \(.value | cardkind($fu))"')
   exec {lock}>&-

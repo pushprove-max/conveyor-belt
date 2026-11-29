@@ -351,7 +351,19 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     fit();
     wake();
   }
-  if (typeof window.ResizeObserver === 'function') new window.ResizeObserver(resize).observe(host);
+  // The host's own size followed, but for a new height that came with a new window height and the same width (the
+  // page's room for the floor following a phone's address bar as the reader scrolls, issue 1929): that keeps the canvas
+  // and its buffer, as one resized mid-scroll shows black until its next frame. A new height with the window's as it was
+  // (a lane more or less, drawn taller or shorter) is fitted, and so is a new width. resize(), called by the panel going
+  // full screen or back, fits both.
+  let winH = window.innerHeight;
+  if (typeof window.ResizeObserver === 'function') {
+    new window.ResizeObserver(() => {
+      const barMoved = window.innerHeight !== winH;
+      winH = window.innerHeight;
+      if (host.clientWidth !== W || !barMoved) resize();
+    }).observe(host);
+  }
 
   // ---- hover and click ----
   const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();

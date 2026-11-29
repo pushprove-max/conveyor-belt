@@ -438,6 +438,12 @@ nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api -X PATCH repos/examp
 # `--body-file` or `body=@` gave the PATCH that runs first the Benefit line its own body does not have.
 nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -f body='No benefit line.'; printf '%s\n' gh issue create --body-file \"$T/good.md\""
 nobenefit "printf '%s\n' gh api -F body=@$T/good.md; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
+# Bug: a `gh issue comment` with a body option was taken for the filing command before `gh api`, so the API body file
+# was not read and the issue was refused for a missing Benefit line. A written subcommand files no issue.
+for c in "gh issue comment 7 --body 'Thanks.'" "gh issue -R \"\$repo\" comment 7 --body 'Thanks.'"; do
+  filed "gh api repos/example/alpha/issues -f title=example -F body=@$T/good.md; $c"
+done
+nobenefit "gh api repos/example/alpha/issues -f title=example -F body=@$T/bad.md; gh issue comment 7 --body-file $T/good.md"
 # Bug (E1): a filing command behind a wrapper (`command gh`, `env X=1 /usr/bin/gh`, `conveyor.sh gh-write`) did not
 # match at its start, so the whole text was read and the later printf's `--body-file` gave it the Benefit line. A
 # wrapper no pattern knows (`xargs`) still makes its own command the one read, as it names gh before the printf.
@@ -448,8 +454,23 @@ for c in "command gh $u" "env X=1 /usr/bin/gh $u" "timeout 60 gh $u" "xargs gh $
 done
 # Bug (E2): `bash -c ':'`, `sh -s` and `command -v` run no gh, but were taken for wrappers, so the body file in their
 # words gave the PATCH the Benefit line. Bug (E3): with no command that starts with gh, the first one that names gh
-# (a printf) was read, not the xargs that runs the PATCH.
-for c in "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
+# (a printf) was read, not the xargs that runs the PATCH. Bug (E3): a later direct PATCH of issue 8 was read for the
+# xargs PATCH of issue 7 too, so good.md gave issue 7's body the Benefit line.
+# Bug (E2): `bash /usr/bin/gh` and `sh gh` run no gh (bash cannot run the gh binary as a script), but `bash` and `sh`
+# were wrappers before any word, so their body file gave the PATCH the Benefit line. Bug (E1): `sh` before
+# conveyor.sh or foreman.sh runs no gh (a POSIX sh such as dash stops in these bash scripts), but was read as their
+# runner, so a later `sh conveyor.sh gh-write` or `testissue` gave the PATCH its Benefit line. Bug (E2, round 2):
+# `bash --conveyor.sh` runs nothing (bash refuses the option), but a word that ends in conveyor.sh or foreman.sh was
+# read as the script. Bug (E3, round 2): a later `sh conveyor.sh testissue` made the PATCH a testissue, so it was
+# refused for its Cause section, not its Benefit line.
+for c in "gh $u; bash --conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; bash --conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; bash --foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \ "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
+  "printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f; gh api -X PATCH repos/example/alpha/issues/8 -F body=@\"$T/good.md\"" \
+  "gh $u; bash /usr/bin/gh issue create --body-file \"$T/good.md\"" "gh $u; sh gh issue create --body-file \"$T/good.md\"" \
+  "gh $u; sh conveyor/conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
+  "gh $u; sh conveyor/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $u; sh conveyor/foreman/foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
   "command -v gh api -F body=@$T/good.md; gh $u" "printf '%s\n' gh api -F body=@$T/good.md; printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f"; do
   nobenefit "$c"
 done
@@ -575,6 +596,22 @@ refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.
 refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
 refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
 filed "gh issue view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+# Bug caught: the `$repo` of a `--repo "$repo"` was taken for the subcommand, so the read before the filing was taken
+# in its place and the filing's good body was not read. An option's value or `--name=value` before `"$sub"` still files.
+filed "repo=example/alpha; gh issue --repo \"\$repo\" view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+refused "gh issue -R \"\$repo\" \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+refused "gh issue --repo=example/alpha \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+# Bug caught (E1): an option with its value attached (`--repo="$repo"`, `-Rexample/alpha`) was read as taking the next
+# word, so `view` was its value and `"$n"` the subcommand, and a `-R<repo>` before `"$sub"` hid that filing.
+filed "repo=example/alpha n=7; gh issue --repo=\"\$repo\" view \"\$n\"; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
+refused "gh issue -Rexample/alpha \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
+# Bug caught: the splitter cut no part at a `gh issue "$sub"`, so a good first filing hid a later one with no Cause.
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\"; gh issue create --title y --label bug --body-file \"$T/bad.md\""
+# Bug caught: a backquoted subcommand and a `$noun` in the place of `issue` started no part either.
+refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; gh issue \`echo create\` --title y --label bug --body-file \"$T/bad.md\""
+refused "gh issue create --title x --label bug --body-file \"$T/good.md\"; noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title y --label bug --body-file \"$T/bad.md\""
+# Bug caught: `--repo` was read as a flag with no value, so `$repo` was taken for a subcommand and the list was refused.
+passes "gh issue create --title x --label bug --body-file \"$T/good.md\"; repo=example/alpha; gh issue --repo \"\$repo\" list --label bug"
 filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\"; printf '%s\n' --body \"\$(cat $T/bad.md)\""
 refused "printf 'It breaks.' | gh issue create --title x --label bug --body-file -; wc -l < $T/good.md"
 refused "printf '%s\n' 'gh issue create' --body-file \"$T/good.md\"; gh issue create --title x --label bug --body 'It breaks.'"

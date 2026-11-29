@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+// The setup's Start from a preset or a project with None or a preset picked: what Keep this value on Lanes and Next on
+// Landing and push send (follow-ups of #1887). The other preset cases: dashboard-view.setup-b.test.mjs. Shared setup:
+// dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { clone, boot, deliver, full, settle, act, cases } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
+const box = (w) => w.document.getElementById('onboard');
+const CAREFUL = { id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2, landAs: 'pr', judgeOn: false, rules: { P3: false, push: true } } };
+// Factory default holds each of the three landing settings at the Pack's setting (null), as conveyor/lib/presets.json has it.
+const FACTORY = { id: 'factory', name: 'Factory default', from: null, version: 1, set: { cap: 6, pushCheck: null, landAs: null, prMerge: null } };
+// sample, not set up, its record control-defaults.json with control over it, the pack's push.check on, push.landAs
+// main and push.prMerge button, the presets
+// given, and the preset picked (null: None); the setup moved on to the step whose name matches at, and the changes
+// sent before it dropped.
+async function setupAt(control, presets, preset, at) {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
+  r.control = { ...clone(DEFAULTS), onboarded: null, ...control };
+  Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
+    presets: { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null } });
+  deliver(w, d);
+  if (preset !== null) {
+    const sel = act(box(w), 'onboard-copy');
+    sel.value = `preset:${preset}`;
+    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  }
+  await settle();
+  for (let i = 0; i < 6 && !at.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
+    act(box(w), 'onboard-next').click();
+    await settle(); await settle();
+  }
+  assert.match(box(w).querySelector('[aria-current="step"]').textContent, at, 'the setup reached the step');
+  w.posts.splice(0);
+  return w;
+}
+const click = async (w, a) => { act(box(w), a).click(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+
+// Bug it catches: the lane warning said to click Keep this value on Lanes, but with a preset (which holds no lanes)
+// that click led with the preset's cap 2, and the engine cut Card 3 with its Test fixes, with no Undo.
+test('Setup preset: Keep this value on Lanes, as the lane warning says, keeps the lanes past a preset\'s Cards at once', async () => {
+  const w = await setupAt({ cap: 3, lanes: [[], [], ['test']] }, [CAREFUL], 'careful', /Limits/);
+  const input = 'cap 3, lanes [[],[],["test"]], Careful picked';
+  const warned = await click(w, 'onboard-next');
+  assert.deepEqual(warned.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Next on Limits (${input}) sends no cap and no lanes: ${JSON.stringify(warned)}`);
+  assert.match(box(w).querySelector('.rules-note').textContent, /Click Keep this value on Lanes first\./, `Next on Limits (${input}) names Keep this value on Lanes`);
+  const kept = await click(w, 'onboard-keep-lanes');
+  assert.deepEqual(kept.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Keep this value on Lanes (${input}) sends no cap and no lanes: ${JSON.stringify(kept)}`);
+  const after = await click(w, 'onboard-next');
+  assert.deepEqual(after.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Next on Limits after Keep this value on Lanes (${input}) sends no cap and no lanes: ${JSON.stringify(after)}`);
+  assert.doesNotMatch(box(w).querySelector('[aria-current="step"]').textContent, /Limits/, `Next on Limits after Keep this value on Lanes (${input}) moves on`);
+});
+
+// Bug it catches: a preset's Pack's setting of Test before a push was sent as the pack's value now (push-check on), so
+// the record held a fixed on and a later change to the pack's push.check did not take effect.
+test('Setup preset: Next on Landing and push sends push-check default for a preset\'s Pack\'s setting', async () => {
+  const w = await setupAt({ pushCheck: false }, [FACTORY], 'factory', /Landing/);
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'push-check').map((p) => p.args), [['default']],
+    `Next on Landing and push (record pushCheck false, pack push.check on, Factory default picked) sends push-check default: ${JSON.stringify(sends)}`);
+});
+
+// Bug it catches: a preset's Pack's setting of Send landed cards to and Merge PR was sent as the pack's value now
+// (land-as main, pr-merge button), so later changes to the pack's push.landAs and push.prMerge did not take effect.
+test('Setup preset: Next on Landing and push sends land-as default and pr-merge default for a preset\'s Pack\'s setting', async () => {
+  const w = await setupAt({ landAs: 'pr', prMerge: 'idle' }, [FACTORY], 'factory', /Landing/);
+  const sends = await click(w, 'onboard-next');
+  const input = 'record landAs pr and prMerge idle, pack main and button, Factory default picked';
+  assert.deepEqual(sends.filter((p) => p.action === 'land-as').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends land-as default: ${JSON.stringify(sends)}`);
+  assert.deepEqual(sends.filter((p) => p.action === 'pr-merge').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends pr-merge default: ${JSON.stringify(sends)}`);
+});
+
+// Bug it catches: a record that already follows the pack (null) was sent a change for a preset's Pack's setting.
+test('Setup preset: a record already at the Pack\'s setting is sent no change for a preset\'s Pack\'s setting', async () => {
+  const w = await setupAt({ pushCheck: null, landAs: null, prMerge: null }, [FACTORY], 'factory', /Landing/);
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => ['push-check', 'land-as', 'pr-merge'].includes(p.action)), [],
+    `Next on Landing and push (record pushCheck, landAs and prMerge null, Factory default picked) sends no push-check, land-as or pr-merge: ${JSON.stringify(sends)}`);
+});
+
+// Bug it catches: with None, the defaults of Test before a push and Send landed cards to were sent as the pack's
+// values now (push-check on, land-as main), fixed settings in place of the pack's.
+test('Setup preset: with None, Next on Landing and push sends push-check default and land-as default', async () => {
+  const w = await setupAt({ pushCheck: false, landAs: 'pr' }, [], null, /Landing/);
+  const sends = await click(w, 'onboard-next');
+  const input = 'record pushCheck false and landAs pr, pack push.check on and main, None picked';
+  assert.deepEqual(sends.filter((p) => p.action === 'push-check').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends push-check default: ${JSON.stringify(sends)}`);
+  assert.deepEqual(sends.filter((p) => p.action === 'land-as').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends land-as default: ${JSON.stringify(sends)}`);
+});

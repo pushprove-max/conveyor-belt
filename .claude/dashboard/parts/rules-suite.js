@@ -181,29 +181,36 @@
     el.append(row('failfast', name, "a card's test step ends at its first failed case and names the test files it did not run; a release runs every case",
       seg(name, fOn, fOff), note));
   }
+  // The host's reason for refusing testskip=on with teststeponly=on (TESTSKIPBAD, conveyor/lib/control.sh).
+  const TESTSKIPBAD = 'testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two off first';
   // Only the Test step runs tests: the record's rules.teststeponly (`control rules teststeponly=on|off`). Off (the
   // default), a session's card rules say how it runs its own tests; On, they say the Test step runs them and the session
-  // reads the last Test step's result. A record without it is drawn disabled.
+  // reads the last Test step's result. While Skip the Test step is on, the host refuses On (TESTSKIPBAD), so On is
+  // disabled with that reason as its title. A record without it is drawn disabled.
   function rulesTestStepOnly(el, r) {
     const h = S.ctx.h, on = r.teststeponly === true, known = typeof r.teststeponly === 'boolean', name = 'Only the Test step runs tests';
     const tOn = choice('On', 'teststeponly-on', `${name}: on`, on, () => { if (!on) send('rules', ['teststeponly=on'], null, ['rules', ['teststeponly=off']]); });
     const tOff = choice('Off', 'teststeponly-off', `${name}: off`, !on, () => { if (on) send('rules', ['teststeponly=off'], null, ['rules', ['teststeponly=on']]); });
     tOn.disabled = tOff.disabled = !known;
+    if (known && r.testskip === true) { tOn.disabled = true; tOn.title = TESTSKIPBAD; }
     const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : on ? h('span', 'board-from', "on: a session reads the last Test step's result") : null;
     el.append(row('teststeponly', name, "a card's sessions do not run tests; the Test step runs them",
       seg(name, tOn, tOff), note));
   }
-  // Skip the Test step: the record's rules.testskip (`control rules testskip=on|off`). Off (the default), a card's Test
-  // step runs the tests of its change; On, the step runs no test and the card goes on to land. A card's sessions keep
-  // their own test runs with either setting. A record without it is drawn disabled.
+  // Run the Test step: the rule Skip the Test step, the record's rules.testskip (`control rules testskip=on|off`), shown
+  // the other way round. Its name is not "Test step", the row of rules.teststep below, so the two rows' buttons have
+  // different accessible names. On (testskip off, the default), a card's Test step runs the tests of its change; Off (testskip on),
+  // the step runs no test and the card lands after its review. A card's sessions keep their own test runs with either
+  // setting. While Only the Test step runs tests is on, the host refuses Off (TESTSKIPBAD), so Off is disabled with that
+  // reason as its title. A record without it is drawn disabled.
   function rulesTestSkip(el, r) {
-    const h = S.ctx.h, on = r.testskip === true, known = typeof r.testskip === 'boolean', name = 'Skip the Test step';
-    const tOn = choice('On', 'testskip-on', `${name}: on`, on, () => { if (!on) send('rules', ['testskip=on'], null, ['rules', ['testskip=off']]); });
-    const tOff = choice('Off', 'testskip-off', `${name}: off`, !on, () => { if (on) send('rules', ['testskip=off'], null, ['rules', ['testskip=on']]); });
+    const h = S.ctx.h, skip = r.testskip === true, known = typeof r.testskip === 'boolean', name = 'Run the Test step';
+    const tOn = choice('On', 'testskip-step-on', `${name}: on`, known && !skip, () => { if (skip) send('rules', ['testskip=off'], null, ['rules', ['testskip=on']]); });
+    const tOff = choice('Off', 'testskip-step-off', `${name}: off`, skip, () => { if (!skip) send('rules', ['testskip=on'], null, ['rules', ['testskip=off']]); });
     tOn.disabled = tOff.disabled = !known;
-    const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : on ? h('span', 'board-from', "on: a card's sessions still run their own tests") : null;
-    el.append(row('testskip', name, "a card's Test step runs no tests; lint, review and land still run",
-      seg(name, tOn, tOff), note));
+    if (known && r.teststeponly === true) { tOff.disabled = true; tOff.title = TESTSKIPBAD; }
+    el.append(row('testskip', name, "Off: a card lands after its review; only its sessions' own tests run",
+      seg(name, tOn, tOff), known ? null : h('span', 'board-from', 'needs a newer Conveyor')));
   }
   // Test step: the record's rules.teststep (`control rules teststep=on|solo`). On (the default), as before; Off with 1
   // card (solo), a card has no Test step while Cards at once (the record's cap) is 1. Above 1 the step runs again, and

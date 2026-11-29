@@ -703,6 +703,16 @@
     parent.dataset.filled = '1';
     return added;
   }
+  // The setters a panel's refresh changes a node it keeps with (ctx.setText, ctx.setAttr, ctx.toggle): each writes
+  // only when the value differs, so a refresh with the same value leaves the node, its selection and its tip as they
+  // are. setAttr with null or undefined takes the attribute off; toggle puts the class on when on is true, else off.
+  function setText(node, s) { const t = String(s ?? ''); if (node.textContent !== t) node.textContent = t; }
+  function setAttr(node, k, v) {
+    if (v === null || v === undefined) { if (node.hasAttribute(k)) node.removeAttribute(k); return; }
+    const t = String(v);
+    if (node.getAttribute(k) !== t) node.setAttribute(k, t);
+  }
+  function toggle(node, cls, on) { if (node.classList.contains(cls) !== Boolean(on)) node.classList.toggle(cls, Boolean(on)); }
   // ---- what the owner set that a reload keeps: list lengths, Needs-you drafts, the Board filter ----
   // Kept in sessionStorage (this tab only, until it closes), read once at start: a page that reloads itself on a new
   // view (newView) shows them again. One entry, {"<kind>\n<scope>\n<name>": value}: the kind and scope before the name
@@ -779,7 +789,8 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { keep, PAGE, pageOf, rowsAbove, took, since, list, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
+    // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
+    return { keep, PAGE, pageOf, rowsAbove, took, since, list, setText, setAttr, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

@@ -205,17 +205,22 @@
   }
   // Merge: the open pull request of Land as pr (health's landingPr), with its card count and link, whatever the rule
   // Merge PR says. A merge cannot be undone: it acts on a second click. GitHub's reason for a refused merge shows here.
-  // null with no open pull request.
+  // null with no open pull request, and for the one a Merge GitHub took merged (S.merged) while the snapshot is older
+  // than that answer: a second click on it would send a second merge (#1932).
   function mergeCtl() {
     const h = S.ctx.h;
     const pr = S.d.landingPr && typeof S.d.landingPr === 'object' && Number.isInteger(S.d.landingPr.number) ? S.d.landingPr : null;
     if (!pr) return null;
+    if (S.merged && S.merged.repo === S.d.repo && S.merged.number === pr.number) return null;
     const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `#${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
     box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`),
       guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
-        'Merge the open pull request now, with a merge commit', () => send('merge-pr', [])));
+        'Merge the open pull request now, with a merge commit', () => {
+          const repo = S.d.repo;
+          send('merge-pr', [], (at) => { S.merged = { repo, number: pr.number, at, since: Date.now() }; });
+        }));
     const m = pr.merge && typeof pr.merge === 'object' ? pr.merge : null;
     if (m && m.result === 'refused') box.append(h('span', 'board-from board-push-why', `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`));
     return box;

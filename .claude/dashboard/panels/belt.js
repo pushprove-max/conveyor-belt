@@ -67,6 +67,22 @@
     if (all) box.append(ctx.earlierTip(all, c.earlier));
     return box;
   }
+  // The pieces of a line in order, each [kind, value, make]: a piece whose kind and value are the ones shown stays that
+  // node (its value is never compared as a node), and only a changed piece is drawn again (all of them when again). A
+  // kept piece is never moved, so a focused link keeps its focus.
+  function pieces(box, list, again) {
+    const old = new Map(Array.from(box.children, (n) => [n.kind, n]));
+    const nodes = list.map(([kind, value, make]) => {
+      const key = JSON.stringify(value === undefined ? null : value), n = old.get(kind);
+      if (n && n.key === key && !again) return n;
+      const m = make(); m.kind = kind; m.key = key;
+      if (n) n.replaceWith(m);
+      return m;
+    });
+    // The pieces that left go first, so a kept piece is already in its place.
+    Array.from(box.children).forEach((n) => { if (!nodes.includes(n)) n.remove(); });
+    nodes.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
+  }
 
   // Every recorded step and its time, on demand: its steps and earlier attempts are drawn only while it is open
   // (ctx.trackDetail); closed, it is its summary alone (ctx.trackShell), holding what was drawn when it was last open
@@ -158,24 +174,35 @@
         if (li.json === json && !again) return;
         li.json = json;
         li.card = c;
-        const [head, meta, track, now, reviews] = li.children;
+        const [head, meta, track, now, reviews, more] = li.children;
         // Each part of the row is drawn again only when what it shows changed (its key, kept on the node).
         const redo = (node, key) => { const k = JSON.stringify(key); if (node.key === k && !again) return false; node.key = k; return true; };
         const what = doing(c, ctx);
-        if (redo(head, [c.repo, c.card, c.issue, c.name, c.url, c.title, c.parent, c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier, what, Boolean(c.track && c.track.reason), c.lane, c.cardKind])) {
-          head.replaceChildren(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));
-          if (typeof c.parent === 'number' && c.parent > 0) head.append(h('span', 'parent', `↳ #${c.parent}`));
-          // The lane it started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named
-          // on hover and to a screen reader: never the colour alone.
-          if (Number.isInteger(c.lane) && c.lane >= 1) {
-            const k = Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue', lc = ctx.chip(`Card ${c.lane}`, 'quiet');
+        // Each piece of the head is drawn again only when what it shows changed (pieces): a new step redraws its pill,
+        // never the issue link that may hold the focus. The title is the same node from one refresh to the next, its
+        // text set in place only when the title changed (title.said), as a finding's title is drawn as its parts after
+        // (textParts), so its text is not the title's.
+        const said = c.title || 'untitled', heads = [['link', [c.issue, c.name, c.url], () => ctx.issueLink(c)], ['title', null, () => h('span', 'title')]];
+        if (typeof c.parent === 'number' && c.parent > 0) heads.push(['parent', c.parent, () => h('span', 'parent', `↳ #${c.parent}`)]);
+        // The lane it started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named
+        // on hover and to a screen reader: never the colour alone.
+        if (Number.isInteger(c.lane) && c.lane >= 1) {
+          const k = Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue';
+          heads.push(['lane', [c.lane, k], () => {
+            const lc = ctx.chip(`Card ${c.lane}`, 'quiet');
             lc.classList.add('lane-chip', `lk-${k}`); lc.title = LANE_KINDS[k]; lc.setAttribute('aria-label', `Card ${c.lane}: ${LANE_KINDS[k]}`);
-            head.append(lc);
-          }
-          const [said, why] = [].concat(what), pill = ctx.chip(said, c.track && c.track.reason ? 'bad' : 'info');
-          if (why) ctx.tip(pill, why);
-          head.append(times(c, ctx), pill);
+            return lc;
+          }]);
         }
+        heads.push(['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)]);
+        heads.push(['pill', [what, Boolean(c.track && c.track.reason)], () => {
+          const [step, why] = [].concat(what), pill = ctx.chip(step, c.track && c.track.reason ? 'bad' : 'info');
+          if (why) ctx.tip(pill, why);
+          return pill;
+        }]);
+        pieces(head, heads, again);
+        const title = head.children[1];
+        if (title.said !== said) { title.said = said; title.textContent = said; }
         // The dollars and the tokens (the builder's and the reviewer's together) are the finished steps and the running one so far; before
         // any token is read there is no figure, and when the running session's route reports no usage until it ends (atEnd), it says so.
         const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
@@ -222,18 +249,13 @@
         if (live && typeof live.action === 'string' && live.action) parts.push(['action', live.action, () => actionEl(live.action)]);
         if (live && c.step !== 'tests' && num(live.turns) && live.turns > 0) parts.push(['turns', live.turns, () => h('span', null, `${live.turns} model ${live.turns === 1 ? 'reply' : 'replies'}`)]);
         if (live && typeof live.lastOutputAt === 'string') parts.push(['quiet', live.lastOutputAt, () => quiet(live.lastOutputAt, ctx)]);
-        parts.forEach(([kind, value, make], i) => {
-          const key = JSON.stringify([kind, value]), old = now.children[i];
-          if (old && old.key === key && !again) return;
-          const n = make();
-          n.key = key;
-          if (old) old.replaceWith(n); else now.append(n);
-        });
-        while (now.children.length > parts.length) now.lastElementChild.remove();
+        pieces(now, parts, again);
         // One line a finished review: its round, its verdict, its findings by level (the verdict alone when none were counted).
-        const done = Array.isArray(c.reviews) ? c.reviews : [];
+        // Each line is kept by its review (ctx.list): a review that comes adds its line, and the earlier lines stay.
+        const done = (Array.isArray(c.reviews) ? c.reviews : []).map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
         reviews.hidden = done.length === 0;
-        if (redo(reviews, [c.card, done])) reviews.replaceChildren(...done.map((r) => {
+        if (again) reviews.replaceChildren();
+        ctx.list(reviews, done, (x) => x.key, ({ r }) => {
           const row = h('li', 'review'), f = ctx.findings(r);
           row.append(ctx.reviewChip(r));
           if (f) row.append(h('span', null, f));
@@ -247,7 +269,7 @@
           const j = ctx.judged(r, c.card);
           if (j) row.append(j);
           return row;
-        }));
+        });
         // A retried card has a new card id, so its row is new: until it has drawn once, what was open is taken from
         // the row of its latest earlier card id still shown ("Show the time of every step" and its earlier attempts stay open).
         let was = null;
@@ -256,7 +278,12 @@
           const prev = c.earlier.slice().reverse().map((e) => e && rows.find((r) => r !== li && r.dataset.key === `${c.repo}:${e.card}`)).find(Boolean);
           was = prev ? prev.querySelector(':scope > .more > details.track-detail') : null;
         }
-        every(li, c, ctx, was);
+        // A drawn "Show the time of every step" stays the node it is: closed, it is its summary alone, so only whether it
+        // shows changes; open, it is drawn again only when the card's steps changed (every keeps what was open in it).
+        const steps = redo(more, [t, c.card, c.earlier, c.repo]), cur = more.firstChild;
+        if (!cur) every(li, c, ctx, was);
+        else if (cur.open) { if (steps) every(li, c, ctx, null); }
+        else { const shown = !ctx.trackShell(t, c.card, c.earlier).hidden; if (cur.hidden === shown) cur.hidden = !shown; }
         // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
         // slot beyond the cap (panels/board.js, cardFoot), these two drawn from the row (c: gaveWay, gaveWayFixing,
         // beyond) with this panel's ctx while the Board holds no project (every project shown).

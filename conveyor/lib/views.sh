@@ -411,10 +411,12 @@ SPLITM=$(<"$HERE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
       split: (map(select(.r == "split" and (.built | not))) | length)} end;'
 # What health reads of each line of the records (linesum(), lib/records.sh): every field it reads below, the cycles
 # (DEPS) and the issues before their build (SEE) take of a line, and none other: a line's tail, review and token counts
-# were most of the bytes it read. A test line's times only as whether they are an object (untimed).
+# were most of the bytes it read. A test line's times only as whether they are an object (untimed). The pick order
+# (upnext.jq) reads whether a start line holds a plan of a split, and a split line's resumed, filed and the slices'
+# dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
-    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
+    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's
