@@ -9,7 +9,8 @@
 # (foreman.sh files, or `ask <project> testissue`), and the text it carries (a body file it names, when readable, too, and
 # for `--body-file -` the file a `< file` redirect names) has a `## What happens now` section or a `bug` label (`--label bug`, `-l foo,bug`, `--label=bug`); `testissue` always
 # files with the pack's type label (`bug` in this pack), so it counts as a fix issue too. The section is read as
-# written in the command, as files is: its text is not judged, and a body made by an expansion is not seen. A command
+# written in the command, as files is: its text is not judged, and a body made by an expansion is not seen, except a body
+# word `"$(cat <file>)"` or `"$(< <file>)"`, whose file is read as a body file (a file named by an expansion is not). A command
 # that files more than one issue is read one issue at a time (filing_parts), and is refused when one of them is.
 # no_design: 0 when that text has a `## What to build` section and no `## Design` section (any issue the Foreman files).
 # no_benefit: 0 when that text has no line `Benefit: <text>` or `Guards: <text>` (an issue the Foreman files by gh's or
@@ -267,15 +268,21 @@ heredocs() {
 # FT_UNREADS, each as filing_part reads it; 1 when it files none (the four are then not set).
 FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=()
 filing_read() {
-  local cmd t p parts=()
+  local cmd t p k n parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
   FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=()
   mapfile -d '' parts < <(filing_parts "$cmd")
+  # A part with more than one `"$(cat <file>)"` body word is read once for each, so each file is checked alone.
   for p in "${parts[@]}"; do
-    filing_part "$p"
-    FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD")
+    k=0
+    while :; do
+      filing_part "$p" "$k"
+      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD")
+      n=$FT_NCAT k=$((k + 1))
+      [ "$k" -lt "$n" ] || break
+    done
   done
 }
 # filing_parts <command>: the command cut into one part for each issue it files, each part ended by a NUL byte. A part
@@ -361,12 +368,13 @@ body_file() {
   done
   return 1
 }
-# filing_part <part>: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
+# filing_part <part> [<k>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
-# path of the body file it names when that file cannot be read (else empty).
-FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD=''
+# path of the body file it names when that file cannot be read (else empty). FT_NCAT: how many `"$(cat <file>)"` body
+# words the part has; the text read carries the file of the one numbered k (from 0, the default).
+FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0
 filing_part() {
-  local cmd=$1 f t ti=0 fc=
+  local cmd=$1 k=${2:-0} f t ti=0 fc=
   # u: the command with its shell comments made spaces (uncommented), as bash reads no word in them. o: u with its
   # here-document bodies left out (heredocs), so a quote in a body (`It's`) opens no quote that hides a comment after the
   # body. The options (`ask ... testissue`, `--body-file`, its `< file`, `--label`) are read in o: one written in a
@@ -379,7 +387,7 @@ filing_part() {
   local j=${o//$'\\\n'/}
   t=${j//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] && ti=1
-  FT_UNREAD=''
+  FT_UNREAD='' FT_NCAT=0
   if f=$(body_file "$j"); then
     # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh). It reads j, with
     # its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
@@ -413,6 +421,22 @@ filing_part() {
     # one body's quote is never used to read another's fences. at: where that word starts in u, as rest has no line
     # continuations (each is two characters fewer in rest).
     rest=${u//$'\\\n'/}
+    # A body word `"$(cat <file>)"` or `"$(< <file>)"` (of `ask ... testissue` or `--body`) carries that file's text: it is
+    # read as a body file. cw: the file word, with no expansion and no character that ends a word. Each such word is
+    # found, as the quotes are (the text before a match is searched again), into cats in command order; this read takes
+    # the one numbered k, and FT_NCAT is how many there are, so filing_read reads each one as its own entry: a second
+    # one (a later `--body "$(cat good.md)"`, or one in a later command) never stands in for the body that lacks a section.
+    local cw="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\\$\`]|\\\\.)*\"|\\\\.|[^][:space:]'\"\\\\\$()<>;&|\`])+)"
+    local cb="${pre}(${ask}|(--body|-b)[[:space:]=]+)\"?[\$][(](cat[[:space:]]+|<[[:space:]]*)${cw}[[:space:]]*[)]"
+    local cats=() cr=$rest
+    if [ -z "$f" ]; then
+      while [[ $cr =~ $cb ]]; do cats=("${BASH_REMATCH[-4]}" "${cats[@]}"); cr=${cr:0:${#BASH_REMATCH[1]}}; done
+    fi
+    FT_NCAT=${#cats[@]}
+    if [ "$k" -lt "$FT_NCAT" ]; then
+      f=$(shell_word "${cats[k]}")
+      if [ -f "$f" ] && fc=$(cat "$f" 2>/dev/null); then :; else FT_UNREAD=$f; fi
+    fi
     # A `<<<` here-string opens a body too, as it is the stdin of `--body-file -`: its quote is the one that closes it.
     # Bash needs no space before `<<<` (`-<<<'...'`), so a word may touch it.
     while [[ $rest =~ ${pre}(${ask}|(--body|-b)[[:space:]=]+|${w}?<<<[[:space:]]*)\$?([\'\"]) ]]; do

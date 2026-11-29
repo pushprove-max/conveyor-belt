@@ -525,6 +525,26 @@ jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecision == "deny" and
   || fail "an unreadable body file was not refused with its path named; command: $c; output: $out"
 }
 
+# Bug (#1861): a `testissue` body given as `"$(cat <file>)"` was not read, so a body file with a Cause section was
+# refused as having none. Its file is now read as a body file, in the `$(< file)` form and after `--body` too.
+t_catbody() {
+case_ catbody
+printf '## Cause\nThe cache is stale.\nBenefit: the live case.\n' > "$T/good.md"
+printf '## What happens now\nIt breaks.\nBenefit: the live case.\n' > "$T/bad.md"
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/good.md)\""
+filed "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(< '$T/good.md')\""
+filed "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\""
+refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\""
+refused "gh issue create --title x --body \"\$(cat $T/bad.md)\""
+# A later `$(cat <file>)` body word (in a later command, or a second --body) does not stand in for the body's own file.
+refused "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/bad.md)\"; printf '%s\n' --body \"\$(cat $T/good.md)\""
+refused "gh issue create --title x --label bug --body \"\$(cat $T/good.md)\" --body \"\$(cat $T/bad.md)\""
+local c="foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat $T/none.md)\""
+out=$(hook "$c")
+jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecisionReason | contains("cannot be read") and contains($p)' <<<"$out" >/dev/null \
+  || fail "a \$(cat <file>) body that cannot be read was not refused with its path named; command: $c; output: $out"
+}
+
 # Bug: a card that changed only no_cause did not run this file. The Foreman folder is outside the engine's area map and
 # no test is named after foreman.sh, so only its test links chose this file, one of six, and a card's Test step runs
 # five (CARDLINKED): the cap left it out. The case stages a change to no_cause in a copy of this checkout and asks the
@@ -564,7 +584,7 @@ grep -qxF conveyor/foreman/filing-cause.test.sh "$W/plist" \
   || fail "the project's selector (.conveyor/test-changed.sh) does not select conveyor/foreman/filing-cause.test.sh for a change to no_cause in $f; its list: $(tr '\n' ' ' < "$W/plist")"
 }
 
-cases=(what heading list quote fence bug new benefit apifield design two closer linked)
+cases=(what heading list quote fence bug new benefit apifield design two closer catbody linked)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
