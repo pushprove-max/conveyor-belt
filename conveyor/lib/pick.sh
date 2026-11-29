@@ -313,9 +313,12 @@ rellimit() { # <the open issues json, as the pick was given them>
               | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
             elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and (($i | IN($own[])) or any($lines[]; .issue == $i)))) then "wait" else empty end' "$f") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
-      # The last pick saw an open fix, and now no fix holds the limit: a fix opened and closed since the last read of the
-      # record's fixes (within IDLE) is in neither list. The limit goes off only on a fresh read, once a call.
-      [ -z "$set" ] && [ -z "${DRYPICK:-}" ] && [ -z "$rd" ] && [[ $(cat "$RELLIMITF" 2>/dev/null) == "the release limit is on: $v waits on its fix cards;"* ]] || break
+      # No fix holds the limit, but the last pick saw an open fix, or the record's last read (within IDLE, as `run`
+      # reads it in the background with no pick) lists a fix issue open that is no longer open: it closed since that
+      # read, and who opened it (fixesOwn) is not yet known. The limit goes off only on a fresh read, once a call.
+      [ -z "$set" ] && [ -z "${DRYPICK:-}" ] && [ -z "$rd" ] && { [[ $(cat "$RELLIMITF" 2>/dev/null) == "the release limit is on: $v waits on its fix cards;"* ]] \
+        || jq -e --slurpfile is <(printf '%s' "${1:-[]}") '($is[0] | map(.number)) as $open
+          | any(.fixes | arrays | .[]; .state == "open" and (.issue | numbers | IN($open[]) | not))' "$f" > /dev/null 2>&1; } || break
       rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
       done
       # Each fix landed or closed, and the run neither started again (restarted, relfixes()) nor its wait stopped: the

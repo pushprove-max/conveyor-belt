@@ -300,6 +300,20 @@ t_rellimitownbetween() {
     || fail "with the owner's #20 closed between two reads of release 1.1.0's fixes, the pick took '$got', or the record is wrong: $(cat "$RUN" "$T/$CASE/run.out")"
 }
 
+# Bug: `run` read the record's fixes in the background (no pick ran) while the owner's #20 was open and every slot was
+# full, so the record listed #20 open and fixesOwn empty, and no pick wrote that the limit was on. The owner closed #20
+# before the next read, and the next pick, once a slot freed, took #5. The record's open #20 is no longer open, so the
+# pick reads the fixes again: they say #20 closed and the owner's, and the pick takes nothing.
+t_rellimitownrecorded() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED))"
+  rlrun '.fixes = [{issue: 20, state: "open"}] | .fixesOwn = [] | .fixesRead = (now | floor)'
+  local got; RLPRE='IDLE=100000; '
+  got=$(rlpick) || exit 1
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
+    && jq -e '.fixes == [{issue: 20, state: "closed"}] and .fixesOwn == [20]' "$RUN" > /dev/null \
+    || fail "with the owner's #20 recorded open by a background read and closed before the next, the pick took '$got', or the record is wrong: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
 # Bug: the release limit read any fixesOwn as a list, so a record with another shape there could turn the wait on or
 # off by chance. A fixesOwn that is not a list of issue numbers stops the pick, and the log names it.
 t_rellimitownbad() {
