@@ -561,3 +561,46 @@ t_pretestwaitmark() {
   [ "$(grep '^record' "$T/$CASE/run.out" | paste -sd , -)" = 'record start {"of":"test","mainRun":{"sha":"s1","sec":1},"before":"review"},record start {"of":"test","mainRun":{"sha":"s1","sec":1}}' ] \
     || fail "mainwait()'s line of a run on main (tbefore review, then none) did not mark it before review only in the tests before the review: $(cat "$T/$CASE/run.out")"
 }
+
+# #7's build changes a.txt and its review says GO (fix: a fix session after a P1 NO-GO adds a line; whole: the review
+# finds <worktree>.whole, a merge in doubt), with batches on (the pack's default, 8); <test> is the Test step's line.
+# A product check copies #7's <worktree>.ready, as its landing gates read it at its turn, to $STUB/ready.seen.
+# Prints <test line> <runs of $STUB/test-cmd>.
+pretestrun() {
+  setup "[$(issue 7 2026-01-01)]"; [ "$1" = norun ] || : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"
+  tune --arg h "$STUB/seeready" '.landBatch = 8 | .checks = [$h]'
+  printf '%s\n' 'for r in "$CONVEYOR_CARDS"/*-7.ready; do [ ! -e "$r" ] || cp "$r" "$STUB/ready.seen"; done' > "$STUB/seeready"; chmod +x "$STUB/seeready"
+  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt ;; 2) echo three >> a.txt ;; esac' > "$STUB/build"
+  [ "$1" != fix ] || { printf '%s\n' '[P1] a.txt:2 drops the count. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"; }
+  [ "$1" != whole ] || echo 'for w in "$CONVEYOR_CARDS"/*-7; do [ ! -d "$w" ] || echo "merge in doubt" > "$w.whole"; done' > "$STUB/review-cmd"
+  echo 'echo x >> "$STUB/tests"' > "$STUB/test-cmd"
+  # loop: only card()'s loop runs the tests before the review, the review and the Test step that may reuse that pass
+  loop run --only 7 >/dev/null || fail "run of #7 ($1) exited non-zero"
+  cp "$STUB/ready.seen" "$T/$CASE/ready.seen" 2>/dev/null || :
+  echo "$(st 'select(.issue == 7 and .step == "test" and .before == null) | {result, reused}' | jq -sc .) $(wc -l < "$STUB/tests" 2>/dev/null || echo 0)"
+}
+# Issue 1744 D2. Bug it catches: the Test step runs the tests again on the change whose tests passed before its GO review.
+t_pretestreuse() {
+  t=$(pretestrun go); [ "$t" = '[{"result":"pass","reused":true}] 1' ] || fail "the GO review's change, tested before it, did not reuse that pass at the Test step: $t"
+  # Bug it catches: the reused pass marked the card tested before its landing gates ran, with batches on, so settle()
+  # skipped its lint, contract and push gates while it waited and a batch could take it (gather() takes no alone card),
+  # or it led a batch that ran its test files again.
+  jq -e '.tested == true and .alone == true' "$T/$CASE/ready.seen" > /dev/null \
+    || fail "the reused pass did not keep #7 out of batches (alone) at its turn: $(cat "$T/$CASE/ready.seen" 2>/dev/null)"
+  pagesays_reuse docs/cards.md 'its Test step runs no test and its line says `reused: true`' "$t"
+}
+# Bug it catches: the Test step reuses the pass from before the review when a merge put it in doubt (<worktree>.whole).
+# Its run is tests()'s own: on a tree that has not changed since that pass, it keeps the files that passed there
+# (rerunsince()), so the test command runs once in all.
+t_pretestwhole() {
+  t=$(pretestrun whole); [ "$t" = '[{"result":"pass","reused":null}] 1' ] || fail "a <worktree>.whole written during the review did not stop the Test step reusing the pass from before it: $t"
+}
+# Issue 1744 D3. Bug it catches: the Test step reuses the pass from before a NO-GO whose fix changed the tree.
+t_pretestfixrun() {
+  t=$(pretestrun fix); [ "$t" = '[{"result":"pass","reused":null}] 2' ] || fail "the fix after a NO-GO changed the tree, and the Test step did not run its tests again: $t"
+}
+# A run before the review in which a file did not run (testfails() notRun: the shared stub's default) keeps no pass of
+# it. Bug it catches: pretest() wrote <worktree>.pretest anyway, and the Test step ran no test of that file.
+t_pretestnotrun() {
+  t=$(pretestrun norun); [ "$t" = '[{"result":"pass","reused":null}] 1' ] || fail "a run before the review with a file not run was reused at the Test step: $t"
+}

@@ -649,7 +649,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
 # Batches. The test step runs 10 to 25 minutes, so cards that share files and are ready to land land together, on one
 # test run. A card ready to land: one whose own product checks and changed tests passed after a GO, its message and
 # commit trailers written (<worktree>.ready: {issue, msg, extra, tested, tree and head: the tree and commit they passed on, since: when
-# they passed; alone: a card that files a last NO-GO's follow-ups, never in a batch}), gone past by no ordered or ready card since: one that waits at its landing claim (settle(); not one away,
+# they passed; alone: a card that files a last NO-GO's follow-ups, or whose pass from before its review stands (cardready()), never in a batch}), gone past by no ordered or ready card since: one that waits at its landing claim (settle(); not one away,
 # giveway()), or the card whose turn it is (card()). When a
 # card's turn to land comes and it is ready, it takes the landing turn (turntake(); none forms while another card has
 # it, and it returns 2), then every ready card that waits on that turn (turnq(), whatever its files) or shares a file

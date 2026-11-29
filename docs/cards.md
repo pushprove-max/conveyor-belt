@@ -774,6 +774,11 @@ the Board shows that run before the first review. A card that starts from a kept
 one review of a blocked card's kept work that a card brings onto main after the review loop of that work ended, or a
 review that is reused. A card that keeps only the findings of an earlier review has the run.
 
+When that run passed and the review lets the card land with the same change, its Test step runs no test and its line says `reused: true`.
+That card lands alone, with no batch.
+When a fix after a `NO-GO` changed the card's files, or a merge onto main put the pass in doubt, the Test step runs
+the tests again.
+
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a
 file of the checkout. For a Python traceback, it is the last such frame. So an assertion with no message of its own,

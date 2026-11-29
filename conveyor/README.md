@@ -656,7 +656,11 @@ a card that starts from a kept review, for the one review of a blocked card's ke
 after the review loop of that work ended, or for a review that is reused. A card that keeps only the findings of an
 earlier review has the run. A pass writes a `pass` line with
 `before: "review"` and the file `<worktree>.pretest`, which holds the change that passed (`{patch}`), and the review
-starts. A failure writes a `fail` line with `before: "review"`, and the card goes
+starts. A run in which a test file did not run writes no `<worktree>.pretest`. When the review lets the card land
+and its change is still the one in `<worktree>.pretest`, with no `<worktree>.whole` file (a merge onto main put the
+pass in doubt), the pass stands: the Test step runs no test, and its `test` line is a `pass` with `reused: true`. That card lands
+alone, with no batch: its checks and gates run at its turn, as for a card that files follow-ups.
+When a fix after a `NO-GO` changed the tree, the Test step runs the tests again. A failure writes a `fail` line with `before: "review"`, and the card goes
 on as after a failed Test step. The failed cases run on main. When each one also fails there, the card waits for
 main. When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
@@ -2156,7 +2160,7 @@ batch also uses. A card of it whose
 change no longer applies to main leaves the batch and is fitted afterwards; the others land. A batch
 that does not land for another reason sends that card to its tests again, alone, before it lands alone. A card whose change does not apply on top of the
 earlier ones, the card whose turn it is too, leaves the batch and is fitted afterwards, as a waiting card is. A card with follow-ups to file lands on
-its own. The Board's Landed today panel shows a batch as one landing with its cards in it.
+its own, as does a card whose Test step reuses its pass from before the review. The Board's Landed today panel shows a batch as one landing with its cards in it.
 
 The turn goes to a card that is ready to land. A card that holds its files and has to be brought onto main, reviewed,
 fixed or tested again first gives way for that time: it holds nothing, the cards behind it that are ready land

@@ -102,9 +102,11 @@ cardready() {
   # passed while it waited on what its worktree still holds are not run again (testedhere()). A card that files a
   # last NO-GO's follow-ups, or of findings the judge found outside its change (<worktree>.outside), keeps its pass
   # there too, marked alone: no batch takes it or is taken by it, as a batch would land it with none of them filed.
+  # Its pass before the review (pretest()) on this change, not in doubt (.whole), stands (pre: the Test step reuses it, testedhere()), marked alone too:
+  # tested() marks it before its landing gates ran, so settle() runs none of them while it waits, and no batch takes it, or runs its tests again; they run at its turn (cardtest()).
   # Its extra's waitSec is what it has waited so far; settle() keeps it up to date while it waits (a batch lands it).
-  rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
-    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"
+  pre=''; [ -e "$wt.whole" ] || ! jq -e --arg p "$(cardpatch "$wt")" '$p != "" and .patch == $p' "$wt.pretest" > /dev/null 2>&1 || pre=1; rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ] || [ -n "$pre" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
+    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"; [ -z "$pre" ] || tested "$wt" || :
   go=''
 }
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
@@ -343,7 +345,7 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
 # growcheck()), so a change whose tests fail goes to its test-fix round before a review is paid for. They run as cardtest()
 # runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch. A pass writes a test
 # line marked before: "review" and <worktree>.pretest ({patch}: cardpatch() of the change that passed), and the Test step
-# keeps its passes (tests(): <worktree>.rerun); a fail writes such a line too and goes the way
+# keeps its passes (tests(): <worktree>.rerun), or reuses the pass whole when the review lets that change land (cardready()); a fail writes such a line too and goes the way
 # of a failed Test step (cardfailed()): the same verdicts, fix session and limit of fix rounds (tfix), and this runs again
 # after the fix. It runs once a card (pretested): never for a card that starts from a kept review (cardreview()'s land,
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
@@ -387,8 +389,10 @@ pretest() {
     record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --slurpfile s <(slowrec "$wt") --arg why "$repaired" \
       '$x[0] + $r[0] + $s[0] + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
     : > "$wt.timesrec" # its times are on this line: the Test step that keeps this pass carries none of them (tests())
-    # The change whose tests passed here, as cardpatch() names it: {patch}.
-    jq -cn --arg p "$(cardpatch "$wt")" '{patch: $p}' > "$wt.pretest" || rm -f "$wt.pretest" # no half-written file
+    # The change whose tests passed here, as cardpatch() names it: {patch}. Not when a file of the run did not run
+    # (testfails() notRun): that file has no pass for the Test step to reuse (cardready()).
+    testfails "$wt.test" 0 | jq -e '(.notRun // []) == []' > /dev/null 2>&1 \
+      && jq -cn --arg p "$(cardpatch "$wt")" '{patch: $p}' > "$wt.pretest" || rm -f "$wt.pretest" # no half-written file
     testrulespass > /dev/null
     tmain=''; go=''; return 0
   done
