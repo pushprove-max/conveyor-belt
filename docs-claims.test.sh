@@ -95,7 +95,7 @@ has docs/releases/1.8.0.md "a file that its suite commands name, the whole suite
 # (the cardpatch check at the top of lintstands, v1.9.0's too): a test fix that changes the card runs lint again.
 has docs/releases/1.9.0.md "At the landing gate, a card skips lint when all of these are true:" 'the 1.9.0 notes leave out that lint is skipped only at the landing gate'
 has docs/releases/1.9.0.md "- Its change is the same change that passed lint. - Main changed none of its files." 'the 1.9.0 notes leave out that the pass stands only for the same change'
-has docs/cards.md "- The card's change is the same change that passed. - Main changed none of the card's files." 'the guide leaves out that the pass stands only for the same change'
+has docs/cards.md "- The card's change is the same change that passed. - Main changed none of the card's files that a lint command" 'the guide leaves out that the pass stands only for the same change'
 has docs/releases/1.9.0.md "- Main changed none of a lint command's triggers. - Main changed none of the files a lint command reads for all changes. - Main did not change the pack's \`lint\` field." 'the 1.9.0 notes leave out the trigger reuse condition'
 has docs/cards.md "- Main changed no trigger of a lint command. - Main changed no file that a lint command reads for all changes." 'the guide leaves out the trigger reuse condition'
 has docs/cards.md "- When the card changes a command's triggers or the pack's \`lint\` field, main changed none of the files that the command reads." 'the guide leaves out the files a command reads when the card changes its triggers'
