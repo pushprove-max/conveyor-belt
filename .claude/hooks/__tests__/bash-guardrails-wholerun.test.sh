@@ -29,6 +29,11 @@ check 2 s1 c1 'CONVEYOR_SHELL_TEST_CASE=rerun env -u CONVEYOR_SHELL_TEST_CASE ba
 check 2 s1 c1 'CONVEYOR_SHELL_TEST_CASE=rerun env -i bash tools/all.test.sh' 'env -i clears the cases named before it' 'name the cases'
 check 2 s1 c1 'bash -o pipefail tools/all.test.sh' 'bash -o OPTION left OPTION read as the command' 'name the cases'
 check 2 s1 c1 "env -S 'bash tools/all.test.sh'" 'env -S runs its text as the command' 'name the cases'
+# Bug: the search text turned the \n of $'...' into _, so env -S was read as one word bash_tools/all.test.sh and the
+# whole suite ran.
+check 2 s1 c1 "env -S \$'bash\\ntools/all.test.sh'" 'env -S splits its $'"'...'"' text at a decoded line end' 'name the cases'
+# Bug: the reader cut a segment at a line end inside quotes, so the second line of an echo's text was read as a run.
+check 0 s1 c1 "echo 'a"$'\n'"Xbash tools/all.test.sh'" 'a quoted line of an echo is data, not a whole run'
 check 2 s1 c1 'env -C tools bash all.test.sh' 'env -C moves the directory the command is read from' 'name the cases'
 check 0 s1 c1 'env -C tools true && bash all.test.sh' 'env -C moves only its own segment: all.test.sh after it is not tools/all.test.sh'
 check 0 s7 c1 'env -u CONVEYOR_SHELL_TEST_CASE bash ci/run-changed.sh' 'a run behind env -u is the session'"'"'s one run'

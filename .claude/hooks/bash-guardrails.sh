@@ -180,7 +180,8 @@ load_segments() { # $1 = a command text, $2 = the prefix of the four arrays to f
   local LINE TEXT NAME VAL
   local -a KEPT=() # one entry per open substitution: a nested one puts back the outer one's state, not the call's
   L_PIPE=(); L_TEXT=(); L_FOR=(); L_READ=()
-  while IFS= read -r LINE; do
+  # Each segment ends with NUL: a quoted line end stays inside its segment, as bash keeps it inside its word.
+  while IFS= read -r -d '' LINE; do
     TEXT=${LINE:1}
     subst_var "$TEXT" HOME "$HOME"; TEXT=$SUBST
     for NAME in "${!ALIAS[@]}"; do
@@ -215,7 +216,7 @@ load_segments() { # $1 = a command text, $2 = the prefix of the four arrays to f
     L_FOR+=("$(for NAME in "${!FORLIST[@]}"; do printf '%s\t%s\n' "$NAME" "${FORLIST[$NAME]}"; done)")
     L_READ+=(" ${!READVAR[*]} ")
     L_PIPE+=("${LINE:0:1}"); L_TEXT+=("$TEXT")
-  done < <(split_search_segments "$1")
+  done < <(split_search_segments "$1" '\0')
 }
 SEG_PIPE=(); SEG_TEXT=(); SEG_FOR=(); SEG_READ=()
 load_segments "$CMD" SEG
@@ -775,8 +776,9 @@ search_text() {
     if [ "$MODE" = comment ]; then [ "$C" = "$NL" ] || continue; MODE=code; fi
     case "$MODE" in
       sq) OUT+=$C; [ "$C" = "'" ] && MODE=code ;;
-      # `$'...'`: a `\'` does not end it, so it goes on as a plain quoted span.
-      asq) if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=_; I=$((I+1))
+      # `$'...'`: a `\'` does not end it. The span is kept as written, escapes too, so the word readers decode it as
+      # bash does: `$'bash\nx'` is two words to env -S, never one `bash_x`.
+      asq) if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=$C$N; I=$((I+1))
            else OUT+=$C; [ "$C" = "'" ] && MODE=code; fi ;;
       dq)
         if [ "$C" = '\' ] && [ "$N" != "$NL" ]; then OUT+=$C$N; I=$((I+1))
@@ -800,7 +802,7 @@ search_text() {
           "'") MODE=sq; OUT+=$C ;;
           '"') MODE=dq; OUT+=$C ;;
           '#') if [ "$I" -gt 0 ] && [[ ${TEXT:I-1:1} != [[:space:]\;\&\|\(] ]]; then OUT+=$C; else MODE=comment; fi ;;
-          '$') if [ "$N" = "'" ]; then MODE=asq; OUT+=$N; I=$((I+1)); else _st_sub || OUT+=$C; fi ;;
+          '$') if [ "$N" = "'" ]; then MODE=asq; OUT+=$C$N; I=$((I+1)); else _st_sub || OUT+=$C; fi ;;
           '`') _st_sub ;;
           '(') D=$((D+1)); OUT+=$C ;;
           ')') if [ "$D" -gt 0 ]; then D=$((D-1)); OUT+=$C
@@ -1054,7 +1056,7 @@ aws_last() { # $1 = NAME; LAST_VAL (unquoted) and LAST_EXP of its last assignmen
   return 1
 }
 # search_text lifts each `$(...)` and backtick body out as segments of its own, so an aws call inside one is checked.
-mapfile -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD")
+mapfile -d '' -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
 for AWS_SEG in "${AWS_SEGS[@]}"; do
   AWS_SEG=${AWS_SEG:1}
   load_words "$AWS_SEG"; AWS_HEAD=("${WORDS[@]}"); strip_prefix; set -- "${WORDS[@]}"
@@ -1164,7 +1166,7 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
     case "${WR_X##*/}" in env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) continue ;; esac
     [[ $WR_X =~ ^[0-9.]+[smhd]?$ ]] || { WR_PACKRUN+=("$WR_X"); break; }
   done
-  mapfile -t WR_SEGS < <(split_search_segments "$SEARCH_CMD")
+  mapfile -d '' -t WR_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
   WR_KEEP=$WR_CWD
   for WR_SEG in "${WR_SEGS[@]}"; do
     # Only cd and pushd move the directory of later segments; env -C moves its own segment's alone.

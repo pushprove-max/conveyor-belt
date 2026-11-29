@@ -283,6 +283,10 @@ check_try "aws whose AWS_PROFILE prefix is empty blocks" "AWS_PROFILE='' aws s3 
 [ -z "$SAVED_AWS_PROFILE" ] || export AWS_PROFILE=$SAVED_AWS_PROFILE
 check "aws in a worker worktree with no profile blocks too" 2 "$(aws_hook '' 'aws s3 ls' "$WORKER_TMP/wt")"
 check "aws --profile X passes" 0 "$(aws_hook '' 'aws --profile sample-dev sts get-caller-identity')"
+# Bug: the aws reader cut a segment at a line end inside quotes, so the second line of an echo's text was read as an
+# aws call with no profile and refused.
+check "an echo whose quoted second line starts with aws passes: echo 'a<line end>Xaws s3 ls'" 0 \
+  "$(aws_hook '' "echo 'a"$'\n'"Xaws s3 ls'")"
 check "aws --profile=X after the subcommand passes" 0 "$(aws_hook '' 'aws s3 ls --profile=sample-dev')"
 check "an AWS_PROFILE=X prefix passes" 0 "$(aws_hook '' 'AWS_PROFILE=sample-dev aws s3 ls')"
 check "an exported AWS_PROFILE before aws passes" 0 "$(aws_hook '' 'export AWS_PROFILE=sample-dev && aws s3 ls')"

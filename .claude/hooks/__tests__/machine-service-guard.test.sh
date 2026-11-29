@@ -185,6 +185,10 @@ check "an is-active over ssh after an -i path with an apostrophe passes" rc=0 \
 # command given to bash -c lost its verb, and a line that ends in \ was not joined to the next as bash joins it.
 check "a restart in bash -c with a decoded \\ and line end before the verb is refused" rc=2 \
   "$(run "bash -c \$'systemctl --user \\x5c\\nrestart conveyor-machine.service'" | tail -n 1)"
+# Bug: the quick check needed the text conveyor-machine in the raw command, so a decoded \ and line end inside the
+# name (joined again by bash) made the guard exit before it read the words.
+check "a restart in bash -c with a decoded \\ and line end inside the unit name is refused" rc=2 \
+  "$(run "bash -c \$'systemctl --user \\x5c\\nrestart conveyor-mach\\x5c\\nine.service'" | tail -n 1)"
 check "a restart in bash -c with a quoted \\ and line end before the verb is refused" rc=2 \
   "$(run "bash -c 'systemctl --user \\"$'\n'"restart conveyor-machine.service'" | tail -n 1)"
 check "is-active in bash -c with a quoted \\ and line end passes" rc=0 \

@@ -158,6 +158,10 @@ EOF
 )
 check "S1: a for-list log binding passes" 0 "$(run_hook "$(json "$S1")")"
 check "S2: an absolute log directory with a filename glob passes" 0 "$(run_hook "$(json "${S2//\/tmp\/conveyor/$LOGS}")")"
+# Bug: the search reader cut a segment at a line end inside quotes, so only `rg -U -l 'a` was read and refused as a
+# search with no path.
+check "rg -U -l 'a<line end>b' src: a quoted multi-line pattern keeps its path" 0 \
+  "$(run_hook "$(json "rg -U -l 'a"$'\n'"b' src")")"
 # S3 pins the search rule; from main's checkout the long-job rule refuses its `npm --prefix infra test` first.
 check "S3: a log this call creates passes" 0 "$(CONVEYOR_REVIEWER=1 run_hook "$(json "$S3")")"
 
