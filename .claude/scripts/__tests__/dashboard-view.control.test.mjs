@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Issue 409, the pause controls made clear: the pause controls named by scope and cost, and a paused loop saying who
 // paused it and how to resume (UX10); a dependency's title beside its number and a cycle refused in plain words
-// (UX19); one filter row, and a column the filter empties saying so with Clear (UX20); a project's Held list closed
-// under "Held (N) · Show" (UX32); Landed today cut to its newest five (UX33).
+// (UX19); one filter row, and a column the filter empties saying so with Clear (UX20).
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, boot, deliver, next, settle, panel, P, CONTROL, full, board, loopP, bcard, column, inCol, act, note, cases } from './dashboard-view.helpers.mjs';
@@ -17,12 +16,11 @@ const said = (ok, text) => ({ ok, status: ok ? 200 : 409, text: () => Promise.re
 
 // Bug: five stop controls on one screen ("Pause the machine", "Pause <project>", "Pause after current", "Stop now")
 // did not say what each stops, Stop now hid its cost (the cards it sends back) in hover text, and a paused loop did
-// not say who paused it or how to start it again.
-test('UX10: the machine, a project and the Board name what each pause stops; Stop now carries how many cards it requeues', () => {
+// not say who paused it or how to start it again. Redesign B: a project's one pause is Pause and stop's.
+test('UX10: the machine and the Board name what each pause stops; Stop now carries how many cards it requeues', () => {
   const w = boot();
   deliver(w, full());
   assert.equal(act(head(w), 'machine-pause').textContent, 'Pause all projects');
-  assert.equal(act(project(w), 'pause').textContent, 'Pause sample');
   assert.equal(act(loop(w), 'pause').textContent, 'Pause sample after current');
   // Building #5 and Review #63 are in progress.
   assert.equal(act(loop(w), 'stop').textContent, 'Stop now and requeue 2 cards');
@@ -60,7 +58,6 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
   assert.equal(loop(w).querySelector('.board-paused').textContent, line);
   assert.equal(project(w).querySelector('.project-paused').textContent, line);
   assert.equal(act(loop(w), 'resume').textContent, 'Resume sample', 'the button the line names');
-  assert.equal(act(project(w), 'resume').textContent, 'Resume sample');
   const g = boot();
   deliver(g, at('paused by guard', 'run'));
   const guard = 'Paused by the weekly-limit guard at 90%. Raise or turn off "Weekly pause" in Rules to pick again.';
@@ -160,73 +157,11 @@ test('UX20: a column the filter empties says "Nothing queued matches the filter 
   assert.equal(board(w).querySelector('[data-act="bprio"]').value, '');
   // A column that is empty with no filter on, or empty before the filter, still says it is empty.
   const e = boot({ query: '?tab=overview&bprio=P0' }), d = full();
-  d.panels.board.data.review = [];
+  d.panels.board.data.queue = [];
   deliver(e, d);
-  assert.equal(column(e, 'review').textContent.includes('Nothing is in review.'), true);
+  assert.match(column(e, 'queue').querySelector('.board-empty').textContent, /^Nothing queued/);
+  assert.doesNotMatch(column(e, 'queue').textContent, /matches the filter/, 'not said as the filter\'s');
   // One row: the text filter is in it, and no column has filters of its own.
   assert.ok(board(e).querySelector('.board-viewbar [data-filter="text"]'));
   assert.equal(board(e).querySelectorAll('.board-col select, .board-col input').length, 0);
-});
-
-// Bug: a project's 209 held issues were printed as a wall of numbers, the biggest thing on the first Control screen.
-test('UX32: a project\'s Held list is "Held (N) · Show", closed; opened, each issue with its title, and it stays open through a refresh', () => {
-  const d = full(), held = Array.from({ length: 209 }, (_, i) => ({ repo: 'sample', card: null, issue: 1000 + i, title: `Held thing ${i}`, url: `${P}/${1000 + i}` }));
-  d.panels.machine.data.projects[0].held = held;
-  const w = boot();
-  deliver(w, d);
-  const det = () => project(w).querySelector('details.project-held');
-  assert.equal(det().open, false, 'closed by default');
-  assert.equal(det().querySelector('summary').textContent, 'Held (209)· Show');
-  det().open = true;
-  det().dispatchEvent(new w.Event('toggle'));
-  assert.equal(det().querySelector('summary').textContent, 'Held (209)· Hide');
-  assert.equal(det().querySelectorAll('li').length, 209);
-  assert.equal(det().querySelector('li').textContent, '#1000Held thing 0', 'each with its title');
-  const again = full(T0 + 60000);
-  again.panels.machine.data.projects[0].held = held.slice(1);
-  next(w, again);
-  assert.equal(det().open, true, 'the owner\'s choice survives the redraw');
-  // The pinned order names each issue with its title, where the project's lists give it.
-  assert.equal(project(w).querySelector('[data-list="Pinned order"]').textContent, 'Pinned order (1)#21', 'no title listed: the number alone');
-  const t = full();
-  t.panels.machine.data.projects[0].order = [20];
-  const p = boot();
-  deliver(p, t);
-  assert.equal(project(p).querySelector('[data-list="Pinned order"] .project-item').textContent, '#20Next up');
-  // Bug: a pinned issue waiting on an open dependency is in no list shown, so it was a bare number.
-  t.panels.machine.data.projects[0].order = [32];
-  t.panels.machine.data.projects[0].waiting = [{ repo: 'sample', card: null, issue: 32, title: 'Second half', url: 'https://example.com/32' }];
-  const q = boot();
-  deliver(q, t);
-  assert.equal(project(q).querySelector('[data-list="Pinned order"] .project-item').textContent, '#32Second half', 'a waiting pinned issue has its title');
-});
-
-// Bug: Landed today listed every landed card in full, so the column acted on least made the page eight screens long.
-test('UX33: Landed today shows the newest five, then "Show all (48)"', () => {
-  const d = full(), now = T0;
-  d.panels.board.data.landed = Array.from({ length: 48 }, (_, i) => ({ repo: 'sample', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Landed ${i}`, url: `${P}/${300 + i}`,
-    step: 'landed', time: iso(now - (i + 1) * 60000), usd: 1, reviews: 1 }));
-  const w = boot();
-  deliver(w, d);
-  assert.deepEqual(inCol(w, 'landed'), [300, 301, 302, 303, 304], 'the newest five, as the snapshot lists them newest first');
-  assert.ok(Array.from(column(w, 'landed').querySelectorAll('.show-more button'), (b) => b.textContent).includes('Show all (48)'));
-  assert.equal(column(w, 'landed').querySelector('.board-head .panel-count').textContent, '48');
-  act(column(w, 'landed'), 'list-all').click();
-  assert.equal(inCol(w, 'landed').length, 48);
-});
-
-// Bug (#524): the snapshot keeps only the day's newest landed cards, and the Board counted and priced those alone: 110
-// landed read "20 landed", and the 90 older ones were reached from nowhere on the Board.
-test('Landed today: the day\'s whole count and cost, and a link to the older cards in Landed today', () => {
-  const d = full(), now = T0;
-  d.panels.board.data.landed = Array.from({ length: 20 }, (_, i) => ({ repo: 'sample', card: `c${i}-${300 + i}`, issue: 300 + i, title: `Landed ${i}`, url: `${P}/${300 + i}`,
-    step: 'landed', time: iso(now - (i + 1) * 60000), usd: 1, reviews: 1 }));
-  d.panels.board.data.today = { landed: 110, usd: 220 };
-  const w = boot();
-  deliver(w, d);
-  assert.match(w.document.querySelector('[data-figure="today"]').textContent, /^Today110 landed\$220\.00$/);
-  assert.equal(column(w, 'landed').querySelector('.board-head .panel-count').textContent, '20 of 110');
-  const a = act(column(w, 'landed'), 'landed-open');
-  assert.equal(a.textContent, 'The 90 older cards are in Landed today');
-  assert.match(a.getAttribute('href'), /\?tab=overview#panel-landed$/);
 });

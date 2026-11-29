@@ -67,6 +67,21 @@ test('no tab draws the panel rules-held or the panel queue', () => {
   }
 });
 
+// Redesign B: one pause for a project, the one in Pause and stop. Bug it catches: a second Pause for the project (the
+// one Projects and Foremen had) drawn on either page, so two controls paused one project.
+test('the page holds one control with data-act="pause" for the project, in Pause and stop', () => {
+  const w = boot();
+  deliver(w, full());
+  const pauses = () => Array.from(w.document.querySelectorAll('[data-act="pause"]'));
+  assert.deepEqual(pauses().map((b) => b.closest('.panel').dataset.panel), ['board-loop'], 'Overview: the one Pause is in Pause and stop');
+  assert.equal(pauses()[0].textContent, 'Pause sample after current');
+  tabBtn(w, 'rules').click();
+  const machine = panel(w, 'machine');
+  assert.ok(machine.querySelector('.project[data-project="sample"]'), 'Projects and Foremen draws the project');
+  assert.equal(machine.querySelector('[data-act="pause"], [data-act="resume"]'), null, 'Projects and Foremen has no Pause or Resume');
+  assert.deepEqual(pauses(), [], 'Rules: no Pause of the project anywhere on the tab');
+});
+
 // The held cards with no GitHub issue were listed in Held by you or a label alone; with that panel gone they are a
 // group of the Held column. Bug it catches: a held card with no issue shown nowhere, or a card not held shown as held.
 test('Held and queued issues: a held card with no GitHub issue shows in the Held column, in its own group', () => {

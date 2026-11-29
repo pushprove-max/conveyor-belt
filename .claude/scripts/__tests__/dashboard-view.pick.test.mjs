@@ -259,8 +259,17 @@ test("Board: a card shows the seats it runs on, a row each, and the Judge's reas
   // The pick recorded a builder the owner set; the control record has none for issue 82 now (cleared).
   b.review.push({ ...b.review[0], card: 'c3-82', issue: 82, title: 'Builder cleared',
     seats: { ...PICKED, run: { ...NOTRUN, builder: { model: 'claude-sonnet-5-5', effort: 'low', by: 'card' } } } });
+  // The Board has no Review or Landed today column: these cards' rows are On the belt's and Landed today's, which
+  // show the seats the Board part records for each (the snapshot's seats on belt and landed cards).
+  const belt = d.panels.belt.data.cards, on = belt.find((x) => x.card === 'c3-63'), done = d.panels.landed.data.cards;
+  belt.push({ ...on, card: 'c3-82', issue: 82, title: 'Builder cleared' });
+  const base = done[0];
+  done.splice(0, done.length, ...b.landed.map((x) => ({ ...base, ...x })));
   deliver(w, d);
-  const card = (col, n) => panel(w, 'board').querySelector(`.board-col[data-col="${col}"] .bcard[data-issue="${n}"]`);
+  const card = (col, n) => {
+    const x = (col === 'review' ? b.review : b.landed).find((y) => y.issue === n);
+    return panel(w, col === 'review' ? 'belt' : 'landed').querySelector(`li[data-key="${col === 'review' ? `sample:${x.card}` : `sample/${x.card}`}"]`);
+  };
   const c = card('review', 63), row = (k) => c.querySelector(`.board-seat[data-seat="${k}"]`);
   assert.deepEqual(parts(row('builder')), ['Builder', 'claude-opus-5-5 · high', "Judge's pick"]);
   assert.deepEqual(Array.from(c.querySelectorAll('[data-seat="builder"]'), (x) => x.textContent).filter((t) => /medium/.test(t)), [],
@@ -277,6 +286,7 @@ test("Board: a card shows the seats it runs on, a row each, and the Judge's reas
   // A failed pick: the card runs on the project's seats, and the callout says why.
   assert.deepEqual(Array.from(card('landed', 8).querySelectorAll('.board-seat'), (r) => parts(r)[2]), ["project's", "project's", "project's"]);
   assert.match(card('landed', 8).querySelector('.why-block').textContent, /Why the card runs on the project's seats.*The Judge's pick failed: the judge timed out/);
+  assert.equal(act(card('landed', 8), 'seats'), null, 'a landed card shows its seats with no buttons');
   assert.equal(card('landed', 9).querySelector('.board-seats'), null, 'a landed card the rule did not pick shows no seats');
   const shadow = card('landed', 10);
   assert.deepEqual(Array.from(shadow.querySelectorAll('.board-seat'), (r) => parts(r)[2]), ["project's", "project's", "project's"], 'a Shadow pick is not the seats the card runs on');

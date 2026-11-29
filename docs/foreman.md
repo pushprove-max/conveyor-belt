@@ -311,7 +311,7 @@ writes one line about it with `foreman.sh note <card> <what it does>`, as its st
 `foreman.sh procedures`, which the start names). /units then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
-for you, in the Needs you column and in Overview's Needs you panel. A card that waits for your answer to the
+for you, in Overview's Needs you panel. A card that waits for your answer to the
 Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it stays under Needs you, with
 `waits for your answer` and the note. Only the Foreman's own session can write a note, and only on a card that is
 blocked: on a card that was retried, landed or was shut, the command fails and says so. It also fails on a card that

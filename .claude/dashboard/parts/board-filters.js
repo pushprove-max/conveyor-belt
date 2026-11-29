@@ -9,11 +9,11 @@
   // ---- every column filtered by priority, area and label, and sorted, the choice kept in the address ----
   // A card's priority and labels are its own, else its open issue's (open.issues). A card whose issue is closed
   // (landed) has neither, and the Board cannot say what they were: it matches no filter, so a filter hides it. Time in a
-  // column: when it came there (its pick-up into Building, its review's start, since when it waits in Needs you, its
-  // landing, and for an issue in Held or Queue the snapshot's since: when it was held from the control record, else
-  // when a snapshot first saw it in that column, never when it was opened); ascending is the longest there first. No sort: the column's own order (pick order in Queue).
+  // column: when it came there (the snapshot's since: when it was held from the control record, else when a snapshot
+  // first saw it in that column, never when it was opened); ascending is the longest there first. No sort: the
+  // column's own order (pick order in Queue).
   const PRIS = ['P0', 'P1', 'P2', 'P3'];
-  const WHEN = { held: 'since', queue: 'since', building: 'pickedAt', review: 'stepAt', needs: 'since', landed: 'time' };
+  const WHEN = { held: 'since', queue: 'since' };
   const SORTS = [['', 'Column order'], ['priority', 'Priority'], ['number', 'Number'], ['time', 'Time in column']];
   const pre = () => (typeof S.d.areaPrefix === 'string' && S.d.areaPrefix ? S.d.areaPrefix : null);
   const openBy = () => new Map(issues(S.d.open && S.d.open.issues).map((x) => [x.issue, x]));
@@ -84,9 +84,8 @@
       sel('bdir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
     return box;
   }
-  const EMPTY = { held: 'Drag a card here to hold it.', queue: 'The queue is empty.', building: 'Conveyor builds no card now.', review: 'Nothing is in review.', needs: 'Nothing needs you.', landed: 'No card landed today.' };
-  const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter', building: 'Nothing building matches the filter',
-    review: 'Nothing in review matches the filter', needs: 'Nothing that needs you matches the filter', landed: 'Nothing landed today matches the filter' };
+  const EMPTY = { held: 'Drag a card here to hold it.' };
+  const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter' };
   // An empty queue says whether that is because issues are held, and where they are: "Nothing queued. Holds keep 12
   // issues back: see Held." (a link to the Held column); with none held, that nothing is open to build. held: Held's cards, or
   // null when the open issues were not listed.
@@ -105,10 +104,8 @@
     li.append(`Nothing queued. Holds keep ${n === 1 ? '1 issue' : `${n} issues`} back: `, a, '.');
     return li;
   }
-  // Landed today, the column acted on least, shows its newest LANDED landings (the snapshot lists them newest first),
-  // then "Show all (N)", so it does not set the page's length.
-  const LANDED = 5;
-  // Every column's cards before the filter.
+  // Every list of cards before the filter: Held and Queue, and the cards being built, in review, that need the owner
+  // or landed today, which no column draws but a parent's parts and a split's slices read (parts/board-push.js).
   function unshaped() {
     const d = S.d, l = lanes();
     const queue = l.queue === null ? null : l.queue.map((x, i) => Object.assign({}, x, { next: i + 1 })).concat(l.waits);
@@ -180,7 +177,7 @@
   }
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
-    return { filtering, shape, clearFilters, viewBar, EMPTY, UNMATCHED, queueEmpty, LANDED, unshaped, groupOf,
+    return { filtering, shape, clearFilters, viewBar, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
       groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

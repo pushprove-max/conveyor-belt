@@ -74,15 +74,24 @@ see a thing and act on it there. Rules holds each thing that you set once.
   of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
-  - **Pause and stop** has the loop's state, **Pause <project> after current**, **Stop now and requeue N cards**, the
-    weekly limit bar, and today's landed count and cost. The machine head has **Pause all projects**.
-  - **Held and queued issues** has the cards in their columns. Above the columns, each open parent issue is one row:
-    its title, its parts done of all with a bar, and each part being built with its step. Open the row to see each part
-    as landed, building, waiting or blocked, with **Show its card**. Each part also keeps its own card in its column, so
-    a blocked part is also in Needs you ([Issues](commands.md#issues)).
+  - **Pause and stop** has the loop's state, **Pause <project> after current**, **Stop now and requeue N cards** and
+    the weekly limit bar. This is the one pause of a project. The machine head has **Pause all projects**, and its
+    tiles show today's landed count and cost.
+  - **Held and queued issues** has two columns, **Held** and **Queue**. A card that Conveyor builds or reviews is in On
+    the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
+    panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
+    ([Settings for one card](#settings-for-one-card)) under its row. With every project shown, these lines do not
+    show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". Hover
+    over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
+    "beyond the cap" and why. Above the
+    columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
+    with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
+    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
 - **Rules**: the panels **Rules**, **Projects and Foremen** (closed to its heading until you open it), **Presets**,
-  **Preview**, **Edit preset**, **Presets on this machine** and **Model prices**. On Overview and Rules, the line that
+  **Preview**, **Edit preset**, **Presets on this machine** and **Model prices**. Projects and Foremen shows each
+  project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
+  and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it.
 - **Tests**: the project's test files.
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
@@ -264,8 +273,7 @@ is.
 - **The Foreman has it.** When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
   [The Foreman](foreman.md)). The card then shows "Foreman has it" in place of Blocked, and the note and its age
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
-  wait for you, here and in the Needs you column of Held and queued issues, where the note takes the place of why the card failed
-  and the cards are under the heading "Foreman has it". A card that waits for your answer to the Foreman's picker
+  wait for you. A card that waits for your answer to the Foreman's picker
   stays with the others and shows "Waits for your answer:" and the note. The Board reads the note from the
   snapshot, as /units does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
@@ -538,7 +546,7 @@ the day. Fast mode then costs twice your price, until you give it a price of its
 has no price of yours. The button shows that price. A step priced from your price says "priced from your
 override" on its cost line. A step whose tokens could not be read in full can get an estimate
 ([Estimates and gaps](units.md#estimates-and-gaps)). The Board counts it with the priced steps, and puts `~` before
-each cost that includes an estimate (`~$4.12`): the head tiles, Cost, Metrics, the Board's cards and its Today figure,
+each cost that includes an estimate (`~$4.12`): the head tiles, Cost, Metrics,
 Landed, the Belt and a project's cost today. Metrics also tells how the estimate was made on the step's cost line. A step that gets no
 estimate, because its model has no price or no step of its kind with an exact price ran on its model in the last 30
 days, has no price.
@@ -690,7 +698,7 @@ these cards wait.
 
 ## Held issues and dependencies
 
-An issue that is not being built is in Held for one of four reasons: **Held by you**, **Held by a label**,
+**Held and queued issues** has two columns: **Held** and **Queue**. An issue that is not being built is in Held for one of four reasons: **Held by you**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "What these mean", under the Held heading, says where to change each.
 With the rule **Push on landing** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
@@ -733,8 +741,11 @@ issue that is not open, a cycle, or an issue whose card already runs.
 
 ## Settings for one card
 
-Each card in the Held, Queue, Building, Review and Needs you columns shows the builder, reviewer and judge that it
-runs on, one row for each seat. A row shows the seat name, the model and effort (for example
+Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
+the project shown in On the belt and in Needs you, under its row. You can change a blocked card's settings before you
+retry it. Some cards that the rule Pick settings picked show the same list, with no buttons: a card that landed (in
+Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
+project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
 "claude-opus-5-5 · high"), and who chose the seat:
 
 - **this card**: you set the seat for the card. Your setting always wins.
@@ -747,9 +758,6 @@ runs on, one row for each seat. A row shows the seat name, the model and effort 
 When the rule picked the card, a box under each row, labelled **Why the Judge chose it**, shows the Judge's reason
 for the seat. When a limit of the pack changed the seat, the box says what changed. When the card does not run on
 the Judge's seat, the box names the seat that the Judge chose.
-
-A landed card, or a card of another project, that the rule picked shows the same list, with no buttons. You can
-change a blocked card's settings before you retry it.
 
 - **Settings** opens a group for each seat: the seat name, its model list, and an effort list labelled **Effort**.
   Pick **Project's** to use the project's seat. The effort list shows only once you pick another model. Until then
@@ -770,8 +778,10 @@ With **Push after a combined test run** On too, it pushes the cards together aft
 
 With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/units` ON THE BELT. Landed
 today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
-step stays to come until you press Push landed or Push now. With the rule On, a landed card stays on the belt as
-"pushing" until Conveyor pushes it.
+step stays to come until you press Push landed or Push now. A card that landed on an earlier day and is not pushed
+yet stays in the count "N landed, not pushed". When its GitHub issue is still open, the Held column of Held and
+queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
+on the belt as "pushing" until Conveyor pushes it.
 
 **Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed". Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.

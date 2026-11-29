@@ -78,6 +78,24 @@ test('A project picked from the choice shows on the tab, and Show in the machine
   assert.ok(panel(w, 'rules').querySelector('.rules-row'), 'its rules');
 });
 
+// Redesign B: Pause and stop holds a project's one pause, so with Show at All projects it holds no project's bar. Bugs
+// it catches: the bar of the project picked last (or of the host's first) drawn under All projects, so a press paused
+// a project nobody chose; or a press on a project button that leaves Pause and stop without that project's bar.
+test('Pause and stop: at All projects it says "Pick a project"; a press on a project button draws that project\'s bar', () => {
+  const w = boot();
+  deliver(w, two());
+  const loop = () => panel(w, 'board-loop');
+  assert.equal(shown(w), '', 'Show starts at All projects');
+  assert.match(loop().textContent, /Pick a project/, `Pause and stop: ${loop().textContent}`);
+  assert.equal(loop().querySelector('.board-bar'), null, 'no bar of any project');
+  assert.equal(act(loop(), 'pause'), null, 'and no Pause');
+  loop().querySelector('[data-project="widgetshop"]').click();
+  assert.equal(shown(w), 'widgetshop', 'Show names the project pressed');
+  assert.ok(loop().querySelector('.board-bar'), 'the bar is drawn');
+  assert.equal(act(loop(), 'pause').textContent, 'Pause widgetshop after current', 'the bar of that project');
+  assert.equal(choice(w, 'board-loop'), null, 'the choice is gone');
+});
+
 // Guard: a panel that lists rows of every project (projects: true) is not turned into a choice.
 test('Show at All projects: a panel that lists every project\'s rows still does', () => {
   const w = boot({ tab: 'rules' });

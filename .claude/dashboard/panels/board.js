@@ -2,17 +2,15 @@
 // The Board (the owner chose the O2 mockup): the loop on the host's main checkout, steered from here. A
 // control bar (the loop's state, and when paused who paused it and how to resume; "Pause <project> after current" or
 // "Resume <project>"; "Stop now and requeue N cards" with a second click; the weekly limit meter
-// with the guard's mark, and today's landed count and cost; cards at once, the guard, the models and the judge are
-// set on the Rules tab), then Push landed, Push now and Run full test suite with what they act on (pushTest), over six
-// columns: Held, Queue, Building, Review, Needs you, Landed today (on a phone, one under another: Needs you, Building,
-// Review, Queue, Held, Landed today, the last two closed to their heading and count until tapped). A card is dragged between Held and Queue, or onto a
+// with the guard's mark; cards at once, the guard, the models and the judge are set on the Rules tab; today's landed
+// count and cost are the machine head's tiles), then Push landed, Push now and Run full test suite with what they act
+// on (pushTest), over two columns: Held and Queue (on a phone, Queue over Held, Held closed to its heading and count
+// until tapped). The cards being built, in review, that need the owner or that landed today are in Overview's On the
+// belt, Needs you and Landed today, not in a column here. A card is dragged between Held and Queue, or onto a
 // queued card to go before it; at phone width the columns are one list and each card has Hold, Queue, Move up and
 // Move down (the keyboard: arrow keys on a card). Each of these, and Pause <project> after current and Resume <project>, acts on one click
 // and the line that says it was done has Undo, which sends the opposite change. Stop now, which cannot be undone, acts
-// on a second click that names what it ends. The Needs you column shows the same cards as Overview's Needs you panel,
-// each leading with why it stopped, as a link into that panel, the one place they are answered. A blocked card the
-// Foreman has (its note: foreman/note.sh) leads with the note and its age in place of why, under "Foreman has it",
-// after the cards that wait for the owner; one that waits for the owner's answer says so. Every change is one
+// on a second click that names what it ends. Every change is one
 // POST control to the page's own host, which runs it on the Conveyor host; the record the host answers with is shown
 // at once, and the loop's own state replaces it in about a minute. Cards glide to their new place when the board
 // changes; never under reduced motion.
@@ -34,8 +32,11 @@
 // beside it); the host writes the issue's `Depends on: #N` line (POST control depends), and the card says "Now waits
 // on #N." until the next snapshot shows it. A cycle the host refuses is said as "#12 cannot wait on #15: #15 already
 // waits on #12".
-// Every card in Held, Queue, Building, Review and Needs you shows its builder, reviewer and judge, each its own, the
-// Judge's pick or the project's, and has Settings and Pick for me (seats(), parts/board-cards.js): a blocked card's are set before its Retry.
+// Every card in Held and Queue shows its builder, reviewer and judge, each its own, the
+// Judge's pick or the project's, and has Settings and Pick for me (seats(), parts/board-cards.js). The rows of
+// Overview's On the belt, Needs you and Landed today show a card's own lines from this part (DASH_APP.cardFoot: its
+// Done-when check, stalls, split and seats, and on the belt "Waiting behind #N" and the slot beyond the cap, foot() in
+// parts/board-cards.js): a blocked card's seats are set before its Retry.
 // The head says how the open issues split: queued, held by you, held by a label or skipped by a rule, on the belt.
 // Under it, each open parent issue is one row of its parts (parents(), parts/board-push.js).
 // Its part (dashboard.sh, board): {repo (null: no record is on the host's main), state, reason (why it picks nothing | null), loop, control, cap, guard,
@@ -51,7 +52,7 @@
 // Show picks the one shown (?project=, with ?repo=; with Show at every project the Board asks for a project), and
 // names it; every change names it. One row filters every column by number or title,
 // priority, area and label and sorts it by priority, number or time in the column, the choices but the text kept in the
-// address too; a column the filter empties says so, with Clear. Landed today shows its newest five, then "Show all (N)".
+// address too; a column the filter empties says so, with Clear.
 // Its one part is drawn as three panels of the Overview tab (PANELS), each at its place there (order): Pause and stop
 // (the control bar), Push and tests (pushTest and the check runs), and Held and queued issues (the row that filters,
 // the split, its line and the columns). Each panel has its own line, saying what an action in it did (say).
@@ -65,7 +66,7 @@
     running: ['Running', 'ok'], paused: ['Paused', 'warn'], 'paused by guard': ['Paused by guard', 'warn'],
     stopped: ['Stopped', 'bad'], 'control record unreadable': ['Settings not read', 'bad'],
   };
-  const COLS = [['held', 'Held'], ['queue', 'Queue'], ['building', 'Building'], ['review', 'Review'], ['needs', 'Needs you'], ['landed', 'Landed today']];
+  const COLS = [['held', 'Held'], ['queue', 'Queue']];
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group.
   // approve: it waits for the owner's yes before its build, answered in Needs you.
@@ -181,14 +182,18 @@
   // The board's line: what was asked or done, with Undo after a change easily undone (undo sends its opposite). Each of
   // the tab's panels has its own (in Board, over the columns): the line shows in the panel the action came from (where,
   // by default S.from: the panel last clicked, typed or dropped in), so a panel folded away never holds what another
-  // panel's action said, and the other panels' lines are emptied.
-  // S.said: the Undo the line shows and its panel, which a refused change keeps (wait).
+  // panel's action said, and the other panels' lines are emptied. A card's own lines on a row of On the belt, Needs
+  // you or Landed today (foot, parts/board-cards.js) have a line of their own too (where: foot:<panel>:<repo>:<card>),
+  // which those lines draw again from S.said each time they are drawn.
+  // S.said: the text, the Undo the line shows and its panel, which a refused change keeps (wait).
   function say(text, undo, where = S.from) {
-    S.said = { undo: undo || null, where };
+    S.said = { text, undo: undo || null, where };
+    const line = (id) => (id !== where ? [] : [undo ? S.ctx.undoLine(text, undo) : text]);
     S.at.forEach(({ el }, id) => {
       const n = el.querySelector('.board-note');
-      if (n) n.replaceChildren(...(id !== where ? [] : [undo ? S.ctx.undoLine(text, undo) : text]));
+      if (n) n.replaceChildren(...line(id));
     });
+    document.querySelectorAll('.board-foot > .board-note').forEach((n) => n.replaceChildren(...line(n.dataset.where)));
   }
   // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
   const wait = () => {
@@ -345,7 +350,7 @@
     if (why) state.append(h('span', 'board-paused', why));
     el.append(state);
     // Each control names the project it acts on, and Stop now its cost: how many cards in progress it sends back to
-    // the queue (Building and Review). A card the engine's stop leaves running (stays, from the server: landed, filing
+    // the queue (the snapshot's building and review cards). A card the engine's stop leaves running (stays, from the server: landed, filing
     // its follow-ups, the slices of a split or landing, or filed them) is not counted.
     const acts = h('div', 'board-acts'), repo = d.repo;
     const ends = (x) => x.stays !== true;
@@ -386,13 +391,6 @@
     if (guard === null) lim.append(h('span', 'board-from', 'no guard'));
     else if (d.guard && d.guard.missing) lim.append(h('span', 'board-from', 'no reading on the build machine: nothing pauses for the limit'));
     el.append(lim);
-
-    // Every card of the day, counted and its cost added up by the snapshot: the landed list holds only its newest.
-    const day = d.today || {}, n = num(day.landed);
-    const today = h('div', 'board-ctl board-today');
-    today.dataset.figure = 'today';
-    today.append(h('span', 'board-label', 'Today'), h('span', 'board-value', n === null ? 'not read' : `${n} landed`), cx(LOOP).number('board-usd', num(day.usd), (v) => S.ctx.money(v, day.estimate === true)));
-    el.append(today);
     return el;
   }
   // A two-step control (Stop now, Remove the label): the first click arms it, the second acts; it forgets the first
@@ -528,9 +526,9 @@
     head.id = `board-col-${key}`;
     const count = h('span', 'panel-count');
     head.append(count);
-    // On a phone (app.css) Held and Landed today are their heading and count until tapped open; wider, the button is
-    // not shown and the column is always open.
-    if (key === 'held' || key === 'landed') {
+    // On a phone (app.css) Held is its heading and count until tapped open; wider, the button is not shown and the
+    // column is always open.
+    if (key === 'held') {
       const fold = h('button', 'board-fold', 'Show');
       fold.type = 'button'; fold.dataset.act = `fold-${key}`;
       fold.setAttribute('aria-expanded', 'false');
@@ -577,7 +575,7 @@
     return col;
   }
 
-  // Draws the bar and the six columns. A card that is still on the board, in another column or at another place in
+  // Draws the bar and the two columns. A card that is still on the board, in another column or at another place in
   // its column, glides from where it was to where it is now (transform only), and keeps the keyboard focus; a card new
   // to the board comes in with `enter`.
   // While a change is out the cards' controls are off, on a page drawn by "Show more" too.
@@ -618,7 +616,7 @@
     if (el) cards(el, motion);
     const to = keep && at(keep.panel);
     if (to) {
-      // A card in two columns: the one in the column the focus was in, else (it moved) the card where it is now.
+      // The card in the column the focus was in, else (it moved) the card where it is now.
       const c = keep.issue ? (keep.col && to.querySelector(`.bcard[data-col="${keep.col}"][data-issue="${keep.issue}"]`)) || to.querySelector(`.bcard[data-issue="${keep.issue}"]`) : null;
       // In a parent's row: its part's link (by the part), else the summary's issue link, else its summary; the row is
       // drawn again on every draw.
@@ -650,27 +648,20 @@
     const raw = unshaped(), filled = el.querySelector('.board').dataset.filled === '1';
     COLS.forEach(([k]) => {
       const col = el.querySelector(`.board-col[data-col="${k}"]`), note = col.querySelector('.warn-note');
-      // Needs you: the cards the Foreman has (its note, foremanHas) after the cards that wait for the owner, under a
-      // heading of their own (data-heading: not a row, so "Show more" focuses the first new card, not it); each part
-      // keeps the column's sort.
-      const sorted = shape(k, raw[k]);
-      const got = k === 'needs' && sorted ? sorted.filter((x) => !foremanHas(x)).concat(sorted.filter(foremanHas)) : sorted;
-      const heading = () => { const x = h('li', 'board-apart', 'Foreman has it'); x.dataset.heading = ''; return x; };
-      const apart = (xs) => xs.flatMap((x, i) => (k === 'needs' && foremanHas(x) && (i === 0 || !foremanHas(xs[i - 1])) ? [heading(), card(k, x)] : [card(k, x)]));
+      const got = shape(k, raw[k]);
       note.hidden = got !== null;
       note.textContent = got === null ? (S.d.issuesError || 'GitHub did not list the open issues.') : '';
-      // A column shows its first PAGE cards (Landed today its first LANDED), then "Show PAGE more" and "Show all (N)";
+      // A column shows its first PAGE cards, then "Show PAGE more" and "Show all (N)";
       // its count is every card, "N of M" when the filter hides some.
       let more = null;
       const cards = k === 'held' ? heldCardsOf() : { all: [], shown: [] };
       if (k === 'held') {
         if (got === null) col.querySelector('.board-groups').replaceChildren(...[heldCards(cards)].filter(Boolean)); else more = drawHeld(col, got, raw.held, cards);
       } else {
+        // The Queue, the one column but Held.
         const list = col.querySelector('.board-cards');
-        // Landed today pages by landing: the cards of one batch are one entry, so a page never cuts a batch short.
-        const rows = k === 'landed' ? landings(got || []) : got || [];
-        const none = () => (filtering() && raw[k] && raw[k].length ? unmatched('li', UNMATCHED[k]) : k === 'queue' ? queueEmpty(raw.held) : h('li', 'board-empty', EMPTY[k]));
-        more = cx(PART).more(k, rows, (xs) => { list.replaceChildren(...(k === 'queue' ? withPins(xs, xs.length || got === null ? apart(xs) : [none()]) : xs.length || got === null ? (k === 'landed' ? xs.map((x) => (Array.isArray(x) ? landing(x) : card(k, x))) : apart(xs)) : [none()])); lock(list); }, k === 'landed' ? LANDED : PAGE);
+        const none = () => (filtering() && raw[k] && raw[k].length ? unmatched('li', UNMATCHED[k]) : queueEmpty(raw.held));
+        more = cx(PART).more(k, got || [], (xs) => { list.replaceChildren(...withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()])); lock(list); }, PAGE);
       }
       const old = col.querySelector('.show-more');
       if (old) old.remove();
@@ -680,23 +671,7 @@
       if (isBuilt) col.append(isBuilt);
       // Held counts its held cards with no GitHub issue too.
       const n = (got || []).length + cards.shown.length, of = (raw[k] || []).length + cards.all.length;
-      // Landed today holds the day's newest cards (the snapshot's cut): the older ones are in Overview's Landed today,
-      // which reads them from the history, and the column says how many and links there.
-      const older = col.querySelector('.board-older');
-      if (older) older.remove();
-      const all = k === 'landed' ? num((S.d.today || {}).landed) : null;
-      if (all !== null && all > of) {
-        const a = h('a', 'board-older', `The ${all - of} older ${all - of === 1 ? 'card is' : 'cards are'} in Landed today`);
-        a.href = S.ctx.panelHref('landed');
-        a.dataset.act = 'landed-open';
-        a.addEventListener('click', (e) => {
-          if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;  // a new tab or window opens it as a link
-          e.preventDefault();
-          S.ctx.goTo('landed');
-        });
-        col.append(a);
-      }
-      col.querySelector('.board-head .panel-count').textContent = n === of ? String(all !== null && all > of ? `${n} of ${all}` : n) : `${n} of ${of}`;
+      col.querySelector('.board-head .panel-count').textContent = n === of ? String(n) : `${n} of ${of}`;
     });
     el.querySelector('.board').dataset.filled = '1';
     lock(el);
@@ -746,6 +721,7 @@
     if (S.ctl && (S.ctlAt === null || (after && ((d.control || {}).mode === S.ctl.mode || Date.now() - S.ctlAt >= CTL_HOLD_MS)))) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); S.unlabeled.clear(); }
     S.d = d; S.turned = false;
     draw(undefined, true);
+    footChanged();
   };
   // What the parts of this file hold (parts/board-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
@@ -755,8 +731,11 @@
   Object.assign(shared, window.DASH_APP.use('board-filters', shared));
   Object.assign(shared, window.DASH_APP.use('board-push', shared));
   Object.assign(shared, window.DASH_APP.use('board-cards', shared));
-  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, landings, landing, foremanHas, filtering, shape, viewBar,
-    EMPTY, UNMATCHED, queueEmpty, LANDED, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built } = shared;
+  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewBar,
+    EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built } = shared;
+  // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
+  // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
+  window.DASH_APP.cardFoot = foot;
 
   PANELS.forEach(([id, title, order]) => window.DASH_APP.panel({
     id,

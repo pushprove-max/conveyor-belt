@@ -148,15 +148,13 @@ test('a head tile\'s mark opens its words on a tap and does not follow the tile\
   assert.equal(tabBtn(w, 'overview').getAttribute('aria-selected'), 'true', 'the tile itself still opens its panel');
 });
 
-// Bug (UX24): what Pause after current and Stop now do, and what pausing the machine or a project does, was only in
-// hover text. At phone width it is printed under the controls; wider, the hover text stays and nothing is printed.
+// Bug (UX24): what Pause after current and Stop now do, and what pausing the machine does, was only in hover text. At
+// phone width it is printed under the controls; wider, the hover text stays and nothing is printed.
 test('the loop\'s controls print what they do under them at phone width only', () => {
   const w = boot();
   deliver(w, full());
   const note = panel(w, 'board-loop').querySelector('.board-bar .phone-note');
   assert.equal(note.textContent, 'Pause after current: the cards in progress finish, and Conveyor picks nothing new. Stop now: the cards in progress end and go back to the queue.');
-  tabBtn(w, 'rules').click();
-  assert.match(panel(w, 'machine').querySelector('.project-acts .phone-note').textContent, /^sample picks no new card; its cards running finish/);
   assert.match(w.document.querySelector('#machine-head .phone-note').textContent, /^No project starts a new card; cards running finish/);
   assert.match(css, /\n\.phone-note \{ display: none; \}/, 'hidden by default');
   const phone = /@media \(max-width: 700px\) \{([\s\S]*?)\n\}/.exec(css)[1];

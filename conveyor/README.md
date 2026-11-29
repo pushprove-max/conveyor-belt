@@ -818,7 +818,7 @@ failure gets a verdict:
   loop starts a main-red fix card even with the project's cap reached: it takes one slot beyond the cap, one such card at a time, and the slot ends with it.
   A fix card that itself waits for main to change does not count here: the loop starts the fix card for the case it waits on,
   and not the fix card of another entry. The machine's cap
-  and pause apply as to any card. The Board shows that card as "beyond the cap: main is red".
+  and pause apply as to any card.
 - **machine**: the same case failed on main too, but the machine is at fault, not main. This is so when the case's
   file passed before with the same inputs (the test results cache holds a pass of it with main's content), or when
   every control failed beside it and main did not change its file, or a file the test map links to it, after the
@@ -2247,8 +2247,8 @@ neither is told nothing. The check of an ALREADY-DONE claim is not a review of a
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the
 history. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each
 list that grows with every card that lands holds only its newest 20 entries (`landed`, `metrics.cards`, `cost.cards`,
-`cost.unpriced` and `declinedRest`; `landedCount` is how many landed today and `landedUsd` their cost, which the
-Board's Today figure shows), `branches` its newest 20 landed Fast-lane branches, and `pushedCards` its newest 100
+`cost.unpriced` and `declinedRest`; `landedCount` is how many landed today, which Projects and Foremen shows for each
+project, and `landedUsd` their cost), `branches` its newest 20 landed Fast-lane branches, and `pushedCards` its newest 100
 pushes. Past those 20, `landed` also keeps a card still on the belt (its push or the close of its issue not done), and
 `branches` the landing of each lane's change while the lane is left as it was, so the Board still says it landed.
 However many cards land, a snapshot stays under 512 KB;
@@ -2289,8 +2289,7 @@ the Timeline of that file. `conveyor.sh history debug <round>` prints one debug 
 `testaction debug` started, by the id of the first): the commit of the run, main now, the commits of main since that
 commit, and the whole report and diff of each debugger, with each `path:line` of its report's Evidence part marked
 `same` (the line has the same text on main now), `changed`, or null (the commit has no such line). The Tests page asks
-the page server for it (`GET /debug`) when it shows that run. The Landed today column of Held and queued issues shows the newest, and links to the Overview's Landed today
-panel for the older ones.
+the page server for it (`GET /debug`) when it shows that run.
 
 ## Belt 3D
 

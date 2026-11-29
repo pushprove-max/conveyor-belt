@@ -769,8 +769,8 @@ window.DASH_APP.panel({
         const a = document.activeElement;
         ctx.list(rows, xs, keyOf[key], make[key], (li, x) => {
           li.classList.toggle('is-new', isNew.has(keyOf[key](x)));
-          if (key === 'blocked') { outputOf(li, x); onMainOf(li, x); heldNote(li, x); }
-          if (key === 'waiting') shotsIn(li, x);
+          if (key === 'blocked') { outputOf(li, x); onMainOf(li, x); heldNote(li, x); } else if (key === 'waiting') shotsIn(li, x);
+          if (key === 'blocked' || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });
         recs.forEach((was, k) => {
           const now = was.isConnected ? null : Array.from(rows.children).find((n) => n.dataset.key && idOf(n) === k);

@@ -13,11 +13,14 @@
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
 // Draws a row's parts anew. A lint command's name that has the keyboard keeps it (its tip is open on the new name only
-// if it was open).
+// if it was open). The card's own lines (.board-foot: DASH_APP.cardFoot, drawn after) stay in the row as they are, so a
+// control in them keeps the keyboard focus until they are drawn again.
 function redrawKeeping(li, parts, ctx) {
   const at = Array.from(li.querySelectorAll('.lint-cmd-word')).indexOf(li.ownerDocument.activeElement);
   const keep = ctx.focusKeeper();
-  li.replaceChildren(...parts);
+  const foot = li.querySelector(':scope > .board-foot');
+  Array.from(li.childNodes).forEach((n) => { if (n !== foot) n.remove(); });
+  li.prepend(...parts);
   const back = at >= 0 ? li.querySelectorAll('.lint-cmd-word')[at] : null;
   if (back) keep(back);
 }
@@ -95,6 +98,22 @@ window.DASH_APP.panel({
       if (f && f.said) box.append(h('span', 'board-from', f.said));
       return box;
     };
+    // Its reviews in order (a review recorded with no counts shows its verdict alone); a card that landed on a NO-GO
+    // says how many findings became follow-ups. Null for a card with no reviews.
+    const reviewsLine = (c) => {
+      const rounds = Array.isArray(c.rounds) ? c.rounds : [];
+      if (!rounds.length) return null;
+      const left = rounds[rounds.length - 1].verdict === 'NO-GO' && Array.isArray(c.followups) && c.followups.length;
+      const line = h('p', 'row-meta');
+      rounds.forEach((r) => {
+        const f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r);
+        line.append(h('span', null, `Review ${r.round}: ${ctx.verdictSaid(r.verdict)}${f ? `, ${f}` : ''}${s ? `, ${s}` : ''}${e ? `, ${e}` : ''}`));
+        const j = ctx.judged(r, c.card);
+        if (j) line.append(j);
+      });
+      if (left) line.append(h('span', null, `${left} became ${left === 1 ? 'a follow-up' : 'follow-ups'}`));
+      return line;
+    };
     // The collector gives them newest first.
     const fill = (li, c) => {
       const json = JSON.stringify([c, FILING.get(keyOf(c)) || null]);
@@ -125,25 +144,15 @@ window.DASH_APP.panel({
       (Array.isArray(c.rollout) ? c.rollout : []).forEach((r) => {
         if (r && typeof r.action === 'string') parts.push(h('p', 'row-meta', `Before deploy: ${r.action}. Without it: ${r.fails}. At ${r.place}`));
       });
-      // Its reviews in order (a review recorded with no counts shows its verdict alone); a card that landed on a NO-GO
-      // says how many findings became follow-ups.
-      const rounds = Array.isArray(c.rounds) ? c.rounds : [];
-      if (rounds.length) {
-        const left = rounds[rounds.length - 1].verdict === 'NO-GO' && Array.isArray(c.followups) && c.followups.length;
-        const line = h('p', 'row-meta');
-        rounds.forEach((r) => {
-          const f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r);
-          line.append(h('span', null, `Review ${r.round}: ${ctx.verdictSaid(r.verdict)}${f ? `, ${f}` : ''}${s ? `, ${s}` : ''}${e ? `, ${e}` : ''}`));
-          const j = ctx.judged(r, c.card);
-          if (j) line.append(j);
-        });
-        if (left) line.append(h('span', null, `${left} became ${left === 1 ? 'a follow-up' : 'follow-ups'}`));
-        parts.push(line);
-      }
+      const line = reviewsLine(c);
+      if (line) parts.push(line);
       // A changed card's row is drawn anew: its "Every step" drawn before (still in the panel) keeps it open.
       const was = Array.from(el.querySelectorAll('details.track-detail')).find((x) => x.dataset.card === c.card);
       if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) parts.push(ctx.trackDetail(c.track, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo));
       redrawKeeping(li, parts, ctx);
+      // The card's own lines from the Board: its Done-when check, stalls, split and the seats the Judge picked
+      // (panels/board.js, cardFoot).
+      window.DASH_APP.cardFoot?.(li, 'landed', c, ctx.redraw);
     };
     const rows = (box, cs) => ctx.list(box, cs, keyOf, () => h('li', 'row'), fill);
     // The cards of one batch (batch: the cards that landed together, in one repo) are one landing: one row that

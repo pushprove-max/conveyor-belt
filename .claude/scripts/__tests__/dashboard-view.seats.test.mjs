@@ -3,7 +3,7 @@
 // of its own, changes them (POST control card), and Pick for me asks the project's judge and changes nothing until
 // Apply. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, boot, deliver, settle, full, bcard, act, cases, clone, pickProject } from './dashboard-view.helpers.mjs';
+import { css, boot, deliver, settle, full, bcard, act, cases, clone, pickProject, panel } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -26,8 +26,11 @@ test('Settings shows each seat, marks the card\'s own, and Save sends one contro
   deliver(w, d);
   assert.deepEqual(seatRows(w, 20), ["Builder | claude-opus-5-5 · high | project's", "Reviewer | gpt-6.1-sol · medium | project's", 'Judge | claude-sonnet-5-5 · low | this card']);
   assert.deepEqual(Array.from(seatLine(w, 20).querySelectorAll('.is-own'), (x) => x.dataset.seat), ['judge'], 'only the judge is the card\'s own');
-  assert.ok(act(bcard(w, 63), 'seats'), 'a card on the belt has Settings too');
-  assert.equal(act(bcard(w, 5), 'seats'), null, 'a card of another project (widgetshop) is not set in this one\'s record');
+  // The Board has no Building or Review column: a card on the belt has them on its row in On the belt.
+  const beltRow = (key) => panel(w, 'belt').querySelector(`li[data-key="${key}"]`);
+  assert.ok(act(beltRow('sample:c3-63'), 'seats'), 'a card on the belt (sample:c3-63) has Settings too');
+  assert.ok(beltRow('widgetshop:c4-5'), 'the belt lists widgetshop:c4-5');
+  assert.equal(act(beltRow('widgetshop:c4-5'), 'seats'), null, 'a card of another project (widgetshop:c4-5) is not set in this one\'s record');
   act(bcard(w, 20), 'seats').click();
   const form = () => bcard(w, 20).querySelector('.board-seats-form');
   assert.equal(act(form(), 'seat-model-judge').value, 'claude-sonnet-5-5', 'the form starts from the card\'s own seats');
@@ -105,13 +108,18 @@ test('Save after an Apply in the open form sends only the seat changed in the fo
 // Bugs: a blocked card, or one waiting for a yes, had no Settings or Pick for me, so its seats could not be set before
 // its Retry; and a card's own seat with no effort of its own showed the project's effort where the card's CLI does not
 // take it (a Codex judge under a Claude judge at max), not the medium its session runs at (cardfit, lib/control.sh).
+// The Board has no Needs you column: the controls are on the rows of Overview's Needs you panel, and Settings opens
+// its form there (a row that the Board's own draw did not reach would keep it closed).
 test('Needs you cards have Settings and Pick for me, and an own seat shows the effort its session runs at', () => {
   const w = boot({ tab: 'control' });
   const d = full();
   d.panels.board.data.modelSettings.judge.effort = 'max';
   d.panels.board.data.control.cards = { 20: { judge: { model: 'gpt-6.1-sol' } } };
   deliver(w, d);
-  for (const n of [12, 13]) assert.ok(act(bcard(w, n), 'seats') && act(bcard(w, n), 'seats-pick'), `#${n} in Needs you has Settings and Pick for me`);
+  const needsRow = (card) => panel(w, 'needs').querySelector(`li[data-key^="${card.startsWith('c1') ? 'waiting' : 'blocked'}:${card}"]`);
+  for (const c of ['c1-12', 'c2-13']) assert.ok(act(needsRow(c), 'seats') && act(needsRow(c), 'seats-pick'), `${c} in Needs you has Settings and Pick for me`);
+  act(needsRow('c2-13'), 'seats').click();
+  assert.ok(needsRow('c2-13').querySelector('.board-seats-form'), 'Settings opened on the blocked card c2-13 shows its form in its Needs you row');
   assert.equal(seatRows(w, 20)[2], 'Judge | gpt-6.1-sol · medium | this card');
   assert.equal(seatRows(w, 21)[2], "Judge | claude-opus-5-5 · max | project's", 'a card on the project\'s judge shows its effort');
 });

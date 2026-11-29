@@ -232,23 +232,34 @@
 
   // The parts of each open parent (an issue with GitHub sub-issues: open.umbrellas) as one row: the parent's title,
   // its parts done of all with a bar, and its parts being built with their step. The row opens to every part with its
-  // state (landed: closed, landed today, or landed and not pushed; building, with its step; blocked; waiting: any other) and a link to its
-  // card on the Board. The parts' own cards stay in their columns, so a blocked part is still in Needs you.
+  // state (landed: closed, landed today, or landed and not pushed; building, with its step; blocked; waiting: any other) and, for
+  // a part whose card is in Held or Queue (a blocked part too, when Held lists it), a link to that card. Any other part
+  // has no link: its card is only in On the belt, Needs you or Landed today, which this panel does not draw.
   // raw: every column's cards (unshaped); a part's card is looked up there, in the column it is in, closed or not.
+  // A part's card on the belt (Building or Review), with the step it is at; null when neither column lists it.
+  function beltState(of) {
+    let c = of('building');
+    if (c) return { state: 'building', step: c.step === 'waiting' ? waitsOn(c.waitsOn) : STEP[c.step] || c.step || 'in progress', card: c, col: 'building' };
+    if ((c = of('review'))) return { state: 'building', step: `review ${c.review || '?'} of ${c.of || 3}`, card: c, col: 'review' };
+    return null;
+  }
   function partState(ref, closed, raw) {
     const m = /^#(\d+)$/.exec(ref), n = m ? Number(m[1]) : null;
     const of = (k, keep = () => true) => (n === null ? null : (raw[k] || []).find((x) => x && x.issue === n && keep(x)) || null);
     const at = (col, card) => (card ? { card, col } : {});
     if (closed.includes(ref)) return { state: 'landed', ...at('landed', of('landed')) };
-    let c = of('building');
-    if (c) return { state: 'building', step: c.step === 'waiting' ? waitsOn(c.waitsOn) : STEP[c.step] || c.step || 'in progress', card: c, col: 'building' };
-    if ((c = of('review'))) return { state: 'building', step: `review ${c.review || '?'} of ${c.of || 3}`, card: c, col: 'review' };
-    if ((c = of('needs', (x) => !x.waiting))) return { state: 'blocked', card: c, col: 'needs' };
+    const belt = beltState(of);
+    if (belt) return belt;
+    let c;
+    // A blocked part, or one waiting for the owner's yes, that Held or Queue also lists is linked to its card there:
+    // the Needs you list is not drawn in this panel.
+    const drawn = ['held', 'queue'].find((k) => of(k));
+    if ((c = of('needs', (x) => !x.waiting))) return { state: 'blocked', ...(drawn ? at(drawn, of(drawn)) : at('needs', c)) };
     if ((c = of('landed'))) return { state: 'landed', card: c, col: 'landed' };
     // Landed on an earlier day with push off, not pushed yet: Landed today no longer lists it, Held does.
     if ((c = of('held', notPushed))) return { state: 'landed', card: c, col: 'held' };
-    // Waiting for the owner's yes (Needs you), queued, waiting on another issue (in Queue) or held: not being built.
-    const col = ['needs', 'queue', 'held'].find((k) => of(k));
+    // Queued, waiting on another issue (in Queue), held or waiting for the owner's yes (Needs you): not being built.
+    const col = drawn || (of('needs') ? 'needs' : undefined);
     const open = n === null ? null : issues(S.d.open && S.d.open.issues).find((x) => x && x.issue === n);
     return { state: 'waiting', ...at(col, col && of(col)), title: ((col && of(col)) || open || {}).title };
   }
@@ -275,7 +286,7 @@
       if (!find()) { const all = elOf(PART).querySelector(`.board-col[data-col="${col}"] .show-more [data-act="list-all"]`); if (all) all.click(); }
       const c = find();
       if (!c) return;
-      // On a phone (app.css) Held and Landed today are folded until their button opens them: open the column first.
+      // On a phone (app.css) Held is folded until its button opens it: open the column first.
       const fold = c.closest('.board-col:not(.open)')?.querySelector(':scope > .board-head .board-fold');
       if (fold) fold.click();
       const g = c.closest('details');
@@ -316,7 +327,7 @@
         li.append(h('span', 'issue', p.ref));
         if (title) li.append(h('span', 'board-part-title', title));
         li.append(S.ctx.chip(p.state === 'building' ? `building: ${p.step}` : p.state, { landed: 'ok', building: 'info', blocked: 'bad', waiting: 'quiet' }[p.state]));
-        if (p.card && num(p.card.issue) !== null) li.append(cardLink(p.card.issue, p.col));
+        if (p.card && num(p.card.issue) !== null && (p.col === 'held' || p.col === 'queue')) li.append(cardLink(p.card.issue, p.col));
         return li;
       }));
       det.append(sum, ul);

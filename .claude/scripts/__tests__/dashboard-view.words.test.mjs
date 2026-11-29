@@ -26,7 +26,7 @@ test('settings the build machine could not read: Rules, the Board and Projects s
   assert.equal(panel(c, 'board-loop').querySelector('.board-state .chip').textContent, 'Settings not read');
   const p = panel(r, 'machine').querySelector('.project');
   assert.equal(p.querySelector('.project-head .chip').textContent, 'Settings not read');
-  assert.match(p.querySelector('.project-acts').textContent, /^Conveyor could not read its settings on the build machine\. You cannot pause it from here, and it picks no new card\. Run Conveyor's control command on the build machine: it says what is wrong\./);
+  assert.equal(p.querySelector('.unknown').textContent, "Conveyor could not read its settings on the build machine, so it picks no new card. Run Conveyor's control command on the build machine: it says what is wrong.");
   assert.doesNotMatch(r.document.body.textContent + c.document.body.textContent, /control record/i);
   assert.doesNotMatch(rulesP(r).querySelector('.rules-side').textContent + p.textContent, /cannot reach|Restart/, 'a restart cannot repair settings that do not read');
 });

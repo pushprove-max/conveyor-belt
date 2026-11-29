@@ -100,32 +100,31 @@ test('the machine: its one control pauses or resumes the whole machine and names
   assert.match(head(r).querySelector('.machine-note').textContent, /^Not changed: conveyor: the host file does not read/);
 });
 
-test('the machine: two projects are two sections, each with its own state, slots, lists, rules and models', () => {
+// Redesign B: a project's cards are on Overview and its one pause is Pause and stop's, so its section is its state
+// line, who paused it, its rules and models, and Open its Board and Open its rules. Bugs it catches: a list of cards
+// (Needs you, On the belt, Queue, Held, Pinned order) or a Pause or Resume of its own drawn again, running or paused;
+// and the rules and models lines gone with the lists, so two projects no longer compare side by side.
+test('the machine: two projects are two sections, each its own state line, rules and models, with no list of cards and no pause of its own', () => {
+  const d = two();
+  Object.assign(d.panels.machine.data.projects[1], { state: 'paused', mode: 'pause' });
   const w = boot({ tab: 'rules' });
-  deliver(w, two());
+  deliver(w, d);
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['sample', 'widgetshop']);
   assert.equal(panel(w, 'machine').querySelector('.panel-count').textContent, '2');
   const p = said(section(w, 'sample')), s = said(section(w, 'widgetshop'));
-  assert.match(p, /Running.*2 of 3 cards at once.*Needs you \(1\).*#12.*On the belt \(1\).*#57.*Queue \(1\).*#20.*Held \(1\).*#76.*Pinned order \(1\).*#21.*never area:infra.*Builder claude-opus-5-5 · high/);
-  assert.match(s, /Running.*5 of 5 cards at once.*1 landed today.*\$2\.25 today.*Needs you \(1\).*#41.*On the belt \(1\).*#5.*Queue \(1\).*#46/);
-  assert.match(s, /Held.*not listed/, 'a list GitHub did not give is said, never shown as none');
-  assert.match(s, /Pinned order \(0\).*none.*Rules: builds P0, P1, P3, no follow-ups.*Models: not read/);
-  assert.equal(section(w, 'widgetshop').querySelector('[data-list="Needs you"] a').href, `${W}/41`, 'an issue links to its own project\'s repository');
+  assert.match(p, /Running.*2 of 3 cards at once.*never area:infra.*Builder claude-opus-5-5 · high/);
+  assert.match(s, /Paused.*5 of 5 cards at once.*1 landed today.*\$2\.25 today.*Rules: builds P0, P1, P3, no follow-ups.*Models: not read/);
+  for (const r of ['sample', 'widgetshop']) {
+    const sec = section(w, r);
+    assert.equal(sec.querySelector('.project-list, .project-held'), null, `${r}: no list of cards`);
+    assert.doesNotMatch(said(sec), /Needs you|On the belt|Queue|Held|Pinned order/, `${r}: no list named`);
+    assert.equal(sec.querySelector('[data-act="pause"], [data-act="resume"]'), null, `${r} (${sec.dataset.state}): no Pause or Resume of its own`);
+    assert.deepEqual(Array.from(sec.querySelectorAll('button'), (b) => b.dataset.act), ['open-board', 'open-rules'], `${r}: Open its Board and Open its rules only`);
+  }
   // Its Board and its rules open for that project.
   act(section(w, 'widgetshop'), 'open-rules').click();
   assert.deepEqual([new URL(w.location.href).searchParams.get('tab'), new URL(w.location.href).searchParams.get('repo')], ['rules', 'widgetshop']);
-});
-
-// Bug it catches: a card id in the pinned order (`control order` takes card ids) was shown as an issue, "branch",
-// with no id. It shows as its id, as text, beside the pinned issue.
-test('the machine: a pinned card id shows as its id, as text, not as an issue', () => {
-  const w = boot({ tab: 'rules' });
-  const d = two(), id = 'c20261101T000001-widgetshop-0';
-  d.panels.machine.data.projects[1].order = [id, 46];
-  deliver(w, d);
-  const list = section(w, 'widgetshop').querySelector('[data-list="Pinned order"]');
-  assert.equal(list.querySelector('code').textContent, id, `order [${id}, 46]: the card id is not shown as text`);
-  assert.deepEqual(Array.from(list.querySelectorAll('.issue'), (a) => a.textContent), ['#46'], `order [${id}, 46]: only the issue is shown as an issue`);
+  assert.deepEqual(w.posts, [], 'nothing is sent');
 });
 
 // The judge decides which review findings count: the project list named each project's builder and reviewer but not
@@ -139,41 +138,6 @@ test('the machine: each project names its judge beside its builder and reviewer:
   const models = (r) => section(w, r).querySelector('.project-models').textContent;
   assert.equal(models('sample'), 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium; judge claude-sonnet-5-5 · high');
   assert.equal(models('widgetshop'), 'Builder claude-opus-5-5; reviewer gpt-6.1-sol; judge off');
-});
-
-// What the page can hold: the one request it sends names that project alone, and a reading in which one project is
-// paused shows the other, and the machine, running. The readings here are made by hand, so this cannot catch a server
-// that pauses both projects: dashboard-server.test.sh (pause_of_one_project_leaves_the_other) holds that the host
-// runs the one command, on the named project's checkout.
-test('the machine: a pause of one project is sent for that project alone, and a reading with it paused shows the other running', async () => {
-  const w = boot({ tab: 'rules' });
-  deliver(w, two());
-  act(section(w, 'widgetshop'), 'pause').click();
-  await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'pause', args: [], repo: 'widgetshop' } }], 'the action names its project; nothing is sent for the machine or for sample');
-  assert.match(section(w, 'widgetshop').querySelector('.project-note').textContent, /^Paused\./);
-  // Issue 438: an Undo before the next reading left the project's Pause hidden for good while it read as running.
-  act(section(w, 'widgetshop'), 'undo').click();
-  await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'resume', args: [], repo: 'widgetshop' } }]);
-  assert.equal(act(section(w, 'widgetshop'), 'pause').textContent, 'Pause widgetshop', 'Pause is back once the Undo went through');
-  refresh(w); deliver(w, two());
-  assert.ok(act(section(w, 'widgetshop'), 'pause'), 'a later running reading still shows Pause');
-  // A reading with widgetshop paused (made here, not the server's): it offers its resume; sample and the machine show running.
-  const next = two(); Object.assign(next.panels.machine.data.projects[1], { state: 'paused', mode: 'pause' });
-  const n = boot({ tab: 'rules' }); deliver(n, next);
-  assert.deepEqual(sections(n).map((s) => s.dataset.state), ['running', 'paused']);
-  assert.equal(act(section(n, 'widgetshop'), 'pause'), null);
-  assert.equal(act(section(n, 'widgetshop'), 'resume').textContent, 'Resume widgetshop');
-  assert.equal(act(section(n, 'sample'), 'pause').textContent, 'Pause sample', 'the other project is as it was');
-  assert.equal(head(n).dataset.state, 'running', 'and so is the machine');
-  act(section(n, 'widgetshop'), 'resume').click();
-  await settle(); await settle();
-  assert.deepEqual(n.posts.splice(0), [{ url: 'control', body: { action: 'resume', args: [], repo: 'widgetshop' } }]);
-  // A project whose control record was not read has no control: nothing can be sent for it without knowing its state.
-  const unread = two(); unread.panels.machine.data.projects[1].mode = null;
-  const u = boot({ tab: 'rules' }); deliver(u, unread);
-  assert.deepEqual([act(section(u, 'widgetshop'), 'pause'), act(section(u, 'widgetshop'), 'resume')], [null, null]);
 });
 
 test('the machine: the filter shows one project only on every list, each row tagged with its project; the sort keeps a project\'s rows together', () => {
@@ -365,15 +329,6 @@ test('the machine: a link filtered to one project shows that project\'s Board, a
   assert.deepEqual([u.get('project'), u.get('repo')], ['sample', 'sample']);
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['sample']);
   assert.equal(boardOf(w), 'sample');
-});
-
-// Bug: a project's section listed only its cards as Needs you: an open decision of its ledger was left out.
-test('the machine: a project\'s Needs you names its open decisions beside its issues', () => {
-  const d = two();
-  d.panels.machine.data.projects[1].needs.push({ repo: 'widgetshop', decision: 'w-pay', title: 'Take card payments from Monday?' });
-  const w = boot({ tab: 'rules' });
-  deliver(w, d);
-  assert.match(said(section(w, 'widgetshop').querySelector('[data-list="Needs you"]')), /Needs you \(2\).*#41.*decision: Take card payments from Monday\?/);
 });
 
 // Issue 1538: the cap counts every card on the belt but a landing one, a card that waits on another card too, so the

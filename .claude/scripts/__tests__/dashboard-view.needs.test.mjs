@@ -346,8 +346,8 @@ test('Needs you: a blocked card its host gave back shows "Retried, waiting for i
 });
 
 // Bug: a card whose tests failed, and whose fix of them then failed ("fix: …"), led with the earlier run's failing
-// test names, as if they were why it stopped; and Control's blocked card had no track or reviews to name them at all.
-test('Needs you and Control: a blocked card leads with why it stopped, not with an earlier test run\'s names', () => {
+// test names, as if they were why it stopped.
+test('Needs you: a blocked card leads with why it stopped, not with an earlier test run\'s names', () => {
   const track = trackOf('+++!..', '', {
     records: [{ name: 'tests failed', state: 'failed', sec: 90, failures: { of: 41, files: [{ file: 'web/pay.test.ts', cases: [{ name: 'pays once', line: '' }] }], timeout: null } },
       { name: 'stopped', state: 'failed', sec: 5, why: 'fix: the session ended with no commit.' }],
@@ -357,12 +357,6 @@ test('Needs you and Control: a blocked card leads with why it stopped, not with 
   Object.assign(d.panels.needs.data.cards.blocked[0], { reason: 'fix: the session ended with no commit.', track });
   deliver(w, d);
   assert.equal(lines(blockedRow(w))[0], 'fix: the session ended with no commit.', 'the fix that failed is the cause');
-  // Control's column, from the Board's own part: the same sentence as Needs you, from its track.
-  const c = boot({ tab: 'control', list: ['board'] });
-  const e = full();
-  Object.assign(e.panels.board.data.blocked[0], { reason: 'tests: the changed tests failed again after their one fix round (exit 1); nothing landed.', track: { ...track, records: track.records.slice(0, 1) } });
-  deliver(c, e);
-  assert.equal(bcard(c, 13).querySelector('.why-said').textContent, '1 test failed: pays once');
 });
 
 // Bug (R1): a card the project's checks stopped has a failed run of {of: 0, files: [{file: <the check command>, cases: []}]}:
@@ -411,7 +405,7 @@ test('Needs you: a failed test file that names no case shows the place its failu
 
 // Bug: a card whose first review said NO-GO and whose second review session then failed ("review 2: review failed
 // (exit 3; …)", track at Review) led with "Review said NO-GO once", hiding that the review itself broke.
-test('Needs you and Control: a review session that failed after an earlier NO-GO leads with its own failure', () => {
+test('Needs you: a review session that failed after an earlier NO-GO leads with its own failure', () => {
   const reason = 'review 2: review failed (exit 3; 124 is the 900s timeout)\nerror: the model refused';
   const blocked = { reason, track: trackOf('+!....', ''), reviews: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 1, 0, 0) }] };
   const w = boot({ list: ['needs'] });
@@ -419,11 +413,6 @@ test('Needs you and Control: a review session that failed after an earlier NO-GO
   Object.assign(d.panels.needs.data.cards.blocked[0], blocked);
   deliver(w, d);
   assert.equal(lines(blockedRow(w))[0], 'review 2: review failed (exit 3; 124 is the 900s timeout)');
-  const c = boot({ tab: 'control', list: ['board'] });
-  const e = full();
-  Object.assign(e.panels.board.data.blocked[0], blocked);
-  deliver(c, e);
-  assert.equal(bcard(c, 13).querySelector('.why-said').textContent, 'review 2: review failed (exit 3; 124 is the 900s timeout)');
 });
 
 // Bug: raw tool output was the headline, cut at the card's edge ("Push failed: exit 1 (124 is t…" on a phone) before
@@ -549,21 +538,6 @@ test('the Board and Rules: Undo pressed after another project is picked goes to 
   act(rulesP(r).querySelector('.rules-top .rules-last'), 'undo').click();
   await settle(); await settle();
   assert.deepEqual(r.posts.splice(0), [{ url: 'control', body: { action: 'judge', args: ['off'], repo: 'sample' } }]);
-});
-
-// Bug: a project's Pause said "The page shows it at the next reading" and could not be taken back from the line.
-test('the machine: a project paused here says "in about a minute", and Undo resumes it', async () => {
-  const w = boot({ tab: 'rules', list: ['machine'] });
-  deliver(w, full());
-  const sec = () => panel(w, 'machine').querySelector('.project[data-project="sample"]');
-  act(sec(), 'pause').click();
-  await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'pause', args: [], repo: 'sample' } }]);
-  assert.equal(sec().querySelector('.project-note').textContent, 'Paused. The page shows it in about a minute. Undo');
-  assert.equal(act(sec(), 'pause'), null, 'the button gives way to the line while the change waits for the loop');
-  act(sec(), 'undo').click();
-  await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'resume', args: [], repo: 'sample' } }]);
 });
 
 // Bug: five labels sent an issue to the queue (Release, Build this, Queue again, Queue all, Build anyway) and "Build

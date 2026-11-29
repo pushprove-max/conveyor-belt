@@ -728,15 +728,12 @@ export const EMPTY = {
 };
 // What each panel must say in each of its three states.
 export const SAYS = {
-  machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', '2 of 3 cards at once', '2 landed today', '$4.25 today', 'Needs you (1)', '#12', 'On the belt (1)', '#57', 'Queue (1)', '#20', 'Held (1)', '#76',
-    'Pinned order (1)', '#21', 'Rules: builds P0, P1, P2, P3, follow-ups; never area:infra', 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium', 'Pause sample', 'Open its Board', 'Open its rules',
+  machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', '2 of 3 cards at once', '2 landed today', '$4.25 today',
+    'Rules: builds P0, P1, P2, P3, follow-ups; never area:infra', 'Builder claude-opus-5-5 · high; reviewer gpt-6.1-sol · medium', 'Open its Board', 'Open its rules',
     'Foremen', 'Foreman of sample', 'A session holds the role', 'claimed 2 h 00 min ago', 'last woken 10 min ago', '1 waiting on it', 'Conveyor: sample: blocked: #13'],
   empty: 'No project on the build machine', failed: 'The Board could not read the projects' },
   board: { title: 'Held and queued issues', count: '', data: ['Conveyor', 'Running', 'Pause sample after current', 'Stop now and requeue 2 cards', 'Weekly limit', '44%',
-    '2 landed', '$3.00',
-    'Held', 'Split the PROD stack', 'Held by you', 'Queue', 'Next up', 'Next in the queue', 'Follow-up', 'Later', '#2 in the queue', 'Retried', 'Infra thing', 'Skipped by a rule: area:infra',
-    'Building', 'Plugin thing', 'building', 'no reading yet', 'Review', 'Rebuild the dashboard', 'review 2 of 3', '$1.25',
-    'Needs you', 'Button copy', 'Visible change: Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Landed today', 'Landed one', '2 reviews · $2.50', 'Fixed before', 'already fixed'],
+    'Held', 'Split the PROD stack', 'Held by you', 'Queue', 'Next up', 'Next in the queue', 'Follow-up', 'Later', '#2 in the queue', 'Retried', 'Infra thing', 'Skipped by a rule: area:infra'],
   empty: 'Nothing to steer here', failed: 'The Board could not read the Board panel' },
   rules: { title: 'Rules', count: '', data: ['The Board saves a rule when you change it.','Rules', 'Choose a group or search for a rule to edit it in place.',
     'Models', 'Capacity', 'Picking', 'Landing and push', 'Done without asking', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',

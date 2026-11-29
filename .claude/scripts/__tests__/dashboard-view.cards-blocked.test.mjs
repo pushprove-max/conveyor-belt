@@ -51,7 +51,6 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   const tail = ['ok 1 - packs', ...Array(5).fill(stat), 'ok 2 - hooks', 'FAIL conveyor/lib/pack.test.sh', 'not ok 3 - error: pack did not load', 'ok 4 - ~/cards/c2-13.test is kept', ''].join('\n');
   const sentence = 'the changed tests failed again after their one fix round (exit 1); nothing landed.';
   Object.assign(data.panels.needs.data.cards.blocked[0], { reason: sentence, tail });
-  Object.assign(data.panels.board.data.blocked[0], { reason: sentence, tail });
   deliver(w, data);
   const row = panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"]');
   assert.equal(row.querySelector('.reason').textContent, sentence, 'the sentence alone is the headline');
@@ -73,13 +72,6 @@ test('a blocked card shows its sentence, and its output folded, shortened and cl
   await settle();
   assert.deepEqual(copied, [shown.join('\n')], 'Copy takes the output as shown, as plain text');
   assert.equal(out.querySelector('.output-note').textContent, 'Copied.');
-  // The Board's Needs you column leads with the same sentence; its output is in Needs you, which the card links to.
-  const c = boot({ tab: 'control' });
-  deliver(c, data);
-  const bc = panel(c, 'board').querySelector('.bcard[data-issue="13"]');
-  assert.equal(bc.querySelector('.why-said').textContent, sentence);
-  assert.equal(bc.querySelector('details.output'), null, 'the output is one click away in Needs you, not repeated');
-  assert.equal(bc.querySelector('a[data-act="needs-open"]').getAttribute('href'), 'index.html?tab=overview#panel-needs');
   // A reason with no output shows its sentence alone.
   const plain = boot();
   deliver(plain, full());

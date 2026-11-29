@@ -165,7 +165,7 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .machine-filter, .machine-sort { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .machine .field { flex: none; min-height: 32px; font-size: var(--fs-sm); }
 .machine .btn { min-height: 32px; }
-.machine-note, .project-note { color: var(--muted); }
+.machine-note { color: var(--muted); }
 /* The machine head folded to one line (its host, state, slots and today's cost): on a phone only, where a tap opens
    the rest (the @media rule for phones). */
 .machine-fold { display: none; align-items: center; gap: var(--sp-2); width: 100%; min-height: 36px; padding: 0; background: none; border: 0;
@@ -183,15 +183,6 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .project { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .project-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .project-name { font-size: var(--fs-md); color: var(--text); }
-.project-list, .project-rules, .project-models { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); margin-top: var(--sp-1); }
-.project-list-name { font-weight: 600; min-width: 12ch; }
-/* Held, closed under "Held (N) · Show"; open, one issue with its title a line. A pinned issue's title beside it. */
-.project-held > summary { cursor: pointer; list-style: none; }
-.project-held > summary::-webkit-details-marker { display: none; }
-.project-show { color: var(--accent); }
-.project-held-list { display: grid; gap: 2px; margin: var(--sp-1) 0 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
-.project-held-list li, .project-item { display: flex; gap: var(--sp-2); min-width: 0; }
-.project-item-title { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .project-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); }
 .foreman-waiting { margin: var(--sp-1) 0 0 var(--sp-4); list-style: disc; font-size: var(--fs-sm); color: var(--muted); }
 .metrics-compare caption { text-align: left; }
@@ -660,7 +651,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .card-detail .timeline { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .figure-label { font-size: var(--fs-xs); color: var(--muted); }
 
-/* The Board: the control bar, then six columns of cards. A card's place changes by transform only (board.js
+/* The Board: the control bar, then two columns of cards, Held and Queue. A card's place changes by transform only (board.js
    glides it); at phone width the columns are one list and each card has its own move buttons. */
 .board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
 .board-state, .board-acts, .board-ctl, .board-moves, .board-tags, .board-push-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
@@ -694,7 +685,6 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .panel[data-panel="release"][data-size="small"] .release-steps .row-main,
 .panel[data-panel="release"][data-size="small"] .release-go { flex-direction: column; align-items: stretch; }
 .panel[data-panel="release"][data-size="small"] .release-version { width: 100%; }
-.board-today { margin-left: auto; }
 .board-stepper { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .board-meter { position: relative; display: inline-block; width: 150px; }
 .board-meter .meter { display: block; }
@@ -703,11 +693,11 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .board-select { flex: 0 1 auto; min-height: 32px; }
 .board-note { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .board-note:empty { display: none; }
-.board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
+.board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
 .board-col { min-height: 220px; padding: var(--sp-3); border-radius: var(--radius); background: var(--surface-2); outline: 2px dashed transparent; outline-offset: -2px; }
 .board-col.over { outline-color: var(--accent); }
 .board-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-/* Held's and Landed today's Show and Hide: on a phone only (the @media rule for phones). */
+/* Held's Show and Hide: on a phone only (the @media rule for phones). */
 .board-fold { display: none; margin-left: auto; min-height: 36px; padding: 0 var(--sp-2); background: none; border: 0; color: var(--accent);
   font: inherit; text-transform: none; letter-spacing: 0; cursor: pointer; }
 /* "What these mean" under the Held heading: closed, one small link; open, the four reasons and where each is changed. */
@@ -722,16 +712,9 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .bcard[draggable="true"] { cursor: grab; }
 .bcard.dragging { opacity: .4; }
 .bcard.enter { animation: rise var(--motion) var(--ease); }
-.bcard.is-waiting { border-color: var(--warn); }
-.bcard.is-blocked { border-color: var(--bad); }
-.bcard.is-foreman { border-color: var(--info); }
-.board-apart { padding: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); border-top: 1px solid var(--border); }
 .board-title { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 .board-why { font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.board-answer { display: inline-block; margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: 650; overflow-wrap: anywhere; }
 .board-moves { display: none; }
-.board-batch { display: grid; gap: var(--sp-1); padding: var(--sp-2); border: 1px dashed var(--border); border-radius: var(--radius-sm); }
-.board-batch-head { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
 .board-empty { padding: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 /* How the open issues split, and Held grouped by reason with its filter. */
 .board-split { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
@@ -1634,17 +1617,13 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   /* The Board is one list: the columns one under another, and buttons on each card in place of dragging. */
   .board { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .board-col { min-height: 0; }
-  /* What needs you first, then what is moving; the backlog and today's landings last, closed to their heading and count. */
-  .board-col[data-col="needs"] { order: 1; }
-  .board-col[data-col="building"] { order: 2; }
-  .board-col[data-col="review"] { order: 3; }
-  .board-col[data-col="queue"] { order: 4; }
-  .board-col[data-col="held"] { order: 5; }
-  .board-col[data-col="landed"] { order: 6; }
+  /* The Queue first; the backlog last, closed to its heading and count. */
+  .board-col[data-col="queue"] { order: 1; }
+  .board-col[data-col="held"] { order: 2; }
   .board-head { justify-content: flex-start; gap: var(--sp-2); }
   .board-fold { display: inline-flex; align-items: center; }
-  .board-col[data-col="held"]:not(.open) > :not(.board-head), .board-col[data-col="landed"]:not(.open) > :not(.board-head) { display: none; }
-  .board-col[data-col="held"]:not(.open) > .board-head, .board-col[data-col="landed"]:not(.open) > .board-head { margin-bottom: 0; }
+  .board-col[data-col="held"]:not(.open) > :not(.board-head) { display: none; }
+  .board-col[data-col="held"]:not(.open) > .board-head { margin-bottom: 0; }
   .board-moves { display: flex; }
   /* Belt 3D: the lanes' list in place of the floor, and no full-screen button (panels/belt3d.js draws no floor here).
      Filling the window, as it was when the window narrowed, the floor stays, with its button to leave. */
@@ -1656,7 +1635,6 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .panel[data-panel="belt3d"]:fullscreen .b3-stage, .panel[data-panel="belt3d"]:fullscreen .b3-detail.open { display: block; }
   .panel[data-panel="belt3d"]:fullscreen .tool.full { display: inline-flex; }
   .panel[data-panel="belt3d"]:fullscreen .b3-phone { display: none; }
-  .board-today { margin-left: 0; }
   .rules-produce { max-height: none; overflow-y: visible; }
   /* Builder, Reviewer and Judge lay out alike: CLI, model and effort each a full-width line, so no model is cut. */
   .rules-model { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 100%; }

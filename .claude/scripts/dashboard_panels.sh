@@ -268,7 +268,8 @@ PANELS_JQ='
   # Every open issue of a record (open.issues, null from a snapshot without it) beside its held ones, each linked.
   def openOf($r): $r.snap.open | if type == "object" then {count, split, held: (.held | few($r)), issues: (.issues | if . == null then null else few($r) end),
     umbrellas: (.umbrellas | if type == "array" then few($r) else null end)} else null end;
-  # The Board of one record: the loop as its control record steers it, in six columns.
+  # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
+  # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
   # or landing, or has filed them, or has filed the slices of a split (split.filed, or track.grown).
   def stays: .landed == true or (.done.step | IN("file", "land"))
@@ -513,7 +514,7 @@ PANELS_JQ='
         cardsError: $cerr,
         sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), weekUsd: ($lim.limit.cost.week // null)} end),
         sessionsError: $lim.error}} end),
-   # The Board: the loop on the main of host.json, as the control record steers it, in six columns.
+   # The Board: the loop on the main of host.json, as the control record steers it (boardOf, above).
    # Its checkRuns: the check run of each record whose pack names checks.progress, as its snapshot gives it, with its
    # repo (a record that steers nothing runs checks too, so they come when no record is steered as well); no field
    # when no pack names one.

@@ -253,6 +253,9 @@
           was = prev ? prev.querySelector(':scope > .more > details.track-detail') : null;
         }
         every(li, c, ctx, was);
+        // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
+        // slot beyond the cap (panels/board.js, cardFoot).
+        window.DASH_APP.cardFoot?.(li, 'belt', c, ctx.redraw);
       });
       // Under the cards, each project whose snapshot is behind its card records (ctx.behind).
       ctx.behind(el, d.behind);
