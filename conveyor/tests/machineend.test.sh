@@ -50,6 +50,7 @@ left_start() {
     CONVEYOR_MAIN=$P_far CONVEYOR_CARDS=$T/$CASE/far-cards setsid env -u CONVEYOR_TEST_CASE_ID \
       bash -c 'echo $$ > "$1"; exec bash "$2" serve > "$3" 2>&1' _ "$d/far" "$SRC/conveyor.sh" "$SH/far.out" &
     turns 1 "$P_far"; far=$(cat "$d/far")
+    # lint-traps: ps reads the session of this subshell, the case's session, while it runs
     [ "$(ps -o sid= -p "$far" | tr -d ' ')" != "$(ps -o sid= -p "$BASHPID" | tr -d ' ')" ] || fail "the serve under setsid is in the case's session"
     ! tr '\0' '\n' < "/proc/$far/environ" | grep -q '^CONVEYOR_TEST_CASE_ID=' || fail "the serve under setsid has the case's mark in its environment"
   fi

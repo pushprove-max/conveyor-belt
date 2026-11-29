@@ -35,6 +35,7 @@ slot_cpuset() {
   SLOT_CORES=(); SLOT_KEPT=()
   command -v taskset >/dev/null || return 0
   n=$(p_ncpu) || n=''
+  # lint-traps: both taskset calls widen and read the CPU list of this subshell while it runs
   l=$({ [ -z "$n" ] || taskset -cp "0-$((n - 1))" "$BASHPID"; } >/dev/null 2>&1; taskset -cp "$BASHPID" 2>/dev/null)
   l=${l##*: }; IFS=, read -ra r <<<"$l"
   mapfile -t SLOT_KEPT < <(slot_reserved "$n"); k=" ${SLOT_KEPT[*]} "
