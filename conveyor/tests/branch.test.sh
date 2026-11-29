@@ -185,6 +185,24 @@ t_branchbigbody() {
     || fail "with branch dep's first subject over 128 KiB and its messages ending in Depends on: #7: the title's length, branchback c1-0 (no entry), branchback c2-0 --fresh (its entry Branch: dep, old kept patch), the same for c3-0 with branchrebody() failing and c4-0 with branchissue() failing gave (want $(tr '\n' ',' <<<"$want"); exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: `retry <card id> --fresh` of a card given back already (its entry Branch: dep) moved its kept work
+# away before it wrote the new patch, so a write that failed (a full disk: here `git diff` writes a few bytes and
+# fails) left a cut patch in its place under the old body, for the loop to pick. Now the old patch stays, nothing
+# moves to the drop folder, and no part-written file is left in the state folder.
+t_branchfreshwritefail() {
+  branchsetup; lane dep d.txt dee
+  fx_in 'mkdir -p "$TESTACTS" && jq -n "{cards: [{id: \"e1\", card: \"c1-0\", label: \"Branch: dep\", body: \"old\"}]}" > "$TACARDS" || exit 3
+    mkdir -p "$ST/kept/c1-0" && echo oldpatch > "$ST/kept/c1-0/c1-0.patch" || exit 3
+    lns=$(line c1-0 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"}"; line c1-0 0 blocked fail "{\"reason\": \"x\", \"kept\": \"kept/c1-0\"}")
+    ( git() { if [ "$1" = diff ]; then command git "$@" | head -c 3; return 1; fi; command git "$@"; }
+      branchback c1-0 "$lns" "$ST/drop" 2>&1; echo "rc $?" )
+    echo "patch $(cat "$ST/kept/c1-0/c1-0.patch") body $(jq -r ".cards[0].body" "$TACARDS") dropped $(ls "$ST/drop" 2>/dev/null | wc -l) left $(ls -A "$ST" | grep -c "\.new$")"'
+  local o; o=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'rc 1' <<<"$o" && grep -qF 'could not be kept as the patch of card c1-0; nothing changed' <<<"$o" \
+    && [ "$(tail -n 1 <<<"$o")" = 'patch oldpatch body old dropped 0 left 0' ] \
+    || fail "branchback c1-0 --fresh (entry Branch: dep, kept patch oldpatch) with git diff writing 3 bytes and failing gave (want rc 1, the could-not-be-kept line, then patch oldpatch body old dropped 0 left 0; exit $RC): $o"
+}
+
 # Review E2. Bugs it catches: when `retry --fresh` makes the patch of a card with an entry again (branchback()), a new
 # body that lost the owner's yes lines, or one written over a split part's entry (landed by hand, its body the part's
 # own) or another card's. The "Branch: <branch>" entry takes the tip's body, the yes lines kept after it; the others stay.
