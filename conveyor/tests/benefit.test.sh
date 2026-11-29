@@ -96,6 +96,15 @@ t_benefithold() {
     47 held $'Speed up the cache.\n\nNo live case known. This change does not affect security, introduce a compliance risk, or delay the build.'
     48 held $'Speed up the cache.\n\nNo live case known. Because this change does not alter when security checks run, it needs no new audit.'
     49 free $'Take the lock.\n\nNo live case known. The old code runs without a lock and can cause data loss.'
+    # "caused by" describes the risk in the list, so the denial still covers it (not split off as a part of its own):
+    # 50 is the review's proof input; 51 fails without the fix, as "and" ends the denial of a split-off part.
+    50 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency or data loss caused by write errors.'
+    51 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss caused by write errors.'
+    # A "caused by" (or "followed by", "led by") phrase after a guarded risk keeps the guard, so "without" after it
+    # does not deny it: 52 at the end of the list (held when the list joined but the guard read no such phrase), 53 in
+    # the middle.
+    52 free $'Write the file first.\n\nNo live case known. This fix prevents data loss and compliance risks caused by write errors without adding a new security risk.'
+    53 free $'Write the file first.\n\nNo live case known. This fix prevents data loss followed by a crash and compliance risks without adding a new security risk.'
   )
   local -A who=([16]=false [17]=none)
   local i list=()

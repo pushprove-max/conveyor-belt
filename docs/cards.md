@@ -114,11 +114,14 @@ not affect security.` or `This change is unrelated to security.`, does not count
 or `unrelated` before the risk in the same sentence also cancels it across an `or` and across `when`, `if`, `because`
 or a similar word. So `This change does not affect security or introduce a compliance risk.`, `This change is
 unrelated to when security checks run.` and `Because this change does not alter when security checks run, it needs no
-new audit.` name no risk. An `and`, a `but` or a semicolon stops the denial. A comma stops it too, unless the comma is
+new audit.` name no risk. An `and`, a `but` or a semicolon stops the denial. An `and` in a list of the things the
+sentence denies does not stop it: `This change does not address latency and data loss caused by write errors.` names
+no risk. A comma stops it too, unless the comma is
 part of a list that ends in `or`: `This change does not affect security, introduce a compliance risk, or delay the
 build.` names no risk. A word after the risk that denies something else does not cancel it either. So `The old write
 order can cause data loss without a crash.`, `The old code runs without a lock and can cause data loss.` and `If the
-write is not synced, this change prevents data loss.` name a risk. An issue that does not use those words is not held.
+write is not synced, this change prevents data loss.` name a risk. So does `This fix prevents data loss and compliance
+risks caused by write errors without adding a new security risk.` An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions start with each MCP server in your

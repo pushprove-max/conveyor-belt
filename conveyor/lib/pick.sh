@@ -40,9 +40,10 @@
 # names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end,
 # "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
 # a comma, "and" or "or", except one before a risk word that has no verb (benefitverb) after it outside a "that",
-# "which", "who", "whom", "whose" or "where" clause, so a list such as `latency or data loss in the importer` stays one
-# part and `Security is unchanged and data loss is possible` is two) that has a risk word (benefitrisk), is not under a
-# denial from an earlier part (benefitnamed) and does not deny it. A denial (benefitcarries: a plain one, "without",
+# "which", "who", "whom", "whose" or "where" clause ("caused by", "followed by" and "led by" are no verb), so a list
+# such as `latency or data loss in the importer` or `latency and data loss caused by write errors` stays one part and
+# `Security is unchanged and data loss is possible` is two) that has a risk word (benefitrisk), is not under a denial
+# from an earlier part (benefitnamed) and does not deny it. A denial (benefitcarries: a plain one, "without",
 # "unrelated", "irrelevant", "independent", "regardless") goes on past a condition or reason word and an "or", and past
 # a comma only in a list that ends in "or"; an "and", a "but" or a semicolon ends it (benefitkind). So `does not affect
 # security or introduce a compliance risk` and `does not alter when security checks run` name none; `runs without a
@@ -52,7 +53,9 @@
 # after such a clause on a risk that starts the part, with at most two words between (`The security check that runs at
 # startup is not affected` names none); "without", "unrelated", "irrelevant", "independent" or "regardless" with a risk
 # word or "risk" after it, unless the words before it end in a guard of a risk: prevents, guards against, stops,
-# avoids, blocks or fixes, then a risk word or a list of them (`data loss and compliance risks`), then at most one
+# avoids, blocks or fixes, then a risk word or a list of them (`data loss and compliance risks`), each with at most one
+# "caused by", "followed by" or "led by" phrase of one to five words after it (`data loss caused by write errors`),
+# then at most one
 # phrase that starts with during, in, on, for, from, at, across, after, before, under, within or through and has one to
 # five words (`during writes`). The word denies what follows it, so that guarded risk stays named, and any other risk
 # word before it (`security review`, `prevents security review delays`) names none; or "unaffected", "untouched",
@@ -68,7 +71,7 @@ def benefitverb: "am|is|are|was|were|be|been|being|can|could|may|might|must|will
 def benefitcond: "when|if|unless|because|while|whereas|although|though";
 def benefitparts: gsub("\u0001"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
     | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
-        if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))((?!\\b(\(benefitverb))\\b|n[^[:alnum:][:space:]]t\\b).)*(\\b(that|which|who|whom|whose|where)\\b.*)?$"; "i"))
+        if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\b(caused|followed|led)\\s+by\\b|(?!\\b(\(benefitverb))\\b|n[^[:alnum:][:space:]]t\\b).)*(\\b(that|which|who|whom|whose|where)\\b.*)?$"; "i"))
         then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);
 def benefitdeny: "\\b(no|not|never|none|nothing|nor|neither|cannot)\\b|n[^[:alnum:][:space:]]t\\b";
 def benefitcarries: test(benefitdeny; "i") or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i");
@@ -77,7 +80,7 @@ def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
     or test("^\\s*((,|\\b(and|or|\(benefitcond))\\b)\\s*)?((a|an|any|the|its|this|that)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,2}\\s+(that|which|who|whom|whose|where)\\b.*(\(benefitdeny))"; "i")
     or ([splits("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i")] as $w | ($w[1:] | join(" ")) as $after
       | ($after | test("(\(benefitrisk))|\\brisks?\\b"; "i"))
-        and ($w[0] | test("\\b(prevents?|guards?(\\s+against)?|stops?|avoids?|blocks?|fix(es)?)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?)*(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+[a-z0-9-]+){1,5})?\\s*$"; "i") | not))
+        and ($w[0] | test("\\b(prevents?|guards?(\\s+against)?|stops?|avoids?|blocks?|fix(es)?)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?)*(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+[a-z0-9-]+){1,5})?\\s*$"; "i") | not))
     or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
     or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
 def benefitkind: sub("^\\s+"; "") | if startswith(",") then "comma" elif test("^and\\b"; "i") then "and" elif test("^or\\b"; "i") then "or" else "other" end;
