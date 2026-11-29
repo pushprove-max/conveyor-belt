@@ -98,6 +98,25 @@ t_nogo() {
   [ ! -e "$STUB/filed" ] && [ "$(st 'select(.step == "landed") | has("leftover") or has("followups")')" = false ] || fail "a card that landed on a GO filed follow-ups or is recorded as leftover"
 }
 
+# Bug it catches (#1698 D4): a card with a review round still to come started its Test step before that round, so the
+# fix round after the review changed the files the step had tested and the step ran again. Review 1 is a NO-GO (a fix
+# round and review 2 to come), review 2 a GO. The stub test command writes how many review lines the card had when it
+# ran; no test line or start of a test run comes between the two reviews, and the Test step's come after the last one.
+t_testafterreviews() {
+  setup "[$(issue 7 2026-01-01)]"; echo "$NOGO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
+  echo 'jq -s "[.[] | select(.issue == 7 and .step == \"review\")] | length" "$ST/cards.jsonl" >> "$STUB/testat"' > "$STUB/test-cmd"
+  # loop: the order of the review rounds, the fix round and the Test step is card()'s own; no one function makes it
+  loop run > /dev/null || fail "run exited non-zero"
+  [ -n "$(st 'select(.issue == 7 and .step == "landed") | .sha')" ] || fail "the card did not land after review 2's GO: $(st 'select(.issue == 7) | .step' | tr '\n' ' ')"
+  [ -s "$STUB/testat" ] && [ -z "$(grep -vx 2 "$STUB/testat")" ] \
+    || fail "the test command ran with fewer than the card's 2 reviews done (review lines at each run): $(tr '\n' ' ' < "$STUB/testat" 2>&1)"
+  jq -se '[.[] | select(.issue == 7)] | [to_entries[] | select(.value.step == "review") | .key] as $r
+    | [to_entries[] | select(.value.step == "test" or (.value.step == "start" and .value.of == "test"))] as $t
+    | ($r | length) == 2 and ($t | map(select(.value.before == null)) | length > 0 and all(.key > $r[1]))
+      and ($t | all(.key < $r[0] or .key > $r[1]))' "$ST/cards.jsonl" > /dev/null \
+    || fail "a test run started before the card's last review: $(st 'select(.issue == 7) | [.step, .of, .before, .result] | tojson' | tr '\n' ' ')"
+}
+
 # Bug it catches: a last review whose NO-GO holds an UNPROVEN line and no finding (it ends the loop before its
 # nofinding check, afterreview()) blocked the card with no word of what the reviewer said. The block reason the filing
 # gives (followups(); cardland() gives the same one for a follow-up at the depth cap, nofiling(): t_capnogounproven)
