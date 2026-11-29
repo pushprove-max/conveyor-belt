@@ -21,14 +21,14 @@
 //     panel's Add to the <area> batch and a docs area's File docs sweep card open it. The owner keeps or leaves out each
 //     entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
 //     queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
-// What heals (kindOf): cleanup and already guarded are the judge's kinds; a self-heals entry's way of healing is read
-// from the judge's reason (READS), "not read" when the reason names none. An entry with no date or a project with no
-// days shows "not read" for its days left and its age.
+// What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
+// of healing is read from the judge's reason (READS), "not read" when the reason names none. An entry with no date or
+// a project with no days shows "not read" for its days left and its age.
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, HARM_MAX = 10, DROP_MAX = 400, LATELY = 7, HARMED = 30;
   const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
-  const NAMES = Object.fromEntries(KINDS);
+  const NAMES = { harm: 'Real bug', ...Object.fromEntries(KINDS) };
   // The ways a self-heals failure heals, as the judge's reason words them; the first that matches is the entry's.
   const READS = [['wait', /\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\b/i],
     ['again', /\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\b/i],
@@ -83,7 +83,7 @@
   // Where a finding came from: its issue, or its card when it has no GitHub issue (issue 0).
   const fromOf = (e) => (e.issue ? `#${e.issue}` : `card ${e.card || NOT_READ}`);
   const kindOf = (e) => {
-    if (e.effect === 'cleanup') return 'cleanup';
+    if (e.effect === 'cleanup' || e.effect === 'harm') return e.effect;
     if (e.effect === 'already guarded') return 'guarded';
     if (e.effect !== null && e.effect !== undefined && e.effect !== 'self-heals') return null;
     const hit = READS.find(([, re]) => re.test(String(e.why || '')));
@@ -308,7 +308,7 @@
     const pills = h('div', 'sh-pills');
     // A pill is a button: its kind and its count are two parts (app.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
-    KINDS.concat([[null]]).forEach(([k]) => {
+    [['harm']].concat(KINDS, [[null]]).forEach(([k]) => {
       if (!kinds.has(k)) return;
       const id = pillId(a.repo, a.area, k), p = h('button', `sh-kind sh-k-${k || 'none'}`);
       p.type = 'button'; p.dataset.kind = k || ''; p.dataset.pill = id; p.dataset.focus = `pill:${id}`; p.setAttribute('aria-pressed', String(!!S.pill && S.pill.id === id));
@@ -352,7 +352,7 @@
   function drawChips(m) {
     const chips = S.parts.chips;
     chips.replaceChildren();
-    [['all', 'All']].concat(KINDS).forEach(([k, label]) => {
+    [['all', 'All'], ['harm', 'Real bugs']].concat(KINDS).forEach(([k, label]) => {
       const n = k === 'all' ? m.es.length : m.es.filter((r) => r.kind === k).length;
       const b = h('button', `sh-chip sh-k-${k}`);
       b.type = 'button'; b.dataset.kind = k; b.dataset.focus = `chip:${k}`; b.setAttribute('aria-pressed', String(S.kind === k));

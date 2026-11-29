@@ -1870,6 +1870,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-kind.sh-k-docs { color: var(--k-docs); background: var(--k-docs-bg); }
 .sh-kind.sh-k-cleanup { color: var(--k-cleanup); background: var(--k-cleanup-bg); }
 .sh-kind.sh-k-guarded { color: var(--k-guarded); background: var(--k-guarded-bg); }
+.sh-kind.sh-k-harm { color: var(--bad); background: var(--bad-bg); }
 .sh-p { display: inline-flex; padding: 0 var(--sp-1); border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 700; color: var(--quiet); background: var(--quiet-bg); }
 .sh-p.is-high { color: var(--p1-tag); background: var(--p1-tag-bg); }
 .sh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
@@ -1882,6 +1883,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); color: var(--info); }
 .sh-chip-n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .sh-k-all .sh-dot { background: var(--muted); }
+.sh-k-harm .sh-dot { background: var(--bad); }
 .sh-k-wait .sh-dot { background: var(--k-wait); }
 .sh-k-again .sh-dot { background: var(--k-again); }
 .sh-k-text .sh-dot { background: var(--k-text); }

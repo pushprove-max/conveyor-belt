@@ -241,11 +241,11 @@ test('Self-heals: "What is a self-heal?" is closed at first, opens on a click wi
 });
 
 // Bugs: a chip, the sort or the search showed rows of another kind, order or text; a chip's count was not of its kind.
-test('Self-heals: the filter chips for all seven kinds, the sort and the search pick and order the rows', () => {
+test('Self-heals: the filter chips for all eight kinds, the sort and the search pick and order the rows', () => {
   const { w } = open();
   const chips = Object.fromEntries(qa(w, '.sh-chip').map((c) => [c.dataset.kind, c.querySelector('.sh-chip-n').textContent]));
-  assert.deepEqual(chips, { all: '5', wait: '1', again: '1', text: '0', extra: '0', docs: '0', cleanup: '1', guarded: '1' });
-  assert.deepEqual(qa(w, '.sh-chip').map((c) => c.textContent.replace(/\s*\d+$/, '')), ['All', 'Waits longer', 'Runs again', 'Text fixes itself', 'Extra work only', 'Docs or comment', 'Cleanup', 'Already guarded']);
+  assert.deepEqual(chips, { all: '5', harm: '0', wait: '1', again: '1', text: '0', extra: '0', docs: '0', cleanup: '1', guarded: '1' });
+  assert.deepEqual(qa(w, '.sh-chip').map((c) => c.textContent.replace(/\s*\d+$/, '')), ['All', 'Real bugs', 'Waits longer', 'Runs again', 'Text fixes itself', 'Extra work only', 'Docs or comment', 'Cleanup', 'Already guarded']);
   q(w, '.sh-chip[data-kind="guarded"]').focus(); q(w, '.sh-chip[data-kind="guarded"]').click();
   assert.equal(w.document.activeElement, q(w, '.sh-chip[data-kind="guarded"]'), 'bug: a chip pressed from the keyboard lost the focus');
   assert.deepEqual(rowIds(w), ['h0000000000a3']);
