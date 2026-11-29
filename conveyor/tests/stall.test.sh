@@ -404,16 +404,20 @@ t_stallcount() {
 # (stdbkeeps, turncards()), though the card wrote its build's start line after that: only a fresh read of the store
 # may end a card. The real store and the real turn: cards #7 and #8 run (a process each, no live record), each with
 # only old lines when the turn keeps the records; then #7 writes a start line of its build, as its own process does.
-# The turn must leave #7 running and end #8, whose store holds no newer line (so a turn that ends no card fails too).
+# The turn must leave #7 running, and a later turn from the same kept records must end #8, whose store holds no newer
+# line (so a turn that ends no card fails too).
 t_stallturnfresh() {
   local c7=c20260101T000000-t-7 c8=c20260101T000000-t-8 p7 p8
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-01)]"
   sleep 600 & p7=$! # sleep: card #7's process, alive through the turn
   sleep 600 & p8=$! # sleep: card #8's process, which the turn ends
   gonecard $c7 7 $p7 "$(p_started $p7)" && gonecard $c8 8 $p8 "$(p_started $p8)" || fail "the cards' lines could not be written"
-  fx_in 'declare -A mine=(['$p7']="'$c7' 7" ['$p8']="'$c8' 8") took=() ranon=() kids=(); now=""
+  # #7 is the only card of the first turn: turnended() walks mine in hash order, and with #8 first, blocking #8 runs
+  # stdbkeeps again, so the kept records hold #7's new line and #7 stays running even with no fresh read in stuckcard().
+  fx_in 'declare -A mine=(['$p7']="'$c7' 7") took=() ranon=() kids=(); now=""
     stdbkeeps; ( record '$c7' 7 start ok "{\"of\":\"build\"}" ) || exit 3
-    turnended; echo "left: ${mine[*]}"'
+    turnended; echo "left: ${mine[*]}"
+    mine=(['$p8']="'$c8' 8"); turnended'
   kill $p7 $p8 2>/dev/null; wait $p7 $p8 2>/dev/null
   [ "$(st "select(.card == \"$c7\" and .step == \"blocked\") | .card")" = "" ] && grep -qx "left: $c7 7" "$T/$CASE/run.out" \
     || fail "turnended() with $c7 writing its build's start line after the turn kept the records: the card was ended from the turn's old reading: $(st "select(.card == \"$c7\") | [.step, .reason] | @tsv") $(cat "$T/$CASE/run.out")"
