@@ -47,6 +47,22 @@ test('Tests: Take a file off card runs picked sends nothing until Save, a new sn
   assert.ok(shown(w, 'slow-issues-save'), 'and still unsaved');
 });
 
+// Bug it guards: the answer's headers came but the connection dropped during its body, so r.text() rejected; that
+// rejection skipped the code that clears S.busy, and every later Save said to wait until a person reloaded the page.
+test('Tests: a Save whose answer breaks off during the body says no answer came and lets the next Save send', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, issues());
+  type(w, 'slow-issues-field', 'true');
+  w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
+  act(sec(w), 'slow-issues-save').click();
+  await settle();
+  assert.match(lim(w, 'off-card-runs').querySelector('.rules-refused').textContent, /Not saved: .*did not answer/);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('saved') };
+  act(sec(w), 'slow-issues-save').click();
+  await settle();
+  assert.equal(w.posts.length, 2, 'the second Save is sent, not held as busy');
+});
+
 // Issue 392. Bug: when the pack does not read, the snapshot sends tests: null, and the page still drew the settings,
 // with only the Test limits heading.
 test('Tests: Test settings holds no section when the snapshot has no test figures', () => {

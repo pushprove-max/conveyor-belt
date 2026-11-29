@@ -315,7 +315,7 @@
       S.ctx.post(path, body).then((r) => r.text().then((t) => {
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
         return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null];
-      }), () => [false, 'the build machine did not answer', null]).then(([ok, said, at]) => {
+      })).catch(() => [false, 'the build machine did not answer', null]).then(([ok, said, at]) => {
         S.busy = false;
         const saved = o.type === 'number' && v !== '' ? String(Number(v)) : v;
         if (ok) { S.pending.set(k, { key, v: saved, was: inForce(key), at, read: S.read }); S.drafts.delete(k); } else S.refused = { dk: k, text: S.ctx.refusal(said) };
