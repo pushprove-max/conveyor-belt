@@ -62,7 +62,8 @@
 # "caused by", "followed by" or "led by" phrase of one to five words after it (`data loss caused by write errors`),
 # then at most one
 # phrase that starts with during, in, on, for, from, at, across, after, before, under, within or through and has one to
-# five words (`during writes`). The word denies what follows it, so that guarded risk stays named, and any other risk
+# five words (`during writes`), and the words before it do not start with "whether": in `Whether this fix prevents data loss
+# caused by write errors remains unclear without a compliance review` the guard is a question, not a claim. The word denies what follows it, so that guarded risk stays named, and any other risk
 # word before it (`security review`, `prevents security review delays`) names none; or "unaffected", "untouched",
 # "unchanged", "unrelated" or "irrelevant" said of the risk itself (`Security is unaffected.`, `leaves security
 # unchanged`). So `This change is unrelated to security.`, `The security review ended without finding any risk.` and
@@ -85,7 +86,7 @@ def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
     or test("^\\s*((,|\\b(and|or|\(benefitcond))\\b)\\s*)?((a|an|any|the|its|this|that)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,2}\\s+(that|which|who|whom|whose|where)\\b.*(\(benefitdeny))"; "i")
     or ([splits("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i")] as $w | ($w[1:] | join(" ")) as $after
       | ($after | test("(\(benefitrisk))|\\brisks?\\b"; "i"))
-        and ($w[0] | test("\\b(prevents?|guards?(\\s+against)?|stops?|avoids?|blocks?|fix(es)?)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?)*(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+[a-z0-9-]+){1,5})?\\s*$"; "i") | not))
+        and ($w[0] | test("^\\s*whether\\b"; "i") or (test("\\b(prevents?|guards?(\\s+against)?|stops?|avoids?|blocks?|fix(es)?)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+){1,5})?)*(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+[a-z0-9-]+){1,5})?\\s*$"; "i") | not)))
     or test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained)\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i")
     or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
 def benefitkind: sub("^\\s+"; "") | if startswith(",") then "comma" elif test("^and\\b"; "i") then "and" elif test("^or\\b"; "i") then "or" elif test("^(unless|because|while|whereas|although|though)\\b"; "i") then "reason" else "other" end;

@@ -31,7 +31,9 @@
 # denies the act and not the reason (#57); "caused by" describes the risk in a list, so the denial still covers it
 # (#50 is a review's proof input; #51 fails when "and" ends the denial of a split-off part); a "caused by" (or
 # "followed by", "led by") phrase after a guarded risk keeps the guard, so a "without" after it does not deny it
-# (#52 at the end of the list, #53 in the middle); a denial before
+# (#52 at the end of the list, #53 in the middle), even when a word of that phrase or of the last qualifier can be a
+# verb (#59's `caused by stale results after a write has failed`) or is `whether` (#60), but a claim that starts with
+# `whether` is a question, so the "without" denies the risk (#58 is a review's proof input); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`); a `Benefit approved:` line put first in the
@@ -111,16 +113,18 @@ t_benefithold() {
     55 held $'Rename the option.\n\nNo live case known. This change renames the option not because security is at risk but because the name is misleading.'
     56 held $'Speed up the cache.\n\nNo live case known. This change does not alter the steps that run while security checks are active.'
     57 free $'Stop the retry.\n\nNo live case known. The old worker retries failed writes. The new worker won\'t because retrying can cause data loss.'
+    58 held $'Write the file first.\n\nNo live case known. Whether this fix prevents data loss caused by write errors remains unclear without a compliance review.'
+    59 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by stale results after a write has failed without adding a new security risk.'
+    60 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during checks of whether writes succeeded without adding a new security risk.'
   )
   local -A who=([16]=false [17]=none)
-  local i list=()
+  local i n want got list=()
   for ((i = 0; i < ${#cases[@]}; i += 3)); do list+=("$(benefitbody "${cases[i]}" "${cases[i + 2]}" "${who[${cases[i]}]:-}")"); done
   setup "$(printf '%s\n' "${list[@]}" | jq -cs .)"
   # The visible-change gate on, so issue 11 shows whether a benefit approval line is read as part of its section.
   loop control rules visible=on >/dev/null || fail "control rules visible=on was refused"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule, .before])"'
   local out; out=$(cat "$T/$CASE/run.out")
-  local n want got
   for ((i = 0; i < ${#cases[@]}; i += 3)); do
     n=${cases[i]}
     case ${cases[i + 1]} in
