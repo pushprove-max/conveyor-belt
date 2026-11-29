@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by testlist.sh alsoin()
-  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED=''
+  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED='' capd=0
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -39,7 +39,7 @@ listcmd() { # <worktree> [report args]
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
     by=${s%%$'\n'*}; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
-    lk=("${fs[@]}"); nocaseout lk; selfirst "$1" "$CARDLINKED"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}")
+    lk=("${fs[@]}"); nocaseout lk; selfirst "$1" "$CARDLINKED"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}"); capd=$CAPLEFT
     # Past the cap, each linked file .conveyor/test-links.json links to a changed file (testlist.sh linkskept(), KEPTLINKS).
     linkskept "$1"; CAPLEFT=$((CAPLEFT - KEPTLINKS))
     # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619): a linked one (READLINKS) is not left out: bug, the list said 5 of 10 were left out with 6 on it.
@@ -83,10 +83,12 @@ listcmd() { # <worktree> [report args]
     c=${SHAREDREAD/'<files>'/$(paste -sd, - <<<"$READSHARED" | sed 's/,/, /g')}
     case $CAPNOTE in '') CAPNOTE=$c ;; *.) CAPNOTE+=" $c" ;; *) CAPNOTE+=". $c" ;; esac
   fi
+  # A list the cap cut (capd: how many testcap() left out) keeps its note when the links, the last passes or the
+  # command brought each file back (CAPLEFT 0): bug, a change to foreman.sh alone ran its 9 linked files with no note.
   # A test runner the change touches (TESTRUNNERS) is on no list: notTests says why.
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
-  jq -cn --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end
-    + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} else {} end
+  jq -cn --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end
+    + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} elif $cd > 0 then {why: $c} else {} end
     + ([$cs | split("\n")[] | select(. != "") | split("\t") | {file: .[0], case: .[1]}] | if . == [] then {} else {cases: ., why: $c} end)
     + ([$rn | split("\n")[] | select(. != "") | {file: ., why: $rf}] | if . == [] then {} else {notTests: .} end)
     + ([$nc | split("\n")[] | select(. != "")] | if . == [] then {} else {noCase: .} end)
@@ -126,7 +128,7 @@ listown() { # <worktree>
     runnersout
     if [ ${#fs[@]} != 0 ]; then
       selfirst "$1" "$CARDLINKED"; nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
-      mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT
+      mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT; capd=$CAPLEFT
     fi
     fs=("${own[@]}" "${ms[@]}"); CAPLEFT=0; CAPNOTE=''
     # Each file the change touches, each of the card's test files (whole or only its changed cases) and each other

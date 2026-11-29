@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the count of the test files a card's list leaves out by the cap, when the changed-tests command names
-# one of them for the change (listcmd(), lib/cardlist.sh; alsoin(), lib/testlist.sh). Its own file, with the fixture of
+# one of them for the change (listcmd(), lib/cardlist.sh; alsoin(), lib/testlist.sh), and the note of a cap whose
+# files the links all brought back (linkskept(), lib/testlist.sh). Its own file, with the fixture of
 # testcache.test.sh (cachelistsetup, cachelistrun), which is near the size limit of a case file.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -46,4 +47,33 @@ t_alsoleftmap() {
     && jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first), and 1 test file that the test command names for the change"' \
       "$T/$CASE/cards/c7.testlist" > /dev/null \
     || fail "o.test.sh's t_one and src.txt changed, the map gives m0 to m6 and the command names m6.test.sh: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh, m0 to m4 and m6, and .testlist is $(cat "$T/$CASE/cards/c7.testlist" 2>&1), want left 1 and a note of 1 of the 7 not run: $(head -c 600 "$T/$CASE/run.out")"
+}
+
+# Card c7 changes only src.txt, to which the test map gives l0 to l6 and .conveyor/test-links.json links l5 and l6:
+# the cap keeps l0 to l4 and the links bring back l5 and l6, so no file is left out. Bug it catches: with CAPLEFT 0,
+# .testlist had no why, so the Board showed nothing of the cap or of the 2 files the links ran past it (a change to
+# foreman.sh alone ran its 9 linked files with no note).
+t_capleftlinksnote() {
+  setup '[]'
+  local i ls=()
+  for i in 0 1 2 3 4 5 6; do echo x > "$R/l$i.test.sh"; ls+=("l$i.test.sh"); done; echo s > "$R/src.txt"
+  mkdir -p "$R/.conveyor" && echo '{"src.txt": ["l5.test.sh", "l6.test.sh"]}' > "$R/.conveyor/test-links.json" \
+    && git -C "$R" add -f .conveyor/test-links.json || fail "the links could not be staged"
+  cachelistsetup "${ls[@]}" src.txt
+  echo two >> "$T/$CASE/cards/c7/src.txt" && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
+  LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" '"${ls[*]}"'; }
+    listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"'
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "l0.test.sh l1.test.sh l2.test.sh l3.test.sh l4.test.sh l5.test.sh l6.test.sh" ] \
+    && jq -e '(has("left") | not) and (.why | startswith("the change adds or changes no test file, so the card ran 5 of the 7 test files linked to it,"))
+      and (.why | endswith(" It also ran 2 more of the linked files, because .conveyor/test-links.json links them to a file that the change touches."))' \
+      "$T/$CASE/cards/c7.testlist" > /dev/null \
+    || fail "src.txt changed, the map gives l0 to l6 and the links l5 and l6: the list is '$(cat "$T/$CASE/got" 2>&1)', want l0 to l6, and .testlist is $(cat "$T/$CASE/cards/c7.testlist" 2>&1), want no left and a note of 5 of the 7 and 2 more for the links: $(head -c 600 "$T/$CASE/run.out")"
+  # The Board's track of a passed test step with this list (its row, jq/rows.jq, then jq/track.jq, as the snapshot draws
+  # it) shows the note. Bug it catches: rows.jq kept a list only with left or cases, so the track had no note.
+  local why got
+  why=$(jq -r .why "$T/$CASE/cards/c7.testlist")
+  got=$(jq -c '{card: "c7", issue: 7, step: "picked", time: "2026-11-17T11:00:00Z"}, {card: "c7", issue: 7, step: "test", result: "pass", time: "2026-11-17T12:00:00Z", list: .}' "$T/$CASE/cards/c7.testlist" \
+    | jq -cs --argjson max 3 --arg nodeps x --arg yes x --arg lintyes x --arg shut x --arg ownshut x --arg engshut x -f "$SRC/jq/rows.jq" \
+    | jq -r "$(<"$SRC/jq/track.jq")"' .[0] | track(null; null) | .records[] | select(.name == "tests passed") | .why' 2>&1)
+  [ -n "$why" ] && [ "$got" = "$why" ] || fail "a passed test line with list $(cat "$T/$CASE/cards/c7.testlist" 2>&1): the Board's track shows '$got', want the list's note"
 }

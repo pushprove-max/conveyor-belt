@@ -91,7 +91,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                rerun: (if .step == "test" and .rerun != null then true else null end),
                # A test line whose list left linked test files out (testcap(), testrun.sh), or ran only the changed cases of
                # the card's own test files (owncases(), testlist.sh): its note, which the track shows, and how many were left out.
-               list: (if .step == "test" and ((.list.left? // 0) > 0 or .list.cases? != null) then {left: .list.left, why: .list.why} else null end),
+               # Any list that ran files and has a note (listcmd(), cardlist.sh): bug, a cap whose files the links all brought
+               # back (no left, no cases) lost its note here.
+               list: (if .step == "test" and (.list.files? // 0) > 0 and .list.why? != null then {left: .list.left, why: .list.why} else null end),
                # A test line that reused the pass before it (card()): it keeps that pass's rerun on the track.
                reused: (if .step == "test" and .reused == true then true else null end),
                # again: a pass on re-run before the first review (pretest(), lib/cardland.sh), what had not passed on its first run
