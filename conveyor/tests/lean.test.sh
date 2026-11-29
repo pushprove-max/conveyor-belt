@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the lean settings (lib/lean.sh): setup --lean-settings yes writing Claude Code's three settings and
 # Serena's web dashboard off, each with a backup, and doctor's line; a key the user set kept; --lean-settings no
-# taking away only what still holds Conveyor's value; a settings file that is not JSON left as it is. An engine
+# taking away only what still holds Conveyor's value, in the files it wrote (a link pointed elsewhere since not
+# followed again); a settings file that is not JSON left as it is. An engine
 # update writing again only the keys never written is install.test.sh's t_leaninstall.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -79,6 +80,50 @@ t_leanno() {
     || fail "setup --lean-settings no did not take away the two keys holding Conveyor's value from the file it wrote, or took the one the user changed: $(cat "$CLAUDE_CONFIG_DIR/settings.json"); $out"
   [ "$(cat "$SERENA_HOME/serena_config.yml")" = 'web_dashboard: true' ] && [ "$(jq -c '[.answer, .added]' "$XDG_DATA_HOME/conveyor/lean-settings.json")" = '["no",[]]' ] \
     || fail "leanset no did not turn Serena's dashboard back on and save the answer no: $(cat "$SERENA_HOME/serena_config.yml"); $(cat "$XDG_DATA_HOME/conveyor/lean-settings.json")"
+}
+# Bug (follow-up of #1825): the record kept the links' own names, so the undo followed each link again: after the user
+# pointed the links at other files, no took the user's own skillListingMaxDescChars 400 and turned the user's dashboard
+# line on there, and left the files Conveyor wrote as they were. The undo must change the files the links led to at
+# the write, and leave the new targets and the links themselves alone.
+t_leanlink() {
+  local d=$T/$CASE/dots
+  leanhome; mkdir -p "$d" "$SERENA_HOME" || fail "the case's folders were not made"
+  echo '{"theme": "dark"}' > "$d/a.json"; echo 'web_dashboard: true' > "$d/a.yml"
+  ln -s "$d/a.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -s "$d/a.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not made"
+  leanrun leanset yes; [ "$RC" = 0 ] || fail "leanset yes, through the links, exited $RC: $(cat "$T/$CASE/lean.out")"
+  echo '{"skillListingMaxDescChars": 400}' > "$d/b.json"; echo 'web_dashboard: false' > "$d/b.yml"
+  ln -sfn "$d/b.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -sfn "$d/b.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not pointed at the other files"
+  leanrun leanset no
+  [ "$RC" = 0 ] && [ "$(jq -c . "$d/b.json")" = '{"skillListingMaxDescChars":400}' ] && [ "$(cat "$d/b.yml")" = 'web_dashboard: false' ] \
+    || fail "leanset no, after the links were pointed at other files, changed the user's files the links now lead to (exit $RC): $(cat "$d/b.json" "$d/b.yml"); $(cat "$T/$CASE/lean.out")"
+  [ "$(jq -cS . "$d/a.json")" = '{"env":{},"theme":"dark"}' ] && [ "$(cat "$d/a.yml")" = 'web_dashboard: true' ] \
+    || fail "leanset no did not undo the files the links led to when Conveyor wrote them: $(cat "$d/a.json" "$d/a.yml"); $(cat "$T/$CASE/lean.out")"
+  [ "$(readlink "$CLAUDE_CONFIG_DIR/settings.json")" = "$d/b.json" ] && [ "$(readlink "$SERENA_HOME/serena_config.yml")" = "$d/b.yml" ] \
+    || fail "leanset no replaced the user's links: $(ls -l "$CLAUDE_CONFIG_DIR" "$SERENA_HOME")"
+}
+# Bug (follow-up of #1825): a record an older version wrote names the Claude file by its link and Serena's by none.
+# An engine update with every key already written saved no record, so the undo after the user pointed the links at
+# other files still followed them and took the user's own values there. The update (leansettings, as install() runs
+# it) must save the record with the files the links lead to then, writing no key.
+t_leanold() {
+  local d=$T/$CASE/dots r
+  leanhome; mkdir -p "$d" "$SERENA_HOME" "$XDG_DATA_HOME/conveyor" || fail "the case's folders were not made"
+  r=$XDG_DATA_HOME/conveyor/lean-settings.json
+  echo '{"theme": "dark", "skillListingMaxDescChars": 400}' > "$d/a.json"; echo 'web_dashboard: false' > "$d/a.yml"
+  ln -s "$d/a.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -s "$d/a.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not made"
+  jq -n --arg c "$CLAUDE_CONFIG_DIR/settings.json" '{answer: "yes", added: ["skillListingMaxDescChars", "serena:web_dashboard"], claude: $c, at: "2026-11-27T00:00:00Z"}' > "$r"
+  # The two other Claude keys are the user's, set to other values, so the update has no key to write.
+  jq '.env = {"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "true", "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "1"}' "$d/a.json" > "$d/t" && mv "$d/t" "$d/a.json"
+  leanrun leansettings
+  [ "$RC" = 0 ] && [ "$(jq -c '[.answer, .added, .claude, .serena]' "$r")" = "$(jq -nc --arg c "$d/a.json" --arg s "$d/a.yml" '["yes", ["serena:web_dashboard", "skillListingMaxDescChars"], $c, $s]')" ] \
+    && ! compgen -G "$d/*.bak" >/dev/null \
+    || fail "leansettings, on an older record naming the link and no Serena file, did not save the files the links lead to, or wrote a key (exit $RC): $(cat "$r"); $(ls "$d"); $(cat "$T/$CASE/lean.out")"
+  echo '{"skillListingMaxDescChars": 400}' > "$d/b.json"; echo 'web_dashboard: false' > "$d/b.yml"
+  ln -sfn "$d/b.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -sfn "$d/b.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not pointed at the other files"
+  leanrun leanset no
+  [ "$RC" = 0 ] && [ "$(jq -c . "$d/b.json")" = '{"skillListingMaxDescChars":400}' ] && [ "$(cat "$d/b.yml")" = 'web_dashboard: false' ] \
+    && [ "$(jq -c 'has("skillListingMaxDescChars")' "$d/a.json")" = false ] && [ "$(cat "$d/a.yml")" = 'web_dashboard: true' ] \
+    || fail "leanset no, after an update of an older record and the links pointed elsewhere, did not undo the files Conveyor wrote alone (exit $RC): $(cat "$d/a.json" "$d/a.yml" "$d/b.json" "$d/b.yml"); $(cat "$T/$CASE/lean.out")"
 }
 # Bug (#1825): a settings file that is not JSON cannot be merged into: it is left as it is, with no backup, the line
 # names it, and no key of it is recorded as written (an update tries again once the file is fixed). The file holds

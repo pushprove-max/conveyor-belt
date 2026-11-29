@@ -6,7 +6,7 @@
 # read neither file (they start with --setting-sources "" and Serena's dashboard off on its command line): this is for
 # the user's own sessions.
 # The record, one per machine (leanrec): {answer: yes|no, added: the keys Conveyor wrote, claude and serena: the two
-# files as they were named when written (leanpath), at: the UTC time it was last written}. A key is written only when
+# files that were written, each link followed (leanput), at: the UTC time it was last written}. A key is written only when
 # it is absent and not in added, so a key the user set is never changed, and a key the user removed after Conveyor
 # wrote it stays removed. Loaded when first needed by install() (lib/install.sh),
 # which runs leansettings after it installs a new commit, so each engine update writes again only the keys never
@@ -19,7 +19,7 @@ LEANSERENA=serena:web_dashboard
 # key, \2 what follows the value).
 leandash() { echo "^(web_dashboard:[[:space:]]*)$1([[:space:]]*(#.*)?)\$"; }
 leanrec() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/lean-settings.json"; }
-# The <claude|serena> file, as named: the record's while its added names a key of that file, so an update, an undo
+# The <claude|serena> file: the record's (the file a link led to when written) while its added names a key of that file, so an update, an undo
 # and doctor read the file the keys were written to whatever CLAUDE_CONFIG_DIR or SERENA_HOME is then (an undo under
 # another one would take the user's own value from a file Conveyor never wrote); else the one the environment names.
 leanpath() { # <claude|serena>
@@ -40,9 +40,11 @@ leanlocked() { # <command> [args]
 # one after the other, is not).
 leanjson() { jq -se 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1; }
 leanadded() { jq -c '.added | arrays | map(strings)' "$(leanrec)" 2>/dev/null || echo '[]'; }
-# The files are named as leanpath names them before this write: the files the keys were just written to or taken from.
+# The files are named as leanclaudef and leanserenaf name them before this write, each link followed: the files the
+# keys were just written to or taken from. A link's own name would let an undo follow the link again after the user
+# points it at another file, and take the user's own value from that one.
 leanput() { # <answer> <added keys, JSON>
-  local r t c s; r=$(leanrec); c=$(leanpath claude); s=$(leanpath serena); t=$(mktemp "$r.XXXXXX") || return 1
+  local r t c s; r=$(leanrec); c=$(leanclaudef) && s=$(leanserenaf) && t=$(mktemp "$r.XXXXXX") || return 1
   jq -n --arg a "$1" --argjson k "$2" --arg c "$c" --arg s "$s" '{answer: $a, added: ($k | unique), claude: $c, serena: $s, at: (now | todate)}' > "$t" && mv "$t" "$r" \
     || { rm -f "$t"; echo "conveyor: the lean settings' record $r could not be written" >&2; return 1; }
 }
@@ -80,14 +82,23 @@ leanserena() { # <added keys, JSON>
   w+=("$LEANSERENA"); echo "conveyor: turned off Serena's web dashboard in $f"
 }
 # Each key never written, written while the record's answer is yes; install() runs it after it installs a new commit.
-# A machine with no yes takes no lock (the answer is read again under it).
+# A machine with no yes takes no lock (the answer is read again under it). A record that does not name the files as
+# leanput names them now (an older one kept a link's own name, or no name) is saved again with no key written: the
+# update is the last time the link is known to lead to the file Conveyor wrote, and an undo after the user points the
+# link elsewhere would take the user's own values from the new file.
 leansettings() { [ "$(jq -r '.answer' "$(leanrec)" 2>/dev/null)" != yes ] || leanlocked leanwrite; }
 leanwrite() {
   local a w=() rc=0
   [ "$(jq -r '.answer' "$(leanrec)" 2>/dev/null)" = yes ] || return 0
   a=$(leanadded); leanclaude "$a" || rc=1; leanserena "$a" || rc=1
-  [ ${#w[@]} = 0 ] || leanput yes "$(jq -c '. + $ARGS.positional' --args "${w[@]}" <<<"$a")" || rc=1
+  if [ ${#w[@]} != 0 ]; then leanput yes "$(jq -c '. + $ARGS.positional' --args "${w[@]}" <<<"$a")" || rc=1
+  elif ! leanfresh; then leanput yes "$a" || rc=1; fi
   return $rc
+}
+# Whether the record names both files as leanclaudef and leanserenaf name them now, each link followed.
+leanfresh() {
+  local c s; c=$(leanclaudef) && s=$(leanserenaf) || return 1
+  jq -e --arg c "$c" --arg s "$s" '.claude == $c and .serena == $s' "$(leanrec)" >/dev/null 2>&1
 }
 # setup's step (`setup --lean-settings yes|no`): yes saves the answer and writes each key never written; no takes
 # away each key of the record's added that still holds the value Conveyor wrote (the dashboard line set back to true

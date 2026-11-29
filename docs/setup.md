@@ -136,7 +136,7 @@ it did not add before. After you answer no, or when you did not answer, it adds 
 again after you remove it. To undo them, run `conveyor.sh setup --lean-settings no` in your project's checkout.
 Given alone, `--lean-settings` changes only these settings. It removes each setting that still has the value that
 Conveyor wrote, and sets Serena's line back to `web_dashboard: true` while it is still `false`. The updates and the
-undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`. A setting that you changed stays as it is. `conveyor.sh
+undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`, or point a settings link at another file. A setting that you changed stays as it is. `conveyor.sh
 doctor` shows your answer, and each setting as `set`, `set by the user` or `missing`.
 
 Setup also reads the names of your project's tracked files and your test command, to find how your test files are
