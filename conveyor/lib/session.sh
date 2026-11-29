@@ -16,8 +16,8 @@ brief() { # <card> <issue json> <header>
   printf '\n# Decision records for this area\n'
   jq -cR --argjson a "$(jq -c --arg p "$AREA" '[.labels[].name | select(startswith($p)) | ltrimstr($p)]' <<<"$2")" \
     'fromjson | select(.void != true) | select(((.question // "") + " " + (.answer // "")) as $t | $a | any(. as $w | $t | test("\\b" + $w + "\\b"; "i")))
-     | {id, question: ((.question // "")[0:200]), answer: ((.answer // "")[0:400])}' "$log" | tail -n 20
-  # The newest 20, each cut short: a common area word matched 701 rulings (2 MB) and the review refused the brief.
+     | {id, question: ((.question // "")[0:200]), answer: ((.answer // "")[0:400])}' "$log" | tail -n 6
+  # The newest 6, each cut short: a common area word matched 701 rulings (2 MB) and the review refused the brief.
 }
 
 # The logs a test run wrote to the folder CONVEYOR_TEST_LOG names (tests() below): a test command may write its

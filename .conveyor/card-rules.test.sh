@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The plugin's three test rules (issue #400), in the card rules every card and review reads and in the engine tests'
-# speed notes where test authors look. Bug it catches: a rule dropped or reworded in one place, or left without the
+# The plugin's three test rules (issue #400), in the engine tests' speed notes where test authors look (the card rules
+# every card reads give them in rules/card-core.md, which the engine case t_speedrules checks, so the pack's
+# card-rules.md does not repeat them). Bug it catches: a rule dropped or reworded there, or left without the
 # reason and the measured cut that make a reviewer hold to it, so cards again add wrappers that run tests twice, cases
 # that run fixtures one after another, and whole card runs to prove one function.
 set -u
@@ -21,13 +22,12 @@ rule() {
   done
   echo "ok - $f: $b" | cut -c1-120
 }
-for f in .conveyor/card-rules.md conveyor/tests/speed/README.md; do
-  rule "$f" 'No wrapper that only runs other tests again' 'proves nothing' '#357 removed two' '31 s of every run cut'
-  rule "$f" 'A case that runs several fixtures one after another is split into one case per fixture' \
-    'side by side' '`metrics`' '79% cut' '`stall`' '71%'
-  rule "$f" 'A case that proves one engine function calls that function; a whole card run is kept for what only a whole card proves' \
-    'pays for the loop' '`testfails`' '76% cut' '#362' '`testrec`' '89%' '#371'
-done
+f=conveyor/tests/speed/README.md
+rule "$f" 'No wrapper that only runs other tests again' 'proves nothing' '#357 removed two' '31 s of every run cut'
+rule "$f" 'A case that runs several fixtures one after another is split into one case per fixture' \
+  'side by side' '`metrics`' '79% cut' '`stall`' '71%'
+rule "$f" 'A case that proves one engine function calls that function; a whole card run is kept for what only a whole card proves' \
+  'pays for the loop' '`testfails`' '76% cut' '#362' '`testrec`' '89%' '#371'
 # Issue #1009. Bug it catches: the rule dropped, or left without its files, its cost or the reviewer's finding, so a
 # card again puts a fix in the suite's runner the issue did not name and the next release runs every test file.
 rule .conveyor/card-rules.md 'only when its issue names that file or setting' '`.conveyor/test-full.sh`' \

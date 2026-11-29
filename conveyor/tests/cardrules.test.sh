@@ -97,6 +97,21 @@ t_teststeponly() {
     || fail "with the rule on, a rule after a test-run paragraph was left out too: $r"
 }
 
+# This repository's own pack (.conveyor/card-rules.md) with the rule Only the Test step runs tests on. Bug it catches:
+# the pack's test-run paragraph started with a line other than the header, or a `timeout 240` line sat outside that
+# paragraph, so a session still got the TESTSTEP paragraph twice or was told to run its cases with `timeout 240`.
+t_teststeponlypack() {
+  setup "[]"
+  cp "$SRC/../.conveyor/card-rules.md" "$R/.conveyor/card-rules.md" && loop control rules teststeponly=on > /dev/null \
+    || fail "the pack's card rules could not be copied, or the rule could not be set on"
+  fx_in 'cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$T/$CASE/rules.on"'; [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
+  local r; r=$(cat "$T/$CASE/rules.on")
+  [ "$(grep -cxF 'The tests, in a build or fix session:' <<<"$r")" = 1 ] \
+    || fail "with this pack and the rule on, the rules do not give the TESTSTEP paragraph once: $r"
+  # fixed limit: not a timeout this case runs, the text of the pack's test-run rule that must not reach the session.
+  ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
+}
+
 # Bug: the first rule forbade "error handling the issue does not ask for", so builders left out the handling the
 # reviewer then asked for, and the builder was never told the review's angles, so most first reviews were a no-go. The
 # core rules let the changed code have the handling it needs and ask one read of the staged change on the review's
