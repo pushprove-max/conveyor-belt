@@ -197,6 +197,32 @@ t_splitresumeopenunread() {
     || fail "c7-7's split line does not say #100101 was withdrawn: $(cat "$ST/cards.jsonl")"
 }
 
+# Card c6 is killed after its first slice; then #7 gets the follow-up label and the rule is Shadow. Bug caught: the
+# label check returned 0 before splitend(), so c7-7 built #7 whole with #100101 open beside it. c7-7 files nothing,
+# withdraws #100101, asks no judge and goes on (0).
+t_splitresumefollowup() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  loop control rules split=shadow > /dev/null || fail "control rules split=shadow failed"
+  fx_in 'jq -c --arg fu "$FOLLOWUP" "map(if .number == 7 then .labels += [{name: \$fu}] else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" && splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
+    || fail "splitcheck c7-7 7, #7 labelled a follow-up under Shadow, did not withdraw #100101 and go on with no filing or judge call (exit $RC, judged $(judged)): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  grep -qF 'card c7-7: #7 is not split' "$T/$CASE/run.out" || fail "c7-7 did not say #7 is not split: $(cat "$T/$CASE/run.out")"
+}
+
+# Card c6 is killed after its first slice; then GitHub fails to give #7 itself. Bug caught: the failed read returned 0
+# before splitend(), so the card built #7 whole once it read #7 again, with #100101 open beside it. c7-7 is blocked,
+# files and closes nothing, and writes no split line, so the next card reads the plan again.
+t_splitresumeviewfail() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  fx_in 'gh() { [ "$1 $2 $3" != "issue view 7" ] || return 1; command gh "$@"; }; splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'blocked ' ] && [ ! -e "$STUB/closed" ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] \
+    || fail "splitcheck c7-7 7, with gh issue view 7 failing, did not block with no split line, or filed or closed a slice (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "blocked") | .reason' | grep -qF 'card c6 planned a split of #7 and stopped before it was recorded, and #7 could not be read' \
+    || fail "c7-7's blocked line does not say why: $(st 'select(.step == "blocked") | .reason')"
+}
+
 # Card c6 is killed after its first slice; then 1000 newer follow-ups are filed. Bug caught: the list of follow-ups
 # stopped at the newest 1000, #100101 was not among them, and c7-7 filed slice 1 a second time. c7-7 files slice 2 alone.
 t_splitresumemany() {

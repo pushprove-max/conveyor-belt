@@ -556,7 +556,7 @@ A card can stop while it files the slices of a split. Then the next card of the 
 missing, if the rule is On and you did not edit the issue. A kept slice that depends on a slice filed again also
 gets `Depends on:` the new slice. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
-issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
+issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
 already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
 confirm that it closed the slices filed before it.
 

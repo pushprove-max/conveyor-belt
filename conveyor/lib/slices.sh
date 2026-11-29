@@ -134,6 +134,12 @@ splitprompt() { # <issue json> <size json> [<the block reasons of a forced check
   [ -z "${3:-}" ] || p+=$'\n\n# This issue was built twice and nothing landed\nAnswer with a split into 2 to 6 slices. Why each of its last blocked cards stopped:\n'$(jq -r 'map("- " + .) | join("\n")' <<<"$3")
   printf '%s' "$p"
 }
+# Reads <issue> into splitcheck()'s issue, size and h. Fails with 1 when it cannot be read, 2 when it is not split (relbody(), a follow-up, or no size or hash).
+splitread() { # <issue>
+  issue=$(gh issue view "$1" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  issue=$(relbody "$1" "$issue") && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") \
+    && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 2
+}
 # Whether splitcheck() is made to ask the judge for <issue> (text hash <hash>): SPLIT_TRIES blocked cards or more (distinct cards of its blocked lines that
 # `retry` gave back), no forced check of this text on record, and the kept patch of its last blocked card not yeskept() nor given back by review-land. Prints
 # the block reasons of the last two blocked cards (300 characters each, a json list) and succeeds; fails when no check is forced or the blocked cards cannot be read;
@@ -169,11 +175,10 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
-  # An issue that cannot be read is built as it is, with no line: its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
-  # Either way a plan this card was to finish is ended first (splitend()), as under Off. Bug: the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
-  { issue=$(gh issue view "$2" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 && issue=$(relbody "$2" "$issue") \
-    && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ]; } \
-    || { [ -z "$x" ] || { gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#; }"; return 1; }; echo "conveyor: card $1: #$2 is a follow-up or could not be read, so it is not split$gone" >&2; }; return 0; }
+  # An issue that cannot be read is built as it is, with no line (with no plan): its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
+  # With a plan (x), an issue not read blocks the card; one not split ends the plan (splitend()), as under Off. Bug: built whole beside its slices, and the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
+  splitread "$2" || { p=$?; [ -n "$x" ] || return 0; [ "$p" = 2 ] || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and #$2 could not be read"; return 1; }
+    gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#; }"; return 1; }; echo "conveyor: card $1: #$2 is a follow-up or is not split$gone" >&2; return 0; }
   if [ -n "$x" ]; then
     if [ "$rule" = on ] && [ "$(jq -r .split.hash <<<"$x")" = "$h" ]; then
       # Rule On and the plan's text: this card files the slices the plan lacks, with no new judge call.
