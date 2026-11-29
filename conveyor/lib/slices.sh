@@ -168,8 +168,8 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
-  # An issue that cannot be read is built as it is, with no line: its card reads it again (card()).
-  issue=$(gh issue view "$2" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
+  # An issue that cannot be read is built as it is, with no line: its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh).
+  issue=$(gh issue view "$2" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0; issue=$(relbody "$2" "$issue") || return 0
   ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 || return 0
   size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") || return 0
   h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 0

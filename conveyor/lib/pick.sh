@@ -370,14 +370,17 @@ rehold() { # <open issues json>
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] || rm -f "$f"
   done
 }
-# The issue as a card is built from it (cardissueof(), lib/card.sh). An issue not the owner's that the owner released
+# The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
 # body can change after the pick read it, while the same-file check runs or before the card's brief, and a change
 # after the owner's yes never reaches the builder; the next pick holds the issue again (edited()), unless a card of it
-# is on the belt. Fails when that body is not kept as released.
+# is on the belt. Fails when that body is not kept as released, and when the issue has a kept body but no released
+# sum: a `control hold` after the pick takes the entry out and leaves the card on the belt, and the body GitHub shows
+# then is not the one the owner said yes to.
 relbody() { # <issue> <the issue json, as gh issue view prints it>
   local r s
   r=$(ctl) && r=$(jq -r --arg k "$1" '.released[$k] | objects | .sum' <<<"$r") || return 1
+  [ -n "$r" ] || [ ! -e "$RELBODIES/$1.md" ] || { echo "conveyor: #$1 was held after your yes, so its text is not read; release it again" >&2; return 1; }
   [ -z "$r" ] || { s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] || return 1; }
   [ -n "$r" ] && [ "$s" != "$r" ] || { printf '%s\n' "$2"; return 0; }
   [ "$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null)" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }

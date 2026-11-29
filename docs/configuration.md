@@ -1268,7 +1268,9 @@ your release and before the issue was picked, Conveyor holds the issue again, wi
 after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
 new text. Conveyor does not hold your own issue again after you edit it. A card that is on the belt already is not
-stopped, but its builder gets the text that you released, not the changed text. `foreman status` shows the held
+stopped, but its builder gets the text that you released, not the changed text. Split large issues also reads the
+text that you released, so it does not file parts from the changed text. If you hold the issue after its card was
+picked, Split large issues does not split that card. `foreman status` shows the held
 issue as "changed by @<login> after your yes".
 
 The snapshot gives `by: {login, role, pastContributor}` for each open issue, each queued and held issue, and each card
