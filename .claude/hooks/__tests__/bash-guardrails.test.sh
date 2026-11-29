@@ -454,15 +454,17 @@ ODD_ENDS=("<<'END NOTE'" "<<E'OF'" "<<'E'OF" '<<"E""OF"' "<<E\\OF" "<<'END'\\ NO
 for E in "${ODD_ENDS[@]}"; do
   check "an end word that is not plain is refused: $E" 2 "$(run_hook "$(json "cat $E
 note")")"
-  check "and so is a search after such a note: $E" 2 "$(run_hook "$(json "cat $E
+done
+# The refusal sits above every rule, so what follows the note cannot change it: one case each, as the end word does
+# not change what a later rule reads. Bug: with the check gone, a later rule misreads the note and both pass.
+check "and so is a search after such a note" 2 "$(run_hook "$(json "cat <<'A B'
 It's a note
 EOF
 rg -n foo")")"
-  check "and an in-place source write after such a note: $E" 2 "$(run_hook "$(json "cat $E
+check "and an in-place source write after such a note" 2 "$(run_hook "$(json "cat <<'A B'
 note
 EOF
 sed -i s/a/b/ src/index.ts")")"
-done
 END_REFUSAL=$(json "cat <<'END NOTE'
 note
 END NOTE" | (cd "$MAIN_TMP" && "$HOOK" 2>&1 >/dev/null))
@@ -497,10 +499,16 @@ END NOTE")")"
 check "a plain end word after a \$'...' string passes" 0 "$(run_hook "$(json "echo \$'a\\'b'; cat <<'EOF'
 note
 EOF")")"
-# Nothing may sit above the check that lets a command leave the hook unread.
-check "the end-word check comes before every exit but the empty-command one" 1 \
-  "$(awk '/^\[ -z "\$CMD" \] && exit 0$/ { next } /end word is not plain/ { found = 1 } /exit 0/ && !seen { print (found ? 1 : 0); seen = 1 }' \
-    "$REAL_HOOK")"
+# Nothing may sit above the check that lets a command leave the hook unread. Bug: a rule that rewrites a command
+# (the heap cap, the pathless search) and ran first would hand on a command with an odd end word, unread.
+check "an odd end word on a bare node --test is refused, not run with the cap" rc=2 \
+  "$(rewritten "$(json "node --test x.test.mjs <<'A B'
+note
+A B")")"
+check "an odd end word on a pathless search is refused, not rewritten" rc=2 \
+  "$(rewritten "$(json "rg -n foo <<'A B'
+note
+A B")")"
 check "a note with a quote mark and nothing after it passes" 0 \
   "$(run_hook "$(json "cat <<'EOF' | tee /tmp/n.md
 It's a note
