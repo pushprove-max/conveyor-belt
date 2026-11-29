@@ -113,6 +113,26 @@ samecode() {
   noengine "$1" "$RAN" "$2" || return 1
   RAN=$2; echo "conveyor: Conveyor commit $2 changes no engine code; the loop goes on without a restart" >&2
 }
+# The commit a card the loop starts now runs on (turnpick(), lib/run.sh): RAN, or, for a loop run from a checkout
+# (FOLLOW) that the checkout has moved on from (stale(): its restart is due, or a release run holds it), the
+# checkout's HEAD. The card's files on disk are then that commit's while the loop's functions are RAN's, so the card
+# loads that commit's code before it starts (cardnew()).
+cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) would be said again at the next turn
+  local h; if [ -n "$FOLLOW" ] && h=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$RAN" ] && stale; then echo "$h"; else echo "$RAN"; fi
+}
+# <commit>, in the card's own process before card() runs (cardrun(), lib/run.sh): the checkout's engine files, which
+# hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of RAN's files
+# and the checkout's), so the card runs one commit's code from its start, and its records name that commit (RAN and
+# CODESEEN: its worktree line and its start lines, which cardcode() reads, so a restart hands it on with that commit).
+# shellcheck disable=SC2034 # CONVEYOR_MAIN, NAMED and CODESEEN: read by paths.sh, names() and began() (lib/card.sh)
+cardnew() { # <commit>
+  local tmp old
+  tmp=$(mktemp -d) || return 1; old=$tmp/old
+  if mkdir "$old" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" \
+    && ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$HERE" ) > "$tmp/load" 2>/dev/null && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
+    rm -rf "$tmp"; RAN=$1; CODESEEN=$1
+  else rm -rf "$tmp"; return 1; fi
+}
 # <the plugin's folder> <commit> <commit>: true when no engine file differs between the two commits; false when one
 # does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
 # folder it runs from: every file under conveyor/ but its tests and state folders, its *.test.sh files, its README.md

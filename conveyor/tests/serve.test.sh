@@ -66,7 +66,7 @@ t_restart() {
   # in flight to carry on.
   out=$(serveeng "$V/$A/conveyor" 'stale && echo "stale on $A"; tune --arg c "$B" ".plugin.commit = \$c"; stale && echo "stale on $B"; nojobs; BASH=$STUB/newloop; run "" serve' 2>&1)
   ! grep -q "^stale on $A" <<<"$out" && grep -qx "stale on $B" <<<"$out" || fail "the loop's look at the pin did not see it move, or saw a move before it: $out"
-  grep -qxF "conveyor: the pack pins another Conveyor commit than this loop's $A; nothing new is picked, and the loop restarts on the pinned commit once its push is done" <<<"$out" \
+  grep -qxF "conveyor: the pack pins another Conveyor commit than this loop's $A; cards are still picked until the restart, and the loop restarts on the pinned commit once its push is done" <<<"$out" \
     && grep -qxF "conveyor: restarting on the new code; 0 cards in flight carry on on $A" <<<"$out" \
     && [ "$(cat "$STUB/newloop.args" 2>&1)" = "$V/$B/conveyor/conveyor.sh serve" ] || fail "the loop did not restart on the pin's install, saying why: $out $(cat "$STUB/newloop.args" 2>&1)"
   # A `run` whose pin changes during its card ends once that card is done, with a line that says why, and picks nothing more.
@@ -115,7 +115,7 @@ t_follow() {
   grep -qxF "conveyor: card c7-7: Conveyor took commit $B; the card goes on with the new code from its review step, and no passed step runs again" <<<"$out" \
     && grep -qx "c7-7 takes cap 9 after" <<<"$out" && ! grep -q "c7-7 takes cap 9 before" <<<"$out" || fail "a card of a loop run from the checkout did not go on with the checkout's new code: $out"
   grep -qx "c7-7 on $B, c8-8 on $A" <<<"$out" || fail "the commit of a card in flight is not the one its last switch named, else the one it started on: $out"
-  grep -qxF "conveyor: the checkout has moved on from this loop's $A; nothing new is picked, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
+  grep -qxF "conveyor: the checkout has moved on from this loop's $A; cards are still picked until the restart, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
     && grep -qxF "conveyor: restarting on the new code; 0 cards in flight carry on on $A" <<<"$out" \
     && [ "$(cat "$STUB/newloop.args" 2>&1)" = "$D/conveyor/conveyor.sh serve" ] || fail "the loop did not restart on the checkout's new code, saying why: $out $(cat "$STUB/newloop.args" 2>&1)"
 }
@@ -194,7 +194,7 @@ t_followlight() {
     || fail "after a second commit with no engine code ($L2), the restart did not name $L, the commit card #9 started on: $out"
   grep -qx 'stale on shim.sh' <<<"$out" || fail "a commit of shim.sh, which every hook runs, did not make the loop stale: $out"
   grep -qx 'stale on heavy' <<<"$out" && ! grep -q '^picks after heavy' <<<"$out" \
-    && grep -qxF "conveyor: the checkout has moved on from this loop's $L2; nothing new is picked, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
+    && grep -qxF "conveyor: the checkout has moved on from this loop's $L2; cards are still picked until the restart, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
     && [ "$(cat "$STUB/newloop.args" 2>&1)" = "$D/conveyor/conveyor.sh serve" ] \
     || fail "a later commit of conveyor/lib/ did not stop the pick and restart the loop, compared with $L2: $out $(cat "$STUB/newloop.args" 2>&1)"
 }

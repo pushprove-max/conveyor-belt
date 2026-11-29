@@ -211,7 +211,9 @@ goes turn after turn. Each turn calls these functions in this order:
 - `turncount` counts the cards that build against the cap, the cards that wait, and the cards in their review or
   Test step, and writes `loop.json`.
 - `turnrestart` runs only when the loop's code is stale and a new script is known. It restarts the loop on the new
-  code, and the new loop adopts the cards in flight. A new commit of the loop's checkout, or a commit taken while the
+  code, and the new loop adopts the cards in flight. Until the push that runs has ended, the loop of a `serve` that
+  knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
+  on the checkout's new code). A new commit of the loop's checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
