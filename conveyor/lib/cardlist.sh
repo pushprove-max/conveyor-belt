@@ -65,11 +65,15 @@ listcmd() { # <worktree> [report args]
     grep -qxF -- "$f" <<<"$(printf '%s\n' "${ma[@]}")" || continue
     if [ ${#own[@]} = 0 ]; then CAPLEFT=$((CAPLEFT - 1)); else mleft=$((mleft - 1)); fi
   done
-  # The note of the map's files of a card with a test file of its own (listown()), after alsoin(), as above.
+  # The note of the map's files of a card with a test file of its own (listown()), after alsoin(), as above: MAPOWN
+  # counts the files the cap kept (ms), and MAPREAD those past it that ran as their last pass read a changed file
+  # (mran less ms). Bug: MAPOWN counted both, so the note said 6 ran and that a card runs at most 5.
   if [ ${#ms[@]} != 0 ]; then
-    c=${MAPOWN/'<k>'/$mran}; c=${c/'<s>'/$([ "$mran" = 1 ] || echo s)}
+    c=${MAPOWN/'<k>'/${#ms[@]}}; c=${c/'<s>'/$([ ${#ms[@]} = 1 ] || echo s)}
     # shellcheck disable=SC2153 # MAPLEFT is lib/prompts.sh's text, not a misspelling of CAPLEFT
     [ "$mleft" = 0 ] || { f=${MAPLEFT/'<left>'/$mleft}; f=${f/'<all>'/$mall}; c+=${f/'<max>'/$mmax}; }
+    f=$((mran - ${#ms[@]}))
+    [ "$f" = 0 ] || { s=their; [ "$f" != 1 ] || s=its; f=${MAPREAD/'<k>'/$f}; f=${f/'<max>'/$mmax}; c+=${f/'<its>'/$s}; }
     if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi
     CAPLEFT=$mleft
   fi
@@ -115,8 +119,8 @@ listown() { # <worktree>
     # (testsel() narrow, selfirst(), testcap(): at most CARDLINKED, more when the changed-tests command selects more),
     # each whole but where the command selects its cases (the owner, 2026-11-27): bug, a card that added a test file
     # ran none of the cases the coverage map gives a function it changed (#1827: redproofkept.test.sh for
-    # bugproof.sh). The links' files are not among them: each runs below, with no cap. MAPOWN and MAPLEFT in the note
-    # say how many ran and how many the cap left out (listcmd(), after alsoin()).
+    # bugproof.sh). The links' files are not among them: each runs below, with no cap. MAPOWN, MAPLEFT and MAPREAD in the
+    # note say how many ran, how many the cap left out and how many ran past it (listcmd(), after alsoin()).
     own=("${fs[@]}")
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
@@ -145,7 +149,7 @@ listown() { # <worktree>
       else fs+=("$f"); fi
     done
     readersin "$1" # each file whose last pass read a file the change touches, whole (testlist.sh, #1619), before the note's counts
-    # A map file the cap left out (ma, less ms) that readersin() adds runs: MAPOWN counts it (mran), MAPLEFT does not
+    # A map file the cap left out (ma, less ms) that readersin() adds runs: MAPREAD counts it (mran), MAPLEFT does not
     # (bug: the note said it did not run), and OWNWHOLE counts no map file (bug: it counted each as a file of the card's own).
     mran=${#ms[@]}
     for f in "${READADD[@]}"; do

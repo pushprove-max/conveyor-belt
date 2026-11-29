@@ -480,8 +480,8 @@ t_testcacheownmap() {
     listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got"'
   [ "$(cat "$T/$CASE/got" 2>&1)" = $'o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh m6.test.sh|o.test.sh\tone' ] \
     || fail "the list of a change to o.test.sh's t_one and src.txt (m6.test.sh's last pass read src.txt) is not t_one, five of the seven files the map gives src.txt and m6.test.sh (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
-  jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 6 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first)"' \
-    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say six map files ran and one did not: $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
+  jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first), and 1 more of them past the cap of 5, because its last pass read a file that the change touches"' \
+    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say five map files ran by the cap, one past it as its last pass read src.txt, and one did not (bug: it said six ran and a card runs at most five): $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
 }
 
 

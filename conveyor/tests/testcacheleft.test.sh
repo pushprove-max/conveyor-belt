@@ -3,7 +3,8 @@
 # timeout: 300
 # Engine cases: the count of the test files a card's list leaves out by the cap, when the changed-tests command names
 # one of them for the change (listcmd(), lib/cardlist.sh; alsoin(), lib/testlist.sh), and the note of a cap whose
-# files the links all brought back (linkskept(), lib/testlist.sh). Its own file, with the fixture of
+# files the links all brought back (linkskept(), lib/testlist.sh) or that ran past it as their last pass read a
+# changed file (MAPREAD). Its own file, with the fixture of
 # testcache.test.sh (cachelistsetup, cachelistrun), which is near the size limit of a case file.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -76,4 +77,22 @@ t_capleftlinksnote() {
     | jq -cs --argjson max 3 --arg nodeps x --arg yes x --arg lintyes x --arg shut x --arg ownshut x --arg engshut x -f "$SRC/jq/rows.jq" \
     | jq -r "$(<"$SRC/jq/track.jq")"' .[0] | track(null; null) | .records[] | select(.name == "tests passed") | .why' 2>&1)
   [ -n "$why" ] && [ "$got" = "$why" ] || fail "a passed test line with list $(cat "$T/$CASE/cards/c7.testlist" 2>&1): the Board's track shows '$got', want the list's note"
+}
+
+# Card c7 changes o.test.sh's t_one and src.txt, to which the test map gives m0 to m6; the cap keeps m0 to m4, and
+# m5 and m6 run past it as their last pass read src.txt, so no file is left out. Bug it catches: the note said
+# "7 more test files" with no word of the cap, so the Board gave no reason why more than 5 ran.
+t_capleftmapread() {
+  setup '[]'
+  local i ms=()
+  printf 't_one() {\n  :\n}\n' > "$R/o.test.sh"; echo s > "$R/src.txt"
+  for i in 0 1 2 3 4 5 6; do echo x > "$R/m$i.test.sh"; ms+=("m$i.test.sh"); done; cachelistsetup o.test.sh src.txt "${ms[@]}"
+  printf 't_one() {\n  echo one\n}\n' > "$T/$CASE/cards/c7/o.test.sh" && echo two >> "$T/$CASE/cards/c7/src.txt" \
+    && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
+  LASTPASS=$'m5.test.sh\tsrc.txt\nm6.test.sh\tsrc.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh '"${ms[*]}"'; }
+    listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"'
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh m5.test.sh m6.test.sh" ] \
+    && jq -e '(has("left") | not) and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches, and 2 more of them past the cap of 5, because their last pass read a file that the change touches"' \
+      "$T/$CASE/cards/c7.testlist" > /dev/null \
+    || fail "o.test.sh's t_one and src.txt changed, the map gives m0 to m6 and the last pass of m5 and m6 read src.txt: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh and m0 to m6, and .testlist is $(cat "$T/$CASE/cards/c7.testlist" 2>&1), want no left and a note of 5 by the cap and 2 past it: $(head -c 600 "$T/$CASE/run.out")"
 }

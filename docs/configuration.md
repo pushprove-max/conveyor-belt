@@ -259,7 +259,10 @@ when no changed case is found in it. The card's test step says "the card ran 3 c
 the Board shows this note with the step. Each test file that `.conveyor/test-links.json` links to a changed file
 also runs, whole. This is true also when the changed file is a test file of which the change touches only one case:
 that change can make another test file run in full. The card also runs at most 5 of the test files linked to the
-other files of the change, as below, and the note says how many ran and how many did not.
+other files of the change, as below, and the note says how many ran and how many did not. A test file past that
+limit also runs when its last pass read a file that the change touches, and the note counts it apart. A file that
+most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
+does not make its test file run.
 
 If the change adds or changes no test file, the card runs 5 of the test files linked to the changed files:
 

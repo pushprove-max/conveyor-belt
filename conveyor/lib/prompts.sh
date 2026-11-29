@@ -607,11 +607,15 @@ OWNCASES='the card ran <n> changed case<s> of <m> test file<s>'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 OWNWHOLE=', and <w> test file<s> whole'
 # Added to OWNCASES (or after "the card ran ") when the test map gives <k> more test files to the other files of a
-# change that has test files of its own (listcmd()), with MAPLEFT when the cap of <max> left <left> of the <all> out.
+# change that has test files of its own (listcmd()), with MAPLEFT when the cap of <max> left <left> of the <all> out,
+# and MAPREAD when <k> more of them ran past the cap because their last pass read a changed file (testlist.sh
+# readersin()); <its> is "its" for 1 and "their" for more.
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 MAPOWN='<k> more test file<s> for the other files that the change touches'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 MAPLEFT=' (<left> of the <all> did not run, as a card runs at most <max> of them, those that failed most recently first)'
+# shellcheck disable=SC2034 # used in lib/testrun.sh
+MAPREAD=', and <k> more of them past the cap of <max>, because <its> last pass read a file that the change touches'
 # Added to a card's list note (after "the card ran ", after ", and ", or as a sentence " It also ran ... .") when the
 # pack's changed-tests command names <k> test files for the change that the list did not hold (testlist.sh alsoin()).
 # shellcheck disable=SC2034 # used in lib/testrun.sh
