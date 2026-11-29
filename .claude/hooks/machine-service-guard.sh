@@ -23,9 +23,12 @@ Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command aga
 # its own is read the same way: one given to ssh, to a shell's -c or to eval (run there), and one with $( ) or
 # backticks (run here) when the command has a live one (live_sub). Any other word is data, so a search for the text
 # (git grep 'systemctl restart ...', or git grep -F '`systemctl restart ...`') passes.
+# The lines of a here-document body are read as commands too (bash <<'EOF' runs them), and heredoc_runs reads the
+# text again for the substitutions that bash runs in an unquoted body.
 runs() {
   local seg w sys verb shell live
   local -a words
+  heredoc_runs "$1" && return 0
   while IFS= read -r -d '' seg; do
     mapfile -t words < <(seg_words "${seg:1}")
     sys=0 verb=0 shell=0 live=0
@@ -44,6 +47,27 @@ runs() {
     done
   done < <(split_search_segments "$1" '\0')
   return 1
+}
+# heredoc_runs <text>: 0 when the text may hold an unquoted here-document, has a $( ) or backtick, and runs a restart
+# or stop (runs) when read with each $'...' decoded and every ' and " taken off. In an unquoted body bash runs $( ) and
+# backticks with quotes round them as plain text, so the quotes cannot be trusted there. The guard does not find where
+# a body starts or ends (bash joins a line that ends in \ to the next one, and a ) can end a case pattern, not the
+# $( )): any << whose end word has no quote or \, also one in quotes or a comment, makes the guard read the whole text
+# this way. It refuses more, never less: a search for the restart text next to such a here-document is refused too.
+heredoc_runs() {
+  [[ $1 == *'<<'* && ($1 == *'$('* || $1 == *'`'*) ]] || return 1
+  local rest=$1 t=$1 d open=0 re
+  while [[ $rest =~ (^|[^\<])\<\<-?[[:space:]]*([^[:space:]\<\>\;\&\|\(\)]+)(.*)$ ]]; do
+    rest=${BASH_REMATCH[3]}
+    [[ ${BASH_REMATCH[2]} == *[\'\"\\]* ]] || { open=1; break; }
+  done
+  [ "$open" = 1 ] || return 1
+  # The last $'...' first; each pass makes the text shorter, so the loop ends.
+  re="^(.*)\\\$'(([^'\\\\]|\\\\.)*)'(.*)\$"
+  while [[ $t =~ $re ]]; do printf -v d '%b' "${BASH_REMATCH[2]}"; t=${BASH_REMATCH[1]}$d${BASH_REMATCH[4]}; done
+  t=${t//[\'\"]/}
+  # A text with no quotes to take off reads the same both ways, and runs has read it already.
+  [ "$t" != "$1" ] && runs "$t"
 }
 # live_sub <command>: 0 when bash runs a $( ) or backtick substitution of the command as written: one outside single
 # quotes and $'...' with no backslash before it (one in double quotes runs). seg_words takes the quotes off, so a word
