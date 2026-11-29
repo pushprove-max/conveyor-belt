@@ -660,6 +660,8 @@ cat > "$HM/conveyor/conveyor.sh" <<STUB
 # The Board's GitHub writes go through the host's gh-write (plan section 8, P5): recorded, then handed to gh.
 [ "\$1" != gh-write ] || { shift; printf '%s\n' "\$*" >> "$F/gh-writes"; exec gh "\$@"; }
 printf '%s %s\n' "CONVEYOR_MAIN=\$CONVEYOR_MAIN" "\$*" >> "$F/conveyor-calls"
+# The last call's arguments one a line: conveyor-calls joins them with spaces, so an argument split in two reads the same there.
+printf '%s\n' "\$@" > "$F/conveyor-args"
 # A call with the Board's mark of a release after the label came off (unlabel), which control release reads.
 [ -z "\${CONVEYOR_UNLABELED:-}" ] || printf '%s\n' "\$*" >> "$F/unlabeled-calls"
 [ ! -e "$F/conveyor-refuse" ] || { echo "conveyor: \$(cat "$F/conveyor-refuse")" >&2; exit 2; }
@@ -1029,6 +1031,18 @@ done
 [ "$(ctl "$(act test-issue "$(printf 'two\nlines')" body)")" = 400 ] && [ "$(ctl "$(act test-issue a.test.sh "$(printf 'two\nlines')" body)")" = 400 ] \
   && [ "$(ctl "$(act test-issue -x.test.sh title body)")" = 400 ] || fail "test_actions_take_only_their_shapes: a title of two lines answered '$(cat "$M/ctl.out")'"
 [ -z "$(calls)" ] && [ ! -e "$F/gh-writes" ] || fail "test_actions_take_only_their_shapes: ran '$(calls)' wrote '$(cat "$F/gh-writes" 2>&1)'"
+# Debug a case: one testaction debug of the file, its case by its whole name and each debugger. Bugs: a debug run
+# refused, or split as a list of files (its case and debuggers each run as a file); a debugger on a CLI that cannot
+# write (opencode), a 4th one, or none, sent on.
+for a in 'debug t/a.test.sh one' 'debug t/a.test.sh one opencode:m:high' 'debug t/a.test.sh one claude:m:huge' 'debug t/a.test.sh -x claude:m:low' \
+  'debug t/a.test.sh one claude:m:low claude:m:low claude:m:low claude:m:low'; do
+  # shellcheck disable=SC2086 # each word an argument
+  [ "$(ctl "$(act testaction $a)")" = 400 ] || fail "test_debug_takes_its_shape: 'testaction $a' answered '$(cat "$M/ctl.out")'"
+done
+[ "$(ctl "$(act testaction debug t/a.test.sh 'Queue: one' claude:claude-sonnet-5-5:high codex:gpt-6.1-sol:xhigh)")" = 200 ] \
+  && [ "$(calls)" = "CONVEYOR_MAIN=$HM testaction debug t/a.test.sh Queue: one claude:claude-sonnet-5-5:high codex:gpt-6.1-sol:xhigh" ] \
+  && [ "$(cat "$F/conveyor-args")" = $'testaction\ndebug\nt/a.test.sh\nQueue: one\nclaude:claude-sonnet-5-5:high\ncodex:gpt-6.1-sol:xhigh' ] \
+  || fail "test_debug_takes_its_shape: testaction debug t/a.test.sh 'Queue: one' claude:claude-sonnet-5-5:high codex:gpt-6.1-sol:xhigh answered $(cat "$M/ctl.out") ran '$(calls)' with the arguments '$(cat "$F/conveyor-args" 2>&1)'"
 pass=$((pass + 3))
 # The Tests page's actions on many files (#72): a list of files in one POST is one action or issue a file, each
 # answered on its own, in the list's order. Bug: a list ran one command for all, ran only its first file, or answered

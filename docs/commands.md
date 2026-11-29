@@ -297,7 +297,8 @@ Reading the belt:
 - `cards` and `health` print the cards and the health record.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
-  declined.
+  declined. `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
+  and each Evidence line of a report compared at the commit of the run and on main now.
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.

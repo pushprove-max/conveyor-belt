@@ -152,6 +152,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.shot()
         if path == '/excerpts':
             return self.excerpts()
+        if path == '/debug':
+            return self.debug()
         if path == '/bench':
             return self.bench()
         if path in ('/me', '/users'):
@@ -428,15 +430,23 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         Board asks when a finding's place is opened)."""
         return Handler.card_read(self, '--excerpts', 'the reviewed lines')
 
-    def card_read(self, flag, what):
-        """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen and GET /excerpts. 400 for a repo
-        or card of another shape, 502 with the reason when it gives none."""
+    def debug(self):
+        """GET /debug?repo=<repo>&round=<round>: one debug run of the Tests page, which data.js does not carry: each
+        debugger's whole report and diff, and each Evidence line of its report compared at the run's commit and on main
+        now, with main's commits past that commit (dashboard.sh --debug's JSON, read afresh on each ask: the Tests page
+        asks when a file's Debug run box shows a round)."""
+        return Handler.card_read(self, '--debug', 'the debug run', 'round', globals()['RUN_ID'])
+
+    def card_read(self, flag, what, key='card', shape=None):
+        """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen and GET /excerpts, or one debug
+        run's by its round (key round, of the shape RUN_ID), for GET /debug. 400 for a repo or id of another shape, 502
+        with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see %s' % what)
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        repo, card = (q.get('repo') or [''])[0], (q.get('card') or [''])[0]
-        if not REPO.fullmatch(repo) or not CARD.fullmatch(card):
-            return self.reply(400, 'no repo or card of the shape the Board names')
+        repo, card = (q.get('repo') or [''])[0], (q.get(key) or [''])[0]
+        if not globals()['REPO'].fullmatch(repo) or not (shape or globals()['CARD']).fullmatch(card):
+            return self.reply(400, f'no repo or {key} of the shape the Board names')
         try:
             run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), flag, repo, card], DONEWHEN_LIMIT)
         except subprocess.TimeoutExpired:

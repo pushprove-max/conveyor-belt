@@ -774,11 +774,11 @@ tastop() { # <id>
 }
 # The actions' records, newest first, as a JSON array (the snapshot's). One whose record says running and whose
 # runner is gone (the machine restarted) is failed, saying so. It lists the newest TATEXT_SHOWN, and of the older ones
-# only each file's newest judge with a verdict (the Board's issue preview gives the verdict kept for a file); the
-# other records stay on disk. Each listed one has text, the last TATEXT_MAX characters of its <id>.txt as it is now
-# (null when there is none), and textCut, whether that left some out, so the Board shows the text as it comes and
-# keeps it after the end: a result it lists always has its text for View and Copy, after a reload too.
-TATEXT_SHOWN=20 TATEXT_MAX=16000
+# each file's newest judge with a verdict (the Board's issue preview gives it) and each debugger of a round it lists or
+# of a file's newest TADEBUGKEPT (the Debug run box shows a round whole); the others stay on disk. Each listed one has
+# text, the last TATEXT_MAX characters of its <id>.txt now (null if none), and textCut, whether that left some out:
+# the Board shows the text as it comes, and has it for View and Copy after the end and after a reload.
+TATEXT_SHOWN=20 TATEXT_MAX=16000 TADEBUGKEPT=5
 testacts() {
   local a p id t dead=() fs=() tx=()
   [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
@@ -786,8 +786,8 @@ testacts() {
   a=$(jq -cs 'map(objects) | sort_by(.start) | reverse' "${fs[@]}" 2>/dev/null) || { echo '[]'; return; }
   for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
   a=$(jq -c --argjson n "$TATEXT_SHOWN" '($ARGS.positional | map(tonumber)) as $d | map(if .state == "running" and (.pid | IN($d[])) then .state = "failed" | .reason = "its session ended with no record of how: the engine running it was ended" else . end)
-    | .[:$n] + (.[$n:] | map(select(.action == "judge" and .state == "done" and (.verdict | strings) != "no verdict")) | group_by(.file) | map(first))
-    | sort_by(.start) | reverse' --args "${dead[@]}" <<<"$a") || { echo '[]'; return; }
+    | ([.[:$n][] | select(.action == "debug") | .round | strings] + (.[$n:] | map(select(.action == "debug" and (.round | type) == "string")) | group_by(.file) | map(reduce .[].round as $r ([]; if any(.[]; . == $r) then . else . + [$r] end) | .[:$k]) | add // [])) as $rs
+    | .[:$n] + (.[$n:] | map(select(.action == "judge" and .state == "done" and (.verdict | strings) != "no verdict")) | group_by(.file) | map(first)) + (.[$n:] | map(select(.action == "debug" and (.round | strings | IN($rs[]))))) | sort_by(.start) | reverse' --argjson k "$TADEBUGKEPT" --args "${dead[@]}" <<<"$a") || { echo '[]'; return; }
   for id in $(jq -r '.[] | .id | strings | select(test("^[0-9a-f]{12}$"))' <<<"$a"); do
     [ ! -r "$TESTACTS/$id.txt" ] || tx+=(--rawfile "t$id" "$TESTACTS/$id.txt")
   done

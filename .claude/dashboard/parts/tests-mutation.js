@@ -311,7 +311,8 @@
     return text ? md(a.action === 'judge' ? unverdict(text) : text) : h('p', 'board-from', 'No text.');
   }
   // The action a row's box shows: the one started here until the snapshot lists it, else the file's newest.
-  const rowAction = (file) => S.started.get(dk(file)) || actions().find((a) => a.file === file) || null;
+  // A debugger shows in the file's Debug run box (parts/tests-debug.js), not here.
+  const rowAction = (file) => S.started.get(dk(file)) || actions().find((a) => a.file === file && a.action !== 'debug') || null;
   // An Optimize issue's draft: the title the engine knows it by (OPTIMIZE, lib/speedproof.sh), the measured numbers, and
   // a judge's verdict (the one given, else the file's newest kept) with as much of the end of its text as the body
   // holds. Each line is printable (the server refuses a body with a tab or another control character in a line).

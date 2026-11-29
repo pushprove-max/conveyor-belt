@@ -341,6 +341,14 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       (w.donewhenAsks = w.donewhenAsks || []).push(url);
       return Promise.resolve(w.donewhenReply || { ok: false, status: 502, text: () => Promise.resolve('no Done-when detail') });
     }
+    // A debug run of the Tests page (GET debug?repo=…&round=…): w.debugBody(url) is the server's JSON for that address
+    // (null: it answers 502 with no debug run). w.debugAsks lists the addresses asked.
+    if (/^debug\?/.test(url)) {
+      assert.equal(opt, undefined, 'a debug run is read with a plain GET');
+      (w.debugAsks = w.debugAsks || []).push(url);
+      const b = w.debugBody ? w.debugBody(url) : null;
+      return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve('no debug run') });
+    }
     // The lines a card's review findings cite (GET excerpts?repo=…&card=…): w.excerptsReply is the server's answer; with
     // none, a 502. w.excerptsAsks lists the addresses asked.
     if (/^excerpts\?/.test(url)) {

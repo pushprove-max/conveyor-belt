@@ -1254,6 +1254,20 @@ Judge result starts with "Verdict:" and the verdict. When the verdict is speed u
 stabilise, the same button opens the Fix failures issue, with the causes that Judge found. The page scrolls to the
 issue, which shows the verdict, and the cursor is in its text.
 
+Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
+Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
+codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
+of these CLIs. Click Start to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
+nothing. The Debug run box of the file then shows the report of each debugger side by side: its CLI, model, effort
+and state, the Fault and Runs of its report, its Cause, and its Evidence lines. The build machine compares each
+Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"
+before its text. The box compares again each minute while it shows.
+When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does
+not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the report has no <heading>". Stop stops one
+debugger, and Stop all stops all of them. Full report shows the whole report and the diff. File this fix files an
+issue with the title "Fix <case> in <file>" and the Cause, Evidence, Fault, Runs and diff of the report. The list
+under the reports shows the earlier debug runs of the file. Click one to show it.
+
 The Timeline lists each Optimize issue filed for the file, each older "Speed up the test file" issue, and each card
 that an action on the Tests page started for the file with no GitHub issue. Each shows its link and its state: open,
 building, blocked (with the reason), landed (with the commit), or closed without landing. A card with no issue shows

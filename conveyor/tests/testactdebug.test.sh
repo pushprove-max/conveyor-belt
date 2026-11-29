@@ -129,6 +129,55 @@ t_tadebugkeep() {
   [ "$(cat "$wt/fix.txt" 2>&1)" = fixed ] && [ ! -e "$ST/testactions/$id.diff" ] || fail "the debugger $id's worktree with its fix was not kept: $(ls -a "$wt" "$ST/testactions" 2>&1)"
   [ "$(cat "$STUB/td-ran.$id" 2>&1)" = 'Queue: one' ] || fail "the debugger $id's run list did not name the case 'Queue: one' alone: $(cat "$STUB/td-ran.$id" 2>&1)"
 }
+# Bugs it catches: the Board's Debug run box told "matches main" for an Evidence line main has changed since the run
+# (or the other way round), or for a path:line the run's commit does not have; a path:line out of the Evidence part
+# (under Fault here) taken as evidence; a debugger of another round shown in this one; a round with main past its
+# commit not counted as moved; a report or diff the Board cannot read whole; a line near the top of a file bigger
+# than a pipe holds (big.sh, 2.7 MB, so the early end is sure) told as gone: the line's read ended git show early, and pipefail failed the read.
+t_tadebugdetail() {
+  tasetup; local sha out a=0123456789ab b=abcdef012345 c=fedcba987654
+  printf '%s\n' 'one' 'two' 'three' > "$R/src.sh" && seq 1 400000 > "$R/big.sh" && git -C "$R" add src.sh big.sh && git -C "$R" commit -qm 'a source' || fail "the source could not be committed"
+  sha=$(git -C "$R" rev-parse HEAD) && mkdir -p "$ST/testactions" || fail "the debug run could not be set up"
+  for x in "$a 1 $a" "$b 2 $a" "$c 3 $c"; do
+    set -- $x
+    jq -cn --arg id "$1" --argjson q "$2" --arg r "$3" --arg h "$sha" '{id: $id, action: "debug", file: "tests/x.test.sh", case: "one", commit: $h, round: $r, asked: $q,
+      cli: "claude", model: "m", effort: "low", state: "done"}' > "$ST/testactions/$1.json" || fail "the record $1 could not be written"
+  done
+  printf '%s\n' 'Cause: a shared port' '## Evidence' 'src.sh:1 reads one' '- `src.sh:2` reads two' 'gone.sh:5 is no file' 'src.sh:9 is past its end' 'big.sh:2 reads 2' 'Fault: test' 'src.sh:3 is not evidence' 'Runs: before: 9 of 20 failed; after: 10 of 10 passed' 'Fix:' > "$ST/testactions/$a.txt"
+  printf 'diff --git a/src.sh b/src.sh\n' > "$ST/testactions/$a.diff"
+  printf '%s\n' 'one' 'TWO' 'three' > "$R/src.sh" && git -C "$R" commit -qam 'main moves' || fail "main could not move"
+  out=$(loop history debug "$a" 2>&1) || fail "history debug $a failed: $out"
+  jq -e --arg h "$sha" --arg m "$(git -C "$R" rev-parse HEAD)" '.round == "0123456789ab" and .commit == $h and .main == $m and .moved == 1
+    and ([.debuggers[].id] == ["0123456789ab", "abcdef012345"]) and (.debuggers[0].text | startswith("Cause: a shared port\n## Evidence"))
+    and .debuggers[0].diff == "diff --git a/src.sh b/src.sh\n" and .debuggers[0].diffCut == false
+    and .debuggers[0].evidence == [{path: "src.sh", line: 1, at: "same"}, {path: "src.sh", line: 2, at: "changed"}, {path: "gone.sh", line: 5, at: null}, {path: "src.sh", line: 9, at: null}, {path: "big.sh", line: 2, at: "same"}]
+    and .debuggers[1].text == null and .debuggers[1].diff == null and .debuggers[1].evidence == []' <<<"$out" > /dev/null \
+    || fail "history debug $a does not give the round's two debuggers with each Evidence line of the report compared at the run's commit and on main now: $out"
+  # A round whose record names no commit compares nothing: an empty commit read main's index, which matches main.
+  jq -c 'del(.commit)' "$ST/testactions/$c.json" > "$ST/testactions/$c.new" && mv "$ST/testactions/$c.new" "$ST/testactions/$c.json" \
+    && printf '%s\n' 'Evidence:' 'src.sh:1 reads one' > "$ST/testactions/$c.txt" || fail "the round $c could not be written"
+  out=$(loop history debug "$c" 2>&1) && jq -e '.moved == null and .debuggers[0].evidence == [{path: "src.sh", line: 1, at: null}]' <<<"$out" > /dev/null \
+    || fail "history debug $c, a round with no commit, compared its Evidence line with something: $out"
+  out=$(loop history debug 111111111111 2>&1); [ $? = 1 ] || fail "history debug of a round with no record did not fail: $out"
+}
+# Bugs it catches: the snapshot cut a debug round at its newest TATEXT_SHOWN (the round's older debugger left out), or
+# dropped a file's earlier rounds while their reports stayed on disk, so the Board's Debug run box lost them; or kept
+# more of a file's rounds than TADEBUGKEPT.
+t_tadebugacts() {
+  tasetup; local out x
+  mkdir -p "$ST/testactions" || fail "the records could not be set up"
+  # id, round, file and start: round aa0000000001 of x.test.sh across the cut (1 shown), an older round of x.test.sh,
+  # and a round of y.test.sh.
+  for x in 'aa0000000001 aa0000000001 x 05' 'cc0000000001 cc0000000001 y 04' 'aa0000000002 aa0000000001 x 03' 'bb0000000001 bb0000000001 x 02'; do
+    set -- $x
+    jq -cn --arg id "$1" --arg r "$2" --arg f "tests/$3.test.sh" --arg s "2026-11-01T10:$4:00Z" '{id: $id, action: "debug", file: $f, case: "one", round: $r,
+      start: $s, cli: "claude", model: "m", effort: "low", state: "done"}' > "$ST/testactions/$1.json" || fail "the record $1 could not be written"
+  done
+  # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
+  out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && TATEXT_SHOWN=1 TADEBUGKEPT=1 testacts | jq -c '[.[].id]')
+  [ "$out" = '["aa0000000001","cc0000000001","aa0000000002"]' ] \
+    || fail "with TATEXT_SHOWN=1 and TADEBUGKEPT=1, testacts does not list round aa0000000001 whole and each file's newest round alone: $out"
+}
 tdrefused() { # <the reason> <the words of testaction debug>...
   local why=$1 out; shift
   out=$(loop testaction debug "$@" 2>&1); [ $? = 2 ] && grep -qF -- "$why" <<<"$out" || fail "testaction debug $* was not refused (exit 2) with the reason $why: $out"

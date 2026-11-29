@@ -1957,8 +1957,9 @@ The checks of Fix hollow cases, Fix the waiting, Delete it and Make it run alone
 session changed the card. When a check no longer holds, the card is blocked with its reason.
 
 The snapshot's `testActions` holds `seat` (the Tests seat, or null), `limit` and `actions`: the records of the 20
-newest actions, running and kept, and of each file's newest older judge with a verdict, newest first; the other
-records stay in the state folder. Each also has `text`, the last 16,000 characters of its `<id>.txt` as it is at the
+newest actions, running and kept, of each file's newest older judge with a verdict, and of each debugger of a debug
+run that one of these is part of or that is one of a file's 5 newest debug runs, newest first; the other records stay
+in the state folder. Each also has `text`, the last 16,000 characters of its `<id>.txt` as it is at the
 snapshot (null when there is none), and `textCut`, true when that left the start out. So the Board's Tests page shows
 the text as it comes, and each result it lists has its text after the action ends and after a reload.
 
@@ -2234,7 +2235,11 @@ are. The Foreman's watcher asks for it when an issue it awaits is in neither `pu
 `metrics.cards` of the snapshot, so a push past the cut still wakes it.
 The snapshot's tests part keeps the newest 5 runs and test edits of each test file. `conveyor.sh history test <file>`
 prints the older ones of one file. The Board's Tests page asks the page server for them (`GET /older`) when you open
-the Timeline of that file. The Control tab's Landed today column shows the newest, and links to the Overview's Landed today for
+the Timeline of that file. `conveyor.sh history debug <round>` prints one debug run (the debuggers that one
+`testaction debug` started, by the id of the first): the commit of the run, main now, the commits of main since that
+commit, and the whole report and diff of each debugger, with each `path:line` of its report's Evidence part marked
+`same` (the line has the same text on main now), `changed`, or null (the commit has no such line). The Tests page asks
+the page server for it (`GET /debug`) when it shows that run. The Control tab's Landed today column shows the newest, and links to the Overview's Landed today for
 the older ones.
 
 ## Belt 3D

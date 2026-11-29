@@ -3,7 +3,9 @@
 # lib/snapshot.sh); `conveyor.sh history test <test file>`: the older runs and test edits of one test file, which the
 # snapshot leaves out (testolder(), lib/testfiles.sh); `conveyor.sh history donewhen <card id>`: a card's last
 # Done-when check item by item, which the snapshot leaves out too (dwdetail(), lib/donewhen.sh); `conveyor.sh history
-# excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree (exdetail(), lib/donewhen.sh).
+# excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree (exdetail(), lib/donewhen.sh);
+# `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
+# (tadebugdetail(), lib/testdebug.sh).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -17,6 +19,7 @@
 . "$HERE/lib/flaky.sh" || exit 1
 . "$HERE/lib/fulltest.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1
+. "$HERE/lib/testdebug.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/testrules.sh" || exit 1
 . "$HERE/lib/lane.sh" || exit 1
@@ -30,5 +33,6 @@ case $#:${2:-} in
   3:test) testolder "$3" ;;
   3:donewhen) dwdetail "$3" ;;
   3:excerpts) exdetail "$3" ;;
-  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id>]" >&2; exit 2 ;;
+  3:debug) tadebugdetail "$3" ;;
+  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | debug <round>]" >&2; exit 2 ;;
 esac

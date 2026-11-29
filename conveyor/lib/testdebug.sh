@@ -102,3 +102,50 @@ tadebugkeep() { # <worktree> <the action's path, $TESTACTS/<id>> <commit>
   rm -f "$2.diff.new" 2>/dev/null; echo "conveyor: the diff of the debugger's worktree could not be kept" >&2
   jq -cn --arg r "its diff could not be kept: its worktree $1 is left as it was" '$r'; return 1
 }
+# `conveyor.sh history debug <round>` (commands/history.sh): what the Board's Debug run box needs of one round that the
+# snapshot does not carry, read afresh on each ask (GET /debug of the Board server, dashboard.sh --debug): the round's
+# commit, main (main's commit now) and moved (main's commits past that commit), and each debugger of the round, first
+# asked first, with its whole report (text, null with none yet), its diff (null with none, cut to TADEBUGDIFF
+# characters: diffCut) and evidence: each path:line of its report's Evidence part (its lines from the Evidence heading
+# to the next heading; the first path:line of a line, at most TADEBUGEVID), with at "same" when that line's text at
+# commit is the text of that line on main now, "changed" when main has another text there or no such line or file, and
+# null when commit has no such line (a path the report names wrong: nothing to compare). Exit 2 for a round of another
+# shape, 1 for a round with no record.
+TADEBUGDIFF=20000 TADEBUGEVID=20
+tadebugdetail() { # <round>
+  local fs=() a sha main moved=null e t p n was now at=() x=()
+  [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] || { echo "usage: conveyor.sh history debug <round>, the 12-character id of its first debugger" >&2; return 2; }
+  [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
+  [ -e "${fs[0]:-}" ] && a=$(jq -cs --arg r "$1" 'map(objects | select(.action == "debug" and .round == $r and (.id | strings | test("^[0-9a-f]{12}$"))))
+    | sort_by(.asked // 0)' "${fs[@]}" 2>/dev/null) && [ "$a" != '[]' ] || { echo "conveyor: no debug run $1" >&2; return 1; }
+  sha=$(jq -r '.[0].commit | strings' <<<"$a")
+  main=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || main=''
+  [ -z "$sha" ] || [ -z "$main" ] || moved=$(git -C "$MAIN" rev-list --count "$sha..$main" 2>/dev/null) || moved=null
+  for t in $(jq -r '.[].id' <<<"$a"); do
+    [ ! -r "$TESTACTS/$t.txt" ] || x+=(--rawfile "t$t" "$TESTACTS/$t.txt")
+    [ ! -r "$TESTACTS/$t.diff" ] || x+=(--rawfile "d$t" "$TESTACTS/$t.diff")
+  done
+  # The Evidence lines of each report, one "<id><TAB><path><TAB><line>" a line, in the order of the reports.
+  e=$(jq -r --argjson m "$TADEBUGEVID" "${x[@]}" '$ARGS.named as $x | .[] | .id as $id | ($x["t\($id)"] // "") | split("\n")
+    | (map(test("^[#*\\s]*Evidence[*\\s]*(:|$)")) | index(true)) as $s | if $s == null then empty else .[$s:]
+      | (.[1:] | map(test("^[#*\\s]*(Cause|Evidence|Fault|Runs|Fix)[*\\s]*(:|$)")) | index(true)) as $z | .[:(if $z == null then length else $z + 1 end)]
+      | [.[] | first(capture("(?<p>[A-Za-z0-9._@+][A-Za-z0-9._@+/-]*):(?<n>[1-9][0-9]{0,6})"))?] | .[:$m][] | "\($id)\t\(.p)\t\(.n)" end' <<<"$a" 2>/dev/null) || e=''
+  while IFS=$'\t' read -r t p n; do
+    [ -n "$t" ] || continue
+    # With no commit or no main, no compare: an empty commit would read main's index (git show :<path>).
+    if [ -z "$sha" ] || [ -z "$main" ] || ! was=$(tadebugline "$sha" "$p" "$n"); then at+=(null)
+    elif now=$(tadebugline "$main" "$p" "$n") && [ "$was" = "$now" ]; then at+=('"same"')
+    else at+=('"changed"'); fi
+  done <<<"$e"
+  jq -cn --arg r "$1" --arg h "$sha" --arg mn "$main" --argjson mv "$moved" --argjson a "$a" --argjson dm "$TADEBUGDIFF" --arg e "$e" "${x[@]}" \
+    '$ARGS.named as $x | ($ARGS.positional | map(fromjson)) as $at
+    | ([$e | split("\n")[] | select(. != "") | split("\t")] | to_entries | map(.value as [$id, $p, $n] | {id: $id, path: $p, line: ($n | tonumber), at: $at[.key]})) as $ev
+    | {round: $r, commit: (if $h == "" then null else $h end), main: (if $mn == "" then null else $mn end), moved: $mv,
+       debuggers: [$a[] | .id as $id | ($x["d\($id)"] // null) as $d | {id: $id, cli, model, effort, state, text: ($x["t\($id)"] // null),
+         diff: (if $d == null then null else $d[:$dm] end), diffCut: ($d != null and ($d | length) > $dm), evidence: [$ev[] | select(.id == $id) | del(.id)]}]}' \
+    --args "${at[@]}"
+}
+# Line <n> of <path> at <commit> of main's checkout; exit 1 when the file there has no such line, or no such file.
+# awk reads the file to its end: an awk that exits at the line ends git show with SIGPIPE on a big file, and pipefail
+# then fails a line that is there.
+tadebugline() { git -C "$MAIN" show "$1:$2" 2>/dev/null | awk -v n="$3" 'NR == n { print; f = 1 } END { exit !f }'; }

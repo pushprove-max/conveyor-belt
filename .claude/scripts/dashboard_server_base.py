@@ -118,7 +118,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # a saved revision's ID; Start and a check answer their receipt; an admin's alone),
 # or card-issue (Landed today's File on GitHub on a landed card with no GitHub issue, by its card id: `conveyor.sh
 # cardissue <card id>`, which answers the issue's address),
-# or the Tests page's actions: testaction (`conveyor.sh testaction`: judge, explain or run one file, stop one; an
+# or the Tests page's actions: testaction (`conveyor.sh testaction`: judge, explain or run one file, stop one, debug
+# one case of a file with 1 to 3 debuggers, each <cli>:<model>:<effort>, cli claude or codex; an
 # explain sends --time <zone> <12-hour | 24-hour>, the browser's time zone and its Time setting, first), tests
 # (its seat), mutate (Mutation check: `conveyor.sh mutate ask <file>...`, one ask for a list of files), testrules (Auto-file: `conveyor.sh testrules on|off|guard|set`), flaky-off (Keep a case off: `conveyor.sh
 # flaky off`, which files no issue), test-close (an issue closed with a comment, then `conveyor.sh flaky closed`) and test-issue (`conveyor.sh testissue`: an issue filed about a file with the title and body sent,

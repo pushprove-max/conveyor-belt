@@ -21,6 +21,8 @@ function show(acts = []) {
   return w;
 }
 const status = (w, f) => rowOf(w, f).lastElementChild;
+// A failure line's words, without its cases' Debug buttons (dashboard-view.tests-debug.test.mjs checks those).
+const lineWords = (li) => { const c = li.cloneNode(true); c.querySelector('.tests-debug-cases')?.remove(); return c.textContent; };
 const judged = (verdict, o = {}) => rec({ state: 'done', end: iso(Date.now()), verdict, text: `It shares a lock file.\nVERDICT: ${verdict}\n`, ...o });
 const CAUSES = [{ case: 'mergeclean', kind: 'shared state', reason: 'two cases write the same lock file' }];
 
@@ -48,9 +50,9 @@ test('Tests failures: an opened row lists each failure with its kind, card and c
   const more = open(w, MERGE);
   const items = Array.from(more.querySelectorAll('.tests-fail-list > li'));
   assert.deepEqual(items.map((li) => li.dataset.verdict), ['main', 'card', 'flaky']);
-  assert.match(items[0].textContent, /failed on main too · card #509 · mergeclean$/);
-  assert.match(items[1].textContent, /caught a card change · card #451 · mergeorder$/);
-  assert.match(items[2].textContent, /flaky · card #435 · mergeclean, mergewait$/);
+  assert.match(lineWords(items[0]), /failed on main too · card #509 · mergeclean$/);
+  assert.match(lineWords(items[1]), /caught a card change · card #451 · mergeorder$/);
+  assert.match(lineWords(items[2]), /flaky · card #435 · mergeclean, mergewait$/);
   const caught = more.querySelector('.tests-caught-list');
   assert.match(caught.textContent, /^Caught 1 card change \(the test did its job; not counted as Fails often\): #451$/);
   assert.equal(caught.querySelector('a').href, `${P}/451`);
@@ -130,7 +132,7 @@ test('Tests failures: a step with a card case and a main case is a catch for the
   // Bug it guards: the Failures list labelled the step by its one verdict, so mergeorder showed under "failed on main
   // too"; and a machine case took the step's verdict, so mergewait showed under it too. mergewait's machine verdict
   // (mainred.sh verdicts()) is said as the machine's, not as "no verdict on record".
-  const items = Array.from(open(w, MERGE).querySelectorAll('.tests-fail-list > li'), (li) => `${li.dataset.verdict}: ${li.textContent.replace(/^.* · (.+? · card #510 · .+)$/, '$1')}`);
+  const items = Array.from(open(w, MERGE).querySelectorAll('.tests-fail-list > li'), (li) => `${li.dataset.verdict}: ${lineWords(li).replace(/^.* · (.+? · card #510 · .+)$/, '$1')}`);
   assert.deepEqual(items, ['main: failed on main too · card #510 · mergeclean', 'card: caught a card change · card #510 · mergeorder', 'machine: a build machine fault · card #510 · mergewait'], `${said} lists each case under its own kind`);
   act(opened(w, MERGE), 'fix-failures').click();
   const body = act(opened(w, MERGE), 'issue-body').value;
