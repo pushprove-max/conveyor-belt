@@ -134,7 +134,13 @@ t_benefithold() {
 # the owner took the line out after the issue list was read (#7); when the history that names who put it there is
 # not read whole (#9 to #12); when a collaborator rewrote the issue under the owner's line (#13), even after the owner
 # then fixed a typo in the rewrite with no new yes (#14), also when that fix trims a trailing space from a copy of the
-# approval line the collaborator added, which makes two exact copies of the owner's line (#16). And the owner's line does not release the issue: the line of
+# approval line the collaborator added, which makes two exact copies of the owner's line (#16), or a leading space
+# (#17), or a leading space and a double space inside the line (#19); when the owner adds a line under the
+# collaborator's line in the opened text and then takes out only their own (#18); when the owner quotes the
+# collaborator's line as `> Benefit approved: ...` (#22), or fixes a typo in the words of the collaborator's approval
+# line with no new line (#23). And the owner's line does not
+# release the issue: when it takes the place of a collaborator's note that only names the approval (#20), or when the
+# owner takes out the collaborator's line and keeps their own (#21); the line of
 # the account gh is signed in
 # as, which is not the repository's owner (#2: an organization owns the repository, and its owner runs Conveyor), the
 # owner's line in a collaborator's issue as procedures.md says (#5), the owner's line put back after a collaborator
@@ -164,7 +170,20 @@ t_benefitowner() {
      {number: 15, held: false, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop the index."), v("m"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")],
       body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
      {number: 16, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\nBenefit approved: 2026-11-27 "),
-      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"}]
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 17, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\n Benefit approved: 2026-11-27"),
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 18, held: true, author: "c", edits: [v("c"; $b), v("o"; "\($b)\nBenefit approved: 2026-11-28"), v("o"; $b)]},
+     {number: 19, held: true, author: "c", edits: [v("c"; $a), v("m"; $b), v("c"; "\($b)\nAlso drop teh index.\n Benefit  approved: 2026-11-27"),
+      v("o"; "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27")], body: "\($b)\nAlso drop the index.\nBenefit approved: 2026-11-27"},
+     {number: 20, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved? Waiting for the owner."), v("o"; "\($a)\n\nBenefit approved: 2026-11-28")],
+      body: "\($a)\n\nBenefit approved: 2026-11-28"},
+     {number: 21, held: false, author: "c", edits: [v("c"; $b), v("o"; "\($b)\nBenefit approved: 2026-11-28"), v("o"; "\($a)\n\nBenefit approved: 2026-11-28")],
+      body: "\($a)\n\nBenefit approved: 2026-11-28"},
+     {number: 22, held: true, author: "c", edits: [v("c"; $b), v("o"; "\($b)\n\n> Benefit approved: 2026-11-27\n\nThat line is not my yes.")],
+      body: "\($b)\n\n> Benefit approved: 2026-11-27\n\nThat line is not my yes."},
+     {number: 23, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'
