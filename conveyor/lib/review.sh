@@ -202,12 +202,12 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 }
 # The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
-# the writing method (STE80, prompts.sh), the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md, which Codex reads
+# the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md, which Codex reads
 # by itself. Fails, saying what could not be written. <shell> is what it is told of its shell (REVIEW_SAY), else none.
 noshell() { # <worktree> <brief> <instructions> [<shell>]
   local p
-  rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" && cp "$STE80" "$1.rv/ste80.md" || { echo "the staged change or the writing method could not be written for the review"; return 1; }
-  p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large. The file $STE80 is the file $1.rv/ste80.md: read it there."
+  rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
+  p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
     || { echo "the port's difference could not be written for the review"; return 1; }
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).

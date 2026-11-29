@@ -77,6 +77,48 @@ EOF
   # Its pack sets no review.proof: the realistic-proof bar is off (t_reviewproof, below).
   jq -e '.review.proof == null' "$R/.conveyor/project.json" >/dev/null || fail "the test pack sets review.proof"
   proofcheck unset
+  shortrule "$a"
+}
+
+# The reviewer's writing rule is a short block (STE, lib/prompts.sh), not the whole STE80 Humanizer. Bug: the prompt
+# named rules/ste80.md, so each review read its 220 lines (about 3,800 tokens) again on every turn; or the block lost
+# the finding form, so the findings no longer parse.
+shortrule() { # <prompt file>
+  local f
+  f=$(tr '\n' ' ' < "$1" | tr -s ' ')
+  ! grep -qi 'ste80' <<<"$f" || fail "the review prompt in $1 still names ste80.md: $(grep -oi '[^ ]*ste80[^ ]*' <<<"$f" | head -n 1)"
+  grep -qF 'Write in plain English: short sentences, one idea in each, active voice, the same word for the same thing each time, no filler and no hedging.' <<<"$f" \
+    && grep -qF 'Keep the form these instructions give each line: `[P1] file:line what. Proof: ...` for a finding' <<<"$f" \
+    || fail "the review prompt in $1 lacks the short writing rule with the finding form [P1] file:line what. Proof:"
+}
+
+# Bug: a review with no shell was handed a copy of ste80.md in its .rv folder, and its prompt named it. It calls
+# noshell() alone, on a worktree with one staged file: no card runs.
+t_reviewnoshell() {
+  local w=$T/$CASE/wt p
+  git init -q "$w" && echo one > "$w/a.txt" && git -C "$w" add a.txt || fail "the worktree could not be made"
+  # shellcheck disable=SC2034 # TRYFOLD (lib/session.sh's) is read by the sourced lib/review.sh
+  p=$(TRYFOLD=''; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") || fail "noshell failed: $p"
+  [ "$(ls -A "$w.rv")" = staged.diff ] && grep -qx '+one' "$w.rv/staged.diff" \
+    || fail "the .rv folder of a review with no shell holds other than the staged diff: $(ls -A "$w.rv")"
+  ! grep -qi 'ste80' <<<"$p" && grep -qF "is the file $w.rv/staged.diff." <<<"$p" \
+    || fail "the prompt of a review with no shell names ste80.md, or not the staged diff: $p"
+}
+
+# The review of a fix alone (FIXREVIEW, card()) has the same short writing rule as a first review. Bug: the rule was
+# left with REVIEWHEAD's review only, so the review after a fix had none, or still named ste80.md.
+t_fixreviewrule() {
+  setup "[$(issue 7 2026-01-01)]"
+  sed -i 's|^cat > /dev/null; echo x >> "$STUB/reviews";|echo x >> "$STUB/reviews"; cat > "$STUB/prompt.$(wc -l < "$STUB/reviews")";|' "$STUB/codex"
+  # The fix adds one line to the build's one: no more than review.rereviewWhole of the change, so the review is of the fix alone.
+  echo 'echo "fix$(wc -l < "$STUB/sessions")" >> a.txt' > "$STUB/build"
+  printf '%s\n' '[P1] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' 'EARLIER: E1 holds' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
+  # loop: only card()'s review loop builds the prompt of the review of a fix alone, FIXREVIEW in place of REVIEWHEAD
+  loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
+  grep -q '^Review the fix of the last review.s findings, not the whole staged change' "$STUB/prompt.2" \
+    || fail "the review after the fix was not of the fix alone: $(head -n 1 "$STUB/prompt.2" 2>&1)"
+  shortrule "$STUB/prompt.2"
 }
 
 # The realistic-proof bar is the pack's review.proof, off unless the project sets it. Bugs: a project that never

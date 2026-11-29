@@ -6,7 +6,8 @@ them:
 - [STE80 Humanizer](https://github.com/Dodaios/ste80-humanizer) by Dodaios, MIT licence (`conveyor/rules/ste80-LICENSE`):
   the writing rules for the Board's texts, the engine's reason texts and these pages, a pinned copy in
   `conveyor/rules/ste80.md`. Its Pass 1 is adapted from [humanizer](https://github.com/blader/humanizer) by Siqi Chen,
-  MIT licence, in the same licence file.
+  MIT licence, in the same licence file. The reviewer of a card does not read this copy. It gets a short plain-English
+  rule ([Review and the judge](cards.md#review-and-the-judge)).
 - [three.js](https://threejs.org) by the three.js authors, MIT licence (`.claude/dashboard/vendor/three/LICENSE`): the
   Board's 3D belt view, a copy in `.claude/dashboard/vendor/three/`.
 

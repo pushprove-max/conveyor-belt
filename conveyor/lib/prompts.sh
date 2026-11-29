@@ -261,17 +261,14 @@ cardsettings() { # <file>
           then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end
     else error("\($h) is not {\"hooks\": {<event>: [...]}}") end' --arg h "$h" "$CARD_SETTINGS" > "$1"
 }
-# The writing method: the pinned copy of the STE80 Humanizer in this engine (rules/ste80.md, its licence beside it).
-# STE is the block the reviewer (REVIEWT) is given, so the findings and the issue bodies made of them read plainly on
-# the Board. The judge writes one-line reasons and is given a few lines of its own (JUDGE, review.sh), not this file.
-# A session with no shell reads its copy of the file in the folder beside the worktree (noshell(), review.sh). The
-# block holds no single quote.
-STE80=$HERE/rules/ste80.md
-STE='Write all the text that you write by the method in the file '"$STE80"' (STE80 Humanizer). Apply both
-of its passes: Pass 1 removes the signs of AI writing, and Pass 2 rebuilds each sentence 80% of the way to
-ASD-STE100. Keep the form that these instructions give each line: `[P1] file:line what. Proof: ...` for a finding,
-`F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of files, commands, settings
-and functions.'
+# STE is the reviewer's writing rule (REVIEWT, and so FIXREVIEW's review too), so the findings and the issue bodies
+# made of them read plainly on the Board. It is a few lines, not the pinned STE80 Humanizer (rules/ste80.md, which
+# the docs pages follow): that file cost every review its whole size. The judge has its own few lines (JUDGE,
+# review.sh). The block holds no single quote.
+STE='Write in plain English: short sentences, one idea in each, active voice, the same word for the same thing
+each time, no filler and no hedging. Keep the form these instructions give each line: `[P1] file:line what.
+Proof: ...` for a finding, `F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of
+files, commands, settings and functions.'
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
 # Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW,
 # card()) is given FIXREVIEW in its place.

@@ -2196,6 +2196,11 @@ would catch; a test that only finds text in a source file, where the behaviour c
 one-line comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not);
 unrequested placeholder UI is a P1 finding; and a smaller change that fully solves the issue is a finding.
 
+Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
+short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The
+rule keeps the form of each line, `[P1] file:line what. Proof: ...` for a finding, and the names of files, commands,
+settings and functions. The prompt does not name `rules/ste80.md`, and a review with no shell gets no copy of it.
+
 Every review of a change is told what not to raise, under "Do not raise these" after its instructions: the project's
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
 the last 20 declined findings the owner has not asked to be built, each as its reason and the finding. Only a line

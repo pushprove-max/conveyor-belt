@@ -393,6 +393,10 @@ needs. `any`, the default, takes any proof that can be reproduced. `real` asks f
 runs: its real config, commands and inputs. A finding with no such proof becomes an `UNPROVEN:` line, which never
 holds the verdict. A security finding needs only a proof that can be reproduced.
 
+The reviewer is told to write in plain English: short sentences with one idea in each, active voice, the same word
+for the same thing, no filler and no hedging. It keeps the form of each line, such as
+`[P1] file:line what. Proof: ...` for a finding, and the names of files, commands, settings and functions.
+
 The proof of a finding ends with `At <file:line>: ` and the text of that line in backticks: the one line of the code that
 makes the proof true. The engine reads that line in the staged change, with each run of spaces taken as one space, and
 marks the finding `proof line: match` when the text is the same. It marks it `differs` when the text is other or the line
