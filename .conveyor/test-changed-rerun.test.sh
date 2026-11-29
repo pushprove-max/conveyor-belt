@@ -134,6 +134,21 @@ p_nodecases() {
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | sorted)
   [ "$got" = "three two " ] && [ "$(cat "$T/rc")" = 0 ] && ok "a node test file a change selects leaves out the cases the list's off lines name" || no "node, off cases: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
 }
+# Bug it catches: a Python (unittest) test file ran whole whatever the list's `fail` line named of its cases, so a
+# debugger's one-file run of one case (conveyor.sh testaction debug, test.fileCommand) also ran the file's other
+# cases. A real Python test file: its `fail` case runs alone by its whole name, and test_one_more, whose name holds
+# test_one, does not run with it.
+p_pycases() {
+  local n=board/__tests__/p.test.py
+  mkdir -p "$R/board/__tests__"
+  printf "import os\nimport unittest\nR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ran')\n\n\ndef r(s):\n    with open(R, 'a') as f:\n        f.write(s + '\\\\n')\n\n\nclass C(unittest.TestCase):\n    def test_one(self):\n        r('one')\n\n    def test_one_more(self):\n        r('more')\n\n    def test_two(self):\n        r('two')\n\n\nif __name__ == '__main__':\n    unittest.main()\n" > "$R/$n"
+  git -C "$R" add -A && git -C "$R" commit -qm py
+  printf 'fail\t%s\ttest_one\n' "$n" > "$T/rerun"
+  rm -f "$R/ran"; (cd "$R" && CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun bash .conveyor/test-changed.sh --file "$n") > "$T/out" 2>&1; echo $? > "$T/rc"
+  got=$(ranlines "$R/ran" | tr '\n' ' ')
+  [ "$got" = "one " ] && [ "$(cat "$T/rc")" = 0 ] && ok "a one-file run of a Python test file runs only the list's failed case" \
+    || no "python, --file $n with rerun 'fail $n test_one': ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
+}
 # Bug it catches (issue 469): a case the loop keeps off card runs as flaky (conveyor.sh flakyoff()) ran again once a
 # fix's `changed` line selected its area: the fresh cases were added back after the `ok` lines were taken out. Its `off`
 # line keeps it off whatever selects it: a changed file of its area, or of an "all" area (the whole runner otherwise).
@@ -457,7 +472,7 @@ p_mapmainentry() {
     || no "--file conveyor/tests/a.test.sh after main added x2.sh to area a: ran '$got': $(cat "$T/out")"
 }
 
-for p in rerun mainrun mainwhole nodecases flakyoff slowoff killed fixengine fixtest mainmoved fixpassed \
+for p in rerun mainrun mainwhole nodecases pycases flakyoff slowoff killed fixengine fixtest mainmoved fixpassed \
   core firstwhy handrun noarea why unlisted cover linked mapmainother mapmainentry; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do

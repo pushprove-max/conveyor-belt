@@ -84,8 +84,8 @@
 # no file that passed, and of the engine's runner only the cases that failed, when the run before named them, else
 # those of its selection that did not print `ok <case>` (a runner killed part-way). A file the list names failed cases
 # of runs even when no changed file selects it (the loop runs a card's failing cases on main, where nothing changed):
-# of the engine's runner, those cases, when the list names one of its cases; of a node test file, those cases alone; a
-# `fail` line naming no case (a file that failed naming none), the file whole; of an engine case file, each of its
+# of the engine's runner, those cases, when the list names one of its cases; of a node or Python test file, those cases
+# alone; a `fail` line naming no case (a file that failed naming none), the file whole; of an engine case file, each of its
 # cases, through the runner (the run of one file by hand: conveyor.sh testaction run), and with a case the file does
 # not have (the split check's conveyor-no-case), the runner with no case, timed as that file: its start-up.
 # A node test file it runs leaves out each case an `ok` line of the list names, as the runner does (the loop keeps a
@@ -1925,7 +1925,7 @@ if [ -s "$RERUN" ]; then
   [ -z "$ONE" ] || again=$(tr ' ' '\n' <<<"$again" | grep -xFf <(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$ONE") | tr '\n' ' ')
   # A file the list names failed cases of runs though no change selects it: the loop runs a card's failing cases on
   # main (mainred.sh verdicts()), where nothing changed. Of the engine's runner, only when a case it names is one; of
-  # a node test file, those cases alone (only, below). A `fail` line naming no case (a file that failed naming none, or
+  # a node or Python test file, those cases alone (only, below). A `fail` line naming no case (a file that failed naming none, or
   # ran out of time) runs its file whole, the runner too. In one-file mode the file is chosen already, and a `fail` line
   # naming a case of it (conveyor.sh testaction debug) still runs that case alone.
   whole=$(awk -F'\t' '$1 == "fail" && $3 == "" {print $2}' "$RERUN")
@@ -2180,7 +2180,8 @@ NODEHOLD="data:text/javascript,import { afterEach, beforeEach } from 'node:test'
 # `ok` line (one the loop keeps off as flaky, conveyor.sh flakyoff(), or that passed in a run killed part-way) or of an
 # `off` line (one kept off as flaky). Run
 # alone: each case of a `fail` line, when only such lines select the file (the run of a card's failing cases on main).
-# A Python or other shell test file has no such option: it runs whole.
+# A Python test file runs only those `fail` cases too (pycases, below); it has no option to leave a case out. Another
+# shell test file runs whole.
 nodecases() { # <node test file>
   local k f c p; nargs=()
   [ -s "$RERUN" ] || return 0
@@ -2188,6 +2189,18 @@ nodecases() { # <node test file>
     [ "$f" = "$1" ] && [ -n "$c" ] || continue
     p="^$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$c")\$"
     if [ "$k" = ok ] || [ "$k" = off ]; then nargs+=("--test-skip-pattern=$p"); elif [ "$k" = fail ] && [ -n "${only[$1]:-}" ]; then nargs+=("--test-name-pattern=$p"); fi
+  done < "$RERUN"
+}
+# pycases <Python test file>: of a Python (unittest) test file, the cases the list says to run alone, as unittest's
+# options (pargs): each case of a `fail` line, when only such lines select the file (nodecases, above), as `-k *.<case>`,
+# its whole method name (a pattern with a `*` is matched as given against `<module>.<class>.<method>`; one with
+# none would match any name that holds it). A glob character in the name is matched as itself. Bug: the file ran
+# whole, so a debugger's run of one case (conveyor.sh testaction debug) ran every case of the file.
+pycases() { # <Python test file>
+  local k f c; pargs=()
+  [ -s "$RERUN" ] && [ -n "${only[$1]:-}" ] || return 0
+  while IFS=$'\t' read -r k f c; do
+    [ "$k" = fail ] && [ "$f" = "$1" ] && [ -n "$c" ] && pargs+=(-k "*.$(sed 's/[][*?]/[&]/g' <<<"$c")")
   done < "$RERUN"
 }
 # nostart <why>: no file of the run starts, as its temp file or folder could not be made (a full /tmp, or one out of
@@ -2582,7 +2595,7 @@ for t in "${order[@]}"; do
     # place of the files it starts.
     case $t in
       *.mjs) nodecases "$t"; failstop fshare "$t" env "${mk[@]}" ${ld:+"CONVEYOR_TEST_LINES=$ld"} ${FAILFAST:+"CONVEYOR_TEST_FAILFAST=$FAILFAST"} "${NODETEST[@]}" ${FAILFAST:+"--import=$NODEHOLD"} "${nargs[@]}" "$t" ;;
-      *.py) fshare "$t" env "${mk[@]}" python3 "$t" ${FAILFAST:+-f} ;;
+      *.py) pycases "$t"; fshare "$t" env "${mk[@]}" python3 "$t" ${FAILFAST:+-f} "${pargs[@]}" ;;
       *.ts|*.tsx) plugintest "$t" ;;
       # An engine case file's run with no case (nocase, above): a selection of a blank, which the file keeps (it gives
       # the runner all its cases only when none is set) and in which the runner finds no case.
