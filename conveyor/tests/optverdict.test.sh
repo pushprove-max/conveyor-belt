@@ -399,6 +399,19 @@ t_optdirectescape() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'gone one' ] || fail "cases with escaped quotes in their names were read as gone: exit $RC, $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: speedproof.sh casestarts() read a case start in the text of a heredoc or a quoted string of a shell
+# test file (t_three() in the file a case writes), or in a triple-quoted string of a Python one, as a case of the file,
+# so casesgone() held a case the file does not run, and the debugger's check (tadebug()) took it as a case.
+t_casesfixture() {
+  setup '[]'
+  mkdir -p "$T/$CASE/wt"
+  printf '%s\n' 't_one() {' "  cat > a.sh <<'EOF'" 't_three() { :; }' 'EOF' "  echo '" 't_four() { :; }' "' > b.sh" '}' > "$T/$CASE/wt/f.test.sh" \
+    && printf '%s\n' 'X = """' 'def test_doc():' '"""' 'def test_real():' '    pass' > "$T/$CASE/wt/test_f.py" || fail "the test files"
+  fx_in "casesgone \"\$T/\$CASE/wt\" f.test.sh \"\$(printf '%s\n' one three four)\"; casesgone \"\$T/\$CASE/wt\" test_f.py \"\$(printf '%s\n' test_doc test_real)\""
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'three four test_doc' ] \
+    || fail "casesgone of one, three, four in f.test.sh and of test_doc, test_real in test_f.py did not read the cases in fixture text as gone: exit $RC, $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#799): card() sends a Rewrite as a direct check card (REWRITE) to speedproof.sh optproof(); without that route it
 # goes to the bug-card check, which never reads its DIRECT lines, so a build that drops the case relpin they name is
 # not blocked for it. A whole card run, as only it shows which check card() picks for the issue's title.

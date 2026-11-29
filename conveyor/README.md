@@ -1957,7 +1957,10 @@ worktree is removed. When the diff cannot be written, the debugger ends `failed`
 runs for 45 minutes at most. A debugger runs on `claude` or `codex`. The command refuses (exit 2) a 4th debugger, a
 case the file does not have by its whole name, a path that is not a test file of main, an effort
 that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
-debugger, one on a line.
+debugger, one on a line. A case name in fixture text, such as a heredoc or a quoted string, is not a case of the
+file. A JavaScript case name made by a template string is a case when the loops round the test can make it. When
+the code holds a value of a loop in a place that is not the loop head, such as a const or `Object.entries()`, a name
+that fits the template is refused, and the message names the line of the template.
 
 `conveyor.sh testissue <test file> <title> <body>` is the Board's File an issue about one test file: it files the
 issue through the GitHub write path, with the pack's type and its last priority, prints its address, and keeps
