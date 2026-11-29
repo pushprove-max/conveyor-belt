@@ -94,15 +94,25 @@ t_attemptsgivenback() {
 
 # Bug it catches: a retry's brief named a round's diff beside the old worktree after block() had moved it to the
 # card's kept folder, or `retry --fresh` on to kept-dropped. A diff is named where it is now, and not when it is gone.
+# Also catches: each entry here (a 600-character approach, two 300-character reasons and 2000 characters of tests) is
+# over its share of the room, and the cut dropped its Diff line, which comes last in the entry.
 t_attemptsdiff() {
+  local o e
   setup '[]'
+  for e in cK-7:1 cD-7:2 cG-7:3; do
+    jq -cn --arg c "${e%:*}" --argjson r "${e#*:}" --arg d "${e%:*}.rounds/${e#*:}.diff" '{card: $c, round: $r, kind: "fix", approach: ("A" * 600),
+      findings: [range(2) | {id: "E\(.)", reason: ("R" * 300)}], tests: ("T" * 2000), diff: $d}'
+  done > "$T/$CASE/in"
   # shellcheck disable=SC2016 # expanded by fx_in's eval
   FXWT=$T/$CASE/none fx_in 'mkdir -p "$ST/kept/cK-7/cK-7.rounds" "$ST/kept-dropped/20260101T000000Z-7/cD-7/cD-7.rounds" && touch "$ST/kept/cK-7/cK-7.rounds/1.diff" "$ST/kept-dropped/20260101T000000Z-7/cD-7/cD-7.rounds/2.diff" || exit 3
-    for e in cK-7:1 cD-7:2 cG-7:3; do attempt 7 "{\"card\": \"${e%:*}\", \"round\": ${e#*:}, \"kind\": \"fix\", \"diff\": \"$CARDS/${e%:*}.rounds/${e#*:}.diff\"}" || exit 3; done
+    while read -r a; do attempt 7 "$(jq -c --arg p "$CARDS/" ".diff = \$p + .diff" <<<"$a")" || exit 3; done < "$T/$CASE/in"
     attempts 7 > "$T/$CASE/out"'
   [ "$RC" = 0 ] || fail "the entries could not be written or read: $(cat "$T/$CASE/run.out")"
-  [ "$(grep '^Diff: ' "$T/$CASE/out" | tr '\n' ,)" = "Diff: $ST/kept-dropped/20260101T000000Z-7/cD-7/cD-7.rounds/2.diff,Diff: $ST/kept/cK-7/cK-7.rounds/1.diff," ] \
-    || fail "the diffs of cK-7 (in kept), cD-7 (in kept-dropped) and cG-7 (gone) are not named where they are now: $(cat "$T/$CASE/out")"
+  o=$(cat "$T/$CASE/out")
+  [ "$(grep '^Diff: ' <<<"$o" | tr '\n' ,)" = "Diff: $ST/kept-dropped/20260101T000000Z-7/cD-7/cD-7.rounds/2.diff,Diff: $ST/kept/cK-7/cK-7.rounds/1.diff," ] \
+    || fail "the diffs of cK-7 (in kept), cD-7 (in kept-dropped) and cG-7 (gone), of entries over their share, are not named where they are now: ${o:0:300} ... ${o: -600}"
+  [ "${#o}" -le 4000 ] && [ "${o##*$'\n'}" = '# End of the earlier attempts' ] && [ "$(grep -c '^Approach: AAAA' <<<"$o")" = 3 ] \
+    || fail "attempts of 3 long entries printed ${#o} characters (4000 at most), lost its end line or an entry's approach: ${o:0:300} ... ${o: -200}"
 }
 
 # Bug it catches: a Test-step fix was told nothing of the earlier attempts, and its failure was recorded nowhere. The
