@@ -149,7 +149,9 @@ guard() { # payload [hook file]: the hook's run on the payload, noted for the FA
   said_in "$1"; timeout 20 bash "${2:-$HOOK}" <<<"$1"
 }
 
-run() { # payload -> 0 silent success, 2 visible advisory success, other failure
+# Each node start loads TypeScript and is most of this file's cost, so a case
+# that reads the advice text too passes a file for the stderr of the same run.
+run() { # payload [stderr copy] -> 0 silent success, 2 visible advisory success, other failure
   local out err rc
   out=$(mktemp "$TMP/native-XXXXXX")
   err=$(mktemp "$TMP/advisory-XXXXXX")
@@ -164,11 +166,8 @@ run() { # payload -> 0 silent success, 2 visible advisory success, other failure
   else
     echo 0
   fi
+  [ -z "${2:-}" ] || cp "$err" "$2"
   rm -f "$out" "$err"
-}
-
-run_err() { # payload -> stderr
-  { CLAUDE_PROJECT_DIR="$REPO" guard "$1" >/dev/null; } 2>&1
 }
 
 NEW="$REPO/src/services/__tests__/second-transfer.test.ts"
@@ -188,10 +187,9 @@ printf "import { createTransfer } from '../transfer-service';\n" \
 MAIN_DUP=$(write "$MAIN/src/services/__tests__/second-transfer.test.ts" \
   "import { createTransfer } from '../transfer-service';
 ")
-check "the same duplicate is allowed from the main checkout" 0 \
-  "$(CLAUDE_PROJECT_DIR="$MAIN" guard "$MAIN_DUP" >/dev/null 2>&1; echo $?)"
-check "standing down in the main checkout is SILENT" "" \
-  "$(CLAUDE_PROJECT_DIR="$MAIN" guard "$MAIN_DUP" 2>&1)"
+MAIN_OUT=$(CLAUDE_PROJECT_DIR="$MAIN" guard "$MAIN_DUP" 2>&1); MAIN_RC=$?
+check "the same duplicate is allowed from the main checkout" 0 "$MAIN_RC"
+check "standing down in the main checkout is SILENT" "" "$MAIN_OUT"
 
 # ...but a tree that is NO CHECKOUT AT ALL is not a main checkout. Both git
 # questions answer nothing there, and two empty strings compare equal -- which
@@ -203,14 +201,10 @@ ln -sfn "$(cd "$HOOKS/../.." && pwd -P)/node_modules" "$NOGIT/node_modules"
 echo 'export const createTransfer = () => 1;' > "$NOGIT/src/services/transfer-service.ts"
 printf "import { createTransfer } from '../transfer-service';\n" \
   > "$NOGIT/src/services/__tests__/transfer-service.test.ts"
-check "a duplicate outside any checkout is allowed with advice" 0 \
-  "$(CLAUDE_PROJECT_DIR="$NOGIT" guard "$(write \
-     "$NOGIT/src/services/__tests__/second-transfer.test.ts" \
-     "import { createTransfer } from '../transfer-service';
-")" >/dev/null 2>&1; echo $?)"
 NOGIT_OUT=$(CLAUDE_PROJECT_DIR="$NOGIT" guard "$(write \
   "$NOGIT/src/services/__tests__/second-transfer.test.ts" \
-  "import { createTransfer } from '../transfer-service';")" 2>/dev/null)
+  "import { createTransfer } from '../transfer-service';")" 2>/dev/null); NOGIT_RC=$?
+check "a duplicate outside any checkout is allowed with advice" 0 "$NOGIT_RC"
 check "outside-checkout advice is native-visible" true \
   "$(printf '%s' "$NOGIT_OUT" | jq -r '.systemMessage | contains("transfer-service.test.ts")')"
 
@@ -247,11 +241,12 @@ check "a relative in-scope path still resolves"    2 \
     "import { createTransfer } from '../transfer-service';")")"
 
 # --- advised: another test file already covers the subject -------------------
-check "a second test file for a covered subject gets visible advice" 2 "$(run "$DUP")"
-check_match "the advice names the subject" 'src/services/transfer-service\.ts' "$(run_err "$DUP")"
+check "a second test file for a covered subject gets visible advice" 2 "$(run "$DUP" "$TMP/dup.err")"
+DUP_ERR=$(cat "$TMP/dup.err")
+check_match "the advice names the subject" 'src/services/transfer-service\.ts' "$DUP_ERR"
 check_match "the advice names the covering test file" \
-  'src/services/__tests__/transfer-service\.test\.ts' "$(run_err "$DUP")"
-check_match "the advice suggests adding the case there" 'Add your case to' "$(run_err "$DUP")"
+  'src/services/__tests__/transfer-service\.test\.ts' "$DUP_ERR"
+check_match "the advice suggests adding the case there" 'Add your case to' "$DUP_ERR"
 
 # Different assertions can legitimately require another module graph or an
 # integration boundary. Both writes succeed while still surfacing the shared
@@ -295,11 +290,9 @@ for name in second-transfer.guard second-transfer.parity second-transfer.conform
 done
 
 # --- resolved paths, never basenames -----------------------------------------
-check "a same-basename subject in another directory is allowed" 0 \
+# run's 0 is an exit 0 with nothing on stdout or stderr, so it is also the SILENT check.
+check "a same-basename subject in another directory is allowed and SILENT" 0 \
   "$(run "$(write "$REPO/foo/__tests__/date.test.ts" "import { fmt } from '../date';
-")")"
-check "a same-basename subject in another directory is SILENT" "" \
-  "$(run_err "$(write "$REPO/foo/__tests__/date.test.ts" "import { fmt } from '../date';
 ")")"
 # The control: the SAME subject, so a guard that had simply stopped finding
 # anything would fail here rather than pass the case above.
@@ -496,16 +489,15 @@ dispatch_err() { # payload -> stderr
 
 CODEX_DUP=$(patch_payload "src/services/__tests__/codex-second.test.ts" \
   "import { createTransfer } from '../transfer-service';")
-check "a Codex Add File duplicate is allowed" 0 "$(dispatch "$CODEX_DUP")"
+CODEX_ERR=$(dispatch_err "$CODEX_DUP"); CODEX_RC=$?
+check "a Codex Add File duplicate is allowed" 0 "$CODEX_RC"
+# This advice also proves the hook carries no `# codex: skip` marker, which would take it out of the Codex lane.
 check_match "the Codex advisory names the covering test file" \
-  'src/services/__tests__/transfer-service\.test\.ts' "$(dispatch_err "$CODEX_DUP")"
+  'src/services/__tests__/transfer-service\.test\.ts' "$CODEX_ERR"
 check "a Codex Add File for an untested subject is allowed" 0 \
   "$(dispatch "$(patch_payload "src/services/__tests__/codex-untested.test.ts" \
       "import { scoreRisk } from '../untested';")")"
 
-# It must run for Codex: the marker would take the whole Codex lane out.
-check "carries no \`# codex: skip\` marker" 0 \
-  "$(head -40 "$HOOK" | grep -q '^# codex: skip' && echo 1 || echo 0)"
 
 echo
 echo "$PASS passed, $FAIL failed"
