@@ -33,3 +33,25 @@ t_relsources() {
   [ "$(grep -c '^<!-- ' "$raw")" = 2 ] && grep -qxF -- '- You can hold a card. [#5, #7]' "$raw" && grep -qxF -- '- You can hold a card.' "$raw" \
     || fail "release-prep 1.1.0: $raw does not hold this run's two answers alone, with their brackets: $(cat "$raw" 2>&1)"
 }
+
+# Bug it catches: t_relsources gives only answers with no brackets on any line, so it still passes when relbare()
+# asks again only when every line names no source, or also at exactly half. An answer asks again only when more than
+# half of its lines (not blank, not headings) end with no source brackets: exactly half, or none, does not.
+t_relbare() {
+  local d=$T/$CASE f want got; mkdir -p "$d"
+  ( . "$SRC/lib/relsrc.sh"
+    # Each fixture: whether relbare() holds (0 asks again, 1 does not), then the answer, its lines split by '|'.
+    while IFS=';' read -r want f; do
+      tr '|' '\n' <<<"$f" > "$d/raw"; relbare "$d/raw"; got=$?
+      [ "$got" = "$want" ] || fail "relbare() on the answer '$f': exit $got, wanted $want (0 asks again)"
+    done <<'EOF'
+1;# 1.1.0||Cards can wait. [#5]|## Cards|- You can hold a card.
+0;# 1.1.0||Cards can wait. [#5]|## Cards|- You can hold a card.|- The board is new.
+0;# 1.1.0||Cards can wait. [#5] now
+1;# 1.1.0||Cards can wait. [#5]|- You can hold a card. [#7]
+0;- You can hold a card.
+1;# 1.1.0||## Cards
+1;
+EOF
+  )
+}
