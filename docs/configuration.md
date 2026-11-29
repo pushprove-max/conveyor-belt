@@ -632,7 +632,9 @@ example a fix card of a red main, are not counted.
 A card can start after an earlier card of the issue stopped while it filed slices. If a slice that the stopped card
 filed is still open and takes files of the change, and the card files no slices of its own, Conveyor blocks the card
 before its review. This is true with each setting of Split large issues, also when the judge keeps the change. If you
-rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. A slice
+rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. If
+Conveyor cannot find the files of such a slice, it counts all the same, and the blocked line tells you that its files
+cannot be read. A slice
 whose text no longer names the card that filed it also counts, with the files it lists now. When the stopped card
 recorded its plan, such a slice counts only if a line of its text still gives its place, such as "slice 1 of 2", and
 the stopped card planned that many slices. The blocked line names the slice and its files. Close the slice, and then retry the card.

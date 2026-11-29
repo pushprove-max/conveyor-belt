@@ -249,6 +249,24 @@ t_slicesgrownheading() {
     || fail "growcheck c8 7 under Off, its change holding the files of the open #100102 (file heading renamed), did not block (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
+# The same stop of c7, its start line as an engine wrote it before plans were recorded (no slices); after the upgrade
+# the owner renames the file heading of #100102. Bug caught (review): growopen() found #100102 with no files (no list
+# under the heading, no grown line, no plan), so under Off c8 built beside it. c8 is blocked, naming #100102.
+t_slicesgrownoldheading() {
+  grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: as above
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
+  cp "$ST/cards.jsonl" "$STUB/cards.planned" && jq -c 'if .card == "c7" and .step == "start" and .replaces then del(.slices) else . end' "$STUB/cards.planned" > "$ST/cards.jsonl" \
+    || fail "c7's start line could not be edited"
+  openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
+  editfiled 100102 'sub("## The files of that change this slice builds again"; "## Files")'
+  fx_in 'growopen 7 | jq -c "map(select(.n == 100102) | [.by, .files])"'
+  [ "$(cat "$T/$CASE/run.out")" = '[["c7",[]]]' ] || fail "growopen 7, c7's start line holding no plan and the heading of #100102 renamed, did not find #100102 with no files: $(cat "$T/$CASE/run.out")"
+  fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 1 ] && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (its files cannot be read)' \
+    || fail "growcheck c8 7 under Off, c7's start line holding no plan and the file heading of the open #100102 renamed, did not block (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
 # The same stop of c7, and the owner closes #100102. Two unrelated open issues copy a slice's first line ("slice 2 of
 # 2", c7 planned one slice; and "slice" with no number) and the file heading, list src/s1.sh, and their notes name no
 # card. Bug caught (review): growleft() took each issue whose note names no card for a slice of the stopped filing, so
