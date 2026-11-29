@@ -275,8 +275,12 @@ for each item. A section in a fenced code block, an indented or `###` heading, a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
 fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
 a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
-`--json`, `--post-data`). It reads each such post as its own issue. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
-files only that one. It cannot read a body that another command pipes in, so it refuses that issue. If the
+`--json`, `--post-data`). It reads each such post as its own issue. A here-document or here-string is part of the body
+only when it is in the filing command, or in the command that pipes straight into it with no redirection of its
+output other than `2>file`, `2>>file` or `2>&1` (`cat <<EOF | gh issue create --body-file -`). One in an earlier command
+(`cat <<EOF; gh issue create ...`), two steps back in the pipe, or in a command that sends its output away (`>file`,
+`&>file`, `>&2`) is not part of the body. If a command gives `--body`, `-b` or a `body=` field more than once, the hook reads only the last one, as gh
+files only that one. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
 `foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends

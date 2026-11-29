@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # filing-cause-case.sh: FC_CASE, the awk function the filing hook's scanners (filing-cause.sh: uncommented, unquoted,
-# toplevel and filing_cmd) read a `case` in a `$(...)` part with. filing-cause.sh sources this file. Its name selects its
-# tests (filing-cause-case.test.sh) by its stem.
+# toplevel and filing_cmd) read a `case` in a `$(...)` part with, and pipe_start, a scanner that reads it too.
+# filing-cause.sh sources this file. Its name selects its tests (filing-cause-case.test.sh) by its stem.
 # FC_CASE: the awk function opencase(t): how many `case` words in the shell text t (a part read from its `(`, each quoted
 # character made x) have no `esac` yet. While one is open, a `)` with no `(` ends a pattern (`case x in x) :;; esac`),
 # not the part. It reads the text as Bash reads a case: a `case` where a command starts (s "c": after `;`, `&`, `|`,
@@ -49,3 +49,37 @@ function opencase(t,  a, i, n, k, s, x, pv) {
     else if (s != "c" || x !~ /^(if|then|else|elif|do|while|until|!|[{])$/) s = "w"
     pv = x }
   return k }'
+# pipe_start <text> <at>: the place (in bytes) where the command that gives the command at <at> its stdin starts, printed:
+# the command right before it in its pipeline, or the command at <at> itself when no command does. The text
+# is the command with its here-document bodies and comments made spaces and its quoted text made x (unquoted of
+# heredocs 2), so each place is the same place in the command. Only the command that pipes into the filing command
+# (`cat <<EOF | gh issue create --body-file -`, `|&` too, also with a line break after the `|`) gives it its stdin: a `;`,
+# `&`, `&&`, `||` or a line break before it ends the pipeline, so the here-document or here-string of an earlier
+# command (`cat <<EOF; gh issue create ...`) is no body of the issue, nor is one of a command two steps back
+# (`cat <<EOF | wc -l | gh ...`). That command gives its output only when its redirections are all `2>file`, `2>>file`
+# or `2>&1`: any other `>` (`>x`, `&>x`, `>&2`, `1>x`, also in a part it holds) sends its output away from the pipe, so
+# the command at <at> itself is printed (pb[d]). A `&` of a redirection (`2>&1`, `&>`) ends nothing. A `(...)` or a
+# backquote part has its own pipelines: the one that holds the command starts no earlier than the part (b[d]: where its
+# text starts; a `)` that ends a case pattern ends no part, opencase).
+pipe_start() {
+  local -x LC_ALL=C
+  PS_Q=$1 PS_AT=$2 awk "$FC_CASE"'BEGIN {
+    q = ENVIRON["PS_Q"]; at = ENVIRON["PS_AT"] + 0; d = 0; ps[0] = pp[0] = 0; nb = ""
+    for (i = 1; i <= at; i++) {
+      ch = substr(q, i, 1); nx = substr(q, i + 1, 1)
+      if (ch == "\\") { i++; nb = "x"; continue }
+      if ((ch == "`" && k[d] == "`") || (ch == ")" && d && k[d] == "(" && !opencase(substr(q, b[d], i - b[d])))) {
+        if (ev[d]) bad[d - 1] = ev[d - 1] = 1
+        d--; nb = ch; continue }
+      if (ch == "(" || ch == "`") { k[++d] = ch; b[d] = i + 1; ps[d] = pp[d] = i; bad[d] = pb[d] = ev[d] = 0; nb = ch; continue }
+      if (ch == ">") {
+        if (substr(q, i - 1, 1) == "2" && substr(q, i - 2, 1) ~ /^[ \t\n;&|(]?$/ && (nx != "&" || substr(q, i + 1, 3) ~ /^&1([^0-9]|$)/)) { if (nx == ">") i++ }
+        else { bad[d] = ev[d] = 1; if (nx == ">" || nx == "|") i++ }
+        nb = ch; continue }
+      if (ch == "|" && nx != "|") { if (nx == "&") i++; pp[d] = ps[d]; pb[d] = bad[d]; ps[d] = i; bad[d] = 0; nb = "|"; continue }
+      if (ch == "&" && (nx == ">" || substr(q, i - 1, 1) ~ /[<>]/)) { nb = ch; continue }
+      if (ch == "\n" && nb == "|") continue
+      if (ch == "|" || ch == "&" || ch == ";" || ch == "\n") { if (nx == ch && ch != "\n") i++; ps[d] = pp[d] = i; bad[d] = pb[d] = 0; nb = ch; continue }
+      if (ch !~ /[ \t]/) nb = ch }
+    print (pb[d] ? ps[d] : pp[d]) }'
+}

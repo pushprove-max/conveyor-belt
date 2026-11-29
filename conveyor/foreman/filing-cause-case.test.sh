@@ -86,7 +86,36 @@ filed 'gh issue create --label bug --title Example $(case x in x) : --body-file 
 refused 'gh issue create --label bug --title Example $(case x in x) : --body-file c.md;; esac) --body-file n.md'
 }
 
-cases=(comment after heredoc bodyfile)
+# pipe_start, called directly on odd text: empty, a command at 0, two pipelines, `;;`, `&&` then `||`, a command in a
+# `$(...)` part (its pipeline starts no earlier than the part), a closed part piped in, and a case pattern's `)` in a
+# part, which ends no part. Bug caught: an earlier command's here-document (`cat <<EOF; gh issue create ...`) was read
+# as the issue's body; filing-cause-later.test.sh checks that through the hook.
+t_pipe() {
+CASE=pipe
+. "$SRC/filing-cause-case.sh" || fail "filing-cause-case.sh was not sourced"
+# starts <text> <at> <want>: pipe_start of the text at the place prints want.
+starts() { local got; got=$(pipe_start "$1" "$2"); [ "$got" = "$3" ] || fail "pipe_start of '$1' at $2 printed '$got', not $3"; }
+starts '' 0 0
+starts 'gh x' 0 0
+starts 'a | b; c | gh x' 11 6
+starts 'a;; gh x' 4 3
+starts 'a && b || gh x' 10 9
+starts 'x=$(a; b | gh x) | c' 11 6
+starts '$(a) | gh x' 7 0
+starts '$(case y in y) a;; esac) | gh x' 27 0
+# Bug caught: a command whose output a redirection sends away (`>x`, `&>x`, `>&2`, `>|x`, one in a part it holds) or a
+# command two steps back in the pipeline was taken as the one that gives the filing command its stdin.
+starts 'a | b | gh x' 8 3
+starts 'a >x | gh x' 7 6
+starts 'a &>x | gh x' 8 7
+starts 'a >&2 | gh x' 8 7
+starts 'a >|x | gh x' 8 7
+starts '(a >x) | gh x' 9 8
+starts 'a 2>x 2>>y 2>&1 | gh x' 18 0
+starts 'a 2>&3 | gh x' 9 8
+}
+
+cases=(comment after heredoc bodyfile pipe)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

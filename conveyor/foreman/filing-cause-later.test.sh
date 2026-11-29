@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # The Foreman's filing hook (foreman.sh filing, filing-cause.sh filing_part) reads an issue's sections only in the
-# command that files it: a later command's inline text or here-document on the same command line is no text of the issue.
+# command that files it: a later command's inline text or here-document on the same command line is no text of the issue,
+# and nor is an earlier command's that does not pipe into it.
 # Bug caught: `gh issue create --body 'It breaks.'; printf '%s\n' $'## Cause\n...'` passed, as the heading scan read
 # from the body quote to the end of the command line, and a here-document of a later `cat` was read as the issue's body.
 set -uo pipefail
@@ -26,7 +27,7 @@ hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", h
 refused() {
   out=$(hook "$1")
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("## Cause"))' <<<"$out" >/dev/null \
-    || fail "a fix issue whose Cause section is only in a later command was not refused; command: $1; output: $out"
+    || fail "a fix issue whose Cause section is only in another command was not refused; command: $1; output: $out"
 }
 # lastonly: 0 when $out is only the Done-when refusal (no_donewhen), the last check, after the ones these cases check
 # (filing-donewhen.test.sh checks that one).
@@ -87,7 +88,43 @@ c="echo $(printf 'é%.0s' {1..40}); gh issue create --title x --label bug --body
 out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || lastonly || fail "an issue after multibyte text was refused in $u; command: $c; output: $out"
 }
 
-cases=(inline subvar heredoc semi own)
+C=$'## Cause\nThe cache is stale.\nBenefit: The form works.'
+G='gh issue create --title x --label bug'
+# Bug caught: an earlier command's here-document or here-string that does not pipe into the filing command was read
+# as the issue's body: `cat <<EOF; gh issue create --body "It breaks."` with the Cause and Benefit lines in the `cat`
+# body passed (filing_part read every here-document from the start of the command line). The issue's own proof (`;`),
+# then each other end of a pipeline: `&&`, `||`, `&`, a line break, a here-string, and a pipe into another command.
+t_earlier() {
+case_ earlier
+refused "cat <<EOF; $G --body \"It breaks.\""$'\n'"$C"$'\nEOF'
+refused "cat <<EOF && $G --body \"It breaks.\""$'\n'"$C"$'\nEOF'
+refused "cat <<EOF || $G --body \"It breaks.\""$'\n'"$C"$'\nEOF'
+refused "cat <<EOF & $G --body \"It breaks.\""$'\n'"$C"$'\nEOF'
+refused "cat <<EOF"$'\n'"$C"$'\nEOF\n'"$G --body \"It breaks.\""
+refused "cat <<<\$'${C//$'\n'/\\n}'; $G --body-file -"
+refused "cat <<EOF | wc -l; $G --body \"It breaks.\""$'\n'"$C"$'\nEOF'
+# Bug caught: a piped command whose output a redirection sends away (`&>/dev/stderr`, `>x`, one in a `( )` part) or a
+# command two steps back (`| wc -l |`) leaves the filing command's stdin without its here-document, yet it was read.
+refused "cat <<EOF &>/dev/stderr | $G --body-file -"$'\n'"$C"$'\nEOF'
+refused "cat <<EOF >/tmp/x | $G --body-file -"$'\n'"$C"$'\nEOF'
+refused "(cat <<EOF >&2) | $G --body-file -"$'\n'"$C"$'\nEOF'
+refused "cat <<EOF | wc -l | $G --body-file -"$'\n'"$C"$'\nEOF'
+}
+# A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
+# pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.
+t_piped() {
+case_ piped
+filed "cat <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
+filed "cat <<EOF |& $G --body-file -"$'\n'"$C"$'\nEOF'
+filed "cat <<EOF 2>&1 | $G --body-file -"$'\n'"$C"$'\nEOF'
+filed "cat <<EOF 2>/dev/null | $G --body-file -"$'\n'"$C"$'\nEOF'
+filed "cat <<EOF |"$'\n'"$C"$'\nEOF\n'"$G --body-file -"
+filed "(cat <<EOF) | $G --body-file -"$'\n'"$C"$'\nEOF'
+filed "cat <<<\$'${C//$'\n'/\\n}' | $G --body-file -"
+filed "echo start; cat <<EOF | $G --body-file -"$'\n'"$C"$'\nEOF'
+}
+
+cases=(inline subvar heredoc semi own earlier piped)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

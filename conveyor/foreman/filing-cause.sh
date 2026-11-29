@@ -152,7 +152,7 @@ breaks() {
         else if ((m == "d" && ch == "\"") || (m != "d" && ch == q)) m = "" }
       printf "%s", o }' q="'" <<<"$1"
 }
-# FC_CASE, the awk function opencase(t) the scanners below read a `case` in a `$(...)` part with: filing-cause-case.sh.
+# FC_CASE (the awk function opencase(t) the scanners below read a `case` in a `$(...)` with), pipe_start: filing-cause-case.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-case.sh" || return 1
 # uncommented <command>: the command with the text of each shell comment made spaces, as bash reads no word in it: a `#`
 # that starts a word outside a quote, up to the end of its line (a backslash there continues no line). A quote in a
@@ -664,19 +664,19 @@ filing_part() {
   # a here-string, no here-document: its last two `<` start none. uq: the unquoted text with its line continuations
   # taken out after the quotes are made x (one in a quote is text), as Bash joins `<\` at a line end and a next-line
   # `<<` into one `<<<`.
-  # The headings are read up to the end of the command that files the issue (se: where it ends in cmd, found by
-  # filing_cmd in cmd with its bodies made spaces, as heredocs 2 and uncommented keep the places): a later command's
-  # inline text or here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. The text before it stays,
-  # as a body piped in (`printf ... | gh issue create --body-file -`) is there. No command found (`0 0`) reads no text.
-  local sp se us
-  sp=$(filing_cmd "$(heredocs "$cmd" 2)" at); sp=${sp:-0 0}; se=$((${sp% *} + ${sp#* }))
-  uq=$(unquoted "$u"); bcut "$uq" 0 "$se"; uq=${BCUT//$'\\\n'/}
+  # The headings are read up to the end of the command that files the issue (se: where it ends in cmd, found by filing_cmd
+  # in cmd with its bodies made spaces, as heredocs 2 and uncommented keep the places): a later command's inline text or
+  # here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. They are read from where the command that pipes into it starts (ps, pipe_start): a body piped in
+  # (`cat <<EOF | gh issue create --body-file -`) is there; an earlier command's (`cat <<EOF; gh ...`) or one whose output goes away (`cat <<EOF >x |`) is not. No command found (`0 0`) reads no text.
+  local sp se us h2 ps
+  h2=$(heredocs "$cmd" 2); sp=$(filing_cmd "$h2" at); sp=${sp:-0 0}; se=$((${sp% *} + ${sp#* }))
+  ps=$(pipe_start "$(unquoted "$h2")" "${sp% *}"); uq=$(unquoted "$u"); bcut "$uq" "$ps" $((se - ps)); uq=${BCUT//$'\\\n'/}
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the
   # inline bodies read as Bash reads them (dw_bodies) and a body file whole, each with its fenced blocks kept.
   local dw=''
-  if [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 0 "$se"); hc=$(unfenced 0 "" "$dw")
+  if [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 "$ps" "$se"); hc=$(unfenced 0 "" "$dw")
   else
-    bcut "$u" 0 "$se"; us=$BCUT
+    bcut "$u" "$ps" $((se - ps)); us=$BCUT
     # `ask <project> testissue <test file> <title> <body>` has no --body (a `--body` in its text is text): its body is
     # the word after the title. A word is parts with no unquoted space: $'...', '...', "...", a \-escaped character
     # or a bare one. The last group is the quote that opens the body. The words before `ask` or `--body` are matched
