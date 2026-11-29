@@ -107,6 +107,26 @@ t_splitresumecards() {
     || fail "c7-7's split line does not name c6's parts $old and the plan it finished: $(cat "$ST/cards.jsonl")"
 }
 
+# The same, and c6's first part landed and then had 200 newer picked cards after it before another card was queued.
+# Bug caught: the queue's trim (tcput(), lib/testaction.sh) dropped the landed part, the only place splitmade() finds
+# it, so c7-7 made it again and the part was built twice. The trim keeps both parts, and c7-7 makes none.
+t_splitresumecardstrim() {
+  local old
+  slices on "$SPLIT2" "[$(big 7)]"
+  loop control rules splitissues=off > /dev/null || fail "control rules splitissues=off failed"
+  stopline
+  old=$(jq -c '[.cards[].id]' "$(nicards)")
+  [ "$(jq length <<<"$old")" = 2 ] || fail "card c6 did not make two parts: $(cat "$(nicards)")"
+  jq -c '.cards[0].card = "c-part1" | .cards += [range(1; 201) | {file: "d.test.sh", title: "t", body: "b", time: "2026-11-01T00:00:00Z", card: "c\(.)"}]' "$(nicards)" > "$STUB/n.new" \
+    && mv "$STUB/n.new" "$(nicards)" || fail "the first part could not be marked picked"
+  fx_in 'append "$(line c-part1 0 landed ok)" && tcadd "" "Another card" "Its body." ""'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.cards[] | select(.label == "Split part of #7") | .id]' "$(nicards)")" = "$old" ] \
+    || fail "tcadd after c6's first part c-part1 landed, with 200 newer picked cards, did not keep both parts $old (exit $RC): $(jq -c '[.cards[] | [.id, .card, .label]] | .[:3]' "$(nicards)") $(cat "$T/$CASE/run.out")"
+  fx_in 'splitcheck c7-7 7'
+  [ "$(jq -c '[.cards[] | select(.label == "Split part of #7") | .id]' "$(nicards)")" = "$old" ] \
+    || fail "splitcheck c7-7 7, with c6's first part landed and past the newest 200, made a part again (exit $RC): $(jq -c '[.cards[] | select(.label != null) | [.id, .card, .label]]' "$(nicards)") $(cat "$T/$CASE/run.out")"
+}
+
 # Card c6 is killed after its first slice with the rule On; the owner then sets Split large issues to Shadow. Bug caught
 # (review E6): c7-7 finished c6's plan as if the rule were On and filed slice 2, though Shadow builds the issue as one
 # card. c7-7 files nothing, withdraws #100101, asks the judge, records a shadow split that ends c6's plan, and goes on (0).

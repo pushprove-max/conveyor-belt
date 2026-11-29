@@ -152,7 +152,7 @@ testissue() { # <test file> <title> <body>
 # `control release <id>`: testcardact(), lib/testcardact.sh), was (the cards of it given back, oldest first) and filed and filedUrl (the
 # issue File on GitHub filed from it: cardissue()). One writer at a time (a lock of its own). It keeps every card not
 # picked yet, the newest 200 picked ones (card() reads a picked card's record while it builds, and the Board's Landed
-# today shows a landed one's) and the older ones tcadd() keeps. Prints that the card is queued; one held also says on
+# today shows a landed one's) and the older ones tcadd() keeps (each split part among them). Prints that the card is queued; one held also says on
 # stderr how to release it.
 TACARDS=$TESTACTS/cards.json
 testcard() { # <test file> <title> <body> [held [<why it is held>]]
@@ -174,9 +174,9 @@ tcadd() { # <test file> <title> <body> <"held" or ""> [<label> [<labels json> [<
 }
 tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]' # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
   id=$(tcfree "$rec")
-  # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose
-  # proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()). A card
-  # blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()).
+  # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
+  # (label "Split part of #<n>"), which the next card of a stopped split finds here alone (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again).
+  # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()).
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
@@ -189,7 +189,7 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
          else {labels: (($l // [$ty, $pr[-1]]) + [$area])} end)
       + (if $parent == "" then {} else {parent: ($parent | tonumber)} end)]
     | ([to_entries[] | select(.value.card != null) | .key] | .[:-200]) as $old
-    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
+    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the Tests page's cards could not be written; no card started" >&2; return 1; }
   echo "$id"
 }
