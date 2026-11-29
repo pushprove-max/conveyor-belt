@@ -398,3 +398,33 @@ t_lintyesfastfit() {
   jq -e --arg h "$ph" '(.policy | type) == "string" and .policy != $h' "$ST/kept/c7/c7.body" > /dev/null \
     || fail "the stop's kept body does not hold the merged diff's hash, apart from the approved $ph: $(cat "$ST/kept/c7/c7.body" 2>&1)"
 }
+
+# Bug (review of #1853, E1): a main-red fix card that `retry` gives back is built from nothing (resumeplan()), so its
+# next card had no card to resume, the lint gate read no kept policy hash, and the Board's Approve (cardyes() puts the
+# line on the entry's yes) never covered the policy diff: each next fix card that staged the same repair stopped for
+# the yes again. redpick() keeps the given-back card on the entry's was (redwas()), and the gate reads its kept body.
+t_lintyesred() {
+  local old new out
+  redrunner '' # main's runner (mainredproof.test.sh): a.test.sh's t_one passes once ok.txt names it
+  tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: [".lintrc"]}'
+  printf '%s\n' "$GO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
+  printf '%s\n' 'echo build >> "$STUB/did"' 'echo strict > .lintrc; echo t_one > ok.txt' > "$STUB/build"
+  # The session's reply answers the fix card's one Done-when line (redissue()), as its precheck asks.
+  jq -cn '{type: "system", subtype: "init"}, {type: "result", is_error: false, result: "## Done when\nD1 met: a.test.sh t_one passes", usage: {input_tokens: 10, output_tokens: 5}}' > "$STUB/claude-usage"
+  eng 'mainred c1 "a.test.sh: t_one" a.test.sh '"$(git -C "$R" rev-parse HEAD)" || fail "the red case was not recorded"
+  # loop: the stop, its kept body, the Board's Approve (cardyes, then retry) and the next fix card (redpick()) are a main-red entry's path over turns, as in t_lintyes
+  loop run 1 > "$T/$CASE/run.log" 2>&1 || fail "the first run exited non-zero: $(tail -n 20 "$T/$CASE/run.log")"
+  old=$(jq -r '.reds[0].card // ""' "$ST/mainred.json")
+  [ -n "$old" ] && [ "$(st "select(.card == \"$old\" and .step == \"blocked\") | .reason")" = "lint policy: needs Dana's yes: it changes lint policy: .lintrc" ] \
+    || fail "the main-red fix card ${old:-(none)} did not stop for Dana's yes naming .lintrc: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+  out=$(loop cardyes "$old" 'Visible change approved: Dana 2026-01-02 (yes)' 2>&1) || fail "cardyes $old 'Visible change approved: Dana 2026-01-02 (yes)' was refused: $out"
+  out=$(loop retry "$old" 2>&1) || fail "retry $old was refused: $out"
+  # loop: as above
+  loop run 1 > "$T/$CASE/run2.log" 2>&1 || fail "the run after the approval exited non-zero: $(tail -n 20 "$T/$CASE/run2.log")"
+  new=$(jq -r '.reds[0].card // ""' "$ST/mainred.json")
+  [ "$(jq -c '.reds[0].was' "$ST/mainred.json")" = "[\"$old\"]" ] && [ "$new" != "$old" ] \
+    || fail "redpick did not keep the given-back card $old on the entry's was when it named $new: $(cat "$ST/mainred.json")"
+  [ "$(st "select(.card == \"$new\" and .step == \"landed\") | .sha")" = "$(git -C "$R" rev-parse HEAD)" ] && [ "$(git -C "$R" show HEAD:.lintrc)" = strict ] \
+    && [ "$(cat "$ST/retried.jsonl" "$ST/cards.jsonl" 2>/dev/null | jq -r 'select(.step == "blocked") | .reason' | grep -c '^lint policy')" = 1 ] \
+    || fail "the next fix card $new of the approved entry did not land its same .lintrc repair, or stopped for the yes again: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+}

@@ -393,6 +393,11 @@ approval line stops again, with no build. Your yes covers that one policy change
 changes a policy file, the card stops again for a new yes. This stop is not controlled by the rule "visible changes
 need the owner's yes". It waits for your yes when that rule is off too. To say no, hold the issue.
 
+A card with no GitHub issue, such as a Tests page card or a main-red fix card, has no issue to edit or hold. To
+approve it, use Approve on the Board. To say no, use Decline on the Board: the card shuts, and nothing of it lands.
+A reason that you give goes on the card. After Approve, the next card of a main-red fix card is built again, and it
+lands when it makes the same policy change. A different policy change stops for a new yes.
+
 A yes gives a condition in one form only: `condition:`, in any case, with the condition after it, as in
 `Visible change approved: <owner>, <date>; condition: <text>`. **Approve with this condition** on the Board writes
 this form. All other words in the line are notes, and they change nothing. When the rule "visible changes need the

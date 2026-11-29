@@ -85,7 +85,8 @@ testcardact() { # <hold | release | shut> <card id>...
   done
 }
 # `conveyor.sh cardyes <card id> <line>`: the Board's Approve or Decline of a card with no GitHub issue that waits for
-# the owner's yes to a visible change (control_script(), dashboard_server_control.py). The line, `Visible change
+# the owner's yes to a visible change (YES) or to a lint policy change (LINTYES, cardready(), lib/cardland.sh; its yes
+# is the same approval line, lintyes(), lib/lint.sh) (control_script(), dashboard_server_control.py). The line, `Visible change
 # approved: ...` or `Visible change declined: ...`, goes on the record that stands in for the card's issue
 # (cardissueof(), lib/card.sh), as the Board adds it to an issue, so the card's next card reads it there: at the end of
 # the body of the entry of TACARDS whose card it is (testcardissue(), lib/testaction.sh), after a blank line; for a
@@ -104,9 +105,9 @@ cardyes() { # <card id> <line>
 cardyeson() { # <card id> <line>, under the records' lock (cardyes())
   local l br tip k lock='' rec BACKID=''
   l=$(stdb ask card "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
-  jq -se --arg y "$YES" '(map(select(.step == "picked")) | first | .issue == 0)
-    and (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked" and (.reason | strings | startswith($y)))' <<<"$l" >/dev/null \
-    || { echo "conveyor: card $1 is no card with no GitHub issue that waits for your yes to a visible change; nothing changed" >&2; return 2; }
+  jq -se --arg y "$YES" --arg ly "$LINTYES" '(map(select(.step == "picked")) | first | .issue == 0)
+    and (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked" and (.reason | strings | startswith($y) or startswith($ly)))' <<<"$l" >/dev/null \
+    || { echo "conveyor: card $1 is no card with no GitHub issue that waits for your yes to a visible change or a lint policy change; nothing changed" >&2; return 2; }
   if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then
     { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
     rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
