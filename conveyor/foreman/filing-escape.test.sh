@@ -26,7 +26,7 @@ hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", h
 nobenefit() {
   out=$(hook "$1")
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("needs a line \"Benefit: "))' <<<"$out" >/dev/null \
-    || fail "a Benefit: line in a tab-opened fence was counted; command: $1; output: $out"
+    || fail "a Benefit: line in a fence or outside the body was counted; command: $1; output: $out"
 }
 # hasbenefit <command>: the hook raises no benefit refusal (another check, such as Done when, may still speak).
 hasbenefit() {
@@ -47,6 +47,31 @@ t_tabfence() {
   nobenefit "gh issue create --title Example --body \$'- a\n-\t~~~\n    Benefit: example\n    ~~~'"
   # A Benefit: line after the block still counts.
   hasbenefit "gh issue create --title Example --body \$'-\t~~~\n    x\n    ~~~\nBenefit: example'"
+}
+
+# A body word of quotes put side by side is read as Bash joins them: the marker and the tab make one list item.
+# Bug caught: the reader looked for the marker only right after a quote, so the fence after `'-'$'\t` was missed.
+t_joinedfence() {
+  case_ joinedfence
+  nobenefit "gh issue create --title Example --body '-'\$'\t~~~\n    Benefit: example\n    ~~~\n\n## Done when\n- Check the example'"
+  nobenefit "gh issue create --title Example --body \"-\"\$'\t~~~\n    Benefit: example\n    ~~~'"
+  # Two bodies: gh files the last, read as its own joined word.
+  nobenefit "gh issue create --title Example --body 'a' --body '-'\$'\t~~~\n    Benefit: example\n    ~~~'"
+  # Bug caught: every body was read, so an earlier body gh never files supplied the line.
+  nobenefit "gh issue create --title Example --body 'Benefit: example' --body \$'Details\n\n## Done when\n- Check the example'"
+  hasbenefit "gh issue create --title Example --body 'Details' --body 'Bene'\$'fit: example'"
+  hasbenefit "gh issue create --title Example --body 'Bene''fit: '\"example\""
+}
+
+# Only the body word is body text: a line of the title, or of a word after the body, is not.
+# Bug caught: the text before the first body was read with it, so a title's `\x0a` or `\n` line supplied `Benefit:`.
+t_titleline() {
+  case_ titleline
+  nobenefit "gh issue create --title \$'Example\x0aBenefit: example' --body \$'Details\n\n## Done when\n- Check the example'"
+  nobenefit "gh issue create --title \$'Example\nBenefit: example' --body 'Details'"
+  nobenefit "gh issue create --body 'Details' --title \$'Example\nBenefit: example'"
+  nobenefit "gh issue create --title Example --body-file - <<<'Details' --label \$'x\nBenefit: example'"
+  hasbenefit "gh issue create --title \$'Example\nx' --body \$'Details\nBenefit: example'"
 }
 
 # breaks makes only a tab, a line break or a space of a code in `$'...'`; other quotes and codes stay as written.
@@ -70,7 +95,7 @@ t_breaks() {
   o=$(breaks "") && [ -z "$o" ] || fail "breaks of an empty command gave text; got: $o"
 }
 
-cases=(tabfence breaks)
+cases=(tabfence joinedfence titleline breaks)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

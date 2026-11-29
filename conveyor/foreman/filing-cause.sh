@@ -583,31 +583,29 @@ at_dir() {
   case $2 in /*) printf '%s' "$2" ;; *) [ -n "$1" ] || return 1; printf '%s/%s' "$1" "$2" ;; esac
 }
 # inline_bodies <text> <pre> <ask> <word>: IB_TEXT, the headings' text of the inline bodies in the text (u of filing_part
-# up to the end of its filing command), each read with its own quote (unfenced, breaks); <pre>, <ask> and <word> are
-# filing_part's patterns. A command that files more than one issue has a body quote for each: the longest match finds
-# the last body, and the text before it is searched again. Each body is read from its `--body` (or `ask`) word with its
-# own quote, so one body's quote is never used to read another's fences. at: where that word starts in the text, as
-# rest has no line continuations (each is two characters fewer in rest). A `<<<` here-string opens a body too, as it
+# up to the end of its filing command), each body word read as Bash makes it (breaks, shell_word) and then as Markdown
+# (unfenced); <pre>, <ask> and <word> are filing_part's patterns. A repeated body option has a body word for each: the
+# longest match finds the last body, and the text before it is searched again. at: where the word
+# after the `--body` (or `ask` title) starts in the text, as rest has no line continuations (each is two characters
+# fewer in rest). A `<<<` here-string opens a body too, as it
 # is the stdin of `--body-file -`: its quote is the one that closes it. Bash needs no space before `<<<`
 # (`-<<<'...'`), so a word may touch it.
 IB_TEXT=''
 inline_bodies() {
-  local s=$1 pre=$2 ask=$3 w=$4 rest n at r i e qs=() ats=()
+  local s=$1 pre=$2 ask=$3 w=$4 rest n at r i ats=()
   IB_TEXT=''
   rest=${s//$'\\\n'/}
   while [[ $rest =~ ${pre}(${ask}|(--body|-b)[[:space:]=]+|${w}?<<<[[:space:]]*)\$?([\'\"]) ]]; do
-    n=${#BASH_REMATCH[1]}; qs=("${BASH_REMATCH[-1]}" "${qs[@]}"); rest=${rest:0:n}
+    n=$((${#BASH_REMATCH[0]} - 1)); rest=${rest:0:${#BASH_REMATCH[1]}}; [ "${BASH_REMATCH[0]:n-1:1}" != '$' ] || n=$((n - 1))
     at=$n; r=${s:0:at}; r=${r//$'\\\n'/}
     while [ "${#r}" -lt "$n" ]; do at=$((at + n - ${#r})); r=${s:0:at}; r=${r//$'\\\n'/}; done
     ats=("$at" "${ats[@]}")
   done
-  # The text before the first body is read with it; with no body quote found, either quote may open the body.
-  [ "${#qs[@]}" -gt 0 ] || qs=('')
-  ats[0]=0
-  for i in "${!qs[@]}"; do
-    e=${ats[i + 1]:-${#s}}
-    IB_TEXT+=$(unfenced 1 "${qs[i]}" "$(breaks "${s:ats[i]:e - ats[i]}")")$'\n'
-  done
+  # The body is the last body word alone, as gh files the last of a repeated `--body` (an earlier one with a line never
+  # stands in), and as Bash joins its quotes (`'-'$'\t~~~'` is `-`, a tab and `~~~`): the text around it (a title's
+  # `$'x\nBenefit: y'`) is none of it. With no body quote found, all the text is read, and either quote may open the body.
+  [ "${#ats[@]}" -gt 0 ] || { IB_TEXT=$(unfenced 1 '' "$(breaks "$s")")$'\n'; return 0; }
+  IB_TEXT=$(unfenced 0 '' "$(shell_word "$(breaks "${s:ats[-1]}")")")$'\n'
 }
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
