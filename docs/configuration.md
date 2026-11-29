@@ -570,8 +570,12 @@ each new slice that it depends on. The Board and a run with `--only` show the sp
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
-already took one of them. Conveyor also blocks a card when a slice of its split is not filed and GitHub does not
-confirm that it closed the slices filed before it. GitHub can save a slice although its create fails, for example
+already took one of them. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
+filed or kept from the stopped card, and then withdraws them. It blocks the card when a card already took one of
+them, or when GitHub does not confirm that it closed one of them. If GitHub does not confirm a close, the slice can
+stay held. When a later card files the split whole and the issue is queued, that card queues such a slice again. A
+kept slice that you held stays held until you release it.
+GitHub can save a slice although its create fails, for example
 when it times out. Conveyor then looks for that slice in the open issues and withdraws it with the others. If Conveyor
 cannot read the open issues, or the slice is not in them yet, it blocks the card, because GitHub can still save it.
 When the privacy check stops a slice before Conveyor sends it, Conveyor does not block the card for that slice.

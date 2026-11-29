@@ -141,6 +141,11 @@ CONTROL=${STATE%/*}/control.json  # the control record; the snapshot reads its o
 # Each hold of the control record dropped, one line each: {at, issue, by: who or what dropped it} (ctlput(), lib/control.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 HOLDLOG=${STATE%/*}/holds-dropped.jsonl
+# The slices a withdrawal held that no one held before it, {"<issue>": the time of the hold} (splitfence(),
+# lib/grow.sh): a later card that keeps one queues it again (splitplace(), lib/slices.sh); a hold of anyone else stays.
+# A `control hold` of one takes its note away, as the hold is then the holder's (splitunnote(), lib/control.sh).
+# shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
+SPLITHELD=${STATE%/*}/split-held.json
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
 # lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file

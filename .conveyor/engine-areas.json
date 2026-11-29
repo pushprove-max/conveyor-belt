@@ -802,6 +802,7 @@
 {"area": "slices", "test": "testcards.test.sh"}
 {"area": "slices", "test": "nigrown.test.sh"}
 {"area": "slices", "test": "splitresume.test.sh"}
+{"area": "slices", "test": "splitresumeback.test.sh"}
 {"area": "slices", "test": "splitforced.test.sh"}
 {"area": "slices", "test": "slicecap.test.sh"}
 {"area": "slices", "test": "slicesended.test.sh"}

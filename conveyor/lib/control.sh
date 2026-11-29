@@ -1606,6 +1606,10 @@ control() { # [action [arguments]]
     | .held = (.held + $h | unique) | .startSeen = (.startSeen + $h | unique)' <<<"$new") && [ -n "$new" ]; } || return 1
   # A hold this drops is logged as the release's (holdlog): CONVEYOR_RELEASEBY's, else the owner's.
   ctlput "$c" "$new" "$([ "$a" = release ] && echo "${CONVEYOR_RELEASEBY:-owner}" || echo "control $a")" || return 1
+  # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
+  # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh). Bug: an owner's hold of such a slice was dropped by the
+  # card that kept it.
+  [ "$a" != hold ] || [ "${CONVEYOR_HOLDBY:-}" = withdrawal ] || splitunnote "$@"
   # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
   # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
@@ -1735,6 +1739,15 @@ ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]:
 holdlog() { # <issues json> <by>
   jq -cn --argjson d "$1" --arg by "$2" --arg t "$(clock)" '$d[] | {at: $t, issue: ., by: $by}' >> "$HOLDLOG" \
     || echo "conveyor: cannot write $HOLDLOG; the hold of $(jq -r 'map("#\(.)") | join(", ")' <<<"$1") was dropped by $2 with no line there" >&2
+}
+# Under the lock: the notes of <issue> go from SPLITHELD (splitfence(), lib/grow.sh), so their holds are no longer a
+# withdrawal's, and a later card that keeps one leaves its hold (splitmine()). A note that cannot be read or written
+# is said on stderr.
+splitunnote() { # <issue>...
+  local m
+  [ ! -e "$SPLITHELD" ] || { m=$(jq -ce 'objects | delpaths($ARGS.positional | map([.]))' --args "$@" < "$SPLITHELD") \
+    && printf '%s\n' "$m" > "$SPLITHELD.new" && mv -f "$SPLITHELD.new" "$SPLITHELD"; } 2>/dev/null \
+    || echo "conveyor: $SPLITHELD could not be read or written, so it may still name $(printf '#%s, ' "$@" | sed 's/, $//') as held by a withdrawal" >&2
 }
 # Now, as the health record has it (CONVEYOR_NOW when set).
 clock() { jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate'; }
