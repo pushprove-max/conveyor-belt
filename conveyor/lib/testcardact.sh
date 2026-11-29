@@ -102,7 +102,7 @@ cardyes() { # <card id> <line>
   locked cardyeson "$1" "$2"
 }
 cardyeson() { # <card id> <line>, under the records' lock (cardyes())
-  local l br tip lock='' rec BACKID=''
+  local l br tip k lock='' rec BACKID=''
   l=$(stdb ask card "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
   jq -se --arg y "$YES" '(map(select(.step == "picked")) | first | .issue == 0)
     and (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked" and (.reason | strings | startswith($y)))' <<<"$l" >/dev/null \
@@ -118,7 +118,9 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
       br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
       [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
       tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
-      branchjoin "$1" "$l" "$br" "$tip" || return 1
+      # The patch its block kept, which `retry` gives the next card (branchback()), gives the entry's area.
+      k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$l")
+      branchjoin "$1" "$l" "$br" "$tip" "${k:+$ST/$k/$1.patch}" || return 1
     fi
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
       && jq -c --arg c "$1" --arg l "$2" '{cards: map(if .card == $c then .body = ((.body // "" | sub("\n+\\z"; "")) + "\n\n" + $l + "\n") else . end)}' <<<"$rec" > "$TACARDS.new" \

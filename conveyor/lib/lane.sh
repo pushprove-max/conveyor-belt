@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # What stands in for the issue of a branch that names none: its first commit's subject as the title, and its commit
 # messages as the body, so the reviewer has something to hold the change against and the owner's
-# `Visible change approved:` line has a place to be.
+# `Visible change approved:` line has a place to be. Its one label is the area of the first file the card lands, the
+# tip squash-merged into main (branchrange()), so a file of the branch that main holds already gives none (the map's
+# other when that file has no area; nothing with no map: filearea(), lib/areas.sh), the area the review reads (judged(),
+# lib/review.sh).
 branchissue() { # <branch> <tip>
-  jq -cn --arg t "$(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1)" --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
-    '{number: 0, title: ($t[0:200]), body: "No issue: this card lands the change of branch \($b) against main. The commit messages of the branch say what the change is for:\n\n\($m | sub("\n+$"; ""))", labels: [], milestone: null}'
+  local a='' r
+  ! r=$(branchrange "$2") || a=$(filearea "" "$(git diff --name-only "${r% *}" "${r#* }" | head -n 1)") || a=''
+  jq -cn --arg a "$a" --arg t "$(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1)" --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
+    '{number: 0, title: ($t[0:200]), body: "No issue: this card lands the change of branch \($b) against main. The commit messages of the branch say what the change is for:\n\n\($m | sub("\n+$"; ""))", labels: [$a | select(. != "") | {name: .}], milestone: null}'
 }
 
 # Under the lock: the picked line of a land-branch card, with main's commit the branch was weighed against (base: Needs
@@ -143,7 +148,7 @@ landbranch() { # <branch>
 # lib/testcardact.sh) gets the same patch but no new entry: its entry picks it again.
 # Sets BACKID to the entry it added, for branchdrop() if the move fails.
 branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to] [non-empty: given back already]
-  local br k tip held='' mt from to
+  local br k tip held='' r from to
   br=$(jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$2") || return 1
   [ -n "$br" ] || return 0
   # BRANCH, main's name, is the pack's (names(), lib/prompts.sh): `retry` reads no pack names before this, and
@@ -157,11 +162,8 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
   k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
   if [ -n "${3:-}" ] || [ -z "$k" ] || [ ! -s "$ST/$k/$1.patch" ]; then
     [ -n "$tip" ] || { echo "conveyor: card $1 has no kept patch${3:+ left after --fresh}, and its branch $br is gone: nothing to land; nothing changed" >&2; return 1; }
-    # The change land-branch squash-merges: from main to the tip merged into main, so the patch applies to main as it
-    # is now. A tip that no longer merges: its change against the commit it forked from, which the next card ports.
-    if mt=$(git merge-tree --write-tree "refs/heads/$BRANCH" "$tip" 2>/dev/null); then from=refs/heads/$BRANCH; to=$(head -n 1 <<<"$mt")
-    else from=$(git merge-base "refs/heads/$BRANCH" "$tip") && to=$tip || { echo "conveyor: branch $br shares no commit with $BRANCH; nothing changed" >&2; return 1; }; fi
-    k=kept/$1
+    r=$(branchrange "$tip") || { echo "conveyor: branch $br shares no commit with $BRANCH; nothing changed" >&2; return 1; }
+    from=${r% *}; to=${r#* }; k=kept/$1
     [ -z "${3:-}" ] || [ ! -e "$ST/$k" ] || { mkdir -p "$3" && mv "$ST/$k" "$3/"; } \
       || { echo "conveyor: $ST/$k could not be moved to $3; nothing changed" >&2; return 1; }
     mkdir -p "$ST/$k" && git diff --binary "$from" "$to" > "$ST/$k/$1.patch" \
@@ -171,7 +173,15 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
     [ -z "${4:-}" ] || branchmark "$1" || return 1
   fi
   [ -z "$held" ] || return 0
-  branchjoin "$1" "$2" "$br" "$tip"
+  branchjoin "$1" "$2" "$br" "$tip" "$ST/$k/$1.patch"
+}
+# The change land-branch squash-merges, as "<from> <to>": from main to the tip merged into main, so a patch of it
+# applies to main as it is now. A tip that no longer merges: its change against the commit it forked from, which the
+# next card ports. Fails when the tip shares no commit with main.
+branchrange() { # <tip>
+  local mt b
+  if mt=$(git merge-tree --write-tree "refs/heads/$BRANCH" "$1" 2>/dev/null); then echo "refs/heads/$BRANCH $(head -n 1 <<<"$mt")"
+  else b=$(git merge-base "refs/heads/$BRANCH" "$1") && echo "$b $1"; fi
 }
 # The blocked lines of card <card>, given back already (its lines in the retried file), are marked branchPatch, as
 # retry()'s MOVETAG (lib/issues.sh) marks those it moves there when branchback() made the card's patch from its
@@ -188,16 +198,23 @@ branchmark() { # <card>
 # card set to <card>: titled as its picked line, with branchissue()'s body, or, its branch gone (no tip), a line that
 # names the branch. Takes TACARDS.lock itself. From branchback(), and from cardyes() (lib/testcardact.sh), which puts the
 # owner's yes on the body of a card not given back yet, so the next card reads it. Sets BACKID to the entry it added, for branchdrop().
-branchjoin() { # <card> <its lines> <branch> <tip or "">
-  local br=$3 tip=$4 t body lock rec
+branchjoin() { # <card> <its lines> <branch> <tip or ""> [the patch the next card lands]
+  local br=$3 tip=$4 t body lock rec bi labels='[]' ps a
   t=$(jq -rs 'map(select(.step == "picked")) | first | .title // ""' <<<"$2")
-  if [ -n "$tip" ]; then body=$(branchissue "$br" "$tip" | jq -r .body) || return 1
+  if [ -n "$tip" ]; then bi=$(branchissue "$br" "$tip") && body=$(jq -r .body <<<"$bi") && labels=$(jq -c '.labels | map(.name)' <<<"$bi") || return 1
   else body="No issue: this card lands the change of branch $br against main, as its kept patch holds it."; fi
+  # With a patch, its first file gives the area, not the tip: a kept patch can hold less than the tip changes. A
+  # rename's entry is "<added>\t<removed>\t", then its old path and its new path.
+  if [ -s "${5:-}" ]; then
+    mapfile -d '' ps < <(git apply --numstat -z "$5" 2>/dev/null); ps[0]=${ps[0]:-}; ps[0]=${ps[0]#*$'\t'*$'\t'}
+    a=$(filearea "" "${ps[0]:-${ps[2]:-}}") || a=''
+    labels=$(jq -cn --arg a "$a" '[$a | select(. != "")]') || return 1
+  fi
   mkdir -p "$TESTACTS" 2>/dev/null
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
-  # No labels, as branchissue() gives the first landing: with none, testcardissue() would give the pack's type label,
-  # and the next card would be checked as a bug fix (bugproof(), lib/card.sh) and named fix, not feat.
-  BACKID=$(tcput "" "$t" "$body" "" "Branch: $br" "[]") && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
+  # The area label alone (the patch's, else branchissue()'s, or none), never the pack's type label: with that,
+  # the next card would be checked as a bug fix (bugproof(), lib/card.sh) and named fix, not feat.
+  BACKID=$(tcput "" "$t" "$body" "" "Branch: $br" "$labels") && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
     && jq -c --arg i "$BACKID" --arg c "$1" '{cards: map(if .id == $i then .card = $c else . end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; [ -z "$BACKID" ] || branchdrop "$BACKID"; BACKID=''; echo "conveyor: card $1 could not join the record of the cards with no GitHub issue; nothing changed" >&2; return 1; }
   exec {lock}>&-

@@ -81,6 +81,32 @@ t_branchmark() {
     || fail "land-branch seven: a process its card ${c:-(none picked)} started carried the mark '$(cat "$STUB/mark" 2>/dev/null)', not the card's id: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug (review follow-up of #1727): branchissue() gave a branch card's stand-in issue no labels, so with the pack's area
+# map its review area had none, not even the map's other. Its area is that of the first file the card lands, the tip
+# squash-merged into main, else other: not that of a file of the branch main took since (review E1: docs/a.md, landed by
+# another branch, gave area:docs to a card that lands lib/x.sh alone), nor of a file its commit message names (tcput()
+# gives an entry with no area label that one). A card given back by `retry` with a kept patch (branchback()) or given
+# the owner's yes before it (cardyeson(), lib/testcardact.sh) joins with the area of that patch, which the next card
+# lands, not of the tip.
+t_branchareas() {
+  local tip
+  branchsetup; tune '.labels.areaPaths = {"paths": {"lib/": "area:engine", "docs/": "area:docs"}, "other": "area:plugin"}'
+  lane mapped docs/a.md ay 'docs: mapped first'; git -C "$T/$CASE/lane-mapped" checkout -q -b side && git -C "$R" merge -q --ff-only side \
+    && git -C "$T/$CASE/lane-mapped" checkout -q mapped || fail "main could not take the first commit of mapped"
+  mkdir -p "$T/$CASE/lane-mapped/lib" && echo ex > "$T/$CASE/lane-mapped/lib/x.sh" && git -C "$T/$CASE/lane-mapped" add lib/x.sh \
+    && git -C "$T/$CASE/lane-mapped" commit -qm 'fix(tooling): mapped, see docs/a.md' || fail "mapped's second commit"
+  lane plain p.txt pee; lane kept docs/b.md bee; tip=$(git -C "$R" rev-parse mapped)
+  # Each card's lines: picked of branch mapped, then blocked for the yes with the kept patch kp/<card>.patch (docs/b.md).
+  fx_in 'mkdir -p "$ST/kp" && git diff main kept > "$ST/kp/c1-0.patch" && cp "$ST/kp/c1-0.patch" "$ST/kp/c2-0.patch" || exit 3
+    lns() { line "$1" 0 picked ok "{\"branch\":\"mapped\",\"title\":\"mapped\"}"; line "$1" 0 blocked fail "$(jq -cn --arg r "${YES}x" "{reason: \$r, kept: \"kp\"}")"; }
+    lb() { jq -c --arg c "$1" ".cards[] | select(.card == \$c) | .labels" "$TACARDS"; }
+    branchissue mapped '"$tip"' | jq -c "[.labels[].name]"; branchissue plain "$(git rev-parse plain)" | jq -c "[.labels[].name]"
+    branchback c1-0 "$(lns c1-0)" && lb c1-0
+    . "$SRC/lib/testcardact.sh"; while read -r l; do append "$l"; done < <(lns c2-0); cardyeson c2-0 "Visible change approved: x" >/dev/null && lb c2-0'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["area:engine"]'$'\n''["area:plugin"]'$'\n''["area:docs"]'$'\n''["area:docs"]' ] \
+    || fail "with the map {lib/: area:engine, docs/: area:docs, other: area:plugin}: branchissue of mapped (docs/a.md, which main took, then lib/x.sh) and of plain (p.txt), then branchback c1-0 and cardyeson c2-0 of mapped with the kept patch of docs/b.md, gave the labels (want [\"area:engine\"], [\"area:plugin\"], [\"area:docs\"], [\"area:docs\"]; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#1674): #7 split into two slices that are cards with no GitHub issue; slice a blocked and the owner shut it, and
 # its change landed by hand with `land-branch <a's card id>`. That card was a new card of issue 0 that no slice knew, so
 # umbrellas() never counted a as done: #7 stayed open and held. And the snapshot gave #7 no slices, so `foreman status`
