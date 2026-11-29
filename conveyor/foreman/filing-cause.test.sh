@@ -444,6 +444,12 @@ for c in "gh issue comment 7 --body 'Thanks.'" "gh issue -R \"\$repo\" comment 7
   filed "gh api repos/example/alpha/issues -f title=example -F body=@$T/good.md; $c"
 done
 nobenefit "gh api repos/example/alpha/issues -f title=example -F body=@$T/bad.md; gh issue comment 7 --body-file $T/good.md"
+# Bug: with the comment first, its inline body was read from place 0 of the text before the filing command, so the
+# comment's `Benefit:` line let through an issue whose own body (with a valid Done-when section) has none.
+printf 'Depends on: #1\n\n## Done when\n- It works.\n' > "$T/issue.md"
+for c in "gh api repos/example/alpha/issues -f title=example -F body=@$T/issue.md" "gh issue create --title example --body-file $T/issue.md"; do
+  nobenefit "gh issue comment 7 --body 'Benefit: a row.'; $c"
+done
 # Bug (E1): a filing command behind a wrapper (`command gh`, `env X=1 /usr/bin/gh`, `conveyor.sh gh-write`) did not
 # match at its start, so the whole text was read and the later printf's `--body-file` gave it the Benefit line. A
 # wrapper no pattern knows (`xargs`) still makes its own command the one read, as it names gh before the printf.
