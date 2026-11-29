@@ -276,10 +276,13 @@ privown() {
 # <text>: a follow-up's title, the text cut at 200 characters; a word the cut falls in is dropped, unless it is the title's only word, and a
 # code span the cut leaves open is closed with its own backticks, or dropped when nothing of it is left. Bugs: an example.com address cut at its
 # last letter read as another address, so the privacy check did not file the follow-up; a lone backtick showed as text on the Board (fill()).
-futitle() {
-  local t=${1:0:200} s o='' in='' re='^[^`]*(`+)(.*)$'; [ ${#1} -le 200 ] || [[ ${1:200:1} == [[:space:]] ]] || [[ $t != *[[:space:]]* ]] || t=${t%[[:space:]]*}
-  s=$t; while [ ${#1} -gt 200 ] && [[ $s =~ $re ]]; do s=${BASH_REMATCH[2]}; if [ -z "$o" ]; then o=${BASH_REMATCH[1]} in=$s; elif [ "${BASH_REMATCH[1]}" = "$o" ]; then o=''; fi; done
-  [ -z "$o" ] || { t=${t%"${t##*[![:space:]]}"}; if [[ $in == *[![:space:]]* ]]; then t+=$o; else t=${t%"$o"}; t=${t%"${t##*[![:space:]]}"}; fi; }; printf '%s' "$t"
+# The closing backticks fit inside the 200: a title they push past it is cut again, shorter by as much (the second argument, the cut). Bug:
+# tcput() and the snapshot cut the title at 200 characters and dropped a closing backtick added at character 201.
+futitle() { # <text> [<cut>]
+  local n=${2:-200} t s o='' in='' re='^[^`]*(`+)(.*)$'; t=${1:0:n}; [ ${#1} -le "$n" ] || [[ ${1:n:1} == [[:space:]] ]] || [[ $t != *[[:space:]]* ]] || t=${t%[[:space:]]*}
+  s=$t; while [ ${#1} -gt "$n" ] && [[ $s =~ $re ]]; do s=${BASH_REMATCH[2]}; if [ -z "$o" ]; then o=${BASH_REMATCH[1]} in=$s; elif [ "${BASH_REMATCH[1]}" = "$o" ]; then o=''; fi; done
+  [ -z "$o" ] || { t=${t%"${t##*[![:space:]]}"}; if [[ $in == *[![:space:]]* ]]; then t+=$o; else t=${t%"$o"}; t=${t%"${t##*[![:space:]]}"}; fi; }
+  [ ${#t} -le 200 ] || { futitle "$1" $((n - ${#t} + 200)); return; }; printf '%s' "$t"
 }
 # Withdraws the follow-ups followups() filed: each <follow-up issue> and each card or #<issue> of <review>.fucards (one
 # line a finding: one follow-up holds several), each once. An issue is closed; a card with no GitHub issue is taken

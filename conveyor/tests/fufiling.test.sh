@@ -125,15 +125,19 @@ t_futitlecut() {
 
 # Bug: a cut inside a code span left its opening backtick with no closing one, and the Board's fill() (app-text.js)
 # drew that backtick as text in the Rules tab. The cut span is closed; a span with nothing of it left is dropped.
+# Bug in h: its span's word ends at character 200, so the closing backtick went at 201, past the cut of tcput() and
+# the snapshot, which dropped it again; the shorter cut drops only that word and keeps the span's first words closed.
 t_futitlecode() {
-  local w f g
+  local w f g h
   w=$(printf '%*s' 170 '' | tr ' ' y)
   f="[P2] $w run \`conveyor.sh setup desktop now\` to fix it"
   g="[P2] $w and more words go \`\` conveyor.sh setup desktop \`\`"
+  h="[P2] ${w:0:156} run \`foreman.sh ask conveyor/x.test.sh now\` to fix it"
+  [ "${h:182:18}" = conveyor/x.test.sh ] || fail "the fixture's code span does not end at character 200: ${h:182:18}"
   setup "[$(issue 7 2026-01-01)]"
-  fx_in 'futitle "$f"; echo; futitle "$g"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[P2] $w run \`conveyor.sh setup\`"$'\n'"[P2] $w and more words go" ] \
-    || fail "futitle of '$f' and of '$g' did not close or drop the cut code span (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'futitle "$f"; echo; futitle "$g"; echo; futitle "$h"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[P2] $w run \`conveyor.sh setup\`"$'\n'"[P2] $w and more words go"$'\n'"[P2] ${w:0:156} run \`foreman.sh ask\`" ] \
+    || fail "futitle of '$f', of '$g' and of '$h' did not close or drop the cut code span inside 200 characters (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # #1736 D3: a card at depth 1 whose last review holds a P1, a P2 and a P3 harm finding files one follow-up, at depth 2,
