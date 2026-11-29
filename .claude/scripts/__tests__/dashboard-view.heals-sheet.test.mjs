@@ -4,7 +4,7 @@
 // card's title and level, and the filing (`heals batch|docs`) with the kept entries alone. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, settle, P, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, tick, full, settle, P, css, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -31,8 +31,9 @@ const DOC1 = entry(D1, { time: iso(T0 - 40 * DAY), area: 'area:docs', effect: 'd
 const heals = (docs = [DOC1], more = []) => [{ repo: 'sample', repoUrl: REPO, sorted: null, days: 30, areas: [], entries: ENTRIES, dropped: [], docs: { areas: [], entries: docs } }, ...more];
 // The build machine's answer to the sheet's card count (`heals batch <area> --count <id>...`): w.count(ids), a number,
 // null for a refusal, or a promise of one; 1 by default. Each ask's args go to w.counts, not to w.posts (the filings).
-function open(docs, more) {
-  const w = boot({ tab: 'selfheals' }), data = full(), post = w.fetch;
+// <feed>: the page draws from the live feed's snapshot (w.sources[0]) in place of data.js.
+function open(docs, more, feed = false) {
+  const w = boot({ tab: 'selfheals', feed }), data = full(), post = w.fetch;
   w.counts = []; w.count = () => 1;
   w.fetch = (url, opt) => {
     const b = url === 'control' && opt && opt.body ? JSON.parse(opt.body) : null;
@@ -42,7 +43,7 @@ function open(docs, more) {
       : { ok: true, status: 200, text: () => Promise.resolve(`${n}\n`) }));
   };
   data.panels.declined.data.heals = heals(docs, more);
-  deliver(w, data);
+  if (feed) { w.sources[0].readyState = 1; w.sources[0].emit('open'); w.sources[0].emit('snapshot', data); } else deliver(w, data);
   return w;
 }
 
@@ -167,6 +168,28 @@ test('Batch sheet: a new snapshot asks the card count again', async () => {
   late.shift()(1);
   await settle();
   assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue', 'the card landed: the entry no longer waits');
+});
+
+// Bug: the list holds no waiting state, so a source card that landed changed another part alone, and the live feed
+// sent no change of the list: its page was not drawn, and the open sheet kept saying 0 cards though the filing then
+// filed one. Each newer snapshot asks the count again, also one that leaves the list's part as it was.
+test('Batch sheet: a snapshot that leaves the list as it was asks the card count again', async () => {
+  const w = open(undefined, undefined, true);
+  w.count = () => 0;
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 0 batch cards and queue', 'the kept entries wait for their card');
+  const renders = page(w).dataset.renders;
+  w.count = () => 1;
+  w.sources[0].emit('panel', { id: 'landed', part: full().panels.landed, updatedAt: iso(T0 + 5000) });
+  tick(w, 1000);
+  await settle();
+  assert.equal(page(w).dataset.renders, renders, 'the feed sent no change of the list: its page is not drawn again');
+  assert.equal(w.counts.length, 2, `the newer snapshot asks the count again: ${JSON.stringify(w.counts)}`);
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 1 batch card and queue', 'the card landed: the entry no longer waits');
+  tick(w, 1000);
+  await settle();
+  assert.equal(w.counts.length, 2, 'a second with no newer snapshot asks nothing');
 });
 
 // Bug: the count's answer drew the sheet anew, so a filing button armed by its first click lost its arming and the

@@ -578,7 +578,6 @@
     });
     return box;
   }
-
   // ---- the batch sheet ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   function openSheet(list, repo, area, keys) {
@@ -606,9 +605,11 @@
   }
   // The two filing buttons: off with no entry kept, no title or a filing on its way.
   const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
+  // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
+  // again for each snapshot the Board reads (S.at): by render, and by tick, as a source card that lands changes no entry of this part.
+  const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
   function sheetEl(m) {
-    // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card.
-    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : window.DASH_APP.use('heals-cards').countOf(sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post,() => { if (S.sheet === sh) drawSheet(); });
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : countNow(v);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
     crumb.setAttribute('aria-label', 'Where this sheet is');
@@ -741,10 +742,8 @@
         ctx.redraw();
       });
   }
-
   function render(el, d, ctx) {
-    S.ctx = ctx; S.el = el;
-    S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
+    S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
     const live = new Set(listsOf(d).flatMap((x) => list(x.entries).filter(Boolean).map(keyOf)));
     S.gone.forEach((k) => { if (!live.has(k)) S.gone.delete(k); });
@@ -796,5 +795,6 @@
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,
+    tick(el, ctx) { const at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null; if (!S.sheet || !S.m || at === S.at) return; S.at = at; if (S.sheet.list !== 'docs') countNow(sheetModel(S.m)); },
   }));
 })();

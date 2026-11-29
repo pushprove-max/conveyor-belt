@@ -1804,8 +1804,8 @@ the bar says to check the entries of one project only.
 - **Top**: the path **Self-heals list › group › area**, the title and **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
-  each time they change, and again each time the Board reads the list, because an entry's card can land while the
-  sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
+  each time they change, and again each time the Board gets new data, also when the list did not change, because an
+  entry's card can land while the sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
