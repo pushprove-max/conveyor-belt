@@ -5,13 +5,13 @@
 // next snapshot, was built from the older pins and dropped the pin the other had just set. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, bcard, act, record, panel, dragTo, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, full, bcard, act, record, panel, dragTo, cases, clone, pickProject, next, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const listP = (w) => panel(w, 'rules-issues');
 // No pins in either panel's snapshot (or pins); #20, #21 and #22 queued, and listed in All open issues.
-function unpinned(pins = []) {
-  const d = full(), r = d.panels.rules.data;
+function unpinned(pins = [], now = T0) {
+  const d = full(now), r = d.panels.rules.data;
   d.panels.board.data.control.order = pins.slice();
   r.control.order = pins.slice();
   r.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
@@ -83,6 +83,66 @@ test('a drag of a held issue pinned by Order first onto the queue puts it where 
   dragTo(w, bcard(w, 76), bcard(w, 21));
   await settle(); await settle();
   assert.deepEqual(bodies(w)[0], { action: 'order', args: ['20', '76'], repo: 'sample' }, 'held #76 pinned by Order first, dragged onto #21 (queue 20, 21, 22): #76 goes after #20 only');
+});
+
+// Bug it catches: picking another project dropped the record the Board was answered with, so on coming back, before
+// a new snapshot, it showed the snapshot's old pins and a Move up sent an order that dropped the pin Order first set.
+// The second case: an answer that came while another project was shown was not kept for its project either.
+function twoProjects(pins = [], now = T0) {
+  const d = unpinned(pins, now), b = d.panels.board.data, r = d.panels.rules.data;
+  b.others = { widgetshop: { ...clone(b), repo: 'widgetshop' } };
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop' } };
+  b.repos = r.repos = d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  return d;
+}
+test('Order first, another project picked and back before the next snapshot: a Move up keeps the pin', async () => {
+  const w = boot({ query: '?repo=sample&project=sample' });
+  deliver(w, twoProjects());
+  w.reply = record({ order: [22] });
+  orderFirst(w, 22);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22'], repo: 'sample' }], 'Order first of #22 with no pins');
+  pickProject(w, 'widgetshop'); await settle();
+  pickProject(w, 'sample'); await settle();
+  act(bcard(w, 21), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21'], repo: 'sample' }], 'Move up of #21 in sample after widgetshop was picked and sample again: #22 stays first');
+});
+test('Order first answered while another project is shown: back in its project, a Move up keeps the pin', async () => {
+  const w = boot({ query: '?repo=sample&project=sample' });
+  deliver(w, twoProjects());
+  const [rec, go] = held(record({ order: [22] }));
+  w.reply = rec;
+  orderFirst(w, 22);
+  await settle();
+  assert.equal(bodies(w).length, 1, 'Order first of #22 is out');
+  pickProject(w, 'widgetshop'); await settle();
+  go();
+  await settle(); await settle();
+  pickProject(w, 'sample'); await settle();
+  act(bcard(w, 21), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21'], repo: 'sample' }], 'Move up of #21 in sample after Order first was answered while widgetshop was shown: #22 stays first');
+});
+// Bug it catches: back in a project whose kept floor turns away the snapshot on screen (begun before the answer, read
+// while the other project was shown), the Board kept the other project's record, so it still drew and sent to that one.
+test('back in a project, a snapshot older than its kept floor shows that project, and a Move up goes to it', async () => {
+  const w = boot({ query: '?repo=sample&project=sample' });
+  deliver(w, twoProjects());
+  w.reply = record({ order: [22] }, T0);
+  orderFirst(w, 22);
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22'], repo: 'sample' }], 'Order first of #22 with no pins');
+  // The live feed: begun after the answer, so it replaces it and sets the floor; its queue has the pinned #22 first.
+  const live = twoProjects([22], T0 + 30000), q = live.panels.board.data.queue;
+  q.unshift(...q.splice(q.findIndex((x) => x.issue === 22), 1));
+  next(w, live);
+  pickProject(w, 'widgetshop'); await settle();
+  next(w, twoProjects([], T0 + 15000));  // the periodic cycle: begun before the answer, published later
+  pickProject(w, 'sample'); await settle();
+  act(bcard(w, 21), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['22', '21'], repo: 'sample' }], 'Move up of #21 in sample after a snapshot begun before the answer came while widgetshop was shown: sent to sample, #22 first');
 });
 
 test('Order first waits while a change from the Board is out', async () => {

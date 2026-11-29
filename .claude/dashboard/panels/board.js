@@ -71,7 +71,7 @@
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group.
   // approve: it waits for the owner's yes before its build, answered in Needs you.
   const KINDS = ['you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other'];
-  const S = { d: null, ctl: null, at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, busy: false, keep: null, ctlAt: null, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
+  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, busy: false, keep: null, ctlAt: null, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
@@ -231,7 +231,7 @@
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       if (rec && typeof rec === 'object' && typeof rec.mode === 'string') {
         const ms = Number.isFinite(at) && at > 0 ? at * 1000 : null;
-        if (here) heard(rec, ms);
+        if (here) heard(rec, ms); else keepFor(to, rec, ms);
         window.DASH_APP.control.answered(hear, to, rec, ms);
       }
       // The build machine's own reply is shown only when the action failed.
@@ -251,8 +251,9 @@
     const now = inHeld(), when = S.ctlAt ? new Date(S.ctlAt).toISOString() : null;
     new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) S.moved.set(n, when); });
   }
-  // One the Rules panel was answered with, for the project shown, is drawn as the Board's own.
-  const hear = (repo, rec, ms) => { if (S.d && repo === S.d.repo) { heard(rec, ms); draw(); } };
+  // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render).
+  const keepFor = (repo, rec, ms) => S.kept.set(repo, { floor: null, ...S.kept.get(repo), ctl: rec, ctlAt: ms });
+  const hear = (repo, rec, ms) => { if (S.d && repo === S.d.repo) { heard(rec, ms); draw(); } else if (S.d) keepFor(repo, rec, ms); };
   window.DASH_APP.control.hear(hear);
 
   // ---- moving cards between Held and Queue ----
@@ -708,10 +709,9 @@
   // again, and the next raise would send 4. An answer that came with no time is replaced by the next snapshot.
   // Once a snapshot has replaced that answer, the answer's time stays the floor: a snapshot begun before it that
   // arrives later still would bring the old record back, so the Board keeps what it shows and redraws it.
-  // The part holds every project on the host: the one the address picks is drawn. Another project picked drops
-  // what was answered for the last one.
-  // Every panel of the tab is drawn from the same part: the first of them to get a snapshot takes it and draws them
-  // all; the others, given the same snapshot for the same project, draw only themselves.
+  // The part holds every project on the host: the one the address picks is drawn. Another project picked keeps the last one's control answer, floor and
+  // last drawing (S.kept), which stand again once it is picked again; it drops the rest of what was answered for it. Every panel of the tab is drawn from
+  // the same part: the first of them to get a snapshot takes it and draws them all; the others, given the same snapshot for the same project, draw only themselves.
   const readOf = (view, ctx) => { const at = view && typeof view.readAt === 'string' ? Date.parse(view.readAt) : NaN; return Number.isFinite(at) ? at : (typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null); };
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
   const bareOf = (d) => { if (!S.bareFor || S.bareFor[0] !== d) S.bareFor = [d, JSON.stringify(Object.assign(noRead(d) || {}, d && d.others && typeof d.others === 'object' ? { others: Object.fromEntries(Object.entries(d.others).map(([k, v]) => [k, noRead(v)])) } : {}))]; return S.bareFor[1]; };
@@ -725,7 +725,7 @@
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged || S.depSaid.size)) { S.idle = d; return; }
     S.idle = null; S.bare = key;
-    if (S.d && view.repo !== S.d.repo) { S.ctl = null; S.ctlAt = null; S.moved.clear(); S.floor = null; S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear(); }
+    if (S.d && view.repo !== S.d.repo) { const k = S.kept.get(view.repo) || { ctl: null, ctlAt: null, floor: null, d: null }; S.kept.delete(view.repo); S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, floor: S.floor, d: S.d }); S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.floor = k.floor; S.moved.clear(); S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear(); }
     d = view;
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
