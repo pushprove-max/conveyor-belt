@@ -39,6 +39,16 @@ check "is-active passes" rc=0 "$(run "systemctl --user is-active conveyor-machin
 # Bug: a search for the restart command, its text one quoted argument that no shell runs, was refused as a restart.
 check "a search for the restart command passes" rc=0 \
   "$(run "git grep -nF 'systemctl --user restart conveyor-machine.service' -- conveyor/lib/machine.sh" | tail -n 1)"
+# Bug: an input redirect against the unit (bash passes only the unit to systemctl) stayed in the word the guard read,
+# so the restart got through.
+check "a restart with an input redirect against the unit is refused" rc=2 \
+  "$(run "systemctl --user restart conveyor-machine.service</dev/null" | tail -n 1)"
+check "a stop with a here-string against the bare unit is refused" rc=2 \
+  "$(run "systemctl --user stop conveyor-machine<<<x" | tail -n 1)"
+check "a restart in \$( ) with an input redirect against the unit is refused" rc=2 \
+  "$(run 'echo "$(systemctl --user restart conveyor-machine</dev/null)"' | tail -n 1)"
+check "a restart of another service with an input redirect passes" rc=0 \
+  "$(run "systemctl --user restart conveyor-machine-2.service</dev/null" | tail -n 1)"
 check "a restart of another service passes" rc=0 "$(run "systemctl --user restart conveyor-machine-2.service")"
 check "a restart after an is-active in one command is refused" rc=2 \
   "$(run "systemctl --user is-active conveyor-machine.service && systemctl --user restart conveyor-machine.service" | tail -n 1)"

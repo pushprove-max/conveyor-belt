@@ -33,7 +33,9 @@ runs() {
         runs "$w" && return 0
       fi
       case ${w##*/} in ssh|bash|sh|dash|zsh|ksh|eval|su) shell=1 ;; esac
-      if [ "$verb" = 1 ] && [[ $w =~ ^conveyor-machine(\.service)?[\)\`]*$ ]]; then return 0
+      # seg_words keeps an input redirect in the word (`conveyor-machine.service</dev/null`), and bash still passes
+      # the unit before it, so a `<` or `>` ends the unit here.
+      if [ "$verb" = 1 ] && [[ $w =~ ^conveyor-machine(\.service)?[\)\`]*([\<\>].*)?$ ]]; then return 0
       elif [ "$sys" = 1 ] && [[ $w =~ ^(restart|try-restart|reload-or-restart|try-reload-or-restart|stop)$ ]]; then verb=1
       elif [[ $w =~ (^|[/\(\`{])systemctl$ ]]; then sys=1 verb=0
       fi
