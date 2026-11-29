@@ -411,7 +411,10 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # all fail on main, but are its own to fix (redelse() 2, read as $? by the elif after its call), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
 # whose card it took before, its own or one that landed or closed (run.sh redfix()), so with no other landing under
-# way nothing would end that wait. Its failure goes to a fix round instead.
+# way nothing would end that wait. Its failure goes to a fix round instead. A run with no result because a file did not
+# start for a problem of the host (voidrun()'s hostonly() reason, as no room in the temp space) is not counted among
+# the runs with no result in a row: the runner waits for room on each run (testTmpWaitSec), and a block would keep the
+# card in Needs you after the room comes back.
 cardfailed() {
   # The worktree lacks a dependency folder main has (depsmissing(), lib/push.sh): the failure is the project's setup,
   # not the change, and no run on main or fix session mends it. The card is blocked saying so, with no test failures.
@@ -419,12 +422,12 @@ cardfailed() {
   # A run with no result (voidrun(): killed by a signal, as by the service stopping or restarting, also under a
   # loop that adopted the card) proves nothing: nothing of it runs on main, goes to the main-red record, a wait
   # for main or a fix session. Its test line says so, and the test step runs again; the third such run in a row
-  # blocks the card (a run with a result, a pass too, starts the count again: above).
+  # blocks the card (a run with a result, a pass too, starts the count again: above). A host problem's run is not counted (above cardfailed()).
   # Its own run's files kept as passed and not run, and those it ran some cases of (testlist.sh carriedrec()): the
   # step that ran them whole is an earlier one.
   cr='{}'; [ -z "$own" ] || cr=$(carriedrec "$wt")
   if t=$(voidrun "$wt" "$rc"); then
-    voids=$((voids + 1))
+    [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] || voids=$((voids + 1))
     record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
       '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
     [ "$voids" -lt 3 ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests gave no result 3 times in a row ($t); nothing landed."; return; }
