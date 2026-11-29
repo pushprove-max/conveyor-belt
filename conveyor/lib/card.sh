@@ -606,7 +606,7 @@ cardfix() {
   # rl: this review's line, whose judge's reasons go with the fix round's findings (rounded()).
   afterreview; local rl=$rline; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
   [ "$after" != priv ] || { privshut "$c" "$n" "$wt" "$issue" "$priv" "$pass"; return; }
-  [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }; [ "$after" != own ] || { block "$c" "$n" "$wt" "review $pass is NO-GO and still holds docs drift on the lines this card changed: ${why:0:200}"; return; }
+  [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }; [ "$after" != own ] || { block "$c" "$n" "$wt" "review $pass is NO-GO and still holds docs drift on the lines this card changed: ${why:0:300}"; return; }
   if [ "$after" != fix ]; then mode=''
   else
     # A card stacked on this one (stackto()) that passed its tests goes on during this round, fitted onto main alone

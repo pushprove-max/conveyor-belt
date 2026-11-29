@@ -211,11 +211,18 @@ t_sweepownp3() {
 }
 # Bug guarded (issue 1876): at the round limit, own-line drift of P2 must block the card rather than land it and file
 # the drift as a follow-up, which files the next sweep.
+# Bug guarded too: the drift, of 201 to 300 characters here, was cut at 200 in the reason, so the issue comment
+# (blockcomment(), lib/push.sh, which matches a finding's first 300) listed it under the other findings.
 t_sweepownp2() {
-  local f='[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2'
+  local f body
+  f="[P2] a.txt:2 the new line names the wrong setting. Proof: a.txt:2 $(seq -s ' ' 1 50) END"
+  [ "${#f}" -gt 200 ] && [ "${#f}" -le 300 ] || fail "the fixture's drift is ${#f} characters, not 201 to 300: $f"
   kownlast "$f"; [ "$KOWN" = "$(printf 'own\tunset\tNO-GO')" ] \
     && [[ "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" == "review 3 is NO-GO and still holds docs drift on the lines this card changed: $f" ]] \
     || fail "at the round limit cardfix() on the sweep card's review (own-line drift '$f') did not block the card with that drift as its reason: $KOWN $(st 'select(.card == "c8")' 2>&1)"
+  body=$(sed '1s/^8 --body //' "$STUB/comments" 2>&1)
+  grep -qxF "> **P2** \`a.txt:2\` ${f#*a.txt:2 }" <<<"$body" && ! grep -qF 'Other findings of the last review' <<<"$body" \
+    || fail "the block comment of the sweep card blocked on its own-line drift '$f' does not quote that drift as what the review still finds: $body"
 }
 
 # Bugs (issue 1576): an accepted finding with no kind (an unsure judge's, which is harm), or one whose list entry
