@@ -241,7 +241,7 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # issue the control record holds (held, with adopted()'s holds: one an outsider opened) cannot start, so it never turns
 # the limit on: else anyone could hold the whole queue by filing an issue that says `Release fix: <version>`. The
 # record's fixes add only the fixes not read now (a landed fix closed on GitHub), for their follow-ups; those not read in the last IDLE seconds (fixesRead) are read first (`relfixes record`), as `run` never
-# reads them. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
+# reads them, and read again when the limit would go off just after a pick that saw an open fix. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
 # in RELLIMITF). A card on the belt is never stopped. A dry pick (DRYPICK) reads only: no `relfixes record`, no log.
 RELLIMITF=${STATE%/*}/release-limit.txt
 # Whether a release run is under way: a process of it holds the release lock (CARDS/release/lock), which release-run
@@ -272,10 +272,10 @@ relgone() {
   exec {lk}>&-; return $rc
 }
 rellimit() { # <the open issues json, as the pick was given them>
-  local f=$CARDS/release/run.json r k p v why set='' fc ta hd
+  local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd=''
   if [ -z "${DRYPICK:-}" ] && jq -e --argjson idle "${IDLE:-0}" 'objects | (.ended | type) == "string" and .restarted == null and .waitStopped == null and (.state | IN("failed", "waiting"))
     and (.fixesRead | numbers // 0) + $idle <= now' "$f" > /dev/null 2>&1; then
-    relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
+    rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
   fi
   if [ ! -e "$f" ]; then why="the release limit is off: no release has run; pick takes the queue in its order"
   elif ! r=$(jq -cer 'objects | [(if .ended == null or .coverage == "running" then "run" elif (.state | IN("failed", "waiting")) and .restarted == null and .waitStopped == null then "red" else "off" end),
@@ -290,6 +290,7 @@ rellimit() { # <the open issues json, as the pick was given them>
     # The file is read only when it is there, so a dry pick makes none.
     if [ "$k" = off ] && [ -e "$RELHOLD" ] && relheld; then k=held; fi
     if [ "$k" = red ]; then
+      while :; do
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
       fc=$(endedrecs) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
         && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") \
@@ -304,17 +305,24 @@ rellimit() { # <the open issues json, as the pick was given them>
               | {issues: $i, cards: $c} | if . == $s then . else grow end;
             ($is[0] | map(.number)) as $open | [$ta[] | .id, .card, (.was // [])[] | strings] as $tids
             | .version as $v | .ended as $e | (.notes.card // "") as $n
+            | (.fixesOwn // [] | if type == "array" and all(.[]; type == "number") then . else error("its fixesOwn is not a list of issue numbers") end) as $own
             | (if .fixes | type == "array" then .fixes else [] end
               | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
             | (if $n != "" then [] else $is[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
             | if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $old + $now
               | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow
-            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and any($lines[]; .issue == $i))) then "wait" else empty end' "$f") \
+            elif any($old[], $now[]; .issue == null or (.issue as $i | ($i | IN($held[]) | not) and (($i | IN($own[])) or any($lines[]; .issue == $i)))) then "wait" else empty end' "$f") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
+      # The last pick saw an open fix, and now no fix holds the limit: a fix opened and closed since the last read of the
+      # record's fixes (within IDLE) is in neither list. The limit goes off only on a fresh read, once a call.
+      [ -z "$set" ] && [ -z "${DRYPICK:-}" ] && [ -z "$rd" ] && [[ $(cat "$RELLIMITF" 2>/dev/null) == "the release limit is on: $v waits on its fix cards;"* ]] || break
+      rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
+      done
       # Each fix landed or closed, and the run neither started again (restarted, relfixes()) nor its wait stopped: the
       # run is about to start again, so the limit stays on (issue 1846: the queue started between the two). Only a fix
-      # the loop built counts: a Tests page card, or an issue a card record names (the owner let it start), so an
-      # outsider's issue that says `Release fix: <version>` and closed before adopted() held it holds nothing.
+      # the owner let start counts: a Tests page card, an issue a card record names, or one the record's fixesOwn lists
+      # (relfixes(): the owner's, closed before a card took it), so an outsider's issue that says
+      # `Release fix: <version>` and closed before adopted() held it holds nothing. A fixesOwn of another shape stops the pick.
       case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
     fi
     case $k in

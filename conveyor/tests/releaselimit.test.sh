@@ -267,6 +267,49 @@ t_rellimitoutsider() {
     || fail "with an outsider's closed #22 the only fix of release 1.1.0, the pick took '$got', not #5: $(cat "$RUN" "$T/$CASE/run.out")"
 }
 
+# Bug: the owner's fix #20 of red release-prep 1.1.0 closed before any card took it, so no card record named it, and
+# the limit went off: the pick took #5 while the closed fix still kept the run from starting again. The record's
+# fixesOwn lists #20 (read from the REST API: gh issue list has no authorAssociation, and the stub refuses it as gh
+# does), not the outsider's closed #22, and the pick takes nothing.
+t_rellimitownclosed() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED) <(rlfix 22 CLOSED | jq -c '.authorAssociation = "NONE"'))"
+  rlrun .
+  local got; got=$(rlpick) || exit 1
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
+    && jq -e '.fixes == [{issue: 20, state: "closed"}, {issue: 22, state: "closed"}] and .fixesOwn == [20]' "$RUN" > /dev/null \
+    || fail "with the owner's #20 and an outsider's #22 the fixes of release 1.1.0, both closed before a card took them, the pick took '$got', or the record is wrong: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Bug: the last read of the record's fixes found none (fixesRead now, so the pick does not read them again within
+# IDLE). The owner then opened fix #20: a pick saw it open and the limit went on, but no slot took it. The owner closed
+# it before the next read, so neither the open issues nor the record's fixes had it, and the next pick took #5. That
+# pick, seeing the limit go off just after it was on, reads the fixes again: they say #20 closed and the owner's, and
+# the pick takes nothing. The first call is rellimit() itself, as the pick calls it, so no card starts #20.
+t_rellimitownbetween() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 OPEN))"
+  rlrun '.fixes = [] | .fixesOwn = [] | .fixesRead = (now | floor)'
+  fx_in 'IDLE=100000; cd "$R" && rellimit "$(jq -c "map(select(.state != \"CLOSED\"))" "$STUB/issues.json")"'
+  [ "$RC" = 0 ] && grep -q 'the release limit is on: release-prep 1.1.0 waits on its fix cards' "$T/$CASE/run.out" \
+    || fail "with the owner's #20 open, the release limit did not go on (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -c 'map(if .number == 20 then .state = "CLOSED" else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" \
+    || fail "the fixture could not be changed"
+  local got; RLPRE='IDLE=100000; '
+  got=$(rlpick) || exit 1
+  [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
+    && jq -e '.fixes == [{issue: 20, state: "closed"}] and .fixesOwn == [20]' "$RUN" > /dev/null \
+    || fail "with the owner's #20 closed between two reads of release 1.1.0's fixes, the pick took '$got', or the record is wrong: $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Bug: the release limit read any fixesOwn as a list, so a record with another shape there could turn the wait on or
+# off by chance. A fixesOwn that is not a list of issue numbers stops the pick, and the log names it.
+t_rellimitownbad() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED))"
+  rlrun '.fixes = [{issue: 20, state: "closed"}] | .fixesOwn = ["20"] | .fixesRead = (now | floor)'
+  fx_in 'IDLE=100000; cd "$R" && locked pick "" "" "$(jq -c "map(select(.state != \"CLOSED\"))" "$STUB/issues.json")"'
+  [ "$RC" != 0 ] && grep -q 'fixesOwn is not a list of issue numbers' "$T/$CASE/run.out" && ! grep -q '^c[0-9]\{8\}T' "$T/$CASE/run.out" \
+    || fail "with fixesOwn [\"20\"] in the record of release 1.1.0, the pick did not stop (exit $RC) or the log did not say why: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: `release-run stop` refused a red release whose fix #21 was filed but not yet read into its record: "no release
 # run is under way". The stop ends the wait, and the pick takes #5.
 t_rellimitstop() {
