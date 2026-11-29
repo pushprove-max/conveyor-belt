@@ -78,17 +78,22 @@ again() { # <issue | card id> [fresh]
   # reviewretried(). And a card review-retry did not give back is retried only while it is blocked in the records and
   # not given back: retry() gives back every blocked card of the issue. Bug: a late review-retry of a card given back
   # before (its replacement landed, or the owner retried it) gave back a newer blocked card of the issue, logged with
-  # the old card's id, or with none blocked failed and woke the Foreman.
+  # the old card's id, or with none blocked failed and woke the Foreman. A card the owner shut (a closed line with
+  # OWNSHUT after its blocked one, or a blocked line whose reason starts with it: shut(), lib/issues.sh) is refused too:
+  # retry() counts it as blocked and gives it back. Bug: a stale review-retry undid the owner's `shut`.
   if [ "$RETRYBY" = review-retry ] && [[ $1 =~ ^[0-9]+$ ]]; then
-    c=$({ stdb ask issue cards "$1" | jq -c '. + {now: true}' && stdb ask issue retried "$1"; } | jq -rs --argjson n "$1" --arg k "$CONVEYOR_REVIEWRETRY" "$REVIEWAGAIN"'
+    c=$({ stdb ask issue cards "$1" | jq -c '. + {now: true}' && stdb ask issue retried "$1"; } | jq -rs --argjson n "$1" --arg k "$CONVEYOR_REVIEWRETRY" --arg own "$OWNSHUT" "$REVIEWAGAIN"'
       def mine: .card == $k and .step == "blocked";
       if any(.[]; mine and .retriedBy == "review-retry" and (.retriedAt | type) == "string") then "gave\t\($k)"
+      elif any(.[]; .card == $k and .now == true and .retriedAt == null
+        and (.step == "closed" and .reason == $own or .step == "blocked" and (.reason // "" | tostring | startswith($own)))) then "shut\t\($k)"
       else (retrylines([]) as $all | reviewretried($n; $all) | .card // "") as $g
         | if $g != "" then "once\t\($g)" elif any(.[]; mine and .now == true and .retriedAt == null) then "" else "gone\t\($k)" end end') \
       || { echo "conveyor: the card records of issue #$1 could not be read; nothing changed" >&2; return 1; }
     case ${c%%$'\t'*} in
       gave) echo "conveyor: review-retry already gave back card ${c#*$'\t'} of issue #$1; nothing changed" >&2; return 3 ;;
       once) echo "conveyor: review-retry already gave issue #$1 back once (its card ${c#*$'\t'} was blocked by its review), and neither the owner's retry nor a landed card came after; nothing changed: it waits for the owner" >&2; return 1 ;;
+      shut) echo "conveyor: the owner shut card ${c#*$'\t'} of issue #$1, so review-retry does not give it back; nothing changed: only the owner's retry does" >&2; return 1 ;;
       gone) echo "conveyor: card ${c#*$'\t'} of issue #$1 is not blocked now (it was given back, or is not a card of the issue), so review-retry gives back no other card; nothing changed" >&2; return 1 ;;
     esac
   fi
