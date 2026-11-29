@@ -156,4 +156,12 @@ t_cardorderif() {
   out=$(loop control unpin --was "[\"22\",\"$a\",\"$b\",\"23\"]" 22 2>&1) || rc=$?
   [ "$rc" = 2 ] && [[ $out == *'"--was" is not an issue number or a card id'* ]] && [ "$(cat "$ST/control.json")" = "$before" ] \
     || fail "control unpin --was [22, A, B, 23] 22 was not refused naming --was, or changed the record (exit $rc): $out"
+  # Bug it catches: a --was check that refuses only a stale list missing a pin. From [22, B, 23], another tab unpins
+  # #23; the first tab, still seeing [22, B, 23], moves #23 up. The stale list holds one pin more than the record, and
+  # the move must not pin #23 again.
+  loop control order 22 "$b" 23 > /dev/null && loop control unpin 23 > /dev/null || fail "control order 22 B 23 or control unpin 23 was refused"
+  before=$(cat "$ST/control.json"); rc=0
+  out=$(loop control order --was "[\"22\",\"$b\",\"23\"]" 22 23 "$b" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'the pins changed since this order was worked out; nothing changed'* ]] && [ "$(cat "$ST/control.json")" = "$before" ] \
+    || fail "control order --was [22, B, 23] 22 23 B, with pins [22, B] after #23 was unpinned: exit $rc, said: $out; record $(jq -c .order "$ST/control.json")"
 }
