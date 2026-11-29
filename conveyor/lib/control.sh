@@ -1725,15 +1725,21 @@ depends() ( # <issue> <add|remove> <issue>...
 # (holdlog): <by>, else the function that called ctlput. The record on disk, not <the record as read>: a writer whose
 # copy is older than the file drops the holds added since too, and that drop is logged as well (#1676: the owner's
 # holds left `held` with no trace of who released them).
+# With CTLSYNC set (a split's hold of its umbrella: splitcheck(), lib/slices.sh, and revive(), lib/run.sh), the record
+# is on disk (state.py sync) before it returns, changed or not: a hold an earlier write left unsynced is synced too; one
+# that cannot be synced fails (1). Bug: the split line was on disk and the hold not, so a power cut could lose the hold,
+# and the pick built the umbrella whole beside its slices.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
   local d
-  [ "$2" != "$1" ] || return 0
+  [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
   d=$(jq -cn --slurpfile o "$CONTROL" --argjson n "$2" '[($o[0].held // []) - ($n.held // []) | .[] | numbers]' 2>/dev/null) \
     || d=$(jq -cn --argjson o "$1" --argjson n "$2" '[($o.held // []) - ($n.held // []) | .[] | numbers]' 2>/dev/null) || d='[]'
   { printf '%s\n' "$2" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"; } \
     || { echo "conveyor: cannot write $CONTROL; the control record is unchanged" >&2; return 1; }
   [ "$d" = '[]' ] || holdlog "$d" "${3:-${FUNCNAME[1]:-the engine}}"
+  [ -z "${CTLSYNC:-}" ] || ctlsync
 }
+ctlsync() { stdb sync "$CONTROL" || { echo "conveyor: $CONTROL could not be synced to disk, so a power cut may lose its change" >&2; return 1; }; }
 # Appends a line to HOLDLOG for each issue in <issues> (a JSON list): {at, issue, by}. One it cannot write is said on
 # stderr; the record is written already, so it does not fail.
 holdlog() { # <issues json> <by>
@@ -1917,7 +1923,10 @@ splitholds() { # <control record> <issue>...
 }
 # The refusal of an owner's release of an umbrella a split holds (splitholds()): a line on stderr for each, and 2; 1
 # when the split lines cannot be read; 0 when none of the issues is one. control release runs it under the lock, and
-# commands/control.sh before it releases a card id given with the issue numbers, so a refusal changes nothing.
+# commands/control.sh before it releases a card id given with the issue numbers, so a refusal changes nothing. retry()
+# (lib/issues.sh) runs it too, with the issue as held whether it is held now or not, before it moves any line: an
+# umbrella's retry is refused (2). Bug: revive() blocked a card stopped after its split line, and the Board's Retry
+# moved that line to the retried file, so umbrellas() never closed the issue once its slices landed.
 splitrefuse() { # <control record> <issue>...
   local x p ag
   x=$(splitholds "$@") || return 1

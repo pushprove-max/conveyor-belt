@@ -59,7 +59,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     # A card whose process is gone or stopped was ended before the lock (unstick(), lib/run.sh): one still open runs.
     open) echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry" >&2; return 1 ;;
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
-  esac
+  esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its
   # change as a patch from its worktree. Its lines moved out and its worktree taken before that, its change was lost
   # (#585). The card's process is the pid (with its start time) of its last worktree line.

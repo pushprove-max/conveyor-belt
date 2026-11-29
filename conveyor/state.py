@@ -24,6 +24,9 @@ Usage: state.py <state folder> <command> ...
                             folder are on disk before it returns, and exit 3 when that sync failed.
   keep <table> <over> <n>   when the table holds more than <over> lines, the file and the table keep the last <n>
   vacuum                    the database file made anew at its size now (after the archive run's rewrite)
+  sync <file>               the file, a regular file, and its folder are on disk (ondisk()); exit 3 when that sync
+                            failed, 1 when the file is not a regular file or cannot be opened. The control record's
+                            hold of a split's umbrella uses it (ctlput(), lib/control.sh).
   ask [-o <file>] <question> [<arg>...] [-- [-o <file>] <question> ...]
                             several questions in one call, answered from one reading of the database: each answer's
                             lines go to its -o file, else to stdout, in order.
@@ -194,6 +197,20 @@ def ondisk(f, folder, path):
         print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
         return False
     return True
+
+
+def syncfile(path):
+    """The regular file at path, then its folder, on disk (ondisk()): 0, 3 when that sync failed, 1 when path is not a
+    regular file or cannot be opened."""
+    if not os.path.isfile(path):
+        print(f"state.py: {path} is not a regular file, so it was not synced", file=sys.stderr)
+        return 1
+    try:
+        with open(path, "rb") as f:
+            return 0 if ondisk(f, os.path.dirname(os.path.abspath(path)), path) else 3
+    except OSError as e:
+        print(f"state.py: {path} could not be opened to sync it: {e}", file=sys.stderr)
+        return 1
 
 
 def append(folder, t, durable=False):
@@ -436,6 +453,8 @@ def main(argv):
         return rewrite(folder, argv[3], sys.stdin.buffer.read(), argv[4:] == ["sync"])
     if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
         return keep(folder, argv[3], int(argv[4]), int(argv[5]))
+    if cmd == "sync" and len(argv) == 4:
+        return syncfile(argv[3])
     if cmd == "vacuum" and len(argv) == 3:
         connect(folder).execute("VACUUM")
         return 0

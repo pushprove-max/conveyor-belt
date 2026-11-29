@@ -51,6 +51,8 @@
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
   it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first.
+  `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
+  held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
 - `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that
   did not land: a part that is blocked, a part that you shut, and a part that is gone from the queue. A part that is
   gone gets its entry back from the split, with its title, its Done-when items and its `Depends on:` lines. Each part

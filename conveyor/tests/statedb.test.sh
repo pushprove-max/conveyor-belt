@@ -238,6 +238,19 @@ t_statedbrewritesyncfail() {
     || fail "state.py rewrite retried sync of c4's line alone, with each sync failing (EIO), did not write it and exit 3: $out; file: $(cat "$s/retried.jsonl")"
 }
 
+# Bug caught: the split's umbrella hold in control.json was renamed into place with no sync, so a power cut could keep
+# the split line and lose the hold (ctlput(), lib/control.sh). state.py sync syncs the file, then its folder, before
+# it returns 0; a sync that fails (EIO) fails it with 3, so the card names the hold as not held.
+t_statedbsyncfile() {
+  local s=$T/$CASE/st out; mkdir -p "$s"; printf '%s\n' "$SYNC_C5" > "$s/hold.jsonl"
+  out=$(syncwatch "$s" hold '' sync "$s/hold.jsonl")
+  [ "$out" = 'fsync file c5=1, fsync folder, 0' ] \
+    || fail "state.py $s sync $s/hold.jsonl did not sync the file with c5's line and then its folder before it returned 0: $out"
+  out=$(syncwatch "$s" hold fail sync "$s/hold.jsonl")
+  [ "$out" = 'fsync file c5=1, 3' ] \
+    || fail "state.py $s sync $s/hold.jsonl, with each sync failing (EIO), did not exit 3 after the file's sync: $out"
+}
+
 # Bug caught: on macOS os.fsync leaves the data in the drive's own cache, so after `retry 7` a power cut could keep the
 # records' rewrite and lose the synced append to the retried file, the split's plan with it. Where F_FULLFSYNC is
 # there (here given as macOS has it), the file with c5's line and then the folder are synced with it, not os.fsync.

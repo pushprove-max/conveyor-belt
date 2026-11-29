@@ -54,15 +54,73 @@ t_splitrevivelinesync() {
     || fail "splitcheck c7-7 7, with its split line not synced, held #7 or did not end (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
 
-# Card c7-7 recorded its split line, slices filed, and its process is gone; revive() cannot hold #7. Bug caught (review
-# of the split retry): a hold that failed was not read, and #7 went back to the pick unheld, built whole beside its
-# slices. c7-7 is blocked, #7 is not given back, and the line names the failure and the hold to make.
-t_splitreviveholdfails() {
+# The records of card c7-7: it split #7, filed #100101 and #100102, wrote its split line, and its process is gone.
+splitgone() {
   setup "[$(big 7)]"
   { landed 7 | jq -c '.card = "c7-7" | .step = "start" | .of = "split" | .pid = 999999 | .started = "Thu Jan  1 00:00:00 2026"'
-    landed 7 | jq -c '.card = "c7-7" | .step = "split" | .result = "split" | .split = {verdict: "split", why: "", filed: [100101, 100102]}'; } > "$ST/cards.jsonl"
-  fx_in 'eval "real_$(declare -f locked)"; locked() { [ "$1 $2" != "control hold" ] || { echo "control.json is read-only" >&2; return 1; }; real_locked "$@"; }; revive ""'
-  [ "$RC" = 0 ] && grep -qF '#7 could not be held (control.json is read-only). Hold it with `conveyor.sh control hold 7`, and do not retry it' "$T/$CASE/run.out" \
+    landed 7 | jq -c '.card = "c7-7" | .step = "split" | .result = "split"
+      | .split = {verdict: "split", why: "", hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 3, files: 1}, filed: [100101, 100102]}'; } > "$ST/cards.jsonl"
+}
+
+# Card c7-7 recorded its split line, slices filed, and its process is gone; revive() cannot hold #7, and the owner then
+# presses Retry on c7-7 (retry 7). Bug caught (review of the split retry): a hold that failed was not read, and #7 went
+# back to the pick unheld, built whole beside its slices. c7-7 is blocked, #7 is not given back, and the line names the
+# failure and the hold to make. Bug caught (review of the split's revive): retry gave back #7, unheld too, with its
+# split line moved out; it is refused (2).
+t_splitreviveholdfails() {
+  splitgone
+  fx_in 'eval "real_$(declare -f locked)"; locked() { [ "$1 $2" != "control hold" ] || { echo "control.json is read-only" >&2; return 1; }; real_locked "$@"; }; revive "" && retry 7'
+  [ "$RC" = 2 ] && grep -qF '#7 could not be held (control.json is read-only). Hold it with `conveyor.sh control hold 7`, and do not retry it' "$T/$CASE/run.out" \
+    && grep -qF 'conveyor: #7 is the umbrella of the split of card c7-7' "$T/$CASE/run.out" \
     && [ "$(st 'select(.card == "c7-7") | .step' | tail -1)" = blocked ] && [ -z "$(jq -c 'select(.card == "c7-7")' "$ST/retried.jsonl" 2>/dev/null)" ] \
-    || fail "revive \"\" of c7-7, which split #7, with control hold 7 failing, gave #7 back or did not name the failure (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+    || fail "revive \"\" then retry 7 of c7-7, which split #7, with control hold 7 failing, gave #7 back or did not name the failure (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# Card c7-7 recorded its split line, slices filed, and its process is gone; #7 is held already, by a write that may not
+# be on disk. The loop holds #7 again and blocks c7-7 (revive()), and the owner presses Retry on c7-7 (retry 7, as the
+# Board's Retry runs it). Bugs caught (review of the split's revive): retry moved the split line to the retried file,
+# so umbrellas() never closed #7 once its slices landed; and revive()'s hold of an issue held already was not synced, so
+# a power cut could lose it. The hold is synced (state.py sync of control.json, with #7 in it), retry 7 is refused (2)
+# with the split line kept, and umbrellas() closes and releases #7 once its slices land.
+t_splitreviveretry() {
+  splitgone; jq -c '.held = [7]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_in 'eval "real_$(declare -f stdb)"; stdb() { [ "$1" != sync ] || printf "%s\t%s\n" "$2" "$(jq -c .held "$2")" >> "$STUB/synced"; real_stdb "$@"; }
+    revive "" && retry 7'
+  [ "$RC" = 2 ] && grep -qF 'it is blocked, and #7 stays held as the umbrella' "$T/$CASE/run.out" && grep -qF 'conveyor: #7 is the umbrella of the split of card c7-7' "$T/$CASE/run.out" \
+    && [ "$(cat "$STUB/synced" 2>/dev/null)" = "$ST/control.json"$'\t[7]' ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    && [ "$(st 'select(.step == "split") | .card')" = c7-7 ] && [ -z "$(jq -c 'select(.card == "c7-7")' "$ST/retried.jsonl" 2>/dev/null)" ] \
+    || fail "revive \"\" then retry 7 of c7-7, which split #7, did not sync the hold or did not refuse the retry with the split line kept (exit $RC): $(cat "$STUB/synced" 2>/dev/null) $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  landed 100101 >> "$ST/cards.jsonl"; landed 100102 >> "$ST/cards.jsonl"
+  fx_in "umbrellas '[{\"number\":7}]'"
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
+    || fail "umbrellas '[{\"number\":7}]' did not close and release #7 once its slices landed, after retry 7 was refused (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
+# Card c7-7 splits #7, files both slices and holds #7, and the owner's Queue of #7 (control release 7, as the Board
+# sends it) gets the lock just after that hold. Bug caught (review of the split's revive): the hold came before the
+# split line, so the Queue found no split line and released #7, and a restart before attachparts() left it free to
+# build beside its slices. The split line is there first: the Queue is refused (2), and #7 stays held.
+t_splitholdqueue() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  fx_in 'eval "c7_$(declare -f locked)"; locked() { c7_locked "$@" || return; [ "$1 $2" != "control hold" ] || {
+      CONVEYOR_RELEASEBY="" c7_locked control release 7 >/dev/null 2> "$STUB/queue.err"; echo $? > "$STUB/queue.rc"; }; }; splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(cat "$STUB/queue.rc" 2>/dev/null)" = 2 ] && grep -qF 'conveyor: #7 is the umbrella of the split of card c7-7' "$STUB/queue.err" \
+    && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    || fail "splitcheck c7-7 7, with control release 7 run just after its hold, let the release clear #7 (exit $RC, release exit $(cat "$STUB/queue.rc" 2>/dev/null)): $(cat "$STUB/queue.err" 2>/dev/null) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# Card c7-7 splits #7 and files both slices, and control.json cannot be synced to disk (state.py sync fails, 3). A power
+# cut cannot be made here: the case asks that the hold is synced, with #7 in the file, before the hold returns. Bug
+# caught (review of the split's revive): ctlput() wrote the hold with no sync, so a power cut could keep the synced split
+# line and lose the hold, and revive() then gave #7 back to build whole. The card names the failed sync. state.py sync
+# of a path that is not a file fails (1).
+t_splitholdsync() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  fx_in 'eval "real_$(declare -f stdb)"; stdb() { [ "$1" = sync ] || { real_stdb "$@"; return; }; printf "%s\t%s\n" "$2" "$(jq -c .held "$2")" >> "$STUB/synced"; return 3; }
+    splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(cat "$STUB/synced" 2>/dev/null)" = "$ST/control.json"$'\t[7]' ] \
+    && grep -qF "conveyor: card c7-7: #7 was split, and could not be held: conveyor: $ST/control.json could not be synced to disk" "$T/$CASE/run.out" \
+    || fail "splitcheck c7-7 7, with control.json's sync failing, did not sync the hold or did not name the failure (exit $RC): $(cat "$STUB/synced" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  python3 -S "$SRC/state.py" "$ST" sync "$ST/none.json" 2> "$STUB/sync.err"; RC=$?
+  [ "$RC" = 1 ] && grep -qF "$ST/none.json is not a regular file" "$STUB/sync.err" || fail "state.py $ST sync $ST/none.json did not fail (1) for a missing file (exit $RC): $(cat "$STUB/sync.err")"
 }
