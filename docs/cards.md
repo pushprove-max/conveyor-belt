@@ -47,7 +47,12 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   visible change. The parts of a change that grew past `split.growFiles` are still issues.
   The hold on the umbrella is the split's, not yours: `conveyor.sh foreman status` and the Board show it as "held as
   the umbrella of a split: waits for <part card ids>". The list has the parts that are not landed, and a shut part
-  has "(shut)" after its id. A part counts as landed only while main has its commit. To land a part by hand, put its
+  has "(shut)" after its id. A part that depends on a part that was shut and did not land does not wait with no end.
+  Needs you and `conveyor.sh foreman status` show it as blocked: "waits on <card id> (<title>), which was shut
+  without landing". Retry on it retries the shut part, and the blocked part then waits for that part again.
+  `conveyor.sh retry <card id>` of the shut part does the same. When the shut part lands by hand (`land-branch`,
+  below), the blocked part goes on at the next turn. Shut stops the blocked part. The umbrella stays held.
+  A part counts as landed only while main has its commit. To land a part by hand, put its
   change on a branch named as the part's card id and run `conveyor.sh land-branch <card id>` ([Commands](commands.md)).
   That card lands as the part, and its review holds it to the part's Done-when items.
 
