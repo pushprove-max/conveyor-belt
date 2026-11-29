@@ -176,7 +176,8 @@ t_inheritoff() {
   local P='Visible change approved: Dana, 2026-01-02; condition: only for admins'
   setup "[$(issue 7 2026-01-01 | jq -c --arg l "$P" '.body += "\n\n" + $l')]"
   loop control rules followupissues=off visible=off > /dev/null || fail "control rules followupissues=off visible=off was refused"
-  echo 'echo two >> a.txt' > "$STUB/build"
+  # web/pay.ts is under productPaths: with a.txt alone, visgate() lets the card land even with the gate wrongly on.
+  echo 'echo two >> a.txt; mkdir -p web; echo pay >> web/pay.ts' > "$STUB/build"
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   mkdir -p "$ST"; landed 7 | jq -c '.card = "c20261101T000000-main-7"' > "$ST/cards.jsonl"
   # A [cleanup] finding: its card is no bug card, so the build need not add a test file.
