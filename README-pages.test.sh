@@ -290,9 +290,11 @@ def leftovers(name, text):
             if w in line.lower():
                 out.append("%s:%d: says how the demo is made (%s)" % (name, i, w))
     # A sentence that gives the cards at once a number: it is a setting (the Rules tab, `conveyor.sh control cap`).
-    # Sentences are read within a paragraph or a list item, their wrapped lines joined.
+    # Sentences are read within a paragraph or a list item, their wrapped lines joined. A picture's width or height
+    # (an <img> next to alt text that names the Cards at once setting) is no number of cards.
     items = re.split(r"\n\s*\n|\n\s*(?:[-*]|\d+\.) ", text)
     for sentence in (s for i in items for s in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", i))):
+        sentence = re.sub(r"\b(?:width|height)=\"[^\"]*\"", "", sentence)
         if re.search(r"cards at once", sentence, re.I) and re.search(r"\d", re.sub(r"`[^`]*`", "", sentence)):
             out.append("%s: gives cards at once a fixed number: %s" % (name, sentence[:160]))
     return out
@@ -315,7 +317,9 @@ def internals(name, text, front):
         if front:
             for m in re.finditer(r"\bhost files?\b|\bpacks?\b|\bseats?\b", line, re.I):
                 out.append("%s:%d: says %s, a word a new user does not know" % (name, i, m.group(0)))
-    if front and not re.search(r"(?ms)^## /units\n(?:(?!^## ).)*\]\(docs/units\.md\)", text):
+    # The /units part: a section or a part of one (## or ###) whose heading names /units, such as All features'
+    # "The Board, /units, Foreman, ...", and that links docs/units.md.
+    if front and not re.search(r"(?ms)^#{2,3} [^\n]*/units[^\n]*\n(?:(?!^#{2,3} ).)*\]\(docs/units\.md\)", text):
         out.append("%s: has no /units section that links docs/units.md" % name)
     return out
 
