@@ -78,7 +78,7 @@ limit_read() { rm -f "$BIN/python3"; }
 # that folder's lanes were (the research lane's under the home folder, written ~/); the second names no lane.
 FL=$T/lanes/main-fast-lane
 cat > "$T/slow-link.sh" <<'EOF'
-sleep "$(cat "$1" 2>/dev/null || echo 0)"  # sleep: a slow link is time that passes between the host clock and the end of the reply
+sleep "$(cat "$1" 2>/dev/null || echo 0)"  # sleep: a slow link is time that goes by between the host clock and the end of the reply
 EOF
 jq -cn --arg l "$PPL" --arg f "$FL" '{host: "devbox", ssh: "user@devbox", main: "/srv/main",
   records: [{repo: "sample", main: "/srv/main", ledger: $l, lanes: {fast: {worktree: $f}, research: {worktree: "~/lanes/main-research"}}},

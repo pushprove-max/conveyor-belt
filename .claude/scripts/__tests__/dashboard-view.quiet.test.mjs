@@ -60,7 +60,7 @@ test('a panel message that changes nothing drawn and five ticks write nothing to
 
 // Bug it catches: a panel message that changed one panel's count rewrote the frame of every panel (its rows, length
 // and grip, its Show all, its place in the grid), the tabs and the head line, and took every other panel's packed
-// height (minHeight) off and put it back, so one change cost a style pass of the whole page.
+// height (minHeight) off and put it back, so one change cost a style recalculation of the whole page.
 test('a panel message that changes one panel\'s count changes only that panel and its tab', () => {
   const { w, es, data, seen } = drawn();
   const packed = Array.from(w.document.querySelectorAll('.panel'), (el) => el.style.minHeight).filter(Boolean);

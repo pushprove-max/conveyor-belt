@@ -183,7 +183,7 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   data.panels.board.data.repoUrl = 'https://github.com/example/sample';
   data.panels.board.data.landed[0].doneWhen = { items: 5, met: 1, failed: ['D3: no line, see `lib/b.sh:3`', 'D4: met, with no evidence'] };
   w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
-    { n: 1, text: 'the `a.sh` case', builder: 'D1 met: `lib/t.test.sh:12` case `one` passes. It prints ok.', reviewer: 'holds' },
+    { n: 1, text: 'the `a.sh` case', builder: 'D1 met: `lib/t.test.sh:12` case `one` succeeds. It prints ok.', reviewer: 'holds' },
     { n: 2, text: 'the second thing', builder: 'D2 not met [likely]: no test of `b.sh` yet', reviewer: 'D2 has no proof. No case runs `b.sh`.' },
     { n: 3, text: 'the third thing', builder: null, reviewer: null },
     { n: 4, text: 'the fourth thing', builder: 'D4 met: none', reviewer: null },
@@ -200,7 +200,7 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   const items = () => Array.from(det().querySelectorAll('.board-donewhen-items > li'), dwParts);
   const given = 'donewhen items of c5-7: D1 met with backticks and holds, D2 not met [likely] with a two-sentence reviewer finding with a code span, D3 with no builder line, D4 met: none (failed), D5 with a D6 line';
   const want = [
-    ['D1', 'the a.sh case', 'Builder', 'Met', 'lib/t.test.sh:12 case one passes.', 'It prints ok.', 'Reviewer', 'Evidence holds'],
+    ['D1', 'the a.sh case', 'Builder', 'Met', 'lib/t.test.sh:12 case one succeeds.', 'It prints ok.', 'Reviewer', 'Evidence holds'],
     ['D2', 'the second thing', 'Builder', 'Not met', '[likely] no test of b.sh yet', 'Reviewer', 'D2 has no proof.', 'No case runs b.sh.'],
     ['D3', 'the third thing', 'Builder'],
     ['D4', 'the fourth thing', 'Builder', 'Met', 'none'],
