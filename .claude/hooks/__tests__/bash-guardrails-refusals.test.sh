@@ -319,6 +319,21 @@ check "env --ignore-e aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sampl
 check "env -uAWS_PROFILE aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -uAWS_PROFILE aws s3 ls')"
 check "env -S'-u AWS_PROFILE aws s3 ls' blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev "env -S'-u AWS_PROFILE aws s3 ls'")"
 check "env -v -u A -u B aws s3 ls passes with AWS_PROFILE set" 0 "$(aws_hook sample-dev 'env -v -u A -u B aws s3 ls')"
+# The prefix reader now lets known options through, so the names -u removes and the call's own AWS_PROFILE word
+# still decide: a separate `-u AWS_PROFILE` drops the hook's profile, an empty own word clears it, a set one vouches.
+check "env -v -u AWS_PROFILE aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -v -u AWS_PROFILE aws s3 ls')"
+check "env -u A AWS_PROFILE= aws s3 ls blocks with AWS_PROFILE set" 2 "$(aws_hook sample-dev 'env -u A AWS_PROFILE= aws s3 ls')"
+check "env -u A AWS_PROFILE=sample-dev aws s3 ls passes with no AWS_PROFILE" 0 \
+  "$(aws_hook '' 'env -u A AWS_PROFILE=sample-dev aws s3 ls')"
+# Bug: the call's own AWS_PROFILE word vouched although a later env of the prefix removes it.
+check "env AWS_PROFILE=sample-dev env -u AWS_PROFILE aws s3 ls blocks with no AWS_PROFILE" 2 \
+  "$(aws_hook '' 'env AWS_PROFILE=sample-dev env -u AWS_PROFILE aws s3 ls')"
+# Bug: env_opt keeps no value for a signal option, so `$A` (here `INT -u AWS_PROFILE` once Bash splits it) was read
+# as an empty value and the hook's AWS_PROFILE vouched. A plain signal name still lets it vouch.
+check "A='INT -u AWS_PROFILE'; env --block-signal=\$A aws s3 ls blocks with AWS_PROFILE set" 2 \
+  "$(aws_hook sample-dev "A='INT -u AWS_PROFILE'; env --block-signal=\$A aws s3 ls")"
+check "env --block-signal=INT aws s3 ls passes with AWS_PROFILE set" 0 \
+  "$(aws_hook sample-dev 'env --block-signal=INT aws s3 ls')"
 # Bug: a -u name from a variable was kept as the text `$P`, yet env gets the name it expands to, here AWS_PROFILE.
 check "P=AWS_PROFILE; env -u \"\$P\" aws s3 ls blocks with AWS_PROFILE set" 2 \
   "$(aws_hook sample-dev 'export AWS_PROFILE=sample-dev; P=AWS_PROFILE; env -u "$P" aws s3 ls')"

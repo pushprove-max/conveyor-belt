@@ -1069,7 +1069,8 @@ strip_prefix() { # reduces WORDS to the real command word and its arguments
           # Bash can split or expand an option value with a `$`, a backtick, a glob or a brace into more words (`-C $D`
           # with D='/tmp -u AWS_PROFILE'), so the options env gets are unknown: kept as `?`. Of -u, only a plain
           # name is known; any other value can name any variable, so it is kept as `?` too.
-          if [ -n "$EO_K" ] && [[ $EO_V =~ [\`\$*?[{] ]]; then STRIP_UNSET+="? "
+          # The option word is read whole, as env_opt keeps no value for an option such as `--block-signal=$A`.
+          if [[ ${WORDS[0]} =~ [\`\$*?[{] ]] || { [ "$EO_N" = 2 ] && [[ $EO_V =~ [\`\$*?[{] ]]; }; then STRIP_UNSET+="? "
           elif [ "$EO_K" = u ]; then
             if [[ $EO_V =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then STRIP_UNSET+="$EO_V "; else STRIP_UNSET+="? "; fi
           fi
@@ -1151,9 +1152,11 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
   done
   [ "$BAD" = 0 ] && [ "$PROF" = 1 ] && continue
   [ "$BAD" = 1 ] && AWS_HEAD=() AWS_PRE_OK=0
-  # The call's own prefix is read only when it holds words known to keep the environment: `env`, NAME=VALUE and
-  # `-C DIR` (`--chdir DIR`, `--chdir=DIR`). Any other word (`-i`, `-`, `-u`, an `-S` text that may hold either) can
-  # clear AWS_PROFILE, so the call then names no profile. Only a word that is not an option, an option's value or an
+  # The call's own prefix is read only when it holds words known to keep the environment: `env`, NAME=VALUE and an
+  # option env_opt reads that does not clear the environment and is not -S (`-v`, `-C DIR`, `-P DIR`, `-u NAME`; the
+  # names -u removes are checked below, from STRIP_UNSET). Any other word (`-i`, `-`, an `-S` text that may hold an
+  # assignment or more options, an option env_opt refuses) can clear AWS_PROFILE, so the call then names no profile.
+  # Only a word that is not an option, an option's value or an
   # assignment is the command, so a word such as `-S-i\_aws #/aws` or `-C /x/aws` does not end the prefix. A DIR or
   # VALUE keeps the environment only when it is plain text (AWS_PLAIN_RE): the word reader drops quotes, and a `$D`,
   # a glob or a brace can expand into more words, such as `--unset=AWS_PROFILE`. Its AWS_PROFILE word, empty or
@@ -1164,21 +1167,26 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
     [ "$AWS_ARG" = 1 ] && { AWS_ARG=0; [[ $W =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0; continue; }
     case "$W" in
       env) ;;
-      --chdir=*) [[ ${W#--chdir=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
-      -C|--chdir) AWS_ARG=1 ;;
       AWS_PROFILE=*) AWS_OWN_SET=1; AWS_OWN=${W#AWS_PROFILE=}; AWS_OWN=${AWS_OWN//[\"\']/} ;;
       [A-Za-z_]*=*) [[ $W =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && [[ ${W#*=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
-      -*) AWS_KEEP=0 ;;
+      -*)
+        # The value is the next word (EO_N = 2, read by the AWS_ARG line above) or the rest of this word. The whole
+        # word is checked, as env_opt keeps no value for an option such as `--block-signal=$A`.
+        if env_opt "$W" '' && [ "$EO_I" = 0 ] && [ "$EO_K" != S ] && [[ $W =~ $AWS_PLAIN_RE ]]; then
+          [ "$EO_N" = 1 ] || AWS_ARG=1
+        else AWS_KEEP=0; fi ;;
       *) [ "${W##*/}" = aws ] && break; AWS_KEEP=0 ;;
     esac
   done
-  if [ "$AWS_KEEP" = 1 ] && [ "$AWS_OWN_SET" = 1 ]; then
-    aws_profile_name "$AWS_OWN" && continue
   # An env option that clears the environment or unsets AWS_PROFILE, or a name the guard cannot read (`?`), as
   # strip_prefix read it (in -S text, a long name's start or a short option group too), can drop the profile set
-  # before the call.
-  elif [ "$AWS_PRE_OK" = 1 ] && [ "$AWS_KEEP" = 1 ] && [ "$STRIP_CLEAR" = 0 ] \
-    && [[ $STRIP_UNSET != *" AWS_PROFILE "* ]] && [[ $STRIP_UNSET != *" ? "* ]]; then
+  # before the call, the call's own AWS_PROFILE word too when a later env of the prefix holds it
+  # (`env AWS_PROFILE=x env -u AWS_PROFILE aws`).
+  AWS_DROP=0
+  if [ "$STRIP_CLEAR" = 1 ] || [[ $STRIP_UNSET == *" AWS_PROFILE "* || $STRIP_UNSET == *" ? "* ]]; then AWS_DROP=1; fi
+  if [ "$AWS_KEEP" = 1 ] && [ "$AWS_DROP" = 0 ] && [ "$AWS_OWN_SET" = 1 ]; then
+    aws_profile_name "$AWS_OWN" && continue
+  elif [ "$AWS_PRE_OK" = 1 ] && [ "$AWS_KEEP" = 1 ] && [ "$AWS_DROP" = 0 ]; then
     # The sequence's last AWS_PROFILE reaches aws when exported there or already in the session; with none, the
     # hook's own AWS_PROFILE does.
     if aws_last AWS_PROFILE; then
