@@ -1494,10 +1494,12 @@ control() { # [action [arguments]]
     # pack's push.prMerge holds.
     pr-merge) [ $# = 1 ] && [[ $1 =~ ^(button|release|idle|default)$ ]] || { bad; return; }; f='.prMerge = (if $v[0] == "default" then null else $v[0] end)' ;;
     # The Board's setup finished: when, and the rules the owner confirmed there (each a rule's key on the Board, as
-    # dep-guard); a rule the Board has that this list lacks opens the setup again, at that rule's step.
+    # dep-guard); a rule the Board has that this list lacks opens the setup again, at that rule's step. The rules given
+    # are added to those the record, read under the lock, already holds: a Finish built from an older snapshot never
+    # drops a rule confirmed since, so the next setup cannot overwrite it (setupkept()).
     onboarded) [ $# -ge 1 ] && [ $# -le 100 ] || { bad; return; }
       for x; do [[ $x =~ ^[a-z][A-Za-z0-9-]{0,39}$ ]] || { bad; return; }; done
-      f='.onboarded = {at: (now | todate), rules: reduce $v[] as $k ([]; if index($k) then . else . + [$k] end)}' ;;
+      f='.onboarded = {at: (now | todate), rules: reduce $v[] as $k (.onboarded.rules // []; if index($k) then . else . + [$k] end)}' ;;
     force) [ $# = 1 ] && nums "$@" || { bad; return; }
       [ "$(jq -r .depGuard <<<"$c")" = false ] \
         || { echo "conveyor: the dependency guard is on: #$1 is not built before the issues it depends on; turn the guard off first (control dep-guard off); nothing changed" >&2; return 2; }

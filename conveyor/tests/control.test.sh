@@ -367,10 +367,14 @@ t_controlonboarded() {
     # shellcheck disable=SC2086
     out=$(loop control $bad 2>&1); [ $? = 2 ] && [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap"]' ] || fail "control $bad was not refused with nothing changed: $out"
   done
+  # Bug: the list replaced the record's, so a Board Finish built from an older snapshot dropped a rule confirmed since
+  # (build here), and the next setup could overwrite it. The rules given are added to those already confirmed.
+  out=$(loop control onboarded start cap 2>&1)
+  [ "$(jq -c .onboarded.rules "$ST/control.json")" = '["build","cap","start"]' ] || fail "control onboarded start cap dropped a rule already confirmed: $out"
   # Bug (#1789): the setup asks every Rules tab row, over 40, and a save of more than 40 rules was refused.
   # shellcheck disable=SC2046
   out=$(loop control onboarded $(seq -f r%g 60) 2>&1)
-  [ "$(jq -c '.onboarded.rules | length' "$ST/control.json")" = 60 ] || fail "control onboarded with 60 rules was not written: $out"
+  [ "$(jq -c '[.onboarded.rules[] | select(startswith("r"))] | length' "$ST/control.json")" = 60 ] || fail "control onboarded with 60 rules was not written: $out"
   jq -c '.onboarded = {at: "x", rules: "build"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   ! loop control >/dev/null 2>&1 || fail "an onboarded entry whose rules are not a list was read"
 }

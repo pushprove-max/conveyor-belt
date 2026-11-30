@@ -85,6 +85,16 @@ check('asked_rule_saved', r[0] == 200 and json.loads(record('proj'))['depGuard']
 body = {'action': 'onboarded', 'args': ['start', 'land-as', 'pr-merge', 'dep-guard'], 'repo': 'proj', 'setup': True}
 r = post(body)
 check('onboarded_saved', r[0] == 200 and json.loads(record('proj'))['onboarded']['rules'][-1] == 'dep-guard', body, r)
+# Bug caught: `control onboarded` replaced the whole list, so a Finish built from a snapshot taken before Land as was
+# confirmed dropped land-as, and the next setup's land-as main overwrote the owner's pr. Now the Finish adds its rules
+# to the ones the record holds, and that setup is refused.
+body = {'action': 'onboarded', 'args': ['start', 'pr-merge', 'dep-guard'], 'repo': 'proj', 'setup': True}
+r = post(body)
+check('stale_finish_keeps_confirmed', r[0] == 200 and 'land-as' in json.loads(record('proj'))['onboarded']['rules'], body, r, record('proj'))
+body = {'action': 'land-as', 'args': ['main'], 'repo': 'proj', 'setup': True}
+was = record('proj')
+r = post(body)
+check('after_stale_finish_land_as_refused', r[0] == 409 and record('proj') == was and json.loads(was)['landAs'] == 'pr', body, r, record('proj'))
 # A record never set up (onboarded null) has nothing confirmed: its setup's land-as is saved.
 body = {'action': 'land-as', 'args': ['main'], 'repo': 'new', 'setup': True}
 r = post(body)
