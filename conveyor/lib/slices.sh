@@ -394,12 +394,12 @@ splitslot() { # <issue> <slice>...
     | if .order | index($n) != null then . else ([.order // [] | to_entries[] | select(.value | IN($s[])) | .key] | first) as $i
       | if $i == null then . else .order |= .[:$i] + [$n] + (.[$i:] - $s) end end' --args "$@" <<<"$c") && ctlput "$c" "$new"
 }
-# Takes each card <id> out of the queue (tcdrop()). When one stays in it (a card picked it first, or it could not be
-# taken out), or the queue cannot be read after, prints which (or that) and fails.
+# Takes each card <id> out of the queue (tcdrop()). When one stays in it (a card picked it first, or it could not be taken out), or the queue cannot be read
+# after, prints which (or that) and fails; so too, with none taken out, when one (a landed part an older engine trimmed: splitgone(), lib/grow.sh) or the queue is not there before. Bug: Off built the issue whole beside it.
 splitdrop() { # <id>...
-  local x
-  for x; do tcdrop "$x"; done
-  [ $# != 0 ] || return 0
+  local x; [ $# != 0 ] || return 0
+  x=$(jq -r --argjson s "$(jq -cn '$ARGS.positional' --args "$@")" '[.cards[].id] as $q | $s - $q | join(", ")' "$TACARDS" 2>/dev/null) || { echo "the queue could not be read before, so none is taken out"; return 1; }
+  [ -z "$x" ] || { echo "$x left it before: a card picked it, so the split's work has started, and none is taken out"; return 1; }; for x; do tcdrop "$x"; done
   x=$(jq -r --argjson s "$(jq -cn '$ARGS.positional' --args "$@")" '[.cards[] | select(.id | IN($s[])) | .id] | join(", ")' "$TACARDS" 2>/dev/null) \
     || { echo "the queue could not be read after, so they may still be in it"; return 1; }
   [ -z "$x" ] || { echo "$x stays in it: a card picked it first, or it could not be taken out"; return 1; }
@@ -413,7 +413,7 @@ splitstop() { # <card> <issue> <why>
 # it filed are held and give <issue> back their place in the pick order (splitfence()), then they are withdrawn
 # (splitwithdraw()); or its cards with no GitHub issue are taken out of the queue (splitdrop()). Prints the end of the
 # split line's why that says so. Fails when one may stay in the queue (GitHub did not confirm a close; a card picked
-# it first, given back by `retry` or not; the queue could not be read), or when a card took one of the issues
+# it first, given back by `retry` or not; the queue could not be read; one left it, landed: none is taken out), or when a card took one of the issues
 # (splitbusy(): none is closed then, as a close does not stop that card): the caller blocks the card (splitstop()).
 # Bugs: the issue was built whole beside a slice left in the queue, or beside one whose card had started (also one a
 # pick took after the last check, from an open list it asked before the close); the place was lost.
@@ -427,8 +427,8 @@ splitend() { # <card> <issue> <splitfile or splitcards> <made json>
     printf -v x '#%s, ' "${s[@]}"; w+=", so its slices ${x%, } are withdrawn$f"
     x=$(splitwithdraw "$2" "${s[@]}") || { w+="; Conveyor could not confirm that GitHub closed $x: they may still be open"; r=1; }
   else
-    printf -v x '%s, ' "${s[@]}"; w+=", so its cards ${x%, } are taken out of the queue"
-    x=$(splitdrop "${s[@]}") || { w+="; $x"; r=1; }
+    printf -v f '%s, ' "${s[@]}"; if x=$(splitdrop "${s[@]}"); then w+=", so its cards ${f%, } are taken out of the queue"
+    else w+=", so its cards ${f%, } were to be taken out of the queue; $x"; r=1; fi # Bug: "are taken out" beside "none is".
   fi
   echo "$w"; return "$r"
 }
@@ -735,7 +735,7 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 # already does it: ALREADY-DONE) that is not a shut one (SHUT: the owner closed it by hand; OWNSHUT: the owner shut the card).
 # The slices that are cards with no GitHub issue (the split line's cards) count the same, by their card's records (TADONE):
 # the slice's own card id (its entry can be gone: tcput(), lib/testaction.sh, trims done entries; the status reader,
-# sliceCards in lib/snapshot.sh, counts it so too), the cards of the slice's entry, a land-branch card that landed a branch named as the slice's card id included (slicetake(), lib/lane.sh),
+# sliceCards in lib/snapshot.sh, counts it so too), the cards of the slice's entry (by their picked lines too, as an older engine trimmed it), a land-branch card that landed a branch named as the slice's card id included (slicetake(), lib/lane.sh),
 # and the cards a slice's grown change was cut into (SPLITGROWN, lib/grow.sh): the issue waits for those too.
 # A card counts as landed only while its landed commit is on main (refs/heads/$BRANCH): with push off, the pack's
 # defaultBranch changed to a branch without it leaves its parent open. A landed commit git no longer has (pruned once
@@ -775,10 +775,10 @@ umbrellas() { # <open issues, a json list>
       | "parts\t\(.number)\t\(.parts | map(.ref) | join(", "))\(if $l == [] then "" else "; landed, not closed yet: \($l | join(", "))" end)"),
       ([.[] | select(.step == "split" and (.split.filed | type) == "array" and .split.filed != [] and (.issue | IN($open[] | select((.parts // []) == []) | .number)))]
       | group_by(.issue)[] | last | select(all(.split.filed[]; IN($landed[]))) | "split\t\(.issue)\t\(.split.filed | map("#\(.)") | join(", "))"),
-      ([.[] | select('"$TADONE"') | .card] | unique) as $lc | [.[] | select(.step == "grown" and (.grown.cards | type) == "array") | {card, cards: .grown.cards}] as $grown
+      ([.[] | select('"$TADONE"') | .card] | unique) as $lc | [.[] | select(.step == "grown" and (.grown.cards | type) == "array") | {card, cards: .grown.cards}] as $grown | ([.[] | select(.step == "picked" and (.entry | type) == "string" and (.card | type) == "string") | {e: .entry, c: .card}] | group_by(.e) | map({key: .[0].e, value: map(.c)}) | from_entries) as $pk # the cards picked for each entry: a retried part that landed, its entry trimmed by an older engine
       | ([.[] | select(.step == "split" and (.split.cards | type) == "array" and .split.cards != [] and (.issue | IN($open[] | select((.parts // []) == []) | .number)))]
-      | group_by(.issue)[] | last | splitgrown(.split.cards; $grown; . as $d | ., ($tac[0][]? | select(.id == $d) | .card, (.was // [])[] | strings)) as $all
-      | [$all[] | . as $d | [$d, ($tac[0][]? | select(.id == $d) | .card, (.was // [])[])] | {d: $d, ids: .}] as $ids
+      | group_by(.issue)[] | last | splitgrown(.split.cards; $grown; . as $d | ., ($tac[0][]? | select(.id == $d) | .card, (.was // [])[] | strings), ($pk[$d] // [])[]) as $all
+      | [$all[] | . as $d | [$d, ($tac[0][]? | select(.id == $d) | .card, (.was // [])[]), ($pk[$d] // [])[]] | {d: $d, ids: .}] as $ids
       | [$ids[] | select(any(.ids[]; IN($lc[])) | not)] as $not
       | if $not == [] then "split\t\(.issue)\t\($all | join(", "))"
         elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))" else empty end)' \

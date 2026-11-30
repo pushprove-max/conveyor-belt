@@ -314,7 +314,7 @@ testpick() { # <the open issues json> [the first ready issue]
     | def withparts: . as $o | . + [$o[] | $parts[tostring] // [] | .[]] | unique;
       def grow: . as $o | (ups($fc; $o) | withparts) as $n | if $n == ($o | unique) then $n else $n | grow end;
       (if $only == null then null else $only | grow end) as $only
-    | def cardlanded($d): ((first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | .card) // $d) as $k | $landed[$k] != null;
+    | ([$l[] | select(.step == "picked" and (.entry | type) == "string" and $landed[.card // ""] != null) | .entry] | INDEX(.)) as $entrylanded | def cardlanded($d): ((first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | [.card // $d]) // null) as $k | if $k != null then $landed[$k[0]] != null else $landed[$d] != null or $entrylanded[$d] != null end; # an id no entry names (an older engine trimmed a landed split part) is landed when a card picked with it as its entry landed (a retry). Bug: its dependent waited with no end
     [$r | to_entries[] | select((.value.held | not) and (.value.card == null or ($h == 1 and $have[.value.card] == null))
       and ($only == null or (.value.parent | IN($only[]))) and ($rf == null or (.value.file | IN($rf[]))) and ($rel == null or ([.value.id, .value.card, (.value.was // [])[]] | any(IN($rel.cards[])))) and (($fuoff | not) or ((.value.labels // []) | index($fu) == null))
       and ((.value.labels // []) | any(IN($never[])) | not)

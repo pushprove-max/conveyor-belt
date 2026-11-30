@@ -595,7 +595,9 @@ lines count, so a change made after the split stays, for example `conveyor.sh co
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
-already took one of them. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
+already took one of them. When the slices are cards in the queue with no GitHub issue, Conveyor takes them out of the
+queue. If one of them is not in the queue, because a card picked it or it landed, Conveyor takes none of them out and
+blocks the card. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
 filed or kept from the stopped card, and then withdraws them. It blocks the card when a card already took one of
 them, or when GitHub does not confirm that it closed one of them. If GitHub does not confirm a close, the slice can
 stay held. When a later card files the split whole and the issue is queued, that card queues such a slice again. A

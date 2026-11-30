@@ -84,3 +84,32 @@ t_splitresumegonetests() {
     && [ "$(jq '[.cards[] | select(.label == "Split part of #7")] | length' "$(nicards)")" = 2 ] \
     || fail "splitcheck c7-7 7, with slice 1 missing and land-branch of landed Tests page card $TP, blocked or did not make slice 1 (exit $RC): $(cat "$(nicards)") $(cat "$ST/cards.jsonl")"
 }
+
+# The owner sets Split large issues Off before c7-7 runs. Bug caught: splitdrop() found no entry for the landed part 1,
+# took part 2 out, and c7-7 built #7 whole beside part 1's landed work. c7-7 is blocked with part 1 named, and part 2
+# stays in the queue.
+t_splitresumegoneoff() {
+  gonepart "part one"
+  loop control rules split=off > /dev/null || fail "control rules split=off failed"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ "$(jq -c '[.cards[] | select(.label == "Split part of #7") | .id]' "$(nicards)")" = "$(jq -c '.[1:]' <<<"$GONE")" ] \
+    && st 'select(.card == "c7-7" and .step == "blocked") | .reason' | grep -qF "$(jq -r '.[0]' <<<"$GONE") left it before" \
+    && ! st 'select(.card == "c7-7" and .step == "blocked") | .reason' | grep -qF "are taken out of the queue" \
+    || fail "splitcheck c7-7 7 under Off, with c6's part 1 landed and gone from the queue, built #7 whole or took part 2 out (exit $RC): $(cat "$(nicards)") $(cat "$ST/cards.jsonl")"
+}
+
+# Part 1 landed as c-part1, a later card of its entry (a retry), and its entry is gone. Bug caught: part 2's
+# `Depends on:` names part 1's entry id, which no entry maps to c-part1 any more, so the pick never took part 2. After
+# c7-7's recovery, the pick takes part 2.
+t_splitresumegonedepends() {
+  local two
+  gonepart "part one"
+  two=$(jq -r '.[1]' <<<"$GONE")
+  jq -e --arg d "Depends on: $(jq -r '.[0]' <<<"$GONE")" --arg t "$two" '.cards[] | select(.id == $t) | .body | split("\n") | index($d) != null' "$(nicards)" > /dev/null \
+    || fail "part 2 does not depend on part 1: $(cat "$(nicards)")"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] || fail "splitcheck c7-7 7 did not finish c6's split (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'locked testpick "[]"'
+  [ "$(cat "$T/$CASE/run.out")" = "$two 0 false" ] \
+    || fail "locked testpick \"[]\", with part 1 landed as c-part1 and its entry gone, did not take part 2 ($two): $(cat "$T/$CASE/run.out")"
+}
