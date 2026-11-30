@@ -463,7 +463,7 @@ done
 # Bug (E1): a filing command behind a wrapper (`command gh`, `env X=1 /usr/bin/gh`, `conveyor.sh gh-write`) did not
 # match at its start, so the whole text was read and the later printf's `--body-file` gave it the Benefit line. A
 # wrapper no pattern knows (`xargs`) still makes its own command the one read, as it names gh before the printf.
-u='api repos/example/alpha/issues -f body=x' p='api -X PATCH repos/example/alpha/issues/7 -f body=x'
+u='api repos/example/alpha/issues -f body=x' p='api -X PATCH repos/example/alpha/issues/7 -f body=x $X'
 # fixed limit: `timeout 60` is text of a command the hook reads, never run; it is the wrapper under test.
 for c in "command gh $u" "env X=1 /usr/bin/gh $u" "timeout 60 gh $u" "xargs gh $u" "bash conveyor/conveyor.sh gh-write $u"; do
   nobenefit "$c; printf '%s\n' gh issue create --body-file \"$T/good.md\""
@@ -484,7 +484,9 @@ done
 # Bug (F1, round 5): `opt=--; bash "${opt}/conveyor.sh"` (or `$opt/`) is `--/conveyor.sh`, refused too, but a `$name/` or
 # `${name}/` start was still read as a script directory, so its body file gave the post the Benefit line. A testissue
 # line keeps a PATCH of one issue ($p): the testissue word has the hook read the command, and the PATCH is its one gh
-# command; a post to the issues list beside a testissue word is refused for its Cause section first.
+# command, a filing only by its unquoted `$X` (which can split into `-X POST` and the list; a PATCH with none files
+# nothing and is passed over: follow-up F2 of #2034); a post to the issues list beside a testissue word is refused for
+# its Cause section first.
 for c in "gh $u; bash --conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; opt=--; bash \"\${opt}/conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
   "gh $p; opt=--; bash \$opt/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \

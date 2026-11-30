@@ -256,8 +256,9 @@ files in starts new issues held, follow-ups too. That is the record of the repos
 or that a `gh api`, `curl` or `wget` post to an issues list names. Else it is the record of the checkout the command
 runs in, after the `cd` commands before it. The records of other projects do not change. A command that files no
 issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
-(`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method), a `gh api` read with no field, and a
-search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. If the command does not
+(`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
+`{owner}/{repo}`), a
+`gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. If the command does not
 show where it files, the filing command does not run, also when the host file has only one record. That is so when
 its repository or its subcommand comes from a variable, or when it runs a script. A body from a variable, such as
 `--body="$(cat body.md)"`, does not stop it. The Foreman is told the part it could not read, and files the issue with

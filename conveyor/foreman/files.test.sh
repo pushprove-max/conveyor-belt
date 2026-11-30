@@ -61,6 +61,13 @@ filing 'gh api $EP --paginate'
 filing 'gh api repos/o/n/x$X --paginate'
 filing 'gh api repos/$R/issues/comments'
 filing 'gh api "repos/$(echo o/n)/issues/comments"'
+# Bug caught (follow-up F1 of #2034): a variable in double quotes stays one word but can hold a query delimiter, so
+# with R='o/n/issues?x=' this posts to the issues list; a `..` after the issue does the same.
+filing 'gh api -X POST "repos/$R/issues/comments" -F body=@b.md'
+filing 'gh api -X POST repos/o/n/issues/7/.. -F body=@b.md'
+# Bug caught (review E1): gh's `{owner}` and `{repo}` placeholders, which gh fills with the current repository, were
+# no names of the one-issue path, so an edit that used them was refused as a filing.
+allowed 'gh api -X PATCH repos/{owner}/{repo}/issues/7 -F body=@b.md'
 filing 'gh api repos/o/n/issues/7 -f body=x; gh api repos/o/n/issues --input b.json'
 }
 

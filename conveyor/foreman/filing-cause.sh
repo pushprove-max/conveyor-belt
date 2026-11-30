@@ -386,7 +386,7 @@ shell_word() {
 # filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, gh's `issue`
 # with a subcommand set at run time, as `gh issue "$sub"`, or with `issue` set at run time too, as `gh "$noun" "$sub"`, which issue_files reads by its body options, or a
 # `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
-# gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
+# gh's `api`, but not one that files.jq reads as no filing, such as a PATCH of one issue, so a later post to the list is the filing), printed; with neither at a command's start, the one command that names one in a later word, and nothing
 # when more than one does or one beside a match at a start (`... | xargs gh api ...; gh api ...`); the text whole when
 # no command does. A command ends at an unquoted `;`, `&`, `|` or newline (a `&` of a redirection, `2>&1`, `<&0` or `&>x`, ends none, nor does the `|` of `>|`, `2>|x`: redirbar), or at the `)` or backquote that closes
 # the `(` or backquote it is in; a `$(...)` or a backquote
@@ -426,7 +426,7 @@ filing_cmd() {
   # x (ex): any options, then a subcommand word with a `$` or backquote, and a body option (xb); xw: a written subcommand after gi's options (`gh issue -R "$r" comment 7 --body x`), which files none, so a later `gh api` is read.
   local ro="([[:space:]]+(-R|--repo)${o}|[[:space:]]+(-R[^[:space:]]+|--repo=[^[:space:]]*))*" xb='(^|[[:space:]])(--body(-file)?|-b|-F)([[:space:]=]|$)'
   local gi="${G}${v}[[:space:]]+${I}${ro}[[:space:]]+([^-[:space:]][^[:space:]]*)?\\\$" x="${G}${v}[[:space:]]+${I}${v}[[:space:]]+[^-[:space:]]*[\$\`]" xw="${G}${v}[[:space:]]+${I}${ro}[[:space:]]+[^-\$\`[:space:]][^\$\`[:space:]]*([[:space:]]|\$)"
-  while read -r a l w; do
+  while read -r a l w; do [[ $w =~ ${c}${g} ]] && ! jq -cn --arg c "${s:a:l}" '{tool_input: {command: $c}}' | jq -e -f "${BASH_SOURCE[0]%/*}/files.jq" >/dev/null 2>&1 && continue
     if [[ $w =~ ${c}${f} || $w =~ ${c}${gi} ]] && { [ -z "$best" ] || [ "$a" -lt "${best% *}" ]; }; then best="$a $l"; fi
     # xs: x at the command's start; xl: x in any word (`if gh issue \`echo create\` --body ...`: c takes no `if` as a start).
     xs='' xl=''; [[ $w =~ ${c}${x} && ! $w =~ ${c}${xw} && $w =~ $xb ]] && xs=1; [[ $w =~ (^|[[:space:]])${x} && ! $w =~ (^|[[:space:]])${xw} && $w =~ $xb ]] && xl=1

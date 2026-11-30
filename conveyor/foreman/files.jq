@@ -79,27 +79,39 @@ def masked: if strict then scan else decoded | searches end;
 # `<&3`) and the `|` of `>|x` are part of the redirection, not an end. A backslash and newline are removed before it,
 # as bash joins the two lines into one command.
 def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
-# api($flag; $end): a whole command that is `gh api` with only the flags $flag reads and one endpoint $end (after a
+# call($prog; $flag; $end): a whole command that is $prog with only the flags $flag reads and one endpoint $end (after a
 # `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
-# as only they show that an expansion stays one word. anyflag: each flag of gh api with its value; getflag: those of a
-# GET (no field, no --input, a method only GET), with no expansion in a value. No value ends in a backslash, which joins
-# the next line to the command.
-def api($flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*gh\\s+api(?>\($flag))*\\s+\($end)(?>\($flag))*[\\s)]*$";
+# as only they show that an expansion stays one word. api: call for `gh api`. anyflag: each flag of gh api with its
+# value; getflag: those of a GET (no field, no --input, a method only GET), with no expansion in a value; curlget and
+# wgetget: the flags of a curl or wget that sends no body and sets no method, with a value in quotes or with no expansion
+# (val). No value ends in a backslash, which joins the next line to the command.
+def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag))*\\s+\($end)(?>\($flag))*[\\s)]*$";
+def api($flag; $end): call("gh\\s+api"; $flag; $end);
+def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
+def curlget: "\\s+(-[sSLfiIknv]+|--(silent|show-error|location|fail|include|head|insecure|netrc|compressed|verbose)|(-[Hou]|--(header|output|user))(=|\\s+)?\(val))(?=\\s|$)";
+def wgetget: "\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|header))(=|\\s+)?\(val))(?=\\s|$)";
 def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?[^\\s\\\\]+)(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
-# An endpoint word: wch is a character of it that expands nothing and opens no quote, sch one of a path part, and dvar a
-# $name or ${name}, which inside double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or
-# $d in double quotes. An unquoted expansion, a command substitution or any other expansion leaves the command a filing.
+# An endpoint word: wch is a character of it that expands nothing and opens no quote, sch one of a host, owner or repo
+# name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which inside
+# double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or $d in double quotes. An
+# unquoted expansion, a command substitution or any other expansion leaves the command a filing.
 def wch: "[^\\s$`'\"\\\\]";
-def sch: "[^/\\s$`'\"\\\\]";
+def sch: "[\\w.-]";
 def dvar: "\\$(\\w+|\\{\\w+\\})";
 def endword($p; $d): "(\($p)|'\($p)'|\"\($d)\")";
-def ipath($r; $c): "(https?://\(sch)+)?(/api/v3)?/?repos/\($r)/issues/(comments|[0-9]+)([/?]\($c)*)?";
+# ipath: the path of one issue or the comments, written out: a variable can hold a `?` that puts the rest in the query
+# (R='o/n/issues?x=' in `repos/$R/issues/comments` posts to the issues list), and a part after it starts with a letter,
+# digit or `_`, so no `..` takes it back to the list. gh's `{owner}` and `{repo}` are whole names too: gh fills them
+# with the current repository's.
+def ipath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|\(sch)+)/(\\{repo\\}|\(sch)+)/issues/(comments|[0-9]+)(/\\w[\\w-]*)*(\\?\(wch)*)?";
 # unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
-# or `.../issues/comments`, any method; in double quotes the owner and repo may be one variable, `"repos/$R/issues/comments"`),
-# and a `gh api` GET of any path (in double quotes, variables in it).
-def unfiled: cmds | map(select(test(api(anyflag; endword(ipath("\(sch)+/\(sch)+"; wch); ipath("(\(sch)+/\(sch)+|\(sch)*\(dvar)\(sch)*)"; "(\(wch)|\(dvar))"))))
-    or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+"))) | not)) | join(";");
+# or `.../issues/comments`, any method, the path written out), a `gh api` GET of any path (in double quotes, variables
+# in it), and a curl or wget GET of one URL (in double quotes, variables in it).
+def unfiled: cmds | map(select(test(api(anyflag; endword(ipath; ipath)))
+    or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
+    or test(call("curl"; curlget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+")))
+    or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not)) | join(";");
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
