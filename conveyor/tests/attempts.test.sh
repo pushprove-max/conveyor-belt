@@ -115,6 +115,35 @@ t_attemptsredback() {
 # Bug it catches: a commit whose cards were given back before the engine kept was (cOLD-0 retried to cMID-0 on the
 # old engine, so the entry names cMID-0 with no was) lost cOLD-0's attempts at the next retry: was held only cMID-0.
 # The retried table's picked lines of the commit name both, and one of another commit is not taken.
+# Bug it catches: after such an upgrade the new card's key is cOLD-0, but cMID-0's block (written on the old engine)
+# and its `retry --fresh` line, there before or after the pick, stay in cMID-0's own file: the brief, the fix prompt
+# and the Test-step fix prompt read only cOLD-0's file and missed them, and a landing left cMID-0's file behind. The
+# new card's own fix round, written under cOLD-0, is still the newest, though it is in the first file.
+t_attemptsredkeys() {
+  local s f
+  setup '[]'; s=$(git -C "$R" rev-parse HEAD)
+  jq -cn --arg s "$s" '{reds: [{sha: $s, card: "cMID-0", cases: [{case: "lib/tests/x.test.sh: t_one", files: ["lib/tests/x.test.sh"], by: "c1", last: ""}]}]}' > "$ST/mainred.json"
+  jq -cn --arg s "$s" '{card: "cOLD-0", issue: 0, step: "picked", time: "2026-11-02T00:00:00Z", result: "ok", mainRed: $s},
+    {card: "cMID-0", issue: 0, step: "picked", time: "2026-11-03T00:00:00Z", result: "ok", mainRed: $s}' > "$ST/retried.jsonl"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  FXWT=$T/$CASE/none fx_in 'attempt cOLD-0 "{\"card\": \"cOLD-0\", \"kind\": \"block\", \"outcome\": \"OLD-BLOCK\"}" || exit 3
+    attempt "$(attemptkey 0 cMID-0)" "{\"card\": \"cMID-0\", \"kind\": \"fix\", \"round\": 1, \"outcome\": \"MID-FIX\"}" || exit 3
+    attempt "$(attemptkey 0 cMID-0)" "{\"card\": \"cMID-0\", \"kind\": \"block\", \"outcome\": \"MID-BLOCK\"}" || exit 3
+    attempt "$(attemptkey 0 cMID-0)" "{\"card\": \"cMID-0\", \"kind\": \"fresh\", \"outcome\": \"MID-FRESH\"}" || exit 3
+    c=$(locked redpick) && c=${c%% *} && [ -n "$c" ] && [ "$c" != cMID-0 ] || exit 4
+    attempt "$(attemptkey 0 cMID-0)" "{\"card\": \"cMID-0\", \"kind\": \"fresh\", \"outcome\": \"LATE-FRESH\"}" || exit 3
+    k=$(attemptkey 0 "$c"); echo "key $k"; attempt "$k" "{\"card\": \"$c\", \"kind\": \"fix\", \"round\": 1, \"outcome\": \"NEW-FIX\"}" || exit 3
+    carried 0 "$CARDS/none" "$c" > "$T/$CASE/brief"; fixprompt "card prompt" "E1 x" "" "$k" > "$T/$CASE/fix"
+    testfixprompt "card prompt" "$CARDS/none" 1 "" "$k" > "$T/$CASE/testfix"; fuattempts "$c" "{}" P1 off > "$T/$CASE/followup"; attemptsgone "$k"'
+  [ "$RC" = 0 ] && grep -qx 'key cOLD-0' "$T/$CASE/run.out" || fail "redpick() after cOLD-0 and cMID-0 were given back on an engine with no was gave no card keyed cOLD-0 (exit $RC): $(cat "$T/$CASE/run.out")"
+  for f in brief fix testfix; do
+    [ "$(grep -x 'Outcome: .*' "$T/$CASE/$f" | tr '\n' ,)" = 'Outcome: NEW-FIX,Outcome: LATE-FRESH,Outcome: MID-FRESH,' ] \
+      || fail "the $f of the card after cOLD-0 (OLD-BLOCK, then its NEW-FIX) and cMID-0 (MID-BLOCK, MID-FRESH, LATE-FRESH in its own file) does not show the latest 3 of both files, newest first: $(cat "$T/$CASE/$f")"
+  done
+  grep -qF 'The latest 3 of the 6 attempts' "$T/$CASE/brief" || fail "the brief does not count the attempts of both files (6): $(cat "$T/$CASE/brief")"
+  grep -qF 'Earlier attempts: 2 fix rounds on P1' "$T/$CASE/followup" || fail "a follow-up's body does not count the fix rounds of both files (MID-FIX, NEW-FIX): $(cat "$T/$CASE/followup")"
+  [ ! -e "$ST/attempts/cOLD-0.jsonl" ] && [ ! -e "$ST/attempts/cMID-0.jsonl" ] || fail "attemptsgone cOLD-0 left a record of the commit's cards: $(ls "$ST/attempts")"
+}
 t_attemptsredupgrade() {
   local s
   setup '[]'; s=$(git -C "$R" rev-parse HEAD)

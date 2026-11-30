@@ -2,10 +2,11 @@
 # The attempts record of an issue (#1820): what each earlier attempt at it tried and how that ended, so a fix round, a
 # Test-step fix, a retried card (with or without --fresh) and a follow-up card do not try the same approach again.
 # It is <state>/attempts/<key>.jsonl, the key the issue number, or the card id for a card with no GitHub issue
-# (attemptkey()). One line an attempt end, written by attempt() alone, at three places: the end of a review fix round
+# (attemptkey()); for the first card of a main-red commit, also the files of the cards given back after it
+# (attemptkeys()). One line an attempt end, written by attempt() alone, at three places: the end of a review fix round
 # (cardfix(), lib/card.sh: kind fix), each failed Test step (cardfailed(), lib/cardland.sh: kind testfix) and a block
 # (block(), lib/push.sh: kind block); `retry --fresh` adds a line naming the folder its kept work went to (retry(),
-# lib/issues.sh: kind fresh). Lines are never edited; the file goes when a card of the key lands (landone(),
+# lib/issues.sh: kind fresh). Lines are never edited; the files go when a card of the key lands (landone(),
 # lib/claim.sh). Read by attempts() (fixprompt(), testfixprompt(), lib/card.sh; carried(), lib/issues.sh, the brief
 # of a card with no GitHub issue too) and fuattempts() (a follow-up's body, followups(), lib/followups.sh).
 
@@ -45,8 +46,28 @@ attempt() { # <key> <entry json>
   l=$(jq -c "$ATTEMPTCUT" <<<"$2" 2>/dev/null) && [ -n "$l" ] && mkdir -p "${f%/*}" && printf '%s\n' "$l" >> "$f" \
     || { echo "conveyor: attempts: the entry of $1 could not be written to $f" >&2; return 1; }
 }
+# The keys the record of <key> is under, one a line, first to last: <key>, then, when it is the first card of a main-red
+# commit's was, the later cards in it. A card given back before the engine kept was wrote its block, and
+# `retry --fresh` its line, under its own id (attemptkey() gave it no was then); redpick() (lib/mainred.sh) adds it to
+# was later, from the retried table, so its lines stay in its own file.
+attemptkeys() { # <key>
+  printf '%s\n' "$1"
+  jq -r --arg k "$1" 'first(.reds[]? | select((.was // [])[0] == $k)) | .was[1:][] | strings | select(. != $k)' "${MAINRED:-}" 2>/dev/null
+}
+# The lines of the record of <key>, from the files of all its keys, oldest first. Of several files, the lines go by
+# their card's place in attemptkeys() (a card not in it, the latest, last), each file's order kept: a later card
+# writes under the first key, after the lines of the cards between. Nothing when there are none.
+attemptlines() { # <key>
+  local f k r='' ks
+  ks=$(attemptkeys "$1")
+  while IFS= read -r k; do f=$(attemptfile "$k") && [ -s "$f" ] && r+=$(cat "$f")$'\n'; done <<<"$ks"
+  [ -n "$r" ] || return 0
+  [ "$ks" != "$1" ] || { printf '%s' "$r"; return 0; }
+  jq -Rrs --arg ks "$ks" '($ks | split("\n")) as $o | [split("\n")[] | fromjson? | objects]
+    | sort_by(.card as $c | ($o | index([$c])) // ($o | length))[] | tojson' <<<"$r"
+}
 attemptsgone() { # <key>
-  local f; f=$(attemptfile "$1") || return 0; rm -f "$f"
+  local k f; while IFS= read -r k; do f=$(attemptfile "$k") && rm -f "$f"; done < <(attemptkeys "$1")
 }
 # Where the diff a line names (<worktree>.rounds/<round>.diff) is now: there, in its card's kept folder after a block
 # (block(), lib/push.sh), or in a folder under kept-dropped after `retry --fresh` (retry(), lib/issues.sh). Nothing
@@ -62,11 +83,11 @@ attemptdiff() { # <path>
 # the cut takes its room from the text before that Diff line, so a cut entry still names its diff.
 # Nothing when the record has none.
 attempts() { # <key>
-  local f p m='{}'
-  f=$(attemptfile "$1") && [ -s "$f" ] || return 0
+  local p m='{}' r
+  r=$(attemptlines "$1") && [ -n "$r" ] || return 0
   while IFS= read -r p; do
     m=$(jq -c --arg p "$p" --arg q "$(attemptdiff "$p")" '.[$p] = $q' <<<"$m") || return 0
-  done < <(jq -Rrs '[split("\n")[] | fromjson? | objects][-3:][] | .diff | select(. != "")' "$f" 2>/dev/null)
+  done < <(jq -Rrs '[split("\n")[] | fromjson? | objects][-3:][] | .diff | select(. != "")' <<<"$r" 2>/dev/null)
   jq -Rrs --arg h "$ATTHEAD" --arg e "$ATTEND" --argjson max "$ATTMAX" --argjson m "$m" '[split("\n")[] | fromjson? | objects] as $a | select($a != [])
     | ($a[-3:] | reverse | map({b: ("\n## \(.kind) \(if .kind == "fix" or .kind == "testfix" then "round \(.round) " else "" end)of card \(.card)"
         + (if .outcome != "" then "\nOutcome: \(.outcome)" else "" end)
@@ -79,7 +100,7 @@ attempts() { # <key>
     | (reduce range(0; $s | length) as $i ({b: ($max - ($top | length) - ($e | length) - ($l | length)), o: {}};
         ((.b / (($s | length) - $i)) | floor) as $c | $s[$i].value as $v
         | ($v.b[0:([$c - ($v.d | length), 0] | max)] + $v.d)[0:$c] as $t | .o[$s[$i].key | tostring] = $t | .b -= ($t | length))).o as $o
-    | $top + ([range(0; $l | length) | $o[tostring]] | join("\n")) + "\n" + $e' "$f" 2>/dev/null
+    | $top + ([range(0; $l | length) | $o[tostring]] | join("\n")) + "\n" + $e' <<<"$r" 2>/dev/null
 }
 # <prompt> with the section attempts() printed when it was made (in the brief: carried()) taken out, and that of <key>
 # now after it. A section with no ATTEND line after its heading (cut short) is kept.
@@ -140,10 +161,10 @@ freshattempt() { # <key> <folder> <cards>
 # and the last approach, led by a newline; with the pack's privacy.mode public (<mode>), masked as the finding is
 # (privmask(), lib/issues.sh), or left out when the check cannot be made. Nothing when the record has no line.
 fuattempts() { # <card> <issue json> <parent as the body names it> <privacy mode>
-  local f l
-  f=$(attemptfile "$(attemptkey "$(jq -r '.number // 0' <<<"$2" 2>/dev/null)" "$1")") && [ -s "$f" ] || return 0
+  local r l
+  r=$(attemptlines "$(attemptkey "$(jq -r '.number // 0' <<<"$2" 2>/dev/null)" "$1")") && [ -n "$r" ] || return 0
   l=$(jq -Rrs --arg p "$3" '[split("\n")[] | fromjson? | objects] | select(. != [])
-    | "Earlier attempts: \(map(select(.kind == "fix")) | length) fix rounds on \($p); last approach: \(map(.approach | select(. != "")) | last // "none recorded" | gsub("\\s+"; " "))"' "$f" 2>/dev/null) && [ -n "$l" ] || return 0
+    | "Earlier attempts: \(map(select(.kind == "fix")) | length) fix rounds on \($p); last approach: \(map(.approach | select(. != "")) | last // "none recorded" | gsub("\\s+"; " "))"' <<<"$r" 2>/dev/null) && [ -n "$l" ] || return 0
   [ "$4" != public ] || l=$(privmask "$l") || return 0
   printf '\n%s' "$l"
 }
