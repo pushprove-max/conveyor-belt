@@ -218,7 +218,8 @@ ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
 # while it ran too: the loop below tells by it a watcher that put a wake the check took out (at that exit, or at a poll
 # while the watcher ran on) from one that exited 0 with nothing put. Last an idle line whose project is busy now is taken
 # out (idle-fresh.sh: a `control release` since), counted the same: last, so that no slower read (health's) comes
-# between its read and the relay.
+# between its read and the relay. It holds back for the next stop each idle line but the one of the record it read
+# last, and one whose snapshot it cannot show current.
 deliver() {
   local t
   : > "$ACK"

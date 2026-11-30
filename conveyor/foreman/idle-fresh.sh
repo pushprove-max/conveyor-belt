@@ -7,42 +7,64 @@
 # held waiter) and a /restart, and a `control release` or a `shut --done` in that time makes an issue ready to pick:
 # relayed as it was put, the wake told the Foreman that Conveyor was idle when it was not. Prints the number of wakes
 # removed whole.
-# Only a snapshot built after the last change of the control record and the card records (controlNewer and
-# recordsNewer not true, commands/snapshot.sh) tells: the kept one, read first, can be older than a release made while
-# the wake waited, and its empty queue then reads idle. Such a snapshot is read again with --fresh. A record whose
-# snapshot does not read, is no JSON object, or is still older than such a change, keeps its line: the watcher marked
-# the idle key reported when it put the wake (lib/reidle.sh putnow), so a line taken out on a guess would never wake
-# again while the project stays idle (a `control cap` changes the control record and frees no issue).
-# The records are read one after another, and a release can come while a later record is read: each record read idle
-# is read again once the others were, so its last read comes after every slower read. deliver runs this last.
+# Only a snapshot shown built after the last change of the control record and the card records (controlNewer and
+# recordsNewer both false, commands/snapshot.sh) tells: the kept one, read first, can be older than a release made while
+# the wake waited, and its empty queue then reads idle; an engine pinned from before controlNewer gives no controlNewer. Any
+# other one is read again with --fresh. A record whose snapshot does not read, or is no JSON object, keeps its line: the
+# watcher marked the idle key reported when it put the wake (lib/reidle.sh putnow), so a line taken out on a guess would
+# never wake again while the project stays idle. A record whose fresh read fails too (past ask's limit, as a long
+# rebuild is) has only a snapshot that can be stale: its line is neither relayed nor lost, but held back (below).
+# The records are read one after another, and a release can come while a later record is read: as in reidle, no read of
+# another record may come between an idle line's last read and the relay. So only the idle line of the record read
+# last goes now: the last one read idle is read again until it is the last read. Each other idle line is held back:
+# it leaves its wake and goes in a file of its own, pending/<name>.later, which the next run puts back in pending, as
+# <name>.wake, before it reads, so the next stop reads it again. deliver runs this last.
 # fd 7 (the waiter's waiter.lock) is closed first: a read of a kept snapshot that is due starts its rebuild in the
 # background (commands/snapshot.sh), which would hold the lock past the waiter's end, and the next stop would wait on it.
 set -u
 exec 7>&-
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || { echo 0; exit 1; }
+for f in "$PENDING"/*.later; do [ ! -f "$f" ] || mv -f "$f" "${f%.later}.wake"; done
 # busy <repo>: 0 when its snapshot, built after the last change, is not idle by the watcher's idle test (IDLE); 1 when
-# it is idle; 2 when no such snapshot reads.
+# it is idle; 2 when no snapshot reads; 3 when the one that reads is not shown built after the last change and no
+# fresh one reads.
 busy() {
-  local main snap new='type == "object" and .controlNewer != true and .recordsNewer != true'
+  local main snap
   main=$(recmain "$1") && snap=$(ASK_LIMIT=10 ask "$1" "$main" snapshot 2>/dev/null) || return 2
   jq -e 'type == "object"' <<<"$snap" > /dev/null 2>&1 || return 2
-  jq -e "$new" <<<"$snap" > /dev/null 2>&1 || snap=$(ask "$1" "$main" snapshot --fresh 2>/dev/null) && jq -e "$new" <<<"$snap" > /dev/null 2>&1 || return 2
+  if ! jq -e '.controlNewer == false and .recordsNewer == false' <<<"$snap" > /dev/null 2>&1; then
+    snap=$(ask "$1" "$main" snapshot --fresh 2>/dev/null) \
+      && jq -e 'type == "object" and .controlNewer != true and .recordsNewer != true' <<<"$snap" > /dev/null 2>&1 || return 3
+  fi
   ! jq -e "$IDLE"' idle' <<<"$snap" > /dev/null 2>&1 || return 1
 }
 repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --arg t ": $IDLETEXT" 'select(endswith($t)) | rtrimstr($t) | select(test("^[A-Za-z0-9._-]+$"))' 2>/dev/null | sort -u)
 [ -n "$repos" ] || { echo 0; exit 0; }
-gone='[]' idle=''
+gone='[]' later='' idle='' last=''
 while IFS= read -r repo; do
-  busy "$repo"; case $? in 0) gone=$(jq -c --arg r "$repo" '. + [$r]' <<<"$gone") ;; 1) idle+=$repo$'\n' ;; esac
+  busy "$repo"; case $? in 0) gone=$(jq -c --arg r "$repo" '. + [$r]' <<<"$gone") ;; 1) idle+=$repo$'\n' ;; 3) later+=$repo$'\n' ;; esac
+  last=$repo
 done <<<"$repos"
-[ "$(grep -c . <<<"$repos")" -lt 2 ] || while IFS= read -r repo; do
-  [ -z "$repo" ] || ! busy "$repo" || gone=$(jq -c --arg r "$repo" '. + [$r]' <<<"$gone")
-done <<<"$idle"
+while r=$(grep . <<<"$idle" | tail -n 1) && [ -n "$r" ] && [ "$r" != "$last" ]; do
+  idle=$(grep -vxF -- "$r" <<<"$idle")$'\n'
+  busy "$r"; case $? in 0) gone=$(jq -c --arg r "$r" '. + [$r]' <<<"$gone") ;; 1) idle+=$r$'\n' ;; 3) later+=$r$'\n' ;; esac
+  last=$r
+done
+later+=$(grep . <<<"$idle" | sed '$d')
+# The held-back lines, in the form of the watcher's wake (watch-conveyor.sh wake) for idle rows alone, are written
+# before they leave their wakes: lines not written stay where they are, as a record's that does not read.
+if [ -n "$(grep . <<<"$later")" ]; then
+  f=$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-idle
+  jq -Rrs --arg t "$IDLETEXT" 'split("\n") | map(select(. != "")) | unique
+    | "Conveyor: " + (map("\(.): idle") | join(" | ")), (.[] | "\(.): \($t)")' <<<"$later" > "$f.tmp" && mv -f "$f.tmp" "$f.later" \
+    || { rm -f "$f.tmp"; later=''; }
+fi
+out=$(jq -c --arg l "$later" '. + ($l | split("\n") | map(select(. != "")))' <<<"$gone")
 n=0
-if [ "$gone" != '[]' ]; then
+if [ "$out" != '[]' ]; then
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] && grep -qF -- ": $IDLETEXT" "$f" || continue
-    t=$(jq -Rrs --arg t "$IDLETEXT" --argjson gone "$gone" 'split("\n") | (if .[-1] == "" then .[:-1] else . end)
+    t=$(jq -Rrs --arg t "$IDLETEXT" --argjson gone "$out" 'split("\n") | (if .[-1] == "" then .[:-1] else . end)
       | [.[1:][] | select(. as $s | any($gone[]; $s == "\(.): \($t)"))] as $out
       | if $out == [] then join("\n")
         else [.[1:][] | select(IN($out[]) | not)] as $keep

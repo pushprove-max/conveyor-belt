@@ -17,9 +17,9 @@ IT=$IDLETEXT # the idle line's text, as the watcher writes it
 # 3 when there is none; then it runs $SNAPD/<repo>.then, if there is one: what happens while that record is read.
 export CONVEYOR_FOREMAN_ASK='s=$SNAPD/$CONVEYOR_REPO; case $CONVEYOR_CMD in snapshot) ;; "snapshot --fresh") s=$s.fresh ;; *) exit 3 ;; esac
   [ -e "$s" ] || exit 3; cat "$s"; [ ! -e "$SNAPD/$CONVEYOR_REPO.then" ] || . "$SNAPD/$CONVEYOR_REPO.then"'
-IDLESNAP='{"belt": [], "queue": {"next": []}}'
-NEXTSNAP='{"belt": [], "queue": {"next": [{"issue": 5}]}}' # alpha's after the release of its only held issue: #5 to pick
-KEPTSNAP='{"belt": [], "queue": {"next": []}, "controlNewer": true}' # a kept snapshot built before the control record's change
+IDLESNAP='{"belt": [], "queue": {"next": []}, "controlNewer": false, "recordsNewer": false}'
+NEXTSNAP='{"belt": [], "queue": {"next": [{"issue": 5}]}, "controlNewer": false, "recordsNewer": false}' # alpha's after the release of its only held issue: #5 to pick
+KEPTSNAP='{"belt": [], "queue": {"next": []}, "controlNewer": true, "recordsNewer": false}' # a kept snapshot built before the control record's change
 # fixture <case>: a Foreman of its own in $B/<case>, with a host file of the records alpha and beta, a stand-in for
 # the session's process ($SP), a pending folder and the snapshots' folder.
 fixture() {
@@ -70,17 +70,76 @@ snap alpha "$KEPTSNAP" "$IDLESNAP"; stop; rc=$?
   || fail "for alpha's idle wake pending, alpha's kept snapshot idle with controlNewer and its fresh one idle (a control cap), the stop relayed (exit $rc): $(cat "$T/wake")"
 }
 
-# Both idle wakes wait; alpha is read idle, and alpha's only held issue is released while beta is read (beta's .then).
-# Bug caught: alpha's read was taken as it was, and the stop relayed alpha's wake. Alpha is read again after beta: its
-# kept snapshot then says controlNewer, and the fresh one holds #5.
+# Both idle wakes wait; alpha is read idle, and alpha's only held issue is released while beta is read (beta's .then
+# writes alpha's snapshot with #5 to pick), after alpha's last read. Bug caught (F1): a stop with beta's read between
+# alpha's last read and the relay relayed alpha's wake. Only the line of the record read last goes; alpha's is held
+# back. The next stop reads the snapshot that release left, alpha busy, and leaves its line out.
 t_during() {
 fixture during
 alphawake; printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100100Z-1-b.wake"
 snap alpha "$IDLESNAP"; snap beta "$IDLESNAP"
-printf '%s\n' "printf '%s\\n' '$KEPTSNAP' > \"\$SNAPD/alpha\"; printf '%s\\n' '$NEXTSNAP' > \"\$SNAPD/alpha.fresh\"; rm -f \"\$SNAPD/beta.then\"" > "$SNAPD/beta.then"
+printf '%s\n' "printf '%s\\n' '$NEXTSNAP' > \"\$SNAPD/alpha\"" > "$SNAPD/beta.then"
 stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: beta: idle\nbeta: '"$IT" ] && [ "$(jq -c '.queue.next' "$SNAPD/alpha")" = '[{"issue":5}]' ] \
+  || fail "for alpha's and beta's idle wakes pending, alpha read idle and then released while beta was read, the stop relayed (exit $rc): $(cat "$T/wake"); alpha's snapshot: $(cat "$SNAPD/alpha")"
+rm -f "$SNAPD/beta.then"
+printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T110000Z-1-c.wake"
+stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle line held back at the stop before and alpha's snapshot now with #5 to pick, the next stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# Both idle wakes wait and both projects stay idle. Bug caught: a line held back was lost, as the watcher marked its
+# key reported when it put it. The first stop relays beta's line, read last; the next stop relays alpha's.
+t_both() {
+fixture both
+alphawake; printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$IDLESNAP"; snap beta "$IDLESNAP"; stop; rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: beta: idle\nbeta: '"$IT" ] \
-  || fail "for alpha's and beta's idle wakes pending, alpha read idle and then released while beta was read, the stop relayed (exit $rc): $(cat "$T/wake")"
+  || fail "for alpha's and beta's idle wakes pending and both snapshots idle, the first stop relayed (exit $rc): $(cat "$T/wake")"
+stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: idle\nalpha: '"$IT" ] \
+  || fail "for alpha's idle line held back at the stop before and alpha still idle, the next stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# F2: the release comes while the wake waits, the kept snapshot says controlNewer, and the fresh read fails (here it
+# exits 3, as ask does past its limit while the rebuild runs). Bug caught: the stop relayed the idle line it knew came
+# from a stale snapshot. The line is held back; at the next stop the rebuild is done and shows alpha idle (a `control
+# cap`, which frees no issue), and the line goes then.
+t_slow() {
+fixture slow
+alphawake; printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$KEPTSNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle wake pending, alpha's kept snapshot idle with controlNewer and its fresh read failed, the stop relayed (exit $rc): $(cat "$T/wake")"
+snap alpha "$IDLESNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: idle\nalpha: '"$IT" ] \
+  || fail "for alpha's idle line held back at the stop before and alpha's snapshot now idle, the next stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# F3: alpha's pack is pinned to the engine of 065a7f122^ (e090fb592...), from before controlNewer: its snapshot, kept or
+# --fresh, has recordsNewer and no controlNewer (that engine's snapprint, commands/snapshot.sh). Its kept one has the
+# empty queue built before the release, and its fresh one holds #5. Bug caught: the kept one read as idle, and the stop
+# relayed the stale wake. A fresh one of that engine that is idle has no controlNewer either, and its line goes.
+# The reads go through the real ask and engine_at (no CONVEYOR_FOREMAN_ASK), to the pin's version folder: its
+# conveyor.sh is a stand-in that prints $SNAPD/alpha, or with --fresh $SNAPD/alpha.fresh, as the pinned engine prints.
+t_pinned() {
+fixture pinned
+local pin=e090fb592802fdfe42f1f036076dd1a55e24225a v
+v=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+mkdir -p "$T/alpha/.conveyor" "$v" || exit 1
+jq -n --arg p "$pin" '{plugin: {commit: $p}}' > "$T/alpha/.conveyor/project.json"
+printf '%s\n' 'case "$*" in snapshot) cat "$SNAPD/alpha" ;; "snapshot --fresh") cat "$SNAPD/alpha.fresh" ;; *) exit 3 ;; esac' > "$v/conveyor.sh"
+unset CONVEYOR_FOREMAN_ASK
+local idle='{"snapshotAt": "2026-11-30T10:00:00Z", "snapshotAge": 1.000, "recordsNewer": false, "belt": [], "queue": {"next": []}}'
+local next='{"snapshotAt": "2026-11-30T10:05:00Z", "snapshotAge": 0.100, "recordsNewer": false, "belt": [], "queue": {"next": [{"issue": 5}]}}'
+alphawake; printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$idle" "$next"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle wake pending and alpha pinned to $pin, its kept snapshot idle with no controlNewer and its fresh one with #5 to pick, the stop relayed (exit $rc): $(cat "$T/wake")"
+alphawake; snap alpha "$idle" "$idle"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: idle\nalpha: '"$IT" ] \
+  || fail "for alpha's idle wake pending and alpha pinned to $pin, its kept and fresh snapshots idle with no controlNewer, the stop relayed (exit $rc): $(cat "$T/wake")"
 }
 
 # A read of a kept snapshot that is due starts its rebuild in the background (commands/snapshot.sh), which has the
@@ -96,13 +155,13 @@ stop; rc=$?
   || fail "for alpha's idle wake pending, the stop ended $rc and alpha's snapshot read had fd 7 (waiter.lock): $(cat "$T/fd7" 2>/dev/null)"
 }
 
-# A snapshot that does not read (an error, nothing, or no JSON object), or a kept one older than a control change with
-# no fresh one to read, is no proof that the project is busy: beta's idle line stays. Each wake is put again for each.
+# A snapshot that does not read (an error, nothing, or no JSON object) is no proof that the project is busy: beta's
+# idle line stays. Each wake is put again for each.
 t_unread() {
 fixture unread
 local s
 snap alpha "$NEXTSNAP"
-for s in none '' '[]' '{broken' "$KEPTSNAP"; do
+for s in none '' '[]' '{broken'; do
   printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100000Z-1-a.wake"
   if [ "$s" = none ]; then rm -f "$SNAPD/beta"; else snap beta "$s"; fi
   stop; rc=$?
@@ -122,7 +181,7 @@ snap alpha "$NEXTSNAP"; snap beta "$IDLESNAP"; stop; rc=$?
   || fail "for one wake of alpha and beta idle and alpha's #3 landed, with alpha's snapshot holding #5 to pick and beta's idle, the stop relayed (exit $rc): $(cat "$T/wake")"
 }
 
-cases=(released kept cap during lock unread two)
+cases=(released kept cap during both slow pinned lock unread two)
 SEL=${*:-${cases[*]}}
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 for c in $SEL; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done

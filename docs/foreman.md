@@ -240,7 +240,10 @@ it up:
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is
   not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
   that waits for the end of a Foreman turn is checked again before the Foreman gets it. If the project is no longer
-  idle then, the wake leaves out its idle line.
+  idle then, the wake leaves out its idle line. When two or more projects wait with an idle line, the Foreman gets
+  one of them at a time: the others come at the next stops, each checked again then. An idle line whose project
+  cannot be shown idle now, for example while its snapshot is built again after a `control release`, waits for the
+  next stop too.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your
