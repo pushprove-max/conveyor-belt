@@ -11,7 +11,9 @@
 # still holds what the other units ran.
 # A map kept of another tree is removed. While the command runs, the run's record says so (coverage: "running"), so the
 # Release panel shows the suite's result, not a suite that runs; relsuite() may write that mark before (relcovon()),
-# and relcov() takes it out however it ends.
+# and relcov() takes it out however it ends. As it takes the mark out, the state becomes the one an end written before
+# the map holds (endState, relend(), commands/release-prep.sh: refused when the suite's status could not be posted), so
+# a run that dies in the cleanup after the map does not stay passed.
 # The command's form (issue 1847): it runs with CONVEYOR_COVERAGE_SINCE=<the commit of the last release tag,
 # lasttag() of commands/release-prep.sh>, and on this machine CONVEYOR_COVERAGE_INPUTS=<the test results cache,
 # $TESTCACHE: the files each test file read, lib/testcache.sh>, so it traces again only the units a change since that
@@ -26,7 +28,7 @@ relcovon() { local cmd f; packget coverageMap.command cmd coverageMap.file f 2>/
 relcov() {
   local n=$1 wt=$2 cmd f k rc t c run
   packget coverageMap.command cmd coverageMap.file f 2>/dev/null && [ -n "$cmd" ] && [ -n "$f" ] || return 0
-  k=$(git -C "$wt" rev-parse -q --verify "$3^{tree}") || { relrec 'del(.coverage)'; return 0; }
+  k=$(git -C "$wt" rev-parse -q --verify "$3^{tree}") || { relrec '.state = (.endState // .state) | del(.coverage, .endState)'; return 0; }
   k=$CARDS/release/coverage.$k
   rm -f "$CARDS/release/coverage."* "$wt/$f"
   relrec '.coverage = "running"'
@@ -46,7 +48,7 @@ relcov() {
   [ $rc = 0 ] || { echo "conveyor: $n: the coverage map's command failed (exit $rc); the end of its output:"; tail -n 20 "$wt.coverage"; } >&2
   if [ -s "$wt/$f" ] && cp "$wt/$f" "$k.new" && mv "$k.new" "$k"; then echo "conveyor: $n: the coverage map of ${3:0:12} is kept for its release to commit"
   else rm -f "$k.new"; echo "conveyor: $n: the coverage map's command wrote no $f; the release commits none" >&2; fi
-  relrec 'del(.coverage)'
+  relrec '.state = (.endState // .state) | del(.coverage, .endState)'
 }
 # relcovput <commit> <terms file, or nothing>: the map relcov() kept of <commit>'s tree, put at its path in the
 # checkout and staged for the release commit; prints that path, or nothing when none is put. None is put, and the

@@ -148,17 +148,19 @@
     const refs = [];
     // A button or link that opens what it names under the reason, on click; on hover its title says it.
     // The explanation and the openers it acts on are those on the page: the row is drawn in place (ctx.patchRow), so it
-    // keeps its explanation node while a button comes anew each draw, and a kept link is an earlier draw's.
+    // keeps its explanation node while a button drawn otherwise comes anew, and a kept link is an earlier draw's. A button
+    // drawn the same is kept with this draw's handler (ctx.patch): el is then its copy off the page, and the node clicked
+    // is e.currentTarget.
     const opener = (el, tell) => {
       el.title = tell;
       el.setAttribute('aria-expanded', 'false');
       el.dataset.opens = '';
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
         const at = el.closest('.why-block'), next = at && at.nextElementSibling, t = el.title || tell;
         const s = next && next.matches('.finding-said') ? next : said;
         const shut = !s.hidden && s.textContent === t;
         s.textContent = t; s.hidden = shut;
-        (at ? Array.from(at.querySelectorAll('[data-opens]')) : refs).forEach((r) => r.setAttribute('aria-expanded', String(r === el && !shut)));
+        (at ? Array.from(at.querySelectorAll('[data-opens]')) : refs).forEach((r) => r.setAttribute('aria-expanded', String((r === el || r === e.currentTarget) && !shut)));
       });
       refs.push(el);
     };

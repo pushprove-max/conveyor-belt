@@ -176,7 +176,7 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
   id=$(tcfree "$rec")
   # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
   # (label "Split part of #<n>"), which the next card of a stopped split finds here alone (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again).
-  # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()).
+  # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()). So does one a `Depends on:` line in the record names: it alone names the card it landed as, when that is a later card of the entry (a shut card landed by hand: `land-branch`), so the dependent waited with no end (cardlanded(), partfree()).
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
@@ -188,8 +188,8 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
       + (($labels | if . == "" then null else fromjson end) as $l | if $area == "" or any(($l // [])[]; startswith($ap)) then (if $l == null then {} else {labels: $l} end)
          else {labels: (($l // [$ty, $pr[-1]]) + [$area])} end)
       + (if $parent == "" then {} else {parent: ($parent | tonumber)} end)]
-    | ([to_entries[] | select(.value.card != null) | .key] | .[:-200]) as $old
-    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
+    | ([to_entries[] | select(.value.card != null) | .key] | .[:-200]) as $old | ([.[] | .body // "" | strings | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")] | INDEX(.)) as $need
+    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) and (any(.value.id, .value.card, (.value.was // [])[] | strings; $need[.] != null) | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the Tests page's cards could not be written; no card started" >&2; return 1; }
   echo "$id"
 }

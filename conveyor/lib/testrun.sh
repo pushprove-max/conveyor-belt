@@ -706,7 +706,7 @@ voidrun() { # <worktree> <exit>
       || { echo "exit 124: the run's time ran out with no test file running"; return 0; }
   fi
   [ ${#l[@]} -gt 0 ] && ! grep -qE '^(TESTRUN |== |-- )' "${l[@]}" 2>/dev/null && { echo "exit $2: the runner's logs name no test it ran"; return 0; }
-  # cardfailed() (lib/cardland.sh) reads this reason's start to leave such a run out of its count of runs with no result.
+  # cardfailed() (lib/cardland.sh) reads this reason's start, with hostwaited(), to leave such a run out of its count of runs with no result.
   [ ${#l[@]} -eq 0 ] || ! h=$(hostonly "${l[@]}") || { echo "exit $2: a problem of the host, not of a test: $h"; return 0; }
   # Logs that name tests it ran are a result: the command failed on a check of its own (a lint, shellcheck, a map
   # check), which its output says and a fix session can act on (#195 was blocked three times for its own warnings).

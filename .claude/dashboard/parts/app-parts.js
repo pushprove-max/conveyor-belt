@@ -170,6 +170,39 @@
   // panel fills itself, ctx.list, and its Show more box kept) stays as it is. The fresh nodes are drawn as parts first
   // (textParts), as the page draws the box after the draw.
   const CONTROLS_NOW = 'button, input, select, textarea';
+  // A control o drawn the same as f: its tag, attributes and parts (isEqualNode, which draws neither as text), its
+  // value and its checked state (properties a draw sets with no attribute).
+  const sameControl = (o, f) => o.isEqualNode(f) && o.value === f.value && o.checked === f.checked;
+  // The listeners each control was given (heard: type, handler, options; one the control lost is taken off as the DOM
+  // matches it: type, handler and capture), so that a control kept for its copy takes the copy's (carry).
+  const heard = new WeakMap(), ET = window.EventTarget.prototype, listen = ET.addEventListener, unlisten = ET.removeEventListener;
+  const capOf = (p) => Boolean(p && typeof p === 'object' ? p.capture : p);
+  ET.addEventListener = function (type, fn, p) {
+    if (fn && this instanceof window.Element && this.matches(CONTROLS_NOW)) heard.set(this, [...(heard.get(this) || []), [type, fn, p]]);
+    return listen.call(this, type, fn, p);
+  };
+  ET.removeEventListener = function (type, fn, p) {
+    const was = heard.get(this);
+    if (was) heard.set(this, was.filter(([t, g, q]) => t !== type || g !== fn || capOf(q) !== capOf(p)));
+    return unlisten.call(this, type, fn, p);
+  };
+  // A control o kept for its copy f drawn the same acts as f: f's handlers read the data of the draw now, and the
+  // node they were made on, f. So o takes f's listeners and its on-handlers in place of its own, and f
+  // reads and writes o for what a handler reads or changes on its own node (a Select all's check, the words and the
+  // arming of ctx.twice, a Stop's disabled state), as a kept field does on the Rules page (parts/rules-place.js keep).
+  // A handler that asks whether a node is its own (===) reads its node as e.currentTarget: f is not o.
+  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd'];
+  const BY = ['closest', 'focus', 'blur', 'getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'setSelectionRange'];
+  const ONS = ['onclick', 'onchange', 'oninput', 'onkeydown'];
+  function carry(o, f) {
+    (heard.get(o) || []).forEach(([t, fn, p]) => unlisten.call(o, t, fn, p));
+    const now = heard.get(f) || [];
+    now.forEach(([t, fn, p]) => listen.call(o, t, fn, p));
+    heard.set(o, now);
+    ONS.forEach((k) => { if (o[k] !== f[k]) o[k] = f[k]; });
+    AS.forEach((k) => Object.defineProperty(f, k, { configurable: true, get: () => o[k], set: (v) => { o[k] = v; } }));
+    BY.forEach((k) => Object.defineProperty(f, k, { configurable: true, value: (...a) => o[k](...a) }));
+  }
   // A field the owner types in: one a key was typed into since the focus came to it (typed) is kept through a refresh.
   const TYPED = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"]';
   document.addEventListener('input', (e) => { const t = e.target; if (t && typeof t.matches === 'function' && t.matches(TYPED)) t.typed = true; }, true);
@@ -221,23 +254,25 @@
       if (morph(o, x, pool)) x.replaceWith(o);
     });
   }
-  // The place in rest (box's children with no key, not taken yet) of the node f takes: of those of its kind, the first
-  // drawn the same as f, else the first. So a line that stays as it was keeps its node when a line before it leaves.
-  // seen: each old node's drawn form, made once a place.
-  const drawn = (n) => (n.nodeType === 1 ? n.outerHTML : n.nodeValue);
-  function unkeyed(rest, f, seen) {
+  // The place in rest (box's children with no key, not taken yet) of the node f takes: of those of its kind, those with
+  // f's tag and attributes (sameShell); of them the first equal to f (isEqualNode), else the first; else the first of
+  // its kind. No node is drawn as text (outerHTML) to compare. So a line that stays as it was keeps its node when a
+  // line before it leaves.
+  const sameShell = (n, f) => (n.nodeType !== 1 ? n.nodeValue === f.nodeValue
+    : n.tagName === f.tagName && n.attributes.length === f.attributes.length && Array.from(f.attributes).every(({ name, value }) => n.getAttribute(name) === value));
+  function unkeyed(rest, f) {
     const of = [];
     rest.forEach((n, i) => { if (kindOf(n) === kindOf(f)) of.push(i); });
     if (of.length < 2) return of.length ? of[0] : -1;
-    const want = drawn(f), same = of.find((i) => { const n = rest[i]; if (!seen.has(n)) seen.set(n, drawn(n)); return seen.get(n) === want; });
-    return same === undefined ? of[0] : same;
+    const shell = of.filter((i) => sameShell(rest[i], f)), same = shell.find((i) => rest[i].isEqualNode(f));
+    return same !== undefined ? same : shell.length ? shell[0] : of[0];
   }
   function place(box, nodes, pool) {
-    const old = Array.from(box.childNodes), own = new Set(nodes.filter((n) => n.parentNode === box)), byKey = new Map(), rest = [], put = new Map(), seen = new Map();
+    const old = Array.from(box.childNodes), own = new Set(nodes.filter((n) => n.parentNode === box)), byKey = new Map(), rest = [], put = new Map();
     old.forEach((n) => { if (own.has(n)) return; const k = keyOf(n); if (k !== null) byKey.set(k, n); else rest.push(n); });
     const out = nodes.map((f) => {
       if (own.has(f)) return f;
-      const k = keyOf(f), at = k === null ? unkeyed(rest, f, seen) : -1;
+      const k = keyOf(f), at = k === null ? unkeyed(rest, f) : -1;
       // A key not among box's children: its node elsewhere in the patched box, when the key is once on each side.
       const there = k !== null && !byKey.has(k) ? pool.get(k) : null;
       const o = k !== null ? byKey.get(k) || (there && !there.contains(box) ? there : null) : at >= 0 ? rest.splice(at, 1)[0] : null;
@@ -262,10 +297,10 @@
     }
   }
   // o is made like f; false when f is to be put in its place. Kept as it is: a button its first click armed (ctx.twice:
-  // the second click acts), and the field that has the focus and that the owner typed in (typed: a key typed stays; its
-  // handler reads the panel's state, never its own draw's). Put in: every other control (a button, a checkbox, a field
-  // not typed in, with the focus too: its handler acts on the draw it was made in and it shows that draw's value, so
-  // each draw's control is the one on the page; the focus and the caret go to it), a figure that counts to its new value
+  // the second click acts), the field that has the focus and that the owner typed in (typed: a key typed stays; its
+  // handler reads the panel's state, never its own draw's), and a control drawn the same (sameControl: it takes the
+  // handlers of the draw now, carry). Put in: every other control (a button, a checkbox, a field not typed in, with the
+  // focus too: it shows the new draw's value or words; the focus and the caret go to it), a figure that counts to its new value
   // (ctx.number: it counts on f), a Show more box made anew (ctx.more: its buttons page the items of its own draw, into
   // the list beside it; a box a panel keeps is passed to ctx.more as kept, and is the node itself), and an output box
   // with another text (ctx.output: the box stays while its text is the same; the new box is open when the old one of
@@ -274,7 +309,10 @@
     if (o === f) return true;
     if (o.nodeType !== 1) { if (o.nodeValue !== f.nodeValue) o.nodeValue = f.nodeValue; return true; }
     if (o.hasAttribute('data-armed')) { if (o.disabled !== f.disabled) o.disabled = f.disabled; return true; }
-    if (o.matches(CONTROLS_NOW)) return o.matches(TYPED) && o.typed === true && o === document.activeElement;
+    if (o.matches(CONTROLS_NOW)) {
+      if (sameControl(o, f)) { carry(o, f); return true; }
+      return o.matches(TYPED) && o.typed === true && o === document.activeElement;
+    }
     if (f.tweening || typeof f.go === 'function') return false;
     if (o.outputText !== undefined || f.outputText !== undefined) {
       if (o.outputText === f.outputText) return true;

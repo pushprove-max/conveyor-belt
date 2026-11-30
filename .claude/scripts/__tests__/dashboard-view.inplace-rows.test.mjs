@@ -111,18 +111,21 @@ test('metrics: a step line and a project row after one that left stay the nodes 
 });
 
 // Bug it catches: a row drawn again in place keeps its explanation node, but its F-number button comes anew, and the
-// new button wrote its explanation into its own draw's node, off the page: a click showed nothing.
+// new button wrote its explanation into its own draw's node, off the page: a click showed nothing. The button is drawn
+// the same, so it is kept with the new draw's handler: that handler asked whether each opener was its own node (===),
+// its copy off the page, so the button on the page said it was shut.
 test('declined: an F-number clicked after its row was drawn again shows its explanation on the page', () => {
   const w = boot({ open: ['declined'] }), data = full();  // collapsed, it is not drawn until it opens
   const findings = [{ n: 1, finding: '[P1] a.txt:2 reads the old word. Proof: a.txt:2 still says it' }];
   data.panels.declined.data.lines = [{ repo: 'sample', id: 'd00000000000a', time: iso(T0 - 60000), card: 'c3-63', issue: 63, url: null, finding: '[P1] a.txt:2 the old word again',
     by: 'judge', why: 'the same as F1 with nothing new', built: null, dismissed: null, round: 2, findings }];
   deliver(w, data);
-  const row = () => bodyOf(w, 'declined').querySelector('.rows > li'), was = row();
+  const row = () => bodyOf(w, 'declined').querySelector('.rows > li'), was = row(), f1 = was.querySelector('button[data-act="finding"]');
   const more = clone(data);
   more.panels.declined.data.lines[0].finding = '[P1] a.txt:2 the old word again, renamed';
   next(w, more);
   assert.equal(row(), was, 'the row is the node it was');
+  assert.equal(row().querySelector('button[data-act="finding"]'), f1, 'the F-number button, drawn the same, is the node it was');
   row().querySelector('button[data-act="finding"]').click();
   const said = row().querySelector('.finding-said');
   assert.ok(said && !said.hidden, `the explanation on the page is open: ${row().innerHTML.slice(0, 400)}`);
@@ -147,33 +150,33 @@ test('declined: a bulk dismissal the build machine refuses says why in the note 
 
 // Bug it catches: patch kept every focused field as it was, so a field the owner only focused kept the value and the
 // handler of an older draw (the Release version, Benchmarks' Select all): it now comes anew, with the focus and the
-// caret; a field the owner typed in stays, with the text typed.
-test('patch: a focused field not typed in and a focused checkbox come anew with the focus; a field typed in stays', () => {
+// caret; a field the owner typed in stays, with the text typed. A checkbox drawn the same stays; one whose checked
+// state changed (a property, with no attribute) comes anew with the focus.
+test('patch: a focused field not typed in and a changed focused checkbox come anew with the focus; a field typed in stays', () => {
   const w = boot(), patch = patchOf(w), d = w.document, box = d.createElement('div');
   d.body.append(box);
-  const draw = (v) => {
+  const draw = (v, all) => {
     const t = d.createElement('input'), c = d.createElement('input'), s = d.createElement('textarea');
-    t.type = 'text'; t.className = 'version'; t.value = v; c.type = 'checkbox'; c.className = 'all'; s.className = 'body'; s.value = v;
+    t.type = 'text'; t.className = 'version'; t.value = v; c.type = 'checkbox'; c.className = 'all'; c.checked = all; s.className = 'body'; s.value = v;
     return [t, c, s];
   };
-  patch(box, draw('1.2.0'));
+  patch(box, draw('1.2.0', false));
   const [t, c, s] = box.children;
   t.focus(); t.setSelectionRange(2, 2);
-  patch(box, draw('1.3.0'));
+  patch(box, draw('1.3.0', false));
   assert.ok(box.children[0] !== t && box.children[0].value === '1.3.0', `a focused field not typed in shows the new value: ${box.children[0].value}`);
   assert.equal(d.activeElement, box.children[0], 'and has the focus');
-  assert.notEqual(box.children[1], c, 'a checkbox comes anew at each draw');
-  box.children[1].focus();
-  const c2 = box.children[1];
-  patch(box, draw('1.4.0'));
-  assert.ok(box.children[1] !== c2 && d.activeElement === box.children[1], 'a focused checkbox comes anew with the focus');
+  assert.equal(box.children[1], c, 'a checkbox drawn the same stays the node it is');
+  c.focus();
+  patch(box, draw('1.4.0', true));
+  assert.ok(box.children[1] !== c && box.children[1].checked && d.activeElement === box.children[1], 'a focused checkbox checked by the new draw comes anew with the focus');
   const s2 = box.children[2];
   s2.focus(); s2.value = 'typed'; s2.dispatchEvent(new w.Event('input', { bubbles: true }));
-  patch(box, draw('1.5.0'));
+  patch(box, draw('1.5.0', true));
   assert.ok(box.children[2] === s2 && s2.value === 'typed' && d.activeElement === s2, 'a focused field typed in stays, with its text');
   assert.notEqual(s, s2, 'the field was drawn anew before it was typed in');
   s2.blur(); s2.focus();
-  patch(box, draw('1.6.0'));
+  patch(box, draw('1.6.0', true));
   assert.ok(box.children[2] !== s2 && box.children[2].value === '1.6.0', 'a field left and focused again, not typed in since, shows the new value');
 });
 
@@ -187,6 +190,67 @@ test('patch: an unkeyed line drawn the same keeps its node when a line before it
   const [, two, three] = box.children;
   patch(box, draw('two', 'three'));
   sameNodes(Array.from(box.children), [two, three],`the lines that stay are their nodes: ${box.innerHTML}`);
+});
+
+// Bugs it catches: patch put in anew a button drawn the same at each refresh, and drew each unkeyed child of a kind
+// that is there twice as text (outerHTML) to compare it, so a refresh of a panel that did not change cost a copy of
+// it as text; an unkeyed line whose words changed took the node of the line before it with other attributes.
+test('patch: a button drawn the same stays (===), unkeyed lines match by tag and attributes, and no child is read as outerHTML', () => {
+  const w = boot(), patch = patchOf(w), d = w.document, box = d.createElement('div');
+  d.body.append(box);
+  const el = (tag, cls, text, data) => { const n = d.createElement(tag); n.className = cls; n.textContent = text; Object.assign(n.dataset, data); return n; };
+  // lines: [data-n, words] of the unkeyed lines, each a p.line.
+  const draw = (lines) => {
+    const li = el('li', 'row', '', { key: 'card:1' });
+    li.append(el('span', 'title', 'One'), el('button', 'btn', 'Go', { act: 'go' }));
+    return [li, ...lines.map(([n, t]) => el('p', 'line', t, { n }))];
+  };
+  patch(box, draw([['1', 'one'], ['2', 'two']]));
+  const [row, one, two] = box.children, go = row.querySelector('button');
+  const real = Object.getOwnPropertyDescriptor(w.Element.prototype, 'outerHTML');
+  let reads = 0;
+  Object.defineProperty(w.Element.prototype, 'outerHTML', { configurable: true, get() { reads += 1; return real.get.call(this); }, set: real.set });
+  try {
+    patch(box, draw([['1', 'one'], ['2', 'two']]));
+    assert.equal(reads, 0, 'a refresh drawn the same reads no outerHTML');
+    sameNodes(Array.from(box.children), [row, one, two], 'a refresh drawn the same keeps each node');
+    assert.equal(row.querySelector('button'), go, 'the button drawn the same is the node it was');
+    patch(box, draw([['2', 'two, changed'], ['3', 'three']]));
+    assert.equal(reads, 0, 'a refresh with a changed line reads no outerHTML');
+  } finally {
+    Object.defineProperty(w.Element.prototype, 'outerHTML', real);
+  }
+  assert.ok(box.children[1] === two && two.textContent === 'two, changed', `the line with data-n 2 keeps its node, with its new words: ${box.innerHTML}`);
+});
+
+// Bugs it catches: a control kept because it was drawn the same kept the handler of its first draw, so it acted on old
+// data (Benchmarks' Start sent the arms picked before, Select all missed a run added since, Release's Stop sent the
+// old version); a handler that wrote on its own node (ctx.twice's words and arming) wrote on its copy off the page.
+// And an equal text field, select or text area was put in anew at each refresh.
+test('patch: an equal button, text field, select, text area and checkbox stay (===) and act on the draw now', () => {
+  const w = boot(), patch = patchOf(w), d = w.document, box = d.createElement('div'), got = [];
+  d.body.append(box);
+  const draw = (n) => {
+    const b = d.createElement('button'), t = d.createElement('input'), s = d.createElement('select'), a = d.createElement('textarea'), c = d.createElement('input');
+    b.className = 'btn'; b.textContent = 'Start'; b.addEventListener('click', () => { got.push(`start ${n}`); b.textContent = 'Starting'; b.dataset.armed = ''; });
+    t.type = 'text'; t.className = 'version'; t.value = '1.2.0'; t.addEventListener('input', () => got.push(`version ${n} ${t.value} ${t.selectionStart}`));
+    s.className = 'arm'; s.append(new w.Option('one', '1'), new w.Option('two', '2')); s.value = '2'; s.addEventListener('change', () => got.push(`arm ${n} ${s.value}`));
+    a.className = 'body'; a.value = 'notes';
+    c.type = 'checkbox'; c.className = 'all'; c.checked = true; c.onchange = () => got.push(`all ${n} ${c.checked}`);
+    return [b, t, s, a, c];
+  };
+  patch(box, draw(1));
+  const was = Array.from(box.children);
+  patch(box, draw(2));
+  sameNodes(Array.from(box.children), was, 'each control drawn the same is the node it was');
+  const [b, t, s, , c] = was;
+  b.click();
+  assert.deepEqual(got, ['start 2'], 'the kept button runs the handler of the draw now, once');
+  assert.ok(b.textContent === 'Starting' && b.hasAttribute('data-armed'), `its handler writes on the node on the page: ${b.outerHTML}`);
+  t.value = '1.3.0'; t.setSelectionRange(3, 3); t.dispatchEvent(new w.Event('input', { bubbles: true }));
+  s.value = '1'; s.dispatchEvent(new w.Event('change', { bubbles: true }));
+  c.click();
+  assert.deepEqual(got.slice(1), ['version 2 1.3.0 3', 'arm 2 1', 'all 2 false'], 'each kept field acts on the draw now and reads its own value on the page');
 });
 
 // Bug it catches: a kept row's part that changed (Needs you's fold, whose clock times a new Time wrote again) was

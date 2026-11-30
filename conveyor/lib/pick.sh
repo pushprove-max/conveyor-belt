@@ -317,12 +317,12 @@ relwait() {
 # that ran it, or by the system), is written as ended: stopped, ended now, with why in its reasons, as releasestop()
 # writes a stop. Only holding the release lock, so no run is under way, and only while the record is still of that
 # pid, so a run started since keeps its own. A record whose end was written before its coverage map loses the map's
-# mark alone. Fails when the lock or the record cannot be written.
+# mark, and its state is the one that end holds (endState). Fails when the lock or the record cannot be written.
 relgone() {
   local lk f=$CARDS/release/run.json rc=0
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if flock -n "$lk"; then
-    jq -c --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then del(.coverage)
+    jq -c --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then .state = (.endState // .state) | del(.coverage, .endState)
       else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = (now | todate)
         | .reasons = ((.reasons // []) + ["its process ended before it wrote its end: the run was lost, and must start again"]) end' "$f" > "$f.new" 2>/dev/null \
       && mv -f "$f.new" "$f" || { rm -f "$f.new"; rc=1; }

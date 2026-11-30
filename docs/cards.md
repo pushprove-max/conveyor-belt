@@ -953,7 +953,9 @@ When the run fails, the batch is split into two halves. Each half is tested on m
 it. The split goes on until it finds the card that breaks the run. That card goes back to its fix with the output of
 that run, and the other cards land. When the run of that card gives no result, the card does not go to a fix: its Test
 step runs again, and the step says why the run gave no result. The third such run in a row blocks the card. A run in which a
-test file could not start because of a problem of the host, such as no room in the temp folder, is not counted. A run that fails ends the turn, so the queue does not wait for the fix.
+test file could not start because of a problem of the host, such as no room in the temp folder, is not counted when the
+runner waited for room for that file (`testTmpWaitSec` in the host file, [Setup](setup.md)). A run in which the runner
+could not make a temp file or folder at all, such as when the temp folder has no free inodes, is counted. A run that fails ends the turn, so the queue does not wait for the fix.
 
 ## Push
 

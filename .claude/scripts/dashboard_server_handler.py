@@ -556,14 +556,14 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
                 self.wfile.flush()
 
             feed.look()  # data.js as it is now, not as it was at the last look
-            version, data, texts, events = feed.wait(None, 0)
+            version, data, texts, events, read = feed.wait(None, 0)
             parts = None  # what this page has (each panel's text, the feed's): nothing until its snapshot
             checked = time.monotonic()
             while True:
                 if data is not None and parts is None:
                     send('snapshot')
-                    parts = texts
-                v, data, texts, events = feed.wait(version, PING)
+                    parts = read  # the snapshot's panels, newer than texts for a panel held
+                v, data, texts, events, read = feed.wait(version, globals()['PING'])  # PING: the base part's
                 # The login is checked each PING whether or not data flows: changes coming faster than PING must not
                 # keep a logged-out or revoked page following.
                 if v == version or data is None or time.monotonic() - checked >= PING:
@@ -577,12 +577,14 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
                 version = v
                 if parts is None:
                     continue  # its first data: the snapshot, above
-                changed = [k for k in texts if parts.get(k) != texts[k]]
+                # A panel held (its text sent lags the one read) is not sent: the page has its last send, or a snapshot
+                # newer than it. When the hold ends, it is sent only to a page that does not have that text yet.
+                changed = [k for k in texts if texts[k] == read.get(k) and parts.get(k) != texts[k]]
                 for k in changed:
                     send('panel', k)
                 if not changed:
                     send('updated')
-                parts = texts
+                parts = {k: texts[k] if texts[k] == read.get(k) else parts.get(k) for k in texts}
         except (OSError, ssl.SSLError, ValueError):
             return  # the page went away
         finally:

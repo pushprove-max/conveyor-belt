@@ -52,11 +52,11 @@ test('setText, setAttr and toggle change a node only when the value differs', ()
 });
 
 // The panels of #1940 are drawn in place by ctx.patch (patch in parts/app-parts.js). Bugs it
-// catches: a kept button acted on the draw it was made in (a Release or a Stop on a run that changed since); a figure
-// that counts to its new value counted on a copy off the page, so the page kept its old value; a refresh while the
-// owner typed took the field and its text away, or armed Delete lost its arming; the button the owner was on was put
-// in anew and the focus fell off it.
-test('patch keeps a row and its parts, puts in a control and a counting figure anew, and keeps the field in use and an armed button', () => {
+// catches: a kept button showed the words of the draw it was made in (Run One after a refresh to Two); a button drawn
+// the same was put in anew at each refresh (the Board's speed); a figure that counts to its new value counted on a
+// copy off the page, so the page kept its old value; a refresh while the owner typed took the field and its text
+// away, or armed Delete lost its arming; the button the owner was on was put in anew and the focus fell off it.
+test('patch keeps a row, its parts and a button drawn the same, puts in a changed control and a counting figure anew, and keeps the field in use and an armed button', () => {
   const w = boot(), { patch } = setters(w), d = w.document, box = d.createElement('ul');
   d.body.append(box);
   const el = (tag, cls, text) => { const n = d.createElement(tag); n.className = cls; n.textContent = text; return n; };
@@ -64,23 +64,24 @@ test('patch keeps a row and its parts, puts in a control and a counting figure a
     const li = el('li', 'row', ''), num = el('span', 'num', '3');
     li.dataset.key = 'card:1';
     num.tweening = counts;
-    li.append(el('span', 'title', title), el('button', 'btn', 'Go'), el('input', 'field', ''), el('button', 'btn btn-quiet', 'Delete'), num);
+    li.append(el('span', 'title', title), el('button', 'btn', 'Go'), el('button', 'btn btn-run', `Run ${title}`), el('input', 'field', ''), el('button', 'btn btn-quiet', 'Delete'), num);
     return [li];
   };
   patch(box, draw('One', false));
-  const row = box.firstElementChild, [title, go, field, del, num] = row.children;
+  const row = box.firstElementChild, [title, go, run, field, del, num] = row.children;
   field.focus(); field.value = 'typed'; field.dispatchEvent(new w.Event('input', { bubbles: true })); del.dataset.armed = '';
   patch(box, draw('Two', true));
   const now = Array.from(row.children);
   assert.equal(box.firstElementChild, row, 'the row is the node it was');
   assert.ok(now[0] === title && title.textContent === 'Two', `the title is the node it was, with its new text: ${row.outerHTML}`);
-  assert.ok(now[1] !== go && now[1].textContent === 'Go', 'a button comes anew: its handler acts on this draw');
-  assert.ok(now[2] === field && field.value === 'typed' && d.activeElement === field, 'the field in use stays, with its text and the focus');
-  assert.equal(now[3], del, 'a button its first click armed stays: its second click acts');
-  assert.notEqual(now[4], num, 'a figure that counts to its new value is put in: it counts on its own node');
-  now[1].focus();
+  assert.equal(now[1], go, 'a button drawn the same stays the node it is');
+  assert.ok(now[2] !== run && now[2].textContent === 'Run Two', `a button drawn otherwise comes anew: ${now[2].outerHTML}`);
+  assert.ok(now[3] === field && field.value === 'typed' && d.activeElement === field, 'the field in use stays, with its text and the focus');
+  assert.equal(now[4], del, 'a button its first click armed stays: its second click acts');
+  assert.notEqual(now[5], num, 'a figure that counts to its new value is put in: it counts on its own node');
+  now[2].focus();
   patch(box, draw('Three', false));
-  assert.ok(row.children[1] !== now[1] && d.activeElement === row.children[1], 'the button the owner was on comes anew with the focus');
+  assert.ok(row.children[2] !== now[2] && d.activeElement === row.children[2], 'the changed button the owner was on comes anew with the focus');
 });
 
 // A panel on the guard's list: its tab and boot options, its rows (key -> row node) and each row's title node in the

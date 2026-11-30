@@ -760,7 +760,10 @@ below), and no record is of that file: the filter ran no case. Nothing of a run 
 the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
 row, the card is blocked with the reason "the changed tests gave no result 3 times in a row". A run that gives a
 result starts the count again. A run in which a test file could not start because of a problem of the host, such as no
-room in the temp folder, is not counted: the test step runs again until the room comes back. Any other failed run is a run with a result. This is also true when a file's filter
+room in the temp folder, is not counted when the runner waited for room for that file (the host file's
+`testTmpWaitSec`, `docs/setup.md`): the test step runs again until the room comes back. A run in which the runner could
+not make a temp file or folder at all, such as when the temp folder has no free inodes, has no such wait and is
+counted. Any other failed run is a run with a result. This is also true when a file's filter
 ran no case. That file is not kept as passed, and its cases run again. The run's other failures go on to main and the
 fix session as usual.
 
@@ -2217,7 +2220,7 @@ move, and one push carries them; each card's landed line is its own, with `batch
 batch is split, halves then single cards, until the card that breaks it is found: the others land, and that card goes
 to its fix with that run's output, as when its own tests fail. When the run of that card gives no result, it goes to
 no fix: its Test step runs again, and its test line says why the run gave no result; the third such run in a row blocks the card, but a run in which a
-file could not start for a problem of the host is not counted. Each run is of the pack's lint commands on the change of
+file could not start for a problem of the host after the runner waited for room is not counted. Each run is of the pack's lint commands on the change of
 the cards in it, then the product checks, then the tests; a lint finding, a lint execution error and a check that fails
 are red runs. A missing lint tool lets the run go on. The card that the split finds for its lint gets no test failure
 and no test fix: it leaves the batch, and it is not ready. The others land. The card is then fitted onto main as they

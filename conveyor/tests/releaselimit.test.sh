@@ -570,6 +570,18 @@ t_rellimitgone() {
     and (.reasons | index("its process ended before it wrote its end: the run was lost, and must start again") != null)' "$RUN" > /dev/null \
     || fail "the record of release-prep 1.1.0, whose process $dead is gone, was not written ended (stopped) with its reason and counts: $(cat "$RUN")"
 }
+# Bug (review of the slice that keeps the suite's state while the map runs): a run that wrote its end (refused: its
+# status could not be posted) before the map and was killed with the map's mark on lost the mark alone in the pick, and
+# its record read passed for good. The pick makes the state the one the end held.
+t_rellimitgonemap() {
+  setup "[$(issue 7 2026-01-01)]"
+  local dead
+  true & dead=$!; wait "$dead"
+  rlrun '.state = "passed" | .endState = "refused" | .coverage = "running" | .pid = '"$dead"
+  rlpick > /dev/null || exit 1
+  jq -e '.state == "refused" and has("coverage") == false and has("endState") == false' "$RUN" > /dev/null \
+    || fail "the pick took the map's mark off the record of pid $dead and did not make its state the end's refused: $(cat "$RUN")"
+}
 # Bug the guard of relgone() catches: a record whose pid is gone while a process holds the release lock is a run that
 # is starting (release-run took the lock, and its release-prep has not written its own record yet): writing it ended
 # would be written over that run's start. With the lock held, the pick leaves the record as it is.

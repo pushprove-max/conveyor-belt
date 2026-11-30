@@ -351,7 +351,8 @@
         const bar = h('div', 'metrics-tabs');
         bar.setAttribute('role', 'tablist');
         bar.setAttribute('aria-label', 'Conveyor');
-        // The redraw replaces the buttons; the focus goes to the new tab of the Conveyor picked.
+        // The redraw keeps a tab drawn the same (with this draw's handler) and puts in a changed one; the focus goes to
+        // the tab of the Conveyor picked.
         const pick = (repo) => {
           picked = repo; draw(el, d, ctx); ctx.relength();
           const again = [...el.querySelectorAll('.metrics-tab')].find((x) => x.dataset.repo === repo);

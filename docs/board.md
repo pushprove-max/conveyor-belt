@@ -213,7 +213,8 @@ the Board in the browser, in any project on this machine. The Board keeps this c
 
 The status mark in the head tells you how new the data is:
 
-- **Live**: the Board's feed is open and sends each change as it happens.
+- **Live**: the Board's feed is open and sends changes as they come, each panel at most once a second. When a
+  panel's data changes again in that second, the panel shows only the newest data, at the end of that second.
 - **Polling**: the feed is not open, and the page reads the Board's data again at each refresh. **Updated** shows the
   age of the data.
 - **Stale** or **No data**: the page does not get new data.

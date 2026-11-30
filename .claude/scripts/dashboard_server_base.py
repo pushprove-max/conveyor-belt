@@ -5,6 +5,7 @@
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
 import re
 import shlex
+import time  # already in the namespace run_part() gives, as json above
 
 # An answer is {id, answer, askedAt, repo}, each checked before decision.sh sees it; repo is the host file's record
 # whose ledger holds the decision.
@@ -356,6 +357,9 @@ def said_ok(x):
 # GET /events.
 PING = float(os.environ.get('CONVEYOR_DASHBOARD_PING') or 15)
 MAX_FOLLOWERS = 20
+# The feed sends each panel at most once in SEND_GAP seconds: a panel that changes again sooner is sent once, with its
+# newest data, SEND_GAP seconds after its last send.
+SEND_GAP = 1.0
 
 
 class Events:
@@ -393,6 +397,10 @@ class Feed:
         self.cond = threading.Condition()
         self.version, self.data, self.texts, self.events, self.seen = 0, None, None, None, None
         self.ranks = {}
+        # read: each panel's text at the last load. texts: the text a follower was last sent, which lags read for a
+        # panel held. sent: panel id -> time.monotonic() of its last send. gap: the seconds a panel waits after a send
+        # before it is sent again; run() sets it to SEND_GAP, and a caller that only looks sends every change at once.
+        self.read, self.sent, self.gap = None, {}, 0.0
         self.followers = 0
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
         self.loading = globals()['threading'].Lock()
@@ -420,26 +428,58 @@ class Feed:
         if not isinstance(data, dict) or not isinstance(data.get('panels'), dict):
             return
         texts = {k: json.dumps(v, sort_keys=True) for k, v in data['panels'].items()}
-        last = self.texts or {}
+        last = self.read or {}
         for k, t in texts.items():
             if last.get(k) != t:
                 self.ranks[k] = self.ranks.get(k, 0) + 1
         revs = {k: self.ranks[k] for k in texts}
         with self.cond:
-            self.seen, self.data, self.texts, self.events, self.version = key, data, texts, Events(data, revs), self.version + 1
+            self.seen, self.data, self.events, self.read = key, data, Events(data, revs), texts
+            self.texts, self.version = self.publish(time.monotonic()), self.version + 1
             self.cond.notify_all()
 
+    def publish(self, now):
+        """The texts a follower compares, from the last load's: a panel sent less than `gap` seconds ago keeps the text
+        it was sent with, so it is held and not sent again; any other changed panel is sent now. A panel's event
+        carries its part from the newest load, so a held panel is sent at the end of its gap with its newest data."""
+        last, out = self.texts or {}, {}
+        for k, t in self.read.items():
+            if k in last and last[k] != t and now - self.sent[k] < self.gap:
+                out[k] = last[k]
+                continue
+            if last.get(k) != t:
+                self.sent[k] = now
+            out[k] = t
+        return out
+
+    def release(self):
+        """Sends the held panels whose gap has ended, as a new version of the same load. The seconds until the next
+        held panel's gap ends, or None when no panel is held."""
+        with self.loading, self.cond:
+            if not self.texts or self.texts == self.read:
+                return None
+            now = time.monotonic()
+            texts = self.publish(now)
+            if texts != self.texts:
+                self.texts, self.version = texts, self.version + 1
+                self.cond.notify_all()
+            held = [self.sent[k] + self.gap - now for k, t in texts.items() if self.read.get(k) != t]
+            return max(0.0, min(held)) if held else None
+
     def run(self):
+        self.gap = SEND_GAP
         while True:
             self.look()
-            time.sleep(0.2)
+            due = self.release()
+            time.sleep(0.2 if due is None else min(0.2, due))
 
     def wait(self, version, timeout):
-        """(version, data, texts, events): the newest, once it is newer than `version` or `timeout` seconds have gone;
-        texts holds each panel's text, as look() worked it out, and events its Events."""
+        """(version, data, texts, events, read): the newest, once it is newer than `version` or `timeout` seconds have
+        gone; texts holds each panel's text as last sent, events its Events, and read each panel's text in data, as the
+        snapshot sends it (it differs from texts for a panel held)."""
         with self.cond:
             self.cond.wait_for(lambda: self.version != version, timeout)
-            return self.version, self.data, self.texts, self.events
+            return self.version, self.data, self.texts, self.events, self.read
 
 
 FEED = [None]

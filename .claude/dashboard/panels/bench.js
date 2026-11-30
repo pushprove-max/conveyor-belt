@@ -563,7 +563,7 @@
     if (!was || was.repo !== B.repo || was.busy || !(B.checks || armsOf().some((x) => x.state === 'checking'))) return;
     if (B.ctx.now() - (was.read || 0) >= CHECK_MS) readHist(true);
   }
-  // Each draw puts in its controls anew (ctx.patch). A control drawn anew between its press and its release lost the click, so a part that
+  // Each draw puts in anew each control drawn otherwise (ctx.patch). A control drawn anew between its press and its release lost the click, so a part that
   // comes while the pointer is pressed in the panel is drawn after the release (as on the Tests page).
   document.addEventListener('pointerdown', (e) => { B.held = Boolean(B.el && B.el.contains(e.target)); }, true);
   const release = () => { if (!B.held) return; B.held = false; if (B.late) { B.late = false; setTimeout(draw, 0); } };
