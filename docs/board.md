@@ -1479,7 +1479,7 @@ The build machine compares each Evidence line at the commit that the run used wi
 before its text. The box compares again each minute while it shows.
 When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does
 not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the report has no <heading>". Stop stops one
-debugger, and Stop all stops all of them. Full report shows the whole report and the diff. File this fix files an
+debugger, and Stop all stops all of them. Full report shows the whole report and the diff. A long diff line scrolls sideways in its box. File this fix files an
 issue with the title "Fix <case> in <file>". Its body starts with a "## Done when" section: the case fails no more
 for the cause found, and a test forces that cause. Under the heading "## The debug report" come the Cause, Evidence,
 Fault, Runs and diff of the report. The list

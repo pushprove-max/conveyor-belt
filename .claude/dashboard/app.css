@@ -1400,6 +1400,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
    phone one column that can shrink, so a report's diff (a <pre>) scrolls in its box and not the page. */
 .tests-debug-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); }
 @media (max-width: 700px) { .tests-debug-cols { grid-template-columns: minmax(0, 1fr); } }
+.tests-box-text { overflow-x: auto; }
 .tests-why { font-size: var(--fs-xs); color: var(--muted); }
 .tests-progress { width: 12ch; }
 .tests-out { max-height: 24em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); margin: 0; }
