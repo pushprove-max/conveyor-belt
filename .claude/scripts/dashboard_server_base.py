@@ -4,6 +4,7 @@
 # the kept history.
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
 import re
+import shlex
 
 # An answer is {id, answer, askedAt, repo}, each checked before decision.sh sees it; repo is the host file's record
 # whose ledger holds the decision.
@@ -134,8 +135,54 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # lists every record's cards); the command then runs on that record's checkout, so an issue number is never read as
 # another repository's. One with no repo (a page loaded before repo was sent) is refused, never taken as main's, and
 # so is a repo the host file does not list.
+# An action of the Rules tab's Setup box also carries setup: true (and only true): setup_rules() then names the rules
+# it changes, and the host refuses it when one of them is in the record's onboarded.rules (setup_script()).
 MAX_CONTROL_BODY = 8192
 CONTROL_KEYS = {'action', 'args', 'repo'}
+# The Setup box's rules (the Rules tab's rows, ROWKEYS in parts/rules-moves.js) that are one action of the same name.
+SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'reviewer', 'judge', 'account', 'review-account',
+                        'dep-guard', 'land-as', 'pr-merge', 'push-check'})
+# The named rules of `control rules <name>=<value>` (lib/control.sh), each its own row; any other name is an area of
+# the row Never build.
+SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',
+                         'docsweeps', 'harmbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
+                         'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'serena', 'teststep'})
+
+
+def setup_rules(action, args):
+    """The Setup box's rule keys, as onboarded.rules names them, that the action (checked by control_ok) changes, in
+    its order: [] for onboarded, the setup's own record; None for an action the Setup box never sends."""
+    if action == 'cap':  # a cap without keep drops the lanes past it, their kinds with them (`control cap`)
+        return ['cap'] if args[1:] == ['keep'] else ['cap', 'lanes']
+    one = {'onboarded': [], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
+    if one is not None or action in SETUP_SAME:
+        return [action] if one is None else one
+    if action == 'start':
+        return ['start-collaborator' if args[:1] == ['collaborator'] else 'start']
+    if action == 'standing':
+        return ['standing-' + args[0]]
+    if action not in ('split-limits', 'rules'):
+        return None
+    names = [x.split('=', 1)[0] for x in args]
+    keys = (['split-' + k.lower() for k in names] if action == 'split-limits' else
+            [setup_rule_row(k) for k in names])
+    return [k for i, k in enumerate(keys) if k not in keys[:i]]
+
+
+def setup_rule_row(k):
+    """The row of the rule k of `control rules <k>=<value>`."""
+    if k in ('P0', 'P1', 'P2', 'P3', 'followups'):
+        return 'build'
+    if k in ('pushbatchwhen', 'pushbatchtests'):
+        return 'pushbatch'
+    return k if k in SETUP_NAMED else 'never'
+
+
+def setup_script(keys, script):
+    """The host's script of a setup action whose rules are keys: conveyor.sh is given them (CONVEYOR_SETUP_KEYS) and,
+    under the records' lock, refuses the action when the record's onboarded.rules holds one of them (exit 1, its reason
+    last on stderr: setupkept(), lib/control.sh), so the check and the write see one record."""
+    return f'export CONVEYOR_SETUP_KEYS={shlex.quote(json.dumps(keys))}; {script}'
 REPO = re.compile(r'[A-Za-z0-9._-]+')  # a record's repo, as dashboard.sh checks it
 ISSUE = re.compile(r'[1-9][0-9]{0,8}')
 REDCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0')  # a main-red fix card, which has no issue, as conveyor.sh's retry and shut take it

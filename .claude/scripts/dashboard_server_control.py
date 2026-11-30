@@ -88,7 +88,7 @@ def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
     if not (isinstance(body, dict) and isinstance(body.get('action'), str)
-            and set(body) == CONTROL_KEYS and isinstance(body['repo'], str) and REPO.fullmatch(body['repo'])
+            and set(body) - {'setup'} == globals()['CONTROL_KEYS'] and body.get('setup', True) is True and isinstance(body['repo'], str) and globals()['REPO'].fullmatch(body['repo'])
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args'])):
         return False
     a, v = body['action'], body['args']

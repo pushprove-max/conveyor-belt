@@ -1293,11 +1293,26 @@ capnow() { # [the control record, when the caller has read it]
   local c=${1:-}; [ -n "$c" ] || c=$(ctl 2>/dev/null) || c=null
   jq -e --argjson d "$CAP0" 'objects | .cap // $d' <<<"$c" 2>/dev/null
 }
+# The Board's Setup box (POST /control with setup: true) sets CONVEYOR_SETUP_KEYS to the rules its action changes, as
+# onboarded.rules names them (setup_rules(), dashboard_server_base.py; conveyor.sh keeps it as SETUPKEYS): the first of
+# them the record <c>, read under the records' lock, holds as confirmed refuses the action (exit 1), so a confirmation
+# saved while the setup waited for the lock is never overwritten. Unset: no check. Any value but a JSON array of rule
+# names, or a record whose onboarded.rules is not one, is refused too.
+setupkept() { # <c>
+  local k
+  [ -n "${SETUPKEYS+x}" ] || return 0
+  k=$(jq -nr --argjson c "$1" --arg k "$SETUPKEYS" '($k | try fromjson catch null) as $k | ($c.onboarded.rules // []) as $r
+    | if ($k | type) != "array" or ($k | any(type != "string")) or ($r | type) != "array" then error("bad")
+      else first($k[] | select(IN($r[]))) // empty end' 2>/dev/null) \
+    || { echo "conveyor: the setup's rules $SETUPKEYS (CONVEYOR_SETUP_KEYS) are not a JSON array of rule names, or the record's onboarded.rules is not one; nothing changed" >&2; return 1; }
+  [ -z "$k" ] || { echo "$k is already set; the setup does not change it" >&2; return 1; }
+}
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
   local c a=${1:-} f=. new x o ag es bx sz top=0 p='' open='' lw=()
   c=$(ctl) || return 1
+  setupkept "$c" || return 1
   [ $# = 0 ] || shift
   bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
