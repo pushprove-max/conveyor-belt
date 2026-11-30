@@ -2331,6 +2331,8 @@ list that grows with every card that lands holds only its newest 20 entries (`la
 project, and `landedUsd` their cost), `branches` its newest 20 landed Fast-lane branches, and `pushedCards` its newest 100
 pushes. Past those 20, `landed` also keeps a card still on the belt (its push or the close of its issue not done), and
 `branches` the landing of each lane's change while the lane is left as it was, so the Board still says it landed.
+Past those 100, `pushedCards` also keeps each card in the open landing pull request, however old its push, so /units
+draws every card that the pull request's head line counts.
 However many cards land, a snapshot stays under 512 KB;
 what is left grows with the cards open or blocked and the open issues, not with the cards that landed.
 
