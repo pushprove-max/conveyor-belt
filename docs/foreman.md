@@ -285,7 +285,10 @@ Each issue that the Foreman files needs a line `Benefit: <the live case it fixes
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
 again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. In the JSON
 `body` of a curl or wget post to an issues list, the line must be at the start of the body or after a line break: a
-quoted `"Benefit: ..."` in a sentence does not count. A body that uses a shell variable or `$(...)` is refused, because
+quoted `"Benefit: ..."` in a sentence does not count. When the body is a file (`--body-file <file>`, or
+`--body-file -` with one `< <file>`), the line and the `## Done when` section must be in that file: text in the title
+does not count. A `--body-file` word that is the value of the option before it (`--title --body-file=body.md`)
+is the title, not a body file, so the hook checks the body that gh files. A body that uses a shell variable or `$(...)` is refused, because
 the hook cannot read the text it sends.
 
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`

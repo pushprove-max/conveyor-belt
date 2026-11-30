@@ -57,6 +57,9 @@ printf '## Cause\nThe cache is stale.\nBenefit: the form works.\n' > "$M/body.md
 nodonewhen 'gh issue create --title x --body-file body.md'
 printf '## Cause\nThe cache is stale.\nBenefit: the form works.\n## Done when\n- The form saves.\n' > "$M/body.md"
 filed 'gh issue create --title x --body-file body.md'
+# Bug caught (E3): body_file took a `--body-file=` word that is the title's value as the body file, so the hook read
+# the good body.md and skipped the inline body gh files, with two Done-when sections.
+nodonewhen "gh issue create --title --body-file=body.md --body \$'Benefit: a row.\n## Done when\n- First.\n## Done when\n- Second.'"
 # Odd shapes: a heading with no bullet, a bullet after the next heading, a bullet that is only the closing quote, a
 # section only in a fenced block, a `###` heading, and a second issue with none are each refused.
 nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\nThe row shows.'"
@@ -74,6 +77,9 @@ nodonewhen "gh issue create --title x --body 'Benefit: a row.' <<< \$'Benefit: a
 # section, so a body issueform and DONEWHEN read no item of was filed: each of these body files is refused.
 printf 'Benefit: a row.\nSee "## Done when\n- The row shows.\n' > "$M/body.md"
 nodonewhen 'gh issue create --title x --body-file body.md'
+# Bug caught: with a body file, dw_bodies still read the command, so a title whose text holds a body option (the inner
+# quote of `"$(printf ...)"` taken as its end) gave the file the Done-when section it lacks. gh files the file alone.
+nodonewhen "gh issue create --body-file body.md --title \"\$(printf '%s' \" --body \$'## Done when\\n- It works.' \")\""
 printf 'Benefit: a row.\n  ## Done when\n- The row shows.\n' > "$M/body.md"
 nodonewhen 'gh issue create --title x --body-file body.md'
 printf 'Benefit: a row.\n## Done when\n## Done when\n- The row shows.\n' > "$M/body.md"
@@ -133,12 +139,15 @@ filed "gh issue create --title x --body 'Benefit: a row.' -b\$'Benefit: a row.\n
 filed "curl --netrc https://api.github.com/repos/example/alpha/issues"
 filed 'gh api repos/example/alpha/issues'
 filed 'sub=create; gh issue "$sub" --title x'
-# A body file that cannot be read is refused by its path, as its section could not be seen (here the title holds the
-# line the benefit check reads, so the Done-when check is the one that refuses).
+# A body file that cannot be read is refused by its path, as its section could not be seen. Through the hook the
+# benefit check, which runs first, refuses it (a title is no body line), so the Done-when text is read from
+# donewhen_refusal itself.
 local c="gh issue create --title 'Benefit: a row.' --body-file none.md"
 out=$(hook "$c")
-jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("none.md") and contains("cannot be read") and contains("## Done when"))' <<<"$out" >/dev/null \
-  || fail "an unreadable body file was not refused by its path for its Done-when section; command: $c; output: $out"
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("none.md") and contains("cannot be read"))' <<<"$out" >/dev/null \
+  || fail "an unreadable body file was not refused by its path; command: $c; output: $out"
+out=$(source "$SRC/filing-cause.sh" && FT_UNREAD=none.md FT_STDIN='' FT_DWODD='' donewhen_refusal)
+[[ $out == *none.md*'cannot be read'*'## Done when'* ]] || fail "donewhen_refusal with the unread body file none.md did not name it; output: $out"
 }
 # Only the last body counts, as gh files the last of a repeated `--body` or `-b`.
 t_lastbody() {

@@ -109,7 +109,8 @@ dw_word() {
 # an fd that is not stdin (`3<<<'x'`: a word of digits alone that is not 0), which gh does not read as its body.
 otherfd() { [[ $1 =~ ^([0-9]+)'<<<' && ! ${BASH_REMATCH[1]} =~ ^0+$ ]]; }
 # nohere <text>: the text with each `<<<` and its word (found outside quotes: unquoted, which keeps the length in bytes)
-# made one space, printed; all other text is left as written. inline_bodies reads it when it finds no body word: then no
+# made one space, and each other line continuation outside single quotes made two blanks, printed; all other text is
+# left as written. inline_bodies reads it when it finds no body word: then no
 # here-string is the body (one of another fd, `3<<<'## What to build'`, or of stdin with no `--body-file -`), so gh
 # files none of its text. The word ends where Bash ends it (here_end): an escaped blank (`3<<<x\ $'## W'`), a quote or
 # a `$(...)`, `${...}` or backquote part is part of it.
@@ -119,11 +120,12 @@ nohere() {
   # Bash joins a line continuation outside single quotes (`3<\<newline><<x`) first, and a backslash outside quotes makes
   # the character after it word text (`\\` then a newline is no continuation, `\<<<` is no here-string): p is the text
   # with each continuation taken out and each other backslash pair made xx, read left to right. at maps each byte of p to
-  # its place in the text, so only the here-strings' bytes are taken out of the text: a continuation elsewhere (`--title
-  # "Bene\<newline>fit: x"`) is not joined into a `Benefit:` line of the body.
+  # its place in the text, so only the here-strings' bytes are taken out of the text. A continuation elsewhere is made
+  # two blanks in the text: it neither joins a `Benefit:` line (`--title "Bene\<newline>fit: x"`) nor starts one
+  # (`--title "Fix the cache\<newline>Benefit: x"`, one line to Bash).
   while [ "$k" -lt "${#q}" ]; do
     if [ "${q:k:1}" != '\' ]; then p+=${q:k:1} at+=("$k") k=$((k + 1)); continue; fi
-    [ "${q:k+1:1}" = $'\n' ] || { p+=xx at+=("$k" $((k + 1))); }; k=$((k + 2))
+    if [ "${q:k+1:1}" = $'\n' ]; then s=${s:0:k}'  '${s:k+2}; else p+=xx at+=("$k" $((k + 1))); fi; k=$((k + 2))
   done
   while [[ $p =~ ^(.*)'<<<' ]]; do
     i=${#BASH_REMATCH[1]}; e=$(here_end "$p" $((i + 3)))

@@ -246,11 +246,12 @@ nh "gh x 3<<<\$'## W\nA row.' < good.md" 'gh x 3  < good.md'
 # Bug caught: a line continuation in `<<<` (outside quotes, as Bash joins it first) hid the here-string; `\\` and then a
 # newline is no continuation, and one in single quotes is text.
 nh "gh x 3<\\"$'\n'"<<\$'## W\nA row.' < good.md" 'gh x 3  < good.md'
-nh "gh x 3<\\"$'\n'"<\\"$'\n'"<w \\"$'\n'"-l bug" "gh x 3  \\"$'\n'"-l bug"
+nh "gh x 3<\\"$'\n'"<\\"$'\n'"<w \\"$'\n'"-l bug" 'gh x 3    -l bug'
 nh 'gh x a\\'$'\n''b' 'gh x a\\'$'\n''b'
 # Bug caught: nohere joined each line continuation, also one in a title (`"Bene\<newline>fit: x"`), which then read
-# as a `Benefit:` line of the body; only the here-string's bytes are taken out.
-nh 'gh x --title "Bene\'$'\n''fit: x" 3<\'$'\n''<<w' 'gh x --title "Bene\'$'\n''fit: x" 3 '
+# as a `Benefit:` line of the body; only the here-string's bytes are taken out. Bug caught: a continuation kept as
+# written put `Benefit:` at a line start (`"Fix the cache\<newline>Benefit: x"`); each one is now two blanks.
+nh 'gh x --title "Bene\'$'\n''fit: x" 3<\'$'\n''<<w' 'gh x --title "Bene  fit: x" 3 '
 nh "gh x --title 'a\\"$'\n'"b'" "gh x --title 'a\\"$'\n'"b'"
 nh "gh x --title 'a <<<b' 3<<< w <<<\"q r\" -l bug" "gh x --title 'a <<<b' 3    -l bug"
 # Bug caught (E4): the word of a here-string ended at an escaped blank, so `$'## W...'` after `x\ ` stayed in the text;

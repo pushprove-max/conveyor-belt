@@ -490,20 +490,20 @@ nested() {
 # `--raw-field` send `@<file>` as text. The options are found outside quotes (unquoted), so one written in a quoted body
 # (`--body 'Use -F body=@x.md'`) is text, and so is one in a `$(...)` (toplevel: a title's `$(printf ...)`); a value is read as one shell word, so `-F body=@"$f"` and `-Fbody=@x.md` name
 # their files. Bash and awk both count bytes (LC_ALL=C): an offset in the unquoted text is the same in the command, as
-# mawk counts bytes in any locale, and Bash counts a character such as `é` as one.
-BF='' BF_AT=0
+# mawk counts bytes in any locale, and Bash counts a character such as `é` as one. An option that is the value of the word before it (owned, with GH_WORD, filing_part's word pattern: `--title --body-file=x.md` gives gh the title `--body-file=x.md`) names no file.
+BF='' BF_AT=0 GH_WORD="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\]|[^[:space:]'\"\\\\\$])+)"
 body_file() {
   local -x LC_ALL=C
-  local s=$1 q p=0 at o f re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
+  local s=$1 q p=0 at o f m re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
   q=$(unquoted "$(toplevel "$s")")
   while [[ ${q:p} =~ $re ]]; do
     at=${q:p}
     at=${at%%"${BASH_REMATCH[0]}"*}
-    o=$((p + ${#at}))
-    p=$((o + ${#BASH_REMATCH[0]}))
+    o=$((p + ${#at})) m=("${BASH_REMATCH[@]}")
+    p=$((o + ${#m[0]}))
     f=$(shell_word "${s:p}")
-    [ -n "$f" ] || continue
-    if [ "${BASH_REMATCH[3]}" != --body-file ] && [[ $f == *=* ]]; then
+    [ -n "$f" ] && ! owned "${s:0:o + ${#m[1]}}" "${m[2]}" "$GH_WORD" || continue
+    if [ "${m[3]}" != --body-file ] && [[ $f == *=* ]]; then
       [[ $f == body=@?* ]] || continue
       f=${f#body=@}
     fi
@@ -597,7 +597,7 @@ at_dir() {
 # option before it (owned: `--title -b'x'`) is none. at: where the body word starts in the text, as rest has no line
 # continuations (each is two characters fewer in rest). A `<<<` here-string opens a body too when <here> is 1
 # (filing_part hs), as it is the stdin of `--body-file -`; one of another fd (`3<<<`: otherfd) opens none. Bash needs
-# no space before `<<<` (`-<<<'...'`), so a word may touch it.
+# no space before `<<<` (`-<<<'...'`), so a word may touch it. filing_part does not call it when the body is a file (fb).
 IB_TEXT=''
 inline_bodies() {
   local s=$1 pre=$2 ask=$3 w=$4 rest n at r i ats=() hr=''
@@ -645,12 +645,12 @@ filing_part() {
   # hook's own folder: `cd /tmp/x && gh issue create --body-file body.md` files /tmp/x/body.md. BF_AT is the place in
   # jc; ja, the part of j before jc, makes it the place in j, so the `cd` commands before jc are read.
   # sn: the filing command's stdin redirections (stdin_reds, in q2 up to se). Bash gives stdin only the last, so with two or more (`< good.md <<BAD`, `<<EOF <<<'text'`) or one it cannot read, no stdin text is the body. hs 1: a `<<<` here-string is the body (inline_bodies, dw_bodies) only with `--body-file -` and at most one stdin redirection: gh files an inline body (`--body "It breaks." <<<'text'`).
-  local sp se us h2 ps oh q2 sn hs=0
+  local sp se us h2 ps oh q2 sn hs=0 fb=0
   h2=$(heredocs "$cmd" 2); sp=$(filing_cmd "$h2" at); sp=${sp:-0 0}; se=$((${sp% *} + ${sp#* })); q2=$(unquoted "$h2"); sn=$(stdin_reds "$q2" "${sp% *}" "$se")
   if body_file "$jc"; then
     f=$BF bd=$(cd_dir "$d" "$j" "$((${#ja} + BF_AT))" "$bo")
     # `--body-file -` reads the body from stdin: a `< file` redirect names that file (stdin_file in lib.sh) when it is the only stdin redirection (sn 1). It reads jc outside its `$(...)` (toplevel), with its line continuations taken out: `<\` and `<< 'text'` on the next line are one `<<<` here-string, no `< file`.
-    [ "$f" != - ] || { sf=1; { [ "$sn" = 1 ] && f=$(stdin_file "$(toplevel "$jc")"); } || f=-; }
+    [ "$f" != - ] || { sf=1; { [ "$sn" = 1 ] && f=$(stdin_file "$(toplevel "$jc")"); } || f=-; }; [ "$f" = - ] || fb=1
     if [ "$f" != - ] && { ! r=$(at_dir "$bd" "$f") || [ ! -f "$r" ] || ! fc=$(cat "$r" 2>/dev/null); }; then FT_UNREAD=${r:-$f}; fi
   fi
   [ "$f" != - ] || case $sn in 0 | 1) hs=1 ;; *) FT_STDIN=$(stdin_words "$h2" "$q2" "${sp% *}" "$se"); FT_STDIN=${FT_STDIN:-"<"} ;; esac
@@ -683,7 +683,7 @@ filing_part() {
     # or a bare one. The last group is the quote that opens the body. The words before `ask` or `--body` are matched
     # whole from the command start (pre), so an `ask ... testissue` or a `--body "` written inside a quote (a gh title)
     # is text: the body quote comes from the real `--body`.
-    local w="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\]|[^[:space:]'\"\\\\\$])+)"
+    local w=$GH_WORD
     local pre="^(([[:space:];&|]|${w})*[[:space:];&|])?" rest
     local ask="(ask[[:space:]]+${w}|[^[:space:]]*conveyor\\.sh[\"\']?)[[:space:]]+[\"\']?testissue[\"\']?[[:space:]]+${w}[[:space:]]+${w}[[:space:]]+"
     rest=${u//$'\\\n'/}
@@ -711,9 +711,9 @@ filing_part() {
       f=$(shell_word "${cats[k]}") bd=$(cd_dir "$d" "$ja${jc:0:cpos[k]}" '' "$bo")
       if cf=$(at_dir "$bd" "$f") && [ -f "$cf" ] && fc=$(cat "$cf" 2>/dev/null); then :; else FT_UNREAD=${cf:-$f}; fi
     fi
-    # The quotes are found and read in us, u up to the end of the filing command. A stdin body that cannot be read (`--body-file -`, hs 0: `<<<'text' <<BAD`) gives no text, as inline_bodies reads all the text when it finds no quote.
-    [ "$f" = - ] && [ "$hs" = 0 ] || { inline_bodies "$us" "$pre" "$ask" "$w" "$hs"; hc+=$IB_TEXT; }
-    dw_part "$us" "$pre" "$ask" "$w" "$cv" "$k" "$f" "$d" "$bo" "$ja${jc:0:FT_NCAT ? cpos[FT_NCAT - 1] : 0}" "$hs" "${cats[@]: -1}"
+    # The quotes are found and read in us, u up to the end of the filing command. A stdin body that cannot be read (`--body-file -`, hs 0: `<<<'text' <<BAD`) gives no text, as inline_bodies reads all the text when it finds no quote. fb 1: the body is a file (`--body-file good.md`, or `--body-file -` with one `< good.md`), which gh files alone, so no text of the command (a title, `"Benefit: x"` or `"$(printf ' --body ...')"`) is read as a body.
+    [ "$fb" = 1 ] || { [ "$f" = - ] && [ "$hs" = 0 ]; } || { inline_bodies "$us" "$pre" "$ask" "$w" "$hs"; hc+=$IB_TEXT; }
+    [ "$fb" = 1 ] || dw_part "$us" "$pre" "$ask" "$w" "$cv" "$k" "$f" "$d" "$bo" "$ja${jc:0:FT_NCAT ? cpos[FT_NCAT - 1] : 0}" "$hs" "${cats[@]: -1}"
   fi
   hc=${hc//$'\002'/\\n} # A `"$(cat <file>)"` body's file is in dw and hc only when it is the last body (dl), as gh files the last: after a later inline body an earlier one's file is in neither (dc is empty), and after a later `"$(cat <file>)"` body the last file (dc, which dw_part adds to dw) is read in its place.
   if [ "$k" -lt "$FT_NCAT" ] && { [ -z "$dl" ] || [ "$k" -lt $((FT_NCAT - 1)) ]; }; then fc=$dc; elif [ -n "$fc" ]; then dw+=$'\n'$fc; fi; [ -z "$fc" ] || hc+=$'\n'$(unfenced 0 "" "$fc")
