@@ -257,7 +257,9 @@ while IFS= read -r l; do
   # the issue from the notes' readers (context_notes, the Board's NOTE_FILED).
   if [[ $sfx =~ $FILED ]]; then sfx=${sfx%"${sfx#*"#${BASH_REMATCH[1]}"}"}; seen=$seen$sfx; what=$BODY
   else
-    [ -n "$seen" ] || continue
+    # A line whose only text is an end that names no issue ("filed as #0 (x)") has no problem to note, but it is still
+    # not filed: it is refused as unfiled, not skipped.
+    [ -n "$seen" ] || { UNFILED+=("${sfx:-$l}"); continue; }
     what=$seen; UNFILED+=("$what")
   fi
   ! grep -qF -- " · $seen · evidence: " "$NOTES" 2>/dev/null || continue

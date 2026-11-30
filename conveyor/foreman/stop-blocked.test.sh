@@ -411,6 +411,16 @@ out=$(stop "$(ask 'Ship #12 now?')"$'\n'"$(say "$r")")
 out=$(stop "$(denied 'Ship #12 now?')"$'\n'"$(say "$r")")
 { refused "$out" && grep -qF 'A reply to a wake says only what needs the owner' <<<"$out"; } \
   || fail "wake [$WAKE], a picker a hook denied, reply [$r]: the stop was not refused as a wake reply: $out"
+# Bug caught (#2028 follow-up): only the result of a picker is the owner's answer: a Bash result that holds the word
+# "answered" is no answer, so the reply is still judged as a wake reply. The refusal above marked turn u1 in
+# reply-mark, which would pass this stop at once: it is removed.
+rm -f "$FD/reply-mark"
+local bash
+bash=$(jq -cn '{type: "assistant", message: {content: [{type: "tool_use", id: "b1", name: "Bash", input: {command: "cat notes"}}]}},
+  {type: "user", message: {content: [{type: "tool_result", tool_use_id: "b1", content: "User has answered your questions: Retry"}]}}')
+out=$(stop "$bash"$'\n'"$(say "$r")")
+{ refused "$out" && grep -qF 'A reply to a wake says only what needs the owner' <<<"$out"; } \
+  || fail "wake [$WAKE], a Bash result [User has answered your questions: Retry], reply [$r]: the stop was not refused as a wake reply: $out"
 }
 
 # In the plugin's own repository a plugin-problem line with words after its issue number is filed: it passes, and its
@@ -426,6 +436,11 @@ out=$(stop "$(say "$l")")
 grep -qF ' · a, b, c, card none, evidence x, filed as #12 · evidence: ' "$FD/plugin-bugs.md" \
   || fail "reply [$l]: the note does not name issue 12 in the form the notes' readers take: $(cat "$FD/plugin-bugs.md" 2>&1)"
 l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x, filed as #0 (x)'
+out=$(stop "$(say "$l")")
+{ refused "$out" && grep -qF "plugin's own repository" <<<"$out"; } || fail "reply [$l] in the plugin's own repository: the stop was not refused as unfiled: $out"
+# Bug caught (#2028 follow-up): a line whose only text is a "#0" end was left empty once the end was cut, and skipped
+# before it was counted as unfiled, so the stop passed.
+l='Plugin problem (for the conveyor-belt repo): filed as #0 (x)'
 out=$(stop "$(say "$l")")
 { refused "$out" && grep -qF "plugin's own repository" <<<"$out"; } || fail "reply [$l] in the plugin's own repository: the stop was not refused as unfiled: $out"
 }
