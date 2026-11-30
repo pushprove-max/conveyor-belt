@@ -228,7 +228,11 @@ t_benefithold() {
 # collaborator's `Benefit: No live case known.` (#30), and taking out one of two copies the owner and the account gh
 # is signed in as each added leaves the other its yes (#31); a fix of two typos in one save, one of them in the word
 # `Benefit` of a line that so was no approval line before, gives no yes (#29), nor does a fix of a typo in a line
-# whose first two words a collaborator wrote as one (#34); an approval line the owner puts in place of a
+# whose first two words a collaborator wrote as one (#34), nor a fix that takes two extra letters out of one word,
+# repeats (#35) or not (#38: a typo fix was one letter at most, so two made a new yes); an approval line the owner
+# puts in place of a collaborator's `Benefit disapproved:` line gives a yes, as three letters taken out are no typo
+# fix (#36), and so does a new date or quantity in place of a collaborator's, as a digit changed counts as two
+# letters: two digits changed (#37: `11` to `22`) or taken out (#39: `10000` to `100`) are no typo fix; an approval line the owner puts in place of a
 # collaborator's `Benefit not approved:` line gives a yes, as a word taken out is no typo fix (#32), and a new line
 # the owner adds in the save that fixes a collaborator's line keeps its yes when the owner takes the fixed line out
 # (#33). And the owner's line does not
@@ -300,7 +304,17 @@ t_benefitowner() {
       body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
      {number: 35, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"),
       v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"),
-      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29"}]
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29"},
+     {number: 36, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneerr, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 37, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit disapproved: 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: 2026-11-27"},
+     {number: 38, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: 2026-11-11"), v("o"; "\($a)\n\nBenefit approved: 2026-11-22")],
+      body: "\($a)\n\nBenefit approved: 2026-11-22"},
+     {number: 39, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owenerr, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 40, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 10000 CPU seconds per week."), v("o"; "\($a)\n\nBenefit approved: Saves 100 CPU seconds per week.")],
+      body: "\($a)\n\nBenefit approved: Saves 100 CPU seconds per week."}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'
