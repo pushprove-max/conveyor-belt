@@ -83,6 +83,20 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
+**Done when, checked twice, and a model for each card.** Each Done-when item shows the builder's evidence and the reviewer's verdict on it. With Pick settings on, the Judge picks each card's builder, reviewer and judge model and effort, and says why.
+
+[Docs](docs/board.md#settings-for-one-card) · [Pick settings](docs/configuration.md#pick-settings)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/donewhen.png" alt="A card on the belt with Done when open: two items, each with the builder's Met and its evidence and the reviewer's Evidence holds; below, the builder, reviewer and judge models the Judge picked for the card, each with its reason." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 **The Foreman.** A Claude Code session watches the belt and wakes only when something needs attention. It investigates blocked cards, approvals and push errors, then retries or files fixes under your rules.
 
 [Docs](docs/foreman.md#status-and-wakes)
