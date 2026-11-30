@@ -504,7 +504,8 @@ model and account as the fix, and had a context under 120,000 tokens. A fix roun
 The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
-session, and its line still shows `resumedFix: true`.
+session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
+keeps `resumedFix: true` or `resumeLost: true`.
 
 ### When the fix loop ends
 

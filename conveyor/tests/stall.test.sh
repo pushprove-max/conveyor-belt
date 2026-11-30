@@ -441,10 +441,11 @@ warmfix() { # <ctx> <change> [<exit>]
   fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
     cl() { jq -c "$1" "$w.claudelast" > "$w.cl.new" && mv "$w.cl.new" "$w.claudelast"; }
     resumed() { { printf "case \" \$* \" in *\" --resume \"*) %s ;; esac\n" "$1"; cat "$STUB/build"; } > "$STUB/build.new" && mv "$STUB/build.new" "$STUB/build"; }
+    fixrun() { session1 "$@"; }
     session1 "$w" brief build > /dev/null || exit 4
     jq -e ".id == \"b1-2\" and .ctx == '"$1"' and .step == \"build\" and (.end | type) == \"number\"" "$w.claudelast" > /dev/null || { echo "claudelast: $(cat "$w.claudelast")"; exit 5; }
     '"$2"'
-    session1 "$w" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6'
+    fixrun "$w" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6'
   [ "$RC" = "${3:-0}" ] || fail "warmfix $1 '$2': the build or the fix exited $RC, not ${3:-0}: $(cat "$T/$CASE/run.out")"
 }
 # What the fix's claude call (line <n> of $STUB/sessions, 2 by default) was given: resumed, or fresh.
@@ -534,6 +535,32 @@ t_warmfixstall() {
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
     || fail "a resumed fix that stalled did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumedFix, .stalls, .resumeLost]' "$T/$CASE/fix")" = '[true,1,null]' ] || fail "the stalled resumed fix's line lost resumedFix: $(cat "$T/$CASE/fix")"
+  warmrecok
+}
+# The change for warmfix that runs the fix through apitries() (as session() does), its 3rd claude call refused by the
+# model API (429, no assistant event, so claudelast() removes the record) and the 4th fresh, then <resumed shell>.
+warmapi() { # <what the resumed call does>
+  printf '%s' 'cl ".end -= 100"; STUCK=2 API_PAUSE=0.02; resumed "'"$1"'"
+    jq -cn "{type: \"result\", is_error: true, result: \"API Error: 429 Too Many Requests\"}" > "$STUB/refusal"
+    { echo "[ \"\$(wc -l < \"\$STUB/sessions\")\" != 3 ] || { cat \"\$STUB/refusal\"; exit 1; }"; cat "$STUB/build"; } > "$STUB/build.new" && mv "$STUB/build.new" "$STUB/build"
+    fixrun() { apitries "$w" fix "$w.out" session1 "$@"; }'
+}
+# Bug it catches: a resumed fix that stalled, whose fresh try the model API refused, lost resumedFix from its line when
+# the try after the refusal (fresh, as the refused try left no session to resume) passed: APIFOLD dropped it.
+t_warmfixstallapi() {
+  warmfix 60000 "$(warmapi 'exec sleep 30')" # sleep: the resumed session prints nothing until watch() ends it as stalled
+  [ "$(wc -l < "$STUB/sessions")" = 4 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [ "$(grep -c -- --resume "$STUB/sessions")" = 1 ] \
+    || fail "a resumed fix that stalled, then was refused by the API, did not run fresh twice: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumedFix, .resumeLost, .resumed]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the fix line lost resumedFix after the API refused a try: $(cat "$T/$CASE/fix")"
+  warmrecok
+}
+# Bug it catches: a resumed fix the CLI found no session for, whose fresh try the model API refused, lost resumeLost
+# from its line when the try after the refusal passed: APIFOLD dropped it.
+t_warmfixlostapi() {
+  warmfix 60000 "$(warmapi 'exit 0')"
+  [ "$(wc -l < "$STUB/sessions")" = 4 ] && [ "$(grep -c -- --resume "$STUB/sessions")" = 1 ] \
+    || fail "a lost resumed fix, then refused by the API, did not run fresh twice: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line lost resumeLost after the API refused a try: $(cat "$T/$CASE/fix")"
   warmrecok
 }
 # Bug it catches: tidy() left a card's .claudelast or .ready files behind (two of its paths were joined into one).
