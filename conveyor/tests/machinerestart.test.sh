@@ -240,3 +240,30 @@ t_restartcancellate() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "the restart was not asked once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
   [ ! -e "$MARK" ] || fail "the marker was left after the restart: $(cat "$MARK")"
 }
+# Bug it catches: when the service ran an installed commit, the Foreman's procedure sent it straight to
+# install-service, which restarts an older service at once and stops the cards in flight. The procedure is an
+# instruction to a Claude session, so no behaviour of it can run here: the case reads the installed-commit path of
+# "An engine change that landed" and asks, in this order, for the look at a pause the owner set (kept: no pause or
+# resume of its own), the pause (no project starts a card), the wait of machine-restart (no card runs), the move to
+# the new commit with `take wait` (install-service reads the commit the project already took, so without the move the
+# service stays on the old one; a plain take ends with success while the restarted loop's own take holds the lock)
+# or, for a pin, `install <commit>` first (install-service refuses a pin that is not installed), install-service, and
+# the resume; and, at the wait's limit, after a cancel of the wait or after a failed move, for the resume with no
+# install-service.
+t_restartinstalled() {
+  local s k p w t n i r
+  s=$(sed -n '/^## An engine change that landed$/,/^## /p' "$SRC/foreman/procedures.md" | sed -n 's/.*When the service runs an installed commit//p')
+  [ -n "$s" ] || fail "procedures.md has no installed-commit path under \"An engine change that landed\""
+  k=${s%%\`mode\` in the host file; when it is \`\"pause\"\` already*} p=${s%%Run \`conveyor.sh machine pause*} w=${s%%conveyor.sh machine-restart\`, which waits*}
+  t=${s%%move the project to the new commit with \`conveyor.sh take wait\`*} n=${s%%run \`conveyor.sh install <commit>\` for the new commit and then set the pack\'s \`plugin\` to it*}
+  i=${s%%run \`conveyor.sh install-service*} r=${s%%and run \`conveyor.sh machine resume*}
+  [ "$k" != "$s" ] && [ "$p" != "$s" ] && [ "$w" != "$s" ] && [ "$t" != "$s" ] && [ "$n" != "$s" ] && [ "$i" != "$s" ] && [ "$r" != "$s" ] \
+    && [ ${#k} -lt ${#p} ] && [ ${#p} -lt ${#w} ] && [ ${#w} -lt ${#t} ] && [ ${#t} -lt ${#n} ] && [ ${#n} -lt ${#i} ] && [ ${#i} -lt ${#r} ] \
+    || fail "the installed-commit path of procedures.md does not keep an owner's pause, pause, wait with machine-restart, take wait or install the new commit, run install-service, then resume, in that order: $s"
+  [[ $s == *"If \`take wait\` or \`install\` fails, run \`conveyor.sh machine resume\` and do not run \`install-service\`"* ]] \
+    || fail "the installed-commit path of procedures.md runs install-service after a failed move to the new commit: $s"
+  [[ $s == *"run neither \`conveyor.sh machine pause\` nor \`conveyor.sh machine resume\` below, and the machine stays paused"* ]] \
+    || fail "the installed-commit path of procedures.md does not keep a pause the owner set: $s"
+  [[ $s == *"after its limit or \`machine-restart --cancel\` stopped the wait, run \`conveyor.sh machine resume\` and do not run \`install-service\`"* ]] \
+    || fail "the installed-commit path of procedures.md does not resume without install-service at the limit or after a cancel: $s"
+}

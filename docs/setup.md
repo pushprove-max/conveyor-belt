@@ -474,7 +474,19 @@ restarts the service at once: the cards in flight stop, and Conveyor picks them 
 In a Conveyor session, a command that restarts or stops `conveyor-machine.service` with `systemctl`, also through
 `ssh`, is refused, and the refusal names `conveyor.sh machine-restart`.
 `machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer
-commit, use `install-service`, as above.
+commit, use `install-service`, as above. To move it and stop no card:
+
+1. Look at `mode` in the host file. If it is `"pause"` already, the owner paused the machine: skip steps 2 and 6, so
+   the machine stays paused.
+2. Run `conveyor.sh machine pause`. No project starts a new card.
+3. Run `conveyor.sh machine-restart`. It waits until no project has a card running.
+4. If `machine-restart` fails, because cards still run at its limit or `machine-restart --cancel` stopped the wait,
+   do not run `install-service`. Go to step 6 and try again later.
+5. Move the project to the new commit. When its pack follows `main` or the releases, run `conveyor.sh take wait` in
+   its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
+   `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
+   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout.
+6. Run `conveyor.sh machine resume`.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the
 project's commit. `doctor` prints a `missing:` line, and the Board's Health shows "Conveyor's version" as "Too old for
