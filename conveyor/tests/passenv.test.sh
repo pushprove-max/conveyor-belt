@@ -74,7 +74,7 @@ passleft() {
   grep -rlF -e "$PASS_A" -e "${PASS_A#*\'}" -e "pre-${PASS_A%%\'*}" "$@"
 }
 # passcheck <via>: the suite on the box had both values and not the unset name; neither value is in any file of the
-# box's home (the run's folder, its output and log folder) or one its rm removed there ($STUB/removed, passdevssh), in
+# box's home (the run's folder, its output and log folder) or one its rm removed anywhere ($STUB/removed, passdevssh), in
 # the output and log folder copied back here or the run's files here, or in an argument of <via> (ssh or devbox); the
 # copies came back masked; the suite's private log folder there (wt.logdir) is gone.
 passcheck() {
@@ -104,8 +104,10 @@ t_passenvssh() {
 # passdevssh [<action>]: the stand-in devbox (devboxsetup) with `devbox ssh -T <box> -- <command>`, which it lacks: on
 # the leased box it notes its arguments, notes "ssh run" for the suite's start (else "ssh other"), and hands <command>
 # to the stand-in ssh (boxsetup), which runs it in the box's home with the call's input. With <action>, the start does
-# <action> in its place. The box's rm (first on its PATH) keeps a copy of each path it removes under the box's home in
-# $STUB/removed, so a value written to a file there and removed before passcheck reads the box is still found.
+# <action> in its place. The box's rm (first on its PATH) keeps a copy of each path it removes in $STUB/removed, in the
+# box's home or out of it (a temporary file in /tmp), so a value written to a file there and removed before passcheck
+# reads the box is still found. Bug: it kept only the paths under the box's home. The one path it keeps no copy of is
+# the suite's own log folder (wt.logdir), which holds what the suite logged; passcheck checks that it is gone.
 passdevssh() {
   mv "$STUB/devbox" "$STUB/devbox.real" && mkdir -p "$STUB/removed" || fail "the fixture could not be made"
   # stub: the stand-in devbox with an ssh session that passes its input on, as `devbox exec` does not
@@ -113,9 +115,11 @@ passdevssh() {
     '  [ "$2 $3 $4" = "-T conveyor-made --" ] && [ $# = 5 ] && [ -e "$STUB/devbox-leased" ] || { echo "no such devbox: $*" >&2; exit 1; }' \
     "  case \$5 in *nohup*) echo 'ssh run' >> \"\$STUB/devbox-calls\"; ${1:-:} ;; *) echo 'ssh other' >> \"\$STUB/devbox-calls\" ;; esac" \
     '  exec "$STUB/ssh" -- conveyor-made "$5"' 'fi' 'exec "$STUB/devbox.real" "$@"' > "$STUB/devbox" && chmod +x "$STUB/devbox" || fail "the fixture could not be made"
-  printf '%s\n' '#!/usr/bin/env bash' 'h=$(cd "$STUB/box" && pwd -P) i=0' \
-    'for a in "$@"; do case $a in -*) continue ;; esac; [ -e "$a" ] && d=$(cd "$(dirname -- "$a")" && pwd -P) || continue' \
-    '  case $d/ in "$h"/*) i=$((i + 1)); mkdir -p "$STUB/removed/$$-$i" && cp -R -- "$a" "$STUB/removed/$$-$i/" ;; esac; done' \
+  printf '%s\n' '#!/usr/bin/env bash' "l=\$(cat $(printf %q "$BOX/wt.logdir") 2> /dev/null) && l=\$(cd -- \"\$l\" 2> /dev/null && pwd -P) || l=" 'i=0' \
+    'for a in "$@"; do case $a in -*) continue ;; esac; [ -e "$a" ] || continue' \
+    '  if [ -d "$a" ]; then p=$(cd -- "$a" && pwd -P); else p=$(cd -- "$(dirname -- "$a")" && pwd -P)/${a##*/}; fi || continue' \
+    '  [ -z "$l" ] || case $p/ in "$l"/*) continue ;; esac' \
+    '  i=$((i + 1)); mkdir -p "$STUB/removed/$$-$i" && cp -R -- "$a" "$STUB/removed/$$-$i/"; done' \
     'exec /bin/rm "$@"' > "$STUB/box/bin/rm" && chmod +x "$STUB/box/bin/rm" || fail "the fixture could not be made"
 }
 # Bug (#1971): on a devbox, whose exec takes no input, the values went to the box as the file wt.in by devbox upload,
@@ -133,6 +137,21 @@ t_passenvdevbox() {
   grep -q 'exec upload;ssh run;exec poll' <<<"$(devboxcalls)" || fail "the start on the devbox did not go over devbox ssh, with no upload of its own: $(devboxcalls)"
   compgen -G "$STUB/removed/*/wt.in" > /dev/null || fail "the box's rm kept no copy of the files' wt.in it removed, so the check of removed files below reads nothing: $(ls -R "$STUB/removed")"
   passcheck devbox
+}
+# Bug: passcheck read no file the box's rm removed outside the box's home, so a start that saved its input (the values)
+# to a temporary file in /tmp, read it back and removed it before the suite ran still passed it. The start here does
+# that; the run passes, and passcheck must fail naming the copy rm kept. A whole release run: only it sends the start,
+# with the values on its input, over devbox ssh.
+t_passenvdevboxtmp() {
+  # shellcheck disable=SC2034 # O is set by runsetup, kept to this case
+  local O RUN out
+  runsetup "$PASSSUITE"; devboxsetup 3
+  passdevssh 'set -- "$1" "$2" "$3" "$4" "t=\$(mktemp) && cat > \"\$t\" && exec < \"\$t\" && rm -f \"\$t\"; $5"'; passrun; passprep
+  # relwait: release-run starts the run in the background and returns; only its record shows when the run has ended.
+  relwait "the run on the devbox did not end" '.ended != null and (.machine.step == "done" or .machine.reason != null)'
+  jq -e '.state == "passed"' "$RUN" > /dev/null || fail "the run whose start saved its input in /tmp did not pass, so the check below reads nothing: $(cat "$RUN")"
+  out=$( (passcheck devbox) 2>&1) && fail "passcheck passed a start that saved the values to a file in /tmp and removed it: $(ls -R "$STUB/removed")"
+  grep -qF "$STUB/removed/" <<<"$out" || fail "passcheck failed, but not on the copy of the removed file in /tmp: $out"
 }
 # Bug (#1948): the suite wrote its log folder in the run's folder on the box, so a value it logged stayed there while it
 # ran, and after `release-run stop`, which ends the run before the mask at its end. The suite logs the value, notes its
