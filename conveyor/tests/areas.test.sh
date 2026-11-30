@@ -269,6 +269,10 @@ t_areasplitplain() {
   fx_in 'splitcards c1-7 "$(cat "$STUB/parent.json")" "$(cat "$STUB/slices.json")" 0'
   [ "$RC" = 0 ] && jq -e '.cards[0].labels | index("area:engine")' "$ST/testactions/cards.json" > /dev/null \
     || fail "splitcards of a slice whose Done-when is 'lib/a.sh says why.' made a card with the labels $(jq -c '.cards[0].labels' "$ST/testactions/cards.json" 2>&1) (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the split line kept no labels, so partrestore() put a part of a closed parent back with none.
+  # The part's own labels (its area of lib/a.sh), not the parent's, which name no area.
+  [ "$(jq -c '.labels' "$T/$CASE/run.out")" = "$(jq -c '.cards[0] | {(.id): .labels}' "$ST/testactions/cards.json")" ] \
+    || fail "splitcards printed the labels $(jq -c '.labels' "$T/$CASE/run.out" 2>&1) for the split line, not its part's $(jq -c '.cards[0] | {(.id): .labels}' "$ST/testactions/cards.json")"
 }
 
 # An entry of the self-heals list for `heals harm`.

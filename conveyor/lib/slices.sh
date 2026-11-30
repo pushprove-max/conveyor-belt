@@ -331,7 +331,9 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
 # The slices of a split as cards with no GitHub issue (rules.splitissues false: tcadd(), lib/testaction.sh), in the
 # place of splitfile()'s issues: the same bodies, each `Depends on:` line naming the card id of an earlier slice, the
 # parent's priority, area and type labels and the follow-up label as the stand-in issue's, held when the control record
-# holds <issue>. Prints {filed: [], cards: their ids, held: whether they start held}; when one cannot be made, prints
+# holds <issue>. Prints {filed: [], cards: their ids, held: whether they start held, labels: {<id>: the labels of its
+# entry}} (an entry the record does not hold left out), which the split line keeps: partrestore() (lib/partwait.sh) puts
+# a part's entry back with them once the parent is closed and so in no open-issue list. When one cannot be made, prints
 # why and fails, the ones made before it and the kept ones of <made> after it taken out again (splitdrop(): when one
 # stays, the exit is 2). <made>: as
 # splitfile()'s.
@@ -358,7 +360,8 @@ splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile
            echo "slice $((i + 1)) was not made a card"; return 1; }
     ids+=("$id")
   done
-  jq -cn --argjson h "$([ -n "$held" ] && echo true || echo false)" '{filed: [], cards: $ARGS.positional, held: $h}' --args "${ids[@]}"
+  x=$(jq -c '[.cards[]? | select((.id | IN($ARGS.positional[])) and (.labels | type == "array" and all(type == "string"))) | {(.id): .labels}] | add // {}' "$TACARDS" --args "${ids[@]}" 2>/dev/null) || x='{}'
+  jq -cn --argjson h "$([ -n "$held" ] && echo true || echo false)" --argjson l "$x" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l}' --args "${ids[@]}"
 }
 # Under the lock: the slices of <issue> start where it is now. The control record is read here, not taken from the
 # card: the card's copy is the one the loop read at the start of its turn, and an owner's release of the issue just

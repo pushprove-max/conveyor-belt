@@ -88,7 +88,8 @@ partback() { # <card>
 # (#1914). The entry is made from its slice of the last split line, of the ended list, the card records or the retried
 # file, whose cards name the part's entry id (the entry its picked line names, else <card>): its title, Done-when items
 # (those of the part's newest amend line instead, with PARTNOTE before them, when it was amended: partamend())
-# and a `Depends on:` line for each earlier slice it depends on, as splitcards() (lib/slices.sh) makes it, with card
+# and a `Depends on:` line for each earlier slice it depends on, as splitcards() (lib/slices.sh) makes it, the labels
+# the split line keeps (the open-issue list's, for a split line with none), with card
 # <card>, was the other cards of the entry given back, oldest first, and depBlocks those of them and <card> blocked on a
 # sibling (partshut()), which used up no try. retry() then gives it back as a card given back already, and the loop
 # picks it again. A slice never picked whose entry is gone (a shut of it before its pick) is put back the same way, as
@@ -125,13 +126,20 @@ partrestore() { # <card>
   jq -e --arg e "$e" '(.issue | type) == "number" and .issue > 0 and (.card | type) == "string" and (.split.cards as $c | ($c | type) == "array" and all($c[]; type == "string")
       and (.split.slices | type) == "array" and (.split.slices | length) == ($c | length)
       and (.split.slices[$c | index($e)] | (.title | type) == "string" and (.doneWhen | type) == "array" and .doneWhen != [] and all(.doneWhen[]; type == "string")
-        and ((.dependsOn // []) | type) == "array" and all((.dependsOn // [])[]; type == "number" and . >= 1 and . <= ($c | length))))' <<<"$s" >/dev/null 2>&1 \
+        and ((.dependsOn // []) | type) == "array" and all((.dependsOn // [])[]; type == "number" and . >= 1 and . <= ($c | length))))
+      and ((.split | has("labels") | not) or ((.split.labels | type) == "object" and all(.split.labels[]; type == "array" and all(.[]; type == "string"))))' <<<"$s" >/dev/null 2>&1 \
     || { echo "conveyor: card $1 has no entry to give back, and the split line that names it is not of the shape a split part's entry is made from: ${s:0:300}; nothing changed" >&2; return 2; }
   n=$(jq -r .issue <<<"$s")
-  names 2>/dev/null || :
+  # The labels splitcards() gave the part, which the split line keeps by entry id. Bug: they were read from the
+  # open-issue list alone, and a shut part's parent is closed (testcardact()), so the entry came back with no area, type
+  # or priority label, and the pick could not apply rules.never to it (testpick()). A split line that keeps none for the
+  # part (written before it kept them): the open-issue list, as then.
+  if labels=$(jq -ce --arg e "$e" '.split.labels[$e]? | arrays' <<<"$s" 2>/dev/null); then :
+  else names 2>/dev/null || :
   labels=$(jq -c --argjson n "$n" --arg a "${AREA:-}" --arg t "${TYPE:-}" --arg f "${FOLLOWUP:-}" --argjson p "${PRIOS:-[]}" '(first(.[]? | select(.number == $n)) // {})
     | (.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f | select(. != "")]' "$ISSUES" 2>/dev/null) \
     || labels=$(jq -cn --arg f "${FOLLOWUP:-}" '[$f | select(. != "")]') || return 2
+  fi
   if [ -z "${TACARDSHELD:-}" ]; then
     mkdir -p "$TESTACTS" 2>/dev/null
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; card $1 has no entry, and nothing changed" >&2; return 2; }
