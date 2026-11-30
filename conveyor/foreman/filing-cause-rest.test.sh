@@ -64,6 +64,9 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # `-o >(cat)` in a post after a good one was read as the end of the command (filing_parts), so the post
 # started no part of its own and only `$GOOD` was read. Bug caught (fix E1): a group nested in the process substitution
 # (`>(cat | (cat))`, `>(tee >(cat) | (cat))`) still ended it at its inner `)`; a curl in a nested group must still be read.
+# Bug caught (follow-up F1): a `case` pattern's `)` in the process substitution (`> >(case x in x) :;; esac)`) was read
+# as its close, so the post after it started no part. Bug caught (follow-up F2): the nested parentheses were made
+# spaces, so of two `$(curl ...)` posts in one process substitution only the first (good) one was read.
 t_refused() {
   local c out dw='\n\n## Done when\n- The row shows.' sp="--variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues"
   case_ refused
@@ -120,6 +123,8 @@ t_refused() {
     "$GOOD && curl --netrc $sp > >(cat | (cat)) --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
     "$GOOD && curl --netrc -o >(tee >(cat) | (cat)) $U --json '{\"title\":\"example\"}'" \
     "$GOOD && cat > >(cat | (curl --netrc $U --json '{\"title\":\"example\"}'))" \
+    "$GOOD && curl --netrc $sp > >(case x in x) :;; esac) --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "cat > >(echo \$($GOOD) \$(curl --netrc $U --json '{\"title\":\"example\"}'))" \
     "$GOOD && curl --netrc &>/dev/null $U --json '{\"title\":\"example\"}'" \
     "curl --netrc $sp --json '{\"title\":\"example\"}' --user-agent 'curl' --expand-url '{{a}}{{b}}'" \
     "curl --netrc --json '{\"title\":\"example\"}' -A curl $U"; do

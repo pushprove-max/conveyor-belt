@@ -311,7 +311,7 @@ filing_read() {
 # starts at a `gh issue create` (or `new`, with gh's flags before and after `issue`; `issue` or the subcommand may be a word with a `$` or a backquote,
 # as `gh "$noun" "$sub"`; a `$(...)` or backquote part in such a word, as `gh "$(printf %s issue)" create`, is one word
 # with its blanks, with one level of parentheses in it (w); but not the value of `-R` or `--repo`: `gh issue --repo "$repo" list` files none), an `ask <project> testissue` or a curl or
-# wget command or a `gh api` that names an issues list (each post is an issue), or a curl with an `--expand-url` or `--expand-request-target` (whose `{{name}}` parts can name it), that starts a word outside a quote, a comment and a here-document body; text before the second is the first's. The `&` of a redirection (`&>x`, `2>&1`) and the `|` of `>|x` end no command, and nor does the `)` of a `<(...)` or `>(...)`, at any depth, before the issues list or the `--expand-url` (`> >(cat)`, `> >(cat | (cat))`). No part starts in the rest of the command a part starts (up to its `;`, `&`, `|`, newline, `(` or backquote): `--user-agent curl` is a value, not a curl.
+# wget command or a `gh api` that names an issues list (each post is an issue), or a curl with an `--expand-url` or `--expand-request-target` (whose `{{name}}` parts can name it), that starts a word outside a quote, a comment and a here-document body; text before the second is the first's. The `&` of a redirection (`&>x`, `2>&1`) and the `|` of `>|x` end no command, and nor does the `)` of a `<(...)` or `>(...)`, at any depth, or of a `case` pattern in it, before the issues list or the `--expand-url` (`> >(cat)`, `> >(cat | (cat))`). No part starts in the rest of the command a part starts (up to its `;`, `&`, `|`, newline, `(` or backquote): `--user-agent curl` is a value, not a curl.
 # Each issue's sections and labels are read in its own part, so a `## Cause` or a `## Design` in one issue lets no
 # other issue pass. The places are found in the command with its comments made spaces, its bodies made spaces
 # (heredocs 2) and its quoted text made x (unquoted), all of which keep its length in bytes (LC_ALL=C, as in heredocs).
@@ -323,7 +323,7 @@ filing_parts() {
   local -x LC_ALL=C
   local s=$1 at p=0 h
   h=$(heredocs "$s" 2)
-  while read -r at; do printf '%s\0' "${s:p:at - p}"; p=$at; done < <(unquoted "$h" | FP_H=$h awk '
+  while read -r at; do printf '%s\0' "${s:p:at - p}"; p=$at; done < <(unquoted "$h" | FP_H=$h awk "$FC_CASE"'
     { s = s (NR > 1 ? "\n" : "") $0 }
     END {
       h = ENVIRON["FP_H"]; q = "\047"; t = ""; n = 0; st = 0
@@ -335,18 +335,18 @@ filing_parts() {
         if (c == "\\") { i++; c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`<>]/) c = "x" }
         else if (c == "x") { c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`<>]/) c = "x" }
         t = t c; p[++n] = st; st = 0 }
-      # In a process substitution (`>(...)`, `<(...)`) each nested `(` and `)` is made a space (d: its depth), so r
-      # reads the group whole at any depth (`> >(cat | (cat))`) and a `(curl` in it still starts a word.
-      for (i = d = 0; ++i <= n;) { c = substr(t, i, 1)
-        if (d && c ~ /[()]/) { if (c == "(") d++; else d--; if (d > 1 || (c == ")" && d == 1)) t = substr(t, 1, i - 1) " " substr(t, i + 1) }
-        else if (c == "(" && i > 1 && substr(t, i - 1, 1) ~ /[<>]/) d = 1 }
+      # In a `>(...)` or `<(...)` each nested `(` and `)` and each `case` pattern `)` (opencase, read in t0) is made M (d: depth, b[d]: its text start),
+      # so r reads it whole (`> >(cat | (cat))`, `> >(case x in x) :;; esac)`); the readers below read M as the `(` or `)` it was (`$(curl A) $(curl B)`: two).
+      M = sprintf("%c", 1); gsub(M, "x", t); t0 = t; for (i = d = 0; ++i <= n;) { c = substr(t, i, 1); if (d && c == "(") { b[++d] = i + 1; t = substr(t, 1, i - 1) M substr(t, i + 1) }
+        else if (d && c == ")") { if (!opencase(substr(t0, b[d], i - b[d]))) d--; if (d) t = substr(t, 1, i - 1) M substr(t, i + 1) }
+        else if (c == "(" && i > 1 && substr(t, i - 1, 1) ~ /[<>]/) { d = 1; b[1] = i + 1 } }
       v = "([ \t]+-[^ \t\n]+([ \t]+[^- \t\n;&|][^ \t\n;&|]*)?)*"
-      e = "([$][(]([^()]|[(][^()]*[)])*[)]|`[^`]*`|[$])"; w = "([^ \t\n;&|()`$]|" e ")*" e "([^ \t\n;&|()`$]|" e ")*"
-      f = "(gh(-write)?" v "[ \t]+(issue|" w ")" v "[ \t]+((create|new)|" w ")|(ask[ \t]+[^ \t\n;&|]+|[^ \t\n;&|]*conveyor[.]sh)[ \t]+testissue)([ \t\n;&|)]|$)"
-      r = "([^;&|\n)]|[<>]&|&>|>[|]|[<>][(][^()]*[)])*"; f = f "|([^ \t\n;&|]*/)?((curl|wget)|gh(-write)?" v "[ \t]+api)[ \t]" r "repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"; f = f "|([^ \t\n;&|]*/)?curl[ \t]" r "[ \t]--expand-(url|request-target)([ \t\n;&|)<>`]|$)"
+      e = "([$][(" M "]([^()" M "]|[(" M "][^()" M "]*[)" M "])*[)" M "]|`[^`]*`|[$])"; w = "([^ \t\n;&|()`$" M "]|" e ")*" e "([^ \t\n;&|()`$" M "]|" e ")*"
+      f = "(gh(-write)?" v "[ \t]+(issue|" w ")" v "[ \t]+((create|new)|" w ")|(ask[ \t]+[^ \t\n;&|]+|[^ \t\n;&|]*conveyor[.]sh)[ \t]+testissue)([ \t\n;&|)" M "]|$)"
+      r = "([^;&|\n)]|[<>]&|&>|>[|]|[<>][(][^()]*[)])*"; f = f "|([^ \t\n;&|]*/)?((curl|wget)|gh(-write)?" v "[ \t]+api)[ \t]" r "repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"; f = f "|([^ \t\n;&|]*/)?curl[ \t]" r "[ \t]--expand-(url|request-target)([ \t\n;&|)<>`" M "]|$)"
       for (o = 0; match(substr(t, o + 1), f); o = j) {
         i = o + RSTART; j = i
-        if ((i == 1 || substr(t, i - 1, 1) ~ /[ \t\n;&|(`]/) && substr(t, i, RLENGTH) !~ /[ \t](-R|--repo)[ \t]+[^ \t\n;&|]+[ \t\n;&|)]?$/) { if (k++) print p[i] - 1; if (match(substr(t, i), "^([^;&|\n()`]|[<>]&|&>|>[|])*") && RLENGTH > 1) j = i + RLENGTH - 1 } } }')
+        if ((i == 1 || substr(t, i - 1, 1) ~ "[ \t\n;&|(`" M "]") && substr(t, i, RLENGTH) !~ "[ \t](-R|--repo)[ \t]+[^ \t\n;&|]+[ \t\n;&|)" M "]?$") { if (k++) print p[i] - 1; if (match(substr(t, i), "^([^;&|\n()`" M "]|[<>]&|&>|>[|])*") && RLENGTH > 1) j = i + RLENGTH - 1 } } }')
   printf '%s\0' "${s:p}"
 }
 # shell_word <text>: the shell word that starts the text, printed as Bash reads it, with its quotes and backslashes taken
