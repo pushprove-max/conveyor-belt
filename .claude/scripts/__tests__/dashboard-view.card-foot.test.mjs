@@ -3,13 +3,15 @@
 // Held and queued issues has no Building, Review, Needs you or Landed today column, so these rows carry the card's
 // Done-when check and its stalls. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, deliver, next, settle, full, panel, act, board, pickProject, cases, css } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, deliver, next, settle, full, panel, act, board, pickProject, cases, css, cssAt } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A card's row in Needs you: a blocked row by its data-card ("<repo>\n<card>"), a waiting one by its key.
 const needsRow = (w, card) => Array.from(panel(w, 'needs').querySelectorAll('li[data-key]'))
   .find((li) => li.dataset.card === `sample\n${card}` || li.dataset.key === `waiting:${card}`) || null;
 async function settled() { for (let i = 0; i < 6; i += 1) await settle(); }
+// A Done-when item block as drawn (dwItems()): each chip, row label and sentence line (its space after cut), in order.
+const dwParts = (li) => Array.from(li.querySelectorAll('.chip, .dw-label, .dw-line'), (e) => e.textContent.trim());
 
 // Bug it catches: with the Building and Review columns gone, On the belt showed only the ordinary step of a card that
 // let another land first or took a slot beyond the cap, so staff could not see why it waits or why it runs over the cap.
@@ -170,27 +172,76 @@ test('a stalled card says how many times the engine ended its step on its On the
 // Landed today column); the line does not open to each item with its text, the builder's evidence and the reviewer's
 // answer; the items are read before the line is opened instead of on demand; a redraw closes the open line or reads
 // the items again.
-test("a landed card's Done-when line on its Landed today row opens to each item, its evidence and who gave it, read when opened", async () => {
-  const w = boot({ tab: 'control' });
+// #1963. And: the open list drew each item, the builder's line and the reviewer's line as plain text, so a phone showed
+// raw backticks and one wall of text with "D1:", "Builder:" and "Reviewer:" no different from the text after them. Each
+// item must be a block drawn with the shared fill (code spans linked to GitHub, a sentence a line), with a Met or Not
+// met pill read in the engine's line form (a tag such as [likely] before the colon too), an Evidence holds pill, a rule
+// in the check's result and not the builder's claim (D4 met: none is failed), and no block wider than its card at 375px.
+test("a landed card's Done-when line on its Landed today row opens to each item as a block of formatted text, read when opened", async () => {
+  const w = boot({ tab: 'control', width: 375 });
   const data = full();
-  data.panels.board.data.landed[0].doneWhen = { items: 2, met: 2, failed: [] };
+  data.panels.board.data.repoUrl = 'https://github.com/example/sample';
+  data.panels.board.data.landed[0].doneWhen = { items: 5, met: 1, failed: ['D3: no line, see `lib/b.sh:3`', 'D4: met, with no evidence'] };
   w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
-    { n: 1, text: 'the first thing', builder: 'D1 met: lib/t.test.sh case one succeeds', reviewer: 'holds' },
-    { n: 2, text: 'the second thing', builder: 'D2 met: a.txt:2 holds it', reviewer: null }] }) };
+    { n: 1, text: 'the `a.sh` case', builder: 'D1 met: `lib/t.test.sh:12` case `one` passes. It prints ok.', reviewer: 'holds' },
+    { n: 2, text: 'the second thing', builder: 'D2 not met [likely]: no test of `b.sh` yet', reviewer: 'D2 has no proof.' },
+    { n: 3, text: 'the third thing', builder: null, reviewer: null },
+    { n: 4, text: 'the fourth thing', builder: 'D4 met: none', reviewer: null },
+    { n: 5, text: 'the fifth thing', builder: 'D6 met: the line of another item', reviewer: null }] }) };
   deliver(w, data);
   const det = () => panel(w, 'landed').querySelector('li[data-key="sample/c5-7"] details.board-donewhen');
   assert.ok(det(), 'the Landed today row of sample/c5-7 has its Done-when line');
-  assert.equal(det().querySelector('summary').textContent, 'Done when: 2 of 2 met');
+  assert.equal(det().querySelector('summary').textContent, 'Done when: 1 of 5 met, 2 failed');
   assert.equal(w.donewhenAsks, undefined, 'nothing is read before the line is opened');
   det().open = true; det().dispatchEvent(new w.Event('toggle'));
   assert.equal(det().querySelector('.board-from').textContent, 'Reading the items…');
   for (let i = 0; i < 5; i += 1) await settle();
   assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], "the card's own items are asked for, once");
-  const items = () => Array.from(det().querySelectorAll('.board-donewhen-items > li'), (li) =>
-    [li.querySelector('.board-donewhen-item').textContent, ...Array.from(li.querySelectorAll('.board-donewhen-said > li'), (x) => x.textContent)]);
-  const want = [['D1: the first thing', 'Builder: D1 met: lib/t.test.sh case one succeeds', 'Reviewer: the evidence holds'],
-    ['D2: the second thing', 'Builder: D2 met: a.txt:2 holds it']];
-  assert.deepEqual(items(), want, 'each item: its text, the builder line, and the reviewer line where there is one');
+  const items = () => Array.from(det().querySelectorAll('.board-donewhen-items > li'), dwParts);
+  const given = 'donewhen items of c5-7: D1 met with backticks and holds, D2 not met [likely], D3 with no builder line, D4 met: none (failed), D5 with a D6 line';
+  const want = [
+    ['D1', 'the a.sh case', 'Builder', 'Met', 'lib/t.test.sh:12 case one passes.', 'It prints ok.', 'Reviewer', 'Evidence holds'],
+    ['D2', 'the second thing', 'Builder', 'Not met', '[likely] no test of b.sh yet', 'Reviewer', 'D2 has no proof.'],
+    ['D3', 'the third thing', 'Builder'],
+    ['D4', 'the fourth thing', 'Builder', 'Met', 'none'],
+    ['D5', 'the fifth thing', 'Builder', 'D6 met: the line of another item']];
+  assert.deepEqual(items(), want, `each block's chips, labels and sentence lines, for ${given}`);
+  const blocks = Array.from(det().querySelectorAll('.board-donewhen-items > li'));
+  const d1 = blocks[0].querySelector('.dw-row .dw-text');
+  assert.deepEqual(Array.from(d1.querySelectorAll('code'), (c) => [c.textContent, c.closest('a') && c.closest('a').href]),
+    [['lib/t.test.sh:12', 'https://github.com/example/sample/blob/HEAD/lib/t.test.sh#L12'], ['one', null]], `D1's builder code spans and their links, for ${given}`);
+  assert.equal(d1.querySelectorAll('.dw-line').length, 2, `D1's builder line: one .dw-line a sentence, for ${given}`);
+  assert.ok(!det().textContent.includes('`'), `no backtick in the drawn list: "${det().textContent}", for ${given}`);
+  assert.deepEqual(blocks.map((b) => ['dw-ok', 'dw-warn', 'dw-none'].filter((c) => b.classList.contains(c))),
+    [['dw-ok'], ['dw-warn'], ['dw-none'], ['dw-warn'], ['dw-none']], `each block's rule class, for ${given}`);
+  assert.ok(blocks.every((b) => b.classList.contains('why-block') && b.classList.contains('dw-item')), `each block is a .why-block .dw-item, for ${given}`);
+  assert.equal(blocks[2].querySelector('.dw-row .dw-text').textContent, 'no D3 line', `D3 with no builder line, for ${given}`);
+  const failed = Array.from(det().querySelectorAll('.board-donewhen-list > li'));
+  assert.deepEqual(failed.map((li) => [li.textContent, Array.from(li.querySelectorAll('code'), (c) => [c.textContent, c.closest('a') && c.closest('a').href])]), [
+    ['D3: no line, see lib/b.sh:3', [['lib/b.sh:3', 'https://github.com/example/sample/blob/HEAD/lib/b.sh#L3']]], ['D4: met, with no evidence', []]],
+  `the failed items of doneWhen.failed, drawn by fill, for ${given}`);
+  // jsdom lays nothing out, so the widths are summed from the styles a 375px window uses (cssAt(375)): a block with no
+  // set width and no side margin, held to 100% of its parent with its border and padding inside it (border-box), is no
+  // wider than its card while its own padding and border fit in the width its card and lists leave it.
+  const style = w.document.createElement('style'); style.textContent = cssAt(375); w.document.head.append(style);
+  const sides = (e) => { const s = w.getComputedStyle(e); return ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'marginLeft', 'marginRight'].reduce((t, k) => t + (parseFloat(s[k]) || 0), 0); };
+  const card = det().closest('li[data-key]');
+  for (const b of blocks) {
+    const s = w.getComputedStyle(b), at = `block ${dwParts(b)[0]}`;
+    assert.deepEqual([s.width || 'auto', s.maxWidth, s.minWidth, s.boxSizing, s.marginLeft, s.marginRight], ['auto', '100%', '0px', 'border-box', '0px', '0px'], `the width of ${at}, for ${given}`);
+    let room = 375;
+    for (let e = b.parentElement; e && e !== w.document.documentElement; e = e.parentElement) room -= sides(e);
+    assert.ok(sides(b) <= room, `the padding and border of ${at} (${sides(b)}px) fit in the ${room}px its card leaves it, for ${given}`);
+    for (let e = b.parentElement; e !== card; e = e.parentElement) assert.equal(w.getComputedStyle(e).width || 'auto', 'auto', `a list round ${at} has no set width, for ${given}`);
+    for (const r of b.querySelectorAll('.dw-row')) assert.notEqual(w.getComputedStyle(r).display, 'grid', `a row of ${at} stacks at 375px, for ${given}`);
+  }
+  assert.equal(w.getComputedStyle(d1.querySelector('code')).overflowWrap, 'anywhere', `a code span of D1 wraps, for ${given}`);
+  // A tablet's styles (cssAt(768)): the label in a 7em column beside the text.
+  style.textContent = cssAt(768);
+  const r = w.getComputedStyle(blocks[0].querySelector('.dw-row'));
+  // jsdom gives the column in px: 7em is 7 times the row's font size.
+  assert.deepEqual([r.display, r.gridTemplateColumns], ['grid', `${7 * parseFloat(r.fontSize)}px minmax(0px, 1fr)`], `D1's Builder row at 768px, for ${given}`);
+  style.remove();
   next(w, data);
   for (let i = 0; i < 5; i += 1) await settle();
   assert.ok(det().open, 'a redraw keeps the line open');

@@ -561,6 +561,21 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .why-block[data-by="owner"] { --why: var(--ok); }
 .why-label { display: block; color: var(--why); }
 .why-line { display: block; margin-top: 2px; }
+/* A card's Done-when item (dwItems(), parts/board-cards.js): a .why-block with its rule in --ok when the builder met it,
+   --warn when not, --muted with no builder line; its D<n> chip and text, then the Builder and Reviewer rows. On a phone
+   each row's label is over its text; from 481px it is in a 7em column beside it. Code spans wrap: no sideways scroll. */
+.board-donewhen-items { margin: 0; padding: 0; list-style: none; }
+.dw-item { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.dw-item.dw-ok { --why: var(--ok); }
+.dw-item.dw-warn { --why: var(--warn); }
+.dw-item .why-code { overflow-wrap: anywhere; white-space: normal; }
+.dw-head { display: flex; align-items: baseline; gap: var(--sp-2); }
+.dw-head > .chip { flex: none; }
+.dw-text { min-width: 0; }
+.dw-row { margin-top: var(--sp-1); }
+.dw-label { display: block; color: var(--why); }
+.dw-line { display: block; margin-top: 2px; }
+@media (min-width: 481px) { .dw-row { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: var(--sp-2); } }
 /* Code and file paths, in a reason and in a finding: monospace, italic and in the accent colour of the theme. */
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
