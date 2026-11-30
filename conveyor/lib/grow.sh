@@ -14,7 +14,8 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
   | if ($n | length) == ($ids | length) then $ids else splitgrown($n; $grown; f) end;'
 # Before card <card> files <slices> (the slices of its grown change, whose files are <files>), the slices that earlier
 # cards of <issue> filed for their grown changes and that are still open (growopen()), each with the files its body
-# lists now (the owner may have edited them). Each one that takes
+# lists now (the owner may have edited them), and only those you opened (own; bug: an issue someone else opened with a
+# slice's note was closed as one). Each one that takes
 # a file of <slices> is printed ({n, files, open: true}), for growclose() to close before <slices> are filed: they build
 # its part again, whole, with their own Done-when items and order. Bug (#1684): each card of an issue whose change
 # grew again (a retry, a run after a block) filed the same part again: six open copies of one part in the queue. When
@@ -24,7 +25,7 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # with open false: what held them back holds <slices> (growafter()).
 growprior() { # <issue> <slices json> <files json> <card>
   local l x g
-  l=$(growopen "$1") && l=$(jq -c --argjson new "$2" '($new | map(.files[])) as $t | map(select(any(.files[]; IN($t[]))))' <<<"$l" 2>/dev/null) && [ -n "$l" ] \
+  l=$(growopen "$1") && l=$(jq -c --argjson new "$2" '($new | map(.files[])) as $t | map(select(.own and any(.files[]; IN($t[]))))' <<<"$l" 2>/dev/null) && [ -n "$l" ] \
     || { echo "the open follow-ups of #$1 could not be read, so the slices that earlier cards filed for it are not known"; return 1; }
   x=$(jq -r --argjson n "$1" --argjson all "$3" 'map(select(.files - $all != []))[0] // empty
     | "#\(.n), a slice that an earlier card filed for #\($n), also takes \(.files - $all | join(", ")), which this change does not have"' <<<"$l")
@@ -91,7 +92,8 @@ growresume() { # <card> <issue>
 # plan was recorded, or of a split part), or when it is slice i of k (at, growopen()) and such a card planned k slices
 # on that start line (slices); its file list is not matched to the plan then, as the owner may have edited it. When its
 # place cannot be read (at null: the owner reworded its first line), it counts when you opened it (own, growopen()) and
-# it lists the files of a slice that such a card planned, in any order. Prints those
+# it lists the files of a slice that such a card planned, in any order. Each counts only when you opened it (own,
+# growopen()): an issue someone else opened with the note of such a card's slice blocked the card. Prints those
 # that take a file of the change in <worktree>, and those whose files growopen() cannot read (files [], as a slice
 # filed before its start line recorded a plan, its file heading renamed and no grown line), as a JSON list of {n,
 # files}, [] when none (the change is read only when such a card is on record); fails when the records, the open
@@ -110,9 +112,9 @@ growleft() { # <issue> <card> <worktree>
        plans: [$s[] | .slices | if type == "array" and all(.[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string")) then . else null end]}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
   [ "$(jq -c .cards <<<"$r")" != '[]' ] || { echo '[]'; return 0; }
   l=$(growopen "$1") && f=$(growfiles "$3") && jq -c --argjson r "$r" --argjson f "$f" \
-    'map(. as $o | select(((.by | IN($r.cards[])) or (.by == null and (.n | IN($r.filed[]) | not)
+    'map(. as $o | select(.own and ((.by | IN($r.cards[])) or (.by == null and (.n | IN($r.filed[]) | not)
       and any($r.plans[]; . == null or (if $o.at != null then length == $o.at[1] and $o.at[0] <= length
-        else $o.own and $o.files != [] and any(.[]; (.files | unique) == ($o.files | unique)) end))))
+        else $o.files != [] and any(.[]; (.files | unique) == ($o.files | unique)) end))))
       and (.files == [] or any(.files[]; IN($f[])))) | {n, files: [.files[] | select(IN($f[]))]})' <<<"$l" 2>/dev/null
 }
 # For card <card> of <issue>, whose change in <worktree> goes on with no slice filed: blocks it when growleft() finds

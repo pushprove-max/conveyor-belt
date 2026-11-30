@@ -812,6 +812,7 @@
 {"area": "slices", "test": "slicesopen.test.sh"}
 {"area": "slices", "test": "slicesrelbody.test.sh"}
 {"area": "slices", "test": "slicesgrownedit.test.sh"}
+{"area": "slices", "test": "slicesgrownforged.test.sh"}
 {"area": "slices", "test": "slicedefaults.test.sh"}
 {"area": "slices", "test": "parts.test.sh"}
 {"area": "slices", "test": "testcards.test.sh"}

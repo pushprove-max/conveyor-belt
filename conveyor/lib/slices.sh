@@ -635,24 +635,24 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
 # The slices that cards of <issue> filed for their grown changes and that are still open: a JSON list of {n, by, own,
 # at, files}. One is an open issue that a grown line of <issue> names as filed, or whose body is that of a grown slice
 # of <issue> (splitfile(): a line that starts "Follow-up of #<issue>: slice ", and the note that the part was moved out
-# of its change or the heading of its files, each on a line of its own text, BODYLINES, not in a quote or a code block;
-# a slice filed just before a restart has no grown line), with or without the follow-up label. at: [i, k] of "slice <i>
-# of <k>", or null. files: the "- " lines under its heading now (owner edits count; blank lines skipped), else its grown
-# line's, else slice i of the k card by planned at its filing's start (growcheck()). by: the card its slice line names
-# ("Conveyor card <card>" after "slice <i> of <k>.", whatever words the owner put after it), else null. own: true when
-# the owner or a login of the pack's owners list opened it, as for the engine's slices (openedby(), lib/paths.sh):
-# growresume() hands a hold to no other. Bugs: an owner's edit hid an open slice, so it was filed again; a blank line or
-# a renamed heading hid its files; a reworded note left a real replacement unheld; an issue anyone else opened with a
-# slice's note took its hold. Fails when the open issues or the records cannot be read.
+# of its change, the heading of its files or a by that a start line of a filing of <issue> names, each on a line of its
+# own text, BODYLINES, not in a quote or a code block; a slice filed just before a restart has no grown line), with or
+# without the follow-up label. at: [i, k] of "slice <i> of <k>", or null. files: the "- " lines under its heading now
+# (owner edits count; blank lines skipped), else its grown line's, else slice i of the k card by planned at its filing's
+# start (growcheck()). by: the card its slice line names ("Conveyor card <card>" after "slice <i> of <k>.", whatever
+# words the owner put after it), else null. own: true when the owner or a login of the pack's owners list opened it, as
+# for the engine's slices (openedby(), lib/paths.sh): growresume(), growprior() and growleft() take no other. Bugs: an
+# owner's edit hid an open slice, so it was filed again; a blank line or a renamed heading hid its files; a reworded
+# note left a real replacement unheld, also with its heading renamed; an issue anyone else opened with a slice's note
+# took its hold, blocked the card or was closed as a slice. Fails when the open issues or the records cannot be read.
 growopen() { # <issue>
   local l r
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects | select(.issue == $n)] | {filed: ([.[] | select(.step == "grown" and (.grown.filed | type) == "array")
       | [.grown.filed, .grown.slices // []] | transpose[] | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries), plan: ([.[] | select(.step == "start" and (.replaces | type) == "array"
-      and (.slices | type) == "array" and all(.slices[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string"))) | {key: .card, value: .slices}] | from_entries)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
+      and (.slices | type) == "array" and all(.slices[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string"))) | {key: .card, value: .slices}] | from_entries), started: ([.[] | select(.step == "start" and (.replaces | type) == "array") | .card] | unique)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
   l=$(openissues number,body,authorAssociation) && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY"'[.[] | (.body | bodylines) as $b | ($b | index("## The files of that change this slice builds again")) as $i
-      | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")))))
-      | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at
-      | (.number | tostring) as $k | (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) ")?.c) // null) as $by
+      | (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) ")?.c) // null) as $by | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
+      | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at | (.number | tostring) as $k
       | {n: .number, by: $by, own: (openedby($ow).role == "you"), at: $at, files: ((if $i == null then [] else $b[$i + 1:] | map(select(. != "")) | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
           | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end) | if . != [] then . elif $r.filed[$k] then $r.filed[$k]
           elif $by != null and $at != null and $at[0] <= $at[1] and ($r.plan[$by] | length) == $at[1] then $r.plan[$by][$at[0] - 1].files else [] end)}]' <<<"$l" 2>/dev/null) && [ -n "$l" ] && printf '%s\n' "$l"
