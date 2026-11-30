@@ -316,3 +316,73 @@ test('Health: the Dashboard code row has its push buttons with Show at another p
   assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), []);
   assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
 });
+
+// Bug this guards (#2014): Health's Last push row said that landed cards wait for a push, and sent the owner to Push
+// landed on another panel. Each project's row now has Push landed and Push now for that project, each posting on a
+// second click. Also caught: one click armed every Health copy (another project's row, the Dashboard code row), so a
+// click on another row pushed; and the answer showed in the wrong row.
+test('Health: the Last push row of each project has Push landed and Push now, armed apart from every other row', async () => {
+  const w = boot();
+  const d = ahead(), recs = d.panels.health.data.records;
+  Object.assign(recs[0], { unpushed: [{ card: 'c1-7', issue: 7, since: '2026-11-14T07:00:00Z' }], fullTest: { command: true, why: null, running: null, last: null } });
+  deliver(w, d);
+  const last = (repo) => panel(w, 'health').querySelector(`dt[data-check="Last push (${repo})"]`).nextElementSibling;
+  assert.match(last('sample').querySelector('.check-next').textContent, /If Push on landing is off, click Push landed or Push now, then click again\.$/);
+  assert.deepEqual(await sent(w, () => act(last('sample'), 'push-landed').click()), [], 'the first click only asks');
+  assert.equal(act(last('sample'), 'push-landed').textContent, 'Click again to run the full suite, then push');
+  assert.deepEqual([act(last('belt'), 'push-landed'), act(codeRow(w), 'push-landed')].map((b) => b.textContent), ['Push landed', 'Push landed'], 'no other row is armed');
+  assert.deepEqual(await sent(w, () => act(last('sample'), 'push-landed').click()), [{ action: 'full-test', args: ['push'], repo: 'sample' }]);
+  assert.match(last('sample').textContent, /Done\. The Board shows it in about a minute\./, 'the answer shows in the row clicked');
+  assert.ok(!/Done\./.test(codeRow(w).textContent) && !/Done\./.test(last('belt').textContent), 'and in no other row');
+  assert.deepEqual(await sent(w, () => act(last('belt'), 'push-now').click()), []);
+  assert.deepEqual(await sent(w, () => act(last('belt'), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
+});
+
+// Health with one project shown (as Show at one project gives it): its Last push row is "Last push", with no project
+// in its name, and repo has a card landing to push.
+function shown(repo, fullTest = { command: true, why: null, running: null, last: null }) {
+  const d = ahead(), hd = d.panels.health.data;
+  hd.records = [{ ...hd.records[1], repo, steered: false, fullTest }];
+  return d;
+}
+const lastRow = (w) => panel(w, 'health').querySelector('dt[data-check="Last push"]').nextElementSibling;
+
+// Bug this guards: with Show at one project, each project's row is "Last push", so the draw for another project kept
+// the first one's armed Push now (ctx.patch keeps an armed button as it is), and the next click pushed the first one.
+test('Health: a Last push Push now armed for one project is not kept when Show turns to another', async () => {
+  const w = boot();
+  deliver(w, shown('sample'));
+  assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [], 'the first click only asks');
+  next(w, shown('belt'));
+  assert.equal(act(lastRow(w), 'push-now').textContent, 'Push now', "the other project's button is not armed");
+  assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [], 'its first click only asks');
+  assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
+});
+
+// Bug this guards: the Last push row's Next step said to click Push landed or Push now while the buttons it named
+// were greyed: a full run under way greys both, and with no full suite set up only Push now works.
+for (const [kind, fullTest, said] of [
+  ['a full run under way', { command: true, why: null, running: { sha: 'c'.repeat(40) }, last: null }, /If Push on landing is off, use Push landed or Push now when the row no longer says why they cannot work\.$/],
+  ['no full suite set up', { command: false, why: 'test.full', running: null, last: null }, /If Push on landing is off, click Push now, then click again\.$/],
+]) {
+  test(`Health: with ${kind}, the Last push Next step names only the push buttons that can work`, () => {
+    const w = boot();
+    deliver(w, shown('sample', fullTest));
+    assert.match(lastRow(w).querySelector('.check-next').textContent, said);
+  });
+}
+
+// Bug this guards: a failing push whose fix card is not on main yet said "If it is off, use Push now." with no Push now
+// in the row; and once the fix card landed with Push on landing off (conveyor/tests/pushblockfix.test.sh), the row
+// dropped both buttons and said Conveyor pushes it next, though with the rule off it waits for Push now.
+for (const state of ['build', 'landed']) {
+  test(`Health: a failing push whose fix card is at ${state} has the push buttons in its row`, async () => {
+    const w = boot();
+    const d = shown('sample');
+    Object.assign(d.panels.health.data.records[0], { pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state, needsYou: false } } });
+    deliver(w, d);
+    assert.match(lastRow(w).querySelector('.check-next').textContent, /If it is off, click Push landed or Push now, then click again\.$/);
+    assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), []);
+    assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'sample' }]);
+  });
+}

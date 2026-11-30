@@ -207,17 +207,18 @@
   // Board shows, then why one cannot work and the line that shows the answer (footNote, by HEALTH_AT). null for a rec
   // it cannot read. ctx (Health's) makes the buttons while no Board panel has been drawn (each folded): the Board's
   // first draw puts its own. redraw (Health's) draws the row again after each click and when the first click is
-  // forgotten (arm in panels/board.js), so the row shows what a second click does.
+  // forgotten (arm in panels/board.js), so the row shows what a second click does. row: another Health row's own name
+  // (the Last push row of a project), so its pair is armed and answered apart from the Dashboard code row's.
   const HEALTH_AT = 'health:push';
-  function healthPair(rec, ctx, redraw) {
+  function healthPair(rec, ctx, redraw, row = null) {
     if (!rec || typeof rec !== 'object' || typeof rec.repo !== 'string' || !rec.repo || !ctx) return null;
     if (!S.ctx) S.ctx = ctx;
     S.armRedraw = typeof redraw === 'function' ? redraw : null;
-    const f = rec.fullTest && typeof rec.fullTest === 'object' ? rec.fullTest : null;
-    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where: HEALTH_AT });
+    const f = rec.fullTest && typeof rec.fullTest === 'object' ? rec.fullTest : null, where = row ? `${HEALTH_AT}:${row}` : HEALTH_AT;
+    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where });
     [push, pushNow].forEach((b) => b.addEventListener('click', armRedraw));
     const foot = S.ctx.h('div', 'board-foot');
-    foot.append(SHARED.footNote(HEALTH_AT));
+    foot.append(SHARED.footNote(where));
     return [push, pushNow, ...whyNot.map(cannot), foot];
   }
   // Health drawn again (S.armRedraw). ctx.patch keeps a node with data-armed as it is, so a guarded button that is no

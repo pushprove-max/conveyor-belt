@@ -318,7 +318,7 @@
     }
   }
   // o is made like f; false when f is to be put in its place. Kept as it is: a button its first click armed (ctx.twice:
-  // the second click acts), the field that has the focus and that the owner typed in (typed: a key typed stays; its
+  // the second click acts) while f arms the same (data-arm),the field that has the focus and that the owner typed in (typed: a key typed stays; its
   // handler reads the panel's state, never its own draw's), and a control drawn the same (sameControl: it takes the
   // handlers of the draw now, carry). Put in: every other control (a button, a checkbox, a field not typed in, with the
   // focus too: it shows the new draw's value or words; the focus and the caret go to it), a figure that counts to its new value
@@ -329,7 +329,9 @@
   function morph(o, f, pool) {
     if (o === f) return true;
     if (o.nodeType !== 1) { if (o.nodeValue !== f.nodeValue) o.nodeValue = f.nodeValue; return true; }
-    if (o.hasAttribute('data-armed')) { if (o.disabled !== f.disabled) o.disabled = f.disabled; return true; }
+    // An armed button stays only while the draw now arms the same thing (data-arm, where it has one): one of another
+    // project in the same place is put in, so a second click never acts on the first.
+    if (o.hasAttribute('data-armed') && o.getAttribute('data-arm') === f.getAttribute('data-arm')) { if (o.disabled !== f.disabled) o.disabled = f.disabled; return true; }
     if (o.matches(CONTROLS_NOW)) {
       if (sameControl(o, f)) { carry(o, f); return true; }
       return o.matches(TYPED) && o.typed === true && o === document.activeElement;

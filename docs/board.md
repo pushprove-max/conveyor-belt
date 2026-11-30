@@ -488,6 +488,17 @@ is.
   and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
   the Board shows. Click one, then click again. The answer shows under the buttons. When no card that landed waits
   for a push, push main to origin/main by hand.
+- **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
+  **Push now** for the project of the row, the same buttons as in Push and tests. Click one, then click again. A click
+  in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
+  The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
+  cards that landed wait for a push, also when the fix card is on main.
+- Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
+  step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
+  tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
+  **Usage limit**), or is a change in a file (a record set aside).
+  **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
+  not show which Depends on: line names which issue. Change one of those lines on GitHub.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
