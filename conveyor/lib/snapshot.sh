@@ -1408,9 +1408,10 @@ snapshot() (
             # state}: landed (a card of its entry, $tid, landed with its commit on main ($soff: those main does not hold,
             # offmain()) or ended already done on main, as umbrellas() counts it), shut (the card its entry has now was
             # shut by hand) or waiting; null for an issue no such split holds. The cards the grown change of a part was
-            # cut into (the cards of its grown line, SPLITGROWN, lib/grow.sh) follow those of the split.
+            # cut into (the cards of its grown line, SPLITGROWN, lib/grow.sh) follow those of the split. The grown lines
+            # are read from every card, the retried ones too ($all): `retry` moves the grown line of a part to them.
             | ([$c[] | select(.issue == $i.number and (.x.split.cards | type) == "array" and .x.split.cards != [])] | last | .x.split.cards
-                | if . == null then null else splitgrown(.; [$c[] | .card as $k | .x.log[]? | select(.grown.cards | type == "array") | {card: $k, cards: .grown.cards}];
+                | if . == null then null else splitgrown(.; [$all[0][] | .card as $k | .x.log[]? | select(.grown.cards | type == "array") | {card: $k, cards: .grown.cards}];
                     . as $d | ., ($tid[0][$d].all // [])[]) | map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
                     | {card: $d, state: (if any($c[]; (.card | IN($e.all[])) and ((.step == "landed" and (.sha | IN($soff[0][]) | not)) or (.step == "closed" and (.reason | IN($shuts[]) | not)))) then "landed"
                         elif any($c[]; .card == ($e.card // $d) and .step == "closed" and (.reason | IN($shuts[]))) then "shut" else "waiting" end)}) end) as $sc

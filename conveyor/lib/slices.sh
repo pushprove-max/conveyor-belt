@@ -743,6 +743,10 @@ umbrellas() { # <open issues, a json list>
   # archive is still landed or done.
   cs=$(endedrecs && echo && turncards) || return 0
   [[ $1 == *'"parts"'* || $cs == *'"split"'* ]] || return 0
+  # The grown lines of the retried records (olds(), lib/records.sh) too: `retry` moves a blocked part's lines there,
+  # its grown line among them, and the slices it was cut into are still the umbrella's (SPLITGROWN). Bug: after a
+  # retry of a grown part, the umbrella closed while its slice was held.
+  x=$(olds | jq -cR 'fromjson? | objects | select(.step == "grown")') || return 0; cs=$x$'\n'$cs
   b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main ($BRANCH) could not be read; no parent is closed this turn" >&2; return 0; }
   off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$cs" | offmain "$b") || return 0
   while IFS=$'\t' read -r k n s; do
