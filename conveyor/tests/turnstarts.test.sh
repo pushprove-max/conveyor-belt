@@ -116,6 +116,29 @@ t_turnstalerun() {
   grep -qx 'turn 2 began; waited: no' "$T/$CASE/run.out" \
     || fail "run() did not start the next turn at once after the second pick of the turn found the code stale: $(cat "$T/$CASE/run.out")"
 }
+# Bug (issue 1992): loop.json was written only by the turn's count (turncount()), before its picks, so the cards a
+# turn started were left out of it until the next turn, POLL or IDLE seconds later, and the Board and the Foreman read
+# 0 building meanwhile. Cap 3, an empty belt and #1 to #3 queued: the real picks start all 3 in one turn, and
+# loop.json read as the next turn opens (before its count) gives 3 building, none waiting and the 3 cards. The turn's
+# other steps are stubs; the count says 0 building, as it did before the picks.
+t_turnsaypicks() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 3
+  : > "$ST/cards.jsonl"
+  # The stubs' counter is named apart from run()'s own locals, which would hide it. Each card stands as a sleep that the
+  # case ends with the turn: its job must still run for cardsrun() to count it.
+  fx_in "$(cat <<'EOF'
+  cardrun() { echo "$2" >> "$T/$CASE/started"; exec sleep 30; } # sleep: a card that still builds, ended with the turn
+  tspturns=0; turnopen() { tspturns=$((tspturns + 1)); [ "$tspturns" = 1 ] || { jq -c '{building, waiting, running, cards: [.cards[] | sub(".*-"; "")]}' "$SAYS"; kill $(jobs -p) 2>/dev/null; exit 0; }
+    stdbkeeps; ctl=$(ctl); cap=$(jq .cap <<<"$ctl"); pct="" now=running why=""; }
+  turnwait() { :; }; turnended() { :; }; turnside() { :; }; turncount() { cardsrun; building=0 idles=0 inuse=0 RUNNING=0 rev=0 tst=0; turnsay; }
+  archiverun() { :; }; turnask() { asking=1 urgent="" red="" redtc="" issues=$(cat "$STUB/issues.json"); }; runends() { return 1; }; sayself() { :; }; speedretry() { :; }
+  POLL=0 IDLE=0 run "" serve
+EOF
+)"
+  [ "$(started)" = "1 2 3 " ] || fail "one turn with a cap of 3, an empty belt and #1 to #3 queued did not start #1 to #3: started $(started); $(cat "$T/$CASE/run.out")"
+  grep -qxF '{"building":3,"waiting":0,"running":3,"cards":["1","2","3"]}' "$T/$CASE/run.out" \
+    || fail "after a turn that picked #1 to #3 into 3 empty slots, loop.json as the next turn opened did not give 3 building, none waiting and the 3 cards: $(cat "$T/$CASE/run.out")"
+}
 # Bug (issue 1874, review): a later pick of the turn read the cap the turn began with, so a `control cap 2` set after
 # the first start let the turn fill the belt to the old cap of 5. The cap is set to 2 as the first pick returns: with
 # #1 and #2 on the belt, the turn starts no more.
