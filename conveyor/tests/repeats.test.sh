@@ -16,6 +16,11 @@ rpblocks() { # <card> <reason> [<card> <reason> ...]
     while [ $# -gt 1 ]; do block "$1" "${1##*-}" "$CARDS/$1" "$2" || exit 1; wait; shift 2; done ) > "$T/$CASE/block.out" 2>&1 \
     || fail "block() failed: $(cat "$T/$CASE/block.out")"
 }
+# A build of <card> that cost <d> dollars, <days> days ago (output tokens of claude-opus-5-5, as archive.test.sh prices them).
+rpbuild() { # <card> <d> <days>
+  jq -cn --arg c "$1" --argjson n "${1##*-}" --argjson o "$(($2 * 50000))" --argjson d "$3" '{card: $c, issue: $n, step: "build", time: (now - $d * 86400 | todate),
+    tokens: {claude: $o, codex: 0}, result: "ok", sha: "", reason: "", model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: $o}}'
+}
 rpfiled() { [ -s "$STUB/filed" ] && jq -c 'select(.title | startswith("Repeated block: "))' "$STUB/filed" | wc -l || echo 0; }
 
 # The signature (repeatsig()): the first line, with commit ids, paths, card ids, #<n> and digit runs made N, spaces
@@ -84,9 +89,6 @@ t_repeatarchived() {
   setup '[]'
   local a=c20261101T000000-x-1 b=c20261101T000000-x-2 c=c20261101T000000-x-3 r="build: the CLI stopped before any work" body s
   echo OPEN > "$STUB/state"
-  # A build of <card> that cost <d> dollars, <days> days ago (output tokens of claude-opus-5-5, as archive.test.sh prices them).
-  rpbuild() { jq -cn --arg c "$1" --argjson n "${1##*-}" --argjson o "$(($2 * 50000))" --argjson d "$3" '{card: $c, issue: $n, step: "build", time: (now - $d * 86400 | todate),
-    tokens: {claude: $o, codex: 0}, result: "ok", sha: "", reason: "", model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: $o}}'; }
   mkdir -p "$ST/archive"
   jq -cn --arg c "$a" --arg r "$r" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r}' > "$ST/archive/ended.jsonl"
   { rpbuild "$a" 1 4; cat "$ST/archive/ended.jsonl"; } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
@@ -96,6 +98,35 @@ t_repeatarchived() {
   body=$(jq -r .body "$STUB/filed")
   for s in "$a (issue #1)|\$1" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
     grep -F -- "- ${s%%|*}, blocked at " <<<"$body" | grep -qE -- ", \\${s#*|}\$" || fail "the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
+  done
+}
+
+# An archived card that `retry` gave back: retry moves its end lines (its blocked line among them) from the ended list
+# to the retried file (moveout(), lib/issues.sh), but its build stays in the archive. Its line in the issue still shows
+# what it spent, once: its blocked line is in the archive and in the retried file. The fixture is what the archive run
+# moves out: a blocked card only after a closed line (ARCHPICK, lib/archive.sh), here the issue closed by hand, which
+# retry() gives back. Its blocked line carries $1 of its own (a stopped session's spent), so the $1 build and the $1
+# blocked line make $2. Bugs it catches: a card not in the ended list was summed from the live and retried lines alone,
+# so its line said $1 (the build left out); and a sum of both copies of the blocked line says $3.
+t_repeatretried() {
+  setup '[]'
+  local a=c20261101T000000-x-1 b=c20261101T000000-x-2 c=c20261101T000000-x-3 r="build: the CLI stopped before any work" body s out shut
+  echo OPEN > "$STUB/state"
+  mkdir -p "$ST/archive"
+  fx_in 'printf %s "$SHUT"'; shut=$(<"$T/$CASE/run.out") # the reason shut() gives a card whose issue was closed by hand
+  { jq -cn --arg c "$a" --arg r "$r" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r,
+      spent: {step: "build", model: "claude-opus-5-5", tokens: {claude: 50000, codex: 0}, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 50000}}}'
+    jq -cn --arg c "$a" --arg r "$shut" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
+  { rpbuild "$a" 1 4; cat "$ST/archive/ended.jsonl"; } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
+  out=$(loop retry 1 2>&1); ! grep -qF "\"card\":\"$a\"" "$ST/archive/ended.jsonl" && grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
+    && grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"closed\"" "$ST/retried.jsonl" \
+    || fail "retry 1 did not move the archived card $a's blocked and closed lines from the ended list to the retried file, so the case proves nothing: $out"
+  { rpbuild "$b" 2 0; rpbuild "$c" 4 0; } >> "$ST/cards.jsonl"
+  rpblocks "$b" "$r" "$c" "$r"
+  [ "$(rpfiled)" = 1 ] || fail "a given-back archived block and two new ones did not file a repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+  body=$(jq -r .body "$STUB/filed")
+  for s in "$a (issue #1)|\$2" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
+    grep -F -- "- ${s%%|*}, blocked at " <<<"$body" | grep -qE -- ", \\${s#*|}\$" || fail "after retry 1, the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
   done
 }
 
