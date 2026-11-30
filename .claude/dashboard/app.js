@@ -206,13 +206,13 @@
 
   // ---- what stops the loop, and dependencies: words the machine head, Projects and the Board share ----
   // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
-  // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, limit: the rule dayusd}, a figure not a number left out. Nothing for a loop that runs.
+  // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs.
   function pausedSaid(state, name, guard, reason, day = {}) {
     if (state === 'paused by daily limit') return `Paused: today's spend${num(day.spent) ? ` ${money(day.spent)}` : ''} reached 90% of the${num(day.limit) && day.limit > 0 ? ` ${money(day.limit)}` : ''} daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.`;
     const resume = name ? `Resume ${name}` : 'Resume all projects';
     if (state === 'paused' && reason) return `Paused by Conveyor for the reason shown. Fix it, then ${resume} to pick again.`;
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
-    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}. Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.`;
+    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you raise or turn off` : 'Raise or turn off'} "Pause at the weekly Claude limit" in Rules${num(guard) ? '' : ' to pick again'}.`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
     return null;
   }

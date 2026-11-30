@@ -103,6 +103,10 @@ the note under **Pause all projects** say what the button does, at each width.
     limit: "Paused: today's spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules
     tab, or wait for midnight." Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
+    When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
+    shows **Paused by guard**. A line under it shows the guard, the reading and when picks resume: "Paused by the
+    weekly-limit guard at 50%: the weekly reading is 62%. Picks resume when the weekly reading falls under 50%, or when
+    you raise or turn off "Pause at the weekly Claude limit" in Rules."
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The

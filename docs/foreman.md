@@ -136,7 +136,8 @@ see only that project. It shows:
   under <guard>%, or the guard is set above <reading>% or turned off`. The line goes away when picks resume. The loop
   log says the same line once when the hold starts, and `the usage guard no longer holds back the picks` once when it
   ends, also when the loop restarts in the hold. The
-  Board shows the hold as the badge **Paused by guard** on the project.
+  Board shows the hold as the badge **Paused by guard** on the project, with a line that gives the reading and when
+  picks resume.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
