@@ -93,6 +93,30 @@ t_relcovposted() {
   jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false and has("endState") == false' "$rr" > /dev/null \
     || fail "the ended run's record is not refused with its suite's result kept: $(cat "$rr")"
 }
+# Bug (review of the slice that keeps the suite's state while the map runs): relcov() took the map's mark off and left
+# the refused end in endState, so through the cleanup after the map (the machine given back, the worktree removed) the
+# record read passed with no mark, and the snapshot showed a passed prep that the Board offers to release. A run that
+# died there stayed passed for good. A git stand-in keeps the record as it is when relsuite() removes the worktree after
+# the map; that record, its process gone, is what such a death leaves, and the snapshot shows it refused.
+t_relcovpostcleanup() {
+  local out real p rr=$T/$CASE/cards/release/run.json
+  covsetup 'echo map > cov.jsonl'
+  # stub: gh whose status post fails while the suite passed
+  printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
+    || fail "the fixture could not be made"
+  # stub: git that keeps the record at the first worktree removal after the map ran (relsuite()'s), then runs the real git
+  real=$(command -v git) && printf '%s\n' '#!/usr/bin/env bash' \
+    "case \" \$* \" in *' worktree remove '*) [ ! -s \"\$STUB/cov-at\" ] || [ -e \"\$STUB/at-cleanup\" ] || cp '$rr' \"\$STUB/at-cleanup\" ;; esac" \
+    "exec $real \"\$@\"" > "$STUB/git" && chmod +x "$STUB/git" || fail "the git stand-in could not be made"
+  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not fail on the status post: $out"
+  rm -f "$STUB/git"
+  jq -e '.state == "refused" and .suiteResult == "passed" and has("coverage") == false and has("endState") == false' "$STUB/at-cleanup" > /dev/null \
+    || fail "at the worktree removal after the map, the record was not refused with the mark off: $(cat "$STUB/at-cleanup" 2>&1) $out"
+  true & p=$!; wait "$p" # a process that has ended: the run that died in the cleanup
+  jq -c --argjson p "$p" '.pid = $p' "$STUB/at-cleanup" > "$rr" || fail "the dead run's record could not be written"
+  [ "$(loop snapshot --fresh | jq -r '.suites[] | select(.kind == "release") | .state')" = refused ] \
+    || fail "the snapshot of the run that died in the cleanup after the map does not show it refused: $(loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release")')"
+}
 # Bug (review of the slice that keeps the suite's state while the map runs): `release-run stop` while the map ran after
 # the status post failed ends the run before its own end writes refused, and the stop took off only the map's mark, so
 # the record stayed a passed release-prep, which the next release-run takes as its suite's pass. The stop makes the state

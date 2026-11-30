@@ -372,7 +372,7 @@ relreap() { # <pid> <mark> [<pid left out>]
     kill -KILL $ps 2>/dev/null; env -u CONVEYOR_RELEASE_RUN sleep 0.1
   done
 }
-# The record at the command's end: its state, and each line it printed to stderr (<file>) as a reason; an end relsuite() wrote before the coverage map keeps its time, which the Foreman's report and relfixes() (lib/fulltest.sh) go by. While the map's mark is set (coverage: "running"), the state stays the suite's and the end's state is kept as endState, which the end after the map, `release-run stop` (releasestop(), lib/fulltest.sh) and the snapshot of a run killed meanwhile (suites(), lib/snapshot.sh) make the state when they take the mark off: a status post that failed after a passed suite makes the run refused only then.
+# The record at the command's end: its state, and each line it printed to stderr (<file>) as a reason; an end relsuite() wrote before the coverage map keeps its time, which the Foreman's report and relfixes() (lib/fulltest.sh) go by. While the map's mark is set (coverage: "running"), the state stays the suite's and the end's state is kept as endState, which relcov() (lib/relcov.sh) as the map ends, the end after the map, `release-run stop` (releasestop(), lib/fulltest.sh) and the snapshot of a run killed meanwhile (suites(), lib/snapshot.sh) make the state when they take the mark off: a status post that failed after a passed suite makes the run refused only then.
 relend() { # <exit> <stderr file>
   [ -n "$RELSTARTED" ] || return 0
   relrec --arg t "$(clock)" --argjson rc "$1" --rawfile e "$2" '.ended = (.ended // $t)
