@@ -4,11 +4,12 @@
 // what it waits for (each on a second click), and the changes
 // since the tag, closed until opened. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, panel, act, settle, cases, css } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, panel, expand, act, settle, cases, css } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-// Each case reads the Release panel alone, so the page draws only that panel: it is the cost of each case.
-const page = () => boot({ list: ['release'] });
+// Each case reads the Release panel alone, so the page draws only that panel: it is the cost of each case. Release
+// starts collapsed, and a collapsed panel is not drawn (app-feed.js, draw()): each case opens it first.
+const page = () => boot({ list: ['release'], open: ['release'] });
 const HEAD = 'b'.repeat(40), NEW = 'c'.repeat(40);
 const URL = 'https://github.com/example/plugin';
 // 26 changes since the tag, newest first, each a finding's subject as Conveyor commits it.
@@ -31,8 +32,8 @@ const chip = (w) => card(w).querySelector('[data-figure="status"]').textContent;
 const stepOf = (w, name) => card(w).querySelector(`[data-step="${name}"]`);
 // Shown: neither the element nor a parent of it is hidden or drawn with display: none.
 const shown = (w, el) => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
-// Release starts closed to its heading on Overview: opened, its body shows.
-const openRel = (w) => panel(w, 'release').querySelector('.tool.collapse').click();
+// Release opened, when it is collapsed: its body shows.
+const openRel = (w) => expand(w, 'release');
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bugs this guards: the panel shows a project that does not release with Conveyor; the

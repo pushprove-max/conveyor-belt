@@ -474,9 +474,10 @@
       // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
       number: (key, value, fmt) => counter(p.nums, key, value, fmt),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.
-      headActs(...nodes) { acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
+      // None, on a heading with none, writes nothing (a collapsed panel takes them out at each part: app-feed.js, defer).
+      headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
-      title(text) { heading.textContent = text || mod.title; },
+      title(text) { app.setText(heading, text || mod.title); },
       // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again.
       relength() { clip(p); arrangeSoon(); },
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).

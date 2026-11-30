@@ -330,8 +330,9 @@
   }
   // Whether a panel of the tab in view, Health aside, could not read or draw its data (an error, or a note over the
   // data it read last). Health's Data row shows its restart then (ctx.faults()), and is drawn again when it changes.
+  // A collapsed panel not drawn yet (dirty: app-feed.js, defer) has its fault in q.fault, from the part it was given.
   let faultsShown = false;
-  const panelFaults = () => Array.from(panels.values()).some((q) => q.mod.id !== 'health' && tabOf(q.mod.id) === app.tab && (q.state === 'error' || !!q.note));
+  const panelFaults = () => Array.from(panels.values()).some((q) => q.mod.id !== 'health' && tabOf(q.mod.id) === app.tab && (q.dirty ? !!q.fault : (q.state === 'error' || !!q.note)));
   function faultsChanged() {
     const f = panelFaults(), hp = panels.get('health');
     if (f === faultsShown) return;

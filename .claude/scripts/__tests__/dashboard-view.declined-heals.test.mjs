@@ -2,7 +2,7 @@
 // The Declined panel and the self-heals lists (issue 1694): the part holds each project's self-heals, docs and dropped
 // lists for the Self-heals tab, and the panel draws none of them. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, P, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, expand, deliver, next, full, P, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -19,6 +19,7 @@ const heals = () => [{ repo: 'sample', repoUrl: REPO, sorted: { time: iso(T0 - 3
 // catches a removal that took the lists or the sort line off the Self-heals tab too.
 test('Declined: with self-heals, docs and dropped entries, the panel draws its declined findings and none of those lists; the Self-heals tab draws them', () => {
   const w = boot();
+  expand(w, 'declined');  // collapsed, Declined is not drawn until it opens
   const data = full();
   data.panels.declined.data.heals = heals();
   deliver(w, data);

@@ -2,7 +2,7 @@
 // A page in a background tab (#567): it keeps what comes and draws nothing until it is shown again.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, OVERVIEW, boot, panel, pending, deliver, refresh, tick, seen, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, OVERVIEW, boot, panel, expand, pending, deliver, refresh, tick, seen, full, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // Every change to the page's DOM from now on: takeRecords() gives the ones made so far, at once.
@@ -11,6 +11,7 @@ const watch = (w) => { const o = new w.MutationObserver(() => {}); o.observe(w.d
 // Bug: a page left open in a background tab drew each live update as if it were in view, all day.
 test('a hidden page draws none of ten updates, and draws the last once when shown again', () => {
   const w = boot({ feed: true });
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', full());
@@ -44,6 +45,7 @@ test('a hidden page draws none of ten updates, and draws the last once when show
 // again drew every panel anew, the ones whose part had not changed too.
 test('a hidden page reads nothing on refresh, and runs one refresh when shown that draws only what changed', () => {
   const w = boot();
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   deliver(w, full());
   pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
   const reads = () => Array.from(w.document.head.querySelectorAll('script[src^="alive.js"], script[src^="data.js"]'), (s) => s.getAttribute('src'));

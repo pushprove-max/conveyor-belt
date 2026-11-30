@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { boot, panel, deliver, next, full, clone, seen, tick, P, VIEW, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
@@ -434,6 +434,7 @@ const where = (n) => (n.dataset && n.dataset.key) || n.className || n.tagName;
 for (const p of PANELS) {
   test(`${p.id}: a refresh changes each kept row's text in place, and adds and takes out only the rows that came or left`, () => {
     const w = boot(p.opts), data = full();
+    expand(w, p.id);  // collapsed, a panel is not drawn until it opens
     if (p.base) p.base(data);
     deliver(w, data);
     const body = panel(w, p.id).querySelector('.panel-body'), was = p.rows(body);
@@ -631,6 +632,7 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
 // forecast, which have no rename, and Bench's presets) and Belt, above the panel read, grows.
 test('a polled refresh that changes the values of every panel keeps the page scroll and the open fold, with nothing to put them back', () => {
   const w = boot({ width: 600 }), data = full();
+  shownPanels(w).forEach((el) => expand(w, el.dataset.panel));  // collapsed, a panel is not drawn until it opens
   PANELS.forEach((p) => p.base && p.base(data));
   data.panels.rules.data.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
   deliver(w, data);

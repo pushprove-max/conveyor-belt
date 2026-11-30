@@ -5,6 +5,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, deliver, next, full, panel, act, settle, cases } from './dashboard-view.helpers.mjs';
+// Each case opens Release, which starts collapsed: a collapsed panel is not drawn (app-feed.js, draw()).
 
 const test = cases(import.meta.url);
 const HEAD = 'b'.repeat(40);
@@ -23,7 +24,7 @@ const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.p
 // Bug it guards: release-prep keeps its failed suite (mode, failed, cases) on a release it refuses; the panel counted
 // that record neither passed nor failed, so step 2 said "Not run" and Release anyway was gone.
 test('a release refused over a failed suite: step 2 shows Failed in parallel, and Release anyway stays', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   const red = { sha: HEAD, files: ['conveyor/conveyor.test.sh'], cases: ['capwaittests'] };
   deliver(w, data([{ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'refused', mode: 'parallel', failed: 1, cases: ['capwaittests'], red,
     reasons: ['the suite of 1.0.0 failed on bbbbbbbbbbbb'] }]));
@@ -40,7 +41,7 @@ test('a release refused over a failed suite: step 2 shows Failed in parallel, an
 // an older commit still disabled Release ("the suite failed") after that full test run passed on the new main. And the
 // older run's failed case was listed under the new passed run with no commit, as if that run had failed it.
 test('a full test run passed on main\'s head after a failed release suite on an older commit: Release is enabled, with no mode question', async () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, sha: 'a'.repeat(40), ended: '2026-11-14T06:00:00Z', state: 'failed', failed: 1, cases: ['capwaittests'],
     reasons: ['the suite failed: capwaittests'] },
     { kind: 'full test', version: null, step: 'run', sha: HEAD, since: null, ended: '2026-11-14T07:40:00Z', state: 'passed', failed: 0, cases: [], moved: false, reasons: [] }]));
@@ -58,7 +59,7 @@ test('a full test run passed on main\'s head after a failed release suite on an 
 // Bug it guards: a version still typed after its release kept Release enabled (a released record counts as passed),
 // though release-prep refuses a tag that exists.
 test('after 1.5.1 is released with 1.5.1 still typed, Release is disabled and says it is released', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([], { tag: 'v1.5.0', next: '1.5.1', written: ['1.5.0', '1.5.1'] }));
   const field = card(w).querySelector('[data-field="version"]');
   field.value = '1.5.1'; field.dispatchEvent(new w.Event('input'));
@@ -70,7 +71,7 @@ test('after 1.5.1 is released with 1.5.1 still typed, Release is disabled and sa
 
 // Bug it guards: the mode question said "load on the build machine" even with the rule's devbox chosen.
 test('with the rule on a devbox, the mode lines name the devbox; with This machine chosen, the build machine', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([], {}, { kind: 'devbox', size: 'XL', tag: 'conveyor-suite-plugin', idleStop: '15m' }));
   act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click();
   const line = (m) => act(card(w), `mode-${m}`).querySelector('.board-from').textContent;
@@ -82,7 +83,7 @@ test('with the rule on a devbox, the mode lines name the devbox; with This machi
 
 // Bug it guards: no case pressed Run suite again (a passed suite) to check that it asks the mode before it sends.
 test('Run suite again after a passed suite asks the mode; nothing is sent until In parallel, which sends --parallel', async () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, ended: '2026-11-14T08:15:00Z', state: 'passed', failed: 0, cases: [] }]));
   assert.equal(act(card(w), 'release-prep').textContent, 'Run suite again');
   assert.deepEqual(await sent(w, () => { act(card(w), 'release-prep').click(); act(card(w), 'release-prep').click(); }), [], 'two presses send nothing');
@@ -95,7 +96,7 @@ test('Run suite again after a passed suite asks the mode; nothing is sent until 
 // hid Stop until the owner typed 1.0.0 again. Stop shows, names the waiting version, and sends the stop.
 const WAITING = { ...RUN, sha: null, ended: '2026-11-14T08:15:00Z', state: 'waiting', notes: { card: 'c20261114T081500-plugin-0', then: 'prep', mode: null, machine: null } };
 test('with 1.1.0 typed while 1.0.0 waits on its notes card, Stop shows in the notes step, names 1.0.0 and sends the stop', async () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([WAITING], { notes: false, written: [] }));
   const field = card(w).querySelector('[data-field="version"]');
   field.value = '1.1.0'; field.dispatchEvent(new w.Event('input'));
@@ -111,7 +112,7 @@ test('with 1.1.0 typed while 1.0.0 waits on its notes card, Stop shows in the no
 // refuses another version while it does (that entry can be older than a retry of the card), but the panel hid Stop for
 // it, so the owner could not end the wait from the Board. Stop shows beside the closed card, with no other-version line.
 test('a run waiting on a notes card its fixes entry says is closed shows Stop in the notes step', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   const id = WAITING.notes.card;
   deliver(w, data([{ ...WAITING, fixes: [{ issue: null, card: id, ids: [id], state: 'closed' }] }], { notes: false, written: [] }));
   const s1 = stepOf(w, 'release-notes');
@@ -124,7 +125,7 @@ test('a run waiting on a notes card its fixes entry says is closed shows Stop in
 // suite running, so a version with notes typed then said "the suite is running" though no suite ran. The draft is
 // still a run under way: Stop shows and no second run can start (a fix that ended "going" there hid Stop).
 test('while release-prep of 1.6.0 only drafts its notes, Release of 1.5.1 does not say the suite is running, and Stop shows', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, version: '1.6.0', sha: null, ended: null, state: 'running', machine: null }], { next: '1.5.1', written: ['1.5.1'] }));
   const field = card(w).querySelector('[data-field="version"]');
   field.value = '1.5.1'; field.dispatchEvent(new w.Event('input'));
@@ -144,7 +145,7 @@ test('while release-prep of 1.6.0 only drafts its notes, Release of 1.5.1 does n
 // Bug it guards: release opens its run (sha null when no suite passed before) ahead of its fetch, and a check that took
 // any open run with no commit for a notes draft labelled that release "Drafting notes". Only release-prep drafts notes.
 test('an open release with no commit yet shows Suite running, not Drafting notes', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, step: 'release', sha: null, ended: null, state: 'running', machine: null }]));
   assert.match(card(w).textContent, /Suite running/);
   assert.doesNotMatch(card(w).textContent, /Drafting notes|drafts the notes/);
@@ -155,7 +156,7 @@ test('an open release with no commit yet shows Suite running, not Drafting notes
 // only Stop under the typed 1.1.0, so the owner could not see that Stop stops the run of 1.0.0. The step names 1.0.0, and
 // Stop sends that version; with 1.0.0 typed, no such line shows.
 test('with 1.1.0 typed while the suite of 1.0.0 runs, the suite step says Stop stops 1.0.0, and Stop sends 1.0.0', async () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, ended: null, state: 'running' }]));
   assert.equal(stepOf(w, 'full-suite').querySelector('[data-figure="stop-other"]'), null, 'the run is of the typed version: no other-version line');
   const field = card(w).querySelector('[data-field="version"]');
@@ -172,7 +173,7 @@ test('with 1.1.0 typed while the suite of 1.0.0 runs, the suite step says Stop s
 // keeps it open (Stop shows, Release and Release anyway wait); while the map is made, step 2 drew the suite's progress
 // bar, and the box's chips showed Run as the step now.
 test('while the coverage map is made after a failed suite, the panel shows Suite failed, not Suite running, and Stop shows', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   const machine = { kind: 'ssh', name: 'box.example.com', target: 'tester@box.example.com', dir: '~/suite', lease: null, step: 'map', secs: { start: 1, setup: 0, checkout: 5, run: 600 }, reason: null };
   deliver(w, data([{ ...RUN, ended: '2026-11-14T08:25:00Z', state: 'failed', mode: 'parallel', failed: 2, cases: ['a', 'b'], files: { done: 2, of: 2, failed: ['t/a.test.sh'] },
     machine, coverage: 'running' }]));
@@ -194,7 +195,7 @@ test('while the coverage map is made after a failed suite, the panel shows Suite
 // made the run's state refused, so the panel showed a suite that runs while the map was made. The record's suiteResult
 // (relsuite() in release-prep.sh) is the suite's result: the panel shows it.
 test('while the coverage map is made after a passed suite whose status was not posted, the panel shows Suite passed', () => {
-  const w = boot();
+  const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, ended: '2026-11-14T08:25:00Z', state: 'refused', suiteResult: 'passed', mode: 'parallel', failed: 0, cases: [], files: { done: 2, of: 2, failed: [] },
     coverage: 'running' }]));
   assert.match(card(w).textContent, /Suite passed/);

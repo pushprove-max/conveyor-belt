@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle } from './dashboard-view.helpers.mjs';
+import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A case loads only the panels it reads (`list`): a tab's panels are on the page only while that tab is open, and
@@ -52,7 +52,7 @@ test('an issue number is a link only to a GitHub issue address', () => {
 
 // ---- a refresh leaves a panel alone unless its own data changed ----
 test('a refresh re-renders only the panels whose data changed', () => {
-  const w = boot({ list: OVERVIEW });
+  const w = boot({ list: OVERVIEW, open: OVERVIEW });  // a collapsed panel is not drawn until it opens
   deliver(w, full());
   const kept = Object.fromEntries(OVERVIEW.map((id) => [id, panel(w, id).querySelector('.panel-body').firstElementChild]));
   const same = full();
@@ -191,7 +191,8 @@ const bannerAsGuideSays = (w) => {
 };
 
 test('a first load that fails says so in every panel; a later one keeps the last snapshot', () => {
-  const w = boot({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'] });
+  // Each panel open: a collapsed panel is not drawn until it opens (dashboard-view.panel-collapsed.test.mjs).
+  const w = boot({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'], open: OVERVIEW_IDS });
   pending(w, 'data.js').dispatchEvent(new w.Event('error'));
   assert.equal(w.document.getElementById('status').textContent, 'No data');
   assert.equal(w.document.getElementById('banner').hidden, false);
@@ -207,6 +208,7 @@ test('a first load that fails says so in every panel; a later one keeps the last
   w.document.getElementById('tab-belt3d').click();
   for (const id of BELT3D_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
   w.document.getElementById('tab-rules').click();
+  RULES_IDS.forEach((id) => expand(w, id));
   for (const id of RULES_IDS) assert.equal(state(w, id), 'error', `${id} is not left as a skeleton`);
   w.document.getElementById('tab-overview').click();
   next(w, full());
@@ -350,7 +352,7 @@ const releaseRec = (repo) => ({ repo, url: `https://github.com/example/${repo}`,
   release: { tag: null, count: 1, next: '1.0.0', notes: true, written: ['1.0.0'], head: 'b'.repeat(40), releases: true, commits: [] } });
 const versions = (w) => Array.from(panel(w, 'release').querySelectorAll('[data-field="version"]'));
 test('a new copy waits while a draft the panel drew again has text', async () => {
-  const w = boot({ list: ['release'] });
+  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.release.data.records = [releaseRec('plugin')];
   deliver(w, d);
@@ -372,7 +374,7 @@ test('a new copy waits while a draft the panel drew again has text', async () =>
 // release" field: after one was typed in and cleared, the other's untouched version counted as typed and held the
 // reload; and a draft in one must still hold it after the other is cleared.
 test('a typed field cleared no longer holds a new copy, though another field has its label and a value', async () => {
-  const w = boot({ list: ['release'] });
+  const w = boot({ list: ['release'], open: ['release'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.release.data.records = [releaseRec('plugin'), releaseRec('widgets'), releaseRec('tools')];
   deliver(w, d);
@@ -481,7 +483,7 @@ test('the collector can be restarted from the page, on a second click', async ()
 // The page, not a panel, decides what the feed draws: three panels are enough to see one drawn and the others not.
 const FEW = ['belt', 'landed', 'health'];
 test('the live feed: its snapshot draws the page, a change redraws only its own panel, and data.js is read only while it is closed', () => {
-  const w = boot({ feed: true, list: FEW });
+  const w = boot({ feed: true, list: FEW, open: FEW });  // a collapsed panel is not drawn until it opens
   assert.deepEqual(w.sources.map((s) => s.url), ['events'], 'the page opens one feed, at its own address');
   const es = w.sources[0];
   // Issue 565: the feed's first message is the whole of data.js, so a page with a feed does not read data.js too at start.
@@ -512,7 +514,7 @@ test('the live feed: its snapshot draws the page, a change redraws only its own 
 });
 
 test('the live feed: a feed that does not open at start has the page read data.js at once, and once', () => {
-  const w = boot({ feed: true, list: FEW });
+  const w = boot({ feed: true, list: FEW, open: FEW });  // a collapsed panel is not drawn until it opens
   const es = w.sources[0];
   assert.equal(pending(w, 'data.js'), null);
   // The feed fails before it opens (the browser tries again): the page does not wait for the next refresh to draw.

@@ -2,7 +2,7 @@
 // The dashboard page's reporting panels on Overview: Metrics, Cost, Queue, Lanes and Health. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { read, T0, iso, clone, boot, panel, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases } from './dashboard-view.helpers.mjs';
+import { read, T0, iso, clone, boot, panel, expand, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A Metrics step line's parts: a long line is drawn as one small item a part (app-parts.js textParts), a short one is
@@ -240,7 +240,7 @@ test('metrics: each Conveyor tab pages its own cards, starting at five', () => {
 });
 
 test('cost: the figures are the priced steps, and the steps left out are counted and named with why; a step says why it has no price', () => {
-  const w = boot();
+  const w = boot({ open: ['cost'] });  // collapsed, it is not drawn until it opens
   const data = full();
   Object.assign(data.panels.cost.data.cards, { unpricedSteps: 2, todayLeftOut: 1, weekLeftOut: 2, perLandedLeftOut: 0, unpriced: [
     { repo: 'sample', card: 'c1-7', issue: 7, url: `${P}/7`, step: 'build', time: '2026-11-09T01:10:00Z', why: 'no model recorded' },
@@ -319,6 +319,7 @@ test('a queued issue the release limit keeps off the belt says it waits for rele
 
 test('a part read only in part says which piece is missing, and is never shown as empty', () => {
   const w = boot();
+  ['cost', 'lanes'].forEach((id) => expand(w, id));  // collapsed, each is not drawn until it opens
   const data = full();
   Object.assign(data.panels.needs.data, { cards: null, cardsError: 'buildhost did not answer', decisions: [] });
   Object.assign(data.panels.cost.data, { cards: null, cardsError: 'buildhost did not answer', sessions: null, sessionsError: 'no reading' });
@@ -359,6 +360,7 @@ test('a part read only in part says which piece is missing, and is never shown a
 // host file is no failure: its row says so and names the command that makes one, beside the other projects' lanes.
 test('lanes are shown per project: a project with no lanes says "No lanes set up" and the command that makes one, not an error', () => {
   const w = boot();
+  expand(w, 'lanes');  // collapsed, Lanes is not drawn until it opens
   const data = full();
   data.panels.lanes.data.records.push({ repo: 'widgetshop', fast: null, research: null });
   deliver(w, data);
@@ -379,6 +381,7 @@ test('lanes are shown per project: a project with no lanes says "No lanes set up
 // The owner saw "No open change" on a lane a session was working in: the tile says the first thing that is true.
 test('a lane says what is happening in it: working, uncommitted files, commits ahead, else idle', () => {
   const w = boot();
+  expand(w, 'lanes');  // collapsed, Lanes is not drawn until it opens
   const lanes = (fast, research) => {
     const data = full();
     Object.assign(data.panels.lanes.data.records[0].fast, { ahead: 0, subject: null, dirty: 0, run: null, landing: { state: 'none' } }, fast);
@@ -549,7 +552,7 @@ test('Health: each Claude account shows with its own usage and use', () => {
 // project to the host; "Dismiss all shown" leaves a line shown, or sends one project's ids as another's; a line over 7
 // days old is shown; "Show every line" loses a dismissed, filed or old line, or does not say which it is.
 test('Declined: Dismiss and Dismiss all shown take lines off the panel and its count; Show every line shows them all, marked', async () => {
-  const w = boot();
+  const w = boot({ open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines.unshift({ repo: 'widgetshop', id: 'd00000000000c', time: iso(T0 - 60000), card: 'c4-5', issue: 5, url: null, finding: '[P2] c.txt:3 a nit', by: 'owner', why: 'not worth a card', built: null, dismissed: null });
   d.lines.push({ repo: 'sample', id: 'd00000000000d', time: iso(T0 - 3 * 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P3] d.txt:4 a word', by: 'judge', why: 'taste', built: null, dismissed: null });
@@ -612,7 +615,7 @@ test('Declined: Dismiss and Dismiss all shown take lines off the panel and its c
 // A card's declined count opens the panel on that card's lines, dismissed or not. Bugs: a dismissed line there looks
 // like a live one with no way to dismiss it, or a live one looks dismissed; the view has no way back to the list.
 test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "Back to the list" returns to the panel\'s lines', () => {
-  const w = boot({ query: '?declined=c2-4' });
+  const w = boot({ query: '?declined=c2-4', open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines.push({ repo: 'sample', id: 'd00000000000d', time: iso(T0 - 3 * 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P3] d.txt:4 a word', by: 'judge', why: 'taste', built: null, dismissed: null });
   d.rest.push({ repo: 'sample', id: 'd00000000000f', time: iso(T0 - 86400000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: '[P1] f.txt:6 put aside', by: 'judge', why: 'out of scope', built: null, dismissed: { time: iso(T0 - 3600000), by: 'Board user owner' } });
@@ -643,7 +646,7 @@ test('Declined: one card\'s lines mark a dismissed line greyed and tagged, and "
 // The host takes at most 400 ids in one dismiss (dashboard_server.py control_ok). Bug: "Dismiss all shown" over 401
 // lines of one project sends them in one request, which the host refuses whole, and none is dismissed.
 test('Declined: Dismiss all shown over 401 lines of one project sends them 400 at most a request', async () => {
-  const w = boot();
+  const w = boot({ open: ['declined'] });  // collapsed, it is not drawn until it opens
   const data = full(), d = data.panels.declined.data;
   d.lines = Array.from({ length: 401 }, (_, i) => ({ repo: 'sample', id: `d${i.toString(16).padStart(12, '0')}`, time: iso(T0 - (i + 1) * 60000), card: 'c2-4', issue: 4, url: `${P}/4`, finding: `[P3] f${i}.txt:1 a nit`, by: 'judge', why: 'taste', built: null, dismissed: null }));
   d.rest = [];

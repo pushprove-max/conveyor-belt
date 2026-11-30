@@ -2,7 +2,7 @@
 // The work a refresh does, counted (#562): a read of the layout after a write lays the page out again, and a scroll
 // over a page laid out many times each second stutters. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, settle, cases } from './dashboard-view.helpers.mjs';
+import { boot, expand, deliver, next, full, settle, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -29,6 +29,7 @@ function watchLayout(w) {
 // others keep their height), so the refresh changes two panels: both are read in one run.
 test('a grid layout round reads every panel\'s height before it writes any panel\'s place or height', () => {
   const w = boot();
+  expand(w, 'declined');  // collapsed, Declined is not drawn until it opens
   const data = full();
   deliver(w, data);
   // Each panel's place taken off, so the round has places to write: a place that did not change is not written (#1972).

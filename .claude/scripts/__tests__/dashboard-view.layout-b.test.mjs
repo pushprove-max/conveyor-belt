@@ -5,7 +5,7 @@
 // the Held column; the setup's line is on the Rules tab only. The tab bar and the keys are in
 // dashboard-view.page-tabs.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, expand, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -77,7 +77,7 @@ test('the page holds one control with data-act="pause" for the project, in Pause
   assert.deepEqual(pauses().map((b) => b.closest('.panel').dataset.panel), ['board-loop'], 'Overview: the one Pause is in Pause and stop');
   assert.equal(pauses()[0].textContent, 'Pause sample after current');
   tabBtn(w, 'rules').click();
-  const machine = panel(w, 'machine');
+  const machine = expand(w, 'machine');  // collapsed, it is not drawn until it opens
   assert.ok(machine.querySelector('.project[data-project="sample"]'), 'Projects and Foremen draws the project');
   assert.equal(machine.querySelector('[data-act="pause"], [data-act="resume"]'), null, 'Projects and Foremen has no Pause or Resume');
   assert.deepEqual(pauses(), [], 'Rules: no Pause of the project anywhere on the tab');

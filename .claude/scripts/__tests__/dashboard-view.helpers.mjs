@@ -313,7 +313,9 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 // ({openAtStart}: its open.json, which a POST to open-at-start writes), null for none. `patch`: a part's file (as
 // parts/<name>.js) to the change a test makes to its text before the page runs it, as a later version of that part
 // would be. `channel`: the page's BroadcastChannel (jsdom has none), one class two pages share as two tabs do.
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null } = {}) {
+// `open`: the panels the owner opens (expand) before any data, for a case that reads one that starts collapsed: a
+// collapsed panel is not drawn (app-feed.js, draw()).
+export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [] } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
@@ -459,10 +461,18 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
   for (const id of list) if (fs.existsSync(path.join(VIEW, 'panels', `${id}.js`))) w.eval(read(`panels/${id}.js`));
   if (extra) w.eval(extra);
   w.DASH_APP.start();
+  for (const id of open) expand(w, id);
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
 export const panel = (w, id) => w.document.getElementById(`panel-${id}`);
+// Opens panel id by its collapse control, as the owner does, when it is collapsed: a collapsed panel is not drawn
+// until it opens (app-feed.js, draw()), so a case that reads one opens it first.
+export function expand(w, id) {
+  const p = panel(w, id);
+  if (p.dataset.collapsed === 'true') p.querySelector('.tool.collapse').click();
+  return p;
+}
 export const state = (w, id) => panel(w, id).dataset.state;
 export const order = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
 export const saved = (w) => JSON.parse(w.localStorage.getItem(STORE));

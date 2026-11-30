@@ -170,7 +170,9 @@ you and Declined, **Show 5 more** adds the new rows under the rows that you see,
 F-number explanation that you opened in Declined stays open.
 
 A panel's head moves and collapses it, and its width menu sets it to Small, Wide or Full. Customize shows or hides
-each panel. It never hides Needs you.
+each panel. It never hides Needs you. A collapsed panel still keeps its count in its head and in its tab up to date.
+When you open it, it shows its latest data. A collapsed panel shows no buttons in its head, for example **Dismiss all**
+in Declined. They come back when you open it, with the latest count.
 
 A running card's step and its action change on the Board at once. Its cost, tokens, reply count and time since its
 last output can be up to 15 s behind. If the page cannot keep its live connection open, it reads the Board's data

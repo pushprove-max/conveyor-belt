@@ -113,7 +113,12 @@
       p.el.dataset.size = size;
       p.tools.size.value = size;
       p.el.dataset.collapsed = String(collapsed);
-      if (!collapsed) { p.body.classList.remove('folding'); p.body.hidden = false; }
+      if (!collapsed) {
+        p.body.classList.remove('folding');
+        // A panel not drawn while collapsed (draw(): its body hidden) is drawn with its latest part before its body shows.
+        if (p.dirty) app.draw(p, p.later, true);
+        p.body.hidden = false;
+      }
       else if (was === 'false' && !p.el.hidden && !p.body.hidden && motion()) fold(id, p);
       else if (!p.body.classList.contains('folding')) p.body.hidden = true;
       p.tools.collapse.setAttribute('aria-expanded', String(!collapsed));

@@ -69,7 +69,13 @@
   // so one equal to a snapshot it turned away is still news to it). A panel that throws shows its own error and takes
   // no other panel with it. It does not cut the panel to its length: each caller runs arrange() or arrangeSoon() after
   // it, which cuts every panel of the tab in one read round and one write round (a cut here laid the page out once a panel).
-  function draw(p, part) {
+  // A collapsed panel (folded) is not drawn, its first draw and a part that cannot be read too: see defer. The expand
+  // draws it with its latest part (opening: applyLayout).
+  function draw(p, part, opening) {
+    if (!opening && folded(p)) { defer(p, part); return; }
+    const was = p.dirty;
+    p.dirty = false; p.later = undefined; p.fault = false;
+    if (was && p.mod.id !== 'health') faultsChanged();  // its fault is again its state and note (panelFaults)
     if (drawnFrom(p, part)) return;
     p.renders += 1;
     p.el.dataset.renders = String(p.renders);
@@ -129,11 +135,11 @@
       // A panel that holds one project, with every project shown: the project choice, no project's data. Its state is
       // 'empty', so the next draw of a project builds it whole. The choice is built once for each pickKey: built again
       // for each new snapshot (its read time differs), it would take the keyboard focus off the button that has it.
-      const pick = pickKey(mod);
-      if (state === 'ready' && pick) return drawPick(p, pick);
+      const shown = state === 'ready' ? shownOf(mod, part) : { pick: '', data: null, empty: false };
+      if (shown.pick) return drawPick(p, shown.pick);
       p.pick = '';
-      const data = state === 'ready' ? shownData(mod, withOlder(mod, part.data)) : null;
-      if (state === 'ready' && mod.isEmpty(data)) state = 'empty';
+      const data = shown.data;
+      if (shown.empty) state = 'empty';
       if (state !== 'ready' || p.state !== 'ready') { p.body.replaceChildren(); p.ctx.headActs(); }
       if (state === 'error') {
         mod.error(p.body, message, p.ctx);
@@ -145,10 +151,7 @@
       // An empty panel is given its data too: what it says under its tick may need it (Needs you's retried pushes).
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
       else mod.render(p.body, data, p.ctx);
-      const n = state === 'ready' && mod.count ? mod.count(data) : null;
-      // Written only when it differs: a part that moved only its read time (readAt) draws the panel with the same count.
-      setText(p.count, n === null || n === undefined ? '' : String(n));
-      setHidden(p.count, p.count.textContent === '');
+      putCount(p, state === 'ready' && mod.count ? mod.count(data) : null);
     } catch (e) {
       state = 'error';
       p.ctx.headActs();
@@ -157,6 +160,45 @@
       tip(p.body.querySelector('.state-detail'), details(String((e && e.message) || e)));
     }
     return state;
+  }
+  // Panel p's header count n (none: null). Written only when it differs: a part that moved only its read time (readAt)
+  // draws the panel with the same count.
+  function putCount(p, n) {
+    setText(p.count, n === null || n === undefined ? '' : String(n));
+    setHidden(p.count, p.count.textContent === '');
+  }
+  // What panel mod shows of a part that can be read (partFault 'ready'), for drawBody and defer alike: {pick} the
+  // project choice (pickKey) and no data, or {data} as shown and whether it is empty.
+  function shownOf(mod, part) {
+    const pick = pickKey(mod);
+    if (pick) return { pick, data: null, empty: false };
+    const data = shownData(mod, withOlder(mod, part.data));
+    return { pick: '', data, empty: mod.isEmpty(data) };
+  }
+  // True when panel p is collapsed by its collapse control (its body hidden): its draw waits until it opens. A panel
+  // with no such control is always drawn.
+  function folded(p) {
+    return p.body.hidden && !!(p.tools && p.tools.collapse);
+  }
+  // A collapsed panel given part: its body is not touched, its first draw and a part that cannot be read too. It is
+  // marked dirty and keeps part for its expand (p.later). Its head count follows part, as drawBody would count it.
+  // Its head's actions are taken out: drawn from an older part, they act on lines it no longer names (Declined's
+  // "Dismiss all (n)" armed at n); the expand draws them again. So is a project its title named (ctx.title): the
+  // project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the note it was
+  // drawn with), so Health still says a collapsed panel cannot be read.
+  function defer(p, part) {
+    const fault = partFault(part).state === 'error', was = p.dirty ? p.fault : (p.state === 'error' || !!p.note);
+    p.dirty = true; p.later = part; p.fault = fault;
+    let n = null;
+    if (!fault) {
+      try {
+        const shown = shownOf(p.mod, part);
+        if (!shown.pick && !shown.empty && p.mod.count) n = p.mod.count(shown.data);
+      } catch { n = null; }
+    }
+    putCount(p, n);
+    p.ctx.headActs(); p.ctx.title(null);
+    if (was !== fault && p.mod.id !== 'health') faultsChanged();
   }
 
   // ---- Customize: show or hide the panels of the tab in view, density, theme, time, date, open at start, restore ----

@@ -3,7 +3,7 @@
 // reset), a panel's length, how the panels fill the page, and the five-row long lists. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { html, css, read, T0, STORE, iso, clone, OVERVIEW_IDS, OVERVIEW_CLOSED, OVERVIEW_SIZES, BELT3D_IDS, RULES_IDS, TESTS_IDS, TESTS_SIZES, BENCH_IDS, SELFHEALS_IDS, RULES_SIZES, boot, $, panel, state, order, saved, kept,
+import { html, css, read, T0, STORE, iso, clone, OVERVIEW_IDS, OVERVIEW_CLOSED, OVERVIEW_SIZES, BELT3D_IDS, RULES_IDS, TESTS_IDS, TESTS_SIZES, BENCH_IDS, SELFHEALS_IDS, RULES_SIZES, boot, $, panel, expand, state, order, saved, kept,
   settle, deliver, next, later, key, P, CARD_METRICS, full, act, moreText, cases, setSize, hidePanel } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -11,6 +11,7 @@ const test = cases(import.meta.url);
 // ---- reduced motion ----
 test('under reduced motion nothing animates', () => {
   const w = boot({ reducedMotion: true, rects: true });
+  expand(w, 'cost');  // collapsed, Cost is not drawn until it opens
   assert.equal(w.document.documentElement.dataset.motion, 'off');
   deliver(w, full());
   const data = full();
@@ -201,7 +202,9 @@ test('reordering, resizing, collapsing and hiding persist in the browser and are
   assert.equal(panel(again, 'metrics').querySelector('.panel-body').hidden, true);
   deliver(again, full());
   assert.equal(panel(again, 'metrics').querySelector('.panel-body').hidden, true, 'a collapsed panel stays collapsed when its data arrives');
-  assert.equal(state(again, 'metrics'), 'ready', 'and is drawn, ready for when it is opened');
+  assert.equal(state(again, 'metrics'), 'loading', 'and is not drawn while it is collapsed');
+  expand(again, 'metrics');
+  assert.equal(state(again, 'metrics'), 'ready', 'opened, it is drawn');
 });
 
 test('a hidden panel stays hidden after a refresh, and Customize brings it back', () => {
@@ -555,7 +558,7 @@ const issueOf = (row) => Number(row.querySelector('.issue').textContent.slice(1)
 
 test('a long list shows five, then five more, then all; a list of four has no control', () => {
   for (const [id, L] of Object.entries(LONG_LISTS)) {
-    const w = boot();
+    const w = boot({ open: [id] });  // a collapsed panel is not drawn until it opens
     const d = full();
     L.fill(d, 12);
     deliver(w, d);
@@ -578,7 +581,7 @@ test('a long list shows five, then five more, then all; a list of four has no co
     act(L.box(w), 'list-all').click();
     assert.equal(L.rows(w).length, 12, `${id}: all twelve`);
     assert.deepEqual(moreText(L.box(w)), [], `${id}: all shown, no control`);
-    const short = boot();
+    const short = boot({ open: [id] });
     const s = full();
     L.fill(s, 4);
     deliver(short, s);
@@ -589,7 +592,7 @@ test('a long list shows five, then five more, then all; a list of four has no co
 
 // Fails if a panel draws a long list whole: every list above shows at most five before a click.
 test('every long list goes through the shared helper: no panel shows more than five of a longer list before a click', () => {
-  const w = boot();
+  const w = boot({ open: Object.keys(LONG_LISTS) });  // a collapsed panel is not drawn until it opens
   const d = full();
   for (const L of Object.values(LONG_LISTS)) L.fill(d, 40);
   deliver(w, d);

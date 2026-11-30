@@ -2,7 +2,7 @@
 // The history (#524): the Landed, Metrics, Cost and Declined panels read the older entries the live snapshot no
 // longer carries from GET history. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, later, settle, full, clone, hidePanel, P, CARD_METRICS, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, expand, deliver, next, later, settle, full, clone, hidePanel, P, CARD_METRICS, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const rows = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows > .row .title'), (t) => t.textContent);
@@ -12,6 +12,8 @@ const rows = (w, id) => Array.from(panel(w, id).querySelectorAll('.rows > .row .
 // history with every draw would read it every second, as the feed it was cut from.
 test('Landed, Metrics, Cost and Declined lay in the older entries from the history, asked for once a minute at most', async () => {
   const w = boot({ query: '?declined=all' });
+  // Collapsed, a panel is not drawn until it opens: each is opened before the first draw.
+  ['landed', 'cost', 'declined'].forEach((id) => expand(w, id));
   const old = { repo: 'sample', card: 'c1-2', issue: 2, title: 'Older card', url: `${P}/2` };
   // The history: each part as the live one, with one older entry, and the live entries again (not drawn twice).
   const h = clone(full().panels);
@@ -41,6 +43,7 @@ test('Landed, Metrics, Cost and Declined lay in the older entries from the histo
 // history was never asked for again and the older entries stayed hidden.
 test('a failed history read is tried again a minute later, with the live parts unchanged', async () => {
   const w = boot();
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   deliver(w, full());
   await settle(); await settle();
   assert.equal(w.historyAsks, 1);
@@ -60,6 +63,7 @@ test('a failed history read is tried again a minute later, with the live parts u
 // Overview shown again with unchanged parts drew nothing, so the history was never asked for again.
 test('a failed history read is tried again when the Overview is shown again after its timer found it hidden', async () => {
   const w = boot();
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   deliver(w, full());
   await settle(); await settle();
   assert.equal(w.historyAsks, 1);
@@ -81,6 +85,7 @@ test('a failed history read is tried again when the Overview is shown again afte
 // same), so a page that read the history once never showed "Filed as #n" on it, which the Filed note promises.
 test('the history is read again each minute with the live parts unchanged, and a changed older entry is drawn', async () => {
   const w = boot({ query: '?declined=all' });
+  expand(w, 'declined');  // collapsed, Declined is not drawn until it opens
   const line = { repo: 'sample', id: 'dold00000000a', time: iso(T0 - 9000000), card: 'c1-2', issue: 2, url: `${P}/2`, finding: '[P2] c.txt:1 an older line', by: 'code', why: 'old', built: null, dismissed: null };
   const h = clone(full().panels);
   h.declined.data.rest.push(line);
@@ -103,6 +108,7 @@ test('the history is read again each minute with the live parts unchanged, and a
 // though the history had not changed.
 test('a history read equal to the last one draws nothing', async () => {
   const w = boot();
+  ['landed', 'cost', 'declined'].forEach((id) => expand(w, id));  // collapsed, each is not drawn until it opens
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
   w.historyBody = { updatedAt: iso(T0), panels: h };
@@ -125,6 +131,7 @@ test('a history read equal to the last one draws nothing', async () => {
 // 304 leaves the panels as they are.
 test('a history read the server answers 304 to, its ETag unchanged, draws nothing', async () => {
   const w = boot();
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   const h = clone(full().panels);
   h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
   w.historyBody = { updatedAt: iso(T0), panels: h };
