@@ -11,7 +11,6 @@
 // dropped, so red always means "act" and is always in view.
 (function () {
   'use strict';
-  const count = (a) => (Array.isArray(a) ? a.length : null);
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   // A cost figure with steps left out for want of a price says so: never a bare low figure. A cost that was read and is
@@ -141,8 +140,10 @@
           const held = sum((s) => (n(s.you) !== null && n(s.labelOrRule) !== null ? s.you + s.labelOrRule : null));
           return { value: queued, sub: queued !== null && held !== null ? `· ${held} held` : null };
         } },
+      // Every card of the day (the part's count: the snapshots' landedCount, dashboard_panels.sh), not its cards, which
+      // hold only the newest each snapshot keeps; a dash when a record did not give its count.
       { key: 'landed', label: 'Landed today', panel: 'landed', drop: 3,
-        read: (part) => { const l = part('landed'), k = l ? count(l.cards) : null; return { value: k }; } },
+        read: (part) => { const l = part('landed'); return { value: l ? n(l.count) : null }; } },
       // Cards stopped for the owner: waiting for their yes, or blocked. Red when any, green at none. With more than
       // one project on the host, each project's count follows, so a block in the project not on screen is seen.
       { key: 'needs', label: 'Needs you', panel: 'needs',

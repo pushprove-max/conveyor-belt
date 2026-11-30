@@ -6,7 +6,7 @@
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -240,4 +240,19 @@ test('the On the belt tile leaves out a card that lands, and counts one in the s
   data.panels.belt.data.cards.push({ ...base, card: 'c1-98', issue: 98, step: 'landing', landed: false, offCap: false });
   deliver(w, data);
   assert.equal(fig(w, 'belt'), '3 of 3', 'four cards on the belt, one of them landing (offCap): three count');
+});
+
+// Bug it catches: the Landed today tile counted the part's cards, which hold only the newest cards each snapshot keeps
+// (SNAPKEEP), so on a day with 21 landings it showed 20. It shows the part's count, the whole day; a part with no
+// count (a record that gave none) is a dash, never the short list's length.
+test('the Landed today tile shows the whole day\'s count, not the kept cards', () => {
+  const w = boot();
+  const data = full();
+  data.panels.landed.data.count = 21;
+  deliver(w, data);
+  assert.equal(fig(w, 'landed'), '21', `count 21 with ${data.panels.landed.data.cards.length} kept cards`);
+  const none = full();
+  none.panels.landed.data.count = null;
+  next(w, none);
+  assert.equal(fig(w, 'landed'), '—', 'a part with no count shows a dash');
 });

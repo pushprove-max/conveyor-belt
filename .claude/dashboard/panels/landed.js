@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Landed today: the cards that landed, or closed their issue as already fixed. Its part: {day, cards}; a card is
-// {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, pushed, rounds, fixes, track, batch, rollout}:
+// Landed today: the cards that landed, or closed their issue as already fixed or as the umbrella of a split. Its part:
+// {day, cards, count} (count: every card of the day, the head's tile; cards: the newest each snapshot keeps); a card is
+// {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, pushed, rounds, fixes, track, batch, rollout, split}:
 // rollout is its rollout actions ({action, fails, place} each: a step an operator takes to deploy it, no finding);
 // rounds is its reviews in order (round, verdict, counts by level), fixes its fix rounds, track its six steps, start when its
 // work was first picked up and tookSec its overall time from then to the landing (a card resumed from a kept patch
@@ -59,6 +60,10 @@ window.DASH_APP.panel({
     const keyOf = (c) => `${c.repo}/${c.card}`;
     // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
     const onMain = (c) => c.step === 'landed' && c.sha === '';
+    // The umbrella of a split (the rule Split large issues On, splitfile(), lib/slices.sh): closed with its parts filed
+    // as issues (split.filed) or made cards with no issue (split.cards), which still have to land; not already fixed.
+    const split = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split'
+      && [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0);
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded, and File on GitHub,
     // which files an issue with its title and body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
     // once one is filed, its link. What the build machine answered shows under it (FILING) until a new part has the link.
@@ -117,7 +122,8 @@ window.DASH_APP.panel({
       const push = c.track && Array.isArray(c.track.steps) && c.track.steps[5] ? c.track.steps[5] : null;
       const waits = c.track && c.track.at == null && typeof c.track.label === 'string' && c.track.label ? c.track.label : null;
       let state = ctx.chip(push && push.state === 'now' ? 'Pushing' : waits || 'Landed, not pushed yet', 'warn');
-      if (c.step === 'closed') state = ctx.chip('Already fixed', 'quiet');
+      if (split(c)) state = ctx.chip('Split, not built', 'quiet');
+      else if (c.step === 'closed') state = ctx.chip('Already fixed', 'quiet');
       else if (onMain(c)) state = ctx.chip('Already on main', 'quiet');
       else if (push && push.state === 'failed') state = ctx.chip(String(c.track.reason || '').startsWith('GitHub did not close the issue') ? 'Issue still open' : 'Push failed', 'bad');
       else if (c.pushed) state = ctx.chip('Landed and pushed', 'ok');

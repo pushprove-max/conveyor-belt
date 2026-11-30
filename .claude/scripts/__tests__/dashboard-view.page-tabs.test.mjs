@@ -224,7 +224,9 @@ test('the head line shows seven tiles in order with the figures of the snapshot,
 test('the head tiles: a count moves through whole numbers only', () => {
   const w = boot();
   const data = full();
+  // The tile reads the day's count, not the cards the snapshot keeps: both drop to one landing.
   data.panels.landed.data.cards = data.panels.landed.data.cards.slice(0, 1);
+  data.panels.landed.data.count = 1;
   deliver(w, data);
   assert.equal(fig(w, 'landed'), '1');
   next(w, full());
@@ -346,6 +348,7 @@ test('the head tiles: a figure that lands wider after its count is fitted again 
   const w = boot();
   const data = full();
   data.panels.landed.data.cards = data.panels.landed.data.cards.slice(0, 1);
+  data.panels.landed.data.count = 1;
   deliver(w, data);
   const box = $(w, '#stats');
   Object.defineProperty(box, 'clientWidth', { get: () => 640 });
@@ -398,6 +401,7 @@ test('the head tiles move with the live feed, counting with motion on and at onc
   while (r.frames.length) r.frames.shift()();
   const d = full();
   d.panels.landed.data.cards.pop();
+  d.panels.landed.data.count = 1;
   next(r, d);
   assert.equal(fig(r, 'landed'), '1', 'the new value at once');
   assert.equal(r.frames.length, 0, 'no frame was asked for');

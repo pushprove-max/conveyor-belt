@@ -74,6 +74,8 @@ see a thing and act on it there. Rules holds each thing that you set once.
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
 line. **Cost today** and **Needs you** always show. The machine head shows "N of M cards building now".
+The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
+give its count.
 
 A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
 that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
@@ -833,7 +835,8 @@ A card with no GitHub issue builds, is reviewed, is tested and lands as other ca
 steps and its result, and **Card text** shows the text that it came from. **File on GitHub** files an issue with the
 title and text of the card. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
-no **File on GitHub**. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
+no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
+fixed**: its slices must land before Conveyor closes the issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
 commit to push, so its row has no **File on GitHub** either.
 
 ### Rules presets
