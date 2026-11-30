@@ -67,14 +67,18 @@
     const box = h('div', 'title declined-finding');
     const fill = (el, s) => T.fill(el, s, x.repoUrl, known, 'declined');
     // A review's id for the finding ("[E1]", "[F2]") and the "[cleanup]" mark (prompts.sh REVIEWT), when it has them,
-    // stand between the level and the file.
+    // stand between the level and the file: each [E<n>] a chip (the Board's tagged), the rest as written.
     const m = HEAD_RE.exec(text);
     if (!m) { fill(box, text); return box; }
     const head = h('div', 'declined-head');
     const badge = h('span', 'declined-level', m[1]);
     badge.dataset.level = LEVELS.has(m[2]) ? `P${m[2]}` : 'none';
     head.append(badge, m[3]);
-    if (m[4]) head.append(h('span', 'declined-ids', m[4]));
+    if (m[4]) {
+      const ids = h('span', 'declined-ids');
+      T.tagged(m[4], true, (t) => ids.append(t), (c) => ids.append(c));
+      head.append(ids);
+    }
     head.append(codeEl(x, m[5], known, 'declined').el, m[6]);
     box.append(head);
     const rest = m[7];

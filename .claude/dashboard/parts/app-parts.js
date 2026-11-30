@@ -17,9 +17,9 @@
   // The texts drawn as one list item a sentence: Health's next steps, a state's detail (stateBlock), a rule's words (on
   // the Rules tab and in the setup), a foot line and a hint.
   const SAID = '.check-next, .state-detail, .rules-what:not(code), .foot, .hint';
-  // A card's title that is a review finding: "[P1] <path>:<line> <sentence>", the fix review's ids and a "[cleanup]"
-  // mark after the level not drawn (as app-text.js FINDING reads them).
-  const TITLE = /^\[(P[0-3])\]\s*(?:\[(?:E\d+|F\d+|cleanup)\]\s*)*((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?)[:,]?\s+(\S[\s\S]*)$/;
+  // A card's title that is a review finding: "[P1] <path>:<line> <sentence>", the marks after the level (m[2]) drawn as
+  // markChips draws them (as app-text.js FINDING reads them).
+  const TITLE = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|F\d+|cleanup)\]\s*)*)((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?)[:,]?\s+(\S[\s\S]*)$/;
   // A finding's level as a chip: P0 and P1 warn, P2 and P3 quiet.
   const levelChip = (p) => chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet');
   // The tags fill draws as chips (tagged): a session's [likely] or [uncertain] (conveyor/rules/card-core.md), in any
@@ -43,6 +43,13 @@
     let at = 0;
     for (const [i, n, t] of tags.sort((a, b) => a[0] - b[0])) { if (i > at) text(s.slice(at, i)); put(tagChip(t)); at = i + n; }
     if (at < s.length) text(s.slice(at));
+  }
+  // The chips of a finding's run of marks after its level (s: "[E1] ", "[cleanup] [E3]"), as tagged draws them: each
+  // [E<n>] a chip; a "[cleanup]" mark or a "[F<n>]" id is not drawn.
+  function markChips(s) {
+    const chips = [];
+    tagged(s, true, () => {}, (c) => chips.push(c));
+    return chips;
   }
   // Each code span in el of more than CODE_MAX characters, a link to a file's line too, as its own code block.
   function codeBlocks(el) {
@@ -94,12 +101,12 @@
     if (!m) return;
     untag(el);
     // The place as fill linked it (to the file in the repository) is kept, its code span drawn as the title's place.
-    const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === m[2] && a.querySelector('code'));
+    const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === m[3] && a.querySelector('code'));
     if (link) link.querySelector('code').className = 'why-code title-at';
     // A title fill drew keeps its sentence's nodes; a plain one is drawn through fill here (no repository is known).
-    const at = text.length - text.trimStart().length + trimmed.length - m[3].length;
-    const said = el.children.length ? saidOf(el, at) : fill(h('span', 'title-said'), m[3], null, new Set(), 'title');
-    el.replaceChildren(levelChip(m[1]), ' ', said, ' ', link || h('code', 'why-code title-at', m[2]));
+    const at = text.length - text.trimStart().length + trimmed.length - m[4].length;
+    const said = el.children.length ? saidOf(el, at) : fill(h('span', 'title-said'), m[4], null, new Set(), 'title');
+    el.replaceChildren(levelChip(m[1]), ...markChips(m[2]).flatMap((c) => [' ', c]), ' ', said, ' ', link || h('code', 'why-code title-at', m[3]));
     codeBlocks(el);
   }
   // A Metrics or Cost cell or step line of JOINED_MIN characters or more that joins its parts with " · " (else "; "):
@@ -402,6 +409,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, tagged, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { textParts, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

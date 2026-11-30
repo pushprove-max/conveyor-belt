@@ -319,7 +319,8 @@ is.
 ## Needs you
 
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
-  is lost.`, the card shows the level (P0 to P3) as a chip, then the sentence, then the file and line as code. This
+  is lost.`, the card shows the level (P0 to P3) as a chip, then the finding's ID (E1 to E9) as a chip when the
+  title has one, then the sentence, then the file and line as code. This
   is the same in each list of cards and on the Board.
 - **Issues from others.** A held issue that a collaborator or someone outside the project opened waits for your yes.
   Needs you shows one line for each project, such as "2 issues from collaborators wait for your yes", with **Read
@@ -964,7 +965,7 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
   queued". When the filter hides every issue and follow-up card in Queue, Queue shows "Nothing queued matches the
   filter". Each row
-  shows the card's finding: its level as a chip, its words, and
+  shows the card's finding: its level as a chip, its ID (E1 to E9) as a chip when the finding has one, its words, and
   the file and line at the end. Under it are the card's kind, the project, the **Follow-up** chip and, in the held
   group, the **Held** chip.
 
@@ -1268,7 +1269,7 @@ issue number, as a link, and the issue title.
 - A review with findings is closed under its bar. Its line (verdict, counts and judge) is what you click to open it.
   Open it to see its findings, one row each, in the order the reviewer gave them. A review with no findings shows
   only its line.
-- Each finding is closed too, on one line: the priority (P0 to P3), the judge's kind (for example **Harm**),
+- Each finding is closed too, on one line: the priority (P0 to P3), its ID (E1 to E9) when it has one, the judge's kind (for example **Harm**),
   **Declined**, **Outside the change** or the list the judge sent it to, the first sentence, and the file and line. On a
   phone the file and line are on a second line. A declined finding is dimmed.
 - Open a finding to see its parts, each with its label: **Finding** (the whole text), **Where** (the file and line, and

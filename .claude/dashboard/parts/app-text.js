@@ -6,8 +6,8 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ago, chip, form, goTo, h, helpLine, levelChip, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp, tagged;
-  const bindNames = () => ({ ago, chip, form, goTo, h, helpLine, levelChip, modules, now, num, param, params, parse, projectOnly, redrawAll,
+  let app, ago, chip, form, goTo, h, helpLine, levelChip, markChips, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp, tagged;
+  const bindNames = () => ({ ago, chip, form, goTo, h, helpLine, levelChip, markChips, modules, now, num, param, params, parse, projectOnly, redrawAll,
     setData, stamp, tagged } = app);
   const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null);
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
@@ -248,12 +248,12 @@
     for (const p of s.matchAll(PROOF)) if (p[0][0] !== '`') return { at: p.index, label: p[0] };
     return { at: -1, label: '' };
   }
-  const findingText = { sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt };
+  const findingText = { sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a) };
 
-  // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. A "[cleanup]" mark
-  // after the level (a fix that changes no behaviour, prompts.sh REVIEWT) and a fix review's ids ("[E1]", "[F2]") are
-  // not drawn, so the place after them is still found (as reviewWhy and the Declined panel do).
-  const FINDING = /^\[(P[0-3])\]\s*(?:\[(?:E\d+|F\d+|cleanup)\]\s*)*(.*)$/;
+  // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
+  // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
+  // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
+  const FINDING = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|F\d+|cleanup)\]\s*)*)(.*)$/;
   // A finding the judge declined, as the engine writes it into the review (review.sh): "DECLINED: <finding> (judge: <reason>)".
   const DECLINED = /^DECLINED:\s*(\[P[0-3]\].*?) \(judge: ([\s\S]*)\)\s*$/;
   // A finding the judge found real but not caused by the card's change (review.sh judged()): "OUTSIDE: <finding> (judge:
@@ -275,7 +275,7 @@
     return { heal, out, no, judged: heal || out || no, why };
   }
   // A review's findings as rows, in their order, each a closed fold (finding-fold). Its summary is one line: the
-  // priority chip (P0 and P1 warn, P2 and P3 quiet), the chip of the kind the judge gave it, "Declined", "Outside the
+  // priority chip (P0 and P1 warn, P2 and P3 quiet), a chip of each [E<n>] id after it, the chip of the kind the judge gave it, "Declined", "Outside the
   // change" or the list the judge sent it to (findingChips), the first sentence (cut with an ellipsis when there is
   // more) and the place (path:line) as a link to that line. Opened, it has the labelled parts of findingParts. Code
   // spans and file paths are drawn as fill draws them, linked in the repository repoUrl (none: no links). A line that
@@ -302,14 +302,14 @@
       const mark = judgedLine(x.text), { out, no, judged } = mark;
       const row = h('li', 'output-finding'), m = FINDING.exec(judged ? judged[1] : x.text), times = x.n > 1 ? ` ×${x.n}` : '';
       if (!m) { row.append(h('p', 'finding-text', x.text + times)); list.append(row); return; }
-      let rest = m[2];
+      let rest = m[3];
       const at = /^(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S)/.exec(rest);
       if (at) rest = rest.slice(at[0].length);
       const { at: cut, label } = proofAt(rest);
       const sentence = (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof = cut < 0 ? '' : rest.slice(cut + label.length).trim();
       const kind = judged ? (out ? outside.get(out[1].trim()) : null) : accepted.get(x.text.trim());
       const fold = h('details', 'finding-fold'), head = h('summary', 'finding-head');
-      head.append(...findingChips(m[1], mark, kind), firstSentence(sentence, times, repoUrl, known));
+      head.append(...findingChips(m[1], m[2], mark, kind), firstSentence(sentence, times, repoUrl, known));
       if (at) { const place = h('span', 'finding-at'); place.append(codeEl(repoUrl, at[1], known, 'finding-at-link').el); head.append(place); }
       fold.append(head, findingParts({ sentence, times, at: at && at[1], lines, proof, mark, kind, ups }, repoUrl, known));
       row.append(fold);
@@ -371,12 +371,12 @@
     box.append(p);
     return p;
   }
-  // A finding's chips before its sentence (findingRows): its priority (P0 and P1 warn, P2 and P3 quiet), the kind the
-  // judge gave it, if any (KINDS), and how the judge sorted it (mark, judgedLine's): "Declined", "Outside the change",
-  // or "Self-heals list" or "Docs list" for one it wrote to that list.
-  function findingChips(p, { heal, no, out }, kind) {
+  // A finding's chips before its sentence (findingRows): its priority (P0 and P1 warn, P2 and P3 quiet), each [E<n>] of
+  // its marks (markChips), the kind the judge gave it, if any (KINDS), and how the judge sorted it (mark, judgedLine's):
+  // "Declined", "Outside the change", or "Self-heals list" or "Docs list" for one it wrote to that list.
+  function findingChips(p, marks, { heal, no, out }, kind) {
     const sort = heal ? (healKind(heal) === 'docs drift' ? 'Docs list' : 'Self-heals list') : no ? 'Declined' : out ? 'Outside the change' : '';
-    return [levelChip(p), ...(kind ? [chip(KINDS[kind.effect], 'quiet')] : []), ...(sort ? [chip(sort, 'quiet')] : [])];
+    return [levelChip(p), ...markChips(marks), ...(kind ? [chip(KINDS[kind.effect], 'quiet')] : []), ...(sort ? [chip(sort, 'quiet')] : [])];
   }
   // The judge's reason for the kind it gave a finding with no judge mark in its line (findingRows), or null when the
   // judge gave it no kind or no reason.

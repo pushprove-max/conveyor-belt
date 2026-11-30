@@ -203,6 +203,8 @@ const LONG_WHY = 'The proof runs with `componentInnerBoxes: 2`, and the manifest
 const TAGGED = '[P2] [E1] conveyor/lib/snapshot.sh:716 The snapshot drops a line. Proof: Run it twice.';
 // A finding the reviewer marked as changing no behaviour, the mark right after its level (prompts.sh REVIEWT).
 const CLEAN = '[P3][cleanup] lib/a.sh:1 The second check is redundant. Proof: line 2 makes it.';
+// A finding with both the cleanup mark and an id after its level.
+const BOTH = '[P3][cleanup] [E3] lib/a.sh:2 The third check is redundant. Proof: line 3 makes it.';
 // One case, so one Board render: cases share no state, as the runner (dashboard-view.helpers.mjs) gives each case to
 // whichever of its workers is free, and these checks only read the rows.
 test('Declined: a finding and its reason draw a level badge, a file link, a bold claim, a Proof label, and code and paths as code', () => {
@@ -210,7 +212,8 @@ test('Declined: a finding and its reason draw a level badge, a file link, a bold
   const data = full();
   data.panels.declined.data.lines = [line({ finding: LONG, why: LONG_WHY, by: 'owner', round: null, findings: null }),
     line({ id: 'd00000000000b', finding: TAGGED, why: 'not worth it', by: 'owner', round: null, findings: null }),
-    line({ id: 'd00000000000c', finding: CLEAN, why: 'not worth it', by: 'owner', round: null, findings: null })];
+    line({ id: 'd00000000000c', finding: CLEAN, why: 'not worth it', by: 'owner', round: null, findings: null }),
+    line({ id: 'd00000000000d', finding: BOTH, why: 'not worth it', by: 'owner', round: null, findings: null })];
   // Bug #437: the panel kept its own copy of this formatting, so a review's output and a blocked card's reason drew the
   // same kind of text another way. It draws through the Board's shared helper (app.js findingText), and draws as before.
   const used = new Set();
@@ -250,13 +253,15 @@ test('Declined: a finding and its reason draw a level badge, a file link, a bold
   assert.equal(f.textContent, LONG.replaceAll('`', ''));
   assert.equal(long.querySelector('.why-text').textContent, LONG_WHY.replaceAll('`', ''));
   // Bug: a finding with a review id after its level ("[P2] [E1] <file>:<line>") lost its badge, bold claim and Proof.
-  const t = rowOf(w, TAGGED).querySelector('.declined-finding');
+  const t = rowOf(w, TAGGED.replace('[E1]', 'E1')).querySelector('.declined-finding');
   assert.equal(t.querySelector('.declined-level').dataset.level, 'P2', 'a review id after the level: the badge is kept');
-  assert.equal(t.querySelector('.declined-ids').textContent, '[E1] ');
+  // Bug it catches: the [E1] id was drawn as bracketed text, not as the chip the Board draws for it elsewhere.
+  assert.deepEqual(Array.from(t.querySelector('.declined-ids').childNodes, (n) => [n.nodeName, n.textContent, n.className || '']),
+    [['SPAN', 'E1', 'chip chip-quiet'], ['#text', ' ', '']], `the finding ${TAGGED}: its E1 id is a chip`);
   assert.equal(t.querySelector('.declined-head a.declined-at').href, `${REPO}/blob/HEAD/conveyor/lib/snapshot.sh#L716`);
   assert.equal(t.querySelector('strong.declined-claim').textContent, 'The snapshot drops a line. ');
   assert.equal(t.querySelector('.declined-proof-label').textContent, 'Proof: ');
-  assert.equal(t.textContent, TAGGED, 'the text is the finding as written');
+  assert.equal(t.textContent, TAGGED.replace('[E1]', 'E1'), 'the text is the finding as written, its E1 chip with no brackets');
   // Bug: a finding with the reviewer's no-behaviour mark ("[P3][cleanup] <file>:<line>") was drawn as plain prose.
   const c = rowOf(w, CLEAN).querySelector('.declined-finding');
   assert.equal(c.querySelector('.declined-level').dataset.level, 'P3', 'the cleanup mark after the level: the badge is kept');
@@ -264,6 +269,12 @@ test('Declined: a finding and its reason draw a level badge, a file link, a bold
   assert.equal(c.querySelector('.declined-head a.declined-at').href, `${REPO}/blob/HEAD/lib/a.sh#L1`);
   assert.equal(c.querySelector('strong.declined-claim').textContent, 'The second check is redundant. ');
   assert.equal(c.textContent, CLEAN, 'the text is the finding as written');
+  // Bug it catches: a head that reads one mark at most after the level loses the [E3] after "[cleanup]", and the place.
+  const shown = BOTH.replace('[E3]', 'E3'), b = rowOf(w, shown)?.querySelector('.declined-finding');
+  assert.ok(b, `the finding ${BOTH} is drawn as ${shown}`);
+  assert.deepEqual(Array.from(b.querySelector('.declined-ids').childNodes, (n) => [n.nodeName, n.textContent]),
+    [['#text', '[cleanup] '], ['SPAN', 'E3'], ['#text', ' ']], `the finding ${BOTH}: its cleanup mark as written, its E3 id a chip`);
+  assert.equal(b.querySelector('.declined-head a.declined-at').href, `${REPO}/blob/HEAD/lib/a.sh#L2`, `the finding ${BOTH}: its place links to its line`);
 });
 
 // Audit UX14. Bug: a line left the panel 7 days after its time with no word before, and said "More than 7 days old"
