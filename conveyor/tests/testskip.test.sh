@@ -43,9 +43,10 @@ t_testskipon() {
   [ -n "$(st 'select(.issue == 7 and .step == "landed") | .sha')" ] && [ "$(git -C "$R" show main:a.txt | grep -c .)" = 2 ] \
     || fail "with the rule on, the card did not land its change: $out"
   recok "$ST/cards.jsonl" "a card with the rule Skip the Test step on"
-  # The Board draws the step as skipped, never as failed, and counts no test run for the card.
-  [ "$(loop snapshot | jq -c '.landed[] | select(.issue == 7) | [(.track.steps[] | select(.name == "Test") | .state), (.track.records | map(.name) | index("tests skipped") != null), .metrics.testRuns]')" = '["skipped",true,0]' ] \
-    || fail "the card's track does not draw its Test step as skipped, or its test line as tests skipped, or it counts a test run: $(loop snapshot | jq -c '.landed[] | select(.issue == 7) | [.track.steps, (.track.records | map(.name)), .metrics.testRuns]')"
+  # The Board draws the step as skipped, never as failed, and counts no test run for the card. Its tests skipped
+  # record is skipped too: a record of state done drew a Done chip beside "Tests skipped" in the timeline.
+  [ "$(loop snapshot | jq -c '.landed[] | select(.issue == 7) | [(.track.steps[] | select(.name == "Test") | .state), [.track.records[] | select(.name == "tests skipped") | .state], .metrics.testRuns]')" = '["skipped",["skipped"],0]' ] \
+    || fail "the card's track does not draw its Test step as skipped, or its test line as one tests skipped record of state skipped, or it counts a test run: $(loop snapshot | jq -c '.landed[] | select(.issue == 7) | [.track.steps, (.track.records | map([.name, .state])), .metrics.testRuns]')"
 }
 
 # Bug it catches: the rule, off in a new project, changed a card's Test step; or it could not be turned off again. Off

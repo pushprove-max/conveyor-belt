@@ -205,7 +205,9 @@
                     elif $l.result == "split" then "would split for its size: \($l.grown.files) files" else "kept at its size: \($l.grown.files) files" end)
                   else $l.step end),
                  state: (if ($l.step == "test" and $l.result == "fail") or ($l.step == "issue" and $l.result != "ok") or ($l.step == "review" and ($l.result | IN("fail", "stopped")))
-                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") then "failed" else "done" end),
+                   or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") then "failed"
+                   # A test line of result skipped (cardlanding(), lib/cardland.sh: no test ran) is skipped, never done.
+                   elif $l.step == "test" and $l.result == "skipped" then "skipped" else "done" end),
                  sec: (if $l.step == "picked" then null elif $l.step == "judge" then $l.sec // null else $l.took // null end), at: $l.time}
                 # A filed line's outside: the findings the judge found outside the card's change, each {finding, issue}.
                 + (if $l.step == "filed" then {n: ($l.n // 0)} + (if $l.outside then {outside: $l.outside} else {} end) elif $l.step == "review" then {counts: ($l.counts // null), judge: ($l.judge // null)}
