@@ -145,7 +145,9 @@ the note under **Pause all projects** say what the button does, at each width.
     reviewer's verdict (**Evidence holds** when the evidence is good). When the builder gave no line for the item, the
     block says so, and when the review gave no verdict, the block has no Reviewer row. The left rule of the block is
     green for an item that is met, amber for an item that is not met or that the check failed, and grey when the
-    builder gave no line. Code shows as code, and each sentence is on its own line. With every project shown, these lines do not
+    builder gave no line. Code shows as code, and each sentence is on its own line. A **Likely** or **Uncertain** chip
+    marks what the session did not verify. A finding's level (**P0** to **P3**) and evidence level (**E1** to **E9**)
+    show as chips too. With every project shown, these lines do not
     show: pick a project. In On the belt, a card that lets another card land first shows "Waiting behind #N". When that other card has no issue, it shows the card's name in place of
     #N. Hover
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows

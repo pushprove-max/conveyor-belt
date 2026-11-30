@@ -178,6 +178,31 @@ test('a code span of more than 56 characters in these parts is its own code bloc
   assert.equal(t.querySelector(':scope > code').textContent, place);
 });
 
+// Bug it catches: a session's [likely] or [uncertain] tag and a finding's leading [P1] and [E3] marks showed as
+// bracketed plain text beside the Board's chips. fill draws each as its chip, the brackets dropped and the words round
+// it kept, also for marks that lead a line after a label or have a kind mark between them; other bracketed text, a
+// [P1] a sentence quotes and a tag in a code span stay as written.
+test('fill draws [likely], [uncertain] and a leading [P<n>] and [E<n>] as chips, and other bracketed text as text', () => {
+  const w = boot({ list: ['health'] }), T = w.DASH_APP.text;
+  const part = (n) => (n.nodeType === 3 ? n.data : [n.tagName === 'SPAN' ? n.className : n.tagName, n.textContent, ...(n.title ? [n.title] : [])]);
+  const drawn = (s) => Array.from(T.fill(w.document.createElement('div'), s, null, new Set(), 'x').querySelectorAll('.x-line'), (l) => Array.from(l.childNodes, part));
+  const cases = [
+    ['[uncertain] I did not run it.', [[['chip chip-warn', 'Uncertain', 'Not verified by the session: uncertain'], ' I did not run it.']]],
+    ['[likely] I did not run it.', [[['chip chip-info', 'Likely', 'Not verified by the session: likely'], ' I did not run it.']]],
+    ['It reads [Likely] the file, see lib/a.sh:3 [UNCERTAIN]', [['It reads ', ['chip chip-info', 'Likely', 'Not verified by the session: likely'], ' the file, see ', ['CODE', 'lib/a.sh:3'], ' ', ['chip chip-warn', 'Uncertain', 'Not verified by the session: uncertain']]]],
+    ['[P1] [E3] text', [[['chip chip-warn', 'P1'], ' ', ['chip chip-quiet', 'E3', 'Evidence level 3'], ' text']]],
+    ['[P2][E1] a. [P0] b', [[['chip chip-quiet', 'P2'], ['chip chip-quiet', 'E1', 'Evidence level 1'], ' a. '], [['chip chip-warn', 'P0'], ' b']]],
+    // A judge's OUTSIDE line, then a finding on its next line (the reviewer text conveyor/tests/donewhen.test.sh reads).
+    ['OUTSIDE: [P3] lib/r.sh:4 the words\n[P1] no case', [['OUTSIDE: ', ['chip chip-quiet', 'P3'], ' ', ['CODE', 'lib/r.sh:4'], ' the words\n', ['chip chip-warn', 'P1'], ' no case']]],
+    // A re-review's form: a kind mark between the level and the id (prompts.sh REREVIEW).
+    ['[P3][cleanup] [E3] text', [[['chip chip-quiet', 'P3'], '[cleanup] ', ['chip chip-quiet', 'E3', 'Evidence level 3'], ' text']]],
+    ['[note] text', [['[note] text']]],
+    ['[P4] [E0] [p1] text', [['[P4] [E0] [p1] text']]],
+    ['it prints "a; [P1] b"', [['it prints "a; [P1] b"']]],
+    ['Run `[likely]` now.', [['Run ', ['CODE', '[likely]'], ' now.']]]];
+  for (const [s, want] of cases) assert.deepEqual(drawn(s), want, `fill of ${JSON.stringify(s)}`);
+});
+
 // Bug it catches: a finding title whose place fill linked to GitHub (the Lanes preview, a held follow-up) kept a place
 // of more than 56 characters in the line, as textParts() left each code span in a link inline.
 test('a linked place of more than 56 characters in a finding title is its own code block, its link kept', () => {

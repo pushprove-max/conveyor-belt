@@ -20,6 +20,30 @@
   // A card's title that is a review finding: "[P1] <path>:<line> <sentence>", the fix review's ids and a "[cleanup]"
   // mark after the level not drawn (as app-text.js FINDING reads them).
   const TITLE = /^\[(P[0-3])\]\s*(?:\[(?:E\d+|F\d+|cleanup)\]\s*)*((?:[A-Za-z0-9_.~-]+\/)*[A-Za-z0-9_.~-]+:\d+(?:[-–]\d+)?)[:,]?\s+(\S[\s\S]*)$/;
+  // A finding's level as a chip: P0 and P1 warn, P2 and P3 quiet.
+  const levelChip = (p) => chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet');
+  // The tags fill draws as chips (tagged): a session's [likely] or [uncertain] (conveyor/rules/card-core.md), in any
+  // case and at any place in a text, and a review finding's [P0] to [P3] and [E1] to [E9] marks in the run of marks
+  // that leads a sentence or a line (MARKS), after a label in capitals ("OUTSIDE: [P3]") too, other marks between
+  // them ("[P3][cleanup] [E3]"). A "[P1]" a proof quotes inside a sentence stays text, and so does other bracketed text.
+  const TAG = /\[(likely|uncertain)\]/gi, MARK = /\[(P[0-3]|E[1-9])\]/g;
+  const MARKS = /(?:^|(?<=\n))[ \t]*(?:[A-Z]+:[ \t]*)?(?:\[[A-Za-z]+[0-9]*\][ \t]*)+/g;
+  // A tag's chip, its word with no brackets. data-tag is the tag as written, which findingTitle reads back.
+  function tagChip(t) {
+    const w = t.toLowerCase(), c = t[0] === 'P' ? levelChip(t) : t[0] === 'E' ? chip(t, 'quiet') : chip(w[0].toUpperCase() + w.slice(1), w === 'likely' ? 'info' : 'warn');
+    if (t[0] !== 'P') c.title = t[0] === 'E' ? `Evidence level ${t.slice(1)}` : `Not verified by the session: ${w}`;
+    c.dataset.tag = t;
+    return c;
+  }
+  // Text s with its tags (TAG, and each MARK of a MARKS run; one at the start of s only when lead: s starts a sentence)
+  // given to put as chips, and each run of text between them to text, in order, the words unchanged.
+  function tagged(s, lead, text, put) {
+    const tags = Array.from(s.matchAll(TAG), (m) => [m.index, m[0].length, m[1]]);
+    for (const r of s.matchAll(MARKS)) if (lead || r.index) for (const m of r[0].matchAll(MARK)) tags.push([r.index + m.index, m[0].length, m[1]]);
+    let at = 0;
+    for (const [i, n, t] of tags.sort((a, b) => a[0] - b[0])) { if (i > at) text(s.slice(at, i)); put(tagChip(t)); at = i + n; }
+    if (at < s.length) text(s.slice(at));
+  }
   // Each code span in el of more than CODE_MAX characters, a link to a file's line too, as its own code block.
   function codeBlocks(el) {
     el.querySelectorAll('code.why-code').forEach((c) => {
@@ -30,7 +54,8 @@
   // Text s as fill draws it, with no links (no repository is known here), into el.
   const filled = (el, s, cls) => codeBlocks(fill(el, s, null, new Set(), cls));
   // A text of SENTENCES_MIN characters or more with two sentences or more: one list item a sentence, after a "Next:"
-  // label when it starts with one. Its textContent is kept: the space after "Next:" and each sentence's own space stay.
+  // label when it starts with one. Its textContent is kept, but for a tag fill draws as its chip, with no brackets
+  // (tagged): the space after "Next:" and each sentence's own space stay.
   // An element with elements in it (a link, a chip) is left as drawn.
   function sentenceList(el) {
     const text = el.textContent.trim();
@@ -45,8 +70,10 @@
   }
   // A card's title that is a finding (TITLE): its level as a chip (P0 and P1 warn, P2 and P3 quiet), its sentence, and
   // its place as a code span. A title is read when it is plain text or only what fill drew of it (its sentence lines,
-  // code spans and links: the Held group's cards with no GitHub issue, the Lanes preview); any other is left as drawn.
-  const FILLED = 'span[class$="-line"], code, a';
+  // code spans, links and tag chips: the Held group's cards with no GitHub issue, the Lanes preview); any other is left
+  // as drawn. A tag chip fill drew (tagged) is read as its tag in brackets, as the title was written.
+  const FILLED = 'span[class$="-line"], code, a, .chip[data-tag], .chip[data-tag] *';
+  const untag = (el) => { el.querySelectorAll('.chip[data-tag]').forEach((c) => c.replaceWith(`[${c.dataset.tag}]`)); return el; };
   // The nodes of a title fill drew from its sentence on (at: where the sentence starts in el's text), moved out of el:
   // its code spans and its links to the repository kept, as fill's text has no backticks left to draw them again.
   // Each sentence line is a title line, drawn in the title's line.
@@ -63,15 +90,16 @@
   }
   function findingTitle(el) {
     const plain = Array.from(el.querySelectorAll('*')).every((c) => c.matches(FILLED));
-    const text = el.textContent, trimmed = text.trim(), m = plain ? TITLE.exec(trimmed) : null;
+    const text = untag(el.cloneNode(true)).textContent, trimmed = text.trim(), m = plain ? TITLE.exec(trimmed) : null;
     if (!m) return;
+    untag(el);
     // The place as fill linked it (to the file in the repository) is kept, its code span drawn as the title's place.
     const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === m[2] && a.querySelector('code'));
     if (link) link.querySelector('code').className = 'why-code title-at';
     // A title fill drew keeps its sentence's nodes; a plain one is drawn through fill here (no repository is known).
     const at = text.length - text.trimStart().length + trimmed.length - m[3].length;
     const said = el.children.length ? saidOf(el, at) : fill(h('span', 'title-said'), m[3], null, new Set(), 'title');
-    el.replaceChildren(chip(m[1], m[1] === 'P0' || m[1] === 'P1' ? 'warn' : 'quiet'), ' ', said, ' ', link || h('code', 'why-code title-at', m[2]));
+    el.replaceChildren(levelChip(m[1]), ' ', said, ' ', link || h('code', 'why-code title-at', m[2]));
     codeBlocks(el);
   }
   // A Metrics or Cost cell or step line of JOINED_MIN characters or more that joins its parts with " · " (else "; "):
@@ -374,6 +402,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { textParts, tagged, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();
