@@ -5,8 +5,8 @@
 # (`conveyor.sh snapshot`), read now, shows it busy is taken out, and "idle" with it from that repo's part of the
 # wake's first line; a wake left with no other line is removed. A wake can wait in pending through a whole turn (the
 # held waiter) and a /restart, and a `control release` or a `shut --done` in that time makes an issue ready to pick:
-# relayed as it was put, the wake told the Foreman that Conveyor was idle when it was not. Prints the number of wakes
-# removed whole.
+# relayed as it was put, the wake told the Foreman that Conveyor was idle when it was not. Prints the wakes it listed
+# (below), then, on the last line, the number of wakes removed whole.
 # Only a snapshot shown built after the last change of the control record and the card records (controlNewer and
 # recordsNewer both false, commands/snapshot.sh) tells: the kept one, read first, can be older than a release made while
 # the wake waited, and its empty queue then reads idle; an engine pinned from before controlNewer gives no controlNewer. Any
@@ -20,6 +20,9 @@
 # last goes now: the last one read idle is read again until it is the last read. Each other idle line is held back:
 # it leaves its wake and goes in a file of its own, pending/<name>.later, which the next run puts back in pending, as
 # <name>.wake, before it reads, so the next stop reads it again. deliver runs this last.
+# A wake the watcher puts after the list below (during a record's read, or after the last one) was read by no check
+# here, and a release can have come since its idle line was put: it is not changed here, and pending_run (given the
+# list) does not relay it when it has an idle line; the next deliver reads it.
 # fd 7 (the waiter's waiter.lock) is closed first: a read of a kept snapshot that is due starts its rebuild in the
 # background (commands/snapshot.sh), which would hold the lock past the waiter's end, and the next stop would wait on it.
 set -u
@@ -43,7 +46,10 @@ busy() {
   fi
   ! jq -e "$IDLE"' idle' <<<"$snap" > /dev/null 2>&1 || return 1
 }
-repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --arg t ": $IDLETEXT" 'select(endswith($t)) | rtrimstr($t) | select(test("^[A-Za-z0-9._-]+$"))' 2>/dev/null | sort -u)
+# The wakes read here, listed before any snapshot read: printed, a path a line, for deliver's pending_run.
+wakes=("$PENDING"/*.wake)
+for f in "${wakes[@]}"; do [ ! -f "$f" ] || printf '%s\n' "$f"; done
+repos=$(cat "${wakes[@]}" 2>/dev/null | jq -Rr --arg t ": $IDLETEXT" 'select(endswith($t)) | rtrimstr($t) | select(test("^[A-Za-z0-9._-]+$"))' 2>/dev/null | sort -u)
 [ -n "$repos" ] || { echo 0; exit 0; }
 gone='[]' later='' idle='' last=''
 while IFS= read -r repo; do
@@ -67,7 +73,7 @@ fi
 out=$(jq -c --arg l "$later" '. + ($l | split("\n") | map(select(. != "")))' <<<"$gone")
 n=0
 if [ "$out" != '[]' ]; then
-  for f in "$PENDING"/*.wake; do
+  for f in "${wakes[@]}"; do
     [ -f "$f" ] && grep -qF -- ": $IDLETEXT" "$f" || continue
     t=$(jq -Rrs --arg t "$IDLETEXT" --argjson gone "$out" 'split("\n") | (if .[-1] == "" then .[:-1] else . end)
       | [.[1:][] | select(. as $s | any($gone[]; $s == "\(.): \($t)"))] as $out

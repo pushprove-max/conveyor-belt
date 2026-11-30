@@ -103,6 +103,32 @@ done
 [ "$fired" = 1 ] || fail "no stop read beta, so alpha's release never came: beta's reads $(cat "$SNAPD/beta.reads" 2>/dev/null)"
 }
 
+# Alpha's idle wake waits; while the stop reads alpha, the watcher puts beta's idle wake, and beta's only held issue is
+# released before that read returns (alpha's .then writes both); a disk alert is put then too. Alpha's read is the
+# last one, so after it no read comes before the relay. Bug caught: the stop listed the wakes before it read alpha,
+# so it never read beta, and the relay (pending_run lists the wakes again) relayed beta's stale line. A wake with an
+# idle line put after the list is not relayed and stays pending as it was put (a wake removed would never wake again:
+# the watcher marked its key reported); a wake with no idle line, the alert, is relayed at once. The next stop reads
+# beta busy and leaves it out.
+t_arrived() {
+fixture arrived
+local b="$FD/pending/20261130T100100Z-1-b.wake"
+alphawake; snap alpha "$IDLESNAP"; snap beta "$IDLESNAP"
+printf '%s\n' "printf '%s\\n' 'Conveyor: beta: idle' 'beta: $IT' > \"\$CONVEYOR_FOREMAN_DIR/pending/20261130T100100Z-1-b.wake\"" \
+  "printf '%s\\n' 'Alert: disk low' > \"\$CONVEYOR_FOREMAN_DIR/pending/20261130T100200Z-1-c.wake\"" \
+  "printf '%s\\n' '$NEXTSNAP' > \"\$SNAPD/beta\"" > "$SNAPD/alpha.then"
+stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: idle\nalpha: '"$IT"$'\nAlert: disk low' ] \
+  || fail "for alpha's idle wake pending, beta's idle wake and a disk alert put and beta released while alpha was read, the stop relayed (exit $rc): $(cat "$T/wake")"
+[ "$(cat "$b" 2>/dev/null)" = $'Conveyor: beta: idle\nbeta: '"$IT" ] \
+  || fail "for beta's idle wake put while alpha was read, the stop did not leave it pending as put: $(cat "$b" 2>&1)"
+rm -f "$SNAPD/alpha.then"
+printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T110000Z-1-c.wake"
+stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for beta's idle line held back at the stop before and beta's snapshot now with #5 to pick, the next stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
 # Both idle wakes wait and both projects stay idle. Bug caught: a line held back was lost, as the watcher marked its
 # key reported when it put it. The first stop relays beta's line, read last; the next stop relays alpha's.
 t_both() {
@@ -214,6 +240,7 @@ snap alpha "$NEXTSNAP"; snap beta "$IDLESNAP"; stop; rc=$?
 }
 
 cases=(released kept cap during both slow heldunread pinned lock unread two)
+cases=(released kept cap during arrived both slow pinned lock unread two)
 SEL=${*:-${cases[*]}}
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 for c in $SEL; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
