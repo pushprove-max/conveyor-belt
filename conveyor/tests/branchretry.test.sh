@@ -320,7 +320,10 @@ if [ -n "${BM_INSNAP:-}" ] && [ "$rc" = 0 ]; then
 fi
 exit "$rc"
 EOF
-  } > "$s/bin/python3" && cat > "$s/flockbin/flock" <<'EOF' || fail "the stand-ins could not be written"
+  } > "$s/bin/python3" || fail "the python3 stand-in could not be written"
+  # Two commands, not `... && cat <<'EOF' || fail`: bash 5.2's `declare -f`, which the runner sends each case through
+  # (lib.sh), prints the `||` after the here-document's end word, so the case did not load ("command not found").
+  cat > "$s/flockbin/flock" <<'EOF' || fail "the flock stand-in could not be written"
 #!/usr/bin/env bash
 if [ "$*" = 5 ] && mkdir "$BM_S/flock.first" 2>/dev/null; then
   if "$BM_FL" -n 5; then touch "$BM_S/flock.got"; exit 0; fi

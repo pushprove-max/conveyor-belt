@@ -38,7 +38,8 @@ NO_BENEFIT='Not run: each issue you file needs a line "Benefit: <the live case i
 # interrupt the paragraph.
 unfenced() {
   awk -v inline="$1" -v bq="$2" -v q="'" -v dq='"' '
-    function strip(x) { sub(/^[ ]?[ ]?[ ]?/, "", x); return x }
+    # strip: x without up to 3 leading spaces. No run of `?` ends a regex here: mawk 1.3.4 20240123 matches it shortest.
+    function strip(x,   i) { for (i = 0; i < 3 && substr(x, 1, 1) == " "; i++) x = substr(x, 2); return x }
     function isq(c) { return bq == "" ? (c == q || c == dq) : c == bq }
     function tab(v, ch) { return ch == " " ? v + 1 : v + 4 - v % 4 }
     # col: the column of the first character of x that is not a space or a tab
@@ -63,8 +64,7 @@ unfenced() {
         for (i = r + 1; substr(x, i, 1) ~ /^[ \t]$/; i++) v = tab(v, substr(x, i, 1))
         s = ""; for (g = v - b - W - r; g > 0; g--) s = s " "
         x = m s substr(x, i)
-        match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])[ ][ ]?[ ]?[ ]?/); r = RLENGTH
-        if (substr(x, r + 1, 1) == " ") r -= 3
+        match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])/); r = RLENGTH; match(substr(x, r + 1), /^[ ]+/); r += RLENGTH > 4 ? 1 : RLENGTH
         if (!W) { W1 = r; match(m, /^[ ]*/); I1 = RLENGTH }
         W += r; M[++nm] = W; x = substr(x, r + 1) }
       return W ? x : strip(x) }
@@ -146,9 +146,9 @@ unfenced() {
 # text starts: FC_CASE, read by masked with each character made x that was read in a quote opened inside the part, qd
 # the depth of the last quote open at it), so a `#` line in `"$(cat <<EOF` ... `)"` is a comment; a comment there hides
 # its `)`, but not the backquote that ends a backquote part (one in a quote or not), as Bash finds that end first; an
-# escaped backquote (`\``) in such a comment ends no part.
+# escaped backquote (`\``) in such a comment ends no part. It and unquoted keep the length in bytes (LC_ALL=C, gawk).
 uncommented() {
-  awk "$FC_CASE"'function masked(p, a, z,  r, j) { for (j = a; j <= z; j++) r = r (qd[j] > p ? "x" : substr(o, j, 1)); return r }
+  LC_ALL=C awk "$FC_CASE"'function masked(p, a, z,  r, j) { for (j = a; j <= z; j++) r = r (qd[j] > p ? "x" : substr(o, j, 1)); return r }
     { s = s (NR > 1 ? "\n" : "") $0 }
     END {
       ws = 1; d = 0; m[0] = ""
@@ -185,7 +185,7 @@ uncommented() {
 # where its text starts (FC_CASE). A line continuation (a backslash before a newline) in a double quote is kept as
 # written, as Bash drops it there and joins the word (`"crea\<newline>te"` is `create`); in a $'...' it is text, made x.
 unquoted() {
-  awk "$FC_CASE"'{ s = s (NR > 1 ? "\n" : "") $0 }
+  LC_ALL=C awk "$FC_CASE"'{ s = s (NR > 1 ? "\n" : "") $0 }
     END {
       d = 0; m[0] = ""
       for (i = 1; i <= length(s); i++) {
