@@ -938,7 +938,12 @@ fresh_control
 # review): Merge took no number, so the host merged whatever pull request was open, not the one the confirm showed.
 fresh_control
 [ "$(ctl "$(act merge-pr 7)")" = 200 ] && [ "$(calls)" = "CONVEYOR_MAIN=$HM pr merge 7" ] || fail "merge_pr_reaches_conveyor: POST /control $(act merge-pr 7) answered '$(cat "$M/ctl.out")', ran '$(calls)'"
-for x in '' '7 8' '0' 'x'; do
+# Bug (#2024): the browser's time zone did not reach the host, so a merge GitHub's limit refused gave its reset time
+# in the host's zone; a zone that is not a zone name must not reach a command.
+fresh_control
+[ "$(ctl "$(act merge-pr 7 --time America/New_York)")" = 200 ] && [ "$(calls)" = "CONVEYOR_MAIN=$HM pr merge 7 --time America/New_York" ] \
+  || fail "merge_pr_sends_zone: POST /control $(act merge-pr 7 --time America/New_York) answered '$(cat "$M/ctl.out")', ran '$(calls)'"
+for x in '' '7 8' '0' 'x' '7 --time' '7 --time a;b' '7 --zone UTC' '7 --time UTC 8'; do
   fresh_control
   # shellcheck disable=SC2086 # each word of x is one argument
   [ "$(ctl "$(act merge-pr $x)")" = 400 ] && [ -z "$(calls)" ] || fail "merge_pr_takes_one_number: POST /control $(act merge-pr $x) answered '$(cat "$M/ctl.out")', ran '$(calls)'"

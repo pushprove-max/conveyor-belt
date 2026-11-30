@@ -3,9 +3,10 @@
 # timeout: 120
 # What the README (the front page) holds: its sections in order, no OWNER placeholder, and CONTRIBUTING.md,
 # CODE_OF_CONDUCT.md and SECURITY.md there and linked (the engine reference and the issue forms from CONTRIBUTING.md);
-# the brand, badges, diagram and demo GIF shown, and each file the README links or shows in the repo. Its Install, Set
-# up and Start parts are the user's steps alone: at most one code block, and no host file, terms file, CONVEYOR_MAIN or
-# clone, which setup does (conveyor/tests/setup.test.sh, setupfresh, runs it so). And what the pages hold (the README
+# the brand, badges, diagram and Belt 3D GIF shown, and each file the README links or shows in the repo. Its Install
+# part and Quick start's Set up and Start parts are the user's steps alone: Claude Code slash commands in their code
+# blocks, and no host file, terms file, CONVEYOR_MAIN, clone or conveyor.sh, which setup does
+# (conveyor/tests/setup.test.sh, setupfresh, runs it so). And what the pages hold (the README
 # and docs/*.md, which the README links for the rest): each part of the belt, every command conveyor.sh takes, named,
 # and each slash command they name one of the plugin's commands.
 set -uo pipefail
@@ -17,17 +18,19 @@ fail() { echo "FAIL [readme]: $*" >&2; exit 1; }
 # issue forms (bug: a reporter finds no private way to report a vulnerability).
 R=$SRC/README.md
 PAGES=("$R" "$SRC"/docs/*.md)
-want='Requirements Install Set_up Start The_Board Tests /units Foreman License'
+want='What_Conveyor_is Install Core_features All_features Quick_start Commands Requirements Documentation License'
 got=$(sed -n 's/^## //p' "$R" | tr ' ' _ | grep -xF -f <(tr ' ' '\n' <<<"$want") | tr '\n' ' ')
 [ "${got% }" = "$want" ] || fail "the README's sections are not, in this order: $want (it has: $got)"
-# Bug (#176): a new user skipped the test map at setup, and every card ran the whole suite. The section right after
-# Set up says what the map does and links its settings (a page has no behaviour to run, so its text is checked).
-[ "$(sed -n 's/^## //p' "$R" | grep -A1 -xF 'Set up' | sed -n 2p)" = 'The test map' ] || fail "the README's section after Set up is not The test map"
-awk '/^## / { on = ($0 == "## The test map"); next } on' "$R" | grep -qF '](docs/configuration.md#the-test-map)' \
-  || fail "the README's test map section does not link docs/configuration.md#the-test-map"
-# Bug (#638): the front page did not name the Tests page, one of the Board's main parts. Its Tests section links it.
-awk '/^## / { on = ($0 == "## Tests"); next } on' "$R" | grep -qF '](docs/board.md#tests-page)' \
-  || fail "the README's Tests section does not link docs/board.md#tests-page"
+# Bug (#176): a new user skipped the test map at setup, and every card ran the whole suite. The part of Quick start
+# right after Set up says what the map does and links its settings (a page has no behaviour to run, so its text is
+# checked).
+[ "$(sed -n 's/^### //p' "$R" | grep -A1 -xF 'Set up' | sed -n 2p)" = 'The test map' ] || fail "the README's part after Set up is not The test map"
+grep -qF '](docs/configuration.md#the-test-map)' <(awk '/^##+ / { on = ($0 == "### The test map"); next } on' "$R") \
+  || fail "the README's test map part does not link docs/configuration.md#the-test-map"
+# Bug (#638): the front page did not name the Tests page, one of the Board's main parts. The Tests part of All
+# features links it.
+grep -qF '](docs/board.md#tests-page)' <(awk '/^##+ / { on = ($0 == "### Tests"); next } on' "$R") \
+  || fail "the README's Tests part does not link docs/board.md#tests-page"
 ! grep -qw OWNER "$R" || fail "the README still says OWNER where the account name belongs"
 for s in 'judge' 'Declined' 'with no second run' '/conveyor-belt:foreman' 'setup --foreman' 'lane fast review' \
   'lane fast land' 'lane fast reset' 'Research lane**, read-only' '/conveyor-belt:review' '/conveyor-belt:away' \
@@ -45,16 +48,16 @@ for f in conveyor/README.md .github/ISSUE_TEMPLATE/; do
   [ -e "$SRC/$f" ] && grep -qF "]($f)" "$SRC/CONTRIBUTING.md" || fail "$f is missing, or CONTRIBUTING.md does not link it"
 done
 grep -q 'Contributor Covenant' "$SRC/CODE_OF_CONDUCT.md" || fail "the code of conduct is not the Contributor Covenant"
-# The visuals: the brand, the badges, the diagram and the demo GIF are shown. Bug: a picture dropped from the README.
-for s in 'src="docs/brand.svg"' 'src="https://img.shields.io/' 'src="docs/how-it-works.svg"' 'src="docs/demo.gif"'; do
+# The visuals: the brand, the badges and the diagram are shown (the owner removed the demo video). Bug: a picture
+# dropped from the README.
+for s in 'src="docs/brand.svg"' 'src="https://img.shields.io/' 'src="docs/how-it-works.svg"'; do
   grep -qF -- "$s" "$R" || fail "the README does not show: $s"
 done
-# Bug (#641): the Belt 3D GIF missing, moved away from the diagram, or shown with no alt text. It is the picture
-# directly before the diagram, and its alt text says what it shows.
-pics=$(grep -oE '<img [^>]*src="docs/[^"]+"[^>]*>' "$R")
-before=$(grep -B1 -F 'src="docs/how-it-works.svg"' <<<"$pics" | head -1)
-grep -qF 'src="docs/belt-3d.gif"' <<<"$before" || fail "the picture directly before docs/how-it-works.svg is not docs/belt-3d.gif"
-grep -qE 'alt="[^"]{20,}"' <<<"$before" || fail "docs/belt-3d.gif has no alt text that says what it shows"
+# Bug (#641): the Belt 3D GIF missing, or shown with no alt text. Its alt text says what it shows. (It is no longer
+# the picture before the diagram: the diagram moved into What Conveyor is.)
+gif=$(grep -oE '<img [^>]*src="docs/belt-3d.gif"[^>]*>' "$R")
+[ -n "$gif" ] || fail "the README does not show docs/belt-3d.gif"
+grep -qE 'alt="[^"]{20,}"' <<<"$gif" || fail "docs/belt-3d.gif has no alt text that says what it shows"
 # Each file the README links or shows is in the repo. Bug: a link or picture to a file that was moved or never added.
 while read -r f; do
   [ -e "$SRC/$f" ] && [ -n "$(git -C "$SRC" ls-files -co --exclude-standard -- "$f")" ] || fail "the README links $f, which the repo does not have"
@@ -67,12 +70,15 @@ while read -r c; do
   grep -qE "\`(conveyor\.sh )?${c}[ \`]" "${PAGES[@]}" || fail "no page names the command conveyor.sh $c"
 done <<<"$cmds"
 # Bug (#630): the user's steps on the front page asked for a clone, a host file and a terms file written by hand, and
-# a foreground run with CONVEYOR_MAIN, which setup does or the docs hold. Install, Set up and Start together: at most
-# one code block, and none of those. Nor conveyor.sh: setup does not put it on PATH, so a bare `conveyor.sh` command
-# there fails with "command not found" on a fresh machine.
-steps=$(awk '/^## / { on = ($0 ~ /^## (Install|Set up|Start)$/); next } on' "$R")
+# a foreground run with CONVEYOR_MAIN, which setup does or the docs hold. Install and Quick start's Set up and Start:
+# each line of their code blocks is a Claude Code slash command (the plugin's install, `/plugin ...`, and its own
+# commands, `/conveyor-belt:...`), and none of those. A line such as `/usr/bin/git status` starts with a slash too,
+# but is a shell command. Nor conveyor.sh: setup does not put it on PATH, so a bare `conveyor.sh` command there fails
+# with "command not found" on a fresh machine.
+steps=$(awk '/^##+ / { on = ($0 ~ /^(## Install|### Set up|### Start)$/); next } on' "$R")
 [ -n "$steps" ] || fail "the README has no Install, Set up or Start part"
-[ "$(grep -c '^```' <<<"$steps")" -le 2 ] || fail "the README's Install, Set up and Start parts hold more than one code block"
+shell=$(awk '/^```/ { code = !code; next } code' <<<"$steps" | grep -vE '^/(plugin [a-z]|conveyor-belt:[a-z])')
+[ -z "$shell" ] || fail "the README's Install, Set up and Start parts hold a step that is not a Claude Code slash command: $shell"
 for s in host.json terms CONVEYOR_MAIN 'git clone' conveyor.sh; do
   ! grep -qF -- "$s" <<<"$steps" || fail "the README's Install, Set up and Start parts name $s"
 done

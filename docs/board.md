@@ -1088,6 +1088,8 @@ merges the pull request at once, with a merge commit. While the merge runs, the 
 it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
 shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub refuses the merge (a failed check, a conflict), the
 pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
+When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
+it resets at HH:MM", in your browser's time zone. Click **Merge the pull request** again after that time.
 
 ## Release
 

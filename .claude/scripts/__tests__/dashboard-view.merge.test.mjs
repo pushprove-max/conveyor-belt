@@ -40,6 +40,8 @@ test('Rules: Merge PR shows the pack\'s value while the record sets none, and is
 // Bugs this guards (D1): the Merge button did not show while a pull request is open, without its card count and link,
 // merged on one click (a merge cannot be undone), or sent nothing; it showed with no pull request open. Bug (#2011,
 // review): Merge sent no number, so the host merged whatever pull request was open then, not the #12 the confirm showed.
+// Bug (#2024): Merge sent no time zone, so a merge GitHub's limit refused gave its reset time in the host's zone, not
+// the browser's (the helpers set TZ to America/New_York).
 test('Control: Merge shows the open pull request with its cards and link, and merges on a second click', async () => {
   const w = boot({ tab: 'control' });
   deliver(w, data({ pr: PR }));
@@ -49,7 +51,7 @@ test('Control: Merge shows the open pull request with its cards and link, and me
   assert.equal(act(pushP(w), 'merge-pr').dataset.guard, 'final');
   assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [], 'the first click only asks');
   assert.match(act(pushP(w), 'merge-pr').textContent, /Click again to merge pull request #12/);
-  assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [{ action: 'merge-pr', args: ['12'], repo: 'sample' }]);
+  assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [{ action: 'merge-pr', args: ['12', '--time', 'America/New_York'], repo: 'sample' }]);
   next(w, data());
   assert.equal(part(w), null, 'no pull request open: no Merge');
 });
@@ -64,7 +66,7 @@ test('Control: a first click on Merge for #12 does not arm Merge for #13 after a
   assert.match(part(w).textContent, /#13/);
   assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [], 'the first click for #13 only asks');
   assert.match(act(pushP(w), 'merge-pr').textContent, /Click again to merge pull request #13/);
-  assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [{ action: 'merge-pr', args: ['13'], repo: 'sample' }]);
+  assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [{ action: 'merge-pr', args: ['13', '--time', 'America/New_York'], repo: 'sample' }]);
 });
 
 // The host's answer to Merge: GitHub took it (200), had at `at` (X-Answered-At, whole seconds; null: no time).
@@ -79,7 +81,7 @@ test('Control: a merged pull request leaves at the answer, and a snapshot that s
   const w = boot({ tab: 'control' });
   deliver(w, data({ pr: PR }));
   w.reply = merged();
-  assert.deepEqual(await merge(w), [{ action: 'merge-pr', args: ['12'], repo: 'sample' }]);
+  assert.deepEqual(await merge(w), [{ action: 'merge-pr', args: ['12', '--time', 'America/New_York'], repo: 'sample' }]);
   assert.equal(part(w), null, 'after the answer, with no new snapshot: no #12 and no Merge');
   next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 - 5000).toISOString() });
   assert.equal(part(w), null, 'a snapshot begun before the answer still lists #12: it stays off');

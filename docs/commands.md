@@ -150,8 +150,10 @@
 the project's checkout.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
-commit, or the commit and checkout of the running loop. If that copy is not there, the command changes nothing and
-names the two commits. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
+commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
+running loop. If the pack's commit or the loop's commit is not installed, the command changes nothing and names the
+two commits. If the pack has no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
+command runs on the copy it was started from. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
 `machine-restart` and `state-dir` choose or start their engine themselves, so they always run on the copy they were
 started from. An older copy without this check runs its own code on the project's state, so start each command from
 the copy the project runs.
@@ -234,6 +236,10 @@ Tests:
   does not fail. `<who>` is the Merge button, the loop, the release, or GitHub when it was merged on GitHub.
   `pr merge <n>` merges only pull request `<n>`. When a different pull request is open, it merges nothing and fails.
   The Board's Merge and the pane's Merge send the number of the pull request that they show.
+  When GitHub's limit for the account refuses the merge, the reason starts with `GitHub's limit for this account is used
+  up; it resets at HH:MM`. `pr merge <n> --time <zone>` gives that time in the time zone `<zone>`, such as
+  `America/New_York`. The Board's Merge sends the browser's time zone. With no `--time`, the time is in the zone of
+  the machine that runs Conveyor.
 - `lint` runs the pack's lint commands ([Lint](configuration.md#lint)) on the worktree it is called in. It reads the
   worktree as `git add -A` would stage it, so it sees an edit that is not staged and a file that is not tracked. It
   does not stage them and does not change the worktree or its index. It does add the content of the changed files to

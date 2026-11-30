@@ -2,7 +2,8 @@
 # GitHub's limit for the account gh signs in with, used up (issue 2024). A gh reply that GitHub refused for it
 # (ghlimited()) has the time the limit resets read (ghreset()) and kept in GHLIMIT (ghlimitput(), lib/paths.sh). Its one
 # reader is the pick (pick(), lib/pick.sh: ghwait()), which takes no card before that time; health's reason says why
-# (lib/views.sh). The card whose brief read GitHub refused is given back, not blocked (cardopen(), lib/card.sh).
+# (lib/views.sh). The card whose brief read GitHub refused is given back, not blocked (cardopen(), lib/card.sh). A merge
+# GitHub's limit refused says when it resets (ghresetsay(); mergeone(), lib/push.sh).
 # GitHub counts its limits in windows of an hour: a reset time not read, or one read as later than that, is an hour
 # from now, so an odd reply never holds the pick for longer.
 GHLIMIT_MAX=3600
@@ -18,6 +19,13 @@ ghreset() {
     || t=$(awk -F': *' '$0 == "" { exit } tolower($1) == "x-ratelimit-reset" && $2 ~ /^[0-9]+$/ { print $2; exit }' <<<"$o")
   [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -le $((EPOCHSECONDS + GHLIMIT_MAX)) ] || t=$((EPOCHSECONDS + GHLIMIT_MAX))
   jq -nr --argjson t "$t" '$t | todate'
+}
+# Says, for the owner, that GitHub's limit refused a call, and when it resets (ghreset()) as HH:MM in time zone <zone>
+# (the Board's, `conveyor.sh pr merge --time`; with none, this machine's). Used by the merge (mergeone(), lib/push.sh).
+ghresetsay() { # [<zone>]
+  local u t
+  u=$(ghreset) && t=$([ -z "${1:-}" ] || export TZ=$1; jq -nr --arg u "$u" '$u | fromdate | strflocaltime("%H:%M")') || return 1
+  echo "GitHub's limit for this account is used up; it resets at $t"
 }
 # Keeps <ISO time> as GHLIMIT's until, written whole (a reader never sees half a file).
 ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$f" && mv -f "$f" "$GHLIMIT"; } # <ISO time>

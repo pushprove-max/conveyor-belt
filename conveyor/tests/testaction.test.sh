@@ -561,6 +561,19 @@ t_cardnewrace() {
   [ "$(jq -c '.labels | map(.name)' "$STUB/filed")" = '["bug","P2"]' ] || fail "the built label was not taken off the held issue of card 'Add a Rules row': $(cat "$STUB/filed")"
 }
 # The Foreman's filing ask over these (#1637) is in askfiling.test.sh.
+# Bug it catches: explain --time sets its zone as TZ for the session's facts, so a zone that is not an IANA name (a
+# space, a path out of the zone folder, an empty or too long text) must be refused before any session starts. It
+# reads the zone with the shared p_zone (lib/portable.sh), not a copy of its own that can drift from it.
+t_tazonebad() {
+  tasetup
+  loop control tests claude m-tests high > /dev/null || fail "control tests was refused"
+  local z out
+  for z in 'America/New York' '../etc/passwd' '' "$(printf 'A%.0s' {1..65})"; do
+    out=$(loop testaction explain --time "$z" 12-hour tests/x.test.sh 2>&1); [ $? = 2 ] && grep -qF "\"$z\" is not a time zone; no session started" <<<"$out" \
+      || fail "testaction explain --time '$z' 12-hour tests/x.test.sh was not refused with exit 2, saying why: $out"
+  done
+  [ ! -e "$STUB/ta-args" ] && [ -z "$(ls -A "$ST/testactions" 2>/dev/null)" ] || fail "a refused zone started a session: $(ls "$ST/testactions" 2>&1)"
+}
 # Bug these catch (#1637): gh stopped at gh_write()'s time limit (exit 124) can have had the issue made on GitHub with
 # its answer lost; `card` and `testissue` said only "could not be filed", so the Foreman filed it again.
 t_cardghstop() {

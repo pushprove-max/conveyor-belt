@@ -3,124 +3,574 @@
 Conveyor turns your GitHub issues into reviewed, tested commits on your default branch.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand-dark.svg"><img src="docs/brand.svg" alt="Conveyor" width="420"></picture><br>
-<img src="https://img.shields.io/badge/Claude%20Code-plugin-8b8cf8" alt="Claude Code: plugin"> <img src="https://img.shields.io/badge/harness-Claude%20Code%20%7C%20Codex%20%7C%20OpenCode-4ade80" alt="harness: Claude Code | Codex | OpenCode"> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-8b8cf8" alt="platform: macOS | Linux"> <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-4ade80" alt="License: Apache-2.0"></a> <a href="https://github.com/pushprove-max/conveyor-belt/stargazers"><img src="https://img.shields.io/github/stars/pushprove-max/conveyor-belt" alt="GitHub stars"></a></p>
+<img src="https://img.shields.io/badge/Claude%20Code-plugin-8b8cf8" alt="Claude Code: plugin"> <img src="https://img.shields.io/badge/harness-Claude%20Code%20%7C%20Codex%20%7C%20OpenCode%20%7C%20Antigravity-4ade80" alt="harness: Claude Code | Codex | OpenCode | Antigravity"> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-8b8cf8" alt="platform: macOS | Linux"> <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-4ade80" alt="License: Apache-2.0"></a> <a href="https://github.com/pushprove-max/conveyor-belt/stargazers"><img src="https://img.shields.io/github/stars/pushprove-max/conveyor-belt" alt="GitHub stars"></a></p>
 
-<p align="center"><img src="docs/demo.gif" alt="A one-minute demo. Conveyor is set up in a terminal, and new issues go onto the belt as cards. On the Board, the cards go through build, review, fix and test, and land as commits. The Tests page shows the CPU time of each test file, and a model explains why a file got slower. In Claude Code, the Foreman brings a blocked card to the owner, and /units shows the belt." width="100%"><br>
-<a href="docs/demo.mp4">The same demo as an MP4, sharper</a></p>
+[Install](#install) · [Core features](#core-features) · [All features](#all-features) · [Quick start](#quick-start) · [Commands](#commands) · [Requirements](#requirements) · [Documentation](#documentation)
 
-Conveyor is a Claude Code plugin that turns GitHub issues into merged commits, one card per issue. Conveyor builds
-each card in a fresh git worktree. A second model reviews it, a fix session fixes what the review finds, and the
-card's tests run. Then Conveyor lands one commit on your default branch. It pushes when you press "Push landed" on the
-Board, or on its own once you turn push on in the Rules tab. A card that needs a person waits for you, and the other
-cards go on.
+## What Conveyor is
 
-<p align="center"><img src="docs/belt-3d.gif" alt="The Board's Belt 3D view: cards move through Build, Review, Fix, Test, Land and Push, one card goes back to Fix after a review finding, a blocked card waits in red, cards land, and a click on a card opens its steps, review rounds and cost." width="100%"></p>
+Conveyor is a Claude Code plugin that turns GitHub issues into reviewed, tested commits on your default branch. Each open issue enters the belt as one card and moves through Pick, Build, Review, Test, Land and Push.
+
+Conveyor is built to run several projects at once on one machine. The Board and the /units pane show the cards of every project together, and each project keeps its own rules, queue and Foreman. You can pause one project, or all of them at once.
 
 <p align="center"><img src="docs/how-it-works.svg" alt="Issues drop onto a belt and travel through Pick, Build, Review, Test, Land and Push. A review finding loops through Fix. A block parks the card with its work kept until Retry sends it back to Pick." width="100%"></p>
 
-## Requirements
+Conveyor builds each card in a fresh git worktree, checks its lint and done-when items, and sends the change to a second model for review. A judge rules on the findings. The findings it accepts loop through Fix, findings that do no harm go to the self-heals list or the docs list, and harm findings still open at the end become follow-up cards. Conveyor then runs the tests that cover the change.
 
-A default setup needs macOS or Linux, bash 5.1 or newer, jq 1.8 or newer, git, `flock`, Python 3, the GitHub CLI (`gh`, signed
-in), the Claude Code CLI and the Codex CLI. On Debian or Ubuntu, Python 3 also needs `python3-venv`. The Codex CLI
-runs the default reviewer. Without it, the reviewer runs on Claude. If you set your own `models.allowed` in
-`.conveyor/project.json`, remove its `codex` models, then run `/conveyor-belt:setup` again. Conveyor runs its
-sessions in Claude Code, Codex or OpenCode.
-`/conveyor-belt:setup` installs each one that is missing or too old. It also installs ast-grep, a code search that
-matches syntax, which Claude Code sessions run as `ast-grep`. [Setup](docs/setup.md#requirements) lists each
-requirement with its minimum version.
+When a card passes, Conveyor lands one commit on your default branch. By default, landed commits wait until you press Push landed or Push now on the Board. You can also turn on automatic push, or send landed cards to one pull request. A card that needs a person stops in Needs you with its work kept until you retry, hold or close it, and the other cards go on ([How a card goes](docs/cards.md)).
 
 ## Install
 
+In Claude Code, add the plugin marketplace:
+
 ```
 /plugin marketplace add pushprove-max/conveyor-belt
+```
+
+Then install the plugin:
+
+```
 /plugin install conveyor-belt@conveyor-belt
 ```
 
-## Set up
+Next: [set up, start and start the Foreman](#quick-start).
 
-In Claude Code, in your project's checkout, run `/conveyor-belt:setup`. It asks who approves a change that users will
-see, where the product code is and the command that runs the tests. Then it installs the newest release of Conveyor
-and saves its settings: the project's settings in `.conveyor/project.json`, and this machine's settings in your home
-folder. It gives the command that commits `.conveyor/project.json`. Commit that file on your default branch. Last,
-setup runs doctor, which checks the setup ([Setup](docs/setup.md#setup)).
+## Core features
 
-Then open the Board's **Rules** tab. Until you set up the project, the tab shows its setup above the panels. Start
-from a preset or another project, or from the defaults, and confirm the rules in each step
-([Set up a new repository](docs/board.md#set-up-a-new-repository)).
+<table>
+<tr>
+<td width="50%" valign="middle">
 
-## The test map
+**On the belt.** Watch every running card move across Build, Review, Fix, Test, Land and Push with its current model, live activity, elapsed time and cost. Open any card to inspect its Done-when checklist and step output.
 
-The test map tells which test files cover which source files. Setup makes it with the coverage tool of your language.
-A card never runs the whole suite. It runs each of its test files alone, with `test.fileCommand` or the runner of
-its language ([Configuration](docs/configuration.md)). With the map, a card runs only the tests that cover its change.
-The test step of each card is then much faster. Answer yes when setup offers to make the map. The first map needs
-one whole run of your suite, and setup is the time for that run. To make the map later, run `/conveyor-belt:setup` again. After that, the map stays
-current by itself. A whole run on main makes it again when it is due. A card adds the test files that it adds.
-`/units` shows how far the run is, and then the state of the map
-([The test map](docs/configuration.md#the-test-map)).
+[Docs](docs/board.md#tabs-and-panels)
 
-## Start
+</td>
+<td width="50%">
 
-Setup's last question is "Start Conveyor now as this machine's service?". To start it later, run
-`/conveyor-belt:setup` again in your project's checkout and answer yes ([Run](docs/setup.md#run)).
+<img src="docs/features/belt.png" alt="The On the belt panel showing two cards with their steps from Build to Push, the model and effort running now, elapsed time and cost." width="100%">
 
-## Large work: a parent issue and its parts
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-To keep a large piece of work as one issue, make it a parent and its smaller issues its GitHub sub-issues (its parts).
-Each part has its own number and its own card. Conveyor never builds the parent. When all its parts are closed,
-Conveyor closes the parent with a comment that names them. `conveyor.sh parts <parent> <issue>...` attaches issues to
-a parent ([Issues](docs/commands.md#issues)).
+**Lanes.** On the Rules tab, assign each lane the kinds of card it starts in priority order, or leave a lane open for any kind. Choose whether an idle lane stays free or lends itself to any card, and preview which lane starts each queued card.
 
-## Review findings
+[Docs](docs/board.md#rules)
 
-The judge gives each review finding a kind, by what its failure does. A `harm` finding loses data or writes it
-wrong, lands wrong code, or leaves the belt stuck until a person acts. A `self-heals` finding heals itself: a card
-waits longer, a step runs again, or the next poll corrects a text. A `cleanup` finding changes nothing that the code
-does. An `already guarded` finding names a second guard, and another check already stops the bad result. A
-`docs drift` finding is a guide or README that does not match what the code does. A finding that was seen in real logs
-or records is `harm`, also when it heals itself. A card's fix rounds fix the findings in its
-change. At the last review, only a `harm` finding in the change stops the card. A `harm` finding outside the change
-becomes a follow-up card at once. A finding of another kind outside the change, in a follow-up card, or still open at
-the last review goes to the self-heals list, or to the docs list for `docs drift`. A `docs drift` finding on a line
-that the card changed does not go to the docs list: the card's fix rounds fix it. On the Board, you file one card for
-an area, and that card fixes all of the area's entries. `conveyor.sh heals docs <area>` files a docs sweep card for an
-area of the docs list. With the rule `rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`; it is off at
-first), the loop also files one docs sweep card for each area that has entries and no open docs sweep card, at most
-one card for each area in 24 hours ([Harm or self-heals](docs/cards.md#harm-or-self-heals)).
+</td>
+<td width="50%">
 
-## The Board
+<img src="docs/features/lanes.png" alt="8 card lanes on the Rules tab, each set to different kinds of card (GitHub issues, GitHub issues and review follow-ups, review follow-ups, test fixes and main-red fixes, release fixes, hand branches and self-heals, and two open lanes), the Lends itself to any card setting, and the queue preview showing which lane each queued card starts on." width="100%">
 
-The Board is a local web page that shows the belt: what needs you, the cards and their steps, what landed and what
-each card cost. Its tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks. Overview is the live page:
-Pause and stop, Needs you, Health, On the belt, Lanes, Held and queued issues, All open issues, Push and tests,
-Metrics, Cost, Landed today, Release, Declined findings and Queue forecast. The Rules tab holds the settings, such as
-how many cards run at once and which model builds, reviews and judges, with Projects and Foremen
-([how to install it](docs/board.md#install-the-board), [Tabs and panels](docs/board.md#tabs-and-panels)).
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-## Tests
+**Reviews and step timelines.** Open a card to see every step on one timeline with its status, duration bar, review verdicts and fix rounds. Click any finding to read its proof, quoted code, reviewed lines and the judge's reason.
 
-Conveyor measures the CPU time of each test file on every card. It finds the files that got slower or that are
-flaky. Its test rules can file an issue for such a file.
-On the Board's Tests page, you can ask a model to judge if a test checks what it should, or to explain why a file got
-slower ([Tests page](docs/board.md#tests-page)).
+[Docs](docs/board.md#card-steps)
 
-## /units
+</td>
+<td width="50%">
 
-`/units` shows the belt inside Claude Code: what needs you, the cards on the belt and their steps, the queue and what
-landed today. It also shows the belt in a side pane, and with the pane on, a toast when a card needs you or lands. It comes with the
-plugin, so there is nothing more to install ([/units](docs/units.md)).
+<img src="docs/features/review.png" alt="An opened card showing review 1 asking for changes, the fix round, review 2 passing, and a duration bar for each step's time." width="100%">
 
-## Foreman
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
-The Foreman is a Claude Code session in your project's main checkout. It brings you blocked cards, changes that wait
-for your yes and push errors. Set it up with `/conveyor-belt:setup --foreman` ([Foreman](docs/foreman.md)).
+**Done when, checked twice, and a model for each card.** Each Done-when item shows the builder's evidence and the reviewer's verdict on it. With Pick settings on, the Judge picks each card's builder, reviewer and judge model and effort, and says why.
 
-## More
+[Docs](docs/board.md#settings-for-one-card) · [Pick settings](docs/configuration.md#pick-settings)
 
-[Setup](docs/setup.md) · [How a card goes](docs/cards.md) · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) ·
-[The Board](docs/board.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [/units](docs/units.md) ·
-[Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md) · [Credits](docs/credits.md) ·
-[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md)
+</td>
+<td width="50%">
+
+<img src="docs/features/donewhen.png" alt="A card on the belt with Done when open: two items, each with the builder's Met and its evidence and the reviewer's Evidence holds; below, the builder, reviewer and judge models the Judge picked for the card, each with its reason." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**The Foreman.** A Claude Code session watches the belt and wakes only when something needs attention. It investigates blocked cards, approvals and push errors, then retries or files fixes under your rules.
+
+[Docs](docs/foreman.md#status-and-wakes)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/foreman.png" alt="A Claude Code Foreman session receiving a wake for a blocked card and retrying it." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Every test file, timed and marked.** The Tests tab tracks each test file's CPU time against its median, recent runs and status, with files that need a look first. Filter by status, and inspect Test edits by cards to catch changes that weakened a test.
+
+[Docs](docs/board.md#tests-page)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/tests.png" alt="The Tests page: five summary tiles, a filter chip for each of the 13 statuses with its count, and a table of 12 test files with CPU time, median, change against the median, last runs, clock to CPU, runs and each file's status chip." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Judge, optimize and fix a test file.** Open any test file on the Tests tab to judge its health, explain a slowdown, debug a case across models or run a mutation check. Press Optimize or a fix button to file a card that speeds up or repairs the file.
+
+[Docs](docs/board.md#tests-page)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/tests-file.png" alt="An opened test file on the Tests page: its state line, the Judge, Optimize, Run and More buttons, tiles for CPU now, last runs, last Optimize and clock time, and its latest runs." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Needs you.** The Needs you panel gathers blocked cards, visible changes awaiting approval and outside issues in one place. Each blocked card shows its reason and next step, and Retry continues from the kept work.
+
+[Docs](docs/board.md#needs-you)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/needs-you.png" alt="The Needs you panel showing a blocked card with its failure reason, next step, and Retry, Hold and Close buttons." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Cost limits for each card, issue and project.** Set dollar limits on the Rules tab for a card, an issue and a project day, plus a weekly Claude limit pause. At a limit, Conveyor pauses new cards or stops the card in Needs you with its work kept.
+
+[Docs](docs/configuration.md#dollar-limits)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/cost-limits.png" alt="The Card, Issue and Project daily dollar limit rows on the Rules tab, each with Off, preset amounts and Other for a custom value; $10 is picked for a card, $25 for an issue and $200 a day for the project." width="100%">
+
+</td>
+</tr>
+</table>
+
+<details><summary>More features (12)</summary>
+
+<table>
+<tr>
+<td width="50%" valign="middle">
+
+**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Open Review batch on any area to bundle entries into one card, move an entry up to harm or drop it.
+
+[Docs](docs/board.md#self-heals-tab)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/selfheals.png" alt="The Self-heals tab showing the self-heals list, its five summary tiles, and the area cards with age bars and entry counts." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Declined findings.** The Declined findings panel lists every declined review finding with who declined it and why, and stops reviewers from repeating invalid claims. Press Build this finding to override a decline, or press Dismiss to clear it.
+
+[Docs](docs/cards.md#declined-findings-and-follow-ups)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/declined.png" alt="The Declined findings panel showing review findings declined by the judge or the code, each with its reason and Build this finding and Dismiss buttons." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Limits and test rules.** In Limits on the Rules tab, cap running cards and release test files, set the weekly Claude limit pause and pick where release suites run. Its test switches stop on the first failure, keep tests in the Test step or skip the Test step.
+
+[Docs](docs/board.md#rules)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/rules-limits.png" alt="The Limits group on the Rules tab showing Cards at once, Lanes with starting shapes, card kinds and the live queue through the lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode and machine choices, and the test step rules." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Models.** In Models on the Rules tab, pick the CLI, model and effort for Builder, Reviewer and Judge across Claude Code, Codex, OpenCode and Antigravity. You can also set Judge rules, assign separate Claude accounts and turn on Serena code search.
+
+[Docs](docs/board.md#rules)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/rules-models.png" alt="The Models group on the Rules tab showing Builder, Reviewer and Judge CLI, model and effort menus, rare-case priority switches, findings the Judge always accepts, Account, Review account and Serena session checkboxes." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Which issues to build.** Filter which open issues enter the belt on the Rules tab by priority, follow-up depth, Never build labels and who opened the issue. You can also control dependency waits, large-issue splitting, settings by card group, docs sweeps and harm batches here.
+
+[Docs](docs/board.md#rules)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/rules-picking.png" alt="The Which issues to build group on the Rules tab showing Build issues priority switches, Follow-up depth, Never build labels, author start rules, dependency guard, Split large issues, Settings by card group, Self-heals expiry, Automatic docs sweeps and Harm batches." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Landing and push.** Choose on the Rules tab whether finished cards push automatically, wait for a combined test run or collect in one pull request. You can also require lint checks, pre-push tests and your approval for visible changes.
+
+[Docs](docs/board.md#rules)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/rules-landing.png" alt="The Landing and push group on the Rules tab showing Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined test run, Lint check and Approve visible changes." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Done without asking.** Turn on standing approvals on the Rules tab so the Foreman handles routine retries, follow-ups and release checks without asking. You can also start chosen card kinds without GitHub issues and hold new flaky-test issues until you release them.
+
+[Docs](docs/board.md#rules)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/rules-standing.png" alt="The Done without asking group on the Rules tab showing the five standing approval switches, the five Cards with no GitHub issue switches and Flaky-test issues start held." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Belt view in Claude Code.** Watch Conveyor inside Claude Code in a live side pane with nothing extra to install. The pane shows Foreman status, running cards across all steps, pick order, waiting work and cards landed today, with alerts when a card needs you or lands.
+
+[Docs](docs/units.md#the-pane)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/units.png" alt="Claude Code with the /units side pane showing the build matrix, live worker activity, pick order and cards landed today." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Metrics.** The Metrics panel on the Overview tab tracks throughput, spend, cycle time and review pass rates per running hour across 24 hours and 7 days. Compare trend charts against the previous period, inspect cost and time by step or model, and check weekly-limit projections.
+
+[Docs](docs/board.md#tabs-and-panels)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/metrics.png" alt="The Metrics panel on the Overview tab showing the 24 hours and 7 days tabs, six rate tiles per running hour compared against the previous 7 days, the two daily trend charts for cards landed and cost per running hour with idle hours shaded grey, cost by step, time in each step, cost per landed card by model and by project, and reviews to land." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Queue forecast.** The Queue forecast panel on the Overview tab counts ready, waiting, held and skipped work and lists what builds next in pick order. Check the queue's dollar forecast and weekly-limit warning, or open a waiting card to see the issues it waits on.
+
+[Docs](docs/board.md#queued-cards-with-no-github-issue)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/forecast.png" alt="The Queue forecast panel on the Overview tab showing counts of ready to build, waiting on another card, held and skipped issues, Builds next in pick order with ready chips, and the dollar forecast for the queue." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Landed today.** The Landed today panel lists every card that landed or closed today with its elapsed time, review rounds, push status and cost, plus daily finding totals. Cards without a GitHub issue keep their text here and offer File on GitHub to link a closed issue to the commit.
+
+[Docs](docs/board.md#tabs-and-panels)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/landed.png" alt="The Landed today panel showing cards landed and pushed today with their elapsed time, review rounds and cost." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**3D View of the belt.** The 3D View tab shows cards traveling across Build to Push on a live factory floor, with blocked cards and pending approvals in red below. Click any card to inspect its steps, review rounds, reason and cost.
+
+[Docs](docs/board.md#tabs-and-panels)
+
+</td>
+<td width="50%">
+
+<img src="docs/belt-3d.gif" alt="The Board's 3D View showing cards moving through Build, Review, Fix, Test, Land and Push, one card looping back to Fix after a review finding, a blocked card waiting in red, and card details on click." width="100%">
+
+</td>
+</tr>
+</table>
+
+</details>
+
+## All features
+
+### Review, the judge and declined findings
+
+[Review and the judge](docs/cards.md#review-and-the-judge) · [Declined findings and follow-ups](docs/cards.md#declined-findings-and-follow-ups)
+
+- **Second-model review.** A second model reviews each card from P0 to P3 with diff-checked proof lines.
+- **Judge model.** An optional judge screens findings before fixes run, declines invalid claims, and protects chosen kinds. Non-harm findings never block a card.
+- **Follow-ups and outside bugs.** Unrelated bugs and open harm findings become follow-up cards on landing.
+- **Warm fix sessions.** Claude fix sessions resume the cached session to cut repeat cost.
+- **Declined findings.** Dismiss or build declined findings on the Board. Conveyor stops reviewers from repeating invalid claims.
+- **Judge replay.** Replay past reviews through another judge model to compare cost and decisions.
+- **Accepted limits.** List trade-offs under `## Accepted limits` in your README so reviewers skip them.
+
+### Tests
+
+[Which tests a card runs](docs/configuration.md#which-tests-a-card-runs) · [Tests](docs/cards.md#tests) · [Tests page](docs/board.md#tests-page)
+
+- **Test map.** Setup detects test files and inline tests and maps them to source files. Cards run only matching tests and reuse passing pre-review runs.
+- **Bug reproduction check.** Bug cards run new tests on main without the fix first to prove they fail.
+- **Flaky test tracking.** Conveyor files flaky-test issues and skips known flakes on cards while full suites still run them.
+- **Main regressions and machine faults.** Main failures open a fix card for regressions, or pause picks and wake the Foreman for machine faults.
+- **Reruns and test fixes.** Failed tests rerun once before fixing, and a card retried after a test failure resumes at Test when its kept work still applies to main.
+- **Timing and edit audit.** Track CPU and clock time against each file's median and flag edits that weaken tests.
+- **Test analysis and fixes.** On the Tests page, judge health, explain slowdowns, debug across models, run mutation checks, or file fix cards.
+- **Auto-filing test rules.** Automatically file rate-limited issues for slow, waiting, flaky, or failing tests while skipping slow-on-purpose files.
+- **Shared test slots.** Projects share one CPU-pinned slot pool with push priority, temp limits, and load-scaled timeouts.
+- **Test controls.** Fail fast on cards, run tests only in the Test step, skip Test, or test linked files before pushing.
+- **Live test progress.** Optional reporters for `node:test`, pytest, Vitest, and Jest stream live test counts.
+
+### Building, linting and landing
+
+[How a card goes](docs/cards.md)
+
+- **Isolated worktrees.** Each card builds in its own git worktree with dependency setup, keeping personal MCP connectors and auto-memory off.
+- **Parallel landing.** Overlapping cards review in parallel and land via stacked rebases and failure-isolating batches.
+- **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
+- **Done-when checks.** Conveyor verifies every `## Done when` item before review and handles already-done outcomes.
+- **Lint gates.** Lint runs ratchet past existing warnings and check file length. With the rule Lint check on, a change of lint policy needs your yes.
+- **Push modes.** Hold commits for manual push, push on landing, batch pushes after combined tests, or use a rolling pull request.
+- **Issue-free cards.** Run internal card kinds without GitHub issues and file them on GitHub later.
+- **Code search.** Sessions use `ast-grep` for syntax search and optional Serena symbol search.
+- **Parent issues.** Group sub-issues under a parent issue that Conveyor skips and closes once all parts finish.
+- **Benefit checks.** Unmeasured issues without a live case wait for `Benefit approved:` unless they guard a named risk.
+- **Repeat-block detection.** Conveyor files a held issue when cards block repeatedly for the same reason.
+- **Rollout notes.** Builder and reviewer rollout notes carry into commits and appear under landed cards.
+
+### The self-heals list and the docs list
+
+[Harm or self-heals](docs/cards.md#harm-or-self-heals) · [Self-heals tab](docs/board.md#self-heals-tab)
+
+- **Self-heals list.** Non-harm findings and lower-priority follow-ups park here instead of spawning cards, and unseen entries expire.
+- **Docs sweeps.** Docs drift outside edited lines collects on the docs list, with optional automatic sweeps and harm batches.
+- **Batch triage.** On the Self-heals tab, inspect proof, bundle entries into a batch card, promote hits to harm, or drop them.
+- **Backlog sorting.** The judge sorts your existing follow-up and audit issues onto the self-heals list or into the queue.
+
+### Models, cost control and scheduling
+
+[Models](docs/configuration.md#models) · [Rules](docs/board.md#rules)
+
+- **Multi-CLI models.** Run Builder, Reviewer, Judge, and Tests on Claude Code, Codex, OpenCode, or Antigravity (`agy`) with overrides and Pick for me.
+- **Concurrency and lanes.** Cap running cards, assign card kinds to typed lanes, control idle lending, and preview the queue.
+- **Settings by card group.** Let the judge pick models by card size and area, test challengers, and revert if costs rise.
+- **Queue and dependencies.** Filter by priority and Never build labels, pin order, and wait on `Depends on: #N`, cross-repo links, or same-file changes.
+- **Accounts and fallback.** Mix subscriptions, local proxies, or API keys with automatic fallback, and assign separate build and review Claude accounts.
+- **Cost control.** Track spend with custom prices, pause near your weekly Claude limit, and set per-card, per-issue, and daily caps.
+- **Rules presets.** Apply built-in or custom rule presets across projects with one-click Undo.
+
+### The Board, /units, Foreman, lanes, releases and benchmarks
+
+[The Board](docs/board.md) · [/units](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
+
+- **Foreman.** One Claude Code session watches each project with alerts, issue checks, `/conveyor-belt:away` rules, `/conveyor-belt:auto` offline mode, and standing approvals.
+- **The Board.** A local HTTPS app streams live updates across six tabs, including 3D View, for local or SSH projects. It supports authenticator logins, shortcuts, phone layouts, and live processes.
+- **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
+- **`/units` and Claude Desktop.** Watch the belt in Claude Code with `/units`, its side pane, and alerts, or add a Claude Desktop card.
+- **Releases.** Draft commit-checked release notes and run full suites locally, over SSH, or on a Namespace Devbox. Releases reuse passes, rerun after fixes, run hooks, and log overrides.
+- **Fast and Research lanes.** Use the Fast lane for hand edits with preview reviews and landing. Use the sandboxed Research lane for read-only reports and held issues.
+- **SWE-bench benchmarks.** Run Docker SWE-bench Verified evaluations from the CLI or Benchmarks tab with custom arms, patch quality, and Drift watch.
+
+### Safety, privacy and approvals
+
+[Privacy](docs/configuration.md#privacy) · [Who opened an issue](docs/configuration.md#who-opened-an-issue)
+
+- **Card guards.** Guard hooks block unsafe git commands, direct shell writes to code, uncapped Node heaps, unauthorized MCP tools, and service restarts.
+- **Privacy checks.** Conveyor scans GitHub writes, commits, and releases for secrets, emails, home paths, and custom terms, blocking leaks and masking local records.
+- **Owner approvals.** A change to the owner-approved pipeline files pauses for your approval, and so does a change of lint policy while Lint check is on. With **Approve visible changes** on (off by default), visible changes pause with optional screenshots until you approve them. A follow-up inherits its parent's approval when the review says the parent's approval covers the change.
+- **Author trust rules.** Set Queue or Held defaults for you and collaborators, while outside issues start held and re-hold on edits.
+- **Needs-you webhooks.** Send a short HTTPS alert without code or machine names when a card stops in Needs you.
+
+## Quick start
+
+### Set up
+
+In Claude Code, in your project's main checkout, run setup:
+
+```
+/conveyor-belt:setup
+```
+
+Setup asks who approves changes users will see, where product code lives and which command runs the tests. It checks and installs missing requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
+
+Then open the Board's **Rules** tab and confirm your project rules from the defaults, a preset or another project ([Set up a new repository](docs/board.md#set-up-a-new-repository)).
+
+If a tool is missing or too old, setup's doctor check shows what failed and its fix ([Troubleshooting](docs/setup.md#troubleshooting)).
+
+### The test map
+
+Answer yes when setup offers to make the test map. The map records which test files cover which source files, so each card runs only the tests that cover its change. Without the map, cards look up tests only by file name. Setup runs your whole suite once with your language's coverage tool and saves `.conveyor/test-map.json`. After that, each card runs its matched test files alone, which keeps every card's Test step fast. Whole-suite runs on main and release checks refresh the map when it falls behind. You can also build it later from the Board's **Tests** page ([The test map](docs/configuration.md#the-test-map)).
+
+### Start
+
+Setup's last questions offer to start Conveyor as this machine's service and start the Board. To start either one later, run setup again in your project's checkout and answer yes ([Run](docs/setup.md#run)):
+
+```
+/conveyor-belt:setup
+```
+
+Open issues start held at setup so Conveyor builds nothing until you release an issue on the Board or from the CLI.
+
+### Start the Foreman
+
+Conveyor does not start the Foreman for you. First set up the Foreman once in your project's main checkout:
+
+```
+/conveyor-belt:setup --foreman
+```
+
+Then open a Claude Code session in the main checkout and make it the Foreman:
+
+```
+/conveyor-belt:foreman
+```
+
+That session keeps the Foreman role across continues, resumes and `/clear` until you end it or another session takes over ([Foreman](docs/foreman.md#start-it)).
+
+### Release your first issue
+
+Setup holds every open issue and starts new issues held by default, so Conveyor builds nothing until you release one.
+
+1. Open the Board's **Overview** tab and find an issue in the **Held (not built)** column of **Held and queued issues**.
+2. Press **Queue** on that issue, or drag it to **Queue (builds next)**, to release it ([Held issues and dependencies](docs/board.md#held-issues-and-dependencies)).
+3. Watch the card in **On the belt** as it moves through Build, Review, Fix and Test until it lands one commit on your default branch. With **Push on landing** off (the default), the landed card leaves the belt and shows in **Landed today** and **Push and tests** ([How a card goes](docs/cards.md)).
+4. In **Push and tests**, press **Push landed** to run the full test suite and push the commit. The push closes the GitHub issue ([Push landed and Run full test suite](docs/board.md#push-landed-and-run-full-test-suite)).
+
+## Commands
+
+Run these commands inside Claude Code. See [Commands](docs/commands.md) for every `conveyor.sh` shell command.
+
+```
+/conveyor-belt:setup
+```
+
+Sets up the project, offers a fast lane, a research lane and a test map, and runs Conveyor's doctor check.
+
+```
+/conveyor-belt:setup --foreman
+```
+
+Runs project setup and configures the Foreman session settings in the main checkout.
+
+```
+/conveyor-belt:setup --survey
+```
+
+Asks whether to run a test-speed survey that measures every test file alone.
+
+```
+/conveyor-belt:foreman
+```
+
+Makes the current session in the main checkout the project's Foreman.
+
+```
+/conveyor-belt:foreman off
+```
+
+Ends the Foreman role for the current session.
+
+```
+/conveyor-belt:away
+```
+
+Tells the Foreman you are away so it works by your own away rules file named in `foreman.away` (Conveyor ships none).
+
+```
+/conveyor-belt:auto on | narrow | off
+```
+
+Turns the Foreman's automatic decision mode on, narrows it to formalities you answered before, or turns it off ([Away and auto](docs/foreman.md#away-and-auto)).
+
+```
+/conveyor-belt:review [base] [focus]
+```
+
+Runs one Codex adversarial pass and then Codex review rounds with fixes and commits until no P0 to P2 finding remains, or previews rounds in the fast lane without landing.
+
+```
+/conveyor-belt:plan <what you want to do>
+```
+
+Picks the skill or ordered skills from `mattpocock-skills` for your task and tells you what to type without starting the work, offering to install the plugin if it is missing.
+
+## Requirements
+
+A default setup runs on macOS or Linux and needs bash 5.1 or newer, jq 1.8 or newer, git, `flock`, Python 3 (with `python3-venv` on Debian or Ubuntu), the GitHub CLI (`gh`, signed in), the Claude Code CLI (2.1.322 or newer, 2.1.329 or newer for card guards) and the Codex CLI. On macOS, setup uses Homebrew and installs coreutils, findutils, gnu-sed and grep. The Codex CLI runs the default reviewer, and Conveyor can run sessions on Claude Code, Codex, OpenCode or Antigravity (`agy`). `/conveyor-belt:setup` installs missing or outdated requirements and installs `ast-grep` for syntax-aware code search ([Requirements](docs/setup.md#requirements)).
+
+### Built-in language support
+
+Conveyor works with any repository whose tests run from the shell. It also includes built-in runners and coverage test maps for these languages:
+
+- Single-file test runners (when `.conveyor/project.json` sets no `test.fileCommand`): JavaScript and TypeScript (`node --test`, Vitest, Jest, `bun test`), Python (`pytest`), Go (`go test`), Rust (`cargo test`), Ruby (`rspec`), Java, Kotlin and Groovy (Gradle or Maven, through `gradlew` or `mvnw`), C# (`dotnet test`), Swift (`swift test`), PHP (PHPUnit), Elixir (`mix test`), Dart and Flutter (`flutter test` or `dart test`), and C and C++ (CTest in a CMake `build/` folder) ([Which tests a card runs](docs/configuration.md#which-tests-a-card-runs)).
+- Coverage-based test maps: Node (V8 coverage), Python (coverage.py), Go (`go test -coverprofile`), Rust (`cargo llvm-cov`) and Ruby (SimpleCov). Other languages can use a custom `test.map` file (JSON or area lines like `.conveyor/engine-areas.json`), `.conveyor/test-links.json`, or file-name matching ([The test map](docs/configuration.md#the-test-map)).
+
+## Documentation
+
+- [Setup](docs/setup.md)
+- [How a card goes](docs/cards.md)
+- [Commands](docs/commands.md)
+- [Configuration](docs/configuration.md)
+- [The Board](docs/board.md)
+- [Foreman](docs/foreman.md)
+- [Lanes](docs/lanes.md)
+- [/units](docs/units.md)
+- [Releases](docs/releases.md)
+- [Benchmarks](docs/benchmarks.md)
+- [Credits](docs/credits.md)
+- [Contributing](CONTRIBUTING.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Security policy](SECURITY.md)
 
 ## License
 

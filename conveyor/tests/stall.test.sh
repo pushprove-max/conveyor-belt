@@ -56,7 +56,7 @@ EOF
 # reset the clock, and it was never ended.
 t_stalltwice() {
   setup "[$(issue 7 2026-01-01)]"; tune '.tunables.stuck = 3'
-  printf '%s\n' 'echo "{\"type\":\"system\",\"session_id\":\"0aa1-b2\",\"try\":$(wc -l < "$STUB/sessions")}"; echo kept >> a.txt; for i in $(seq 120); do printf x; sleep 0.5; done' > "$STUB/build" # sleep: the pause between two bytes of a spinner, ended by the engine
+  printf '%s\n' 'echo "{\"type\":\"assistant\",\"session_id\":\"0aa1-b2\",\"try\":$(wc -l < "$STUB/sessions")}"; echo kept >> a.txt; for i in $(seq 120); do printf x; sleep 0.5; done' > "$STUB/build" # sleep: the pause between two bytes of a spinner, ended by the engine
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card')
   [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ ! -e "$STUB/reviews" ] || fail "the build did not run twice, then stop: $(wc -l < "$STUB/sessions") sessions"
@@ -78,7 +78,7 @@ t_stalltwice() {
   # (claude --resume, told the resume brief), and the block of the second stall is in the class stall, with resumed 1.
   ! sed -n 1p "$STUB/sessions" | grep -q -- --resume && sed -n 2p "$STUB/sessions" | grep -q -- '--resume 0aa1-b2 ' \
     || fail "the stalled build was not resumed once by its session id: $(cat "$STUB/sessions")"
-  grep -q '^Your session was cut off' "$STUB/brief" || fail "the resumed session was given the whole brief again, not the resume brief: $(head -c 300 "$STUB/brief")"
+  grep -q '^Your session was cut off' "$STUB/brief" || fail "the resumed session was not told first that it was cut off (the resume brief): $(head -c 300 "$STUB/brief")"
   [ "$(st 'select(.step == "blocked") | [.class, .resumed] | tostring')" = '["stall",1]' ] \
     && [ "$(loop snapshot --fresh 2>/dev/null | jq -r '.metrics.cards[] | select(.issue == 7) | .metrics.blockClass')" = stall ] \
     || fail "the twice-stalled build's block is not in the class stall with one resume: $(st '"\(.step) \(.class) \(.resumed) \(.reason)"' | tr '\n' ,)"
@@ -590,3 +590,18 @@ t_warmfixtidy() {
     tidy "$w"; ls "$CONVEYOR_CARDS"'
   [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "tidy() left files: $(cat "$T/$CASE/run.out")"
 }
+# Issue 2020: a build cut off before its first answer (events <types>, then an API refusal, or a stall) was resumed and
+# told only the resume brief: no task. A type synthetic is the assistant event of model <synthetic>, the note Claude Code
+# writes for an API error that no model answered.
+apifirst() { # <refuse or stall> <types>
+  setup '[]'; tune '.tunables.apiPause = 0.02 | .tunables.stuck = 2 | .tunables.reviewPause = 1'; fx_wt : b.txt one
+  jq -cn --arg e "$2" '$e | split(" ")[] | if . == "synthetic" then {type: "assistant", session_id: "0aa1-b2", message: {model: "<synthetic>", content: [{type: "text", text: "API Error: 500"}]}} else {type: ., session_id: "0aa1-b2"} end' > "$STUB/first"
+  [ "$1" = stall ] && end='exec sleep 60' || { end='exit 1'; jq -cn '{type: "result", session_id: "0aa1-b2", is_error: true, result: "API Error: 500 Internal Server Error", usage: {input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0}}' >> "$STUB/first"; } # sleep: a stalled first try, ended by the engine
+  printf '%s\n' '[ -s "$STUB/calls" ] || { echo x > "$STUB/calls"; cat "$STUB/first"; '"$end"'; }' 'echo two >> a.txt' > "$STUB/build"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'; [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -qx rc=0 "$T/$CASE/run.out" && grep -qF 'Build the issue.' "$STUB/brief" || fail "a build cut off ($1) after the events '$2' did not run again with the card's brief: $(cat "$STUB/sessions") $(cat "$T/$CASE/run.out") $(head -c 300 "$STUB/brief")"
+}
+apifresh() { [[ $(sed -n 2p "$STUB/sessions") != *--resume* ]] && ! grep -q '^Your session was cut off' "$STUB/brief" || fail "a build cut off ($1) before its first answer was resumed: $(cat "$STUB/sessions")"; }
+t_apifirstfresh() { apifirst refuse system; apifresh refused; }
+t_apifirstsynthetic() { apifirst refuse 'system synthetic'; apifresh 'refused, with a <synthetic> note'; }
+t_stallfirstfresh() { apifirst stall system; apifresh stalled; }
+t_apifirstresume() { apifirst refuse 'system assistant'; [[ $(sed -n 2p "$STUB/sessions") == *"--resume 0aa1-b2 "* ]] && grep -q '^Your session was cut off' "$STUB/brief" && grep -qx '## The task (as first given)' "$STUB/brief" || fail "a build refused after its first answer was not resumed with the resume brief, then the task:$(cat "$STUB/sessions")"; }
