@@ -248,7 +248,7 @@ EOF
 # try after that starts from nothing; the build's record has resumed 1. failclass() names each failed build's class.
 t_apiresume() {
   setup '[]'; refusing 2; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
-  sed -i '1i echo "{\\"type\\":\\"system\\",\\"session_id\\":\\"0aa1-b2\\"}"' "$STUB/build"
+  sed -i '1i echo "{\\"type\\":\\"assistant\\",\\"session_id\\":\\"0aa1-b2\\"}"' "$STUB/build"
   apicall 'session "$FXWT" "Build the issue."; echo "rc=$?"
     for r in "the model API refused (403) at each of 5 tries" "stalled twice at build: no progress" "session failed (exit 124, the 60s timeout)" "session failed (exit 1)"; do echo "class=$(failclass "$r")"; done'
   [ "$(sed -n 's/^class=//p' "$T/$CASE/run.out" | tr '\n' ,)" = 'api error,stall,timeout,,' ] \
@@ -267,7 +267,7 @@ t_apiresumelater() {
   cat > "$STUB/build" <<'EOT'
 echo x >> "$STUB/calls"; n=$(wc -l < "$STUB/calls")
 [ "$n" != 1 ] || { printf 'API Error: 503 Service Unavailable\n' >&2; exit 1; }
-[ "$n" != 2 ] || { echo '{"type":"system","session_id":"0aa1-b2"}'; echo '{"type":"result","session_id":"0aa1-b2","is_error":true,"result":"API Error: 503 Service Unavailable","usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}'; exit 1; }
+[ "$n" != 2 ] || { echo '{"type":"assistant","session_id":"0aa1-b2"}'; echo '{"type":"result","session_id":"0aa1-b2","is_error":true,"result":"API Error: 503 Service Unavailable","usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}'; exit 1; }
 echo two >> a.txt
 EOT
   apicall 'session "$FXWT" "Build the issue."; echo "rc=$?"'
@@ -286,7 +286,7 @@ t_apiresumestall() {
   # The first try stalls, its resume is refused by the API, the try after that stalls too, the one after that builds the change.
   cat > "$STUB/build" <<'EOT'
 echo x >> "$STUB/calls"; n=$(wc -l < "$STUB/calls")
-[ "$n" != 1 ] && [ "$n" != 3 ] || { echo "{\"type\":\"system\",\"session_id\":\"0aa1-b$n\"}"; exec sleep 60; } # sleep: a stalled try, ended by the engine
+[ "$n" != 1 ] && [ "$n" != 3 ] || { echo "{\"type\":\"assistant\",\"session_id\":\"0aa1-b$n\"}"; exec sleep 60; } # sleep: a stalled try, ended by the engine
 [ "$n" != 2 ] || { jq -cn --rawfile r "$STUB/refusal" '{type: "result", session_id: "0aa1-b2", is_error: true, result: ($r | rtrimstr("\n")), usage: {input_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1}}'; exit 1; }
 echo two >> a.txt
 EOT
@@ -305,7 +305,7 @@ t_apiresumetokens() {
   setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
   cat > "$STUB/build" <<'EOT'
 echo x >> "$STUB/calls"; n=$(wc -l < "$STUB/calls")
-echo '{"type":"system","session_id":"0aa1-b2"}'
+echo '{"type":"assistant","session_id":"0aa1-b2"}'
 [ "$n" != 1 ] || { echo '{"type":"result","session_id":"0aa1-b2","is_error":true,"result":"API Error: 503 Service Unavailable","usage":{"input_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":0,"output_tokens":40}}'; exit 1; }
 echo two >> a.txt; echo '{"type":"result","session_id":"0aa1-b2","is_error":false,"num_turns":1,"usage":"n/a"}'; exit 0 # the claude stub would print its own usage after this
 EOT
@@ -329,7 +329,7 @@ t_apiresumefresh() {
   # Refused by the API, its resume stalls, the fresh try after that builds the change and gives no usage in its output.
   cat > "$STUB/build" <<'EOT'
 echo x >> "$STUB/calls"; n=$(wc -l < "$STUB/calls")
-[ "$n" != 1 ] || { echo '{"type":"result","session_id":"0aa1-b1","is_error":true,"result":"API Error: 503 Service Unavailable","usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}'; exit 1; }
+[ "$n" != 1 ] || { echo '{"type":"assistant","session_id":"0aa1-b1"}'; echo '{"type":"result","session_id":"0aa1-b1","is_error":true,"result":"API Error: 503 Service Unavailable","usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}'; exit 1; }
 [ "$n" != 2 ] || { echo '{"type":"system","session_id":"0aa1-b1"}'; exec sleep 60; } # sleep: the resumed try stalls, ended by the engine
 echo '{"type":"system","session_id":"0aa1-b3"}'; echo two >> a.txt; echo '{"type":"result","session_id":"0aa1-b3","is_error":false,"num_turns":1,"usage":"n/a"}'; exit 0 # the claude stub would print its own usage after this
 EOT

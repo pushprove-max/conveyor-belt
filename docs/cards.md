@@ -191,8 +191,9 @@ and a JavaScript arrow function, which a text search misses. It does not list a 
 a comment or a string. Other files, and every file without ast-grep, come from a text search.
 
 A Claude build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`). It does not start again with the whole brief. The card's line then shows `resumed: 1`. This needs
-the session id in the session's output: a session that stops before it names its id starts again with the whole
+(`claude --resume`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
+session that stops before it names its id, or before its first answer, starts again as a new session with the whole
 brief. A build step resumes once at most. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
