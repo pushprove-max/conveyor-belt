@@ -1034,6 +1034,11 @@ A push that fails is one of two kinds:
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
 
+With the rule Land as set to `pr`, Conveyor reads the branch `conveyor/landing` on the remote after `git push` and before
+it opens or updates the pull request. When that branch is not at the pushed commit, for example when a `pushurl` sends
+the push to another repository, the push fails as `transport`. The reason names the commit the branch is at and the
+commit it must hold. Conveyor makes no pull request call, and the push is still owed.
+
 When the pre-push hook fails and its output names test files as failed, Conveyor first runs each of those files
 alone, once, on the same commit, with `test.fileCommand`, as a card's Test step runs a file. When each file passes
 alone, Conveyor pushes the same commit again without the hook. The files go on the flaky-test record, and one

@@ -607,6 +607,7 @@
 {"area": "flaky", "test": "pushflaky.test.sh"}
 {"area": "testfiles", "test": "pushflaky.test.sh"}
 {"area": "push", "test": "landas.test.sh"}
+{"area": "push", "test": "landaspush.test.sh"}
 {"area": "control", "test": "landas.test.sh"}
 {"area": "push", "test": "adopt.test.sh"}
 {"area": "push", "test": "revive.test.sh"}

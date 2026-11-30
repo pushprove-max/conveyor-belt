@@ -213,11 +213,11 @@ pushone() { # <card> <issue> [<commit>]
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
   mapfile -t got < <(jq -rs --rawfile in <(git rev-list "$sha" --not "${before[@]}" 2>/dev/null) '($in | split("\n") | map(select(. != "")) | INDEX(.)) as $in
     | map(select(.step == "pushed") | .card) as $have | .[] | select(.step == "landed" and $in[.sha] and (.card | IN($have[]) | not)) | "\(.card) \(.issue) \(.sha)"' < <(stdb ask lines cards))
-  # With Land as pr: the pull request is opened or updated before the push counts. When it fails, the push line says
-  # why and the push is owed still (the commit is not written as pushed), so the next push tries the pull request
-  # again. Each card's pushed line names the pull request (pr); no issue is waited on: they close when it is merged.
+  # With Land as pr: LANDING is read where the pull request is opened from (landingat(): git push can exit 0 and leave it
+  # elsewhere), then the pull request is opened or updated. When either fails, the push line says why, and the push is owed
+  # still (no pushed line). Each card's pushed line names the pull request (pr); no issue is waited on: they close at its merge.
   if [ "$la" = pr ]; then
-    m=$(landpr "${got[@]}") || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "the commit is on $REMOTE/$LANDING, but $m" '{sha:$s,reason:$r,sec:$t,kind:"transport"}')"; return; }
+    { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
     for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; done
     return 0
@@ -545,6 +545,16 @@ prfetch() {
   err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 2>&1 < /dev/null 8>&-) \
     || { echo "the fetch of $REMOTE/$BRANCH failed: ${err:0:600}"; return 1; }
   git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" || { echo "no $REMOTE/$BRANCH was fetched"; return 1; }
+}
+# Whether the remote's LANDING, fetched as prfetch() fetches (push.env, the push time limit), is at <sha>, the commit
+# Land as pr just pushed (pushone()): the pull request is opened from there. Prints why when it is not, or cannot be read.
+landingat() { # <sha>
+  local e err x
+  packget push.env e && mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$e") || { echo "could not read $REMOTE/$LANDING after the push: push.env could not be read"; return 1; }
+  err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" 2>&1 < /dev/null 8>&-) \
+    || { err=$(grep -m 1 . <<<"$err"); echo "could not read $REMOTE/$LANDING after the push: ${err:-git fetch failed with no output}"; return 1; }
+  x=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$LANDING^{commit}") || { echo "could not read $REMOTE/$LANDING after the push: no $REMOTE/$LANDING was fetched"; return 1; }
+  [ "$x" = "$1" ] || { echo "git push exited 0, but $REMOTE/$LANDING is at ${x:0:7}, not ${1:0:7}: the push did not reach the branch the pull request is opened from"; return 1; }
 }
 # Main here brought to origin's default branch after a merge (mergeone()), under the lock (landings move main under it
 # too): a fast-forward when main has nothing origin lacks, the checkout given its diff and main moved by
