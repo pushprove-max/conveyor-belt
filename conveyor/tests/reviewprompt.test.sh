@@ -238,8 +238,10 @@ t_prooflines() {
 # Bug (E1 and E2 of #1952): the review brief asked the reviewer to check the builder's `Assumed:` lines, but reviewseen()
 # (lib/card.sh) handed the review only the trailers, the D<n> lines and the proof; then it read only the last reply,
 # so a Done-when fix session whose reply did not repeat the build's `Assumed:` line hid it from the review.
-# assumedkeep() (lib/donewhen.sh) runs at each session's end as session() calls it, then reviewseen() as cardreview()
-# calls it, with the commit trailers stubbed: no reply and a reply with no `Assumed:` line add nothing; of a stream of
+# The real session() (lib/session.sh) runs, its model call, price check, tree record and draft-reply step stubbed (the
+# reply is the one already in <worktree>.out), then reviewseen() as cardreview() calls it, with the commit trailers
+# stubbed. Bug (F2 of its follow-up): the case called assumedkeep() itself, so it still passed with the call gone from
+# session(), and a Done-when fix hid the build's `Assumed:` line again. No reply and a reply with no `Assumed:` line add nothing; of a stream of
 # two replies only the last one counts (the older one's line is stale); a bullet or indented line is not an `Assumed:`
 # line; a later reply with none keeps the earlier lines; one that repeats a line adds it once; 10 are kept, each cut
 # to 300 characters.
@@ -247,8 +249,10 @@ t_reviewassumed() {
   local w=$T/$CASE/w long out want i
   mkdir -p "$T/$CASE"
   defs() { sed -n "/^ASSUMEDREVIEW='/,/'\$/p; /^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh"
-    sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh"; sed -n '/^assumedkeep() {/,/^}/p' "$SRC/lib/donewhen.sh"; }
-  seen() { ( eval "$(defs)"; trailerview() { :; }; assumedkeep "$w"; reviewseen "$w" proof ); } # one session's end, then the review
+    sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh"; sed -n '/^assumedkeep() {/,/^}/p' "$SRC/lib/donewhen.sh"
+    sed -n '/^session() {/,/^}/p' "$SRC/lib/session.sh"; }
+  seen() { ( eval "$(defs)"; trailerview() { :; }; newtexts() { :; }; usdstop() { :; }; treeof() { :; }; apitries() { :; }; replyout() { :; }
+    session "$w" prompt fix >/dev/null && reviewseen "$w" proof ); } # one session (its reply already in $w.out), then the review
   reply() { jq -cn --arg r "$1" '{type: "result", is_error: false, result: $r}'; }
   out=$(seen) && [ -z "$out" ] || fail "with no reply ($w.out missing), the review was shown: $out"
   reply $'Done.\nNo reading was assumed.' > "$w.out"

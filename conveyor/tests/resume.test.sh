@@ -327,9 +327,9 @@ t_resumeportrewritten() {
   resumesetup 8
   portkept 8 c1-8 "visible to customers or staff: needs Dana's yes: guests see a new Pay button" 'echo two >> a.txt' "$YES"
   jq -cn '{body: "Add (a).\n\n## What customers or staff will see\nGuests see a new Pay button."}' > "$K/c1-8.body"
-  # The kept patch's STABILISED lines come with it (resumeplan()); a build from nothing must drop them, or its own
-  # check would take the old patch's cause for the new change's.
-  echo 'a.txt: the old cause' > "$K/c1-8.stabilised"
+  # The kept patch's STABILISED and `Assumed: ` lines come with it (resumeplan()); a build from nothing must drop them,
+  # or its own check would take the old patch's cause for the new change's, and its review the old patch's guess.
+  echo 'a.txt: the old cause' > "$K/c1-8.stabilised"; echo 'Assumed: old: the old guess' > "$K/c1-8.assumed"
   issue 8 2026-01-01 | jq -c '[.body = "Do (b) instead.\n\n## What customers or staff will see\nNothing visible changes."]' > "$STUB/issues.json"
   echo ONE > "$R/a.txt" && git -C "$R" commit -qam other || fail "main could not move"
   loop retry 8 >/dev/null || fail "retry of #8 exited non-zero"
@@ -367,4 +367,20 @@ t_resumeconflictrewritten() {
   # Bug: was kept the old patch's conflict, so landconflict() (lib/cardland.sh) took this new build's own landing
   # conflict for the conflict of a port and blocked it with no port.
   [ "$(jq -r .was <<<"$RESUMED")" = "" ] || fail "a card built from nothing kept the discarded patch's block reason, which skips its own port: $RESUMED"
+}
+
+# Bug (F1 of the follow-up of #1952): block() deleted <worktree>.assumed (the `Assumed: ` lines of the card's replies,
+# assumedkeep(), lib/donewhen.sh) and resumeplan() did not take it back, so a retried card whose session left the
+# kept patch as it was, and did not repeat the guess, had its review shown the patch without the guess it is built on.
+# Card c7 blocks as card() blocks it (keptblock, reviewback.test.sh), is retried, and resumes (resumed).
+t_retryassumed() {
+  local a='Assumed: f1: the kept patch reads the issue this way'
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base
+  # The build's reply makes the guess; its session's end keeps it beside the worktree, then the card blocks.
+  keptblock 7 1 'fix: the session failed' "jq -cn --arg r '$a' '{type: \"result\", result: \$r}' > \"\$wt.out\" && assumedkeep \"\$wt\""
+  [ "$(cat "$K/c7.assumed" 2>&1)" = "$a" ] || fail "block() did not keep the Assumed: line with the patch: $(ls "$K" 2>&1)"
+  # The retry's session leaves the patch as it is and its reply makes no guess; then the review is shown what reviewseen() gives it.
+  resumed 7 'jq -cn "{type: \"result\", result: \"nothing to change\"}" > "$wt.out"; assumedkeep "$wt"; trailerview() { :; }; reviewseen "$wt" proof > "$T/$CASE/seen"; printf "\n\n%s\n%s" "$ASSUMEDREVIEW" "'"$a"'" > "$T/$CASE/want"'
+  [ "$(jq -r .mode <<<"$RESUMED")" = session ] && [ -s "$T/$CASE/want" ] && cmp -s "$T/$CASE/seen" "$T/$CASE/want" \
+    || fail "the review of the retried card's kept patch was not shown the build's Assumed: line when the resumed reply made none: $RESUMED $(cat "$T/$CASE/seen" 2>&1)"
 }

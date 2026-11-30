@@ -1116,16 +1116,17 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # covered: the COVERED-BY lines of its replies (speedproof.sh hollowproof()), which a retry that lands its kept patch is checked on;
   # outside: the findings its judge found outside its change (judged()), which the retry files when it lands;
   # effects: the kind (harm or self-heals) its judge gave each finding it accepted (judged()), which the retry's filing reads;
-  # stabilised: the STABILISED lines of its replies (speedproof.sh stabilised()), which a retry's check reads when its fix's reply names none.
+  # stabilised: the STABILISED lines of its replies (speedproof.sh stabilised()), which a retry's check reads when its fix's reply names none;
+  # assumed: the `Assumed: ` lines of its replies (assumedkeep(), lib/donewhen.sh), which the retry's review is shown with the kept patch (reviewseen(), lib/card.sh).
   # out.first, out.first-2 and so on: the output of each earlier try with no price to read (outfirst(), lib/records.sh), which
   # the last try's output (out) wrote over: a build that stalled twice is blocked with no line for outkeep() to keep them by.
   # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()).
   # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names.
-  for f in "$3".{out,err,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,covered,outside,effects,stabilised,out.first,events.first,err.first} "$3".out.first-* "$3".events.first-* "$3".err.first-*; do
+  for f in "$3".{out,err,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,covered,outside,effects,stabilised,assumed,out.first,events.first,err.first} "$3".out.first-* "$3".events.first-* "$3".err.first-*; do
     [ -e "$f" ] || continue
     if mkdir -p "$k" 2>/dev/null && mv -f "$f" "$k/" 2>/dev/null; then kept=$k; else left=1; fi
   done
-  [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .err, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .covered, .outside, .effects, .stabilised]"; }
+  [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .err, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .covered, .outside, .effects, .stabilised, .assumed]"; }
   if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".carried "$3".live "$3".live.tmp "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".before
   elif [ -z "$stay" ]; then tidy "$3"; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".patch "$3".index "$3".msg "$3".review.new "$3".carried "$3".base "$3".live "$3".live.tmp "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".before; fi
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced.
