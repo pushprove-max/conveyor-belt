@@ -169,7 +169,7 @@
     return el;
   }
   function redrawAll() {
-    panels.forEach((p) => { p.json = undefined; });
+    panels.forEach((p) => { p.drawn = undefined; });
     if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
     // The tabs' marks too: they count the project in view (the Rules tab's mark of a project not set up).
     drawTabs();
@@ -337,7 +337,7 @@
     const f = panelFaults(), hp = panels.get('health');
     if (f === faultsShown) return;
     faultsShown = f;
-    if (hp && hp.state === 'ready' && tabOf('health') === app.tab && app.last) { hp.json = undefined; draw(hp, app.last.panels[partOf('health')]); }
+    if (hp && hp.state === 'ready' && tabOf('health') === app.tab && app.last) { hp.drawn = undefined; draw(hp, app.last.panels[partOf('health')]); }
   }
   const details = (raw) => (raw ? `Details: ${raw}` : '');
   function unread(text, raw) { return tip(h('p', 'warn-note', text), details(raw)); }

@@ -750,7 +750,14 @@
     if (o.tagName === 'INPUT' && o.checked !== f.checked) o.checked = f.checked;
     return true;
   }
-  const healsCount = (d) => liveOf(d).length;
+  // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
+  // another set of entries moved or dropped here (S.gone, which is small).
+  let countFor = null;
+  function healsCount(d) {
+    const gone = Array.from(S.gone).join('\n');
+    if (!countFor || countFor.d !== d || countFor.gone !== gone) countFor = { d, gone, n: liveOf(d).length };
+    return countFor.n;
+  }
   window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ }), {
     id: 'selfheals',
     title: 'Self-heals',

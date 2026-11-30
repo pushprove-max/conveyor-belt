@@ -29,8 +29,10 @@
     p.hist = app.histVer;
     // The model names (modelName) and the project choice (pickKey: another part's project list decides it) are part of
     // what a panel shows: a new alias or name, or a choice that changed, draws it again, whole.
-    const names = namesKey() + pickKey(p.mod), json = JSON.stringify(part === undefined ? null : part) + names;
-    if (p.json === json && !older && !stale) {
+    // The part drawn is known by its rev from the live feed (revOf); a part with none (data.js) by its text.
+    const names = namesKey() + pickKey(p.mod), rev = revOf(p, part);
+    const drawn = rev === null ? `json ${JSON.stringify(part === undefined ? null : part)}` : `rev ${rev}`;
+    if (p.drawn === drawn && p.names === names && !older && !stale) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
         helpLines(p, p.state);  // same() can draw the body again, and take a line in it out
@@ -40,10 +42,21 @@
     }
     // Drawn whole (ctx.whole): the first draw, asked for (redrawAll, ctx.redraw), or the model names changed, whatever
     // else changed too.
-    p.whole = p.json === undefined || p.names !== names;
-    p.json = json; p.names = names;
+    p.whole = p.drawn === undefined || p.names !== names;
+    p.drawn = drawn; p.names = names; p.rev = rev;
     return false;
   }
+  // The rev the live feed gave panel p's part (the server raises it at each change of that part), with the count of
+  // the feed's snapshots: a server started again counts its revs from 1, so a rev of another snapshot is another part.
+  // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for p.
+  function revOf(p, part) {
+    const id = partOf(p.mod.id), last = app.last;
+    if (!last || !(last.revs instanceof Map) || !last.revs.has(id) || last.panels[id] !== part) return null;
+    return `${app.feedSeq}:${last.revs.get(id)}`;
+  }
+  // The revs of a snapshot's panels (revs: {panel id: rev}): only a whole number from 1 is a rev.
+  const revOk = (v) => Number.isInteger(v) && v >= 1;
+  const revsOf = (revs) => new Map(revs && typeof revs === 'object' && !Array.isArray(revs) ? Object.entries(revs).filter(([, v]) => revOk(v)) : []);
   // What is wrong with a panel's part, {state, message, raw}: the state 'error' with what the panel says, or 'ready'.
   function partFault(part) {
     const from = remote() ? 'the build machine' : 'Conveyor', From = remote() ? 'The build machine' : 'Conveyor';
@@ -534,7 +547,7 @@
   function apply(data) {
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
     app.loaded = true; app.failedLoads = 0;
-    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels) };
+    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels), revs: revsOf(data.revs) };
     app.updatedAt = parse(data.updatedAt);
     title();
     if (doc.hidden) return;
@@ -566,7 +579,11 @@
     if (t !== null) { app.updatedAt = t; app.last.updatedAt = msg.updatedAt; }
     const known = typeof msg.id === 'string'
       && (panels.has(msg.id) || (!app.grid && Object.prototype.hasOwnProperty.call(app.last.panels, msg.id)));
-    if (known) app.last.panels[msg.id] = msg.part;
+    if (known) {
+      app.last.panels[msg.id] = msg.part;
+      // A part with no rev is compared by its text, as a part of data.js is.
+      if (revOk(msg.rev)) app.last.revs.set(msg.id, msg.rev); else app.last.revs.delete(msg.id);
+    }
     title();
     if (doc.hidden) return;
     if (known) {
@@ -602,7 +619,7 @@
     app.feedOpen = open;
     const hp = panels.get('health');
     // Drawn anew when it is next drawn: now, when its tab opens, or when the page is shown again (shownAgain()).
-    if (hp) hp.json = undefined;
+    if (hp) hp.drawn = undefined;
     if (doc.hidden) return;
     status();  // Live or Polling
     if (!app.loaded || !hp) return;
