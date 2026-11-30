@@ -1165,7 +1165,7 @@ neither file. After a compact, the start text and the rules reach the session ag
 
 Each project has a control record in its state folder. It holds what the loop builds and in what order, the rules,
 the models of each seat (a seat is the builder, the reviewer or the judge), the judge and the
-accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Every value is a setting:
+accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is a setting:
 
 - the number of cards at once (`conveyor.sh control cap`, or Cards at once on the Rules tab),
 - the lanes: the kinds of card that each card at once can start, and in which order (`conveyor.sh control lanes`, or

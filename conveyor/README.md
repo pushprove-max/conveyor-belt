@@ -200,7 +200,7 @@ confirmed stays confirmed. A new record has `onboarded` null, and the Board show
 ([Set up a new repository](../docs/board.md#set-up-a-new-repository)). A rule that the list does not name opens the
 setup again, at that rule's step.
 
-`conveyor.sh control depends <issue> add|remove <issue>...` (the Board's "Depends on…", on the Control and Rules tabs)
+`conveyor.sh control depends <issue> add|remove <issue>...` (the Board's "Depends on…", in the Held and queued issues panel on the Overview tab)
 changes the issue's `Depends on:` line on GitHub, through `gh-write`; the control record is not touched. add puts the
 numbers on the body's last `Depends on:` line, or writes `Depends on: #N` at the end of the body; remove takes them off,
 and drops a line left with none; the rest of the body is kept byte for byte. It is refused (exit 2), with nothing

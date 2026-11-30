@@ -1029,8 +1029,8 @@ A push that fails is one of two kinds:
   also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
   the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
-  paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push when a card lands is off. Then they name the fix card, and Needs you shows the
-  hook's last lines. While the fix card is on the belt, the Board's Health tab names it in the Last push row.
+  paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
+  hook's last lines. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
 
