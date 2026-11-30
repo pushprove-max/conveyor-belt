@@ -117,7 +117,10 @@ condition in that line does not count as a risk. A risk named in a sentence that
 not affect security.` or `This change is unrelated to security.`, does not count either. A `not`, `no`, `without`
 or `unrelated` before the risk in the same sentence also cancels it across an `or`, a `when` and an `if`. So `This
 change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
-run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. An
+run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
+sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
+a code fence, a rule or a line that starts with a label such as `Guards:` starts a new one. A line that starts with
+emphasis, such as `*when security checks run*.`, does not. An
 `and`, a `but`, a semicolon or a word that gives a reason (`because`, `unless`, `while`, `whereas`, `although`,
 `though`) stops the denial. So `This fix does not retry failed writes because retrying can cause data loss.` and `The
 new worker won't because retrying can cause data loss.` name a risk. The denial does not stop in two cases. A `not`

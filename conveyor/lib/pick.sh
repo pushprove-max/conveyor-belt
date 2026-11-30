@@ -37,8 +37,8 @@
 # write or edit an issue's text, so the line alone is no yes; an issue with no benefitYes stays held. A `Visible change approved:` line is no
 # yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
-# names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end,
-# "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
+# names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end before a blank line, a list item or a heading (its mark then a space, so `*when` is emphasis), a quote, a table row, a code fence, a rule or a label such as `Guards:` (a capital, at most three words, a colon) (any other is a space: a sentence
+# can wrap), "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
 # a comma, "and" or "or", except one before a risk word with only "risk(s)", a "caused/followed/led by" phrase and a phrase that starts
 # with during, in, on, ... (as below) after it, each of one to five words and no verb (benefitverb), then at most a "that" (or which, ...)
 # clause whose verbs all come first: `and data loss caused by write errors` and `and data loss that can occur during a restart` join, `and
@@ -81,7 +81,7 @@
 BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
 def benefitverb: "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came|persists?|persisted|continues?|continued|starts?|started|begins?|began|exists?|existed|appears?|appeared|arises?|arose|recurs?|recurred";
 def benefitcond: "when|if|unless|because|while|whereas|although|though";
-def benefitparts: gsub("[\u0001-\u0003]"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
+def benefitparts: gsub("[\u0001-\u0003]"; " ") | gsub("\n(?![ \\t]*(\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \\t]|$)|[>|]|```|~~~|---|\\*\\*\\*|___|[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}:))"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
     | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
         if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\\s+(that|which|who|whom|whose|where)(\\s+((\(benefitverb)|not|never|cannot)\\b|\\s+[a-z]+n[^[:alnum:][:space:]]t\\b))*(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+)*)?\\s*$"; "i"))
         then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);

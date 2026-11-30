@@ -44,7 +44,11 @@
 # words (#71's six-word `during a retry of a failed write` and #73's `caused by a retry of a failed write` fail when
 # one is capped at five) or with the Foreman's `Guards:` form (#72 fails when the guard needs a space right after
 # `guards`; #71 and #72 are a review's proof inputs), but a claim that starts with
-# `whether` is a question, so the "without" denies the risk (#68 is a review's proof input); a denial before
+# `whether` is a question, so the "without" denies the risk (#68 is a review's proof input); a line end inside a
+# sentence does not end it (#74 is a review's proof input: #42 wrapped before its `when`), but one before a list item
+# does (#75 fails when the item is read as part of the line's denial), and a line that starts with emphasis is no list
+# item (#76 is a review's proof input: #74 with `*when ...*`) but one that starts with a label is a new part (#77 is a
+# review's proof input: a `Guards:` line under `Benefit: Not measured`); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`; #73, a review's proof
@@ -134,6 +138,10 @@ benefitcases() {
     71 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during a retry of a failed write without adding a new security risk.'
     72 free $'Write the file first.\n\nNo live case known.\n\nGuards: data loss on restart without adding a new security risk.'
     73 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a retry of a failed write without adding a new security risk.'
+    74 held $'Speed up the cache.\n\nNo live case known. This change does not alter\nwhen security checks run.'
+    75 free $'Take the lock.\n\nNo live case known. This does not touch the cache\n- It prevents data loss'
+    76 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n*when security checks run*.'
+    77 free $'Sync the file.\n\nBenefit: Not measured\nGuards: This fix prevents data loss.'
     58 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss.'
     59 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the rule that rejects writes unless the security check passes.'
     60 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads “Write failed because the security check rejected it”.'
