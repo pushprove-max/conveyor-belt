@@ -170,11 +170,11 @@ rebaseprompt() { # <card prompt> <worktree> <the conflict message> <the commit i
   local p=''; [ -z "${5:-}" ] || p=$'\nOne review of this port alone follows: change nothing else.'
   printf '%s' "$1"$'\n\n'"$REBASE$p"$'\n\n## The conflict message\n'"$3"$'\n\n## The card\'s patch\nThe file '"$2.patch"$', made against commit '"$4"$'.'
 }
-# What a review is shown after the card's prompt, beside the diff: the card's commit trailers, the D<n> lines of the last checked reply, the
-# `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
+# What a review is shown after the card's prompt, beside the diff: the card's commit trailers, the D<n> lines of the last checked reply, a bug
+# card's build's `Cause:` lines (bugproof.sh causekept()), the `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
 reviewseen() { # <worktree> <the proof's heading>
   local m; m=$(trailerview "$1") || return 1
-  [ ! -s "$1.donewhen" ] || m+=$'\n\n'"$DONEWHENREVIEW"$'\n'"$(<"$1.donewhen")"
+  [ ! -s "$1.donewhen" ] || m+=$'\n\n'"$DONEWHENREVIEW"$'\n'"$(<"$1.donewhen")"; [ ! -s "$1.briefs/cause" ] || m+=$'\n\n'"$CAUSEREVIEW"$'\n'"$(<"$1.briefs/cause")"
   [ ! -s "$1.assumed" ] || m+=$'\n\n'"$ASSUMEDREVIEW"$'\n'"$(<"$1.assumed")"
   [ ! -s "$1.unfixed" ] || m+=$'\n\n'"$2"$'\n'"$(<"$1.unfixed")"
   printf '%s' "$m"
@@ -440,7 +440,7 @@ cardbuild() {
       more+=" The card was blocked: ${was:0:600}"
     fi
     [ "$mode" != stale ] || more=$'\n\n# The kept patch of blocked card '"$from"$' cannot be read\nBuild the issue\'s change on main as it is now. The patch is the file '"$fromk/$from.patch"$': git cannot parse it, so it was not applied; read what you can of it there for what was already worked out. The card was blocked: '"${was:0:600}"
-    keptrep; [ -z "$rep" ] || more+=$'\n\n'"$(again "$rep")"
+    keptrep; [ -z "$rep" ] || more+=$'\n\n'"$(again "$rep")"; ! t=$(bugfirst "$issue") || more+=$'\n\n'"$t" # a bug card reproduces first (bugproof.sh bugfirst())
     [ -z "$sf" ] || { t=$(speedbrief "$c" "$wt" "$sf" "$issue") && more+=$'\n\n'"$t"; } \
       || { block "$c" "$n" "$wt" "brief: the engine could not read the project pack for the split allowance of $sf"; return; }
     # A main-red fix card (its entry in the main-red record names it, with no push block: redfix.sh pushred(), whose check its cases passing does not make pass)
@@ -448,7 +448,7 @@ cardbuild() {
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
     more+=$(startbrief "$wt" "$issue" 2>/dev/null) || :; began "$c" "$n" build # startbrief() gives its own blank line, or nothing
     redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt$more") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; }
-    checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return
+    causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return
     # A bug card (the pack's type label): the tests it adds or changes must fail on main's code without the fix
     # (bugproof.sh bugproof(); a change that selects no test of its own is proved by the test files its issue's Done-when names,
     # and goes on unchecked when it names none). When none does, or it adds none, it goes back to its build session once, told why; when the check
@@ -487,7 +487,7 @@ cardbuild() {
       if [ "$trc" = build ]; then
         began "$c" "$n" build
         redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt$more"$'\n\n'"${BUGBUILD//'<why>'/"$BUGWHY"}"$'\n'"$(<"$wt.unfixed")") || { block "$c" "$n" "$wt" "build: $t"; return; }
-        checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$(jq -c --arg r "$BUGWHY" '. + {reason: $r}' <<<"$t")" || return
+        causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$(jq -c --arg r "$BUGWHY" '. + {reason: $r}' <<<"$t")" || return
         bugproofed "$c" "$wt" "$issue"; trc=$(bugstep $? again)
         [ "$trc" != block ] || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }
         [ "$trc" != unproved ] || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $BUGWHY"$'\n'"$(<"$wt.unfixed")"; return; }

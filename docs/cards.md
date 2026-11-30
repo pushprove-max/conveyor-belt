@@ -799,6 +799,11 @@ build check of a bug card, so no test must fail on main for it, and its review c
 code does. A finding with no such mark is a bug, so a follow-up that holds one gets the type label and has no
 `Cleanup:` line.
 
+Only the build brief of a bug card that gets the build check tells the session to reproduce the bug first: run a
+failing case before it changes code, then name the cause in its reply on a line
+`Cause: <file>:<line> <what is wrong>`. With the rule Only the Test step runs tests on, it asks for the failing case
+but not for a run. Each review of the card is shown the `Cause:` lines of the build's reply.
+
 The build check of a bug card does not block a change that changes only comments in its `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` product files, with or without a test file. Its result says the change is comments only, and the
 review judges each changed comment.

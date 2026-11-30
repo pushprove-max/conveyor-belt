@@ -376,6 +376,28 @@ bugproof() { # <card> <worktree> <issue json>
 bugproofed() { # <card> <worktree> <issue json>
   local pw=$SECONDS rc; bugproof "$@"; rc=$?
   [ $((SECONDS - pw)) = 0 ] || waitnote "$1" proof "$((SECONDS - pw))" || :; return $rc; }
+# A card that card.sh cardbuild() holds to bugproof() after its build: its issue has the pack's type label, and its
+# title is none of the Board's test-file issues that a check of speedproof.sh checks in its place (speedfile(),
+# alonefile(): the same order of tests as cardbuild()'s). Prints the text its build brief gets (lib/prompts.sh):
+# BUGFIRST, or BUGFIRSTSTEP with the rule Only the Test step runs tests on (teststeponly()), as the session may then
+# run no test. An empty or unreadable issue is no bug card: it fails and prints nothing.
+bugfirst() { # <issue json>
+  local p
+  jq -e --arg t "$TYPE" 'any(.labels[]?; .name == $t)' <<<"$1" >/dev/null 2>&1 || return 1
+  for p in "$SPEEDUP" "$OPTIMIZE" "$REWRITE" "$SPLIT" "$FIXFAILS" "$WAITFIX" "$HOLLOWFIX" "$DELFILE" "$MAKERUN"; do
+    ! speedfile "$1" "$p" >/dev/null 2>&1 || return 1
+  done
+  if teststeponly; then printf '%s' "$BUGFIRSTSTEP"; else printf '%s' "$BUGFIRST"; fi
+}
+# The `Cause:` lines of a bug card's build reply (bugfirst() asks for one), kept in <worktree>.briefs/cause for each
+# review (card.sh reviewseen(), under CAUSEREVIEW): read from the session's stream in <worktree>.out as donewhen() reads
+# it, the first 5, each cut to 300 characters. A card that is not a bug, a reply with none or no stream keeps none.
+causekept() { # <worktree> <issue json>
+  rm -f "$1.briefs/cause"
+  bugfirst "$2" >/dev/null || return 0
+  mkdir -p "$1.briefs" && jq -Rrjn '[inputs | fromjson? // empty | objects | if .type == "result" then .result elif .event == "result" then .result.response? else empty end | strings] | last // ""' "$1.out" 2>/dev/null \
+    | awk '/^Cause: / && n++ < 5 { print substr($0, 1, 300) }' > "$1.briefs/cause" || :
+}
 # The part of bugproof() that runs the change's test files (its fs, tf and ins) on main's code in its worktree (its
 # mwt, at its sha) without the fix, and writes the result in <worktree>.unfixed. It is called by bugproof() alone,
 # and reads and sets bugproof()'s own locals (rc, stop, held, nr) and the global BUGWHY, which card() reads.

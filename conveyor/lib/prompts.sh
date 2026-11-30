@@ -655,8 +655,11 @@ This issue is a bug, so at least one test case your change adds or changes must 
 fix (your test files alone, and the inline tests of your product files without the rest of their change, are run
 in a worktree of main), and none does. Add or change a test case that fails on
 main'"'"'s code without the fix and passes with it, and keep the fix. The check'"'"'s result:'
-# shellcheck disable=SC2034 # used in lib/card.sh
-BUGREVIEW='# The bug-card check
+# shellcheck disable=SC2034 # A bug card's build brief (bugproof.sh bugfirst(); BUGFIRSTSTEP with teststeponly() on), and the review's text above the build's `Cause:` lines (causekept()) and BUGREVIEW, both read in lib/card.sh
+BUGFIRST='# This is a bug
+This is a bug. Before you change code, write or find the case that fails and run it. Name the cause in your reply as `Cause: <file>:<line> <what is wrong>`. Fix the cause, not the place the failure shows.' BUGFIRSTSTEP='# This is a bug
+This is a bug. Before you change code, write or find the case that fails. Do not run it: the Test step runs it. Name the cause in your reply as `Cause: <file>:<line> <what is wrong>`. Fix the cause, not the place the failure shows.' CAUSEREVIEW='# The cause the build named
+The build session named the bug'"'"'s cause on these lines. Check that it is the real cause, not the place the failure shows, and that the change fixes it:' BUGREVIEW='# The bug-card check
 This issue is a bug: after the build, the test cases the change adds or changes were run on main'"'"'s code without the
 fix (its test files alone, and the inline tests of its product files without the rest of their change, in a
 worktree of main). At least one must fail there. A change to test files alone, or to test files and pages that no test reads, is not

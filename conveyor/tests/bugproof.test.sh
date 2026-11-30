@@ -23,6 +23,11 @@ bugcard() { # <test> <label>...
   local t=$1 ISSUE; shift
   setup '[]'; ISSUE=$(issue 7 2026-01-01 "$@")
   echo "echo two >> a.txt; printf '%s\n' '$t' > a.test.sh" > "$STUB/build"
+  # #1954: each build keeps its own brief as $STUB/brief.<n> ($STUB/brief is the last one) and replies with two
+  # `Cause:` lines (the stream $STUB/claude-usage, which the stub prints). The second build copies what the first
+  # reply's lines left for the review (<worktree>.briefs/cause) to $STUB/cause.1, as a blocked card's folder goes.
+  printf '%s\n' '[ -e "$STUB/brief.1" ] && b=2 || b=1; cp "$STUB_BRIEF" "$STUB/brief.$b"; [ "$b" = 1 ] || cp "$PWD.briefs/cause" "$STUB/cause.1" 2>/dev/null' \
+    "printf '%s\\n' '$(jq -cn '{type: "result", is_error: false, result: "Fixed.\nCause: a.txt:1 one is not two\nCause: a.txt:2 two is missing", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}')' > \"\$STUB/claude-usage\"" >> "$STUB/build"
   echo '{ pwd; git diff --cached --name-only; } >> "$STUB/mainran"; bash a.test.sh' > "$STUB/mainrun-cmd"
   FXWT=$T/$CASE/cards/c7
   git -C "$R" worktree add -q --detach "$FXWT" || fail "the card's worktree could not be made"
@@ -77,8 +82,17 @@ t_bugfails() {
 # D2. Bug it catches: a bug card whose new test passes on main's code (it proves nothing of the fix) goes on to review
 # as if proven. It goes back to its build session, told why, its build line saying so; the check runs again after
 # it, and as the test still passes there the card is blocked with that reason, never reviewed.
+# #1954. Bug it catches: a bug card's build brief did not ask it to reproduce the bug first and name its cause
+# (BUGFIRST, lib/prompts.sh), so a test that missed the bug was found only by the check after the build; and its
+# review was not shown the `Cause:` lines of the build's reply (bugproof.sh causekept()). Each of the two build
+# briefs holds the whole text.
 t_bugpasses() {
   bugcard 'grep -qx one a.txt' bug
+  local bf; bf=$(eng 'printf %s "$BUGFIRST"')
+  [[ $bf == *'and run it.'* && $(<"$STUB/brief.1") == *"$bf"* && $(<"$STUB/brief.2") == *"$bf"* ]] \
+    || fail "the first and second build briefs of a bug card (label bug) do not hold BUGFIRST ($bf): $(head -n 20 "$STUB/brief.1")"
+  [ "$(cat "$STUB/cause.1" 2>&1)" = $'Cause: a.txt:1 one is not two\nCause: a.txt:2 two is missing' ] \
+    || fail "the first build reply's two Cause: lines were not kept for the review: $(cat "$STUB/cause.1" 2>&1)"
   [ "$(st 'select(.step == "build") | .reason // ""' | tr '\n' '|')" = "|the new tests pass without the fix, so they do not prove it|" ] \
     || fail "the card did not go back to its build with the reason: $(st 'select(.step == "build")')"
   grep -q '^# Back to the build: the new tests pass without the fix, so they do not prove it$' "$STUB/brief" && grep -qx -- '- a.test.sh' "$STUB/brief" \
@@ -569,4 +583,7 @@ t_notbug() {
   bugcard 'grep -qx one a.txt' area:billing
   [ "$(wc -l < "$STUB/sessions")" = 1 ] && [ ! -e "$STUB/mainran" ] && [ ! -s "$FXWT.unfixed" ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "go " ] \
     || fail "a card that is not a bug was checked, or did not go on to its review: $(tail -n 3 "$T/$CASE/run.out"): $(cat "$STUB/mainran" "$FXWT.unfixed" 2>&1)"
+  # #1954: a card that is not a bug pays no tokens for the bug text.
+  ! grep -qF 'Before you change code, write or find the case that fails' "$STUB/brief" || fail "the build brief of a card that is not a bug (label area:billing) holds BUGFIRST"
+  [ ! -s "$FXWT.briefs/cause" ] || fail "the Cause: lines of a card that is not a bug were kept for its review: $(cat "$FXWT.briefs/cause")"
 }
