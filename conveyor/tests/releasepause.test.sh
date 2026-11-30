@@ -103,3 +103,21 @@ t_releasepauselanes() {
   loop control lanes '[["test"],[]]' > /dev/null || fail "control lanes [[test],[]] was refused"
   rppick '' '[]'; [ "$RPOUT" = "$RPX 0 false" ] || fail "paused, with lane 2 open, the notes card $RPX was not picked: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: the pause kept the notes card's own first-build retry from it, so a notes card blocked on its first
+# build stayed blocked and the release waited for a person. Paused, with X and Y both blocked on their first build and
+# the record waiting on X: the pick gives X back and takes it again, and Y stays blocked and is not given back.
+t_releasepauseretry() {
+  setup '[]'; mkdir -p "$ST/testactions"
+  jq -cn --arg x "$RPX" --arg y "$RPY" '{cards: [
+    {file: null, title: "y", body: "Do y.", time: "2026-11-30T03:50:00Z", id: $y, card: $y},
+    {file: null, title: "Release notes 1.1.0: add them", body: "Add the notes.", time: "2026-11-30T03:51:31Z", id: $x, card: $x, label: "Release notes"}]}' \
+    > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  rpline "$RPY" picked '' "$(jq -cn --arg y "$RPY" '{title: "y", noIssue: "Card", entry: $y}')"; rpline "$RPY" blocked "the build failed"
+  rpline "$RPX" picked '' "$(jq -cn --arg x "$RPX" '{title: "Release notes 1.1.0: add them", noIssue: "Release notes", entry: $x}')"; rpline "$RPX" blocked "the build failed"
+  nprec "$RPWAIT"; loop control pause > /dev/null || fail "control pause was refused"
+  rppick; [ -n "$RPOUT" ] && grep -qF "card $RPX: retried once" "$T/$CASE/run.out" \
+    || fail "paused, the notes card $RPX, blocked on its first build, was not given back and picked again: $(cat "$T/$CASE/run.out")"
+  [ "$(st "select(.card == \"$RPY\") | .step" | tail -n 1)" = blocked ] && ! grep -qF "$RPY" "$ST/retried.jsonl" 2>/dev/null \
+    || fail "paused, Y ($RPY), blocked on its first build, was given back: $(st "select(.card == \"$RPY\")")"
+}

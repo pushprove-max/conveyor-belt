@@ -249,7 +249,8 @@ pausenotes() {
 # card with no issue when the loop runs. The guard and the disk floor hold it as they hold a running loop's pick: the
 # record read as if it ran (state(), lib/control.sh). The lanes hold it too: below the cap (LANESHELD), with lanes that
 # have kinds, it starts only on a free lane that takes its kind (lanejq(), lib/cardlanes.sh). PAUSEONLY tells testpick()
-# to write nothing for the other cards (no card given back, no part blocked): they wait as the pause says.
+# to write nothing for the other cards (no card given back, no part blocked): they wait as the pause says. The notes
+# card, blocked on its first build, is given back as a running loop gives it back, so the release does not wait on a retry.
 pausepick() { # <control record> <the reading's percent> <retried or "">
   local k l r on='' of='' take=''
   [ -z "${3:-}" ] && [ -z "${BEYOND:-}" ] && k=$(pausenotes) && [ -n "$k" ] || return 0

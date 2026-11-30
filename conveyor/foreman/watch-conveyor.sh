@@ -318,6 +318,7 @@ unreported() {
 # against the cap, loop.json's count now while the snapshot is behind (recordsNow, commands/snapshot.sh); then, while the card folder's free disk is under the floor, "loop: paused: free disk <n> GB under the <floor> GB floor" (health's state, lib/control.sh state()); then, when the
 # snapshot names the engine stopped and ps no longer shows it stopped, "the engine (pid <n>) runs" or "has ended"; then a card a line: issue, or a main-red fix card's name, step, time in step, title cut to 60 characters), the
 # cards waiting on other issues, each queued kind no lane takes (queue.unserved: "no lane takes <kind> cards: <count> queued (Rules, Lanes)"), the queued issues the release limit keeps off the belt (queue.order release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card id> ..."), and the held issues as issue numbers, the self-heals list's line (lib.sh healsdef), the whole-suite run under way (else the last one that ended),
+# "release: notes card <id> waits for the paused loop" while the loop is paused and the release's notes card is still queued 2 minutes on,
 # then every problem a wake names (the blocked cards as NOWBLOCKED gives them), the push failing at once, the suite that ended and each queued kind no lane takes left out (their lines are above), and a release-prep started again by its landed fixes (it needs no one), each "needs you: <text>", then each card unreported names, "not yet reported: blocked #N (card <id>)" (or a card's name and id, who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why
 # never empty and one line (the last the engine said: of a stack trace, its error); when one read before (keepsnap),
 # "<repo>: the last snapshot, made <age> ago (a new one failed: <why>):" in its place, and that snapshot's lines as above. <project> names one
@@ -366,7 +367,14 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   (.selfheals | objects | healsline), # never a "needs you" (lib.sh healsdef)
   ([.suites | arrays | .[] | objects] as $s | ($s | map(select(.ended == null))) as $run
     | if $run != [] then $run[] | suiteline($now)
-      else $s | map(select(.ended != null)) | max_by(.ended) | objects | "last " + suiteline($now) end)'
+      else $s | map(select(.ended != null)) | max_by(.ended) | objects | "last " + suiteline($now) end),
+  # A release that waits on its notes card (state waiting, notes.card: relnoteswait(), lib/fulltest.sh) while the loop is
+  # paused, with that card still queued and not picked 2 minutes after release-prep queued it: an older engine picks
+  # no card under a pause, and the release waits on it with no reason shown.
+  (select(.control | objects | .mode == "pause") | (.queue.cards | arrays) as $q
+    | (.suites | arrays | .[] | objects | select(.kind == "release" and .state == "waiting") | .notes | objects | .card | strings) as $k
+    | first($q[] | objects | select(.card == $k and ((.created | fromdate? | $now - . >= 120) // false)))
+    | "release: notes card \($k) waits for the paused loop")'
 # The last snapshot of a record that read, kept by the status and each poll ($FD/conveyor-snapshot-<repo>.json,
 # written whole and renamed into place, readable by this user alone: it holds the accounts' email addresses): the status
 # shows it when a new one does not read.
