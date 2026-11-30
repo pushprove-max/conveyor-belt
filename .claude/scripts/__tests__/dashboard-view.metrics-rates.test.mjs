@@ -146,7 +146,7 @@ function figures(w, e) {
   assert.deepEqual(rowsOf(w, 'projects'), e.projects);
   assert.equal(text(chartOf(w, 'after').querySelector('.foot')), e.after);
   // The count over each bar of Reviews to land (1, 2, 3, more): the foot uses only the first, so counts swapped
-  // between the bars of 2 and 3 reviews pass the foot and fail here.
+  // between the bars of 2 and 3 reviews satisfy the foot and fail here.
   assert.deepEqual(Array.from(chartOf(w, 'after').querySelectorAll('g.bar text.count'), text), e.afterBars, `${e.tab}: the count of each bar of Reviews to land`);
   assert.deepEqual(rowsOf(w, 'quality'), e.quality);
   assert.deepEqual(Array.from(chartOf(w, 'quality').querySelectorAll('.legend li'), text), e.blocks);
@@ -199,7 +199,7 @@ test('metrics by running hour: Most costly cards are not counted as rows of the 
 test('metrics by running hour: a tap on the Passed first review tile label opens its tip, in either period', () => {
   const w = boot();
   deliver(w, data());
-  const tip = 'A first review counts as a pass when the judge accepted none of its findings.';
+  const tip = 'A first review counts as passed when the judge accepted none of its findings.';
   const shown = () => { const b = w.document.getElementById('tip'); return b && !b.hidden ? b.textContent : null; };
   for (const p of ['7 days', '24 hours']) {
     periodTab(w, p).click();

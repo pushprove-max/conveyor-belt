@@ -34,7 +34,7 @@ test('a blocked card shows the step it failed at with its seconds, its track and
   const phoneBlocks = Array.from(css.matchAll(/^@media \(max-width: 700px\) \{\n([\s\S]*?)^\}/gm), (m) => m[1]).join('\n');
   const addSheet = (text) => { const s = w.document.createElement('style'); s.textContent = text; w.document.head.append(s); };
   const shown = (el) => w.getComputedStyle(el).display !== 'none';
-  // Every step, not one: a rule tied to a state (done, failed, to come) would hide one step's part and pass a check
+  // Every step, not one: a rule tied to a state (done, failed, to come) would hide one step's part and still satisfy a check
   // of another step. The timed steps are Build, Review (done) and Fix (failed).
   const timed = steps.filter((s) => s.querySelector('.step-time').textContent);
   assert.deepEqual(timed.map((s) => s.dataset.state), ['done', 'done', 'failed'], 'the fixture times a done and a failed step');

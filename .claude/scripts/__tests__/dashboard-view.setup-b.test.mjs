@@ -585,3 +585,14 @@ test('Setup B: a preset with Test step solo sets Only the Test step runs tests O
   assert.ok(rules.includes('teststeponly=off') && rules.indexOf('teststeponly=off') < rules.indexOf('teststep=solo'),
     `Next on Limits with teststeponly on here and One card's teststep solo: Only the Test step runs tests Off before Test step solo: ${JSON.stringify(rules)}`);
 });
+
+// Bug it catches: a preset's Only the Test step runs tests On, or its Skip the Test step On, was sent over this
+// project's On of the other rule, with no Off of it first, and the host refused it (testskipbad in lib/control.sh).
+for (const [here, set, bad, off] of [[{ testskip: true, teststeponly: false }, { teststeponly: true }, 'teststeponly=on', 'testskip=off'], [{ teststeponly: true, testskip: false }, { testskip: true }, 'testskip=on', 'teststeponly=off']]) {
+  test(`Setup B: a preset's ${bad} is not sent over this project's ${off.replace('=off', '')} On`, async () => {
+    const w = await presetLimits({ rules: here }, { id: 'p', name: 'P', from: null, version: 1, set: { rules: set } });
+    const rules = (await limitsNext(w)).filter((p) => p.action === 'rules').flatMap((p) => p.args);
+    assert.ok(!rules.includes(bad) || (rules.includes(off) && rules.indexOf(off) < rules.indexOf(bad)),
+      `Next on Limits with ${JSON.stringify(here)} here and a preset's ${JSON.stringify(set)}: ${bad} only after ${off}: ${JSON.stringify(rules)}`);
+  });
+}

@@ -664,8 +664,8 @@ summary.tl-review { cursor: pointer; }
 .text-sentences { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); list-style: disc; }
 .text-pills { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); }
 /* As mockup B draws them: each part a filled pill in small text; the first (bold) not filled, at the text's own size. */
-.text-pill { padding: 0 var(--sp-2); border-radius: 999px; background: var(--surface-2); font-size: var(--fs-xs); }
-strong.text-pill { padding: 0; background: none; font-size: inherit; font-weight: 700; }
+span.text-pill { padding: 0 var(--sp-2); border-radius: 999px; background: var(--surface-2); font-size: var(--fs-xs); }
+strong.text-pill { font-weight: 700; }
 .earlier-why { margin: var(--sp-1) 0 0; font-weight: 400; }
 .checks-fine { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .checks-fine > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
@@ -1396,8 +1396,11 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-act-row, .tests-box-head, .tests-box-btns, .tests-result-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .tests-acts, .tests-preview, .tests-box, .tests-rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .tests-preview, .tests-box, .tests-rule { border: 1px solid var(--surface-2); border-radius: var(--radius-sm); padding: var(--sp-2); }
-/* A debug run's reports, side by side (parts/tests-debug.js): one column a debugger, as many as the width holds. */
+/* A debug run's reports, side by side (parts/tests-debug.js): one column a debugger, as many as the width holds. On a
+   phone one column that can shrink, so a report's diff (a <pre>) scrolls in its box and not the page. */
 .tests-debug-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); }
+@media (max-width: 700px) { .tests-debug-cols { grid-template-columns: minmax(0, 1fr); } }
+.tests-box-text { overflow-x: auto; }
 .tests-why { font-size: var(--fs-xs); color: var(--muted); }
 .tests-progress { width: 12ch; }
 .tests-out { max-height: 24em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); margin: 0; }

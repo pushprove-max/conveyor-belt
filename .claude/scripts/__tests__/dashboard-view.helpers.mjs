@@ -850,6 +850,13 @@ export const shownTiles = (w) => tiles(w).filter((t) => !t.hidden).map((t) => t.
 // line asserts, so the line says what the case proves and is not hollow.
 export const PANEL_STATES = { data: 'with data', empty: 'empty', failed: 'failed to load', own: 'draws from its own part alone' };
 export const PANEL_DRAWN = { data: 'ready', empty: 'empty', failed: 'error', own: 'ready' };
+// A panel's text, with a long ' · ' line that is drawn as one pill a part (.text-pills, parts/app-parts.js) read as
+// its parts joined by ' · ' again, so SAYS names the line and still checks each part, in its order.
+const panelText = (el) => {
+  const c = el.cloneNode(true);
+  for (const box of c.querySelectorAll('.text-pills')) box.textContent = Array.from(box.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ');
+  return c.textContent;
+};
 export const panelState = {
   // What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT), each on its tab.
   data(id) {
@@ -860,7 +867,7 @@ export const panelState = {
       for (const x of family(id).filter((y) => TAB(y) === t)) {
         assert.equal(state(w, x), 'ready', `${x} is drawn`);
         assert.equal(panel(w, x).querySelector('.skeleton'), null, 'the loading skeleton is gone');
-        text += `${panel(w, x).textContent}\n`;
+        text += `${panelText(panel(w, x))}\n`;
       }
       if (t === TAB(id)) own = w;
     }
@@ -907,7 +914,7 @@ export const panelState = {
       deliver(w, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
       for (const x of family(id).filter((y) => TAB(y) === t)) {
         assert.equal(state(w, x), 'ready', `${x} is drawn`);
-        text += `${panel(w, x).textContent}\n`;
+        text += `${panelText(panel(w, x))}\n`;
       }
       if (t === TAB(id)) own = w;
     }

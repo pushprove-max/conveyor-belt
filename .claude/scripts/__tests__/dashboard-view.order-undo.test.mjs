@@ -39,21 +39,22 @@ test('the Board\'s Undo of a pinned card id\'s Unpin keeps the pin Order first s
   await settle(); await settle();
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', JSON.stringify([b]), '22', b], repo: 'sample' }], `Order first of #22 after order [${b}]`);
   // Bug it catches too: another tab pins #23, and this tab has not seen it yet. The Undo's whole order, worked out
-  // from [22, B], dropped #23; it names those pins (--if), so the host refuses it (t_cardorderif) and the line says so.
-  const said = `conveyor: control order: the pins changed since this order was worked out: they are 22,${b},23 now, not 22,${b}; nothing changed`;
+  // from [22, B], dropped #23; it names those pins (--was), so the host refuses it (t_cardorderif) and the line says so.
+  // Bug it catches too: the Undo sent --was and then --if, a form the host and the server refuse, so it never ran.
+  const said = 'conveyor: control order: the pins changed since this order was worked out; nothing changed';
   w.reply = { ok: false, status: 400, text: () => Promise.resolve(said) };
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--if', `22,${b}`, '22', a, b], repo: 'sample' }], `Undo of the Unpin of ${a} over order [22, ${b}]: #22 keeps its pin, and the host checks the pins`);
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', JSON.stringify(['22', b]), '22', a, b], repo: 'sample' }], `Undo of the Unpin of ${a} over order [22, ${b}]: #22 keeps its pin, and the host checks the pins`);
   const note = panel(w, 'board').querySelector('.board-note').textContent;
-  assert.ok(note.includes('Not done') && note.includes('the pins changed since'), `the host's refusal of order --if 22,${b} 22 ${a} ${b} is on the line: ${note}`);
+  assert.ok(note.includes('Not done') && note.includes('the pins changed since'), `the host's refusal of order --was [22, ${b}] 22 ${a} ${b} is on the line: ${note}`);
   // Bug it catches too (E2): the refusal took the Undo off the line, so once #23 showed there was none to put A back.
   next(w, pinned([22, b, 23], T0 + 60000));
   w.reply = record({ order: [22, a, b, 23] }, T0 + 60000);
-  assert.ok(undoOf(panel(w, 'board')), `after the refusal of order --if 22,${b} 22 ${a} ${b}, the line keeps its Undo`);
+  assert.ok(undoOf(panel(w, 'board')), `after the refusal of order --was [22, ${b}] 22 ${a} ${b}, the line keeps its Undo`);
   undoOf(panel(w, 'board')).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--if', `22,${b},23`, '22', a, b, '23'], repo: 'sample' }], `Undo clicked again over order [22, ${b}, 23]: ${a} goes back and #23 keeps its pin`);
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', JSON.stringify(['22', b, '23']), '22', a, b, '23'], repo: 'sample' }],`Undo clicked again over order [22, ${b}, 23]: ${a} goes back and #23 keeps its pin`);
 });
 
 // Bug it catches (E2, in All open issues): the host's refusal of the Undo of Order first, as a pin set in another tab
@@ -65,17 +66,17 @@ test('the Undo of Order first the host refused as the pins changed can be clicke
   orderFirst(w, 21);
   await settle(); await settle();
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["20","21"]', '21', '20'], repo: 'sample' }], 'Order first of #21 with [20, 21] pinned');
-  w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out: they are 21,20,23 now, not 21,20; nothing changed') };
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control order: the pins changed since this order was worked out; nothing changed') };
   undoOf(listP(w)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--if', '21,20', '20', '21'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 20]');
-  assert.match(listP(w).querySelector('.board-note').textContent, /Not done: .*the pins changed since/, 'the refusal of order --if 21,20 20 21 is on the line');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["21","20"]', '20', '21'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 20]');
+  assert.match(listP(w).querySelector('.board-note').textContent, /Not done: .*the pins changed since/, 'the refusal of order --was ["21","20"] 20 21 is on the line');
   next(w, pinned([21, 20, 23], T0 + 60000));
   w.reply = record({ order: [20, 21, 23] }, T0 + 60000);
-  assert.ok(undoOf(listP(w)), 'after the refusal of order --if 21,20 20 21, the line keeps its Undo');
+  assert.ok(undoOf(listP(w)), 'after the refusal of order --was ["21","20"] 20 21, the line keeps its Undo');
   undoOf(listP(w)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--if', '21,20,23', '20', '21', '23'], repo: 'sample' }], 'Undo clicked again over order [21, 20, 23]: #21 goes back after #20, #23 keeps its pin');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["21","20","23"]', '20', '21', '23'], repo: 'sample' }],'Undo clicked again over order [21, 20, 23]: #21 goes back after #20, #23 keeps its pin');
 });
 
 // Bug it catches: Order first of #21, already pinned after #20, moves a pin that was there before, so its Undo must
@@ -93,7 +94,7 @@ test('the Undo of Order first of a pinned issue puts it back and keeps the pin a
   assert.deepEqual(bodies(w).map((x) => x.action), ['order'], 'Move up of #22 on the Board after order [21, 20]');
   undoOf(listP(w)).click();
   await settle(); await settle();
-  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--if', '21,22,20', '22', '20', '21'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 22, 20]: #21 goes back after #20, #22 keeps its pin');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["21","22","20"]', '22', '20', '21'], repo: 'sample' }], 'Undo of Order first of #21 over order [21, 22, 20]: #21 goes back after #20, #22 keeps its pin');
 });
 
 // Bug it catches (F3, in All open issues): an Undo clicked while another project was shown said to pick its project

@@ -226,10 +226,12 @@
     el.append(row('lanes', 'Lanes', 'what kinds of card each card at once may run; a lane with no kinds runs every kind', lanesView(c, capNow)));
   }
   // Cards at once set to `to` ('off': the default, CAP0) from `back`, the cap in force (rulesCap(), parts/rules-rows.js).
-  // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes.
+  // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes alone, null
+  // for each lane kept (`lanes edit`): a whole list sent beside its `from` list went over the Board's control body
+  // limit (MAX_CONTROL_BODY, dashboard_server_base.py) at 100 lanes of every kind.
   function capSend(c, back, to) {
-    const was = list(c.lanes), undo = [['cap', [back]]];
-    if (was.length > (to === 'off' ? CAP0 : Number(to))) undo.push(['lanes', [JSON.stringify(was)]]);
+    const was = list(c.lanes), undo = [['cap', [back]]], keep = to === 'off' ? CAP0 : Number(to);
+    if (was.length > keep) undo.push(['lanes', ['edit', JSON.stringify(Array(keep).fill(null).concat(was.slice(keep)))]]);
     return run([['cap', [to]]], words('cap', [to]), null, undo);
   }
   // An Undo that sends a list of lanes (a Lanes change's, or a lower cap's) stands only while the record holds the
@@ -238,13 +240,14 @@
   // lanesHeld: whether that Undo stands now. lanesStill: go when it stands, else a note on why it sends nothing.
   // lanesFrom: the steps with each lanes list sent as `lanes <list> from <those lanes>`, so the host changes nothing
   // when the lanes changed since, even when the Board has not read that change yet (`control lanes ... from`).
+  // An edit's Undo keeps its form: `lanes edit <list> from <those lanes>` (`control lanes edit ... from`).
   const isLanes = (s) => Array.isArray(s) && s[0] === 'lanes' && Array.isArray(s[1]) && s[1][0] !== 'lend';
   const setsLanes = (u) => Array.isArray(u) && u.some(isLanes);
   const lanesText = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.lanes) ? JSON.stringify(rec.lanes) : null);
   const lanesLeft = (steps, rec) => (setsLanes(steps) ? lanesText(rec) : undefined);
   const lanesFrom = (steps, rec) => {
     const held = lanesLeft(steps, rec);
-    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? ['lanes', [s[1][0], 'from', held]] : s)) : steps;
+    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? ['lanes', s[1].slice(0, s[1][0] === 'edit' ? 2 : 1).concat(['from', held])] : s)) : steps;
   };
   const lanesHeld = (steps, held) => !setsLanes(steps) || (typeof held === 'string' && held === lanesText(ctl()));
   const lanesStill = (steps, held, go) => () => {

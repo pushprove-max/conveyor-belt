@@ -71,9 +71,10 @@ test('Rules: each Pick settings seat offers agy\'s models with agy\'s efforts, a
 
 // Bug this guards: agy's models had no built-in price, and the Board listed each one it offers as a model with no
 // price, effort and all (gemini-4-neon-high). With the real built-in table (dashboard_limit.py card_costs, as
-// snapshot.sh maps it) agy's priced models show in an Antigravity group, and only one with no published price is named.
-// Also: an unpriced agy slug a seat runs and the pack allows is one Offered row, not its slug and its base twice; agy's
-// Claude slug (claude-opus-5-5-high) a seat runs is in use as Opus 5.5, never offered with no price.
+// snapshot.sh maps it) agy's priced models are in the fold of the other models (Antigravity, by family), each at its
+// built-in price, and only one with no published price is named. Also: an unpriced agy slug a seat runs and the pack
+// allows is named once, in its seat's tile, not its slug and its base twice; agy's Claude slug (claude-opus-5-5-high) a
+// seat runs is in use as Opus 5.5, never offered with no price.
 test('Rules: Model prices shows agy\'s models under Antigravity and names only an unpriced one', () => {
   const lim = fileURLToPath(new URL('../dashboard_limit.py', import.meta.url));
   const part = JSON.parse(execFileSync('python3', ['-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(dirname(lim))}); import dashboard_limit as d
@@ -86,12 +87,18 @@ print(json.dumps(d.card_costs({"cards": []})))`], { encoding: 'utf8' }));
   d.panels.rules.data.modelSettings.reviewer.model = 'gemini-3.7-flash-high';
   d.panels.rules.data.modelSettings.builder.model = 'claude-opus-5-5-high';
   deliver(w, d);
-  const used = Array.from(pricesP(w).querySelectorAll('[data-price-group="use"] .rules-price'), (r) => r.dataset.model);
-  assert.ok(used.includes('claude-opus-5-5'), `the builder's agy Claude slug is in use as its model: ${used.join(', ')}`);
-  const group = pricesP(w).querySelector('[data-price-group="antigravity"]');
-  assert.ok(group, 'an Antigravity group');
-  const rows = Array.from(group.querySelectorAll('.rules-price'), (r) => r.dataset.model);
-  assert.ok(['gemini-4-neon', 'gemini-3.1-pro', 'gemini-4-argon', 'gemini-3.8-flash'].every((m) => rows.includes(m)), `the Antigravity group: ${rows.join(', ')}`);
-  assert.deepEqual(Array.from(pricesP(w).querySelectorAll('.rules-noprice'), (x) => x.dataset.model), ['gemini-3.7-flash-high'],
-    'an agy slug of a priced model is priced as its model');
+  const tile = (seat) => pricesP(w).querySelector(`.rules-price-seat[data-seat="${seat}"]`);
+  const seen = (seat) => [tile(seat).dataset.model, tile(seat).querySelector('.rules-price-seatname').textContent, tile(seat).querySelector('.rules-price-seathead').textContent];
+  assert.deepEqual(seen('builder'), ['claude-opus-5-5', 'Opus 5.5', 'BuilderBuilt-in'], `the builder's agy Claude slug is in use as its model: ${tile('builder').textContent}`);
+  assert.deepEqual(seen('reviewer'), ['gemini-3.7-flash-high', 'gemini-3.7-flash-high', 'ReviewerNo price'], `the reviewer's unpriced agy slug is named in its tile: ${tile('reviewer').textContent}`);
+  // Find a model shows the fold's models that match, its first 8 lines being the newest Claude models.
+  const find = act(pricesP(w), 'price-search');
+  find.value = 'gemini';
+  find.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const lines = Array.from(pricesP(w).querySelectorAll('details.rules-price-rest .rules-price-line'), (l) => [l.dataset.model, l.textContent.includes('Built-in'), l.querySelector('.rules-price-lineprice').textContent]);
+  // Each at the input / output price of the built-in table, so a price drawn from the wrong field fails here.
+  const want = ['gemini-4-neon', 'gemini-3.1-pro', 'gemini-4-argon', 'gemini-3.8-flash'].map((m) => [m, true, `$${part.table[m][0]} / $${part.table[m][1]}`]);
+  assert.deepEqual(want.map(([m]) => lines.find(([x]) => x === m) || [m, 'no line']), want, `agy's models at their built-in price: ${lines.join(' | ')}`);
+  assert.deepEqual(lines.filter(([m]) => /-(low|medium|high|xhigh|max)$/.test(m)), [], 'an agy slug of a priced model is priced as its model, not a line of its own');
+  assert.deepEqual(Array.from(pricesP(w).querySelectorAll('.rules-noprice, .rules-unpriced'), (x) => x.dataset.model), [], 'the unpriced slug is named once, in its tile');
 });

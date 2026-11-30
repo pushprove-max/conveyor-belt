@@ -403,7 +403,8 @@ test('the Board: a live update that still carries the record read before a pin k
   w.reply = record({ order: [21, 22] });
   dragTo(w, bcard(w, 21), bcard(w, 22));
   await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['21', '22']], 'the next move keeps #22 pinned');
+  // Each order names the pins it was worked out from (--was): #22, the pin the stale part did not take back.
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['--was', '["22"]', '21', '22']], 'the next move keeps #22 pinned');
   // A readAt the Board cannot read is no time: the page's time (after the answer) dates the part, as with none.
   const odd = full(T0 + 120000); odd.panels.board.data.readAt = 'soon';
   next(w, odd);
@@ -417,10 +418,17 @@ test('the Board: a part that differs only in readAt draws nothing while no answe
   const d = full(); d.panels.board.data.readAt = iso(T0 - 25000);
   deliver(w, d);
   const sel = board(w).querySelector('.board-viewbar select');
+  // A choice the user has on in the open list, not picked yet (no change event): a draw sets the select back to the
+  // filter in force (put(), parts/board-rows.js), as the same select stays through a draw in place.
+  sel.value = 'P1';
   const again = clone(d); again.updatedAt = iso(T0); again.panels.board.data.readAt = iso(T0 - 5000);
   next(w, again);
   assert.equal(board(w).querySelector('.board-viewbar select'), sel, 'the same select, not one drawn again');
-  const changed = clone(again); changed.panels.board.data.readAt = iso(T0 - 1000); changed.panels.board.data.queue.pop();
+  assert.equal(sel.value, 'P1', 'nothing drawn: the choice the user has on stays');
+  const changed = clone(again); changed.panels.board.data.readAt = iso(T0 - 1000);
+  const gone = changed.panels.board.data.queue.pop().issue;
+  assert.ok(inCol(w, 'queue').includes(gone), `#${gone} is in the Queue before the change`);
   next(w, changed);
-  assert.notEqual(board(w).querySelector('.board-viewbar select'), sel, 'a part with other content is drawn');
+  // The Board draws in place (rows()), so its select stays; the content it draws is the new one.
+  assert.ok(!inCol(w, 'queue').includes(gone), `a part with other content is drawn: #${gone} leaves the Queue`);
 });

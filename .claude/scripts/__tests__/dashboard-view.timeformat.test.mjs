@@ -137,6 +137,27 @@ test('Needs you: a blocked card\'s open "Every step" follows a change of Time at
   assert.equal(det().querySelector(':scope > details.tl-earlier').open, true, 'its earlier attempt stays open');
 });
 
+// Bug it catches (review of this fix): the fold drawn anew for a new Time has no card output (outputOf() adds it after
+// the patch), so a match of folds by kind and count alone gave the card's open "Show output" to a step's output, and
+// the card's own output came back closed.
+test('Needs you: a blocked card\'s open Show output stays open through a change of Time, and no step\'s output opens', () => {
+  const w = boot();
+  const data = full();
+  const records = [{ name: 'building', state: 'done', sec: 600, at: iso(T0 - 1500000), output: 'built the change' }, { name: 'tests failed', state: 'failed', sec: 5, at: iso(T0 - 900000), why: 'the tests failed', output: 'not ok 1 a case' }];
+  Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records }, tail: 'the card failed\nnot ok 1 a case' });
+  deliver(w, data);
+  const more = () => panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.block-more');
+  const opened = () => [more().querySelector(':scope > details.output').open, Array.from(more().querySelectorAll('details.track-detail details.output'), (x) => x.open)];
+  more().open = true;
+  more().querySelector(':scope > details.output').open = true;
+  assert.equal(more().querySelectorAll('details.track-detail details.output').length, 2, `the fixture's steps each have an output: ${more().innerHTML}`);
+  assert.deepEqual(opened(), [true, [false, false]]);
+  w.document.getElementById('customize-open').click();
+  pick(w, 'time', '24-hour');
+  assert.equal(more().open, true, '"The full reason and every step" stays open');
+  assert.deepEqual(opened(), [true, [false, false]], 'the card\'s Show output stays open and each step\'s output stays closed');
+});
+
 // Rules draws nothing for a refresh that changes only readAt (issue 294). Bug it catches (review of issue 458): a
 // change of Date after such a refresh drew nothing either, so an open issue's age tooltip kept mm/dd/yyyy.
 test('All open issues: after a refresh that changes only readAt, a change of Date redraws an open issue\'s age tooltip', () => {

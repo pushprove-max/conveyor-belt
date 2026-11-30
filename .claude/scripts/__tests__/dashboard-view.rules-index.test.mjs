@@ -35,7 +35,8 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
   const saves = drawn.findIndex((t) => t.startsWith('The Board saves a rule')), last = drawn.findIndex((t) => t.startsWith('Last change here'));
   assert.ok(saves >= 0 && last >= 0, drawn.join(' | '));
   const doc = readFileSync(new URL('../../../docs/board.md', import.meta.url), 'utf8');
-  const top = doc.split(/^## Rules$/m)[1].split(/\n\n/)[1];
+  // The paragraph on the Rules panel, by its words: a paragraph on the setup comes above it.
+  const top = doc.split(/^## Rules$/m)[1].split(/^## /m)[0].split(/\n\n/).find((p) => p.startsWith('The **Rules** panel')) || '';
   const dSaves = top.indexOf('when each change is saved'), dLast = top.indexOf('last change you made here');
   assert.ok(dSaves >= 0 && dLast >= 0, top);
   assert.equal(dSaves < dLast, saves < last, `the page: ${top}`);

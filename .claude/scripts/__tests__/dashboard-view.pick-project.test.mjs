@@ -10,6 +10,8 @@ const test = cases(import.meta.url);
 const REPOS = ['sample', 'widgetshop'];
 const choice = (w, id) => panel(w, id).querySelector('[data-act="pick-project"]');
 const shown = (w) => w.document.querySelector('#machine-head [data-act="project"]').value;
+// The Rules tab's first panel, Presets, holds its choice (pickFirst() in parts/app-tabs.js); Rules says where it is.
+const RULES_CHOICE = 'rules-presets';
 
 // Two projects on the host: each part that holds one project at a time carries widgetshop under others.
 function two() {
@@ -49,7 +51,7 @@ test('Show at All projects after one project: Overview, Rules, Tests and Benchma
   pickProject(w, '');
   const url = w.location.href;
   assert.equal(shown(w), '', `Show says every project (${url})`);
-  for (const [tab, id] of [['bench', 'bench'], ['tests', 'tests'], ['rules', 'rules'], ['overview', 'board-loop']]) {
+  for (const [tab, id] of [['bench', 'bench'], ['tests', 'tests'], ['rules', RULES_CHOICE], ['overview', 'board-loop']]) {
     tabBtn(w, tab).click();
     assert.ok(choice(w, id), `${tab}: the project choice (${url})`);
     assert.match(panel(w, id).textContent, /holds one project's settings/, `${tab}: it says it holds one project`);
@@ -62,16 +64,16 @@ test('Show at All projects after one project: Overview, Rules, Tests and Benchma
 test('A project picked from the choice shows on the tab, and Show in the machine head names it', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, two());
-  assert.ok(choice(w, 'rules'), 'Show starts at every project: the choice');
-  choice(w, 'rules').click();
+  assert.ok(choice(w, RULES_CHOICE), 'Show starts at every project: the choice');
+  choice(w, RULES_CHOICE).click();
   const url = new URL(w.location.href).searchParams;
   assert.equal(shown(w), 'sample', 'Show names the project picked');
   assert.deepEqual([url.get('project'), url.get('repo')], ['sample', 'sample'], 'the address keeps it');
-  assert.equal(choice(w, 'rules'), null, 'the choice is gone');
+  assert.equal(choice(w, RULES_CHOICE), null, 'the choice is gone');
   assert.equal(panel(w, 'rules').querySelector('.panel-title').textContent, 'Rules', 'the heading is the panel\'s name; Show names the project');
   assert.ok(panel(w, 'rules').querySelector('.rules-row'), 'its rules');
   pickProject(w, '');
-  const again = panel(w, 'rules').querySelector('[data-project="widgetshop"]');
+  const again = panel(w, RULES_CHOICE).querySelector('[data-project="widgetshop"]');
   assert.ok(again, 'the choice lists each project');
   again.click();
   assert.equal(shown(w), 'widgetshop');
@@ -209,18 +211,18 @@ test('Live feed: a second project that joins after Benchmarks was drawn gives it
 test('The project choice a snapshot leaves as it is: the button with the focus keeps it', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, two());
-  const button = choice(w, 'rules');
+  const button = choice(w, RULES_CHOICE);
   button.focus();
   assert.equal(w.document.activeElement, button, 'the button has the focus');
   const d = two();
   d.panels.rules.data.readAt = '2026-11-09T17:05:00Z';
   d.updatedAt = iso(T0 + 15000);
   next(w, d);
-  assert.equal(choice(w, 'rules'), button, 'the same button is in the panel');
+  assert.equal(choice(w, RULES_CHOICE), button, 'the same button is in the panel');
   assert.equal(w.document.activeElement, button, 'and it still has the focus');
   // A third project is another choice: drawn again, whole.
   const more = two();
   more.panels.machine.data.repos = [...REPOS, 'gadgetworks'];
   next(w, more);
-  assert.deepEqual(Array.from(panel(w, 'rules').querySelectorAll('[data-act="pick-project"]'), (b) => b.dataset.project), [...REPOS, 'gadgetworks']);
+  assert.deepEqual(Array.from(panel(w, RULES_CHOICE).querySelectorAll('[data-act="pick-project"]'), (b) => b.dataset.project), [...REPOS, 'gadgetworks']);
 });

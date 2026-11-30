@@ -706,10 +706,12 @@ window.DASH_APP.panel({
     };
     // A blocked card's output, drawn at each refresh: a longer one replaces it, and "Show output" opened stays open.
     // Its findings' places open the lines its last review kept (the time of that review's record).
-    const outputOf = (li, c) => {
+    // before: the output the row had before ctx.renew, which draws a changed "The full reason and every step" anew
+    // without it (a new Time): its "Show output" opened stays open.
+    const outputOf = (li, c, before) => {
       const rv = c.track && Array.isArray(c.track.records) ? c.track.records.filter((s) => s && /^review \d/.test(s.name)).pop() : null;
       const more = li.querySelector(':scope > details.block-more');
-      const was = more.querySelector(':scope > details.output'), out = ctx.output(c.tail, c.card, null, was, ctx.text.repoOf(c), c.repo, rv ? rv.at : null);
+      const was = more.querySelector(':scope > details.output') || before || null, out = ctx.output(c.tail, c.card, null, was, ctx.text.repoOf(c), c.repo, rv ? rv.at : null);
       if (was) was.remove();
       // In "The full reason and every step", after the explanation and what Retry does, before where it stopped.
       if (out) more.insertBefore(out, more.querySelector(':scope > .stopped, :scope > .track6, :scope > .track-detail, :scope > .reviews'));
@@ -758,9 +760,10 @@ window.DASH_APP.panel({
         // A kept row shows the row drawn anew from its new part, and stays the node it is (ctx.renew): its new title,
         // note, section or steps show in it, and its typed text and open folds stay.
         ctx.list(rows, xs, keyOf[key], (x) => Object.assign(ctx.marked(make[key](x)), { fresh: true }), (li, x) => {
+          const before = li.querySelector(':scope > details.block-more > details.output');
           if (li.fresh) li.fresh = false; else ctx.renew(li, make[key](x));
           ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
-          if (key === 'blocked') { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
+          if (key === 'blocked') { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
           if (key === 'blocked' || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });
         recs.forEach((was, k) => {

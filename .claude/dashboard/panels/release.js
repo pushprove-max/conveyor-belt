@@ -690,7 +690,7 @@
   window.DASH_APP.panel({
     id: 'release',
     title: 'Release',
-    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite pass on the newest commit of main.']],  // app.js, panel()
+    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main.']],  // app.js, panel()
     size: 'small',
     tab: 'overview',
     order: 12,

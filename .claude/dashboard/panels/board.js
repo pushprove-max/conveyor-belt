@@ -599,7 +599,7 @@
   const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
   // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),
   // pushTest()), as this file draws its bodies by itself.
-  const HELP = { [PUSH]: [['.panel-head', 'afterend', 'Push landed runs the full test suite on main. If it passes, it pushes the landed cards.']] };
+  const HELP = { [PUSH]: [['.panel-head', 'afterend', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that is green each time it runs alone does not stop the push.']] };
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at). A draw from
   // render (rendered) does not work the lengths out: the page runs arrange() after it draws a part, which cuts every
   // panel once; relength() here would measure each panel's rows a second time.

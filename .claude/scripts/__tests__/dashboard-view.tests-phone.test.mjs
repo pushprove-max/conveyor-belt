@@ -11,11 +11,38 @@ import { fileURLToPath } from 'node:url';
 const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../dashboard/app.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
-// The declarations of every rule whose selector list names `sel` exactly, merged in order (a later one wins).
+// A phone's width in px. These cases read the rules that apply at it.
+const PHONE = 390;
+// Each style rule of app.css with the at-rules it sits in: [{ sels, body, at: ['@media (max-width: 700px)', ...] }].
+const rules = (() => {
+  const out = [], at = [];
+  let sels = null;
+  for (const [, text, ch] of css.matchAll(/([^{}]*)([{}])/g)) {
+    if (ch === '{') { if (text.trim().startsWith('@')) at.push(text.trim()); else sels = text; }
+    else if (sels !== null) { out.push({ sels, body: text, at: [...at] }); sels = null; }
+    else at.pop();
+  }
+  return out;
+})();
+// Whether at-rule q holds on a phone. Only the shapes known here are read: a @media or @container of (min-width: Npx)
+// and (max-width: Npx) parts joined by "and" (a container, which may have a name, is taken as the phone's width), and a
+// @media of prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its default: no). Any other throws
+// with it: a word after @media (not, only, screen) and a container name of not, and, or, only or none among them.
+function holds(q) {
+  const m = /^@(media|container(?: (?!(?:not|and|or|only|none) )[a-z][a-z0-9-]*)?) (\(.+)$/.exec(q);
+  if (m) m[1] = m[1].split(' ')[0];
+  if (m && m[1] === 'media' && /^\((prefers-color-scheme: dark|prefers-reduced-motion: reduce)\)$/.test(m[2])) return false;
+  const parts = m ? m[2].split(' and ').map((p) => /^\((min|max)-width: (\d+)px\)$/.exec(p)) : [null];
+  if (parts.some((p) => !p)) throw new Error(`app.css: an at-rule these cases cannot read: ${q}`);
+  return parts.every(([, k, n]) => (k === 'min' ? PHONE >= Number(n) : PHONE <= Number(n)));
+}
+// The declarations on a phone of every rule whose selector list names `sel` exactly, merged in order (a later one
+// wins): a rule in an at-rule that does not hold on a phone is left out.
 function decls(sel) {
   const out = {};
-  for (const [, sels, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  for (const { sels, body, at } of rules) {
     if (!sels.split(',').map((s) => s.trim()).includes(sel)) continue;
+    if (at.some((q) => q.startsWith('@keyframes')) || !at.every(holds)) continue;
     for (const d of body.split(';')) {
       const i = d.indexOf(':');
       if (i > 0) out[d.slice(0, i).trim()] = d.slice(i + 1).trim();
@@ -57,6 +84,7 @@ const HOLDS = {
   '.tests-overview': 'the Overview of an opened row: the diagnosis, .tests-acts, the tiles and the latest events',
   '.tests-acts': 'the actions of a row, .tests-preview and .tests-box',
   '.tests-box': 'the progress output, <pre class="tests-out">',
+  '.tests-debug-cols': 'a debug run\'s reports, each a .tests-box with its diff in a <pre>',
   '.tests-preview': 'the text fields of an issue, a close or a case kept off',
   '.tests-rule': 'the fields of one auto-file rule',
 };
@@ -73,6 +101,21 @@ test('Tests on a phone: each grid on the Tests page that holds a table, a <pre> 
     assert.ok(shrinks(sel), `${sel} (${HOLDS[sel]}) has one column of minmax(0, …)`);
   }
   assert.deepEqual(grids(), [...Object.keys(HOLDS), ...Object.keys(TEXT_ONLY)].sort(), 'every grid of the Tests page is in HOLDS or TEXT_ONLY');
+});
+
+// Bug: holds() dropped any word after @media, so `@media not (max-width: 700px)` read as a phone rule and a rule that
+// never applies on a phone passed these cases. A word it cannot read now throws, with the at-rule in the error.
+test('Tests on a phone: holds() refuses an at-rule with a word it cannot read, and reads the shapes it knows', () => {
+  for (const q of ['@media not (max-width: 700px)', '@media only screen and (max-width: 700px)', '@media screen (max-width: 700px)',
+    '@container not (max-width: 700px)', '@container none (max-width: 700px)', '@media', '@media (max-width: 700px) or (min-width: 1px)']) {
+    assert.throws(() => holds(q), (e) => e.message.includes(q), `holds(${JSON.stringify(q)}) throws and names it`);
+  }
+  assert.equal(holds('@media (max-width: 700px)'), true, 'holds("@media (max-width: 700px)")');
+  assert.equal(holds('@media (min-width: 701px)'), false, 'holds("@media (min-width: 701px)")');
+  assert.equal(holds('@media (min-width: 380px) and (max-width: 700px)'), true, 'holds("@media (min-width: 380px) and (max-width: 700px)")');
+  assert.equal(holds('@container rules-panel (max-width: 520px)'), true, 'holds("@container rules-panel (max-width: 520px)")');
+  assert.equal(holds('@container (max-width: 380px)'), false, 'holds("@container (max-width: 380px)")');
+  assert.equal(holds('@media (prefers-color-scheme: dark)'), false, 'holds("@media (prefers-color-scheme: dark)")');
 });
 
 // Bug (issue 74): a judge's text ran the page's width in a monospace box. jsdom lays nothing out, so this reads the

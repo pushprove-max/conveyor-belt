@@ -10,7 +10,8 @@ import { boot, panel, deliver, next, full, clone, settle, cases, T0, iso } from 
 const test = cases(import.meta.url);
 const bodyOf = (w, id) => panel(w, id).querySelector('.panel-body');
 // The patch of the page's parts, as app.js hands it to the panels (DASH_APP.core).
-const patchOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app.patch; };
+const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
+const patchOf = (w) => coreOf(w).patch;
 
 // Bug it catches: patch matched a key only among one parent's children, so a check that crossed its limit (Codex at
 // 89% then 90%) was taken out of "checks fine" and drawn anew in the failing list, and back.
@@ -168,4 +169,25 @@ test('patch: an unkeyed line drawn the same keeps its node when a line before it
   const [, two, three] = box.children;
   patch(box, draw('two', 'three'));
   assert.deepEqual(Array.from(box.children), [two, three], `the lines that stay are their nodes: ${box.innerHTML}`);
+});
+
+// Bug it catches: a kept row's part that changed (Needs you's fold, whose clock times a new Time wrote again) was
+// drawn anew with each fold in it closed, so the reader lost the step they had open. Two folds of one kind, the second
+// open: it is matched by its place among them, not by its kind alone.
+test('renew: a part drawn anew keeps the folds the reader left open, each by its place among the folds of its kind', () => {
+  const w = boot(), app = coreOf(w), d = w.document;
+  const row = (at) => {
+    const li = d.createElement('li');
+    li.innerHTML = `<details class="more"><summary>More</summary><details class="step"><summary>Build ${at}</summary></details><details class="step"><summary>Review ${at}</summary></details></details>`;
+    return li;
+  };
+  const li = app.marked(row('11:25 AM'));
+  d.body.append(li);
+  const more = li.querySelector('details.more');
+  more.open = true;
+  li.querySelectorAll('details.step')[1].open = true;
+  app.renew(li, row('11:25'));
+  const now = li.querySelector('details.more');
+  assert.notEqual(now, more, 'the fold whose text changed is drawn anew');
+  assert.deepEqual([now.open, ...Array.from(now.querySelectorAll('details.step'), (x) => x.open)], [true, false, true], `the folds are open as the reader left them: ${li.innerHTML}`);
 });

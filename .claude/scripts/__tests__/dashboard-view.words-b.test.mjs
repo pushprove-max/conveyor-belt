@@ -149,9 +149,9 @@ const HELP = [
   ['declined', 'overview', 'The judge did not send these findings to the builder. P0 is the most serious level, P3 the least.'],
   ['lanes', 'overview', 'A lane is a worktree of the project for work outside the belt.'],
   ['machine', 'rules', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.'],
-  ['release', 'overview', 'A release needs release notes and a full test suite pass on the newest commit of main.'],
+  ['release', 'overview', 'A release needs release notes and a full test suite run with no failures on the newest commit of main.'],
   ['board-push', 'overview', 'With the rule Push on landing On (Rules page), Conveyor pushes each card by itself.'],
-  ['board-push', 'overview', 'Push landed runs the full test suite on main. If it passes, it pushes the landed cards.'],
+  ['board-push', 'overview', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that is green each time it runs alone does not stop the push.'],
 ];
 // Where a line sits: the element just before it (or, for beforeend, its parent), as a selector the element matches.
 const AT = {

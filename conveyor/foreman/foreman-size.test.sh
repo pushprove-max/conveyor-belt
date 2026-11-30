@@ -13,12 +13,13 @@ SRC=$(cd "$(dirname "$0")" && pwd -P)
 # long under any TMPDIR, the length of a card's test slot's folder (as in foreman-launcher.test.sh). A shorter mktemp
 # folder is padded to it; a longer one (test-full.sh gives each file a TMPDIR of the run's own TMPDIR, a folder and the
 # file's number, so its length changes with where the run is and how many files it has) is swapped for a folder of a
-# 3-character name in the same TMPDIR, or in /tmp when even that is too long, and padded the same way.
+# 3-character name in the same TMPDIR, and padded the same way. When even that is too long, the file fails and says so:
+# a folder outside TMPDIR is one the suite does not remove when it stops the file (.conveyor/test-full-tmp.test.sh).
 # Bug it catches (#1794): $B took the length of TMPDIR, so a start that fitted from one runner went over its room from
 # another, and old_live and own failed or passed with no change to the code.
 B=$(mktemp -d) || exit 1
 [ "${#B}" -le 38 ] || { rmdir "$B"; B=$(mktemp -d "${TMPDIR:-/tmp}/XXX") || exit 1; }
-[ "${#B}" -le 38 ] || { rmdir "$B"; B=$(mktemp -d /tmp/XXX) || exit 1; }
+[ "${#B}" -le 38 ] || { rmdir "$B"; echo "FAIL [size]: TMPDIR ${TMPDIR:-} is too long: its folder $B is over 38 characters" >&2; exit 1; }
 BASE=$B
 trap 'rm -rf "$BASE"' EXIT
 B+=/$(printf '%*s' $((39 - ${#B})) '' | tr ' ' p)

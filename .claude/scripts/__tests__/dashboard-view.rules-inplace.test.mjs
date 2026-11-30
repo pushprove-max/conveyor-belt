@@ -119,7 +119,7 @@ test('Model prices: an open fold of the other models keeps its node and each lin
   next(w, e);
   assert.equal(pricesP(w).querySelector('details.rules-price-rest'), fold, 'the fold is the node it was');
   assert.ok(fold.open, 'the fold stays open');
-  // Node by node: deepEqual of two arrays of jsdom nodes passes for any two nodes (their state is in private fields).
+  // Node by node: deepEqual of two arrays of jsdom nodes holds for any two nodes (their state is in private fields).
   assert.equal(lines().length, was.length, 'as many lines in the fold');
   lines().forEach((l, i) => assert.equal(l, was[i], `the line of ${l.dataset.model} in the fold is the node it was`));
   assert.notEqual(haiku().textContent, before, 'the new price is drawn');
@@ -178,7 +178,7 @@ test('Lanes: a queue change that moves one lane\'s forecast keeps each lane', ()
   e.panels.rules.data.cards = [];
   next(w, e);
   assert.notEqual(now(), before, `Card 3's forecast changed: ${now()}`);
-  // Node by node: deepEqual of two arrays of jsdom nodes passes for any two nodes (their state is in private fields).
+  // Node by node: deepEqual of two arrays of jsdom nodes holds for any two nodes (their state is in private fields).
   assert.equal(lanes().length, was.length, 'as many lanes');
   lanes().forEach((l, i) => assert.equal(l, was[i], `lane ${i + 1} is the node it was`));
 });
@@ -228,13 +228,16 @@ test('Model prices: Change this price of a fast mode seat, after a refresh, open
 });
 
 test('Lanes: the Undo of a lower cap, its step pressed after a refresh, puts back the lanes now', async () => {
-  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]);
-  answer(w, e);
+  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]), cut = lanesData([[], []]);
+  cut.panels.rules.data.control.cap = 2;
+  answer(w, cut);  // as `control cap 2` answers: the lanes past the cap cut
   deliver(w, d);
   next(w, e);
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: [JSON.stringify([[], [], ['test', 'red']])], repo: 'sample' }], 'Undo puts back the lanes of the refresh');
+    // Card 3 goes back as the refresh drew it, from the lanes the host answered the cap with (`lanes edit ... from`),
+    // so a later change is not overwritten.
+    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: ['edit', JSON.stringify([null, null, ['test', 'red']]), 'from', JSON.stringify([[], []])], repo: 'sample' }], 'Undo puts back the lanes of the refresh');
 });
 
 test('All open issues: Select all shown, after a refresh with as many issues, selects the issues now', () => {

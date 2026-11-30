@@ -492,8 +492,12 @@ COVSEL=; COVSTALE=; AREAWHOLE=
 # (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covlines), COVBRANCH of
 # each of those picked by the code a changed condition line guards.
 CFN=; RULES=; declare -A COVLINES=() COVBRANCH=() COVSAME=()
-# RANKED: the test files hooklibtests gave, one a line, most of the library's users first, and the TESTS_OF of an
-# outside file or an engine case file TESTS_OF lists (pick): the list (CONVEYOR_TEST_LIST, below) names them first, in this order.
+# RANKED: the test files hooklibtests gave, one a line, most of the library's users first, the TESTS_OF of an
+# outside file or an engine case file TESTS_OF lists, and a page's links that are no engine case file (pick): the list
+# (CONVEYOR_TEST_LIST, below) names them first, in this order. A page (.md) has no area, and the many tests that only
+# name it (doctests) sorted before its links by name: a card's cap of its first few left out
+# dashboard-view.rules-index.test.mjs, a link of docs/board.md. A linked engine case file keeps its place by name, so
+# it does not push the area's own case files out of the few.
 RANKED=
 all=
 # A source file's test files that are not named after it (pick), space-separated: Rules' Undo is tested in
@@ -1671,13 +1675,13 @@ for f; do
   # Its linked test files (LINKS), whatever else it selects; not in textonly's pick (NOTEXT): its files are not changed.
   # When its cases alone run (cpart), not a link to a case file that names one of its helpers: that link is for a change
   # to the helpers it calls (slots.test.sh's slotpool, in slotwhole.test.sh). A link a main-red fix wrote names none.
-  # A part of a Board script (PART_OF): the script's links, too.
+  # A part of a Board script (PART_OF): the script's links, too. A page's links that are no engine case file: RANKED.
   of=${PART_OF[$f]:-$f}
   [ -z "$LINKS" ] || [ -n "$NOTEXT" ] || while IFS=$'\t' read -r s t; do
     [ "$s" = "$f" ] || [ "$s" = "$of" ] || { [[ $s == *'*'* ]] && [ "$t" != "$f" ] \
       && [[ $f =~ ^$(sed 's/[.+?^${}()|[\]\\]/\\&/g; s/\*/[^\/]*/g' <<<"$s")$ ]]; } || continue
     case $t in conveyor/tests/*.test.sh) [ -z "$helpers" ] || ! grep -qwF -f <(printf '%s\n' "$helpers") -- "$t" || continue ;; esac
-    case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
+    case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1; [[ $f != *.md ]] || RANKED+=$t$'\n' ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
   [ -n "$NOTEXT" ] || ! addedsrc "$f" || { run[spdx.test.sh]=1; DOCALSO+=spdx.test.sh$'\n'; }

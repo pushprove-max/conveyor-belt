@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { boot, deliver, next, settle, act, cases, iso, TA, fail } from './dashboard-view.helpers.mjs';
+import { boot, css, deliver, next, settle, act, cases, iso, TA, fail } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, rec, snap, tp, opened, open, pick, reply } = TA;
@@ -170,6 +170,21 @@ test('Tests debug: File this fix, on the round Start began, sends test-issue "Fi
   }
   assert.ok(body.length <= 2500 && !body.includes('\t'), 'a body the server takes');
   assert.equal(act(runBox(w).querySelector('.tests-debug-col'), 'debug-file').textContent, 'Filed', 'filed once');
+});
+
+// Bug it guards: on a phone, Full report put a long `diff --git` line in a <pre> with no overflow rule, so the line ran
+// past its column and scrolled the whole Tests table (.tests-scroll) and not the report's box. jsdom lays nothing out,
+// so this renders Full report with app.css and reads the diff's computed overflow-x: auto lets the grid item of
+// .tests-box (one column of minmax(0, 1fr)) shrink to the box and scroll there.
+test('Tests debug: Full report puts a long diff line in a box of its own that scrolls sideways', async () => {
+  const LONG = `diff --git a/${'conveyor/tests/'.repeat(20)}merge.test.sh b/${'conveyor/tests/'.repeat(20)}merge.test.sh\n+x\n`;
+  const w = await show(ROUND, { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], diff: LONG }, DETAIL.debuggers[1]] });
+  const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
+  act(runBox(w).querySelector('.tests-debug-col'), 'debug-full').click();
+  const pre = [...runBox(w).querySelectorAll('.tests-debug-col pre')].find((x) => x.textContent === LONG);
+  assert.ok(pre, 'Full report shows the long diff in a <pre>');
+  assert.ok(pre.parentElement.classList.contains('tests-box'), 'the diff sits in its report\'s .tests-box');
+  assert.equal(w.getComputedStyle(pre).overflowX, 'auto', 'the long diff line scrolls in its own box');
 });
 
 // Bug it guards: an Evidence part longer than the body (30 lines of 90 characters, in the debugger's 80 lines) took

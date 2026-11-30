@@ -42,14 +42,15 @@ test('Rules: Split large issues, unset, is not sent to an engine that does not k
 });
 
 // Bug this guards: the setup (#250) asks every project rule, and it left Split large issues unasked. Its default,
-// On, is shown selected until the rule is set, whatever the record holds, and that choice sends it.
+// On, is shown selected until the rule is set, whatever the record holds, and that choice sends it. It is asked on
+// the first step, Which issues to build, with the other rows of that Rules group the record holds.
 test('Setup: a project not yet onboarded is asked Split large issues, with On as its default', async () => {
   const w = boot({ tab: 'rules' });
   const d = rules('off');
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);
   const box = w.document.getElementById('onboard');
-  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule), ['build', 'never', 'split']);
+  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule), ['build', 'never', 'start', 'dep-guard', 'split']);
   assert.equal(act(box, 'onboard-default-split').textContent, 'default: On');
   assert.equal(act(box, 'split-on').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(box, 'split-on').click()), [{ action: 'rules', args: ['split=on'], repo: 'sample' }]);
@@ -98,12 +99,12 @@ test('Health: the split check row gives kept and would-split cards with their fi
   const dd = panel(w, 'health').querySelector('dt[data-check="Split check"]').nextElementSibling;
   assert.match(dd.textContent, /11 checked/);
   assert.match(dd.textContent, /kept 8 \(first-review GO 88%, 0\.25 fix rounds\); would split 2 \(first-review GO 50%, 1\.50 fix rounds\); split into slices 1/);
-  // Bug this guards: its GO rate counts a NO-GO the judge accepted no finding of as a pass (as Metrics does), with no tip to say so.
-  assert.equal(dd.previousElementSibling.title, 'A first review counts as a pass when the judge accepted none of its findings.',
+  // Bug this guards: its GO rate counts a NO-GO the judge accepted no finding of as passed (as Metrics does), with no tip to say so.
+  assert.equal(dd.previousElementSibling.title, 'A first review counts as passed when the judge accepted none of its findings.',
     `the Split check row's tip, split ${JSON.stringify(d.panels.health.data.records[0].split)}`);
   // Bug this guards: the tip set only title, and the Board opens a tip on a tap only for data-tip, so a phone never saw it.
   dd.previousElementSibling.click();
   const box = w.document.getElementById('tip');
-  assert.equal(box && !box.hidden ? box.textContent : null, 'A first review counts as a pass when the judge accepted none of its findings.',
+  assert.equal(box && !box.hidden ? box.textContent : null, 'A first review counts as passed when the judge accepted none of its findings.',
     'a tap on the Split check row opens its tip');
 });

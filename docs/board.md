@@ -216,7 +216,7 @@ When the mark says **Stale**, **No data** or **Feed stopped**, a line under the 
 says **Live** or **Polling**, there is no line.
 
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
-this page** row in Health says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
+this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
 more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
 snapshot.
 
@@ -480,9 +480,9 @@ a preset or a project**, else its default, else its value now. Then it shows the
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. If the copied
-value would remove a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that
-lane. When you set Lanes, Cards at once is set too, at its value
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. A preset has no
+lanes, so with a preset Lanes shows the lanes for the value in force. If the value copied from a project would remove
+a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
 remove a lane with kinds is not copied: Cards at once stays at its value now.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
@@ -1473,13 +1473,13 @@ Each case on a line of the Failures list of an open row, and each case that is k
 Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
 codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
 of these CLIs. Click Start to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
-nothing. The Debug run box of the file then shows the report of each debugger side by side: its CLI, model, effort
-and state, the Fault and Runs of its report, its Cause, and its Evidence lines. The build machine compares each
-Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"
+nothing. The Debug run box of the file then shows the report of each debugger side by side (on a phone, one under
+the other): its CLI, model, effort and state, the Fault and Runs of its report, its Cause, and its Evidence lines.
+The build machine compares each Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"
 before its text. The box compares again each minute while it shows.
 When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does
 not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the report has no <heading>". Stop stops one
-debugger, and Stop all stops all of them. Full report shows the whole report and the diff. File this fix files an
+debugger, and Stop all stops all of them. Full report shows the whole report and the diff. A long diff line scrolls sideways in its box. File this fix files an
 issue with the title "Fix <case> in <file>". Its body starts with a "## Done when" section: the case fails no more
 for the cause found, and a test forces that cause. Under the heading "## The debug report" come the Cause, Evidence,
 Fault, Runs and diff of the report. The list
