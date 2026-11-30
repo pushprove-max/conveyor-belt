@@ -601,7 +601,7 @@ context_state() {
 }
 
 # files <hook input>: 0 when its command files an issue, by gh or by the engine's gh-write; quotes and backslashes
-# are dropped first, so `gh issue 'create'` is seen too; a subcommand or command group made by an expansion
+# are dropped first, so `gh issue 'create'` is seen too (after files.jq drops the shapes that file none); a subcommand or command group made by an expansion
 # (`gh issue "$sub"`, `gh issue $(echo create)`, `gh "$noun" "$sub"`) cannot be read, so it counts as filing; flags
 # before either, each with its value (`gh issue --repo "$repo" view 7`, `gh -R example/alpha issue create`), are passed
 # over whole, so a value made by an expansion is not taken for the subcommand; a short flag with its value attached
@@ -611,7 +611,7 @@ context_state() {
 # cannot be read, so it counts as filing. Any other HTTP client (curl, wget, a script) files one on the same endpoints,
 # and whether it writes cannot be read (a script POSTs whenever it sends a body), so a command that names a
 # repository's issues list or the GraphQL endpoint (`curl https://api.github.com/repos/example/alpha/issues`,
-# `.../graphql`) counts as filing; one issue (`.../issues/7`) does not. \uXXXX, \xXX and %XX escapes are decoded first,
+# `.../graphql`) counts as filing; one issue (`.../issues/7`) does not, nor does a curl or wget of one URL with no body, no method and no option files.jq does not list (`curl --netrc <url>`). \uXXXX, \xXX and %XX escapes are decoded first,
 # so `\u0069ssues` is seen too. A curl or wget whose request is read from a file (`curl --config file`, `wget -i file`)
 # or that writes with an expansion in it cannot be read, so it counts as filing, as does a curl that writes to an `--expand-url` or
 # `--expand-request-target` with a `{{name}}` (`{{a}}{{b}}` can name the list). A read taken for filing only holds new issues until `filed` starts them in the queue again.

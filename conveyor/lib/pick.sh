@@ -611,7 +611,7 @@ drypick() { # <open issues file> <state folder>
 # fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
 # the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
-# slot in one model call (overlap()); the picks after it start those it judged, OVLN at most. The turn's own control
+# slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
 # more picks this turn; the next one restarts).
@@ -642,8 +642,8 @@ turnpicks() {
 # and card #N, or an issue #N before it in that list, clearly change the same part of the same file does the issue get
 # `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
 # and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as
-# any dependency does. OVLN is the count of judged issues with no dependency added: the turn starts no more than that
-# (turnpick()). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
+# any dependency does. OVLN is the count of judged issues with no dependency added: the turn starts no more issues than
+# that (turnpick(); a card with no GitHub issue it starts does not count, and the next pick judges again). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
 # the issues to be picked as they are (OVLN empty: no count). An issue is judged once against the same cards on the
 # belt (OVL_SEEN), so a pick the machine holds back is not asked again at every turn; one that got a dependency is
 # never judged again by this loop, so the owner's × on the Board is not undone. That line is the engine's own edit: an

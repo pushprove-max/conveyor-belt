@@ -5,11 +5,11 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, markChips, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
     verdictSaid, when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
-    now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
+    markChips, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
     testFails, tip, took, verdictSaid, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
@@ -263,9 +263,7 @@
     // "Show the time of every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
     // attempts now, which keeps their open output boxes, and this card's steps take nothing from it.
     const mine = was && was.dataset.card === card ? was.querySelector(':scope > ol.timeline') : null;
-    // The earlier attempts first and this card last: a later filing of a finding replaces an earlier one, as the
-    // engine withdraws the follow-up it filed for a landing it then refused, and the retry files its replacement.
-    const ups = filed || filedOf([...(Array.isArray(earlier) ? earlier : []).map((e) => e && e.track), t]);
+    const ups = filed || filedOf(t, earlier);
     const before = earlierLines(was, earlier, repoUrl, repo, ups, testSkip);
     const all = stepsOf(t).filter((s) => !(testSkip === true && (s.name === 'tests skipped' || (s.name === 'tests' && s.state === 'skipped'))));
     const { bars, wait } = barsOf(t, all);
@@ -329,9 +327,13 @@
     if ((block || last) && retried) why.append(fill(h('div', 'why-text why-full'), retried, repoUrl, known, 'why'));
     return why;
   }
-  // The follow-ups filed for the findings the judge found outside a card's change (a filed line's outside) in the
-  // tracks given, the first first: a Map from the finding to its issue number or follow-up card id, the last filing's.
-  const filedOf = (tracks) => new Map(tracks.flatMap((t) => stepsOf(t)).flatMap((x) => (x.name === 'follow-ups filed' && Array.isArray(x.outside) ? x.outside : []))
+  // The follow-ups filed for the findings the judge found outside a card's change (a filed line's outside), in its
+  // track t and its earlier attempts' (earlier: each with its track): a Map from the finding to its issue number or
+  // follow-up card id, the last filing's. The earlier attempts are read first and this card last: a later filing of a
+  // finding replaces an earlier one, as the engine withdraws the follow-up it filed for a landing it then refused, and
+  // the retry files its replacement.
+  const filedOf = (t, earlier) => new Map([...(Array.isArray(earlier) ? earlier : []).map((e) => e && e.track), t]
+    .flatMap((x) => stepsOf(x)).flatMap((x) => (x.name === 'follow-ups filed' && Array.isArray(x.outside) ? x.outside : []))
     .filter((o) => o && typeof o.finding === 'string' && (typeof o.issue === 'number' || typeof o.issue === 'string')).map((o) => [o.finding, o.issue]));
   // The bars of track t (all: its steps), one a step and one for the set-up steps together, and the queue's wait.
   function barsOf(t, all) {
@@ -646,14 +648,15 @@
   function findingRows(text, spaces, repoUrl, known, brief, tidy) {
     const rows = h('ol', 'output-findings'), join = joinAt(text);
     (join < 0 ? text : `${text.slice(0, join)}\n${text.slice(join + 2)}`).split(/\n(?=\[P[0-3]\])/).slice(0, brief ? 1 : Infinity).forEach((t, i, parts) => {
-      const f = /^\[(P[0-3])\]\s*(?:\[(?:E\d+|cleanup)\]\s*)*(?:(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S))?([\s\S]*)$/.exec((tidy ? wholeWords(i === parts.length - 1 ? t + spaces : t, tidy) : t).trim());
+      // f[2]: the marks after the level, each [E<n>] id drawn as a chip beside it (markChips).
+      const f = /^\[(P[0-3])\]\s*((?:\[(?:E\d+|cleanup)\]\s*)*)(?:(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S))?([\s\S]*)$/.exec((tidy ? wholeWords(i === parts.length - 1 ? t + spaces : t, tidy) : t).trim());
       if (!f) return;
-      const { at: cut, label } = proofAt(f[3]), claim = (cut < 0 ? f[3] : f[3].slice(0, cut)).trim(), proof = cut < 0 ? '' : f[3].slice(cut + label.length).trim();
+      const { at: cut, label } = proofAt(f[4]), claim = (cut < 0 ? f[4] : f[4].slice(0, cut)).trim(), proof = cut < 0 ? '' : f[4].slice(cut + label.length).trim();
       const row = h('li', 'output-finding'), head = h('div', 'finding-head'), said = h('p', 'finding-text');
       said.append(fill(h('strong', 'finding-claim'), claim, repoUrl, known, 'finding'));
-      head.append(chip(f[1], f[1] === 'P0' || f[1] === 'P1' ? 'warn' : 'quiet'), said);
+      head.append(chip(f[1], f[1] === 'P0' || f[1] === 'P1' ? 'warn' : 'quiet'), ...markChips(f[2]), said);
       row.append(head);
-      if (f[2]) { const p = h('p', 'finding-at'); p.append(codeEl(repoUrl, f[2], known, 'finding-at-link').el); row.append(p); }
+      if (f[3]) { const p = h('p', 'finding-at'); p.append(codeEl(repoUrl, f[3], known, 'finding-at-link').el); row.append(p); }
       if (proof) row.append(h('p', 'finding-proof-label', 'Proof:'), fill(h('div', 'finding-proof-text'), brief ? first(proof) : proof, repoUrl, known, 'finding'));
       rows.append(row);
     });
@@ -715,7 +718,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { track, fixNow, testProgress, earlierTip, trackDetail, trackShell, failure, failureLine, failureShort,
+    return { track, fixNow, testProgress, earlierTip, trackDetail, trackShell, filedOf, failure, failureLine, failureShort,
       fresh };
   });
 })();

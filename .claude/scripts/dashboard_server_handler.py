@@ -161,6 +161,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.shot()
         if path == '/excerpts':
             return self.excerpts()
+        if path == '/reviews':
+            return self.reviews()
         if path == '/debug':
             return self.debug()
         if path == '/bench':
@@ -441,6 +443,11 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         Board asks when a finding's place is opened)."""
         return Handler.card_read(self, '--excerpts', 'the reviewed lines')
 
+    def reviews(self):
+        """GET /reviews?repo=<repo>&card=<card id>: a card's reviews with their findings and answers, which data.js does
+        not carry: dashboard.sh --reviews's JSON, read afresh on each ask."""
+        return Handler.card_read(self, '--reviews', 'the reviews')
+
     def debug(self):
         """GET /debug?repo=<repo>&round=<round>: one debug run of the Tests page, which data.js does not carry: each
         debugger's whole report and diff, and each Evidence line of its report compared at the run's commit and on main
@@ -449,7 +456,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         return Handler.card_read(self, '--debug', 'the debug run', 'round', globals()['RUN_ID'])
 
     def card_read(self, flag, what, key='card', shape=None):
-        """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen and GET /excerpts, or one debug
+        """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen, GET /excerpts and GET /reviews, or one debug
         run's by its round (key round, of the shape RUN_ID), for GET /debug. 400 for a repo or id of another shape, 502
         with the reason when it gives none."""
         if not self.authed():

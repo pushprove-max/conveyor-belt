@@ -14,6 +14,7 @@
 // same element from one refresh to the next, so only what changed is redrawn.
 (function () {
   const BEAT_MS = 4000;  // the step in progress beats once in this long, with motion on
+  const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
   // The kinds of card a lane runs, by the id its picked line names (cardKind), as the Rules tab's lanes name them
   // (parts/rules-lanes.js).
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
@@ -270,21 +271,23 @@
         const done = (Array.isArray(c.reviews) ? c.reviews : []).map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
         reviews.hidden = done.length === 0;
         if (again) reviews.replaceChildren();
+        // Each line is a fold that opens to the review's findings (parts/belt-reviews.js); a kept one learns the card's
+        // count of reviews, so an open one reads again once a new review came.
         ctx.list(reviews, done, (x) => x.key, ({ r }) => {
-          const row = h('li', 'review'), f = ctx.findings(r);
-          row.append(ctx.reviewChip(r));
-          if (f) row.append(h('span', null, f));
+          const row = h('li', 'review'), f = ctx.findings(r), line = [ctx.reviewChip(r)];
+          if (f) line.push(h('span', null, f));
           // The findings that came back after their fix rounds (ctx.survived).
           const s = ctx.survived(r);
-          if (s) row.append(h('span', 'survived', s));
+          if (s) line.push(h('span', 'survived', s));
           // Why the fix loop ended on this review (ctx.loopEnd).
           const e = ctx.loopEnd(r);
-          if (e) row.append(h('span', 'loop-end', e));
+          if (e) line.push(h('span', 'loop-end', e));
           // What the judge made of it (ctx.judged).
           const j = ctx.judged(r, c.card);
-          if (j) row.append(j);
+          if (j) line.push(j);
+          row.append(REVIEWS.fold(ctx, c, r, done.length, !c.landed, line));
           return row;
-        });
+        }, (row) => REVIEWS.sync(row.firstChild, done.length, !c.landed, c));
         // A retried card has a new card id, so its row is new: until it has drawn once, what was open is taken from
         // the row of its latest earlier card id still shown ("Show the time of every step" and its earlier attempts stay open).
         let was = null;

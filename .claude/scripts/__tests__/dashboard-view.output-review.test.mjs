@@ -18,6 +18,8 @@ const LINES = [
   '[P3][cleanup] a.txt:1 The second check is redundant. Proof: line 2 makes it.',
   // Bug (issue 1430): nor did one with a fix review's id before its place, the [E1] met first by the place's pattern.
   '[P2] [E1] conveyor/lib/snapshot.sh:716 Claim. Proof: x',
+  // Bug: a header parser that reads one mark at most after the level drops the [E3] after "[cleanup]", and its place.
+  '[P3][cleanup] [E3] a.txt:1 The second check is redundant. Proof: line 2 makes it.',
   'VERDICT: NO-GO, three findings',
 ];
 
@@ -37,7 +39,7 @@ test('a review output draws one closed fold per finding, in order: chip, sentenc
   const { out, copied, rows: r } = draw();
   assert.equal(out.querySelector('.output-rows'), null, 'no line rows for a review: its findings are the rows');
   assert.equal(out.querySelector('.output-fails'), null, 'no failures list for a review');
-  assert.equal(r.length, 7, 'six findings and the plain line, each a row');
+  assert.equal(r.length, 8, 'seven findings and the plain line, each a row');
   const want = [
     ['P1', 'chip-warn', '"Run suite" also publishes the release.', '.claude/dashboard/panels/release.js:214', 'this button sends release-run.'],
     ['P2', 'chip-quiet', 'The notes step is skipped.', '.claude/dashboard/panels/release.js:166', 'notes() returns early when empty.'],
@@ -45,6 +47,7 @@ test('a review output draws one closed fold per finding, in order: chip, sentenc
     ['P1', 'chip-warn', 'The x call fails.', 'a/b.sh:12', 'c/d.sh:5 sets y.'],
     ['P3', 'chip-quiet', 'The second check is redundant.', 'a.txt:1', 'line 2 makes it.'],
     ['P2', 'chip-quiet', 'Claim.', 'conveyor/lib/snapshot.sh:716', 'x'],
+    ['P3', 'chip-quiet', 'The second check is redundant.', 'a.txt:1', 'line 2 makes it.'],
   ];
   want.forEach(([p, tone, sentence, at, proof], i) => {
     const row = r[i], c = row.querySelector('.finding-head > .chip');
@@ -69,11 +72,16 @@ test('a review output draws one closed fold per finding, in order: chip, sentenc
   assert.equal(r[2].querySelector('.finding-text code, .finding-proof-text code'), null, 'a text with no code span or path draws as plain text');
   // D2: a line with no [Pn] prefix is a plain row of its whole text.
   assert.equal(r[5].querySelector('.finding-at a').getAttribute('href'), `${blob}/conveyor/lib/snapshot.sh#L716`, 'the place after [E1] links to its line');
-  const plain = r[6];
+  // Bug it catches: the finding's [E1] id was read past and dropped, never drawn as a chip beside its level; the
+  // [cleanup] mark is still not drawn.
+  const chips = (row) => Array.from(row.querySelectorAll('summary.finding-head > .chip'), (c) => c.textContent);
+  assert.deepEqual(chips(r[5]), ['P2', 'E1'], `the line ${LINES[5]}: its level and its E1 id are chips`);
+  assert.deepEqual(chips(r[4]), ['P3'], `the line ${LINES[4]}: only its level is a chip`);
+  assert.deepEqual(chips(r[6]), ['P3', 'E3'], `the line ${LINES[6]}: its level and its E3 id are chips`);  const plain = r[7];
   assert.equal(plain.querySelector('.chip'), null);
   assert.equal(plain.querySelector('.finding-at'), null);
   assert.equal(plain.querySelector('details'), null);
-  assert.equal(plain.textContent, LINES[6]);
+  assert.equal(plain.textContent, LINES[7]);
   // D4: Copy the raw text puts the raw lines on the clipboard, unchanged.
   out.querySelector('button.output-copy').click();
   await settle();

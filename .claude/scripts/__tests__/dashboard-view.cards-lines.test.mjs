@@ -79,7 +79,8 @@ test('a card shows one line a finished review: none, one, three, and one recorde
     data.panels.belt.data.cards[0].reviews = reviews;
     next(w, data);
     const ul = panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] .reviews');
-    return ul.hidden ? null : Array.from(ul.children, (li) => Array.from(li.children, (n) => n.textContent).join(' ').trim());
+    // Each line is the summary of its review's fold (parts/belt-reviews.js).
+    return ul.hidden ? null : Array.from(ul.children, (li) => Array.from(li.querySelector(':scope > details > summary').children, (n) => n.textContent).join(' ').trim());
   };
   const r = (round, verdict, c) => ({ round, verdict, counts: c, sec: 60, fixed: false });
   deliver(w, full());

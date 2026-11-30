@@ -75,7 +75,7 @@
     panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh, refusal,
     restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab, shownAgain, since,
     skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
-    trackDetail, trackShell, unread, verdictSaid, wantOf, watchMotion, watchPanel, watchView, when, widthsOf, wireTips;
+    trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchPanel, watchView, when, widthsOf, wireTips;
 
   const now = () => Date.now();
   const byId = (id) => doc.getElementById(id);
@@ -453,7 +453,7 @@
         const open = !!app.tipAt && app.tipAt === doc.activeElement;
         return (el) => { el.focus({ preventScroll: true }); if (!open) app.closeTip(); };
       },
-      get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, get answerer() { return answerer(); }, details, since, clock, when, stamp, dur, took, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, earlierTip, testProgress, fixNow,
+      get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, get answerer() { return answerer(); }, details, since, clock, when, stamp, dur, took, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, twice, undoLine, text: findingText,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
@@ -768,7 +768,7 @@
       pageOf, panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh,
       refusal, restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab,
       shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle,
-      took, tool, track, trackDetail, trackShell, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
+      took, tool, track, trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
       watchPanel, wireTips } = app);
     binds.forEach((f) => f());
   }

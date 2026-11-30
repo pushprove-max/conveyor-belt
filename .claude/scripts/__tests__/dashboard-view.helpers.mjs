@@ -390,6 +390,13 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       (w.donewhenAsks = w.donewhenAsks || []).push(url);
       return Promise.resolve(w.donewhenReply || { ok: false, status: 502, text: () => Promise.resolve('no Done-when detail') });
     }
+    // A card's review findings and answers (GET reviews?repo=…&card=…): w.reviewsReply is the server's answer; with
+    // none, a 502. w.reviewsAsks lists the addresses asked.
+    if (/^reviews\?/.test(url)) {
+      assert.equal(opt, undefined, 'the review findings are read with a plain GET');
+      (w.reviewsAsks = w.reviewsAsks || []).push(url);
+      return Promise.resolve(w.reviewsReply || { ok: false, status: 502, text: () => Promise.resolve('no review detail') });
+    }
     // A debug run of the Tests page (GET debug?repo=…&round=…): w.debugBody(url) is the server's JSON for that address
     // (null: it answers 502 with no debug run). w.debugAsks lists the addresses asked.
     if (/^debug\?/.test(url)) {

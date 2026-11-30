@@ -13,6 +13,7 @@
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once File on GitHub filed an issue from it.
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
+const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -94,18 +95,18 @@ window.DASH_APP.panel({
       if (f && f.said) box.append(h('span', 'board-from', f.said));
       return box;
     };
-    // Its reviews in order (a review recorded with no counts shows its verdict alone); a card that landed on a NO-GO
-    // says how many findings became follow-ups. Null for a card with no reviews.
+    // Its reviews in order (a review recorded with no counts shows its verdict alone), each a fold that opens to its
+    // findings (parts/belt-reviews.js); a card that landed on a NO-GO says how many findings became follow-ups. Null
+    // for a card with no reviews.
     const reviewsLine = (c) => {
       const rounds = Array.isArray(c.rounds) ? c.rounds : [];
       if (!rounds.length) return null;
       const left = rounds[rounds.length - 1].verdict === 'NO-GO' && Array.isArray(c.followups) && c.followups.length;
-      const line = h('p', 'row-meta');
+      const line = h('div', 'row-meta');
       rounds.forEach((r) => {
-        const f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r);
-        line.append(h('span', null, `Review ${r.round}: ${ctx.verdictSaid(r.verdict)}${f ? `, ${f}` : ''}${s ? `, ${s}` : ''}${e ? `, ${e}` : ''}`));
-        const j = ctx.judged(r, c.card);
-        if (j) line.append(j);
+        const f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r), j = ctx.judged(r, c.card);
+        const said = h('span', null, `Review ${r.round}: ${ctx.verdictSaid(r.verdict)}${f ? `, ${f}` : ''}${s ? `, ${s}` : ''}${e ? `, ${e}` : ''}`);
+        line.append(REVIEWS.fold(ctx, c, r, rounds.length, false, j ? [said, j] : [said]));
       });
       if (left) line.append(h('span', null, `${left} became ${left === 1 ? 'a follow-up' : 'follow-ups'}`));
       return line;

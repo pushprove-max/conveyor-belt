@@ -68,6 +68,8 @@ test('Needs you: a review block shows its unresolved finding, and a long reason 
   deliver(w, d);
   const f = blockedRow(w).querySelector(':scope > .why-block .output-finding');
   assert.equal(f.querySelector('.chip').textContent, 'P1', 'the level badge');
+  // Bug it catches: the finding's [E1] id was read past and dropped, never drawn as a chip beside its level.
+  assert.deepEqual(Array.from(f.querySelectorAll('.finding-head > .chip'), (c) => c.textContent), ['P1', 'E1'], `the reason ${b[0].reason}: its level and its E1 id are chips`);
   assert.equal(f.querySelector('.finding-at a').getAttribute('href'), 'https://github.com/example/sample-project/blob/HEAD/conveyor/lib/card.sh#L52', 'the place links to its line');
   assert.equal(f.querySelector('.finding-claim').textContent, 'The loop never stops.');
   assert.equal(f.querySelector('.finding-proof-text').textContent, 'it spins on x', 'the proof, without a click');

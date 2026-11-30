@@ -429,7 +429,9 @@ grep -qx 'alpha control adopt 31' "$T/calls" || fail "a quoted filing command's 
 # Another HTTP client (curl, wget, a script) files an issue on the issues list or GraphQL endpoint just as gh does, and
 # whether it writes cannot be read: a script POSTs whenever it sends a body, a quoted `;` is no command break, and an
 # escape (\u, \x, %) spells the endpoint or createIssue all the same. So naming either endpoint is held, and so is a
-# request read from a file (a curl config, a wget input file) or made by an expansion.
+# request read from a file (a curl config, a wget input file) or made by an expansion. A plain curl or wget GET of one
+# URL (no body, no method) files nothing: bug caught (follow-up F3 of #2034), a `curl --netrc` read of the issues
+# list was held as a filing.
 bs='\'
 # A curl POST of a body written in the command to an issues list is refused before it runs (filing-cause-rest.test.sh
 # t_refused), so it is not in this list.
@@ -448,7 +450,7 @@ for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue 
   "curl --netrc https://api.github.com/graphql --json '{\"query\":\"mutation { create${bs}u0049ssue(input:{repositoryId:\\\"ID\\\",title:\\\"example\\\"}) { issue { id } } }\"}'" \
   "gh api graphql -f query='mutation { create${bs}u0049ssue(input: {repositoryId: \"x\", title: \"example\"}) { issue { url } } }'" \
   "python3 -c 'u.urlopen(\"https://api.github.com/repos/example/alpha/${bs}x69ssues\", b\"{}\")'" 'curl -d x https://api.github.com/repos/example/alpha/%69ssues' \
-  'curl --netrc https://api.github.com/repos/example/alpha/issues' "curl --netrc https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'"; do
+  "curl --netrc https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'"; do
   : > "$T/calls"; : > "$FH"
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
   # alpha and beta are two records: a command whose project cannot be read (filing-target.sh) is refused before it
@@ -460,6 +462,7 @@ done
 for cmd in 'gh issue view 7 --json "$f"' 'gh issue -R example/alpha view 7 --json "$f"' 'repo=example/alpha; gh issue --repo "$repo" view 7' \
   'gh issue -R $repo view 7' 'gh issue --repo=$repo view 7' 'gh --repo "$repo" issue view 7' 'gh issue -Rexample/alpha view 7' \
   'gh api repos/example/alpha/issues/7/comments' 'curl https://api.github.com/repos/example/alpha/issues/7' \
+  'curl --netrc https://api.github.com/repos/example/alpha/issues' \
   'gh api graphql -f query="{ viewer { login } }"' 'cat docs/graphql.md' 'printf "%s\n" example'; do
   : > "$T/calls"; : > "$FH"
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)

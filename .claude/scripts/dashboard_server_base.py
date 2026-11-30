@@ -22,7 +22,7 @@ STREAM_FRESH = 60      # stream.json older than this: no live feed, so no ledger
 HISTORY_LIMIT = 90    # GET /history: dashboard.sh --history's one ssh command (its SSH_LIMIT, 60 s) and the build
 WORK_LIMIT = 90        # GET /work: dashboard.sh --work's one ssh command (its SSH_LIMIT, 60 s) and the merge
 OLDER_LIMIT = 90       # GET /older: dashboard.sh --older's one ssh command (its SSH_LIMIT, 60 s) and the tagging
-DONEWHEN_LIMIT = 90    # GET /donewhen and /excerpts: dashboard.sh --donewhen's or --excerpts's one ssh command (its SSH_LIMIT, 60 s) and its check
+DONEWHEN_LIMIT = 90    # GET /donewhen, /excerpts and /reviews: dashboard.sh --donewhen's, --excerpts's or --reviews's one ssh command (its SSH_LIMIT, 60 s) and its check
 SHOT_LIMIT = 90        # GET /shot: dashboard.sh --shot's one ssh command (its SSH_LIMIT, 60 s)
 # GET /shot: a screenshot a card kept, named by its content (keepshots(), lib/push.sh); the card is a CARD id.
 SHOT = re.compile(r'([0-9a-f]{40,64})\.(png|jpg|gif|webp)')

@@ -655,7 +655,7 @@
     if (!list.length) return h('p', 'board-from', 'No item of this check is on record.');
     const str = (s) => (typeof s === 'string' ? s : ''), known = new Set(list.flatMap((x) => [x.text, x.builder, x.reviewer].flatMap(T.pathsIn)));
     const text = (s) => T.fill(h('div', 'dw-text'), s, S.d.repoUrl, known, 'dw');
-    const row = (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; };
+    const row = T.dwRow;
     const ul = h('ul', 'board-donewhen-items');
     list.forEach((x) => {
       const said = str(x.builder), m = new RegExp(`^\\s*(?:[-*+]\\s+)?\`?D${x.n}\`?\\s+(met|not met)\\s*(\\[[^\\]]*\\]\\s*)?:\\s*`, 'i').exec(said);

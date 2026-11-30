@@ -312,6 +312,37 @@ bad.path = '/excerpts?repo=sample&card=../x'
 ds.Handler.excerpts(bad)
 check(bad.code == 400 and started == [], 'excerpts: a card of another shape is refused and starts no process: %s %r' % (bad.code, started))
 
+# #2032. Bugs: GET /reviews ran dashboard.sh --reviews for another repo or card than the page asked for, answered a
+# page that is not logged in, or a failed read reached the page as a card with no review. Each read goes through the
+# server's GET dispatch (do_GET), as the Board's request does, so a path it does not send to reviews() fails here.
+class Asked(Page):
+    reviews = ds.Handler.reviews
+def get_reviews(page):
+    try:
+        ds.Handler.do_GET(page)
+    except Exception as e:  # a path do_GET does not send to reviews() falls to the file server, which a stand-in lacks
+        fail.append('GET %s did not reach reviews(): %r' % (page.path, e))
+started.clear()
+ds.run_script = lambda *a, **k: (started.append(a[0]), subprocess.CompletedProcess(a[0], 0, '{"card":"c20260101T000000-sample-7","reviews":[]}\n', ''))[1]
+rv = Asked()
+rv.path = '/reviews?repo=sample&card=c20260101T000000-sample-7'
+get_reviews(rv)
+check(started == [started[0]] and started[0][-3:] == ['--reviews', 'sample', 'c20260101T000000-sample-7'] and rv.code == 200
+      and json.loads(rv.out.getvalue())['reviews'] == [],
+      'reviews: /reviews?repo=sample&card=c20260101T000000-sample-7 runs dashboard.sh --reviews for its repo and card and gives its answer: %r %s' % (started, rv.code))
+started.clear()
+out = Asked()
+out.authed = lambda store=None: False
+out.path = '/reviews?repo=sample&card=c20260101T000000-sample-7'
+get_reviews(out)
+check(out.code == 401 and started == [], 'reviews: /reviews?repo=sample&card=c20260101T000000-sample-7 from a page not logged in is not a 401 or starts a process: %s %r' % (out.code, started))
+ds.run_script = lambda *a, **k: subprocess.CompletedProcess(a[0], 1, '', 'dashboard: devbox gave no reviews: refused\n')
+bad = Asked()
+bad.path = '/reviews?repo=sample&card=c20260101T000000-sample-7'
+get_reviews(bad)
+check(bad.code == 502 and 'gave no reviews' in bad.text and bad.out.getvalue() == b'',
+      'reviews: /reviews?repo=sample&card=c20260101T000000-sample-7, a failed read, is a 502 with its reason: %s %r' % (bad.code, getattr(bad, 'text', None)))
+
 # Bugs: data.js would carry every debug run's whole reports and diffs, and the host's main now, so the Tests page reads
 # one run's from the server; GET /debug ran dashboard.sh --debug for another repo or round than the page asked for, or
 # for a round of a shape no debug run has.

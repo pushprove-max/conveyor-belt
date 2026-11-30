@@ -164,6 +164,10 @@ case_ lastbody
 # overrode it, so the file's section passed a last body without one.
 printf 'Benefit: a row.\n## Done when\n- The row shows.\n' > "$M/good.md"
 nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body '\''Benefit: a row.'\'
+# Bug caught (follow-up F2 of #2034): filing_cmd took the first `gh api` of the line as the filing, so a PATCH of one
+# issue before a valid post to the issues list had its body file read, and the post was refused.
+printf 'It breaks.\n' > "$M/a.md"
+filed 'gh api -X PATCH repos/example/alpha/issues/7 -F body=@a.md; gh api repos/example/alpha/issues -F body=@good.md'
 nodonewhen 'gh issue create --title x -b"$(< good.md)" -b'\''Benefit: a row.'\'
 filed 'gh issue create --title x --body '\''Benefit: a row.'\'' -b"$(cat good.md)"'
 filed 'gh issue create --title x --body '\''Benefit: a row.'\'' --body="$(cat good.md)"'

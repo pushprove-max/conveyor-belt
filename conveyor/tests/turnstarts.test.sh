@@ -149,6 +149,60 @@ t_turncap() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] \
     || fail "a turn whose cap was set to 2 after its first start (#1 and #2 then on the belt) started other than #2 alone: started $(started); $(cat "$T/$CASE/run.out")"
 }
+# A review follow-up (a card with no GitHub issue) that testpick() gives once, at the first pick of the turn, ahead of
+# the queue as pick() asks it; cardrun notes its issue, 0. Its entry list only has to be there for pick() to ask.
+turnfollowup='mkdir -p "${TACARDS%/*}" && echo "[]" > "$TACARDS"; testpick() { [ ! -e "$T/$CASE/fu" ] || return 0; : > "$T/$CASE/fu"; echo "c9-fu 0 false"; }'
+# Bug (issue 2031): a follow-up started in a turn took one off the count of judged issues (OVLN, overlap()), which it
+# was never one of, so with one issue queued the turn started the follow-up and no issue though the belt had room. With
+# room for 2 cards (#1 in flight, cap 3), one turn starts the follow-up and #2.
+t_turnfollowup() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 3
+  turnrun "$turnfollowup"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "0 2 " ] \
+    || fail "one turn with room for 2, a ready follow-up and #2 queued did not start the follow-up and #2: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# With room for 1 card (#1 in flight, cap 2) the follow-up still takes the one slot under the cap: #2 waits.
+t_turnfollowupcap() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 2
+  turnrun "$turnfollowup"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "0 " ] \
+    || fail "one turn with room for 1, a ready follow-up and #2 queued started other than the follow-up alone: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a turn that started more issues than the same-file check judged (OVLN) started one never judged
+# beside the others. Room for 2 (cap 3) judges #2 and #3; the cap is raised to 6 after each start, so only the count
+# of judged issues ends the turn: #4 does not start.
+t_turnjudgedcount() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh')" 3
+  turnrun 'eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; realturnpick; r=$?; jq -c ".cap = 6" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"; return $r; }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] \
+    || fail "one turn that judged #2 and #3 (room for 2, cap raised to 6 after each start) started other than #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug (issue 2031, review): the follow-up a turn started took a lane, so the next pick's free lane started an issue the
+# same-file check never judged. Lanes [issue], [followup, test], [followup, test], [issue] at cap 4, #1 on Card 1, a
+# ready review follow-up (the real testpick() and its entry), the flaky-test #2 queued before the plain #3: the first
+# check judges #3 alone, as Cards 2 and 3 go to the follow-up. After the follow-up starts on Card 2, Card 3 starts #2:
+# the turn judges again, #2 with #3, before it starts #2 on Card 3 and #3 on Card 4.
+t_turnfollowuplanes() {
+  turnsetup "$(jq -c '.[1].title = "Flaky test: a.test.sh fails at random"' <<<"$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')")" 4
+  jq -c '.lane = 1' "$ST/cards.jsonl" > "$ST/cards.new" && mv "$ST/cards.new" "$ST/cards.jsonl" \
+    && jq -c '.lanes = [["issue"], ["followup", "test"], ["followup", "test"], ["issue"]]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" \
+    && mkdir -p "$ST/testactions" && jq -cn '{cards: [{title: "Review follow-up of #1", body: "Fix it.", label: "Review follow-up of #1", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z", id: "c20261101T000002-p-0", card: null}]}' > "$ST/testactions/cards.json" \
+    || fail "the lanes, #1's lane or the follow-up's entry could not be written"
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/calls"; echo >> "$STUB/calls"; echo NONE'
+  # The follow-up's card stays live while the turn picks, as a card that builds does (lanestaken() asks kill -0), and
+  # ends with the turn: it is killed as the turn's picks return, not waited on.
+  local live='exec sleep 30' # sleep: the follow-up still builds while the turn picks
+  turnrun 'cardrun() { echo "$2" >> "$T/$CASE/started"; [ "$2" != 0 ] || '"$live"'; }
+    eval "$(declare -f turnpicks | sed "1s/^turnpicks /realturnpicks /")"
+    turnpicks() { local r; realturnpicks; r=$?; kill $(jobs -p) 2>/dev/null; return $r; }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "0 2 3 " ] \
+    || fail "one turn with lanes [issue] [followup,test] [followup,test] [issue], #1 on Card 1, a ready follow-up, #2 (flaky test) and #3 queued did not start the follow-up, #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/calls" 2>/dev/null)" = $'#3 \n#2 #3 ' ] \
+    || fail "the turn did not judge #3, then #2 with #3 after the follow-up took Card 2; its same-file calls, one a line: $(cat "$STUB/calls" 2>/dev/null)"
+  [ "$(st 'select(.step == "picked" and .issue != 1) | "\(.issue):\(.lane)"' | tr '\n' ' ')" = "0:2 2:3 3:4 " ] \
+    || fail "the cards did not start on their lanes (follow-up Card 2, #2 Card 3, #3 Card 4): $(st 'select(.step == "picked") | "\(.issue):\(.lane)"' | tr '\n' ' ')"
+}
 # Bug (issue 1874, review): a later pick of the turn passed over the hold of an API-side error (apifresh()), which
 # only turnask() read: a session that met a 429 after the first start, and wrote APIERR, did not stop the turn taking
 # more issues during the outage. The error is written as the first pick returns: the turn starts no more.

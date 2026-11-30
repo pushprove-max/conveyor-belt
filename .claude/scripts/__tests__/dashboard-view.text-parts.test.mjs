@@ -153,6 +153,9 @@ test('a card title that is a finding is its level chip, its sentence and its pla
   const title = '[P1] conveyor/lib/claim.sh:99 A claim is lost when two cards start at once.';
   cards[0].title = title;
   queue[0].title = '[P2] [E1] lib/a.sh:3-9 The retry reads a stale lock.';
+  // Bug it catches: a title parser that reads one mark at most after the level drops the [E3] after "[cleanup]".
+  const both = '[P3][cleanup] [E3] a.txt:1 The second check is redundant.';
+  queue[2].title = both;
   const w = boot({ list: ['belt', 'board'] });
   deliver(w, data);
   const parts = (t) => [t.querySelector(':scope > .chip').className, t.querySelector(':scope > .chip').textContent, t.querySelector(':scope > .title-said').textContent,
@@ -161,6 +164,11 @@ test('a card title that is a finding is its level chip, its sentence and its pla
   assert.deepEqual(parts(belt), ['chip chip-warn', 'P1', 'A claim is lost when two cards start at once.', 'conveyor/lib/claim.sh:99'], `the title ${title}`);
   const board = Array.from(panel(w, 'board').querySelectorAll('.board-title')).find((t) => t.querySelector('.chip'));
   assert.deepEqual(parts(board), ['chip chip-quiet', 'P2', 'The retry reads a stale lock.', 'lib/a.sh:3-9'], 'the title [P2] [E1] lib/a.sh:3-9 The retry reads a stale lock.');
+  // Bug it catches: the title's [E1] id was read past and dropped, never drawn as the chip fill draws it elsewhere.
+  assert.deepEqual(Array.from(board.querySelectorAll(':scope > .chip'), (c) => c.textContent), ['P2', 'E1'], 'the title [P2] [E1] lib/a.sh:3-9 The retry reads a stale lock.: its level and its E1 id are chips');
+  const marks = Array.from(panel(w, 'board').querySelectorAll('.board-title')).find((t) => t.querySelector('code.title-at')?.textContent === 'a.txt:1');
+  assert.deepEqual(marks && [...Array.from(marks.querySelectorAll(':scope > .chip'), (c) => c.textContent), marks.querySelector(':scope > .title-said').textContent],
+    ['P3', 'E3', 'The second check is redundant.'], `the title ${both}: its level and its E3 id are chips, the cleanup mark not drawn`);
   const plain = Array.from(panel(w, 'board').querySelectorAll('.board-title')).find((t) => !t.querySelector('.chip'));
   assert.ok(plain && plain.children.length === 0, `a title that is no finding stays text: ${plain && plain.textContent}`);
 });

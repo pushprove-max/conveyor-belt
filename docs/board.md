@@ -155,6 +155,28 @@ the note under **Pause all projects** say what the button does, at each width.
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+  - Review lines: in **On the belt** and **Landed today**, each finished review of a card has one line, for example
+    "Review 1: changes asked, 2 P1". Open the line to see the findings of that review, each in its own block. The top
+    of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
+    first sentence and the file and line. On a phone the file and line are on a second line. Then the block has three
+    rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
+    judge sorted the finding and why, or "No call" when the judge did not sort the findings of that review. **Fix**
+    shows the result:
+    - **Fix holds**: the next review says that the fix holds.
+    - **Came back**: the next review found the finding again.
+    - **Not fixed**: no fix round came after this review. The row says why the fix loop ended.
+    - "Waiting for the next review.": the card still runs and has no later review.
+    - "Review 2 did not say whether the fix holds.": the next review came, but it gave no answer for this finding.
+    - "None: the judge declined it.": the judge declined the finding. The block is grey, and all of it except the
+      Judge row is dimmed.
+    - A finding that the judge found outside the change says "To be filed as a follow-up." until the card files it.
+      Then it names the follow-up.
+    - A finding that the judge sent to a list names the list: self-heals or docs.
+
+    The left rule of the block is green when the fix holds, grey when the judge kept the finding off the card's fixes,
+    and amber in all other cases. When the next review answered findings of this review, the line shows a chip such as
+    "2 of 2 fixes hold". While the Board reads the findings, the line shows "Reading the findings…". When the read
+    fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
   - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
     review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
     for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "4 follow-ups, 1
@@ -319,7 +341,8 @@ is.
 ## Needs you
 
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
-  is lost.`, the card shows the level (P0 to P3) as a chip, then the sentence, then the file and line as code. This
+  is lost.`, the card shows the level (P0 to P3) as a chip, then the finding's ID (E1 to E9) as a chip when the
+  title has one, then the sentence, then the file and line as code. This
   is the same in each list of cards and on the Board.
 - **Issues from others.** A held issue that a collaborator or someone outside the project opened waits for your yes.
   Needs you shows one line for each project, such as "2 issues from collaborators wait for your yes", with **Read
@@ -964,7 +987,7 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
   queued". When the filter hides every issue and follow-up card in Queue, Queue shows "Nothing queued matches the
   filter". Each row
-  shows the card's finding: its level as a chip, its words, and
+  shows the card's finding: its level as a chip, its ID (E1 to E9) as a chip when the finding has one, its words, and
   the file and line at the end. Under it are the card's kind, the project, the **Follow-up** chip and, in the held
   group, the **Held** chip.
 
@@ -1268,7 +1291,7 @@ issue number, as a link, and the issue title.
 - A review with findings is closed under its bar. Its line (verdict, counts and judge) is what you click to open it.
   Open it to see its findings, one row each, in the order the reviewer gave them. A review with no findings shows
   only its line.
-- Each finding is closed too, on one line: the priority (P0 to P3), the judge's kind (for example **Harm**),
+- Each finding is closed too, on one line: the priority (P0 to P3), its ID (E1 to E9) when it has one, the judge's kind (for example **Harm**),
   **Declined**, **Outside the change** or the list the judge sent it to, the first sentence, and the file and line. On a
   phone the file and line are on a second line. A declined finding is dimmed.
 - Open a finding to see its parts, each with its label: **Finding** (the whole text), **Where** (the file and line, and
