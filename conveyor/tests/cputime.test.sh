@@ -127,4 +127,10 @@ t_timesplanany() {
   pagesays_cputime conveyor/README.md 'When no plan fits it, such as a test command with a pipe, it files a held card with no GitHub issue.' "record-times filed a held card for the command $c"
   loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "a second record-times filed the card again for the command $c"
   [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 1 ] || fail "a second record-times filed a second card for the command $c: $(cat "$T/$CASE/rt.out")"
+  # Bug it catches: every any plan has the same title, so the held card of the old command blocked the card of a
+  # changed one, and the only waiting card named a command the pack no longer has.
+  c='make test 2>&1 | tee results.log'; tune --arg c "$c" '.test.command = $c'
+  loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 || fail "record-times after the command changed to $c filed no card: $(cat "$T/$CASE/rt.out")"
+  jq -e --arg c "$c" '.cards | length == 2 and (.[1] | .held == true and .card == null and (.body | contains("`" + $c + "`")))' \
+    "$ST/testactions/cards.json" > /dev/null || fail "no held card naming the changed command $c: $(cat "$ST/testactions/cards.json" "$T/$CASE/rt.out")"
 }
