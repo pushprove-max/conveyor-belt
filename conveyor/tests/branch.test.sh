@@ -184,6 +184,30 @@ t_branchgonetip() {
     || fail "branchback c1-0 (no tip), cardyeson c2-0 approve (no tip) and branchback c3-0 (a tip git has not), each with a kept patch of a commit saying Depends on: #7, branch dep renamed to moved, gave (want back 1, yes 1 and gone 1, each refused naming shut and putting the branch back, no entry [], the three patches still in kp; exit $RC): $o"
 }
 
+# Bug it catches: an entry "Branch: dep" that the old engine's Approve (cardyes) made before the upgrade, its body of
+# the branch's tip then (renamed: no commit messages, no `Depends on: #7`), was kept as it was by plain `retry`
+# (branchback() returned when the card had an entry and its kept patch was there), so testpick() could pick the kept
+# patch, of a commit that says `Depends on: #7`, while #7 was open. Now a picked line with no tip (c1-0) is refused, as
+# with no entry, and its entry and patch stay; one with a tip git has (c2-0, given back already) gets that tip's body,
+# its yes line kept. A split part's entry (c3-0, its body the part's own) stays as it is.
+t_brancholdentry() {
+  local tip
+  branchsetup; lane dep d.txt dee 'fix(tooling): dep'$'\n\n''Depends on: #7'; tip=$(git -C "$R" rev-parse dep)
+  fx_in 'mkdir -p "$ST/kp" "$TESTACTS" && git diff main dep > "$ST/kp/c1-0.patch" && for c in c2-0 c3-0; do cp "$ST/kp/c1-0.patch" "$ST/kp/$c.patch"; done && git branch -m dep moved || exit 3
+    jq -n "{cards: [{id: \"e1\", card: \"c1-0\", label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"}, {id: \"e2\", card: \"c2-0\", label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"},
+      {id: \"e3\", card: \"c3-0\", label: \"Split part of #7\", body: \"part\"}]}" > "$TACARDS" || exit 3
+    lns() { line "$1" 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"${2:-}}"; line "$1" 0 blocked fail "$(jq -cn --arg r "${YES}x" "{reason: \$r, kept: \"kp\"}")"; }
+    bd() { jq -r --arg c "$1" ".cards[] | select(.card == \$c) | .body | if startswith(\"old\") then \"old\" else [test(\"\\nDepends on: #7\\n\\nVisible change approved: x\\n$\"), test(\"part\")] | map(tostring) | join(\" \") end" "$TACARDS"; }
+    branchback c1-0 "$(lns c1-0)" 2>&1; echo "notip $? $(bd c1-0)"
+    branchback c2-0 "$(lns c2-0 ",\"tip\":\"'"$tip"'\"")" "" 1 2>&1; echo "tip $? $(bd c2-0)"
+    branchback c3-0 "$(lns c3-0)" 2>&1; echo "part $? $(bd c3-0)"; ls "$ST/kp"'
+  local o; o=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'notip 1 old' <<<"$o" && grep -qx 'tip 0 true false' <<<"$o" && grep -qx 'part 0 false true' <<<"$o" \
+    && [ "$(grep -c "card c1-0 was picked before its picked line named the tip of its branch.*its branch is gone: put the branch back" <<<"$o")" = 1 ] \
+    && [ "$(tail -n 3 <<<"$o" | tr '\n' ' ')" = 'c1-0.patch c2-0.patch c3-0.patch ' ] \
+    || fail "branch dep (its commit says Depends on: #7) renamed to moved; entries Branch: dep of c1-0 and c2-0 with the old body 'old' and a yes, and a split part of c3-0, each with a kept patch; branchback c1-0 (no tip), c2-0 (tip $tip, given back already) and c3-0 (no tip) gave (want notip 1 old with the no-tip line, tip 0 true false: the tip's body with Depends on: #7 and the yes, part 0 false true, the three patches still in kp; exit $RC): $o"
+}
+
 # Review F1 of #1853 and E1 of its follow-up. Bugs it catches: a branch whose first commit's subject (and so its
 # messages) is over 128 KiB, the last line `Depends on: #7`, gave the subject or the body to jq as one argument, which
 # Linux refuses: `retry --fresh` of a card with an entry (c2-0) had moved its kept work away and made the new patch but
