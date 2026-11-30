@@ -122,7 +122,10 @@ or `unrelated` before the risk in the same sentence also cancels it across an `o
 change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
 run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
 sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
-a code fence, a rule or a line that starts with a label such as `Guards:` starts a new one. A line that starts with
+a code fence, a rule or a line that starts with a label such as `Guards:` or `**Guards:**` starts a new one. The
+line under a heading also starts a new one. Bold text that goes on past its colon, such as `**Security: Check
+failed**`, is no label, so it stays in the sentence above. Inside a code fence, no line is a heading, a label or a
+list item, so the lines in the fence stay one text. A line that starts with
 emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
 before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
 code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark
