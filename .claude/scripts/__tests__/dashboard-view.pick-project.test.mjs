@@ -4,7 +4,7 @@
 // was one project only. They now show a choice of project and no project's data; a pick there sets the same filter as
 // Show in the machine head. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { clone, boot, deliver, next, full, iso, T0, panel, pickProject, tabBtn, cases, order, act, settle, ruled, STORE, TA } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, next, full, iso, T0, panel, expand, pickProject, tabBtn, cases, order, act, settle, ruled, STORE, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPOS = ['sample', 'widgetshop'];
@@ -34,7 +34,7 @@ function onlyChoice(w, where) {
   const ids = order(w).filter((id) => id !== 'machine' && (where !== 'overview' || ONE.includes(id)));
   assert.ok(ids.length, `${where}: the tab shows panels`);
   for (const id of ids) {
-    const body = panel(w, id).querySelector('.panel-body');
+    const body = expand(w, id).querySelector('.panel-body');  // opened: a collapsed panel is drawn only when open
     assert.deepEqual(Array.from(body.children, (c) => c.classList.contains('state')), [true], `${where}: ${id} shows the choice and nothing else (${body.innerHTML.slice(0, 160)})`);
   }
 }
@@ -100,7 +100,7 @@ test('Pause and stop: at All projects it says "Pick a project"; a press on a pro
 
 // Guard: a panel that lists rows of every project (projects: true) is not turned into a choice.
 test('Show at All projects: a panel that lists every project\'s rows still does', () => {
-  const w = boot({ tab: 'rules' });
+  const w = boot({ tab: 'rules', open: ['machine'] });  // Projects and Foremen starts collapsed
   deliver(w, two());
   pickProject(w, '');
   assert.deepEqual(Array.from(panel(w, 'machine').querySelectorAll('.project'), (p) => p.dataset.project), REPOS);

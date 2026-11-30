@@ -484,6 +484,9 @@
       expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
       redraw() { p.json = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); },
+      // later(): true when this panel is collapsed, so a panel file's draw of all its panels (Rules, Tests) leaves it
+      // out; it is drawn when it opens (app-feed.js, later).
+      later: () => app.later(p),
       // more(key, items, show, size, kept): the shared long list (see more above, with kept), kept per panel and key. Its
       // step is the panel's length (mod.rows) unless size says another; the list is then the panel's one length control
       // (clipPlan). The Show all of a list of the panel's rows shows all of the panel too: a length the owner set (its

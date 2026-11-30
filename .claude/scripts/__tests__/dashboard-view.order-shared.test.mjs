@@ -5,10 +5,10 @@
 // next snapshot, was built from the older pins and dropped the pin the other had just set. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, bcard, act, record, panel, dragTo, cases, clone, pickProject, next, iso, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, full, bcard, act, record, panel, expand, dragTo, cases, clone, pickProject, next, iso, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-const listP = (w) => panel(w, 'rules-issues');
+const listP = (w) => expand(w, 'rules-issues');  // All open issues, opened: it starts collapsed
 // No pins in either panel's snapshot (or pins); #20, #21 and #22 queued, and listed in All open issues.
 function unpinned(pins = [], now = T0) {
   const d = full(now), r = d.panels.rules.data;

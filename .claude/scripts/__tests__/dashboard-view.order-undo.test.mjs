@@ -4,10 +4,10 @@
 // the newest pins: dashboard-view.order-shared.test.mjs has the cases of an Undo that only unpins. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, bcard, record, panel, cases, clone, pickProject, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, bcard, record, panel, expand, cases, clone, pickProject, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-const listP = (w) => panel(w, 'rules-issues');
+const listP = (w) => expand(w, 'rules-issues');  // All open issues, opened: it starts collapsed
 const undoOf = (p) => p.querySelector('.board-note [data-act="undo"]');
 const bodies = (w) => w.posts.splice(0).map((p) => p.body);
 // The pins of both panels' snapshot; #20, #21 and #22 queued, and listed in All open issues.

@@ -858,10 +858,12 @@ export const rulesP = (w) => panel(w, 'rules');
 // Every panel drawn from the Rules part, in its order (null for one on another tab than the one in view).
 export const rulesAll = (w) => family('rules').map((id) => panel(w, id));
 export const ruled = (w) => rulesP(w).querySelectorAll('.rules-side')[0];
-export const produced = (w) => panel(w, 'rules-produce').querySelector('.rules-side');
+// Queue forecast and All open issues start collapsed: their accessors open them first (expand), as a collapsed panel is
+// not drawn.
+export const produced = (w) => expand(w, 'rules-produce').querySelector('.rules-side');
 export const figure = (w, k) => produced(w).querySelector(`[data-figure="${k}"] .rules-big`).textContent;
 export const nextUp = (w) => Array.from(produced(w).querySelectorAll('.rules-next'), (x) => [Number(x.dataset.issue), x.querySelector('.rules-marks').textContent]);
-export const issuesP = (w) => panel(w, 'rules-issues').querySelector('.rules-issues');
+export const issuesP = (w) => expand(w, 'rules-issues').querySelector('.rules-issues');
 export const pricesP = (w) => panel(w, 'rules-prices').querySelector('.rules-prices');
 
 // A long list: the first five, then "Show 5 more" and "Show all (N)".
@@ -894,12 +896,14 @@ const panelText = (el) => {
   for (const box of c.querySelectorAll('.text-pills')) box.textContent = Array.from(box.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ');
   return c.textContent;
 };
+// The page at tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens.
+export const bootOpen = (tab) => boot({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });
 export const panelState = {
   // What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT), each on its tab.
   data(id) {
     let text = '', own = null;
     for (const t of new Set(family(id).map(TAB))) {
-      const w = boot({ tab: t });
+      const w = bootOpen(t);
       deliver(w, full());
       for (const x of family(id).filter((y) => TAB(y) === t)) {
         assert.equal(state(w, x), 'ready', `${x} is drawn`);
@@ -913,7 +917,7 @@ export const panelState = {
     return state(own, id);
   },
   empty(id) {
-    const w = boot({ tab: TAB(id) });
+    const w = bootOpen(TAB(id));
     const data = full();
     data.panels[id] = { error: null, data: clone(EMPTY[id]) };
     deliver(w, data);
@@ -923,7 +927,7 @@ export const panelState = {
     return state(w, id);
   },
   failed(id) {
-    const w = boot({ tab: TAB(id) });
+    const w = bootOpen(TAB(id));
     const data = full();
     data.panels[id] = { error: 'buildhost did not answer: timed out', data: null };
     deliver(w, data);
@@ -947,7 +951,7 @@ export const panelState = {
   own(id) {
     let text = '', own = null;
     for (const t of new Set(family(id).map(TAB))) {
-      const w = boot({ tab: t });
+      const w = bootOpen(t);
       deliver(w, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
       for (const x of family(id).filter((y) => TAB(y) === t)) {
         assert.equal(state(w, x), 'ready', `${x} is drawn`);

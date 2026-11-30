@@ -4,13 +4,14 @@
 // (UX19); one filter row, and a column the filter empties saying so with Clear (UX20).
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, deliver, next, settle, panel, P, CONTROL, full, board, loopP, bcard, column, inCol, act, note, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, deliver, next, settle, panel, expand, P, CONTROL, full, board, loopP, bcard, column, inCol, act, note, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const head = (w) => w.document.getElementById('machine-head');
 // Projects and Foremen is on the Rules tab, Pause and stop on Overview: each is read on its own tab.
 const on = (w, t) => { const b = w.document.getElementById(`tab-${t}`); if (b.getAttribute('aria-selected') !== 'true') b.click(); };
-const project = (w) => { on(w, 'rules'); return panel(w, 'machine').querySelector('.project[data-project="sample"]'); };
+// Projects and Foremen starts collapsed: it is opened (expand) before it is read.
+const project = (w) => { on(w, 'rules'); return expand(w, 'machine').querySelector('.project[data-project="sample"]'); };
 const loop = (w) => { on(w, 'overview'); return loopP(w); };
 const said = (ok, text) => ({ ok, status: ok ? 200 : 409, text: () => Promise.resolve(text), headers: { get: () => null } });
 
@@ -128,7 +129,7 @@ test('UX19: the Queue forecast\'s waiting list shows each dependency\'s title an
   r.open = { ...(r.open || {}), issues: [{ issue: 24, title: 'Second half', dependsOn: [20] }, { issue: 20, title: 'Next up', dependsOn: [] }, { issue: 21, title: 'Later', dependsOn: [] }] };
   const w = boot();
   deliver(w, d);
-  const produce = panel(w, 'rules-produce');
+  const produce = expand(w, 'rules-produce');  // Queue forecast starts collapsed
   act(produce, 'waits-open').click();
   await settle();
   const row = () => produce.querySelector('.rules-wait[data-issue="24"]');

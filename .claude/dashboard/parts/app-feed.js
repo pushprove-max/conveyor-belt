@@ -19,7 +19,8 @@
     setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
-  function drawnFrom(p, part) {
+  // stale: p was collapsed and not drawn (defer took its head's actions out), so even the same part draws it.
+  function drawnFrom(p, part, stale) {
     // A panel with older entries asks for the history when it is time to read it again, and is drawn again only when a
     // newer history has come; not whole (ctx.whole), so a panel that draws its rows with ctx.list keeps the rows that
     // did not change.
@@ -29,7 +30,7 @@
     // The model names (modelName) and the project choice (pickKey: another part's project list decides it) are part of
     // what a panel shows: a new alias or name, or a choice that changed, draws it again, whole.
     const names = namesKey() + pickKey(p.mod), json = JSON.stringify(part === undefined ? null : part) + names;
-    if (p.json === json && !older) {
+    if (p.json === json && !older && !stale) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
         helpLines(p, p.state);  // same() can draw the body again, and take a line in it out
@@ -70,13 +71,18 @@
   // no other panel with it. It does not cut the panel to its length: each caller runs arrange() or arrangeSoon() after
   // it, which cuts every panel of the tab in one read round and one write round (a cut here laid the page out once a panel).
   // A collapsed panel (folded) is not drawn, its first draw and a part that cannot be read too: see defer. The expand
-  // draws it with its latest part (opening: applyLayout).
+  // draws it with its latest part (opening: applyLayout), even a part equal to the one it was drawn from last. While it
+  // draws, p.opening is true: a panel file that draws its other panels too (later) draws this one.
   function draw(p, part, opening) {
     if (!opening && folded(p)) { defer(p, part); return; }
+    p.opening = !!opening;
+    try { drawNow(p, part); } finally { p.opening = false; }
+  }
+  function drawNow(p, part) {
     const was = p.dirty;
     p.dirty = false; p.later = undefined; p.fault = false;
     if (was && p.mod.id !== 'health') faultsChanged();  // its fault is again its state and note (panelFaults)
-    if (drawnFrom(p, part)) return;
+    if (drawnFrom(p, part, was)) return;
     p.renders += 1;
     p.el.dataset.renders = String(p.renders);
     const fault = partFault(part);
@@ -179,6 +185,14 @@
   // with no such control is always drawn.
   function folded(p) {
     return p.body.hidden && !!(p.tools && p.tools.collapse);
+  }
+  // For a panel file that draws all its panels from one part at a draw of its own (Rules, Tests: ctx.later): true when
+  // panel p is collapsed and not opening, so that draw leaves it out. Not marked yet, it is marked dirty with the part
+  // drawn last (defer), so its expand draws it.
+  function later(p) {
+    if (p.opening || !folded(p)) return false;
+    if (!p.dirty && app.last) defer(p, app.last.panels[partOf(p.mod.id)]);
+    return true;
   }
   // A collapsed panel given part: its body is not touched, its first draw and a part that cannot be read too. It is
   // marked dirty and keeps part for its expand (p.later). Its head count follows part, as drawBody would count it.
@@ -745,7 +759,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { goTo, drawCustomize, refit, tick, draw, drawHead, asking, restart, panelHref, buildHead, fitHead,
+    return { goTo, drawCustomize, refit, tick, draw, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
       shownAgain, follow, refresh, watchView, watchMotion, overlay };
   });
 })();

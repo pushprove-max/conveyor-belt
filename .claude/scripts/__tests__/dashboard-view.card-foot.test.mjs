@@ -49,7 +49,7 @@ test('On the belt says "Waiting behind <name>" for a card that gave way to a car
 // Bug it catches: Needs you gave Settings and Pick for me back to a row that has no buttons (a card already retried, a
 // push that fails), and a landed card's Landed today row got them when it was in the Needs you list too.
 test('a retried card, a failing push and a landed card show their seats with no Settings or Pick for me', () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'control', open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open
   const data = full(), b = data.panels.board.data, n = data.panels.needs.data;
   const seats = { builder: { model: 'claude-opus-5-5', by: 'judge' } };
   const push = { repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', reason: 'the push of main keeps failing', since: iso(T0 - 600000), push: true, url: 'https://example.com/7' };
@@ -178,7 +178,7 @@ test('a stalled card says how many times the engine ended its step on its On the
 // met pill read in the engine's line form (a tag such as [likely] before the colon too), an Evidence holds pill, a rule
 // in the check's result and not the builder's claim (D4 met: none is failed), and no block wider than its card at 375px.
 test("a landed card's Done-when line on its Landed today row opens to each item as a block of formatted text, read when opened", async () => {
-  const w = boot({ tab: 'control', width: 375 });
+  const w = boot({ tab: 'control', width: 375, open: ['landed'] });  // Landed today starts collapsed
   const data = full();
   data.panels.board.data.repoUrl = 'https://github.com/example/sample';
   data.panels.board.data.landed[0].doneWhen = { items: 5, met: 1, failed: ['D3: no line, see `lib/b.sh:3`', 'D4: met, with no evidence'] };

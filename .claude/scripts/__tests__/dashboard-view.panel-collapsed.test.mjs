@@ -105,3 +105,53 @@ test('a collapsed panel shows no head actions drawn from an older part; opened, 
   await settle();
   assert.equal(w.posts.length, 0, 'its first click after opening only asks');
 });
+
+// Bug it catches: a part equal to the one drawn last, given to a collapsed Declined, took its dismissal buttons out of
+// its head; opened, it was not drawn (the part was the same), so the buttons stayed gone.
+test('a collapsed panel given the same part again has its head actions back once opened', () => {
+  const w = boot({ reducedMotion: true, open: ['declined'] });
+  const data = full();
+  deliver(w, data);
+  const p = panel(w, 'declined'), acts = () => Array.from(p.querySelectorAll('.panel-head button[data-act^="dismiss"]'), (b) => b.dataset.act);
+  const drawn = acts();
+  assert.ok(drawn.includes('dismiss-all'), `open, Declined has its dismissal buttons (${drawn})`);
+  p.querySelector('.tool.collapse').click();
+  next(w, data);  // a poll that reads the same Declined part
+  assert.deepEqual(acts(), [], 'collapsed, its head has no dismissal button');
+  expand(w, 'declined');
+  assert.deepEqual(acts(), drawn, 'opened after the same part, its dismissal buttons are back');
+});
+
+// Bug it catches: a changed Rules part, taken by the open All open issues, drew every Rules panel: the collapsed Queue
+// forecast's hidden body too.
+test('a changed Rules part draws no collapsed Rules panel; opened, it shows that part', () => {
+  const { w, es, data } = fed({ reducedMotion: true, open: ['rules-issues', 'rules-produce'] });
+  const p = panel(w, 'rules-produce'), body = p.querySelector('.panel-body'), issues = panel(w, 'rules-issues');
+  const ready = () => body.querySelector('[data-figure="ready"] .rules-big').textContent, was = ready();
+  p.querySelector('.tool.collapse').click();
+  const before = body.innerHTML, renders = issues.dataset.renders, part = clone(data.panels.rules);
+  part.data.queue = part.data.queue.slice(1);
+  es.emit('panel', { id: 'rules', part, updatedAt: iso(T0) });
+  tick(w, 1000);
+  assert.notEqual(issues.dataset.renders, renders, 'All open issues is drawn from the changed part');
+  assert.equal(body.innerHTML, before, 'the hidden Queue forecast is not drawn');
+  expand(w, 'rules-produce');
+  assert.equal(ready(), String(Number(was) - 1), 'opened, Queue forecast counts the changed queue');
+});
+
+// Bug it catches: a new Tests part, taken by the open Tests panel, drew Test settings too, though it was collapsed.
+test('a new Tests part draws no collapsed Test settings; opened, it shows that part', () => {
+  const w = boot({ tab: 'tests', reducedMotion: true });
+  const data = full();
+  deliver(w, data);
+  const p = panel(w, 'tests-settings'), body = p.querySelector('.panel-body');
+  const field = () => body.querySelector('[data-act="slow-issues-field"]').value;
+  assert.equal(field(), 'false', 'Take a file off card runs is off in the first part');
+  p.querySelector('.tool.collapse').click();
+  const changed = clone(data);  // a new part, as the feed sends: the Tests panel takes it and draws both panels
+  changed.panels.tests.data.tests.settings.slowIssues = true;
+  next(w, changed);
+  assert.equal(field(), 'false', 'the hidden Test settings is not drawn: its field keeps the first part');
+  expand(w, 'tests-settings');
+  assert.equal(field(), 'true', 'opened, Test settings shows the new part');
+});

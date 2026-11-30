@@ -65,7 +65,7 @@ test('each panel states its tab and its default length: about 5 to 8 rows for a 
   for (const id of LIST) data.panels[as(id)] = data.panels[id];
   const stated = {};
   for (const [tab, ids] of [['overview', OVERVIEW_IDS], ['rules', RULES_IDS], ['belt3d', BELT3D_IDS], ['tests', TESTS_IDS], ['bench', ['bench']]]) {
-    const w = boot({ tab, list: LIST.map(as), extra });
+    const w = boot({ tab, list: LIST.map(as), extra, open: ids.map(as) });  // opened: a collapsed panel is not drawn
     deliver(w, data);
     assert.deepEqual(order(w), ids.map(as), `the ${tab} tab holds its panels in their order`);
     for (const id of ids) {

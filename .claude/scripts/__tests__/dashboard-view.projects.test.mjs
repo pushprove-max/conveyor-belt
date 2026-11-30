@@ -3,11 +3,12 @@
 // Rules tab follow, each change sent for that project. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, clone, P, boot, deliver, next, settle, CONTROL, full, tabBtn,
-  bcard, column, inCol, act, record, dragTo, rulesAll, panel as panelOf, fig, cases, pickProject, heading, TAB } from './dashboard-view.helpers.mjs';
+  bcard, column, inCol, act, record, dragTo, rulesAll, expand, fig, cases, pickProject, heading, TAB } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-// The Rules panel is on the Rules tab, All open issues and the Board on Overview: a panel is read on its own tab.
-const panel = (w, id) => { const b = tabBtn(w, TAB(id)); if (b.getAttribute('aria-selected') !== 'true') b.click(); return panelOf(w, id); };
+// The Rules panel is on the Rules tab, All open issues and the Board on Overview: a panel is read on its own tab,
+// opened (All open issues starts collapsed, and a collapsed panel is not drawn).
+const panel = (w, id) => { const b = tabBtn(w, TAB(id)); if (b.getAttribute('aria-selected') !== 'true') b.click(); return expand(w, id); };
 const board = (w) => panel(w, 'board');
 const rulesP = (w) => panel(w, 'rules');
 // The project Show names: the one the Board and the Rules show (their headings name none).

@@ -4,10 +4,10 @@
 // that sends a whole order (`control order 20`) passed its pin check there and erased the pin the other tab had just
 // set. The page's other tabs now hear each control answer (parts/app-pins.js). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, note, settle, full, bcard, act, record, panel, cases, tabBtn, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, note, settle, full, bcard, act, record, panel, expand, cases, tabBtn, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-const listP = (w) => panel(w, 'rules-issues');
+const listP = (w) => expand(w, 'rules-issues');  // All open issues, opened: it starts collapsed
 const undoOf = (p) => p.querySelector('.board-note [data-act="undo"]');
 const lastUndo = (w) => panel(w, 'rules').querySelector('.rules-last [data-act="undo"]');
 const bodies = (w) => w.posts.splice(0).map((p) => p.body);

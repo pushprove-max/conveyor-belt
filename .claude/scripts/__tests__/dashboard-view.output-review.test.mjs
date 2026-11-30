@@ -85,7 +85,7 @@ test('a review output draws one closed fold per finding, in order: chip, sentenc
 // file paths were plain text. The part now carries each row's repoUrl (dashboard-cards.test.sh checks the row, and
 // dashboard-local.test.sh the Fast lane's blocked landing).
 test('a review output of a card with no issue links its place to the record\'s repository, On the belt and in the Fast lane', () => {
-  const w = boot();
+  const w = boot({ open: ['lanes'] });  // Lanes starts collapsed, and is drawn only when open
   const data = full(), repoUrl = 'https://github.com/example/sample-project', tail = '[P2] conveyor/lib/card.sh:52 Claim. Proof: x';
   const card = data.panels.belt.data.cards[0];
   Object.assign(card, { issue: 0, url: null, repoUrl, track: { ...trackOf('++>...', 'review 2 of 3'),
@@ -107,7 +107,7 @@ test('a review output of a card with no issue links its place to the record\'s r
 // fix round deleted is labelled as main's; a failed
 // read is shown as a place with no lines.
 test("a landed card's finding opens the lines its own review read, from the server when opened, both sides of a deletion", async () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open
   const data = full();
   const T1 = '2026-01-01T00:01:00Z', T2 = '2026-01-01T00:02:00Z';
   const records = [{ name: 'review 1 (NO-GO)', state: 'done', sec: 60, at: T1, output: '[P2] a.sh:2–3 slow' },

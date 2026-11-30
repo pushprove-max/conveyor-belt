@@ -186,7 +186,7 @@
     tl: new Map(),       // the filter of an opened row's Timeline, by dk(file): all (with none), runs, optimize, edits or judge
     older: new Map(),    // a file's older runs and test edits, by dk(file), read when its Timeline is opened: {stamp, busy, data, error}
     uid: 0,              // a counter for the ids that tie a row's tabs to their panes
-    setEl: null,         // the Test settings panel's body, once drawn
+    setEl: null, ctxs: {},  // the Test settings panel's body, once drawn; each panel's own ctx, by tests or set
     from: 'tests' };     // the panel whose control was used last (tests or set): its note says what it did
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -669,14 +669,14 @@
     const a = document.activeElement && els.some((x) => x.contains(document.activeElement)) && document.activeElement.dataset ? document.activeElement : null;
     return a && a.dataset.act ? { act: a.dataset.act, file: (a.closest('[data-file]') || { dataset: {} }).dataset.file, near: near(a), node: a } : null;
   }
-  // Both panels, each that is drawn (only: tests or set, the one panel); then the control focused before (that node if kept,
-  // else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
+  // Both panels, each that is drawn (only: tests or set, the one panel; a collapsed one when it opens: S.ctxs, ctx.later); then the
+  // control focused before (that node if kept, else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
   function draw(only) {
     if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     const els = [S.el, S.setEl].filter(Boolean);
     const keep = S.keep || focusedAction(els); S.keep = null;
-    if (S.el && only !== 'set') drawTests();
-    if (S.setEl && only !== 'tests') drawSet();
+    if (S.el && only !== 'set' && !S.ctxs.tests.later()) drawTests();
+    if (S.setEl && only !== 'tests' && !S.ctxs.set.later()) drawSet();
     if (!keep) return;
     const scope = keep.file ? els.flatMap((x) => Array.from(x.querySelectorAll('[data-file]'))).filter((x) => x.dataset.file === keep.file) : els;
     const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`))), again = all.find((x) => x === keep.node) || all.find((x) => keep.near && near(x) === keep.near) || all[0];
@@ -699,7 +699,7 @@
     const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     const view = ctx.project(d);
     ctx.title(Array.isArray(view.repos) && view.repos.length > 1 && view.repo ? `${which === 'set' ? 'Test settings' : 'Tests'}: ${view.repo}` : null);
-    if (which === 'set') S.setEl = el; else S.el = el;
+    S.ctxs[which] = ctx; if (which === 'set') S.setEl = el; else S.el = el;
     if (S.raw === d && S.read === read && S.repo === view.repo) {
       if (S.held) { S.late = true; return; }
       draw(which);

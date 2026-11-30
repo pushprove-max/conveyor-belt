@@ -172,7 +172,7 @@ const landedCard = (k, testSkip) => ({ repo: repoOf(k), card: `c4-${51 + k}`, is
 // F1/F2 of issue 1924's follow-up, its proof input: a card landed with the Test step skipped, its "Show the time of
 // every step" in Landed today. Bug it catches: the timeline, and its earlier attempt's, drew the `tests skipped` row.
 test('Landed today: the timeline of a card, and of its earlier attempt, has no skipped test row with the rule on; rule off or unknown keeps it', () => {
-  const w = boot({ list: ['landed'] }), data = full();
+  const w = boot({ list: ['landed'], open: ['landed'] }), data = full();  // Landed today starts collapsed
   data.panels.landed.data.cards = RULES.map(([, , skip], k) => landedCard(k, skip));
   deliver(w, data);
   for (const [repo, skip, k] of RULES.map(([r, , s], i) => [r, s, i])) {
