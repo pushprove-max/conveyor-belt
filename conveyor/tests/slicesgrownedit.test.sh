@@ -169,6 +169,55 @@ t_slicesgrownsecondstop() {
     || fail "splitcheck c9 7 did not hold #100102, filed by c8 in place of the held #100101 that c7 closed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
+# The same stops, and the owner rewords the note of #100102 as in t_slicesgrownedited ("split this part out"), its card
+# and file heading kept. Bug caught (review): growopen() found #100102 but read no card from its reworded note, so c9
+# left it with no hold. c9 hands #100101's hold to #100102.
+t_slicesgrownstopreworded() {
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; killatfile 1; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh","src/s2.sh"]'
+  [ "$RC" = 137 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] || fail "c7 was not killed after it closed #100101 (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] || fail "c8 was not killed after it filed #100102 (exit $RC): $(cat "$T/$CASE/run.out")"
+  editfiled 100102 'gsub("moved this part out"; "split this part out")'
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"]}]' ] \
+    || fail "splitcheck c9 7, with the note of #100102 (filed by c8 in place of the held #100101) reworded to $(jq -r 'select(.number == 100102) | .body | split("\n")[0]' "$STUB/filed"), did not hold it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The owner held #100101 (src/s1.sh); c7 records it on its start line and is killed before it closes it; the owner
+# edits #100101 to take src/s2.sh; c8 closes it, files #100102 for src/s2.sh alone and is killed before growafter().
+# Bug caught (review): growgone() paired c8 with the files of c7's start line (src/s1.sh), so c9 left #100102 with no
+# hold. c9 hands #100101's hold for src/s2.sh to #100102.
+t_slicesgrownstopmoved() {
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; echo "$BASHPID" > "$STUB/cardpid"; growclose() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh"]' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s1.sh"]}]' ] \
+    || fail "c7 was not killed after its start line named #100101 with src/s1.sh and before it closed it (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  editfiled 100101 'sub("- src/s1.sh"; "- src/s2.sh")'; : > "$STUB/closed"; openonly
+  jq -c '.core += ["src/s1.sh"] | .slices[0].files = ["src/s2.sh"]' <<<"$GROWN" > "$STUB/answer"
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(cat "$STUB/closed")" = 100101 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s2.sh"]}]' ] \
+    || fail "c8 was not killed after it closed #100101 (edited to src/s2.sh) and filed #100102 for it (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s2.sh"]}]' ] \
+    || fail "splitcheck c9 7 did not hand the hold of #100101 (src/s1.sh on c7's start line, src/s2.sh on c8's) to #100102 (src/s2.sh, by c8) (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The owner held #100101 (src/s1.sh and src/s2.sh); c7 records it on its start line and is killed before it closes it.
+# An outside author opens #100150 with the note and file list of a slice c7 filed. Bug caught (review): growopen() took
+# any issue with a slice's note, so c8 handed #100101's hold to #100150 and recorded it as handed, and the slice filed
+# later in #100101's place had none. c8 hands nothing, and #100150 is not held.
+t_slicesgrownstopforged() {
+  local x
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; echo "$BASHPID" > "$STUB/cardpid"; growclose() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ ! -e "$STUB/closed" ] || fail "c7 was not killed before it closed #100101 (exit $RC): $(cat "$T/$CASE/run.out")"
+  x=$(jq -c 'select(.number == 100101) | .number = 100150 | .body |= sub("Conveyor card c6 "; "Conveyor card c7 ") | . + {authorAssociation: "NONE", author: "someone"}' "$STUB/filed") \
+    && [ -n "$x" ] && printf '%s\n' "$x" >> "$STUB/filed" || fail "#100150 could not be opened"
+  fx_in 'splitcheck c8 7'
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.card == "c8" and .handed) | .handed | @json')" ] && [ "$(jq -c '.held | index(100150) != null' "$ST/control.json")" = false ] \
+    || fail "splitcheck c8 7 took #100150 (opened by an outside author, its note naming c7: $(jq -r 'select(.number == 100150) | .body | split("\n")[0]' "$STUB/filed")) as #100101's replacement (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
 # The same, and c7 is killed after it filed #100102 in place of the held #100101, before growafter(); the owner sets
 # Split large issues Off. Bugs caught (review of #1684): #100102 stayed queued with no hold, as no card under Off read
 # c7's filing; once given, the hold came back at each later card of #7 after the owner released #100102. c8 holds
@@ -202,8 +251,8 @@ t_slicesgrownhandedcheck() {
 }
 
 # c7 is killed after it filed #100102 (src/s1.sh and src/s2.sh) in place of #100101, before growafter() and before it
-# dropped those files from its change; the owner sets Split large issues Off and rewords the note of #100102, so it
-# names no card. Bugs caught: c8 resumed that whole change beside the open #100102, and once #7 landed #100102 built
+# dropped those files from its change; the owner sets Split large issues Off and rewords the note of #100102 to take
+# its card out, so it names no card. Bugs caught: c8 resumed that whole change beside the open #100102, and once #7 landed #100102 built
 # the same files again; then the reworded note hid #100102 from that check. c8's growcheck blocks it and names
 # #100102; c9, whose change no longer holds those files, goes on.
 t_slicesgrownoff() {
@@ -211,7 +260,7 @@ t_slicesgrownoff() {
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] && [ -e "$FXWT/src/s2.sh" ] \
     || fail "c7 was not killed after it filed #100102 and before it dropped its files (exit $RC): $(cat "$T/$CASE/run.out")"
   openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
-  editfiled 100102 'gsub("moved this part out"; "split this part out")'
+  editfiled 100102 'gsub("Conveyor card c7 moved this part out"; "The owner split this part out")'
   fx_in 'growopen 7 | jq -c "map(select(.n == 100102) | .by)"'
   [ "$(cat "$T/$CASE/run.out")" = '[null]' ] || fail "the reworded note of #100102 still names a card, or #100102 is not found: $(cat "$T/$CASE/run.out")"
   fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
@@ -301,7 +350,7 @@ t_slicesgrownunrelated() {
     || fail "growcheck c8 7 under Off blocked on #100103 or #100104, open issues that only copy a slice's first line and file heading (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
-# The same stop of c7; the owner rewords the note of #100102 (as in t_slicesgrownoff), writes a line above it and
+# The same stop of c7; the owner rewords the note of #100102 to name no card (as in t_slicesgrownoff), writes a line above it and
 # changes its file list to src/c1.sh, a file of c8's change that c7 did not plan for the slice. Bugs caught (review):
 # growleft() took a slice whose note names no card only when its listed files met c7's planned ones, and only when c7's
 # start line recorded a plan, so c8 went on beside #100102 when c7 filed it before the plan was recorded, and when the
@@ -311,7 +360,7 @@ t_slicesgrownplan() {
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
     || fail "c7 was not killed after it filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
   openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
-  editfiled 100102 '"The owner: see below.\n\n" + gsub("moved this part out"; "split this part out") | sub("(?m)^- .*src/s1\\.sh.*\n- .*src/s2\\.sh.*$"; "- src/c1.sh")'
+  editfiled 100102 '"The owner: see below.\n\n" + gsub("Conveyor card c7 moved this part out"; "The owner split this part out") | sub("(?m)^- .*src/s1\\.sh.*\n- .*src/s2\\.sh.*$"; "- src/c1.sh")'
   fx_in 'growopen 7 | jq -c "map(select(.n == 100102) | [.by, .at, .files])"'
   [ "$(cat "$T/$CASE/run.out")" = '[[null,[1,1],["src/c1.sh"]]]' ] || fail "growopen 7 did not read #100102 as slice 1 of 1 with no card, listing src/c1.sh: $(cat "$T/$CASE/run.out")"
   # c7's start line as written before the plan was recorded: no slices.
