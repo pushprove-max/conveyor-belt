@@ -68,6 +68,8 @@ The page is never wider than the window. On a tablet, the status and the times g
 the buttons go to a third line. On a phone, the panels are in one column, the head's buttons are in **Menu**, and each
 button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel.
 
+**User Guide**, to the right of **Customize** in the head, opens the Conveyor user guide in a new browser tab.
+
 The tabs are Overview, 3D View, Rules, Tests, Self-heals and Benchmarks, in this order. Overview is the live page: you
 see a thing and act on it there. Rules holds each thing that you set once.
 
