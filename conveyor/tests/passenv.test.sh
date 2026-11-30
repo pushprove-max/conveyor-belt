@@ -57,6 +57,29 @@ t_passenvmask() {
     || fail "a log file with no value (and an empty value E) was changed or rewritten: $(cat "$d/wt.testlog/clean")"
   [ -z "$(find "$d" -name '*.conveyor-mask')" ] || fail "hostmask left a work file: $(find "$d" -name '*.conveyor-mask')"
 }
+# Bug (#1948): the box's copy of a log file in which the mask hid nothing read the live file a second time (cp), so a
+# value the suite logged between the two reads went unmasked into wt.testlog, where a stop, which skips the copy at the
+# end, left it. The box's awk (first on its PATH) adds a value to the suite's log right after the mask read it clean;
+# the copy holds what the mask read, and no value. HOSTRUN is run as the box runs it, in the run's folder's checkout.
+t_passenvlograce() {
+  local d=$T/$CASE/run a out
+  a=$(command -v awk) && mkdir -p "$d/wt" "$d/wt.testlog" "$T/$CASE/bin" || fail "the fixture could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' "$(printf %q "$a")"' "$@"; r=$?; f=${*: -1}' \
+    'case $f in */conveyor-log.*/env.log) [ -e "$RACE" ] && /bin/rm -f "$RACE" && printf "secret %s\n" "$PASS_SECRET" >> "$f" ;; esac; exit $r' \
+    > "$T/$CASE/bin/awk" && chmod +x "$T/$CASE/bin/awk" || fail "the fixture could not be made"
+  # shellcheck disable=SC2034,SC2090 # REPO is suitehost.sh's, read as it is sourced; the quotes are PASS_A's own, data the suite is given
+  out=$( (REPO=main; . "$SRC/lib/suitehost.sh" && cd "$d/wt" && export PASS_SECRET=$PASS_A RACE=$T/$CASE/race PATH="$T/$CASE/bin:$PATH" \
+    && umask 022 && bash -c "$HOSTRUN" _ 'printf "clean line\n" > "$CONVEYOR_TEST_LOG/env.log"; chmod 600 "$CONVEYOR_TEST_LOG/env.log"; : > "$RACE"' 600 box PASS_SECRET "$HOSTMASK") 2>&1) \
+    || fail "the run failed: $out $(cat "$d/wt.test" 2>&1)"
+  # Bug (review of this fix): the copy took the run's umask 022, so the suite's mode 0600 log became a 0644 copy that
+  # other users of the box could read.
+  [ "$(ls -l "$d/wt.testlog/env.log" 2>&1 | cut -c1-10)" = -rw------- ] \
+    || fail "the copy of a mode 0600 suite log, run under umask 022, can be read by other users: $(ls -l "$d/wt.testlog/env.log" 2>&1)"
+  [ "$(cat "$d/wt.rc" 2>&1)" = 0 ] && [ -e "$d/wt.logdir" ] && [ ! -e "$T/$CASE/race" ] \
+    || fail "the suite did not pass, or the stand-in awk added no value after the mask read the log, so the check below reads nothing: $(cat "$d/wt.rc" "$d/wt.test" 2>&1)"
+  [ "$(cat "$d/wt.testlog/env.log" 2>&1)" = 'clean line' ] && [ -z "$(passleft "$d")" ] \
+    || fail "a value the suite logged after the mask read the log clean was copied unmasked into the run's folder: $(passleft "$d"); $(cat "$d/wt.testlog/env.log" 2>&1)"
+}
 # passrun: main's pack (the fixture's, not tracked) names PASS_SECRET, PASS_LONG and PASS_UNSET in test.passEnv.
 passrun() {
   tune '.test.passEnv = ["PASS_SECRET", "PASS_LONG", "PASS_UNSET"]' && [ -z "$(git -C "$R" status --porcelain)" ] || fail "the fixture could not be made"

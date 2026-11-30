@@ -57,12 +57,15 @@ printf "slots\t%s\n" "$(eval "${SLOTS_SRC-$(cat)}" > /dev/null 2>&1 && slot_pool
 # log folder in the run's folder, so a value it logged stayed there while it ran, and after a stop. Its log folder is
 # then a private one outside the run's folder (mktemp -d, named in wt.logdir), copied masked into wt.testlog every 5 s
 # (logs: each file changed since the last copy, every file at the end), and removed at the end and on a TERM (HOSTKILL
-# removes it too). A file the mask cannot read is not copied.
+# removes it too). A file the mask cannot read is not copied. Each copy is the mask's output, hid a value or not: bug, a
+# file it hid none in was copied again by cp, a second read of the live file, which put a value logged between the two
+# reads there unmasked. Each copy is made under umask 077, so only the box's user reads it, as a private log is: the
+# mask's output took the run's umask, so a mode 0600 log's copy could be 0644.
 HOSTRUN='N=$4 P=$5
 if [ -z "$N" ]; then bash -c "$1" > ../wt.test 2>&1 < /dev/null; r=$?
 else L=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-log.XXXXXXXX") && printf "%s\n" "$L" > ../wt.logdir || { echo "conveyor: the suite log folder could not be made on $3" > ../wt.test; echo 1 > ../wt.rc; exit 1; }
   trap "rm -rf \"\$L\"; exit 143" TERM; export CONVEYOR_TEST_LOG=$L
-  logs() { touch ../wt.logs.new && find "$L" -type f $([ "${1:-}" = all ] || [ ! -e ../wt.logs ] || echo "-newer ../wt.logs") -print0 | while IFS= read -r -d "" f; do g=../wt.testlog/${f#"$L"/}; mkdir -p "${g%/*}" && { awk -v names="$N" "$P" "$f" > "$g.conveyor-mask"; a=$?; [ $a = 0 ] || { [ $a = 1 ] && cp -p "$f" "$g.conveyor-mask"; }; } && mv -f "$g.conveyor-mask" "$g" || rm -f "$g.conveyor-mask"; done; mv -f ../wt.logs.new ../wt.logs; }
+  logs() ( umask 077 && touch ../wt.logs.new && find "$L" -type f $([ "${1:-}" = all ] || [ ! -e ../wt.logs ] || echo "-newer ../wt.logs") -print0 | while IFS= read -r -d "" f; do g=../wt.testlog/${f#"$L"/}; mkdir -p "${g%/*}" && { awk -v names="$N" "$P" "$f" > "$g.conveyor-mask"; [ $? -le 1 ]; } && mv -f "$g.conveyor-mask" "$g" || rm -f "$g.conveyor-mask"; done; mv -f ../wt.logs.new ../wt.logs )
   ( while sleep 5; do logs; done ) & m=$!
   bash -c "$1" < /dev/null 2>&1 | awk -v names="$N" -v live=1 "$P" > ../wt.test; r=${PIPESTATUS[0]}
   kill "$m" 2> /dev/null; wait "$m" 2> /dev/null; logs all; rm -rf "$L"; find ../wt.testlog -name "*.conveyor-mask" -delete; trap - TERM; fi
