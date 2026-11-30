@@ -48,12 +48,12 @@
 # sentence does not end it (#74 is a review's proof input: #42 wrapped before its `when`), but one before a list item
 # does (#75 fails when the item is read as part of the line's denial), and a line that starts with emphasis is no list
 # item (#76 is a review's proof input: #74 with `*when ...*`) but one that starts with a label is a new part (#77 is a
-# review's proof input: a `Guards:` line under `Benefit: Not measured`), a bold one too (#91 fails when `**Guards:**`
-# joins the line above) but not bold text that goes on past its colon (#93, a review's proof input, fails when
-# `**Security: Check failed**` is cut from the denial above it), and the line under a heading is a new part (#92 fails when `## Benefit: Not measured` joins
-# the sentence under it; #91 and #92 are a review's proof inputs), but no line inside a code fence is a heading or a
-# label (#94 and #95, a review's proof inputs, fail when a fenced `## ...` or `**Security:**` line is cut from the
-# denial above it; #96 fails when the fence's closing line does not end it, so its denial reaches the label after it); a denial before
+# review's proof input: a `Guards:` line under `Benefit: Not measured`), a bold one too (#109 fails when `**Guards:**`
+# joins the line above) but not bold text that goes on past its colon (#111, a review's proof input, fails when
+# `**Security: Check failed**` is cut from the denial above it), and the line under a heading is a new part (#110 fails when `## Benefit: Not measured` joins
+# the sentence under it; #109 and #110 are a review's proof inputs), but no line inside a code fence is a heading or a
+# label (#112 and #113, a review's proof inputs, fail when a fenced `## ...` or `**Security:**` line is cut from the
+# denial above it; #114 fails when the fence's closing line does not end it, so its denial reaches the label after it); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`; #83, a review's proof
@@ -213,23 +213,54 @@ benefitquotecases() {
     94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
   )
 }
-# The cases of bold labels, headings and code fences, added to benefitcases' list (see #91 to #96 above).
+# The cases of bold labels, headings and code fences, added to benefitcases' list (see #109 to #114 above).
 benefitlinecases() {
   cases+=(
-    91 free $'Sync the file.\n\nBenefit: Not measured\n**Guards:** This fix prevents data loss.'
-    92 free $'Sync the file.\n\n## Benefit: Not measured\nThis fix prevents data loss.'
-    93 held $'Speed up the cache.\n\nBenefit: Not measured\nThis change does not alter the warning titled\n**Security: Check failed**.'
-    94 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```text\n## This change does not affect\nsecurity.\n```'
-    95 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not alter the warning titled\n**Security:** Check failed.\n~~~'
-    96 free $'Sync the file.\n\nBenefit: Not measured\n\n```\nThis change does not alter\n```\n**Guards:** This fix prevents data loss.'
+    109 free $'Sync the file.\n\nBenefit: Not measured\n**Guards:** This fix prevents data loss.'
+    110 free $'Sync the file.\n\n## Benefit: Not measured\nThis fix prevents data loss.'
+    111 held $'Speed up the cache.\n\nBenefit: Not measured\nThis change does not alter the warning titled\n**Security: Check failed**.'
+    112 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```text\n## This change does not affect\nsecurity.\n```'
+    113 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not alter the warning titled\n**Security:** Check failed.\n~~~'
+    114 free $'Sync the file.\n\nBenefit: Not measured\n\n```\nThis change does not alter\n```\n**Guards:** This fix prevents data loss.'
   )
+}
+# Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
+# list $1 is not its want, so one run checks every case and the `FAIL [case]:` line names each mismatch.
+benefitmisses() { # <list of [number, rule, before]>
+  local i n want got bad=''
+  for ((i = 0; i < ${#cases[@]}; i += 3)); do
+    n=${cases[i]}
+    case ${cases[i + 1]} in
+      held) want=$(jq -cn --arg w "$why" '[$w, false]') ;;
+      deps) want=$(jq -cn --arg w "$deps" '[$w, false]') ;;
+      before) want='[null,true]' ;;
+      *) want='[null,false]' ;;
+    esac
+    got=$(jq -c --argjson n "$n" 'map(select(.[0] == $n)) | .[0][1:]' <<<"$1")
+    [ "$got" = "$want" ] || bad+="issue #$n with benefitYes ${who[$n]:-true} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; "
+  done
+  printf '%s' "$bad"
+}
+# Bugs: the first mismatch ended t_benefithold, so a case after it (#103 and #104 after #80) was never checked; and the
+# mismatches after the first went on lines of their own, with no `FAIL [case]:` prefix, so the case record lost them.
+t_benefitmisses() {
+  local why='held' deps='deps' bad
+  local -a cases=(1 held 'first body' 2 free 'second body' 3 free 'third body')
+  local -A who=()
+  bad=$(benefitmisses '[[1,null,false],[2,"held",false],[3,null,false]]')
+  [[ $bad == *'issue #1 '* && $bad == *'issue #2 '* ]] || fail "benefitmisses on #1 and #2 both wrong did not name both: $bad"
+  [[ $bad != *'issue #3 '* && $bad != *$'\n'* ]] || fail "benefitmisses named the right #3 or put a mismatch on a line of its own: $bad"
+  bad=$(benefitmisses '[[1,"held",false],[2,null,false],[3,null,false]]')
+  [ -z "$bad" ] || fail "benefitmisses with every case right printed: $bad"
+  bad=$(benefitmisses '[]')
+  [[ $bad == *'issue #1 '*'issue #2 '*'issue #3 '* ]] || fail "benefitmisses on an empty list did not name every case missing: $bad"
 }
 t_benefithold() {
   local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
   local deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
   local -a cases; benefitcases; benefitlinecases
   local -A who=([16]=false [17]=none)
-  local i n want got list=() dup
+  local i list=() dup bad=''
   # The gh stub keeps one issue a number, so a number given twice tests one case's body against the other's want.
   dup=$(for ((i = 0; i < ${#cases[@]}; i += 3)); do echo "${cases[i]}"; done | sort | uniq -d | tr '\n' ' ')
   [ -z "$dup" ] || fail "benefitcases gives these issue numbers to more than one case: $dup"
@@ -239,17 +270,8 @@ t_benefithold() {
   loop control rules visible=on >/dev/null || fail "control rules visible=on was refused"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule, .before])"'
   local out; out=$(cat "$T/$CASE/run.out")
-  for ((i = 0; i < ${#cases[@]}; i += 3)); do
-    n=${cases[i]}
-    case ${cases[i + 1]} in
-      held) want=$(jq -cn --arg w "$why" '[$w, false]') ;;
-      deps) want=$(jq -cn --arg w "$deps" '[$w, false]') ;;
-      before) want='[null,true]' ;;
-      *) want='[null,false]' ;;
-    esac
-    got=$(jq -c --argjson n "$n" 'map(select(.[0] == $n)) | .[0][1:]' <<<"$out")
-    [ "$got" = "$want" ] || fail "issue #$n with benefitYes ${who[$n]:-true} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; whole list: $out"
-  done
+  bad=$(benefitmisses "$out")
+  [ -z "$bad" ] || fail "${bad}whole list: $out"
   # A run limited by --only to a held issue hears wait, so it polls until the owner's yes comes, not ends.
   # The loop (turnpick) reads only pick's standard output; fx_in puts both streams in run.out, so pick's stderr (the
   # loop log, such as the release limit's reason from rellimit()) goes to pick.err: a wait sent to stderr fails here.
