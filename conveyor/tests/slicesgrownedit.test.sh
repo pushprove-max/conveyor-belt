@@ -145,6 +145,28 @@ t_slicesgrownsecondother() {
   [ "$RC" = 0 ] && [ -z "$(st 'select(.card == "c9" and .handed) | .handed | @json')" ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
     || fail "splitcheck c9 7, with #100102 (filed by c8 for src/s2.sh) edited to take src/s1.sh, took it as the replacement of the held #100101 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
+# The same stop of c7, then c8 files #100102 for src/s2.sh and #100103 for src/s1.sh (its start line names #100101 for
+# src/s1.sh) and is killed before growafter(); the owner edits #100102 to take src/s1.sh too, and its heading to
+# "slice 2 of 2". Bugs caught (review): growresume() matched c8's open slices by their files as edited now, so c9 held
+# #100102 beside its real replacement; then it took each slice's place in c8's plan from that editable heading, so
+# #100102 took the plan's src/s1.sh slice. c9 hands #100101's hold to #100103 alone, by the files c8 planned for each
+# slice in filing order, as growafter() would have.
+t_slicesgrownsecondsibling() {
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; killatfile 1; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh"]'
+  [ "$RC" = 137 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(jq -s length "$STUB/filed")" = 1 ] \
+    || fail "c7 was not killed after it closed #100101 and before it filed its replacement (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; jq -c '.slices |= reverse' <<<"$GROWN2" > "$STUB/answer"
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102,100103]' ] \
+    && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s1.sh"]}]' ] \
+    || fail "c8 was not killed after it filed #100102 (src/s2.sh) and #100103 (src/s1.sh) in place of #100101 and before growafter() (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  editfiled 100102 'sub("- src/s2.sh"; "- src/s1.sh\n- src/s2.sh") | sub("slice 1 of 2"; "slice 2 of 2")'
+  jq -se 'map(select(.number == 100102))[0].body | test("slice 2 of 2") and test("- src/s1.sh")' "$STUB/filed" >/dev/null || fail "#100102 was not edited: $(cat "$STUB/filed")"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held | index(100102, 100103) != null]' "$ST/control.json")" = '[false,true]' ] \
+    && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
+    || fail "splitcheck c9 7, with #100102 (filed by c8 for src/s2.sh) edited to take src/s1.sh and to say slice 2 of 2, did not hand the hold of #100101 to #100103 alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
 # GitHub's list of open issues leaves out those in $STUB/closed.
 openonly() {
   # stub: the shared stub's list keeps a closed issue.

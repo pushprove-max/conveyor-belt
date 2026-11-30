@@ -35,9 +35,9 @@ growprior() { # <issue> <slices json> <files json> <card>
 # The slices that cards of <issue> other than <card> closed to file their grown change's slices in their place, and
 # stopped before they filed them: the start line of such a filing names them (replaces: [{n, files}], growcheck()), and
 # its card has no grown line, nor has the issue a grown line with filed slices after it: a JSON list of {n,
-# files: those of each start line that names it, cards: [{card, files}], each card whose start line names it with the
-# files that line names}, each with the files no later card handed what held it back for (growresume()), and none with
-# no file left. Bugs: the next card filed the slices with nothing of what held the closed ones back (an owner's hold, a
+# files: those of each start line that names it, cards: [{card, files, plan}], each card whose start line names it
+# with the files that line names and the files of each slice it planned there (slices, else null)}, each with the
+# files no later card handed what held it back for (growresume()), and none with no file left. Bugs: the next card filed the slices with nothing of what held the closed ones back (an owner's hold, a
 # `Depends on:`); a card that handed one file of a slice took it as handed whole, and the slice filed later for another
 # file missed its hold and waits; each card was paired with the files of the first start line, so a replacement filed
 # for files the owner edited into the slice after that line missed its hold. Fails when the records cannot be read.
@@ -46,8 +46,9 @@ growgone() { # <issue> <card>
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && jq -sc --argjson n "$1" --arg me "$2" '[.[] | objects | select(.issue == $n)] | sort_by(.time) as $l
     | ([$l | to_entries[] | select(.value.step == "grown" and (.value.grown.filed | type) == "array") | .key] | last // -1) as $g
     | [$l[$g + 1:][] | select(.step == "grown") | .card] as $done | [$l[] | .handed // empty | .[]] as $h
-    | [$l[$g + 1:][] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not)) | .card as $c | .replaces[]
-      | .n as $k | .files -= [$h[] | select(.n == $k) | .files[]] | select(.files != []) | {n, files, card: $c}] | group_by(.n) | map({n: .[0].n, files: (map(.files[]) | unique), cards: map({card, files})})' <<<"$r"
+    | [$l[$g + 1:][] | select(.step == "start" and (.replaces | type) == "array" and .card != $me and (.card | IN($done[]) | not)) | .card as $c
+      | (.slices | if type == "array" and all(.[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string")) then . else null end) as $p | .replaces[]
+      | .n as $k | .files -= [$h[] | select(.n == $k) | .files[]] | select(.files != []) | {n, files, card: $c, plan: $p}] | group_by(.n) | map({n: .[0].n, files: (map(.files[]) | unique), cards: map({card, files, plan})})' <<<"$r"
 }
 # As card <card> of <issue> starts, under each rule (splitcheck()): slices an earlier card closed for its grown change
 # before it stopped (growgone()) hand what held them back to the open grown slices that card filed for their files
@@ -64,7 +65,16 @@ growresume() { # <card> <issue>
   # note names (by, growopen()) a card that named that one as replaced with that file (cards, growgone()). Bugs: that
   # slice itself, an older one reopened or a sibling the owner edited to take the file took the hold as its
   # replacement, and the slice filed later in its place had none; so did an issue someone else opened with a slice's note.
-  l=$(growopen "$2") && l=$(jq -c --argjson g "$g" '[$g[].n] as $k | map(. as $o | select(.own and (.n | IN($k[]) | not) and any($g[]; any(.cards[]; .card == $o.by and any(.files[]; IN($o.files[]))))))' <<<"$l") \
+  # Its files are those its card planned (plan, growgone()) for its place in that card's filing, as growafter() hands
+  # them: splitfile() files the slices one by one in plan order and stops at the first it cannot file, so the open
+  # slices of the owner's account whose note names that card, by issue number, are its places 1, 2 and on. When there
+  # are more of them than the plan has slices, or the card recorded no plan, its files are those it lists now. Bug: a
+  # sibling filed by the same card for other files, which the owner edited to take the file too, took the hold beside
+  # the real replacement, also when the owner edited the place in its "slice <i> of <k>" line, as the hold read that.
+  l=$(growopen "$2") && l=$(jq -c --argjson g "$g" '[$g[].n] as $k | (map(select(.own and .by != null)) | group_by(.by) | map({key: .[0].by, value: (map(.n) | sort)}) | from_entries) as $r
+      | map(. as $o | (first($g[].cards[] | select(.card == $o.by) | .plan // empty) // null) as $p | ($r[$o.by // ""] // []) as $s
+      | if .own and $p != null and ($s | length) <= ($p | length) then .files = $p[$s | index($o.n)].files else . end)
+      | map(. as $o | select(.own and (.n | IN($k[]) | not) and any($g[]; any(.cards[]; .card == $o.by and any(.files[]; IN($o.files[]))))))' <<<"$l") \
     || { echo "the open follow-ups of #$2 could not be read, so the slices filed in place of $(jq -r 'map("#\(.n)") | join(", ")' <<<"$g") are not known"; return 1; }
   [ "$l" != '[]' ] || return 0
   while IFS= read -r o; do
