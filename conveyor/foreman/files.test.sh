@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# The Foreman's filing hook (foreman.sh filing, which reads files.jq) lets through a command that files no issue: an edit
+# of an issue or a comment, a read, and a search whose quoted pattern holds filing words (#2034). Bug caught: a chain
+# of `gh issue edit` commands ending in a `gh api -X PATCH .../issues/comments/<id> -F body=@<file>`, an
+# `rg 'gh issue create'` and a `gh api "repos/$R/issues/comments"` read were each refused as a new issue with no
+# Benefit line, or with no project read, so an owner's order to rewrite issue bodies could not run.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+# case_ <name>: a project alpha, a host file naming it and a body file b.md with no Benefit line; every record command is noted in calls.
+case_() {
+  T=$B/$1 M=$B/$1/alpha CASE=$1
+  export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
+  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" && printf '## What happens now\nIt breaks.\n' > "$M/b.md" \
+    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+}
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+# hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
+hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
+# allowed <command>: the hook prints nothing for it and asks no record to hold new issues: it files none.
+allowed() {
+  out=$(hook "$1")
+  [ -z "$out" ] && [ ! -e "$T/calls" ] || fail "a command that files no issue was refused or held; command: $1; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
+}
+# filing <command>: the hook still reads it as a filing: refused (b.md has no Cause section and no Benefit line) or held.
+filing() {
+  out=$(hook "$1")
+  [ -n "$out" ] || [ -e "$T/calls" ] || fail "a command that files an issue was neither refused nor held; command: $1"
+  rm -f "$T/calls"
+}
+
+# D1: `gh issue edit` with a body file that has no Benefit line, alone and in the issue's chain, edits an issue: allowed.
+t_edit() {
+case_ edit
+allowed 'gh issue edit 5 -R o/n --body-file b.md'
+allowed 'for n in 5 6; do gh issue edit $n -R o/n --body-file b.md; done; gh api -X PATCH repos/o/n/issues/comments/9 -F body=@b.md'
+}
+
+# D2: a PATCH of a comment, a PATCH of one issue and reads of the comments list (also with the project in a variable)
+# file nothing, whatever method or body file they carry. A post to the issues list, also with the project in a
+# variable, and one with its body read from a file, still files one.
+t_api() {
+case_ api
+allowed 'gh api -X PATCH repos/o/n/issues/comments/9 -F body=@b.md'
+allowed "gh api 'repos/o/n/issues/comments?per_page=100' --paginate"
+allowed 'gh api "repos/$R/issues/comments?per_page=100" --paginate'
+allowed 'gh api repos/o/n/issues/7 -X PATCH -F body=@b.md'
+allowed 'gh api "repos/$R/issues?state=open" --paginate'
+filing 'gh api repos/o/n/issues -F body=@b.md'
+filing 'gh api "repos/$R/issues" -f title=x'
+filing 'gh api -X POST repos/o/n/issues -F body=@b.md'
+filing 'gh api $EP --paginate'
+# An unquoted expansion in the endpoint can split into field words (`-f title=x`), which make gh api post: the read
+# and one-issue exceptions keep a filing check for it (review E1).
+filing 'gh api repos/o/n/x$X --paginate'
+filing 'gh api repos/$R/issues/comments'
+filing 'gh api "repos/$(echo o/n)/issues/comments"'
+filing 'gh api repos/o/n/issues/7 -f body=x; gh api repos/o/n/issues --input b.json'
+}
+
+# D3: filing words in a search's quoted pattern are text, not a command; a filing after the search, or in a command
+# substitution in its double-quoted pattern, still files.
+t_search() {
+case_ search
+allowed "rg -n 'gh_write|gh issue create' some/file"
+allowed 'grep -q "gh issue create" some/file && echo found'
+filing "rg -n 'x' some/file; gh issue create --title y --body-file b.md"
+filing 'grep "$(gh issue create --title y --body-file b.md)" some/file'
+filing "bash -c 'gh issue create --title y --body-file b.md'"
+}
+
+cases=(edit api search)
+# The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [files]"

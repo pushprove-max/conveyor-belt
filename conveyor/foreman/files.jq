@@ -69,14 +69,42 @@ def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: f
       elif $w and (.o | join("") | test("(^|[;&|()`{!\\n]|\\b(do|then|else|if|elif|while|until|time)\\s)\\s*case$")) then .k += ["a"] else . end) | .o += [$c]
       | .p = (if ($c == "`" and $t == "b") or ($c == ")" and $t == "C") then "a" elif $c == "\\" then .p else $c end)
     end | heredoc($c; $t; $e; $q; $n)) | .o + (if .k[-1] == "H" then [.l | scan] else [] end) | join("");
-def masked: if strict then scan else decoded end;
+# searches: each quoted part of the words of a search command (rg, grep, egrep, fgrep or git grep at the start of a
+# command) made _: its pattern is text it looks for, never a command (`rg 'gh issue create' f`). A double quote with a $,
+# a backtick or a backslash in it, and any word after one, are kept: a command substitution there runs.
+def searches: gsub("(?<c>(^|[;&|\\n({!`]|\\$\\()\\s*((do|then|else|elif|if|while|until|time)\\s+)*(rg|e?grep|fgrep|git\\s+grep)(?>\\s+(?>[^\\s;&|()<>'\"`$\\\\]|'[^']*'|\"[^\"`$\\\\]*\")+)*)";
+  .c | gsub("'[^']*'|\"[^\"]*\""; "_"));
+def masked: if strict then scan else decoded | searches end;
 # cmds: the command cut at each `;`, `&`, `|` and newline that ends a command; the `&` of a redirection (`&>x`, `2>&1`,
 # `<&3`) and the `|` of `>|x` are part of the redirection, not an end. A backslash and newline are removed before it,
 # as bash joins the two lines into one command.
 def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
+# api($flag; $end): a whole command that is `gh api` with only the flags $flag reads and one endpoint $end (after a
+# `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
+# as only they show that an expansion stays one word. anyflag: each flag of gh api with its value; getflag: those of a
+# GET (no field, no --input, a method only GET), with no expansion in a value. No value ends in a backslash, which joins
+# the next line to the command.
+def api($flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*gh\\s+api(?>\($flag))*\\s+\($end)(?>\($flag))*[\\s)]*$";
+def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?[^\\s\\\\]+)(?=\\s|$)";
+def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
+# An endpoint word: wch is a character of it that expands nothing and opens no quote, sch one of a path part, and dvar a
+# $name or ${name}, which inside double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or
+# $d in double quotes. An unquoted expansion, a command substitution or any other expansion leaves the command a filing.
+def wch: "[^\\s$`'\"\\\\]";
+def sch: "[^/\\s$`'\"\\\\]";
+def dvar: "\\$(\\w+|\\{\\w+\\})";
+def endword($p; $d): "(\($p)|'\($p)'|\"\($d)\")";
+def ipath($r; $c): "(https?://\(sch)+)?(/api/v3)?/?repos/\($r)/issues/(comments|[0-9]+)([/?]\($c)*)?";
+# unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
+# or `.../issues/comments`, any method; in double quotes the owner and repo may be one variable, `"repos/$R/issues/comments"`),
+# and a `gh api` GET of any path (in double quotes, variables in it).
+def unfiled: cmds | map(select(test(api(anyflag; endword(ipath("\(sch)+/\(sch)+"; wch); ipath("(\(sch)+/\(sch)+|\(sch)*\(dvar)\(sch)*)"; "(\(wch)|\(dvar))"))))
+    or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+"))) | not)) | join(";");
+# unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
 .tool_input.command // "" | masked
+| unfiled
 | gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
 | unedits
 | test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")

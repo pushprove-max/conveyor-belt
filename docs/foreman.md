@@ -254,7 +254,10 @@ rules allow it, it makes a fix by hand. If not, it files an issue.
 An issue that the Foreman files is held until you say yes. While the Foreman files it, the record of the project it
 files in starts new issues held, follow-ups too. That is the record of the repository that `-R` or `--repo` names,
 or that a `gh api`, `curl` or `wget` post to an issues list names. Else it is the record of the checkout the command
-runs in, after the `cd` commands before it. The records of other projects do not change. If the command does not
+runs in, after the `cd` commands before it. The records of other projects do not change. A command that files no
+issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
+(`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method), a `gh api` read with no field, and a
+search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. If the command does not
 show where it files, the filing command does not run, also when the host file has only one record. That is so when
 its repository or its subcommand comes from a variable, or when it runs a script. A body from a variable, such as
 `--body="$(cat body.md)"`, does not stop it. The Foreman is told the part it could not read, and files the issue with
@@ -284,7 +287,7 @@ section must hold: where the bad data or behaviour comes from and why it is ther
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
 When the body is in a file (`--body-file`) that the check cannot read, the filing command does not run, and the
 Foreman is told the path of that file: write the file there, or name a file that exists, and run the command again.
-A `gh api` edit of an issue can also take its body from a file, with the field `-F body=@<file>` or
+A `gh api` post to an issues list can also take its body from a file, with the field `-F body=@<file>` or
 `--field body=@<file>`. The check reads that file the same way. It does not read a file that another field names, such
 as `title`.
 A body given as `"$(cat <file>)"` or `"$(< <file>)"`, after `--body` or as the body of `ask <project> testissue`, is

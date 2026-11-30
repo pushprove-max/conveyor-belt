@@ -601,7 +601,7 @@ context_state() {
 }
 
 # files <hook input>: 0 when its command files an issue, by gh or by the engine's gh-write; quotes and backslashes
-# are dropped first, so `gh issue 'create'` is seen too; a subcommand or command group made by an expansion
+# are dropped first, so `gh issue 'create'` is seen too (after files.jq drops the shapes that file none); a subcommand or command group made by an expansion
 # (`gh issue "$sub"`, `gh issue $(echo create)`, `gh "$noun" "$sub"`) cannot be read, so it counts as filing; flags
 # before either, each with its value (`gh issue --repo "$repo" view 7`, `gh -R example/alpha issue create`), are passed
 # over whole, so a value made by an expansion is not taken for the subcommand; a short flag with its value attached

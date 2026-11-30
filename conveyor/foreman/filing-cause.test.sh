@@ -421,33 +421,33 @@ jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecision == "deny" and
   || fail "an unreadable body file was not refused with its path named; command: gh issue create --title x --body-file $T/none.md; output: $out"
 }
 
-# Bug (#1850): a `gh api` field `-F body=@<file>` was read as a file named `body=@<file>`, so a PATCH of an issue whose
+# Bug (#1850): a `gh api` field `-F body=@<file>` was read as a file named `body=@<file>`, so a post of an issue whose
 # body file has a Benefit line was refused as unreadable. The file after the `@` is read; a `title=` field is no body file.
 # The value is one shell word: a quote after the `@` (`body=@"<file>"`) and a field joined to `-F` (`-Fbody=@<file>`)
 # name the file too. An option quoted in an inline body is text: it names no file to refuse as unreadable. A `title=@`
-# field names a missing file here: the PATCH is let through only when that field is not read as the body file.
+# field names a missing file here: the post is let through only when that field is not read as the body file.
 t_apifield() {
 case_ apifield
 printf 'Depends on: #1\nBenefit: a row.\n' > "$T/good.md"
 printf 'Depends on: #1\n' > "$T/bad.md"
 local c u
 for c in "-F title=@$T/none.md -F body=@$T/good.md" "--field 'body=@$T/good.md'" "-F body=@\"$T/good.md\"" "-Fbody=@$T/good.md"; do
-  filed "gh api -X PATCH repos/example/alpha/issues/7 $c"
+  filed "gh api repos/example/alpha/issues $c"
 done
 # Bug (E4): in a UTF-8 locale mawk counts the bytes of `é` and Bash counts one character, so the file name was cut one
 # byte late (its leading `/` lost) and the file was refused as unreadable. Any UTF-8 locale the host has is used.
 u=$(locale -a 2>/dev/null | grep -im1 'utf-\{0,1\}8$') || u=${LC_ALL:-${LANG:-C}}
-for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api -X PATCH repos/example/alpha/issues/7 -F title='Café' -F body=@$T/good.md"; do
+for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api repos/example/alpha/issues -F title='Café' -F body=@$T/good.md"; do
   out=$(LC_ALL=$u hook "$c")
   [ -z "$out" ] || lastonly || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
 done
-nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -F title=x -F body=@$T/bad.md"
-# Bug (E3): another command's `--body-file` gave a `gh api` PATCH the Benefit line its own body file does not have.
-nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
+nobenefit "gh api repos/example/alpha/issues -F title=x -F body=@$T/bad.md"
+# Bug (E3): another command's `--body-file` gave a `gh api` post the Benefit line its own body file does not have.
+nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api repos/example/alpha/issues -F body=@$T/bad.md"
 # Bug (E3): `gh issue create` or `gh api` in a later printf's words was taken for the filing command, so its
-# `--body-file` or `body=@` gave the PATCH that runs first the Benefit line its own body does not have.
-nobenefit "gh api -X PATCH repos/example/alpha/issues/7 -f body='No benefit line.'; printf '%s\n' gh issue create --body-file \"$T/good.md\""
-nobenefit "printf '%s\n' gh api -F body=@$T/good.md; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/bad.md"
+# `--body-file` or `body=@` gave the post that runs first the Benefit line its own body does not have.
+nobenefit "gh api repos/example/alpha/issues -f body='No benefit line.'; printf '%s\n' gh issue create --body-file \"$T/good.md\""
+nobenefit "printf '%s\n' gh api -F body=@$T/good.md; gh api repos/example/alpha/issues -F body=@$T/bad.md"
 # Bug: a `gh issue comment` with a body option was taken for the filing command before `gh api`, so the API body file
 # was not read and the issue was refused for a missing Benefit line. A written subcommand files no issue.
 for c in "gh issue comment 7 --body 'Thanks.'" "gh issue -R \"\$repo\" comment 7 --body 'Thanks.'"; do
@@ -463,52 +463,54 @@ done
 # Bug (E1): a filing command behind a wrapper (`command gh`, `env X=1 /usr/bin/gh`, `conveyor.sh gh-write`) did not
 # match at its start, so the whole text was read and the later printf's `--body-file` gave it the Benefit line. A
 # wrapper no pattern knows (`xargs`) still makes its own command the one read, as it names gh before the printf.
-u='api -X PATCH repos/example/alpha/issues/7 -f body=x'
+u='api repos/example/alpha/issues -f body=x' p='api -X PATCH repos/example/alpha/issues/7 -f body=x'
 # fixed limit: `timeout 60` is text of a command the hook reads, never run; it is the wrapper under test.
 for c in "command gh $u" "env X=1 /usr/bin/gh $u" "timeout 60 gh $u" "xargs gh $u" "bash conveyor/conveyor.sh gh-write $u"; do
   nobenefit "$c; printf '%s\n' gh issue create --body-file \"$T/good.md\""
 done
 # Bug (E2): `bash -c ':'`, `sh -s` and `command -v` run no gh, but were taken for wrappers, so the body file in their
-# words gave the PATCH the Benefit line. Bug (E3): with no command that starts with gh, the first one that names gh
-# (a printf) was read, not the xargs that runs the PATCH. Bug (E3): a later direct PATCH of issue 8 was read for the
-# xargs PATCH of issue 7 too, so good.md gave issue 7's body the Benefit line.
+# words gave the post the Benefit line. Bug (E3): with no command that starts with gh, the first one that names gh
+# (a printf) was read, not the xargs that runs the post. Bug (E3): a later direct post was read for the
+# xargs post too, so good.md gave the xargs post's body the Benefit line.
 # Bug (E2): `bash /usr/bin/gh` and `sh gh` run no gh (bash cannot run the gh binary as a script), but `bash` and `sh`
-# were wrappers before any word, so their body file gave the PATCH the Benefit line. Bug (E1): `sh` before
+# were wrappers before any word, so their body file gave the post the Benefit line. Bug (E1): `sh` before
 # conveyor.sh or foreman.sh runs no gh (a POSIX sh such as dash stops in these bash scripts), but was read as their
-# runner, so a later `sh conveyor.sh gh-write` or `testissue` gave the PATCH its Benefit line. Bug (E2, round 2):
+# runner, so a later `sh conveyor.sh gh-write` or `testissue` gave the post its Benefit line. Bug (E2, round 2):
 # `bash --conveyor.sh` runs nothing (bash refuses the option), but a word that ends in conveyor.sh or foreman.sh was
-# read as the script. Bug (E3, round 2): a later `sh conveyor.sh testissue` made the PATCH a testissue, so it was
+# read as the script. Bug (E3, round 2): a later `sh conveyor.sh testissue` made the post a testissue, so it was
 # refused for its Cause section, not its Benefit line. Bug (E2, round 3): `bash $'--conveyor.sh'` (or `$"--…"`, or
 # `$'\x2d-…'`) is the same refused option, but the read kept the `$` and took the word for a script. Bug (E1, round
 # 4): `bash +Zconveyor.sh` and `opt=--; bash "${opt}conveyor.sh"` are refused options too, but were read as scripts.
 # Bug (F1, round 5): `opt=--; bash "${opt}/conveyor.sh"` (or `$opt/`) is `--/conveyor.sh`, refused too, but a `$name/` or
-# `${name}/` start was still read as a script directory, so its body file gave the PATCH the Benefit line.
+# `${name}/` start was still read as a script directory, so its body file gave the post the Benefit line. A testissue
+# line keeps a PATCH of one issue ($p): the testissue word has the hook read the command, and the PATCH is its one gh
+# command; a post to the issues list beside a testissue word is refused for its Cause section first.
 for c in "gh $u; bash --conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; opt=--; bash \"\${opt}/conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
-  "gh $u; opt=--; bash \$opt/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; opt=--; bash \"\${opt}/foreman.sh\" ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; opt=--; bash \$opt/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; opt=--; bash \"\${opt}/foreman.sh\" ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
   "gh $u; bash \$'--conveyor.sh' gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; bash \$\"--conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; bash \$'\\x2d-conveyor.sh' gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; bash +Zconveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
   "gh $u; opt=--; bash \"\${opt}conveyor.sh\" gh-write issue create --body-file \"$T/good.md\"" \
-  "gh $u; bash +Zconveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; opt=--; bash \"\${opt}foreman.sh\" ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; bash \$'--conveyor.sh' testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; bash \$'--foreman.sh' ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; bash --conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; bash --foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \ "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
-  "printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f; gh api -X PATCH repos/example/alpha/issues/8 -F body=@\"$T/good.md\"" \
+  "gh $p; bash +Zconveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; opt=--; bash \"\${opt}foreman.sh\" ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; bash \$'--conveyor.sh' testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; bash \$'--foreman.sh' ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; bash --conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; bash --foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \ "gh $u; bash -c ':' gh issue create --body-file \"$T/good.md\"" "gh $u; sh -s gh issue create --body-file \"$T/good.md\"" \
+  "printf '%s\n' body=x | xargs gh api repos/example/alpha/issues -f; gh api repos/example/alpha/issues -F body=@\"$T/good.md\"" \
   "gh $u; bash /usr/bin/gh issue create --body-file \"$T/good.md\"" "gh $u; sh gh issue create --body-file \"$T/good.md\"" \
   "gh $u; sh conveyor/conveyor.sh gh-write issue create --body-file \"$T/good.md\"" \
-  "gh $u; sh conveyor/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "gh $u; sh conveyor/foreman/foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
-  "command -v gh api -F body=@$T/good.md; gh $u" "printf '%s\n' gh api -F body=@$T/good.md; printf '%s\n' body=x | xargs gh api -X PATCH repos/example/alpha/issues/7 -f"; do
+  "gh $p; sh conveyor/conveyor.sh testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "gh $p; sh conveyor/foreman/foreman.sh ask alpha testissue conveyor/x.test.sh Slow 'Benefit: a row.'" \
+  "command -v gh api -F body=@$T/good.md; gh $u" "printf '%s\n' gh api -F body=@$T/good.md; printf '%s\n' body=x | xargs gh api repos/example/alpha/issues -f"; do
   nobenefit "$c"
 done
 filed "command gh issue create --title x --body-file \"$T/good.md\""
 # The one command that names gh (behind xargs) is still read alone: the printf's bad.md is not its body.
-filed "printf '%s\n' --body-file $T/bad.md | xargs gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
+filed "printf '%s\n' --body-file $T/bad.md | xargs gh api repos/example/alpha/issues -F body=@$T/good.md"
 nobenefit "gh issue create --title x --body 'Use --field body=@$T/none.md'"
 nobenefit "gh issue create --title x --body 'Use -F $T/none.md'"
 }
@@ -626,7 +628,7 @@ refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.
 # `--body-file` or `body=@` stood in for its body; and a `gh issue view` before it was taken in its place, so its own
 # good body was not read.
 refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh issue create --title y --label bug --body-file \"$T/good.md\""
-refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh api -X PATCH repos/example/alpha/issues/7 -F body=@$T/good.md"
+refused "sub=create; gh issue \"\$sub\" --title x --label bug --body 'It breaks.'; gh api repos/example/alpha/issues -F body=@$T/good.md"
 filed "gh issue view 7; sub=create; gh issue \"\$sub\" --title x --label bug --body-file \"$T/good.md\""
 # Bug caught: the `$repo` of a `--repo "$repo"` was taken for the subcommand, so the read before the filing was taken
 # in its place and the filing's good body was not read. An option's value or `--name=value` before `"$sub"` still files.
